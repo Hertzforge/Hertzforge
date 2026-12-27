@@ -178,15 +178,16 @@ them, in control or not.
   under it lists the notches of one level; choose another by its name. The run works it out again
   after every burst, and a level that was played keeps the prediction it had.
 - **Notes from the Run** has what the run noted by itself. One is a resonance narrower than two lines:
-  its peak reads too low, the climb may be held or cut under its ceiling, and a frame at least twice as
-  long measures it.
+  its peak reads too low, the climb may be held or cut under its ceiling, whether it moves with level may
+  not be judged, and the note names the frame that measures it.
 - **Response Against the Limits** shows how far each gauge's worst line stayed under its full-level
   limit in the last finished burst. It is averaged over the whole burst, so it differs from the reading nearest
   to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
-- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
-  How finely it is read is not worked out, so a difference is not stated as a change.
+- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each,
+  and is read no finer than the frequency: a difference of fewer percentage points than the Smallest
+  Change Told is not told at this frame. A resonance only a few lines wide reads more damped than it is.
 
 - **Protections** has the three protections and the ceiling. When a person typed the ceiling for the
   article, **Lower the Ceiling** is there while the run is live, also at a hold. It asks for the new

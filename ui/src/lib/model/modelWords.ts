@@ -81,8 +81,11 @@ export const askedWords = (b: { asked_db: number; from_ceiling_db?: number }): s
 
 export type TrackOf = 'frequency' | 'damping';
 
-/** Said where damping is listed level by level: a model has no error for it, so no difference is called a change. */
-export const DAMPING_AS_READ = 'Damping is as read at each level. How finely it is read is not worked out, so a difference between levels is not stated as a change.';
+/**
+ * Said where damping is listed level by level. One pole gives a resonance's frequency and its damping ratio, so the error of the
+ * ratio is the error of the frequency as a share of it: the smallest change told, in percent, holds for both.
+ */
+export const DAMPING_AS_READ = 'Damping is as read at each level, and is read no finer than the frequency. A difference of fewer percentage points than the Smallest Change Told is not told at this frame, and a resonance only a few lines wide reads more damped than it is.';
 
 /**
  * Each resonance against the response reached, a series a resonance: how far its frequency has moved

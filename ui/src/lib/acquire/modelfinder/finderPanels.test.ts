@@ -398,6 +398,7 @@ describe('the panels', () => {
 		const live = page({ ...PLAYING, clock: { ...PLAYING.clock, driven_s: 27.8 }, exposure: { ...PLAYING.exposure, driven_s: 22.8 } });
 		expect(words(live)).toContain('To come');
 		expect(words(live)).not.toContain('22.8 s');
+		expect(words(live)).toContain('A difference of fewer percentage points than the Smallest Change Told is not told at this frame');
 	});
 
 	const card = (now: FinderRun) => { const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never; return words(render(FinderEndCard, { props: { finder: finder(now), opener, modelOpener: opener } }).body); };

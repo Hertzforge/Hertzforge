@@ -200,6 +200,98 @@ fn a_hardening_structure_climbs_smoothly_and_its_resonance_is_followed_up() {
     assert!(*track.last().unwrap() > 1.01 * track[0], "{track:?}");
 }
 
+/// The levels of a run on which a resonance reads as moved from the survey, by its number.
+fn told(f: &ModelFinder) -> Vec<(f64, u32)> {
+    let survey = f.levels()[0].resonances();
+    let mut out = Vec::new();
+    for level in &f.levels()[1..] {
+        for x in level.resonances() {
+            let r = survey.iter().find(|r| r.mode == x.mode);
+            let r = r.expect("a resonance of a level is the survey's");
+            if (x.f_hz - r.f_hz).abs() >= x.told_from_hz(r) {
+                out.push((level.asked_db.unwrap(), x.mode));
+            }
+        }
+    }
+    out
+}
+
+/// A resonance a line wide reads elsewhere under a burst's shaped and correlated drives than
+/// under the survey's, on a structure on which nothing depends on the level.
+#[test]
+fn a_linear_structure_with_a_narrow_resonance_is_not_said_to_move() {
+    for (modes, f_hz, lines, seed, drives) in [
+        (4, 45.0, 1.2, 3, 2),
+        (5, 45.0, 1.2, 2, 2),
+        (5, 45.0, 1.2, 3, 2),
+        (5, 45.0, 0.6, 1, 2),
+    ] {
+        let mut c = Case::new(
+            Recipe {
+                family: Family::Unchanged,
+                target: Target::Service,
+                controls: drives,
+                drives,
+                limit_gauge: false,
+                modes,
+                seed,
+            },
+            Grid::quick(),
+        );
+        c.structure.modes[0].f_hz = f_hz;
+        c.structure.modes[0].zeta = lines * c.grid.df() / (2.0 * f_hz);
+        let mut f = c.finder(c.config());
+        run(&mut f);
+        done(&f);
+        assert_eq!(told(&f), [], "{modes} modes, seed {seed}");
+        let abrupt = |b: &Burst| {
+            b.verdict
+                .as_ref()
+                .is_some_and(|v| v.verdict == Verdict::Abrupt)
+        };
+        assert!(!f.bursts().iter().any(abrupt));
+        // What is not told is said beside the survey, with the frame that would tell it.
+        let narrow =
+            |n: &String| n.contains("lines wide at half power") && n.contains("A frame of");
+        assert!(f.notes().iter().any(narrow), "{:?}", f.notes());
+    }
+}
+
+/// The run of a structure of four resonances with one drive, whose first resonance goes `percent` down in one step of the climb and the others
+/// half of it.
+fn softening(percent: f64, grid: Grid) -> ModelFinder {
+    let mut c = Case::new(recipe(Family::PowerLaw), grid);
+    for (k, m) in c.structure.modes.iter_mut().enumerate() {
+        let r = m.level.as_mut().unwrap();
+        // As the square root of the level, 3 dB is 16 percent of what full level has.
+        r.drop = if k == 0 { 1.0 } else { 0.5 } * percent / 100.0 / 0.16;
+        r.damping_gain = 0.0;
+    }
+    let mut f = c.finder(c.config());
+    run(&mut f);
+    f
+}
+
+/// The other side of the rule above: a structure that does change is still said to.
+#[test]
+fn a_resolved_resonance_that_moves_with_level_is_still_told() {
+    for percent in [0.5, 1.0, 2.0] {
+        let f = softening(percent, Grid::study());
+        done(&f);
+        let first = f.resonances()[0].mode;
+        let last = f.levels().last().unwrap().asked_db.unwrap();
+        let told = told(&f);
+        assert!(told.contains(&(last, first)), "{percent} percent: {told:?}");
+    }
+    // At 3 percent a step the climb holds.
+    let f = softening(3.0, Grid::study());
+    let FinderState::Held(Hold::Abrupt(reasons)) = f.state() else {
+        panic!("{:?}", f.state());
+    };
+    let moved = |r: &Reason| matches!(r, Reason::ShiftOverBound { mode: 1, .. });
+    assert!(reasons.iter().any(moved), "{reasons:?}");
+}
+
 #[test]
 fn a_large_smooth_step_is_followed_by_a_half_step() {
     let c = case(Family::PowerLaw);

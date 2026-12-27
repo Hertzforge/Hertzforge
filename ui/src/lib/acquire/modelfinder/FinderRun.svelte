@@ -7,7 +7,7 @@
 	 * protections. A hold or the end comes first.
 	 */
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
-	import { timeWords } from '$lib/model/modelWords';
+	import { DAMPING_AS_READ, timeWords } from '$lib/model/modelWords';
 	import RunVerbs from '../RunVerbs.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -219,6 +219,7 @@
 									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.level_db === null ? '' : isTold(r) ? percentChange(r.change_percent) : 'None told'}</td><td class="num">{r.told_percent === null ? '' : `${Number(r.told_percent.toPrecision(2))}%`}</td><td class="num">{fixed(r.survey_damping_percent)}</td><td class="num">{fixed(r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
 								</table>
 							</div>
+							<p class="aq-small aq-muted" data-testid="mf-damping-told">{DAMPING_AS_READ}</p>
 						</section>
 					{/if}
 

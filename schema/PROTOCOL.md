@@ -2382,8 +2382,8 @@ the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
   `whole`, from the first to the last. `told_percent` is the smallest change of frequency the
   two levels can tell, and `changed` whether this one is that large; both are null for a model
   that does not say how fine its readings are. A client states no smaller change. `damping_ratio`
-  is the difference of the two readings, and no model says how fine those are, so a client does
-  not state it as a change. A level's `state` is
+  is the difference of the two readings. Damping is read no finer than the frequency: under
+  `told_percent / 100` that difference is not told. A level's `state` is
   `found`, `none_found` when its table is empty or `not_made` when it has none; `made` is false when
   no level has a table, which a client says in place of an empty plot.
 - `article_model.exposure` is the time the article was driven: `rows` for each level and for each

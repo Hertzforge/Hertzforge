@@ -273,8 +273,13 @@ resonance at every level; a level lists only the ones found in its own measureme
 band), `f_hz`, `damping_ratio` (a fraction of critical), `f_error_hz` (optional, minor
 version 1: one standard error of `f_hz`) and `peak_response`, one value per gauge or `null`. Model Finder reads every
 level the same way against the survey, and draws the error from the level's own frames: it reads
-the resonance again with an eighth of them left out in turn. Two levels tell a change of
-frequency when it is at least 4 times the root sum square of their errors. With no error in the
+the resonance again with an eighth of them left out in turn. To that it adds what the window can do
+to the reading, which grows as the resonance gets fewer lines wide: two drives of different shape
+read one narrow resonance at two frequencies (`resolution_hz` and `read` in the Model Finder crate's
+`level.rs` have the figure and where it comes from). Two levels tell a change of
+frequency when it is at least 4 times the root sum square of their errors. One pole gives both the
+frequency and the damping ratio, so `f_error_hz / f_hz` is also one standard error of
+`damping_ratio`. With no error in the
 table nothing says which changes are told. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
@@ -1135,8 +1140,8 @@ From the top:
   response.
 - **Resonances Against Level** plots how far each resonance's frequency has moved from the quietest
   level it was found at, or its damping as read at each level, and lists each step of frequency from
-  one level to the next. How finely damping is read is not worked out, so a difference between levels
-  is not stated as a change, here or in the report. **Smallest
+  one level to the next. Damping is read no finer than the frequency, so a difference of fewer percentage
+  points than the Smallest Change Told is not told, and none is stated as a change. **Smallest
   Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
   be the reading and not the article. A model whose maker gave no errors says Not stated there. A
   resonance that was not found at a level has no value there and is listed as not found, and a line under

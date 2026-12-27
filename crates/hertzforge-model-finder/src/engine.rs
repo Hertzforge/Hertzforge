@@ -11,14 +11,16 @@
 
 use crate::config::{at_level, BurstLaw, FinderConfig};
 use crate::inside::{Excess, Guard, Known, DOWN_S};
-use crate::level::{self, compare, InHand, Measured, ResonanceReading};
+use crate::level::{
+    self, compare, width_lines, InHand, Measured, ResonanceReading, LEAST_WIDTH_LINES,
+};
 use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 use crate::plan::{burst_s, entry_frames, frames_s, survey_entry_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::refusal::{self, BurstRefusal, Ending, Refusal};
 use crate::shape::{moved_worst, shape, ShapeInput, Shaper, Shaping};
 use crate::typed::{TypedCeiling, ROUNDING_DB};
-use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
+use crate::verdict::{is_unresolved, judge, Reason, Step, StepVerdict, Verdict};
 use crate::watch::{averages, referred, scatter_ratio, worst_line, Dose, DoseSum, WorstLine};
 use crate::within::{self, Within};
 use crate::words;
@@ -290,8 +292,6 @@ impl LevelRecord {
     }
 }
 
-/// The fewest lines across a resonance's half-power width that measure its peak.
-const LEAST_WIDTH_LINES: f64 = 2.0;
 /// The most a survey may give a drive, V rms, however low the drive's own ceiling is.
 fn survey_most(d: &DriveSpec) -> f64 {
     d.pretest_max_vrms.min(d.ceiling_vrms)
@@ -2856,7 +2856,7 @@ impl ModelFinder {
     /// ends before the resonance has rung down, the model reads its peak too low, and a
     /// burst shaped on it comes out higher than predicted.
     fn note_narrow(&mut self) {
-        let lines = |r: &Resonance| 2.0 * r.damping_ratio * r.f_hz / self.df_hz;
+        let lines = |r: &Resonance| width_lines(r.f_hz, r.damping_ratio, self.df_hz);
         let sharpest = self
             .resonances
             .iter()
@@ -2864,10 +2864,15 @@ impl ModelFinder {
         let Some(r) = sharpest.filter(|r| lines(r) < LEAST_WIDTH_LINES) else {
             return;
         };
+        let mut frame = 2 * self.lc.nfft;
+        while lines(r) * ((frame / self.lc.nfft) as f64) < LEAST_WIDTH_LINES {
+            frame *= 2;
+        }
         self.note(format!(
             "The resonance at {:.1} Hz is {:.1} lines wide at half power. Under {LEAST_WIDTH_LINES} \
-             lines its peak reads too low, and the climb may be held or cut under its ceiling. A \
-             frame at least twice as long measures it.",
+             lines its peak reads too low, the climb may be held or cut under its ceiling, and \
+             whether it moves with level may not be judged. A frame of {frame} samples or more \
+             measures it.",
             r.f_hz,
             lines(r)
         ));
@@ -3715,6 +3720,7 @@ impl ModelFinder {
                 first: self.levels.len() == 1,
                 band: self.band,
                 df_hz: self.df_hz,
+                frame: self.lc.nfft,
                 controls,
                 error_db: &error_db,
                 scatter_db: &scatter_db,
@@ -3728,7 +3734,8 @@ impl ModelFinder {
             &self.cfg.bands,
         );
         for s in &reading.resonance_shifts {
-            if rises && s.moved == Some(true) {
+            let told = !is_unresolved(&held.resonances, s, self.df_hz);
+            if rises && s.moved == Some(true) && told {
                 let way = if s.shift_percent < 0.0 { -1 } else { 1 };
                 self.last_way.retain(|(mode, _)| *mode != s.mode);
                 self.last_way.push((s.mode, way));

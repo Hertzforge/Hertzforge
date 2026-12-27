@@ -188,6 +188,16 @@ impl Reason {
                 "The peak of resonance {mode} changed by {db:.1} dB; one step may change it by \
                  {bound_db:.1} dB."
             ),
+            Reason::NotResolved {
+                mode,
+                f_hz,
+                lines,
+                frame,
+            } => format!(
+                "Resonance {mode} at {f_hz:.1} Hz is {lines:.1} lines wide at half power. Whether \
+                 its frequency changed in this step can not be judged at this frame. A frame of \
+                 {frame} samples or more can tell."
+            ),
             Reason::ChangedDuring {
                 gauge,
                 f_hz,
