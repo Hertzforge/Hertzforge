@@ -1990,9 +1990,9 @@ def new_test_series(project: Any, params: Resolved) -> list[dict]:
         added = project.add(project._unique(
             params['name'].strip() or after(name, 'Test Series')), series)
     held = [test['name'] for test in project[added].tests]
-    return [v.reading('What Was Put In', v.notes(
+    return [*_series_views(project, added), v.reading('What Was Put In', v.notes(
         [f'{count_of(len(held), "test")}, one for each specification issued from {name}: ' +
-         ', '.join(held)])), *_series_views(project, added)]
+         ', '.join(held)]))]
 
 
 def add_series_test(project: Any, params: Resolved) -> list[dict]:
@@ -2012,7 +2012,7 @@ def add_series_test(project: Any, params: Resolved) -> list[dict]:
         f', and {of} was in the series already, as {", ".join(twice)}: it is run once more. '
         'Remove one if it is to run once' if twice else '')
     said = v.notes([note], 'warn' if twice else 'info')
-    return [v.reading('What Was Put In', said), *_series_views(project, name)]
+    return [*_series_views(project, name), v.reading('What Was Put In', said)]
 
 
 def _to_clear(typed: str, change: Mapping[str, Any]) -> list[str]:

@@ -241,9 +241,9 @@ def draft():
 def test_a_series_says_what_was_put_in_it_and_what_was_there_already():
     person = Client(tailor.issued())
     made = person.op('new_test_series', environment='Life', name='Series')
-    assert '1 test, one for each specification issued from Life: Spec' in str(made.result['views'][0])
+    assert '1 test, one for each specification issued from Life: Spec' in str(made.result['views'][-1])
     again = person.op('add_series_test', series='Series', specification='Spec')
-    said = str(again.result['views'][0])
+    said = str(again.result['views'][-1])
     assert 'Spec (2) was put in, and Spec was in the series already, as Spec' in said
     assert 'Remove one if it is to run once' in said
 

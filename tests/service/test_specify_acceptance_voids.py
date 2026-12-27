@@ -880,8 +880,9 @@ def _a_table_beside():
     project = life_of(flat(1.0), flat(2.0))
     project['Spec'] = Specification([10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
                                     ordinate_dim='acceleration**2/frequency')
+    project['Life'].remove_source('E', 'S2')
     _step(project, 'project.combine_sources', ['S1'], ['Spec'])
-    project['Life']._source('E', 'S2')['class'] = 'table'
+    project['Life'].add_source('E', 'S2', project['S2'], 'table')     # after the step ran
     yield project
     project['Life']._source('E', 'S2')['weight'] = 2.0
     yield project

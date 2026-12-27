@@ -1071,7 +1071,7 @@ def test_reference_from_levels_opens_on_what_the_derivation_made():
 def test_a_replication_event_says_what_makes_its_reference():
     p = life({'Flight': history(noise(seconds=4))}, kind='replication')
     ((*_event, needs),) = rows_of(run(p, 'project.plan_specifications', environment='Life'),
-                                  'Life will issue')
+                                  'What Life issues')
     assert 'Replication Reference, at Check and issue, makes it' in needs
 
 
