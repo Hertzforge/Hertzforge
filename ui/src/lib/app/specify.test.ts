@@ -296,6 +296,7 @@ describe('the open findings and the plan as the service says them', () => {
 		const [many, two, one] = readFindings([table(columns, ['Combine', 'Blocks issue', 'Low 0.4', 'Hold the ends or do steps 3, 4 and 12 again, or accept it as it is', '3', 'a', 'Low 0.4 dB'], ['Combine', 'Note', 'Two', 'Do steps 3 and 4 again', '3', 'c', 'Two'], ['Combine', 'Note', 'Few', 'Do step 3 again', '3', 'b', 'Few'])]);
 		expect([many.steps, two.steps, one.steps]).toEqual([['3', '4', '12'], ['3', '4'], ['3']]);
 		expect(clears(many)).toBe('Hold the ends or do each of these steps again, or accept it as it is');
+		expect(clears({ ...one, action: 'Do step 2 again from Run 2 Screened, or accept it as it is' }, false)).toBe('Do step 2 again from Run 2 Screened');
 		expect(clears(two)).toBe('Do each of these steps again');
 		expect(clears(one)).toBe('Do step 3 again');
 		expect([many.finding, many.said]).toEqual(['Low 0.4', 'Low 0.4 dB']);

@@ -512,7 +512,7 @@
 	<li class="finding" data-testid="finding" data-finding={each.id} tabindex="-1">
 		<span class="chip" class:blocks={each.matters === 'Blocks issue'} data-testid="finding-matters">{each.matters}</span>
 		<span title={each.finding}>{words(each.said)}</span> {whatItDoes(each)}
-		{#if s.openRecord}<p><span class="does">What clears it:</span> {sentence(clears(each))}</p>{/if}
+		{#if s.openRecord}<p><span class="does">What clears it:</span> {sentence(clears(each, s.takesAccept(each)))}</p>{/if}
 		{#if stale}
 			<ul class="steps" data-testid="stale-steps">
 				{#each [stale.step, ...new Set(stale.rests.map((one) => one.by).filter(Boolean))] as number, i (i)}
