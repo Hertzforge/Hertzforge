@@ -109,6 +109,10 @@ describe('roles', () => {
 		const e = channelErrors(rows, d);
 		expect(e['channel.6'][0]).toContain('reference row');
 		expect(e['drive.3.peak_v']).toEqual(['At least the rms ceiling and at most 10 V.']);
+		// under a ceiling already refused, a peak the output can make is no second error
+		d.drives['3'] = { ...d.drives['3'], ceiling_vrms: 20, peak_v: 6 };
+		const over = channelErrors(rows, d);
+		expect([over['drive.3.ceiling_vrms'], over['drive.3.peak_v']]).toEqual([['Above 0 and at most 10 V rms.'], undefined]);
 		expect(e['drive.4.abort_vrms']).toEqual(['Above the ceiling, or off.']);
 		expect(e['drive.4.shaker'][0]).toContain('JSON');
 		expect(e['limit.5.ceiling']).toEqual(['Above 0.']);
