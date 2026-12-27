@@ -12,6 +12,13 @@ function synthetic(rows: number, cols: number, seed = 1): HeatData {
 	return { rows, cols, values, bands: Array.from({ length: rows }, () => band) };
 }
 
+describe('the lines past a band', () => {
+	it('are the ones the service counted, not the columns drawn', () => {
+		const d: HeatData = { rows: 1, cols: 3, values: Float32Array.from([0, 4, 8]), bands: [band], beyond: [[362, 351]] };
+		expect(summaries(d, 'error')[0]).toMatchObject({ alarm: 362, abort: 351 });
+	});
+});
+
 describe('the heatmap raster', () => {
 	it('colors each cell by its row band and leaves a missing value transparent', () => {
 		const d: HeatData = { rows: 2, cols: 3, values: Float32Array.from([0, 4, 8, NaN, -4, -8]), bands: [band, band] };

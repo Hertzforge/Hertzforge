@@ -501,7 +501,9 @@ The outputs are stopped while it runs. The page then shows:
   as a tick. A drive over its ceiling would be capped during the run, leaving its controls short of
   the reference.
 - **Error per Control.** Each control's predicted rms error over the band against its bands, with a
-  verdict in words. The darker band is the alarm band, the lighter the abort band.
+  verdict in words. The error says how far the lines are from the reference on either side, so it has
+  no sign: its mark stands on both sides, and the narrower side of each band judges it. The darker band is
+  the alarm band, the lighter the abort band.
 - **The Law.** The law and its parameters, which can be changed here. **Predict Again** reruns the
   prediction with the law and parameters shown, feeding the predicted response back as if measured,
   so a closed-loop law shows where it would settle. The law shown here is the one that engages.
@@ -510,7 +512,8 @@ With more controls than drives, the drives cannot reach every reference exactly;
 and the predicted error per control shows where the reference will be met only in the
 least-squares sense.
 
-**Engage** starts the schedule. While the prediction asks a drive for more than its ceiling,
+**Engage** starts the schedule. The page says at its top that the run waits for you, with a button that
+goes to Engage, and names in both places the drives over their ceilings and the controls predicted outside abort. While the prediction asks a drive for more than its ceiling,
 Engage is blocked: lower the reference, raise the ceiling if the shaker allows it, or change the
 law (the shape-constrained law usually needs much less drive).
 
@@ -546,7 +549,8 @@ How to read it:
   Meaning never rests on hue alone: the sign of an error is in the number under the cursor as well
   as the color.
 - **The right-hand column** is each control's rms error over the band. Beside it, a filled square
-  and a count mark lines beyond abort, and an open triangle and a count mark lines beyond alarm.
+  and a count mark lines beyond abort, and an open triangle and a count mark lines beyond alarm. Every
+  line of the band is counted, however many columns the window has room to draw.
 - **The cursor** reads the control, the frequency, the error in dB and the band it falls in, in
   words. The legend shows the bands of the row under the cursor.
 - **Order.** **Setup Order** or **Largest Error First**. The toolbar counts the controls with any

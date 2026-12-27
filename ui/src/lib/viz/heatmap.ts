@@ -16,6 +16,8 @@ export interface HeatData {
 	values: ArrayLike<number>;
 	/** One per row, as the service sent them; a row without one is not judged. */
 	bands: (RowBand | undefined)[];
+	/** Per row, the lines past alarm and past abort as the service counted them on every line; the columns drawn are counted without. */
+	beyond?: readonly (readonly [number, number])[];
 }
 
 /**
@@ -42,7 +44,7 @@ export interface RowSummary {
 	rms: number | null;
 	/** The largest magnitude and its sign. */
 	worst: number | null;
-	/** Cells beyond the alarm band (including those beyond abort), and beyond the abort band. */
+	/** Lines beyond the alarm band (including those beyond abort), and beyond the abort band. */
 	alarm: number;
 	abort: number;
 }
@@ -75,7 +77,8 @@ export function rowSummary(d: HeatData, r: number, mode: HeatMode): RowSummary {
 export function summaries(d: HeatData, mode: HeatMode, given: readonly (number | null)[] = []): RowSummary[] {
 	return Array.from({ length: d.rows }, (_, r) => {
 		const own = rowSummary(d, r, mode);
-		return { ...own, rms: given[r] ?? own.rms };
+		const [alarm, abort] = (mode === 'error' && d.beyond?.[r]) || [own.alarm, own.abort];
+		return { ...own, alarm, abort, rms: given[r] ?? own.rms };
 	});
 }
 

@@ -868,6 +868,13 @@ pub fn heatmap_view(
                 .map(|l| r.get(*l).copied().unwrap_or(f64::NAN) as f32),
         );
     }
+    // Counted on every line the row has: the columns drawn follow the width of the plot.
+    let beyond: Vec<[usize; 2]> = (rows.iter().zip(&bands))
+        .map(|(r, (alarm, abort))| {
+            let past = |b: &[f64; 2]| r.iter().filter(|e| **e > b[1] || **e < -b[0]).count();
+            [past(alarm), past(abort)]
+        })
+        .collect();
     let (nr, nc) = (rows.len(), x.len());
     let x_ref = arrays.push_f64(x);
     let v_ref = arrays
@@ -883,6 +890,7 @@ pub fn heatmap_view(
         "row_bands": bands.iter().map(|(a, b)| json!({
             "alarm_db": [num(a[0]), num(a[1])], "abort_db": [num(b[0]), num(b[1])],
         })).collect::<Vec<_>>(),
+        "lines_beyond": beyond,
     })
 }
 
@@ -1751,6 +1759,31 @@ mod tests {
                 .clone()
                 .all(|k| (freqs[*l] - mid).abs() <= (freqs[k] - mid).abs()));
         }
+    }
+
+    #[test]
+    fn the_lines_past_a_band_are_counted_whatever_the_width_of_the_plot() {
+        let freqs: Vec<f64> = (1..=1000).map(|k| k as f64).collect();
+        // 400 lines 8 dB under, 100 lines 4 dB over, one line not read
+        let mut row = vec![0.0; 1000];
+        row[..400].fill(-8.0);
+        row[500..600].fill(4.0);
+        row[999] = f64::NAN;
+        let count = |width: usize| {
+            let v = heatmap_view(
+                &mut Arrays::new(),
+                "Control Error",
+                ("Error", "dB"),
+                vec!["A".into()],
+                vec![([3.0, 3.0], [6.0, 6.0])],
+                &freqs,
+                std::slice::from_ref(&row),
+                width,
+            );
+            v["lines_beyond"].clone()
+        };
+        assert_eq!(count(800), json!([[500, 400]]));
+        assert_eq!(count(100), count(800));
     }
 
     /// The band-average law controls on its own bands to the octave (6 when the setup names

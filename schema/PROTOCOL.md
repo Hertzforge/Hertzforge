@@ -759,12 +759,14 @@ sets on two geometries, the cell of the largest MAC, so both sets are seen movin
  "x_values":{"$array":.. f64 [C]},          the frequency of each column
  "values":{"$array":.. f32 [R,C]},          row r, column c
  "value":{"label":"Error","unit":"dB"},
- "row_bands":[{"alarm_db":[3,3],"abort_db":[6,6]}, ...]}         one per row
+ "row_bands":[{"alarm_db":[3,3],"abort_db":[6,6]}, ...],         one per row
+ "lines_beyond":[[41,12], ...]}             per row, the lines past its alarm band and past its abort band
 ```
 
 The color breaks are each row's own alarm and abort bands. The scale is lightness-ordered so the
 bands read without hue, and hovering a cell reads its row, frequency and value. The service sends
-one column per pixel of the plot, each the line nearest the column's center.
+one column per pixel of the plot, each the line nearest the column's center; `lines_beyond` (MIMO
+Random's error map) is counted on every line, so it does not follow the width of the plot.
 
 A heatmap with no `row_bands` holds values from 0 to 1, a coherence map from the analysis service
 (`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, with `edges`
@@ -4804,8 +4806,8 @@ alarm, faults or prediction.
 
 `labels` and `drive_labels` name what the indexes count: the controlled quantities (control
 channels, or degrees of freedom under virtual control) and the drives. `control_error_db` is
-each controlled quantity's rms over the band against the reference's, in dB (empty before the
-first loop). `gates` is null until identification has measured them. `caps` is each drive's
+each controlled quantity's rms over the band of its lines' errors in dB, a size with no sign (empty
+before the first loop). `gates` is null until identification has measured them. `caps` is each drive's
 cap factor this loop (1 when the core did not hold it down). While the stop ramp runs, and
 once the run has ended, `control_error_db`, `drive_rms_v`, `caps` and `alarm` keep the last loop
 at level, and the display quantities keep that loop's spectra: a stopped run shows what it ran,
@@ -6025,7 +6027,8 @@ played, one trace each, `Drive` *n*). Every per-channel view carries `channel`, 
   rms duration against the target's, reported (a stated tolerance of 1 dB and 10% gives a
   warning, never a failure); `velocity_ips` and `displacement_pk_pk_in` through the pure
   integrator; `predicted_peak_ratio` the prediction before the fire; `srs` for an `srs` target
-  `{"worst_err_db","worst_band_hz","bands","passed_bands"}`, else null.
+  `{"worst_err_db","worst_band_hz","bands","passed_bands"}`, else null; `low_err_db` and `low_band_hz`,
+  when sent, are the band lowest against the target, where `worst_err_db` is one over it.
 - `over_test_db` is the worst over every control; `global_srs_error_db` the energy-weighted SRS
   error over every control (MIL-STD-810H Method 527.2 Annex C; the joint verdict with `verdict`
   `global`, else shown only; null for a `waveform` target); `arrival_spread_s` the latest control

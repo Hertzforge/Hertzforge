@@ -29,7 +29,7 @@
 	const worstCount = $derived(view ? countBeyond(view) : null);
 
 	function countBeyond(v: HeatmapView): { alarm: number; abort: number } {
-		const sums = summaries({ rows: v.rows.ticks.length, cols: v.x_values.length, values: v.values, bands: v.row_bands as RowBand[] }, 'error');
+		const sums = summaries({ rows: v.rows.ticks.length, cols: v.x_values.length, values: v.values, bands: v.row_bands as RowBand[], beyond: v.lines_beyond }, 'error');
 		return { alarm: sums.filter((x) => x.alarm > 0).length, abort: sums.filter((x) => x.abort > 0).length };
 	}
 

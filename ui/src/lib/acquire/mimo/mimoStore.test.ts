@@ -480,7 +480,7 @@ describe('a reference held from a setup or a seed', () => {
 		const { mimo } = await screen();
 		mimo.setup.reference.acceptRepair = true;
 		await mimo.buildReference();
-		mimo.check = { ...VALIDATION, errors: [{ reason: 'reference_grid', field: 'setup.reference', message: 'Its lines are 1 Hz apart.' }], warnings: [{ reason: 'reference_rank_above_drives', field: 'setup.reference', message: 'Rank 2 on 1 drive.' }] };
+		mimo.check = { ...VALIDATION, errors: [{ reason: 'reference_grid' as never, field: 'setup.reference', message: 'Its lines are 1 Hz apart.' }], warnings: [{ reason: 'reference_rank_above_drives', field: 'setup.reference', message: 'Rank 2 on 1 drive.' }] };
 		mimo.checkedKey = mimo.key;
 		expect(mimo.counts.reference.errors).toBe(1);
 		expect(mimo.referenceFindings).toEqual([

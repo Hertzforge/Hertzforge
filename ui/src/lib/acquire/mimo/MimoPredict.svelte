@@ -21,6 +21,7 @@
 	import ModelStore from '../model/ModelStore.svelte';
 	import MimoSetupHold from './MimoSetupHold.svelte';
 	import type { MimoState } from './mimoStore.svelte';
+	import { sizeClass, sizeDb } from './views/words';
 
 	interface Props {
 		mimo: MimoState;
@@ -102,10 +103,23 @@
 	function errorVerdict(e: number, b: ReturnType<typeof bands>): { word: string; tone: 'pass' | 'warn' | 'fail' | 'info' } {
 		if (!Number.isFinite(e)) return { word: '-', tone: 'info' };
 		if (!b) return { word: 'Shown', tone: 'info' };
-		if (e > b.abort[1] || e < -b.abort[0]) return { word: 'Outside abort', tone: 'fail' };
-		if (e > b.alarm[1] || e < -b.alarm[0]) return { word: 'Outside alarm', tone: 'warn' };
+		const k = sizeClass(e, { alarm_db: b.alarm, abort_db: b.abort });
+		if (k === 2) return { word: 'Outside abort', tone: 'fail' };
+		if (k === 1) return { word: 'Outside alarm', tone: 'warn' };
 		return { word: 'Within alarm', tone: 'pass' };
 	}
+
+	/** What the prediction leaves outside its bands or its ceilings: said again where the run is engaged. */
+	const concerns = $derived.by((): string[] => {
+		if (!p) return [];
+		const over = p.drive_rms_v.flatMap((v, k) => (v > p.ceiling_vrms[k] ? [`${driveLabels[k] ?? `Drive ${k + 1}`} (by ${Math.round((v / p.ceiling_vrms[k] - 1) * 100)}%)`] : []));
+		const out = p.error_db.flatMap((e, i) => (errorVerdict(e, bands(i)).tone === 'fail' ? [labels[i] ?? `Control ${i + 1}`] : []));
+		return [
+			...(over.length ? [`Over the ceiling: ${over.join(', ')}.`] : []),
+			...(out.length ? [`Predicted outside abort: ${out.join(', ')}. The run can abort once it reaches full level.`] : [])
+		];
+	});
+	let engage = $state<HTMLElement | null>(null);
 
 	/** Where a value sits on a 0-to-`max` bar, clamped, as a percentage. */
 	const pct = (v: number, max: number) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
@@ -116,6 +130,15 @@
 
 <div class="predict" data-testid="mimo-predict" data-state={s?.state ?? 'none'} data-phase={s?.phase ?? ''}>
 	<MimoSetupHold {mimo} />
+	{#if review && p}
+		<div class="aq-panel awaits" data-testid="predict-awaits">
+			<div>
+				<p class="aq-small">The run holds here for your decision; nothing drives at test level until you engage.</p>
+				<Findings items={concerns.map((message) => ({ level: 'warning' as const, message }))} />
+			</div>
+			<button class="btn sm" onclick={() => engage?.scrollIntoView({ block: 'center' })} data-testid="predict-to-engage">Go to Engage</button>
+		</div>
+	{/if}
 	<ModelCheck model={mimo.model} />
 	{#if !p && !gateFailed}
 		<section class="aq-panel">
@@ -252,7 +275,7 @@
 								{@const v = errorVerdict(e, b)}
 								<tr data-testid="predict-control-{i}" data-verdict={v.tone}>
 									<td>{labels[i] ?? `Control ${i + 1}`}</td>
-									<td class="num">{db(e, 2)}</td>
+									<td class="num">{sizeDb(e)}</td>
 									<td class="barcol">
 										<span class="ebar" aria-hidden="true">
 											{#if b}
@@ -260,6 +283,7 @@
 												<span class="band alarm" style:left={errPos(-b.alarm[0])} style:right={`calc(100% - ${errPos(b.alarm[1])})`}></span>
 											{/if}
 											<span class="zero"></span>
+											<span class="mark" style:left={errPos(-e)}></span>
 											<span class="mark" style:left={errPos(e)}></span>
 										</span>
 									</td>
@@ -269,7 +293,7 @@
 						</tbody>
 					</table>
 					<p class="aq-muted aq-small">
-						The darker band is the alarm band, the lighter the abort band; the bar spans plus and minus {ERR_SPAN} dB.{#if !physical} Under virtual control each degree of freedom is judged by its own bands.{/if}
+						The error is the rms over the lines of how far each is from the reference, so it has no sign: it is marked on both sides, and judged by the narrower side of each band. The darker band is the alarm band, the lighter the abort band; the bar spans plus and minus {ERR_SPAN} dB.{#if !physical} Under virtual control each degree of freedom is judged by its own bands.{/if}
 					</p>
 					{#if moreControls && !p.has_achievable}
 						<p class="aq-small note" data-testid="predict-achievable">
@@ -340,10 +364,11 @@
 				</section>
 				{/if}
 
-				<section class="aq-panel engage" aria-labelledby="pe-title" data-testid="predict-engage">
+				<section class="aq-panel engage" bind:this={engage} aria-labelledby="pe-title" data-testid="predict-engage">
 					<div class="aq-head"><h2 id="pe-title">Engage</h2></div>
+					{#if review}<Findings items={concerns.map((message) => ({ level: 'warning' as const, message }))} testid="predict-concerns" />{/if}
 					{#if !review}
-						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? 'The run ended. This is the prediction it engaged on.' : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the header.'}{#if s?.overrides?.length} Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
+						<p class="aq-small" data-testid="predict-engaged">{s?.state === 'finished' ? (s.loop ? 'The run ended. This is the prediction it engaged on.' : 'The run ended before it engaged: nothing drove at test level on this prediction.') : 'The run engaged on this prediction; it is shown as it was. Stop and Abort are in the header.'}{#if s?.overrides?.length} Acknowledged: {s.overrides.map((o) => `"${o.text}" (${o.by})`).join('; ')}.{/if}</p>
 					{:else if gateFailed}
 						<p class="aq-small">A gate failed, so going on is an override: your decision, in your own words, kept with the run. If the prediction then asks a drive for more than its ceiling, that needs its own acknowledgement.</p>
 						<div class="aq-actions">
@@ -394,6 +419,22 @@
 />
 
 <style>
+	.awaits {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-3);
+		margin-bottom: var(--sp-3);
+	}
+
+	.awaits p {
+		margin: 0;
+	}
+
+	.awaits .btn {
+		flex: none;
+	}
+
 	.excl {
 		display: flex;
 		gap: var(--sp-2);
