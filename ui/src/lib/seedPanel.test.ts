@@ -13,6 +13,7 @@ import MmixPrediction from '$lib/acquire/mimomixed/MmixPrediction.svelte';
 import MtwrStartWaits from '$lib/acquire/mimotwr/MtwrStartWaits.svelte';
 import RunVerbs from '$lib/acquire/RunVerbs.svelte';
 import { runActions } from '$lib/acquire/actions';
+import MimoFeasibility from '$lib/acquire/mimo/MimoFeasibility.svelte';
 import MimoRandomScreen from '$lib/acquire/mimo/MimoRandomScreen.svelte';
 import MimoReferencePreview from '$lib/acquire/mimo/MimoReferencePreview.svelte';
 import SeedPanel from '$lib/acquire/setupFiles/SeedPanel.svelte';
@@ -174,6 +175,16 @@ describe('what holds the Start of a MIMO TWR run', () => {
 	it('is listed beside the setup and on the Run card', () => {
 		expect(read('mimotwr/MtwrSummary.svelte')).toContain('<MtwrStartWaits waits={mt.startNeeds} />');
 		expect(read('mimotwr/MtwrRunView.svelte')).toContain('<MtwrStartWaits waits={mt.startWaits} />');
+	});
+});
+
+describe("MIMO Random's drives, each against its ceiling", () => {
+	it('gives the drives predicted only while the setup they were predicted for stands', () => {
+		const feasibility = [{ channel: 5, ceiling_vrms: 5, predicted_vrms: null, verdict: 'not_evaluated', message: 'After system identification.' }];
+		const page = (setupStatus: string) => words(render(MimoFeasibility, { props: { mimo: { check: { feasibility }, checkedKey: 'a', key: 'a', setupStatus, status: { prediction: { drive_rms_v: [1.47] } }, channels: { drives: [{ index: 5, description: 'Shaker 1' }] } } as never } }).body);
+		expect(page('applied')).toContain('1.47 V rms');
+		expect(page('changed')).toContain('Shaker 1');
+		expect(page('changed')).not.toContain('1.47 V rms');
 	});
 });
 
