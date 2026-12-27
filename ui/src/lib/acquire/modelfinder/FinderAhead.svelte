@@ -20,7 +20,7 @@
 	const band = $derived<[number, number]>(s?.plan.grid.band_hz ?? [1, 10]);
 	const causes = $derived((Object.keys(LOWERED_WORDS) as (keyof FinderLowered)[]).filter((k) => rows.some((r) => r.p.notches.some((n) => n.by === k))));
 	const deepest = $derived(Math.max(1, ...rows.flatMap((r) => r.p.notches.map((n) => n.depth_db))));
-	const NOW_WORDS = { played: 'Played', not_reached: 'Not reached', to_come: 'To come', not_played: 'Not played' };
+	const NOW_WORDS = { playing: 'Playing now', next: 'Next to play', played: 'Played', not_reached: 'Not reached', to_come: 'To come', not_played: 'Not played' };
 	const n3 = (v: number) => String(Number(v.toPrecision(3)));
 	/** The level whose notches are listed: the one picked, else the highest. */
 	let picked = $state<number | null>(null);

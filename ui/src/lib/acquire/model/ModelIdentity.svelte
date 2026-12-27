@@ -5,28 +5,32 @@
 	 * loaded for; the service compares the two. The channels, the sensitivities and the devices are
 	 * the service's own and are not asked for.
 	 */
+	import { untrack } from 'svelte';
 	import type { StoredModel } from './storedModel.svelte';
-	import type { IdentityDraft } from './model';
+	import type { IdentityKey } from './model';
 
 	interface Props {
 		model: StoredModel;
 		disabled: boolean;
 		idPrefix: string;
+		/** The fields an error on the screen is about, which are outlined. */
+		wrong?: readonly IdentityKey[];
+		/** Where those errors are said. */
+		saidIn?: string;
 	}
-	let { model, disabled, idPrefix }: Props = $props();
+	let { model, disabled, idPrefix, wrong = [], saidIn }: Props = $props();
 
 	const d = $derived(model.draft.identity);
 	const drives = $derived(model.host.drives);
 	/** Without it the service cannot say this is the model's own unit. */
 	const noSerial = $derived(!d.serial.trim());
-	type Key = Exclude<keyof IdentityDraft, 'gains'>;
-	const MAIN: { key: Key; label: string }[] = [
+	const MAIN: { key: IdentityKey; label: string }[] = [
 		{ key: 'design', label: 'Design' },
 		{ key: 'part_number', label: 'Part number' },
 		{ key: 'revision', label: 'Revision' },
 		{ key: 'serial', label: 'Serial number' }
 	];
-	const MORE: { key: Key; label: string }[] = [
+	const MORE: { key: IdentityKey; label: string }[] = [
 		{ key: 'fixture', label: 'Fixture' },
 		{ key: 'fixture_part', label: 'Fixture part number' },
 		{ key: 'fixture_serial', label: 'Fixture serial number' },
@@ -35,13 +39,19 @@
 		{ key: 'orientation', label: 'Orientation' },
 		{ key: 'notes', label: 'Mounting notes' }
 	];
+	/** A wrong field in the closed part opens it: an outline nobody sees says nothing. */
+	const wrongInside = $derived(MORE.some((f) => wrong.includes(f.key)));
+	let more = $state(untrack(() => wrongInside));
+	$effect(() => {
+		if (wrongInside) more = true;
+	});
 </script>
 
-{#snippet texts(fields: { key: Key; label: string }[])}
+{#snippet texts(fields: { key: IdentityKey; label: string }[])}
 	{#each fields as f (f.key)}
 		<div class="tf">
 			<label class="lbl" for="{idPrefix}-{f.key}">{f.label}</label>
-			<input id="{idPrefix}-{f.key}" class="field" class:ask={f.key === 'serial' && noSerial} bind:value={d[f.key]} placeholder={f.key === 'design' ? model.host.article || undefined : undefined} {disabled} autocomplete="off" data-testid="{idPrefix}-{f.key}" />
+			<input id="{idPrefix}-{f.key}" class="field" class:ask={f.key === 'serial' && noSerial && !wrong.length} aria-invalid={wrong.includes(f.key) || undefined} aria-describedby={wrong.includes(f.key) ? saidIn : undefined} bind:value={d[f.key]} placeholder={f.key === 'design' ? model.host.article || undefined : undefined} {disabled} autocomplete="off" data-testid="{idPrefix}-{f.key}" />
 		</div>
 	{/each}
 {/snippet}
@@ -50,7 +60,7 @@
 	<div class="aq-fields">{@render texts(MAIN)}</div>
 	<p class="help">The article on the station now. Left blank, the design is the test article {model.host.places.article}. A blank field is not stated, and only what is stated can be compared.</p>
 	{#if noSerial}<p class="help ask-why" data-testid="{idPrefix}-no-serial">Without a serial number nothing can say later that it is the same unit: a check then gives no verdict of its own, and Start at Level is not offered.</p>{/if}
-	<details>
+	<details bind:open={more}>
 		<summary>Fixture, Mounting and Amplifier Settings</summary>
 		<div class="aq-fields">
 			{@render texts(MORE)}

@@ -56,7 +56,7 @@
 			<thead><tr><th>Gauge</th><th class="num">Difference</th><th class="num">At</th><th>Against the Gates</th></tr></thead>
 			<tbody>
 				{#each gauges as g (g.channel)}
-					{@const w = gaugeReadingWords(g, gates as unknown as MimoModelGates)}
+					{@const w = gaugeReadingWords(g, gates as unknown as MimoModelGates, reading)}
 					<tr><td>{g.label}</td><td class="num">{g.worst ? share(g.worst.value) : '-'}</td><td class="num">{g.worst ? `${formatNumber(g.worst.center_hz)} Hz` : '-'}</td><td><ModelMark mark={w.mark} word={w.word} /></td></tr>
 				{/each}
 			</tbody>

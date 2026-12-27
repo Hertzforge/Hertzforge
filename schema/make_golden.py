@@ -1081,7 +1081,9 @@ MODEL_LOADED = {
     'history': MODEL_LEDGER, 'refresh': {'used': None, 'problem': None}, 'not_checked': [],
     'time': MODEL_TIMES, 'burst': MODEL_BURST, 'playing': None,
     'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
-    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5,
+              'checked': 0},
+    'climb': None,
     'outside': {
         'band_hz': None, 'overall_db': {'asked': 0, 'measured': -20.1},
         'gauges': [{'model_channel': 1, 'asked': 2.6, 'highest': 0.28}],
@@ -1258,7 +1260,9 @@ MODEL_PREVIEW = {
              'software': '0.1.54'},
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
-    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None,
+              'checked': 0},
+    'climb': None,
     'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD]},
     'comparison': {
         'run_id': 'm-0003',
@@ -7594,6 +7598,7 @@ def _mf_burst(n: int, asked_db: float, share: float, verdict: dict, over_db: flo
         'n': n, 'asked_db': asked_db, 'response_db': _MF_CEILING_DB + asked_db, 'kind': 'ladder',
         'outcome': {'what': 'completed', 'message': 'Played to its level.', 'worst': None},
         'reached_db': asked_db, 'stages_db': [-12.0, -6.0, -3.0, 0.0], 'time_s': 37.0,
+        'level': n, 'measured_db': _MF_CEILING_DB + asked_db + 0.5,
         'ceiling_s': 5.75 * n,
         'controls': [{'channel': c, 'asked_rms': at, 'predicted_rms': at, 'measured_rms': at * 1.0625,
                       'error_rms_db': 0.75, 'largest_error_db': -2.5, 'largest_error_hz': 143.0}
@@ -7620,7 +7625,8 @@ _MF_SMOOTH = {'what': 'level_dependent', 'label': 'Level Dependent and Smooth',
               'half_step': False}
 _MF_ABRUPT = {**_MF_SMOOTH, 'what': 'abrupt', 'label': 'Abrupt',
               'message': 'The response changed by more than a smooth change with level explains.',
-              'reasons': ['Resonance 1 moved -4.96 percent in one step.'], 'share_of_bound': 1.75}
+              'reasons': [('Resonance 1 at 143.0 Hz moved -4.96 percent in one step, seen most '
+                             'at gauge 1.')], 'share_of_bound': 1.75}
 
 
 def _mf_coming(*rungs: tuple[float, str]) -> list[dict]:
@@ -8471,7 +8477,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.6', 'working_s': 2.0}) + '\n')
+         'interface': '1.7', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

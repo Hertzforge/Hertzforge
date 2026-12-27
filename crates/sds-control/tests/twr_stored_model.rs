@@ -163,6 +163,7 @@ async fn a_model_is_read_onto_twrs_own_lines_or_refused() {
         (2 * NPTS, BAND),
         (NPTS / 2, (BAND.0 + 8.0, BAND.1 - 8.0)),
         (NPTS / 2, BAND),
+        (NPTS / 2, (BAND.0, BAND.1 + 8.0)),
     ] {
         c.configure(on_lines(nfft, band)).await;
         let ask = stored_model::preview_of(&b.load(&hash, "step"));
@@ -172,13 +173,15 @@ async fn a_model_is_read_onto_twrs_own_lines_or_refused() {
         said.push(step);
     }
     // The model's own lines; lines between them, its resonances being wide enough; and
-    // coarser ones inside its band.
-    for step in &said[..3] {
+    // coarser ones, inside its band and to both ends of it.
+    for step in &said[..4] {
         assert_eq!(step["allowed"], true, "{step}");
     }
-    // A coarser line at the very edge reaches past what the model knows.
-    let refused = &said[3]["refusal"]["reason"];
-    assert_eq!(refused, "model_incomplete_lines", "{}", said[3]);
+    // Past the end of its band, the lines it lacks are named with what to change.
+    let refused = &said[4]["refusal"];
+    assert_eq!(refused["reason"], "model_incomplete_lines", "{refused}");
+    let words = refused["message"].as_str().unwrap();
+    assert!(words.contains("give the test a band"), "{words}");
 
     // Read between its lines, the model gives the first drive that identifying on those
     // lines gives.
@@ -334,7 +337,9 @@ async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_small_drifts_add_up_to_a_change() {
-    stored_model::many_small_drifts_add_up_to_a_change(&TWR, auto).await;
+    // Steps a little larger than the other modules': the check burst of this one is noisier, and
+    // no refresh is made of a drift that leaves a band noise alone could make.
+    stored_model::many_small_drifts_add_up_to_a_change(&TWR, auto, 0.997).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

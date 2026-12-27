@@ -326,7 +326,7 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     let mut blocks = rebuilt(&m);
     let extra = blocks.f64s(&[2], &[1.0, 2.0]).unwrap();
     let mut header: Value = serde_json::from_str(m.text()).unwrap();
-    header["format_minor"] = json!(2);
+    header["format_minor"] = json!(3);
     header["levels"][0]["later"] = serde_json::to_value(extra).unwrap();
     header["novel"] = json!({"a": null});
     header["void"] = json!(null);
@@ -771,17 +771,26 @@ fn a_coarser_grid_averages_and_a_finer_one_is_refused() {
             let coarse = m.on_grid(level, 8.0 * times as f64).unwrap();
             let fine = m.response(level).unwrap().frf;
             let auto = m.autospectra(level).unwrap();
-            let mut covered = 0;
+            let (mut covered, mut ends) = (0, 0);
             for (k, &is) in coarse.covered.iter().enumerate() {
                 let center = (coarse.first_line + k) * times;
-                // Stored lines are 3 to 22; one line is needed on either side.
-                assert_eq!(is, center > 3 && center < 22, "{center}");
-                assert_eq!(coarse.frf.get(k, 0, 0).re.is_nan(), !is);
-                assert_eq!(coarse.coherence[0].as_ref().unwrap()[k].is_nan(), !is);
-                if !is {
+                // Stored lines are 3 to 22. At an end there is nothing on one side, so the
+                // model's own line there is the answer.
+                assert!(is, "{center}");
+                assert!(!coarse.frf.get(k, 0, 0).re.is_nan());
+                assert!(!coarse.coherence[0].as_ref().unwrap()[k].is_nan());
+                covered += 1;
+                if center == 3 || center == 22 {
+                    ends += 1;
+                    for i in 0..3 {
+                        let at = center - 3;
+                        assert!(close(coarse.frf.get(k, i, 1), fine.get(at, i, 1), 1e-9));
+                        let own = auto[i].as_ref().unwrap()[at];
+                        let got = coarse.autospectra[i].as_ref().unwrap()[k];
+                        assert!((got - own).abs() < 1e-12 * own);
+                    }
                     continue;
                 }
-                covered += 1;
                 for i in 0..3 {
                     for j in 0..2 {
                         let at = |o: usize| fine.get(center - 4 + o, i, j) * weights[o];
@@ -794,7 +803,7 @@ fn a_coarser_grid_averages_and_a_finer_one_is_refused() {
                     assert!((got - want).abs() < 1e-12 * want);
                 }
             }
-            assert!(covered >= 5);
+            assert!(covered >= 5 && ends == 1);
         }
     }
     // A line made from one that is not complete is not covered.
@@ -802,7 +811,7 @@ fn a_coarser_grid_averages_and_a_finer_one_is_refused() {
     for (k, &is) in coarse.covered.iter().enumerate() {
         let center = (coarse.first_line + k) * 2;
         // Complete to grid line 12, valid from grid line 4.
-        assert_eq!(is, center > 4 && center < 12, "{center}");
+        assert_eq!(is, (4..12).contains(&center), "{center}");
     }
 }
 
@@ -845,6 +854,10 @@ fn an_average_weighs_each_line_by_its_drive() {
     let mut apart = 0.0f64;
     for k in (0..coarse.covered.len()).filter(|&k| coarse.covered[k]) {
         let center = (coarse.first_line + k) * 2 - 3;
+        // At an end of the band there is a line on one side only, and the end line is its own.
+        if center == 0 || center == 19 {
+            continue;
+        }
         let w = [0.5, 1.0, 0.5];
         let sum =
             |of: &dyn Fn(usize) -> C64| -> C64 { (0..3).map(|o| of(center - 1 + o) * w[o]).sum() };
@@ -898,7 +911,7 @@ fn every_listed_bad_model_is_refused() {
 /// minor version, and the refusal says where it is.
 #[test]
 fn a_list_is_not_taken_for_an_object() {
-    for minor in [0, 1, 2] {
+    for minor in [0, 1, 2, 3] {
         for (path, list) in [
             ("/identity/unit", json!(["x"])),
             ("/provenance/measured", json!([1.0, 0])),

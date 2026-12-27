@@ -178,7 +178,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.4` and the analysis service `1.6`. `1.1` added sequences,
+The control service sends `2.5` and the analysis service `1.7`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -222,6 +222,17 @@ Classical Shock, a refusal alone before, and `schedule_before_end` of MIMO Sine.
 identification `trusted_frac` is null where no line of the band was judged. It also titles a view of
 MIMO Shock's **Control, channel** *n*, which was **Pulse** *n*, and Classical Shock's
 `identification.nfft` is 8192 where it is not given, which was 2048.
+The control service's `2.5` adds, to a stored model's preview and status, `level.checked` (the level
+a check compares with) and `climb` (what the climb that made the model met: its `abrupt` levels, each
+with `from_ceiling_db`, and how its `closing` survey read); to a Model Finder burst `level` (the level
+of the model it left) and `measured_db`; to a check's `decided` the value `resonance_moved` of `by`,
+and `resonance`, the one that moved, which keeps a verdict from Current; and to a check's `reading`
+and `decided`, `bands_not_judged`, the bands that noise alone could make read as they do. The gates
+judge the other bands, so `worst_third_octave` and `worst_band_noise` are of those, and a check with
+such bands is `not_judged_burst` where a resonance is in one, too many are or the model names no
+resonances, unless it reads `changed` (`docs/article-model.md`).
+The analysis service's `1.7` adds `from_ceiling_db` to each abrupt level of the `climb` of
+`article_model.read`.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -2327,7 +2338,7 @@ header has them, and for a random level `directions`: over every line, how many 
 hashes do not match is refused. `ignored` lists the members of a later minor version that this
 service does not know, empty otherwise, and a client says so. `climb` is there for a model a climb
 made: `ended` and `ended_words`; `abrupt`, the bursts whose response jumped, each with its
-`asked_db` (against the level reference, as a level's), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
+`asked_db` (against the level reference, as a level's), `from_ceiling_db` (the same against the run's ceiling, as the run named it), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
 for using the model; `left_out`, a sentence for each burst or survey the end of the run broke off, which the model has no reading of; `notes`, which say who released a hold and how the closing survey came out; `typed_words`, the ceiling a person typed for the article and the highest level played, null when nobody typed one; and `means`, what the levels do not certify.
 
 `article_model.response` forms the frequency response at `level`, or at the level that reached the
@@ -2382,8 +2393,8 @@ the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
   `whole`, from the first to the last. `told_percent` is the smallest change of frequency the
   two levels can tell, and `changed` whether this one is that large; both are null for a model
   that does not say how fine its readings are. A client states no smaller change. `damping_ratio`
-  is the difference of the two readings, and no model says how fine those are, so a client does
-  not state it as a change. A level's `state` is
+  is the difference of the two readings. Damping is read no finer than the frequency: under
+  `told_percent / 100` that difference is not told. A level's `state` is
   `found`, `none_found` when its table is empty or `not_made` when it has none; `made` is false when
   no level has a table, which a client says in place of an empty plot.
 - `article_model.exposure` is the time the article was driven: `rows` for each level and for each
@@ -4632,7 +4643,8 @@ each change of it:
 |---|---|
 | `path`, `content_hash`, `ledger`, `source`, `design`, `unit` | The model: its folder, its hash, the ledger beside it, and what it says of itself |
 | `history` | What that ledger said when the model was loaded, and once a run is armed when it was, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
-| `level` | The level read: `{"index","of","overall_db","chosen","asked_db"}`, `chosen` `highest` or `nearest` |
+| `level` | The level read: `{"index","of","overall_db","chosen","asked_db","checked"}`, `chosen` `highest` or `nearest`. `index` counts from 0, as the model's own list does. `checked` is the level a check compares with: the model's reference level, which for a model a climb made is its survey |
+| `climb` | What the climb that made the model met, or `null` for a model no climb made: `{"abrupt","closing"}`. `abrupt` lists the levels where the response jumped, `{"level","asked_db","from_ceiling_db","reasons"}`; `closing` is how the closing survey read when the model was stored, `{"state","changed"}`, or `null` |
 | `outside` | Where this test asks for more than was measured, `{"band_hz","overall_db","gauges","message"}`, or null |
 | `lines` | `{"known","band"}`: the test's lines the model knows, and all of them |
 | `gates` | `{"current_below","changed_above","basis"}`, `basis` `repeat` (from the model's own repeated survey) or `floor` |
@@ -4650,11 +4662,13 @@ each change of it:
 | `refresh`, `not_checked`, `time`, `burst`, `playing` | As in "Random Stored Models" above. `burst` has besides `drives`, each drive's `{"channel","rms","peak"}`; `drive_v` is the loudest of them, and `seconds` is this station's own once the run is armed |
 
 `decided` is the number a verdict was decided on, and the one to show beside it:
-`{"by","value","center_hz","channel"}`, or null when nothing was read. `value` is the larger of the
+`{"by","value","center_hz","channel","resonance"}`, or null when nothing was read. `value` is the larger of the
 reading's worst third-octave band and its worst gauge's, at `center_hz`; `channel` is that gauge, or
 null when the value is of all the gauges together. `by` is `value` when the gates decided,
 `resonance` when one came or went, which reads `changed` at any value, and `gauge_not_judged` when a
-gauge could not be judged, so that a value under the lower gate reads `drifted`. The members of
+gauge could not be judged, so that a value under the lower gate reads `drifted`. By `resonance_moved`
+a resonance moved, so that such a value reads `drifted` too; `resonance` is then the one that moved
+the most, `{"mode","f_before_hz","f_after_hz","shift_percent"}`, and null otherwise. The members of
 `ledger`, `against_before` and `against_refresh` have it too.
 
 | `verdict` | What the run does |
@@ -10897,6 +10911,7 @@ Every gauge and drive is named by its channel table `index`.
 | `kind` | `ladder`, `half_step` (added after a level-dependent step) or `retry` (after a hold or a cut) |
 | `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `lowered` (a person lowered the ceiling under it); `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
 | `reached_db` | The level it ended at, under the ceiling; null when it was never played |
+| `level`, `measured_db` | The level of the model it left, counted from 0, the survey, and what the controls measured there against the highest test, as the stored model states it; null when it left none |
 | `stages_db` | The levels it entered by, dB under the one asked |
 | `time_s`, `ceiling_s` | Seconds driven, and as seconds at the ceiling |
 | `controls` | Prediction against measurement, per control: `channel`, `asked_rms`, `predicted_rms`, `measured_rms`, `error_rms_db`, `largest_error_db`, `largest_error_hz`. Rms over the band at the level reached. The prediction is for the drive as it was played, or as it was meant when the burst left no level, and then the measured ones are null |
