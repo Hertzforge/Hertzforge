@@ -82,6 +82,7 @@
 			<p data-testid="setup-seed-stopped"><strong>"{table.name}" cannot fill this setup yet.</strong> {stop.lead}</p>
 			<ul>{#each stop.each as line, i (i)}<li>{line}</li>{/each}</ul>
 			{#each stop.how as line, i (i)}<p>{line}</p>{/each}
+			<p>A channel that is off is added by switching it on in the channel table. Apply the table before you take the seed again: a seed is matched to the table in use.</p>
 			{@render mapped(table.answer)}
 		{:else}
 			<p><strong>"{table.name}" needs another channel table.</strong> Nothing has changed yet.</p>

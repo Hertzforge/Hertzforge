@@ -550,7 +550,7 @@ describe('the list of what can be picked', () => {
 		const next = [row(1), row(2, { role: 'control', enabled: false, units: 'm/s²', sensitivity_mv_per_eu: 10.2, range_max: 50, polarity: 'inverted' as never, description: 'Table', physical: { device: 'D1', channel: 'ai0' } }), row(3, { role: 'control' })];
 		expect(tableChanges(next, now)).toEqual([
 			'Channel 1 (In 1): role control now, becomes monitor; measured-level abort 50 g now, becomes none',
-			'Channel 2 (Table): name In 2 now, becomes Table; role monitor now, becomes control; on or off on now, becomes off; input none now, becomes D1/ai0; sensitivity 100 mV/g now, becomes 10.2 mV/m/s²; unit g now, becomes m/s²; range 100 g now, becomes 50 m/s²; polarity positive now, becomes inverted',
+			'Channel 2 (Table): name In 2 now, becomes Table; role monitor now, becomes control; on now, will be off; input none now, becomes D1/ai0; sensitivity 100 mV/g now, becomes 10.2 mV/m/s²; unit g now, becomes m/s²; range 100 g now, becomes 50 m/s²; polarity positive now, becomes inverted',
 			'Channel 3 (In 3): a new row. Role control, on, no input, sensitivity 100 mV/g, unit g, range 100 g, polarity positive, no measured-level abort',
 			'Channel 4 (In 4): taken out of the table'
 		]);
@@ -864,6 +864,20 @@ describe('a setup seeded from a specification that is not issued', () => {
 			(host.store as Draft).setup.record.notes = '';
 			if (host.config()) expect(host.config()!.notes, 'after a reload').toBe(words);
 		});
+
+	it('says the edited channel table is not applied, where that is why no input matches', async () => {
+		const { bar, acq, analysis } = await shell();
+		const files = bar('mimo_random');
+		const { answer } = seeded('mimo_random');
+		const request = analysis.request.bind(analysis);
+		analysis.request = (async (method: string, params: Record<string, unknown> = {}) => {
+			const said = (await request(method, params)) as SeedAnswer;
+			return method === 'project.seed' ? { ...said, stopped: [{ control: '1X+', why: 'no input is at 1X+ or is called it', how: 'Name it' }] } : said;
+		}) as typeof analysis.request;
+		acq.rows[0].description = '1X+';
+		expect(await files.chooseSeed(answer.origin.object, beside(answer))).toBe(false);
+		expect(files.refused).toMatch(/apply the edited channel table first/);
+	});
 
 	it('sends the sentence in the request that configures the run', async () => {
 		const { bar, asked } = await shell();

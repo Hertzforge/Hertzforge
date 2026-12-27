@@ -58,6 +58,8 @@ export interface SetupHost {
 	locked(): string | null;
 	/** The channel table the control service holds, or null when it has not said. */
 	rows(): ChannelRow[] | null;
+	/** The channel table on the screen has edits that are not applied. */
+	tableEdited?(): boolean;
 	/** The channel table to save with the setup: the one the service holds. */
 	table(): SetupTable;
 	/**
@@ -109,7 +111,7 @@ interface Station {
 	protocol: () => string | null;
 }
 
-function stationParts(module: SetupModule, s: Station, live: () => boolean): Pick<SetupHost, 'locked' | 'rows' | 'table' | 'setTable' | 'settleTable' | 'tableUnread' | 'holdDrafts' | 'seedControls' | 'awaitSeed' | 'keepOrigin' | 'protocol'> {
+function stationParts(module: SetupModule, s: Station, live: () => boolean): Pick<SetupHost, 'locked' | 'rows' | 'tableEdited' | 'table' | 'setTable' | 'settleTable' | 'tableUnread' | 'holdDrafts' | 'seedControls' | 'awaitSeed' | 'keepOrigin' | 'protocol'> {
 	return {
 		locked: () => {
 			if (live()) return 'The run is live; the setup is locked until it ends.';
@@ -121,6 +123,7 @@ function stationParts(module: SetupModule, s: Station, live: () => boolean): Pic
 			return 'Take control first: an observer does not edit the setup.';
 		},
 		rows: () => s.acq.server?.channels ?? null,
+		tableEdited: () => s.acq.tableDirty,
 		table: () => (s.acq.server ? { rows: structuredClone($snapshot(s.acq.server.channels)), revision: s.acq.server.revision } : {}),
 		setTable: (rows, name) => applySeedTable(s.acq, rows, name),
 		settleTable: (own) => s.acq.settleTable(own),
