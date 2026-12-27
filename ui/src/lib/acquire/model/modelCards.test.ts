@@ -168,10 +168,13 @@ describe('Compare on a changed article', () => {
 			(model as unknown as { host: object }).host = Object.create(model.host, { takesRecent: { value: takesRecent } });
 			return text(render(ModelSource, { props: { model } }).body);
 		};
-		expect(shown(true)).toMatch(/With a Check Burst Without One/);
+		expect(shown(true)).toMatch(/It Plays First Drive Time With a Check Already Made/);
 		const out = shown(false);
-		expect(out).toMatch(/With a Check Burst/);
-		expect(out).not.toMatch(/Without One|Without a burst/);
+		expect(out).toMatch(/It Plays First Drive Time/);
+		// each row says what it plays: the identification's plays no check burst
+		expect(out).toMatch(/Identifies for itself, or Compare The identification About/);
+		expect(out).toMatch(/Starts from the model A check burst About/);
+		expect(out).not.toMatch(/Already Made|already made/);
 	});
 
 	it('says so when one gauge stands apart', () => {

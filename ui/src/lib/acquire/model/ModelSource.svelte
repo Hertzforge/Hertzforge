@@ -219,15 +219,15 @@
 					{#if time}
 						<h4>Drive Time Before the Schedule</h4>
 						<table class="aq-table">
-							<thead><tr><th>The Run</th><th class="num">With a Check Burst</th>{#if model.host.takesRecent}<th class="num">Without One</th>{/if}</tr></thead>
+							<thead><tr><th>The Run</th><th>It Plays First</th><th class="num">Drive Time</th>{#if model.host.takesRecent}<th class="num">With a Check Already Made</th>{/if}</tr></thead>
 							<tbody>
 								{#each timeRows(time) as t (t.id)}
-									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td>{#if model.host.takesRecent}<td class="num">{t.without}</td>{/if}</tr>
+									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td>{t.plays}</td><td class="num">{t.burst}</td>{#if model.host.takesRecent}<td class="num">{t.without}</td>{/if}</tr>
 								{/each}
 							</tbody>
 						</table>
 						<p class="aq-small" data-testid="model-time-message">{time.message}</p>
-						{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It is read again for this run, and must read Current. You ask for it when the run holds.</p>{/if}
+						{#if model.host.takesRecent}<p class="help">With a check already made no burst plays: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It is read again for this run, and must read Current. You ask for it when the run holds.</p>{/if}
 					{/if}
 				</section>
 			{/if}

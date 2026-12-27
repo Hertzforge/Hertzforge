@@ -288,10 +288,10 @@ export function seconds(s: number): string {
  * How long the drive plays before the test's own schedule, by the way the run starts. A check made a
  * moment before, at the end of the last test, stands for the burst and plays nothing.
  */
-export function timeRows(t: ModelTimes): { id: string; label: string; burst: string; without: string }[] {
+export function timeRows(t: ModelTimes): { id: string; label: string; /** What the drives play. */ plays: string; burst: string; without: string }[] {
 	return [
-		{ id: 'identify', label: 'Identifies for itself, or Compare', burst: seconds(t.identification_s), without: seconds(t.identification_s) },
-		{ id: 'model', label: 'Starts from the model', burst: seconds(t.check_burst_s), without: seconds(0) }
+		{ id: 'identify', label: 'Identifies for itself, or Compare', plays: 'The identification', burst: seconds(t.identification_s), without: seconds(t.identification_s) },
+		{ id: 'model', label: 'Starts from the model', plays: 'A check burst', burst: seconds(t.check_burst_s), without: seconds(0) }
 	];
 }
 
@@ -632,9 +632,10 @@ export function checkedWords(l: ModelStatus['level']): string | null {
 	return l.checked === undefined || l.checked === l.index ? null : `Level ${l.checked}, the model's survey. A louder level is measured with a drive shaped to the article, which reads a narrow resonance otherwise.`;
 }
 
+/** The level read, of those stored, by the model's own number, counted from 0 as its page and Model Finder count. */
 export function levelWords(m: Pick<ModelStatus, 'level'>): string {
 	const l = m.level;
-	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;
+	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`} of the ${l.of} stored`;
 	return `${of}, ${signed(l.overall_db, 1)} dB from the model's own reference`;
 }
 
