@@ -4,6 +4,7 @@
 	 * happen before a run can start (each item one click from where it is fixed), the test's
 	 * shape as the service checked it, and where the setup stands on the service.
 	 */
+	import { counted } from '$lib/viz/format';
 	import { STATE_WORDS } from '../words';
 	import { startHold } from '../setupFlow';
 	import { heldFrom } from '../setupFiles/setupFile';
@@ -36,6 +37,7 @@
 		})
 	);
 	const missing = $derived(missingList(sections));
+	const warnings = $derived(sections.reduce((n, s) => n + s.warnings, 0));
 	const check = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null);
 	const status = $derived(mimo.setupStatus);
 	const run = $derived(mimo.status);
@@ -52,7 +54,7 @@
 				Checking
 			{:else if missing.length === 0}
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M4.2 7.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Setup complete
+				Setup complete{warnings ? `; ${counted(warnings, 'warning')} to read` : ''}
 			{:else}
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
 				{missingWords(missing.length)}

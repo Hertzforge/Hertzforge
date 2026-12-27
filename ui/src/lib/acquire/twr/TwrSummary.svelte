@@ -5,7 +5,7 @@
 	 * the plays, feasibility); and what is left to fix, each a click from its section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { runChannels, TWR_SECTIONS, type TwrSetupSection } from './twrSetup';
 	import type { TwrStore } from './twrStore.svelte';
 
@@ -18,6 +18,7 @@
 	const d = $derived(twr.setup);
 	const dry = $derived(twr.check && twr.checkedKey === twr.key ? twr.check.derived : null);
 	const todo = $derived(TWR_SECTIONS.filter((s) => twr.counts[s.id].errors > 0));
+	const warned = $derived(TWR_SECTIONS.some((s) => twr.counts[s.id].warnings > 0));
 	const ch = $derived(runChannels(twr.rows));
 	const facts = $derived(d.facts && d.facts.sha256 === d.reference.sha256 ? d.facts : null);
 	const num = (v: number, unit: string) => (Number.isFinite(v) ? `${formatNumber(v, 4)} ${unit}` : '-');
@@ -59,9 +60,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(TWR_SECTIONS.map((s) => ({ label: s.label, warnings: twr.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>
