@@ -72,8 +72,8 @@ from .whole_steps import all_whole
 
 SOURCE = Param('source', 'Amplitude against frequency', 'enum',
                options_from='objects:sine_level|sine_level_set|sine_sweep_specification')
-MORE = Param('more', 'With', 'string', default='', multiline=True)
-AMPLITUDE = Param('amplitude', 'A table that does not say is', 'enum', default='stated', options=(
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='', multiline=True)
+AMPLITUDE = Param('amplitude', 'Amplitudes of a table that does not say', 'enum', default='stated', options=(
     Option('stated', 'Not known: say so and stop'), Option('peak', 'Peak'),
     Option('rms', 'RMS'), Option('peak to peak', 'Peak to peak')))
 LOW = Param('band_low', 'Limit from (0: the band every source covers)', 'number', default=0.0,
@@ -501,7 +501,7 @@ def shape_sine(project: Any, params: Resolved) -> list[dict]:
         mean = float(np.trapezoid(over, np.log(f)) / np.log(f[-1] / f[0]))
         short = made.band[0] > under.band[0] * (1 + 1e-6) or \
             made.band[1] < under.band[1] * (1 - 1e-6)
-        base = re.sub(r' Sine Limit(?= \(\d+\)$|$)', '', name)
+        base = re.sub(r'(?<=\bSine) Limit(?= \(\d+\)$|$)', '', name)
         added = _kept(project, step, name, after(base, 'Sine Profile'), made,
                       dofs, 'shape_sine', f'shaped over {name}')
         step.quality = [{'record': name, **_keys(made),

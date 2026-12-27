@@ -230,7 +230,7 @@ describe('what a field says before it is run', () => {
 
 	it('shows what is offered beside its field, to be taken by hand', () => {
 		const html = formWith({ offers: { words: '20 to 2000 Hz' }, ontake: () => {} });
-		expect(html).toMatch(/data-testid="param-words-offer"[\s\S]*?20 to 2000 Hz[\s\S]*?Use this/);
+		expect(html).toMatch(/data-testid="param-words-offer"[\s\S]*?20 to 2000 Hz[\s\S]*?Use This/);
 	});
 
 	it('gives each field its name, and the note, the reason it is empty and what is wrong as its description', () => {

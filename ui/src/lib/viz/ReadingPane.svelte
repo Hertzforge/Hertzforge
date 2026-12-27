@@ -36,7 +36,7 @@
 					{#if row.each}
 						<ul>{#each row.each as one, k (k)}<li>{one.value}{#if one.times > 1} <span class="times">({one.times} times)</span>{/if}</li>{/each}</ul>
 					{:else}
-					<span class="value" class:num={isNumber(row.value)}>{valueText(row.value)}</span>{#if row.unit}<span class="unit">{row.unit}</span>{/if}
+					<span class="value" class:num={isNumber(row.value)}>{valueText(row.value)}</span>{#if row.unit}{' '}<span class="unit">{row.unit}</span>{/if}
 					{/if}
 				</dd>
 				{#if row.status !== 'info'}<dd class="status"><StatusMark status={row.status} /></dd>{/if}
@@ -88,7 +88,7 @@
 	}
 
 	.unit {
-		margin-left: 4px;
+		margin-left: 2px;
 		font-size: var(--text-xs);
 		color: var(--text-3);
 	}

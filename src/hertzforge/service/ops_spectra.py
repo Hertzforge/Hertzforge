@@ -64,7 +64,7 @@ DIAGONAL = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd|sp
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 OCTAVE_KEEP = Param('keep', 'Add the banded object (else the preview)', 'boolean',
                     default=False)
-RECORDS = Param('records', 'Records', 'string', default='')
+RECORDS = Param('records', 'Records (blank: all)', 'string', default='')
 AT = Param('frequency', 'At', 'number', default=None, unit='Hz', min=0.0, step=1.0)
 TONE_WINDOW = Param('window', 'Window', 'enum', default='averaged', options=(
     Option('averaged', 'As averaged'), Option('hann', 'Hann'), Option('flattop', 'Flat top'),

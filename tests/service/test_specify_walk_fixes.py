@@ -370,7 +370,10 @@ def test_a_field_of_lines_says_so_and_what_a_line_holds():
     ('Flight 1 Screened', 'Screened', 'Flight 1 Screened'),
     ('Flight 1 Screened (2)', 'Screened', 'Flight 1 Screened'),
     ('Run 1 Reference (Levels Only)', 'Reference (Buzz Test)', 'Run 1 Reference (Buzz Test)'),
-    ('Unscreened', 'Screened', 'Unscreened Screened')])
+    ('Unscreened', 'Screened', 'Unscreened Screened'),
+    ('Sine', 'Sine Limit', 'Sine Limit'),
+    ('Truck Sine', 'Sine Profile', 'Truck Sine Profile'),
+    ('Cosine', 'Sine Limit', 'Cosine Sine Limit')])
 def test_what_was_done_is_said_once_in_a_name(source, what, name):
     assert after(source, what) == name
 

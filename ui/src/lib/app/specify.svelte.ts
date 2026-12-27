@@ -4,7 +4,7 @@
  * stages are, what each offers and what waits; nothing of a derivation is worked out here.
  */
 import { holdsNothing, objectKinds, optionsFor, defaultValues, readIn, rescaled, rescaledQuantities, validate, validateAll, waitsFor, withUnit, withUnitsSent, type ParamValue, type ParamValues } from '$lib/forms/params';
-import { asSentence, plainLabel, refusedAsked, refusedFields } from '$lib/forms/told';
+import { asSentence, plainLabel, putRight, refusedAsked, refusedFields } from '$lib/forms/told';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type { LifeEvent, OperationDescriptor, OpResult, ParamDescriptor, ProjectChildren, ProjectObject, ReadingRow, ReadingView, Series, Shown, View } from '$lib/protocol/types';
 import type { SourceMark } from '$lib/viz/apartLook';
@@ -191,6 +191,11 @@ export class SpecifyState {
 	private readOf = $state.raw<unknown>(null);
 	/** The environment and event the form was opened at. */
 	private at = '';
+	/** The event the form on show was opened at. */
+	private formAt = '';
+	private get here(): string {
+		return JSON.stringify([this.environment?.name, this.event?.name]);
+	}
 	/** Which of the projects opened that was in (`project.replaced`). */
 	private inProject = 0;
 
@@ -498,7 +503,7 @@ export class SpecifyState {
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
 		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
@@ -794,9 +799,9 @@ export class SpecifyState {
 	/** Why Apply or Preview did nothing: the fields to put right, by their labels, some of which may be out of sight; null before it was tried. */
 	get stopped(): string | null {
 		if (!this.tried || this.running) return null;
-		const labels = this.formParams.filter((p) => this.errors[p.name]).map(plainLabel);
-		if (!labels.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
-		return labels.length ? `Nothing was run. Put right first: ${labels.join('; ')}.` : null;
+		const wrong = this.formParams.filter((p) => this.errors[p.name]);
+		if (!wrong.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
+		return putRight(wrong);
 	}
 
 	/** What is open and does not block the issue: the form lists it, and is run only by a person who says so. Asked once nothing blocks it. */
@@ -824,7 +829,7 @@ export class SpecifyState {
 	get refusedAt(): string | null {
 		if (!this.runError || !Object.keys(this.refusedWhere(this.runError)).length) return null;
 		const names = Object.keys(this.refusals);
-		return names.length ? `Nothing was run. Put right first: ${this.formParams.filter((p) => names.includes(p.name)).map(plainLabel).join('; ')}.` : '';
+		return putRight(this.formParams.filter((p) => names.includes(p.name))) ?? '';
 	}
 
 	/** What the service refused was of the form as it was, and a value has been changed since. */
@@ -937,9 +942,9 @@ export class SpecifyState {
 		if (Object.keys(free).length) this.values = { ...this.values, ...free };
 		if (settled) this.settledAs = this.asked();
 	}
-	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	/** What the form cannot be sent without and does not hold yet, in words. */
 	get waiting(): string | null {
-		return waitsFor(this.formParams, this.values);
+		return waitsFor(this.formParams, this.values, this.required);
 	}
 
 	/** The fields that hold what the app put there, while nobody has worked in them. */
@@ -1367,7 +1372,7 @@ export class SpecifyState {
 		// what would run was listed for the project as it was, and is another list now
 		if (this.flow?.preview && this.flowOf !== project) this.closeFlow();
 		const [life, event, record] = [this.environment, this.event, this.record];
-		const at = JSON.stringify([life?.name, event?.name]);
+		const at = this.here;
 		if (another) {
 			this.inProject = this.app.project.replaced;
 			if (this.at) {
@@ -1387,7 +1392,8 @@ export class SpecifyState {
 		}
 		// a form opened at another event, or in a project since closed, is not this one's
 		if (at !== this.at) {
-			this.opId = null;
+			// one opened here before the stages were read is
+			if (this.formAt !== at) this.opId = null;
 			if (this.at) [this.read, this.superseded] = [NOTHING, []];
 		}
 		this.at = at;
@@ -1478,6 +1484,7 @@ export class SpecifyState {
 	openOp(id: string, given: ParamValues = {}): void {
 		this.stash();
 		this.opId = id;
+		this.formAt = this.here;
 		this.byStage = false;
 		this.tried = false;
 		this.runError = null;
@@ -2297,7 +2304,7 @@ export class SpecifyState {
 				!asksWhere(p) &&
 				p.name !== this.op?.commits &&
 				!(this.readsSeveral && ['source', 'more'].includes(p.name)) &&
-				belongs(p, this.values) &&
+				belongs(p, this.values, this.params) &&
 				(was[p.name] !== p.default || this.again?.chosen.find((c) => c.key === p.name)?.by === 'PERSON')
 		);
 		return Object.fromEntries(kept.map((p) => [p.name, was[p.name]]));
@@ -2316,10 +2323,15 @@ export class SpecifyState {
 	private countsListed = $state.raw<{ op: string; answer: unknown; values: ParamValues; picked: string } | null>(null);
 	/** The form as it was last run or previewed, whatever came of it. */
 	private lastAsked = '';
-	/** The list of counts on show is for other values than the form holds now: `asks` where a choice was changed, for which it is asked again by itself. */
+	/** The preview on show, and the form as it was asked for. */
+	private previewShown = $state.raw<{ op: string; answer: unknown; of: string } | null>(null);
+	/** The preview on show is for other values than the form holds now: `asks`, of a list of counts, where a choice was changed, for which it is asked again by itself. */
 	get listOld(): { asks: boolean } | null {
 		const listed = this.countsListed;
-		if (!listed || listed.op !== this.opId || listed.answer !== this.result) return null;
+		if (!listed || listed.op !== this.opId || listed.answer !== this.result) {
+			const shown = this.previewShown;
+			return shown && shown.op === this.opId && shown.answer === this.result && shown.of !== this.asked() ? { asks: false } : null;
+		}
 		const sources = listed.picked !== JSON.stringify(this.picked);
 		const changed = this.formParams.filter((p) => !asksCount(p) && !Object.is(listed.values[p.name], this.values[p.name]));
 		if (!sources && !changed.length) return null;
@@ -2434,6 +2446,7 @@ export class SpecifyState {
 			if (preview || !res.project || this.print(res.project.objects) === this.print(this.objects)) this.accountOf = { result: this.result, objects: this.print(this.objects) };
 			if (preview) {
 				this.previewedAs = of;
+				this.previewShown = { op: op.id, answer: this.result, of };
 				if (this.formParams.some(asksCount)) this.countsListed = { op: op.id, answer: this.result, ...was };
 				return;
 			}

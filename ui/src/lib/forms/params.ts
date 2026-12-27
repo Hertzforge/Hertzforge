@@ -213,21 +213,23 @@ export function validate(p: ParamDescriptor, value: unknown, units = false): str
 	}
 }
 
-/** Whether the choice made in the form leaves a field in it: one no choice governs, or one the choice made is listed with. */
-export function shownNow(p: ParamDescriptor, values: ParamValues): boolean {
-	return !p.shown_with || p.shown_with.slice(1).includes(values[p.shown_with[0]]);
+/** Whether the choice made in the form leaves a field in it: one no choice governs, or one the choice made is listed with. With the form's `params`, a choice that is itself left out leaves out what waits on it. */
+export function shownNow(p: ParamDescriptor, values: ParamValues, params: ParamDescriptor[] = []): boolean {
+	if (!p.shown_with) return true;
+	const by = params.find((each) => each.name === p.shown_with![0]);
+	return p.shown_with.slice(1).includes(values[p.shown_with[0]]) && (!by || shownNow(by, values, params));
 }
 
 /** The values as they are sent: a field out of sight that holds nothing usable goes as its default, since no one can see it to mend it. */
 export function sendable(params: ParamDescriptor[], values: ParamValues, units = false): ParamValues {
-	const mended = params.filter((p) => p.name in values && !shownNow(p, values) && validate(p, values[p.name], units));
+	const mended = params.filter((p) => p.name in values && !shownNow(p, values, params) && validate(p, values[p.name], units));
 	return mended.length ? { ...values, ...Object.fromEntries(mended.map((p) => [p.name, defaultValues([p])[p.name]])) } : values;
 }
 
 export function validateAll(params: ParamDescriptor[], values: ParamValues, units = false): Record<string, string> {
 	const errors: Record<string, string> = {};
 	for (const p of params) {
-		if (!shownNow(p, values)) continue;
+		if (!shownNow(p, values, params)) continue;
 		const e = validate(p, values[p.name], units);
 		if (e) errors[p.name] = e;
 	}
@@ -440,10 +442,12 @@ export function rescaled(params: ParamDescriptor[], values: ParamValues, ratio: 
 	return out;
 }
 
-/** The choices a form cannot be sent without that nobody has made yet, in words; null where there are none. */
-export function waitsFor(params: ParamDescriptor[], values: ParamValues): string | null {
-	const open = params.filter((p) => p.type === 'enum' && p.default === undefined && !p.optional && (!p.options_from || optionsFor(p).length > 0) && !optionsFor(p).some((o) => o.value === values[p.name]));
-	return open.length ? `Still to choose: ${open.map((p) => `"${p.label.replace(/ \(.*\)$/, '')}"`).join('; ')}.` : null;
+/** What a form cannot be sent without and does not hold yet, in words: a choice nobody has made, and a field of `required` left blank; null where there is none. */
+export function waitsFor(params: ParamDescriptor[], values: ParamValues, required: string[] = []): string | null {
+	const unmade = (p: ParamDescriptor) => (required.includes(p.name) || (p.default === undefined && !p.optional)) && (!p.options_from || optionsFor(p).length > 0) && !optionsFor(p).some((o) => o.value === values[p.name]);
+	const blank = (p: ParamDescriptor) => required.includes(p.name) && (holdsNothing(values[p.name]) || String(values[p.name]).trim() === '');
+	const open = params.filter((p) => (p.type === 'enum' ? unmade(p) : blank(p)));
+	return open.length ? `Still needed: ${open.map((p) => `"${p.label.replace(/ \(.*\)$/, '')}"`).join('; ')}.` : null;
 }
 
 /** Keep values that are still valid after the descriptor or the project's objects change; reset the rest. */

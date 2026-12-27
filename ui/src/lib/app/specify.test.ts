@@ -497,6 +497,17 @@ describe('a count of breakpoints', () => {
 		expect(s.listOld).toBeNull();
 	});
 
+	it('says of any preview left on show that a value was changed since', async () => {
+		const op = { ...KEPT, params: [{ name: 'floor_db', label: 'Floor', type: 'number', default: 1 }] };
+		const { s } = await open(op);
+		await s.run(true);
+		expect(s.listOld).toBeNull();
+		s.values.floor_db = 2;
+		expect(s.listOld).toEqual({ asks: false });
+		s.values.floor_db = 1;
+		expect(s.listOld).toBeNull();
+	});
+
 	it('is asked for once for a choice the service refuses, and not over and over', async () => {
 		let refuses = false;
 		const op = { ...KEPT, params: [...KEPT.params, { name: 'shape', label: 'Shape', type: 'enum', default: 'log', options: [{ value: 'log', label: 'Log' }, { value: 'step', label: 'Steps' }] }] };
@@ -2446,7 +2457,7 @@ describe('the form that signs a tailoring policy', () => {
 	it('opens with neither chosen, says what it waits for, and signs nothing', async () => {
 		const { s, runs } = await open();
 		expect(s.values.two_people).toBe('');
-		expect(s.waiting).toBe('Still to choose: "Who gives the two signatures of a series".');
+		expect(s.waiting).toBe('Still needed: "Who gives the two signatures of a series".');
 		await s.run();
 		expect(runs).toEqual([]);
 		expect(s.stopped).toBe('Nothing was run. Put right first: Who gives the two signatures of a series.');
@@ -2766,6 +2777,15 @@ describe('the origin of a source', () => {
 		s.setOrigin('Cruise', 'Model');
 		expect([s.opId, s.values.name, s.values.origin]).toEqual([ORIGIN.id, 'Model', 'simulated']);
 		expect(s.formParams.find((p) => p.name === 'name')).toMatchObject({ type: 'enum', options: [{ value: 'Flight 1' }, { value: 'Model' }] });
+	});
+	it('opens by one press at an event that is not on show', async () => {
+		const events = life.events.map((each) => (each.name === 'Landing' ? { ...each, sources: [{ object: 'Other', class: 'field', label: '' }] } : each));
+		const stages = [table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'In work', '', `project.add_environment_source, ${ORIGIN.id}`, '']), ...STAGES.slice(1)];
+		const { app, s } = await make(project({ ...life, events }, psd('Flight 1'), psd('Other')), undefined, stages);
+		app.catalog = { operations: [...app.catalog!.operations, ORIGIN] } as never;
+		s.setOrigin('Landing', 'Other');
+		await s.refresh();
+		expect([s.event?.name, s.opId, s.values.name]).toEqual(['Landing', ORIGIN.id, 'Other']);
 	});
 });
 

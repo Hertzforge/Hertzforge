@@ -144,3 +144,12 @@ export function writeShakers(rows: string[][]): string {
 		.map(([name, ...cells]) => `${clean(name)}: ${cells.flatMap((cell, i) => (clean(cell) ? [`${SHAKER_WORDS[i]} ${clean(cell)}`] : [])).join(', ')}`)
 		.join('\n');
 }
+
+/** What stopped a form, by the fields to put right; null for none. */
+export const putRight = (fields: ParamDescriptor[]): string | null => (fields.length ? `Nothing was run. Put right first: ${fields.map(plainLabel).join('; ')}.` : null);
+
+/** A long account as its first sentence and the rest, '' where it is short enough to stand whole. */
+export function opened(summary = ''): [first: string, more: string] {
+	const first = /^.{20,}?\.(?=\s+[A-Z])/.exec(summary)?.[0] ?? '';
+	return summary.length < 260 || !first ? [summary, ''] : [first, summary.slice(first.length).trim()];
+}

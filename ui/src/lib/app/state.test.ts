@@ -235,6 +235,17 @@ describe('a form that previews', () => {
 			return made;
 		}
 
+		it('says beside Apply which field stopped it, at each press', async () => {
+			const { a, runs } = await opened();
+			expect(a.stopped).toBeNull();
+			await a.run();
+			await a.run();
+			expect(a.stopped).toBe('Nothing was run. Put right first: Breakpoints, at most.');
+			expect([a.stops, runs.length]).toEqual([2, 0]);
+			a.values[limit.id].max_breakpoints = 8;
+			expect(a.stopped).toBeNull();
+		});
+
 		it('opens blank, and its preview keeps nothing and sends no count', async () => {
 			const { a, runs } = await opened();
 			expect(a.values[limit.id].max_breakpoints).toBeNaN();

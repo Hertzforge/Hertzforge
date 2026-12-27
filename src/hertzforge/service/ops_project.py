@@ -53,7 +53,7 @@ def waterfall(project: Any, params: dict[str, Any]) -> list[dict]:
                            shade_limits=params.get('limits', True))]
 
 
-RECORDS = Param('records', 'Records', 'string', default='')
+RECORDS = Param('records', 'Records (blank: all)', 'string', default='')
 LIMITS = Param('limits', 'Alarm and abort limits', 'boolean', default=True)
 
 #: the records a plot draws when none are named
@@ -178,7 +178,7 @@ def _derived(project: Any, call: Any) -> list[dict]:
 #: records picked under each, a line apiece: filled from the tree when several are picked and
 #: left off the form, blank for one
 MORE = Param('more', 'More time histories', 'string', default='')
-MORE_RECORDS = Param('more_records', 'Records of the more', 'string', default='')
+MORE_RECORDS = Param('more_records', 'Records of the more (blank: all)', 'string', default='')
 
 
 def more_histories(params: dict[str, Any]) -> list[str]:
