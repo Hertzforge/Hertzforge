@@ -630,6 +630,8 @@ export class TwrStore {
 
 	/** The run's play rows and log from the start, after a new run or a reconnection. */
 	async loadPlays(runId: string | null): Promise<void> {
+		// Another run's rows never stay: a play row is keyed by its index within its own run.
+		if (runId !== this.playsRun) this.plays = [];
 		this.playsRun = runId;
 		this.record = null;
 		if (!runId) {
