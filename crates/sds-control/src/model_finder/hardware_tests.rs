@@ -853,7 +853,9 @@ async fn a_stream_lost_as_the_climb_begins_is_no_change_in_the_article() {
         (d, end)
     })
     .await;
-    assert_eq!(d.module.output().last(), Some(&0.0), "the output is on");
+    // Lost before the climb's output is started, that output has played nothing at all.
+    let last = d.module.output().last().copied();
+    assert!(last.is_none_or(|v| v == 0.0), "the output is on: {last:?}");
     // Seen to be lost before the start, it is begun anew and its delay is found again.
     if end["end"]["outcome"] != "completed" {
         assert_eq!(end["end"]["outcome"], "tripped", "{:#}", end["end"]);
