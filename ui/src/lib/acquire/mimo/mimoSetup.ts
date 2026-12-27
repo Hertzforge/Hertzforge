@@ -718,6 +718,20 @@ export const UNIT_CHOICES = ['g', 'm/s²', 'in/s', 'mil', 'lbf', 'N', 'V'];
 /** The control settings that end a run, on the Limits section; the rest are the loop's, on Control. */
 export const ABORT_KEYS = ['abort_on', 'abort_bands_per_octave', 'lines_out_as', 'max_lines_out', 'max_lines_out_percent', 'max_loops_out'] as const;
 
+/** Why fields of the channel table are wrong, each reason once with the channels it is about: a compact field shows its own on hover alone. */
+export function channelReasons(errors: Record<string, string[]>): string[] {
+	const on = new Map<string, number[]>();
+	for (const [key, said] of Object.entries(errors)) {
+		const channel = Number(/^(?:drive|control|limit)\.(\d+)\.(?:ceiling_vrms|peak_v|abort_vrms|alarm_db|abort_db|ceiling|abort_margin_db)$/.exec(key)?.[1] ?? NaN);
+		if (!Number.isFinite(channel)) continue;
+		for (const m of said) {
+			const list = on.get(m) ?? on.set(m, []).get(m)!;
+			if (!list.includes(channel)) list.push(channel);
+		}
+	}
+	return [...on].map(([m, list]) => `${list.length === 1 ? 'Channel' : 'Channels'} ${list.sort((a, b) => a - b).join(', ')}: ${m}`);
+}
+
 export function sectionOf(key: string): MimoSection {
 	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	if (/^channels\.(virtual_limits|reference_limits)/.test(key) || ABORT_KEYS.some((k) => key === `control.${k}`)) return 'limits';

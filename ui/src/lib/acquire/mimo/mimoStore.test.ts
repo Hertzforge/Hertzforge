@@ -166,6 +166,10 @@ describe('the MIMO Random store', () => {
 		expect(dry.params.dry_run).toBe(true);
 		expect(mimo.fieldErrors['drive.4.peak_v']).toEqual(["A drive's peak is at least its rms ceiling and at most 10 V."]);
 		expect(mimo.counts.channels.errors).toBe(1);
+		// The editor and the service on the same value are one error.
+		mimo.setup.drives['4'].peak_v = 30;
+		await mimo.checkSetup();
+		expect(mimo.fieldErrors['drive.4.peak_v']).toHaveLength(1);
 		// An edit makes the dry run stale: its finding is no longer shown.
 		mimo.setup.drives['4'].peak_v = 5;
 		await until(() => mimo.fieldErrors['drive.4.peak_v'] === undefined);

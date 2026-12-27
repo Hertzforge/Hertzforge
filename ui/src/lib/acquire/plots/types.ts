@@ -16,6 +16,8 @@ export interface PlotType {
 	words: string;
 	/** One plain line on what it shows. */
 	help: string;
+	/** What the plot does not show by itself, said under it. */
+	note?: string;
 	group: 'frequency' | 'time' | 'numbers' | 'other';
 	/** Takes a channel selector. */
 	channels: boolean;

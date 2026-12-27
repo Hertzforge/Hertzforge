@@ -38,7 +38,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
 import { askAgainUnanswered } from '../recheck.svelte';
-import { errorCount, type FieldErrors, sameKey } from '../setup';
+import { errorCount, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import type { RowEdit } from '../table';
 import { toRefusal, type Refusal } from '../words';
@@ -165,7 +165,7 @@ export class ModalTestStore {
 	checkedAgainst = $state('');
 	checking = $state(false);
 	log = $state.raw<ModalTestLogEntry[]>([]);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
@@ -317,9 +317,7 @@ export class ModalTestStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'none') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return sameKey(held.key, this.key) ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	get pending(): string | null {
@@ -578,8 +576,9 @@ export class ModalTestStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits (the DOFs among them) is applied first: the plan is made from it. */

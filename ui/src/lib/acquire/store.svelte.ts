@@ -52,7 +52,7 @@ import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } fro
 import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { askAgainUnanswered } from './recheck.svelte';
-import { byField, configKey, sameKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
+import { byField, configKey, heldStatus, sameKey, tableMoved, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit, withoutLimits } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
 import { toRefusal, type Refusal } from './words';
@@ -69,6 +69,8 @@ const SEED_TABLE_KEY = 'hertzforge.acquire.seedTable.v1';
 const SETUP_KEY = 'hertzforge.acquire.setup.v1';
 /** The key of the service setup the editor's draft started from (applied here, or read back). */
 const BASE_KEY = 'hertzforge.acquire.setup.base.v1';
+/** The run and the channel table revision the held setup was taken against: `random.config` does not say it. */
+const HELD_TABLE_KEY = 'hertzforge.acquire.setup.held-table.v1';
 /** Most log entries kept on screen; the service keeps the full log with the run. */
 const LOG_LIMIT = 500;
 
@@ -133,6 +135,8 @@ export interface HeldSetup {
 	/** The configuration as the editor would hold it, and its key. */
 	draft: SetupDraft;
 	key: string;
+	/** The revision of the channel table the service took it against, where this browser knows it. */
+	table: number | null;
 }
 
 export interface AcquireOptions {
@@ -493,6 +497,11 @@ export class AcquireState {
 		return this.stations?.selected ?? null;
 	}
 
+	/** The revision of the channel table the service holds, or null before it is read. */
+	get tableRevision(): number | null {
+		return this.server?.revision ?? null;
+	}
+
 	/** What the service judges a setup against besides the setup: the table it holds and the station. */
 	get judgedAgainst(): string {
 		return `${this.server?.revision ?? ''}#${JSON.stringify(this.selected)}`;
@@ -587,6 +596,17 @@ export class AcquireState {
 	}
 
 	/** The service's table came from the kept file, a project or a file and is not applied. */
+	/** The restored table's rows are open for review, and how many places on the page show them. */
+	reviewing = $state(false);
+	reviewShown = $state(0);
+	/** Counts the asks to review from elsewhere on the page: the review then comes into view. */
+	reviewAsks = $state(0);
+
+	openReview() {
+		this.reviewing = true;
+		this.reviewAsks++;
+	}
+
 	get restored(): RestoredTable | null {
 		return this.server?.restored ?? null;
 	}
@@ -622,9 +642,12 @@ export class AcquireState {
 	get setupStatus(): SetupStatus {
 		const run = this.run;
 		if (!run || run.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== run.run_id) return 'unread';
-		return sameKey(held.key, this.setupKey) ? 'applied' : 'changed';
+		return heldStatus(this.held, run.run_id, this.setupKey, this.tableRevision);
+	}
+
+	/** The channel table changed since the service took the setup it holds. */
+	get tableMoved(): boolean {
+		return tableMoved(this.held, this.tableRevision);
 	}
 
 	get isLive(): boolean {
@@ -1659,6 +1682,22 @@ export class AcquireState {
 		this.setBase(held.key);
 	}
 
+	private setHeld(held: HeldSetup) {
+		this.held = held;
+		write(this.localStore, HELD_TABLE_KEY, JSON.stringify({ runId: held.runId, table: held.table }));
+	}
+
+	/** The table a run's setup was taken against, as this browser last knew it: a reload reads the setup back without it. */
+	private heldTable(runId: string): number | null {
+		if (this.held?.runId === runId) return this.held.table;
+		try {
+			const kept = JSON.parse(read(this.localStore, HELD_TABLE_KEY) ?? 'null') as { runId?: string; table?: number | null } | null;
+			return kept?.runId === runId ? (kept.table ?? null) : null;
+		} catch {
+			return null;
+		}
+	}
+
 	private setBase(key: string) {
 		this.baseKey = key;
 		write(this.localStore, BASE_KEY, key);
@@ -1685,7 +1724,7 @@ export class AcquireState {
 		const runId = res.state.run_id;
 		this.setBase(key);
 		// What was sent is what the service holds; its own copy is read back to replace this one.
-		if (runId) this.held = { runId, config, derived: res.derived, views, draft, key };
+		if (runId) this.setHeld({ runId, config, derived: res.derived, views, draft, key, table: this.tableRevision });
 		this.onState(res.state);
 		if (runId) void this.readHeld(runId, true);
 		return true;
@@ -1721,7 +1760,8 @@ export class AcquireState {
 		// a number read back one last digit off is the number that was sent: the editor's own stands
 		if (this.held?.runId === r.run_id && sameKey(this.held.key, key)) ({ draft, key } = this.held);
 		else if (sameKey(this.setupKey, key)) [draft, key] = [$state.snapshot(this.setup) as SetupDraft, this.setupKey];
-		this.held = { runId: r.run_id, config: r.config, derived: r.derived, views: r.views, draft, key };
+		const table = this.heldTable(r.run_id) ?? this.tableRevision;
+		this.setHeld({ runId: r.run_id, config: r.config, derived: r.derived, views: r.views, draft, key, table });
 		if (key === this.setupKey) {
 			this.setBase(key);
 		} else if (this.setupKey === this.baseKey) {
@@ -1826,7 +1866,7 @@ export class AcquireState {
 		const held = this.held;
 		const res = await this.act<RandomState>('New Run', 'random.reset');
 		if (!res) return false;
-		if (held && res.run_id && this.held === held) this.held = { ...held, runId: res.run_id };
+		if (held && res.run_id && this.held === held) this.setHeld({ ...held, runId: res.run_id });
 		this.onState(res);
 		return true;
 	}

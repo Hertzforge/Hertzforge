@@ -7,7 +7,12 @@
 	import type { FeasibilityVerdict } from '$lib/protocol/types';
 	import { checksHeading, checksOf, inShort, ordered } from './prerunChecks';
 
-	let { feasibility }: { feasibility: FeasibilityVerdict | null | undefined } = $props();
+	interface Props {
+		feasibility: FeasibilityVerdict | null | undefined;
+		/** Where a drive over its limit is brought down in this test's setup, in words. */
+		lower?: string;
+	}
+	let { feasibility, lower }: Props = $props();
 
 	const checks = $derived(checksOf(feasibility));
 	const shown = $derived(ordered(checks));
@@ -21,7 +26,7 @@
 				{@const said = inShort(c.message)}
 				<li class={c.severity} data-code={c.code} data-severity={c.severity}>
 					<span class="sev">{c.severity === 'warning' ? 'Warning' : 'Info'}</span>
-					<div class="text">{said.first}{#if said.rest}<details><summary>The rest</summary>{said.rest}</details>{/if}</div>
+					<div class="text">{said.first}{#if said.rest}<details><summary>The rest</summary>{said.rest}</details>{/if}{#if lower && c.code === 'drive_headroom' && c.severity === 'warning'}<p data-testid="prerun-lower">{lower}</p>{/if}</div>
 				</li>
 			{/each}
 		</ul>

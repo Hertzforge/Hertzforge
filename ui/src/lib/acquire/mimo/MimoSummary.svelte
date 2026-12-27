@@ -32,6 +32,7 @@
 			lawsLoaded: mimo.laws !== null,
 			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
 			counts: mimo.counts,
+			reasons: mimo.reasons,
 			setupStatus: mimo.setupStatus,
 			model: mimo.model.draft.source === 'model' ? { ready: mimo.model.missing === null || mimo.isLive } : null
 		})

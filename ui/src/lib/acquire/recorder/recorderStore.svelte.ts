@@ -39,7 +39,7 @@ import {
 } from '$lib/protocol/recorder';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, type FieldErrors, sameKey } from '../setup';
+import { errorCount, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -164,7 +164,7 @@ export class RecorderStore {
 	/** The run's marks, in the order they were made. */
 	marks = $state.raw<RecorderMark[]>([]);
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 	/** The service's answer to the last Recorder verb this screen sent, for this run. */
 	answer = $state.raw<RecorderAnswer | null>(null);
 
@@ -277,9 +277,7 @@ export class RecorderStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return sameKey(held.key, this.key) ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -646,8 +644,9 @@ export class RecorderStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the run records its rows. */

@@ -78,7 +78,6 @@
 	takeFocus={() => app.tests.takeFocus()}
 	proceedTitle="Apply the setup, which the control service checks and plans, and show the climb: start from there."
 	{abortKeys}
-	clearNotices
 />
 
 <style>

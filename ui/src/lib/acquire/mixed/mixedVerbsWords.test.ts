@@ -10,7 +10,7 @@ import type { MixedPartRow, MixedState } from '$lib/protocol/mixed';
 import type { LawEntry } from '$lib/protocol/mimo';
 import { defaultMixedScreen, MIXED_PLOT_TYPES, MIXED_QUANTITIES, mixedSubscription } from './mixedLayout';
 import { mixedLiveParams, mixedModuleVerbs, partToggle, type MixedVerbContext } from './mixedVerbs';
-import { mixedLevelStatus, mixedTripFacts, partMotion } from './mixedWords';
+import { floorLateWords, mixedLevelStatus, mixedTripFacts, partMotion } from './mixedWords';
 import type { PlotPanel } from '../screen/screen.svelte';
 
 const ctx = (run: Partial<MixedState> | null): MixedVerbContext => ({
@@ -85,5 +85,12 @@ describe('the screen', () => {
 		expect(sub(2).plots).toEqual([{ id: expect.any(String), quantity: 'amplitude', parts: 'tones' }]);
 		expect(sub(3).plots).toEqual([{ id: expect.any(String), quantity: 'level', parts: 'bands' }]);
 		expect(sub(0).plots.every((p) => p.parts === undefined && p.channels === undefined)).toBe(true);
+	});
+});
+
+describe('a floor that did not equalize in time', () => {
+	it("is said in the controller's words, from the run's log", () => {
+		expect(floorLateWords([{ kind: 'note', text: 'the parts come in' }])).toBeNull();
+		expect(floorLateWords([{ kind: 'note', text: 'the floor did not equalize in 89.0 s; the parts come in now' }])).toBe('The floor did not equalize in 89.0 s; the parts come in now.');
 	});
 });
