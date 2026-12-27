@@ -130,6 +130,9 @@ def test_a_time_set_for_another_specification_is_said_to_be_of_that_one(uncompre
 NO_TEST_TIME = {
     # what a fatigue reading is taken over: it makes no specification
     ('project.fatigue', 'duration'), ('project.fatigue', 'test_duration'),
+    # what the damage of a comparison at Check is taken over: it makes no specification either
+    ('project.compare_component_test', 'test_seconds'),
+    ('project.compare_component_test', 'service_seconds'),
     ('project.derive_reference_matrix', 'service_seconds'),
     ('project.derive_table_reference', 'service_seconds'),
     ('project.screen_data', 'quiet_from_s'), ('project.screen_data', 'quiet_to_s'),
