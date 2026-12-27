@@ -1607,6 +1607,15 @@ one long record is better mapped as a time history, and tracked at the component
 | Share of the field is not judged | A note: no more gauges than forces | More gauges |
 | Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
 | Expansion error not allowed for | A look: the measured error of the map is over what its check allows and no allowance was added, or the allowance is smaller. It says both numbers | An allowance with its basis, another route in that band, or use it as it is |
+| Component differs between the map and the data | A look: what stood in the component's place for the lab test, the shapes or the FRFs of the map, and in a field record. Where either is not stated it says so, and never that they are the same | State it for each data set, another route in that band, or use it as it is |
+| Component loads its mount | A look: a record was taken with nothing in the component's place, or with a mass simulator that is not known to be within 10 % of its mass (this project's own size) | State it for each data set, or use it as it is |
+| Map made at another level than the data | A look: the lab test that checked the map was more than 6 dB from the field record at the gauges they share, this project's own size | A check with another run, or use it as it is |
+| Outside the band the lab test covered | A look: the bands where the map is used past its lab test, or more than a tenth past the first and last mode of a test's shapes (this project's own size) | Another route in that band, or use it as it is |
+| Map not checked at the component | A look: no lab test checked the map at a point of the component in the band it is used in | A check with a lab test, or use it as it is |
+
+What was in the component's place is stated for each source of an event, with the mass of a simulator where
+it is known. Two that are stated and differ are a known difference, which the finding's sentence for the
+specification sheet begins with. None of these stops the work.
 
 ### A Component's Own Environment
 

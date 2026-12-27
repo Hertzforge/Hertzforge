@@ -99,6 +99,8 @@ TAKES: dict[str, dict[str, Taken]] = {
                          'it goes with a frame length typed beside it, and with an averaged '
                          'spectrum'),
         **dict.fromkeys(('q', 'per_octave', 'low_hz', 'high_hz'), _SHOCK)},
+    'project.state_stood': {'stand_in_mass': Taken(
+        _one_of('stood', 'mass_simulator'), 'only a mass simulator takes it')},
     'project.take_axis': {'point': _POINT},
     'project.derive_single_axis': {'point': _POINT},
     'project.damage_test_margin': {

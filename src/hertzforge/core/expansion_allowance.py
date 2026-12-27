@@ -333,9 +333,9 @@ def finding(rows: Sequence[Mapping[str, Any]], bands: Sequence[Mapping[str, Any]
         'expansion_not_allowed_for', record_name=worst['map'], bands=tuple(runs(short)),
         measured=worst['measured_db'], unit='dB', measure='measured error of the map, at worst',
         limit=given, facts={'allowance': [[each['low'], each['high'], each['decibels']] for each in bands]},
-        effect=f'{what[0].upper()}{what[1:]}, {then}. The levels may be low by that much. An error at a '
-               'check point or at a gauge left out is not the error at the component, which nothing '
-               'measured in the field.',
+        effect=('The allowance added is less than that' if given > 0.0 else 'No allowance was added for it')
+        + ', and the levels may be low by the difference. An error at a check point or at a gauge left out '
+          'is not the error at the component, which nothing measured in the field.',
         details={'sheet': f'In {where} {what}, {then}. The error of a map is a bias of one structure, and '
                           'neither the statistic nor the margin stands for it.'})
 

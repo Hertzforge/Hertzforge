@@ -37,6 +37,8 @@ POINT = Param('reference_point', 'Reference point (x, y, z; blank: the center of
               'points)', 'string', default='', length=True, reads=typed_units.BARE_PLACE)
 MASS = Param('mass', 'Mass (blank: not known)', 'number', default=None, unit='kg',
              quantity='mass')
+STAND_IN = Param('stand_in_mass', 'Mass of the simulator (blank: not known)', 'number', default=None,
+                 unit='kg', quantity='mass')
 
 
 def _points(text: str, geometry: str, param: Param) -> list[dict[str, Any]]:
@@ -167,7 +169,7 @@ def state_stood(project: Any, params: dict[str, Any]) -> list[dict]:
                               'the event first', of_param('source'))
     _edited(project, params['component'], 'state_stood', params['environment'], params['event'],
             params['source'], params['stood'], sha256=source['sha256'],
-            by=_who_chose(params, ('stood',))['stood'])
+            by=_who_chose(params, ('stood',))['stood'], mass_kg=params['stand_in_mass'])
     return _component_views(project, params['component'])
 
 
@@ -210,7 +212,7 @@ OPERATIONS = all_whole((
         params=(COMPONENT, ENVIRONMENT, EVENT, SOURCE,
                 Param('stood', 'In the component\'s place', 'enum',
                       options=tuple(Option(key, said[0].upper() + said[1:])
-                                    for key, said in STOOD.items()))),
+                                    for key, said in STOOD.items())), STAND_IN),
         outputs=('reading', 'table'), run=state_stood, edits=True),
     Operation(
         id='project.declare_region', title='Declare Region', workspace='specify',

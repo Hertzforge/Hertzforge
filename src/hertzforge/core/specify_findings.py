@@ -144,6 +144,7 @@ ACTIONS: dict[str, str] = {
     'map_by_another_route': 'Make the map again with another route in that band.',
     'check_with_another_run': 'Check the map with a run it was neither made from nor chosen by.',
     'allow_for_error': 'Add an allowance for the error of the map, as a level of its own.',
+    'state_stood': 'State what stood in the component\'s place for each data set, then map again.',
 }
 
 #: the parameter of the step to do again that an action is about, where it is one alone
@@ -211,6 +212,9 @@ SEVERITY_OF: dict[str, str] = {
     'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
     'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
     'expansion_not_allowed_for': 'look',
+    # what the map and the data were taken with, and over what band and at what level
+    'component_differs': 'look', 'component_loads_mount': 'look', 'map_level_differs': 'look',
+    'outside_lab_band': 'look', 'map_not_at_component': 'look',
     # a map applied to a waveform
     'history_stops_below_band': 'look', 'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
     'lines_outside_mapped_band': 'note', 'tone_off_the_axes': 'look', 'tone_not_mapped': 'look',
@@ -505,6 +509,17 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # the error of a map beside the allowance made for it (`core.expansion_allowance`)
     'expansion_not_allowed_for': ('Expansion error not allowed for', 'keep',
                                   ('allow_for_error', 'map_by_another_route'), False),
+    # what stood in the component's place (`core.component_configuration`), and what a lab test
+    # covered of a map's use
+    'component_differs': ('Component differs between the map and the data', 'keep',
+                          ('state_stood', 'map_by_another_route'), False),
+    'component_loads_mount': ('Component loads its mount', 'keep', ('state_stood',), False),
+    'map_level_differs': ('Map made at another level than the data', 'keep',
+                          ('check_with_another_run', 'map_by_another_route'), False),
+    'outside_lab_band': ('Outside the band the lab test covered', 'keep',
+                         ('map_by_another_route', 'check_with_another_run'), False),
+    'map_not_at_component': ('Map not checked at the component', 'keep',
+                             ('check_with_another_run',), False),
     # a map applied to a time history (`core.map_history`), with its `details['sheet']`
     'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
                                  ('map_by_another_route',), False),

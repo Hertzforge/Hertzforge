@@ -10757,7 +10757,8 @@
           "environment",
           "event",
           "source",
-          "stood"
+          "stood",
+          "stand_in_mass"
         ],
         "min_level": null
       },
@@ -16288,6 +16289,15 @@
                   "label": "Nothing"
                 }
               ]
+            },
+            {
+              "name": "stand_in_mass",
+              "label": "Mass of the simulator (blank: not known)",
+              "type": "number",
+              "unit": "slinch",
+              "quantity": "mass",
+              "reads": "a bare number is in the project's display unit of mass, slinch unless `units.system` has set another; or type the unit, \"100 kg\"",
+              "blank_ok": true
             }
           ]
         },

@@ -57,8 +57,8 @@ def spans(frequency: np.ndarray, bands: Sequence[Mapping[str, Any]], band: np.nd
     out: list[Span] = []
     for k, each in enumerate(bands):
         f = frequency[band == k]
-        if not f.size:
-            continue
+        if f.size < 2:
+            continue                # one line, where a lab test ends at this band, is no band of it
         # its own ends where the lines go past them, so that bands that meet are said to
         first = each['low'] if each['low'] > frequency[0] else float(f[0])
         top = each['high']

@@ -950,7 +950,8 @@ what stood in its place when each data set was taken: `environment`, `event` and
 `source` name the data set, `sha256` is the content the environment held it by
 ('' where that was not at hand), `stood` is `component`, `same_design`,
 `mass_simulator` or `nothing`, and `chosen` is who said so (`by`, `name`,
-`approved_by`, `at`). A data set with no entry is not stated, and no reader
+`approved_by`, `at`). An entry of a mass simulator can hold `mass_kg`, its mass
+in kilograms, where that is known. A data set with no entry is not stated, and no reader
 fills it in.
 
 A region, `{"format": "hertzforge-region/1", "channels", "notes"}`, is a named

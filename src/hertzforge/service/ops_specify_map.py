@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from hertzforge.core import component_configuration
 from hertzforge.core import component_map as cm
 from hertzforge.core import frf_map as fm
 from hertzforge.core import map_check as mc
@@ -1403,8 +1404,9 @@ def histories_to_component(project: Any, params: dict[str, Any], names: Sequence
             mapped = [history_at_component(project, held, map_name, name, kind) for name in names]
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since, added = _changed(project, held, map_name), []
-        rests = held.findings(map_name, min(each.low for each in mapped),
-                              max(each.high for each in mapped))
+        over = min(each.low for each in mapped), max(each.high for each in mapped)
+        rests = [*held.findings(map_name, *over),
+                 *component_configuration.findings(project, held, map_name, names, *over)]
         for k, each in enumerate(mapped):
             added.append(mimo._added(project, after(each.name, place), each.made, each.name))
             step.produced.append(added[-1])
@@ -1470,8 +1472,10 @@ def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
         findings = [mimo._before_mapping(project, name, _MAP_FIRST)
                     for name in names if mimo._is_reference(project[name])]
         # what the use of the map rests on, over the lines of every matrix together
-        rests = held.findings(map_name, min(each.shown.frequencies[0] for each in mapped),
-                              max(each.shown.frequencies[-1] for each in mapped))
+        over = (min(each.shown.frequencies[0] for each in mapped),
+                max(each.shown.frequencies[-1] for each in mapped))
+        rests = [*held.findings(map_name, *over),
+                 *component_configuration.findings(project, held, map_name, names, *over)]
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since = _changed(project, held, map_name)
         added = []

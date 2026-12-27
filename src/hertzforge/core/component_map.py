@@ -103,6 +103,9 @@ LOOK_ALIKE = 0.9
 HOLDS_KNOWN, HOLDS_MODEL = 0.50, 0.31
 #: the farthest reach both simulated families of structures cover
 REACH_STUDIED = 0.23
+#: how far past the first and the last mode of a test's shapes the test is taken to have covered, as a
+#: factor on the frequency. This project's own, and it decides what is said only
+SHAPES_PAST = 1.1
 
 #: the units a stated level is held in: the quantity it is a density of, and what makes it SI
 LEVEL_UNITS = {'g^2/Hz': ('acceleration', 9.80665 ** 2), '(m/s^2)^2/Hz': ('acceleration', 1.0),
@@ -463,7 +466,9 @@ def modal(shapes: ShapesAt, targets: Sequence[str], low: float, high: float | No
         missed = dict.fromkeys(fitted.missed, why)
     picked = list(fit.modes)
     conditions = {
-        'shapes_from': shapes.origin, 'rule': rule.describe(), 'gauges': list(shapes.gauges),
+        'shapes_from': shapes.origin, 'shapes_hz': [
+            float(np.min(shapes.modes)), float(np.max(shapes.modes))],
+        'rule': rule.describe(), 'gauges': list(shapes.gauges),
         'modes_hz': shapes.modes[picked].tolist(), 'mode_count': len(picked),
         'channel_count': fit.gauges,
         # an infinite one, of gauges that do not resolve the modes, is held as None
@@ -1252,10 +1257,61 @@ class ComponentMap:
         """What the use of the map from `low` to `top` Hz rests on, each a look or a note and none
         of them a stop; `name` is the map's in the project. `details['sheet']` of each is the
         sentence for a specification's assumptions and known differences."""
-        return [*self._of_checks(name, low, top), *self._of_bands(name, low, top)]
+        return [*self._of_checks(name, low, top), *self._of_cover(name, low, top),
+                *self._of_bands(name, low, top)]
+
+    def _of_cover(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
+        """What no lab test showed of the use of the map: at the component at all, or past its band."""
+        from .map_check import runs, spans_said
+
+        used = [(max(each['low'], low or 0.0), min((x for x in (each['high'], top) if x is not None),
+                                                   default=math.inf), each) for each in self.bands]
+        # a gauge at the target needs no check, and a stated level and the lab's own are said as such
+        used = [each for each in used if each[0] < each[1]
+                and each[2]['route'] not in ('direct', 'stated', 'lab')]
+        if not used:
+            return []
+        out, checks = [], [(check, here) for check, here in self._checks_here(low, top) if check['points']]
+        if checks:
+            covered = [(min(each['low'] for each in here), max(each['high'] for each in here))
+                       for _check, here in checks]
+            past = _left_of(used, covered)
+            lab = [check['with']['name'] for check, _here in checks]
+            why = 'it was checked at the component ' + spans_said(
+                [{'low': a, 'high': b} for a, b in sorted(covered)])
+        else:
+            said = spans_said([{'low': a, 'high': None if b == math.inf else b} for a, b, _band in used])
+            words = (f'No lab test checked the map at the component, {said}: how far its levels there are '
+                     'from the true ones was not measured')
+            out.append(SpecifyFinding.of(
+                'map_not_at_component', record_name=name, bands=tuple(
+                    (a, b) for a, b, _band in used if b < math.inf),
+                facts={'checked_with': [check['with']['name'] for check in self.checks]},
+                effect='How far its levels there are from the true ones was not measured. A gauge left out '
+                       'of a fit is on the structure, not on the component.',
+                details={'sheet': f'{words}.'}))
+            # a test's shapes are of the band its modes were found in, which is all they hold of it
+            past, lab, modes = [], [], None
+            for each in used:
+                held = each[2]['conditions']
+                if each[2]['route'] == 'modal' and held.get('shapes_from') == 'test' and held.get('shapes_hz'):
+                    modes = held['shapes_hz']
+                    past += _left_of([each], [(modes[0] / SHAPES_PAST, modes[1] * SHAPES_PAST)])
+                    lab = [(self.read('shapes') or {'name': 'the shapes'})['name']]
+            why = modes and f'the modes of its shapes are at {modes[0]:.4g} to {modes[1]:.4g} Hz'
+        past = [each for each in past if each[1] < math.inf]
+        if past:
+            words = (f'The map is used {spans_said([{"low": a, "high": b} for a, b in past])}, which the '
+                     f'lab test did not cover: {why}')
+            out.append(SpecifyFinding.of(
+                'outside_lab_band', record_name=name,
+                bands=tuple(runs([{'low': a, 'high': b} for a, b in past])), facts={'lab_test': lab},
+                effect=f'{why[0].upper()}{why[1:]}, and nothing measured says how the map does past that.',
+                details={'sheet': f'{words}.'}))
+        return out
 
     def _of_checks(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
-        from .map_check import runs, spans_said, worst_of
+        from .map_check import FAR_LEVEL_DB, runs, spans_said, worst_of
 
         out = []
         for check, here in self._checks_here(low, top):
@@ -1286,6 +1342,22 @@ class ComponentMap:
                     out.append(SpecifyFinding.of(kind, record_name=name, effect=effect,
                                                  facts={'checked_with': lab},
                                                  details={'sheet': sheet}))
+            far = max((each for each in check['levels'] if abs(each['median_db']) > FAR_LEVEL_DB),
+                      key=lambda each: abs(each['median_db']), default=None)
+            if far is not None:
+                over = 'over' if far['median_db'] > 0.0 else 'under'
+                words = (f'{lab} was run {abs(far["median_db"]):.3g} dB {over} {far["record"]} at the '
+                         'gauges both have')
+                out.append(SpecifyFinding.of(
+                    'map_level_differs', record_name=name, measured=far['median_db'], unit='dB',
+                    measure='lab test over the field record, the median gauge', limit=FAR_LEVEL_DB,
+                    bands=((far['low'], far['high']),),
+                    facts={'checked_with': lab, 'field': far['record']},
+                    effect=f'{lab} is another condition than {far["record"]}. Damping and joints change '
+                    'with level, so what holds at one may not hold at the other.',
+                    details={'known_difference': True, 'sheet': (
+                        f'Known difference. {words}, so the map was checked at another level than the '
+                        'data\'s.')}))
         return out
 
     def _of_bands(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
@@ -1598,6 +1670,16 @@ def _checked(check: Mapping[str, Any]) -> dict[str, Any]:
     _known(held, [key.rstrip('?') for key in form], 'a check of the map')
     of_form(held, form)
     return held
+
+
+def _left_of(used: Iterable[Sequence[Any]], covered: Iterable[tuple[float, float]]
+             ) -> list[tuple[float, float]]:
+    """What is left of each band used, by its two ends, once the bands covered are taken out."""
+    left = [(each[0], each[1]) for each in used]
+    for low, high in covered:
+        left = [piece for a, b in left for piece in ((a, min(b, low)), (max(a, high), b))
+                if piece[1] - piece[0] > 1e-3 * piece[1]]
+    return left
 
 
 def _apart(bands: list[dict[str, Any]]) -> None:

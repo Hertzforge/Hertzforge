@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core import component_configuration
 from hertzforge.core import component_map as cm
 from hertzforge.core import map_tones as mt
 from hertzforge.core.brought_in import refuse_waiting
@@ -161,7 +162,9 @@ def map_tones(project: Any, params: dict[str, Any]) -> list[dict]:
                              checked or cm.NOT_CHECKED)
         added = mimo._added(project, after(name, place), out, name)
         step.produced.append(added)
-        findings = [*held.findings(map_name, low, high), *_rests(name, spec, at),
+        findings = [*held.findings(map_name, low, high),
+                    *component_configuration.findings(project, held, map_name, [name], low, high),
+                    *_rests(name, spec, at),
                     *mt.left_out(name, gone), *mt.off_the_axes(name, over)]
         notes = [_width_said(made, width)]
         if len(moving) < len(targets):

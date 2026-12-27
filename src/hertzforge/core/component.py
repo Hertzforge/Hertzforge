@@ -139,8 +139,8 @@ class Component:
                             'is not known', 'mass')
         self.mass_kg: float | None = mass_kg
         #: what was stated, one for each data set: `environment`, `event`, `source`, `sha256` (the
-        #: content the environment held the source by; '' where it was not at hand), `stood` and
-        #: `chosen`, who said so and when
+        #: content the environment held the source by; '' where it was not at hand), `stood`,
+        #: `chosen`, who said so and when, and `mass_kg` of a mass simulator where it was given
         self.stood: list[dict[str, Any]] = []
         #: how it came by import (`core.brought_in`), not part of what it says
         self.brought: dict[str, Any] | None = None
@@ -153,7 +153,7 @@ class Component:
                     None)
 
     def state_stood(self, environment: str, event: str, source: str, stood: str,
-                    sha256: str = '', by: Any = 'person') -> None:
+                    sha256: str = '', by: Any = 'person', mass_kg: float | None = None) -> None:
         """Say what stood in the component's place in one data set, a source of an event of an
         environment. Said again of the same data set, it takes the place of what was said.
 
@@ -167,13 +167,20 @@ class Component:
             The content hash the environment holds the source by.
         by : str or mapping, default 'person'
             Who says so (`core.canonical.checked_choice`).
+        mass_kg : float, optional
+            The mass of a mass simulator, where it is known.
         """
         if stood not in STOOD:
             raise Needs(f'what stood in the component\'s place is one of {", ".join(STOOD)}, not '
                         f'{stood!r}', 'stood')
+        if mass_kg is not None and not (math.isfinite(mass_kg) and mass_kg > 0.0):
+            raise Needs(f'a mass is a number above 0, not {mass_kg:g}; leave it out where it is not '
+                        'known', 'stand_in_mass')
         said = {'environment': text(environment), 'event': text(event), 'source': text(source),
                 'sha256': text(sha256), 'stood': stood,
-                'chosen': {**checked_choice(by), 'at': now()}}
+                'chosen': {**checked_choice(by), 'at': now()},
+                **({'mass_kg': float(mass_kg)} if mass_kg is not None and stood == 'mass_simulator'
+                   else {})}
         held = self._of(environment, event, source)
         if held is None:
             self.stood.append(said)
@@ -245,14 +252,14 @@ class Component:
                 'title': TEXT, 'notes': TEXT, 'interface': [point], 'reference': Maybe([NUMBER]),
                 'responses': [point], 'mass_kg': Maybe(ABOVE_ZERO),
                 'stood': [{'environment': TEXT, 'event': TEXT, 'source': TEXT, 'sha256': TEXT,
-                           'stood': TEXT, 'chosen': {'by': TEXT}}]},
+                           'stood': TEXT, 'chosen': {'by': TEXT}, 'mass_kg?': ABOVE_ZERO}]},
                 _COMPONENT_MEMBERS, 'the component')
             for each in (*held['interface'], *held['responses']):
                 _known(each, ('label', 'geometry', 'node', 'xyz'), 'a point of the component')
             out = cls(held['title'], held['notes'], held['interface'], held['reference'],
                       held['responses'], held['mass_kg'])
             for each in held['stood']:
-                _known(each, ('environment', 'event', 'source', 'sha256', 'stood', 'chosen'),
+                _known(each, ('environment', 'event', 'source', 'sha256', 'stood', 'chosen', 'mass_kg'),
                        'what stood in the component\'s place')
                 if each['stood'] not in STOOD:
                     raise ValueError(f'what stood in the component\'s place is one of '

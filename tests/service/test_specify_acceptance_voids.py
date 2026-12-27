@@ -87,6 +87,11 @@ VOIDS = {
     'axis_tests_not_predicted': 'record bands',
     'cross_axis_of_test': 'record measured limit bands axis state',
     'expansion_not_allowed_for': 'record measured limit bands allowance',
+    'component_differs': 'record map_with field_with rests_on',
+    'component_loads_mount': 'record in_place records mass_kg stand_in_kg',
+    'map_level_differs': 'record measured limit bands checked_with field',
+    'outside_lab_band': 'record bands lab_test',
+    'map_not_at_component': 'record bands checked_with',
     'routes_disagree': 'record channel measured limit bands routes',
     'time_order': 'record error',
     'missing': 'record channel measured times',
@@ -297,6 +302,14 @@ STEPS = {
     ),
     'test_specify_allowance': (
         'test_an_error_nobody_allowed_for_is_said_once_with_its_numbers',
+    ),
+    'test_specify_configuration': (
+        'test_a_band_past_the_lab_tests_own_is_named',
+        'test_a_lab_test_run_at_another_level_is_a_known_difference_with_the_size_of_it',
+        'test_a_map_nothing_checked_at_the_component_says_so_until_a_test_does',
+        ('test_data_taken_without_the_component_says_what_was_there'
+         '[mass_simulator-3.0-2.0-its mass was 3 kg, against 2 kg of the component]'),
+        'test_the_same_in_both_is_no_finding_and_two_that_differ_are_a_known_difference',
     ),
     'test_specify_agents': (
         'test_a_revision_outside_its_policy_fails',

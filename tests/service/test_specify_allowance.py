@@ -243,7 +243,7 @@ def test_an_error_nobody_allowed_for_is_said_once_with_its_numbers(flown):  # no
     profile, where = along(flown)
     (one,) = looks(flown)
     assert one.severity == 'look' and one.accepts and '5 dB' in one.finding
-    assert 'no allowance was added' in one.effect
+    assert 'No allowance was added' in one.effect
     done(flown, ADD, specification=profile, allowance='3', **BASIS, **where)
     (short,) = looks(flown)
     assert '5.00 dB' in short.words and '3 dB' in short.words
