@@ -812,7 +812,10 @@ def keeps_notches(project: Any, op_id: str, names: Sequence[str]
 def _sine_raised(step: Mapping[str, Any], before: Any, out: Any) -> str:
     """What a swept sine level `out`, made from `before`, takes from a notch of a person's, in
     words. The step that notched it says over which bands."""
-    was, now = (sn.curves_of(each, 'It') for each in (before, out))
+    try:
+        was, now = (sn.curves_of(each, 'It') for each in (before, out))
+    except ValueError as error:
+        return f'a person notched the profile, and what this makes cannot be held to it: {error}'
     lines = np.unique(np.concatenate([each.frequency for each in (*was, *now)]))
     lines = lines[np.any([(lines >= notch['low_hz']) & (lines <= notch['high_hz'])
                           for entry in step['quality'] for notch in entry.get('notches', ())],

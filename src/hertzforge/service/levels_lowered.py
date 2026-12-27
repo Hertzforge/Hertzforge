@@ -11,6 +11,7 @@ nothing else to tell it by (`levels_moved`, among what the step says of what it 
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
@@ -23,7 +24,7 @@ from hertzforge.core.derivation import DerivationRecord, being_replayed
 from hertzforge.core.environment import content_hash
 from hertzforge.core.ranges import hertz
 from hertzforge.core.sine import SineLevel, SineSweepSpecification
-from hertzforge.core.sine_environment import curves_of
+from hertzforge.core.sine_environment import POWERS, QUANTITIES, convert, curves_of
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 
 from . import acting
@@ -37,39 +38,89 @@ _NOTCHINGS = ('project.tailor_notches', 'project.notch_sine')
 _KINDS = (Specification, ShockSpecification, SineLevel, SineSweepSpecification)
 
 Bands = list[list[float]]
+#: levels by tone and channel: (frequencies, levels)
+Rows = dict[tuple[str, str], tuple[np.ndarray, np.ndarray]]
+_log = logging.getLogger(__name__)
 
 
-def _rows(spec: Any) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Each channel of a swept sine or a shock specification: (frequencies, levels)."""
+class _NotCompared(ValueError):
+    """Two specifications whose levels cannot be put side by side, and why."""
+
+
+def _family(spec: Any) -> str:
+    return ('density' if isinstance(spec, Psd) else 'shock' if isinstance(spec, ShockSpecification)
+            else 'sine')
+
+
+def _tone_rows(spec: SineSweepSpecification) -> Rows:
+    """Each tone at each channel, whether it plays alone or with others."""
+    out: Rows = {}
+    what = QUANTITIES.get(str(spec.ordinate_dim), str(spec.ordinate_dim))
+    if spec.tones and what not in POWERS:
+        raise _NotCompared(f'one of them is in {what or "no unit"}')
+    alone = len(spec.tones) == 1
+    for tone in spec.tones:
+        f = np.asarray(tone.frequency, dtype=float)
+        for k, dof in enumerate(spec.response_dof):
+            row = np.asarray(tone.amplitude, dtype=float)[:, k]
+            there = np.isfinite(row) & (row > 0.0) & (f > 0.0)
+            # an up and down sweep passes a frequency twice: the most of the two
+            lines, where = np.unique(f[there], return_inverse=True)
+            most = np.zeros(lines.size)
+            np.maximum.at(most, where, convert(row[there], f[there], what, 'acceleration'))
+            # a name says which of several a tone is, and nothing where there is one
+            out['' if alone else tone.name, str(dof)] = lines, most
+    return out
+
+
+def _rows(spec: Any) -> Rows:
+    """The levels of a swept sine or a shock specification by tone and channel: (frequencies,
+    levels)."""
     if isinstance(spec, ShockSpecification):
-        return {str(dof): (np.asarray(spec.abscissa, dtype=float), np.abs(spec.ordinate[k]))
+        return {('', str(dof)): (np.asarray(spec.abscissa, dtype=float), np.abs(spec.ordinate[k]))
                 for k, dof in enumerate(spec.response_dof)}
+    if isinstance(spec, SineSweepSpecification):
+        return _tone_rows(spec)
     try:
-        return {each.dof: (each.frequency, each.level) for each in curves_of(spec, 'It')}
-    except ValueError:                                  # several tones, which are not one curve
-        return {}
+        return {('', each.dof): (each.frequency, each.level) for each in curves_of(spec, 'one of them')}
+    except ValueError as error:
+        raise _NotCompared(str(error)) from error
+
+
+def _rise(was: Rows, now: Rows, lines: np.ndarray) -> np.ndarray:
+    """How far each tone and channel both have went up, in dB."""
+    if was and now and set(now) - set(was) and set(was) - set(now):
+        raise _NotCompared('they do not have the same tones and channels')
+    out = [20.0 * np.log10(log_interpolate(lines, *now[key]) / log_interpolate(lines, *was[key]))
+           for key in was if key in now]
+    if any(len(was[key][0]) and len(now[key][0]) and not np.any(np.isfinite(up))
+           for key, up in zip([key for key in was if key in now], out, strict=True)):
+        raise _NotCompared('one of their tones or channels has no frequency in common')
+    return np.array(out) if out else np.empty((0, len(lines)))
 
 
 def _change(before: Any, after: Any, lines: np.ndarray) -> np.ndarray:
-    """How far each channel both have went up, in dB, channels by lines."""
-    if isinstance(before, Psd) != isinstance(after, Psd):
+    """How far each channel both have went up, in dB, channels by lines: none for two that are
+    not of one kind, as the floor of a mixed specification and its sines are not."""
+    if _family(before) != _family(after) or not len(lines):
         return np.empty((0, len(lines)))
     with np.errstate(invalid='ignore', divide='ignore'):
         if isinstance(before, Psd):
             out = -10.0 * np.log10(tl.depth_ratio(before, after, lines))
         else:
-            was, now = _rows(before), _rows(after)
-            out = np.array([20.0 * np.log10(log_interpolate(lines, *now[dof])
-                                            / log_interpolate(lines, *was[dof]))
-                            for dof in was if dof in now]).reshape(-1, len(lines))
+            out = _rise(_rows(before), _rows(after), lines)
     return np.where(np.isfinite(out), out, 0.0)
 
 
 def _lines(*specs: Any) -> np.ndarray:
     held = []
     for spec in specs:
-        if isinstance(spec, (SineLevel, SineSweepSpecification)):
-            held += [each[0] for each in _rows(spec).values()]
+        if _family(spec) == 'sine':
+            rows = [lines for lines, _level in _rows(spec).values() if len(lines)]
+            held += rows
+            if len(getattr(spec, 'tones', ())) > 1:
+                # just outside each tone, so that a band of one does not run to the next
+                held += [np.array([lines[0] * 0.999, lines[-1] * 1.001]) for lines in rows]
         else:
             held.append(np.asarray(spec.abscissa, dtype=float))
     lines = np.unique(np.concatenate(held)) if held else np.empty(0)
@@ -87,6 +138,8 @@ def _bands(there: np.ndarray, lines: np.ndarray) -> Bands:
 
 
 def _moved(before: Any, after: Any) -> dict[str, Bands]:
+    if _family(before) != _family(after):
+        return {}
     lines = _lines(before, after)
     change = _change(before, after, lines)
     if not len(change):
@@ -126,6 +179,8 @@ def _by_persons(project: Any, sha256: str) -> list[tuple[str, int, Mapping[str, 
 def _finding(project: Any, inside: str, name: str, before: Any, theirs: Sequence[tuple],
              after: Any) -> SpecifyFinding | None:
     """What an agent raised of `name` where a person's last step there had lowered it."""
+    if _family(before) != _family(after):
+        return None
     ends = [end for *_step, moved in theirs for bands in moved.values() for end in bands]
     lines = np.unique(np.concatenate([_lines(before, after), *(
         [low, np.sqrt(low * high), high] for low, high in ends)]))
@@ -155,6 +210,39 @@ def _finding(project: Any, inside: str, name: str, before: Any, theirs: Sequence
                f'in {" and in ".join(said)}. A person says whether they may be raised.')
 
 
+def _not_compared(name: str, made: str, error: Exception, theirs: Sequence[tuple] = ()
+                  ) -> dict[str, Any]:
+    """What a step keeps where the levels it read and made could not be compared. The step stands:
+    looking at it must not stop it."""
+    if not isinstance(error, _NotCompared):
+        _log.warning('the levels of %s and %s were not compared', name, made, exc_info=error)
+    why = str(error) if isinstance(error, _NotCompared) else 'the comparison itself failed'
+    agent = acting.agent()
+    found = SpecifyFinding.of(
+        'levels_not_compared', record_name=name, person_only=agent is not None,
+        default_action='keep' if agent is None else 'review', actions=() if agent is None else ('keep',),
+        facts={'made': made, 'why': why, 'steps': [number for _of, number, *_step in theirs]},
+        effect=f'The levels of {made} could not be compared with those of {name}: {why}. ' + (
+            f'A person had lowered levels of {name}, and agent "{agent}" may have raised them.'
+            if agent is not None else
+            'Where a level was lowered here, an agent that raises it again is not found.'))
+    return {'record': name, 'notes': [found.describe()], 'findings': [found.as_dict()]}
+
+
+def _entry(project: Any, inside: str, name: str, before: Any, theirs: Sequence[tuple], made: str
+           ) -> dict[str, Any] | None:
+    """What a step that made `made` of `name` keeps of it, if anything."""
+    after = project[made]
+    try:
+        if acting.agent() is None:
+            moved = _moved(before, after)
+            return {'record': name, MOVED: moved} if moved else None
+        found = _finding(project, inside, name, before, theirs, after)
+    except Exception as error:  # noqa: BLE001 - the work itself must not stop for a look at it
+        return _not_compared(name, made, error, theirs)
+    return found and {'record': name, 'notes': [found.describe()], 'findings': [found.as_dict()]}
+
+
 def watched(project: Any, inside: str, op_id: str, stage: str, names: Iterable[str]
             ) -> Callable[[Sequence[str]], list[dict[str, Any]]]:
     """Asked before a step that reads the objects `names`: what to call with the names of what it
@@ -167,23 +255,14 @@ def watched(project: Any, inside: str, op_id: str, stage: str, names: Iterable[s
     for name in dict.fromkeys(names):
         if isinstance(spec := project.get(name), _KINDS):
             theirs = [] if agent is None else _by_persons(project, content_hash(spec))
-            if agent is None or theirs:
+            if agent is None or any(moved.get('lowered') for *_step, moved in theirs):
                 # as it stands now: an edit in place writes over it
                 held.append((name, copy.deepcopy(spec), theirs))
 
     def made(products: Sequence[str]) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
-        for name, before, theirs in held:
-            for after in (project.get(each) for each in products):
-                if not isinstance(after, _KINDS):
-                    continue
-                if agent is None:
-                    if moved := _moved(before, after):
-                        out.append({'record': name, MOVED: moved})
-                elif found := _finding(project, inside, name, before, theirs, after):
-                    out.append({'record': name, 'notes': [found.describe()],
-                                'findings': [found.as_dict()]})
-        return out
+        return [entry for name, before, theirs in held for each in products
+                if isinstance(project.get(each), _KINDS)
+                and (entry := _entry(project, inside, name, before, theirs, each))]
     return made
 
 
@@ -193,8 +272,8 @@ def changed_by_hand(project: Any, stage: str, names: Iterable[str], were: Callab
     as it was."""
     if acting.agent() is not None or stage not in STAGES:
         return []
-    return [{'record': name, MOVED: moved} for name in names
-            if isinstance(project[name], _KINDS) and (moved := _moved(were(name), project[name]))]
+    return [entry for name in names if isinstance(project[name], _KINDS)
+            and (entry := _entry(project, '', name, were(name), (), name))]
 
 
 def put(quality: list[dict[str, Any]], entries: Iterable[dict[str, Any]]) -> None:

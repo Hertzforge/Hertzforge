@@ -454,7 +454,10 @@ def _not_held(objects: Mapping[str, Any], record: DerivationRecord, asked: _Aske
                 lines = np.array([np.sqrt(low * high)])
             allowed = _at(lines, points_at)
             for spec in left:           # a person issued it so
-                there = curves(spec) if isinstance(spec, type(asked.spec)) else {}
+                try:
+                    there = curves(spec) if isinstance(spec, type(asked.spec)) else {}
+                except ValueError:      # several tones, which leave no one level
+                    there = {}
                 if dof in there:
                     allowed = np.fmax(allowed, _at(lines, there[dof]))
             is_at = _at(lines, now[dof])

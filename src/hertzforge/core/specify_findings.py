@@ -398,6 +398,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'terms_not_applied': ('Weight or uncertainty not applied', 'review', ('keep',), True),
     # an agent's step over what a person's own had lowered (`service.levels_lowered`)
     'agent_raised': ('Levels a person lowered, raised by an agent', 'review', ('keep',), True),
+    'levels_not_compared': ('Levels not compared with those before', 'review', ('keep',), True),
     # a swept sine specification
     'sine_notched': ('Sine profile notched', 'keep', (), False),
     'sweeps_not_stated': ('Number of sweeps not stated', 'review', ('keep',), True),

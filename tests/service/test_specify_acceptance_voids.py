@@ -140,6 +140,7 @@ VOIDS = {
     'order_not_documents': 'record document_order margin order',
     'terms_not_applied': 'record channel channels by uncertainty_db weight',
     'agent_raised': 'record measured bands steps',
+    'levels_not_compared': 'record made why steps',
     'sine_notched': 'record channel channels notches why',
     'sweeps_not_stated': 'record',
     'sine_tolerance_not_stated': 'record not_stated',
@@ -306,6 +307,9 @@ STEPS = {
         'test_records_of_fewer_units_than_records_need_a_look[project.derive_limit_rebuild-rule0]',
         'test_six_sensors_cannot_check_themselves',
         'test_the_condition_of_the_fit_is_always_recorded_and_found_where_it_is_large',
+    ),
+    'test_specify_levels_compared': (
+        'test_what_cannot_be_compared_is_said_and_goes_through',
     ),
     'test_specify_mission': (
         'test_a_level_at_rest_is_asked_for_where_the_record_does_not_show_it[project.life_damage]',
