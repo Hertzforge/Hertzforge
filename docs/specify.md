@@ -338,7 +338,7 @@ Turn what the mask leaves into spectra.
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
 | Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
-| Map to Component | A matrix at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Map to Component | A matrix, or a time history, at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
 lengths near the one it suggests, with their lines and whether the modules run them, and Reduce Data says the same of
@@ -1373,7 +1373,7 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
    with the reason for each part. With no band typed it shows only that.
 3. Type `suggested` to use the whole split, or a route for each band, one to a line, and make the map.
    `rigid` alone is every line.
-4. Map to Component takes each measured matrix through the map. Derive for a Component does it for every
+4. Map to Component takes each measured matrix, or time history, through the map. Derive for a Component does it for every
    record of an environment at once: see [A Component's Own Environment](#a-components-own-environment).
 
 | Route | Typed As | What It Is |
@@ -1532,8 +1532,30 @@ motion by those shapes. Check Rigid Motion reads a time history, so it is run on
 The map holds each check, so its hash changes, and a step done with it before says so. What a map rests on goes into the
 step of Map to Component, and nothing in this table blocks:
 
+**A time history** goes through the same map, for a shock, a sine or a replication, which need the waveform.
+Name histories in place of matrices, all of one kind in a step:
+
+- *Which bands.* A direct, rigid, modal, measured or predicted band is a ratio of motions, and a waveform goes
+  through it. The nearest gauge, a zone's level, the lab's gauges and a stated level give a level and no
+  waveform, so the mapped history stops at the first of them above the bands it goes through. It is issued
+  up to there, and *Mapped history stops below the band asked* says where, for the sheet too. The band asked is
+  what the record is good to, the sample rate over 2.56.
+- *How.* A map that is one constant matrix over every line, such as `rigid` alone, is applied to each sample
+  and is exact. Any other is applied line by line to each unbroken run. The run's ends are tapered over up to
+  0.05 of it, shortened to stay clear of a marked event and of the largest sample. Bands that meet are blended
+  over a twelfth of an octave, and the motion falls to nothing over a twelfth of an octave inside each end of
+  the mapped band. These numbers are this project's own.
+- *Phase.* A map is a ratio of two responses and no filter that has to be causal. It is applied with its own
+  phase and no delay added, so a mapped sample can rest on samples after it.
+- *Gaps.* No motion is mapped across a gap or a masked stretch, on any gauge the map reads. It stays a gap.
+- *What goes with it.* Its unit, its marked shocks, how it was reached, and the lines it holds.
+
+The answer holds a check of the arithmetic: the spectrum of the mapped history beside the record's own matrix through
+the same map, by octave, in dB. It does not say that the map is right.
+
 | Finding | What It Says | What Clears It |
 |---|---|---|
+| Mapped history stops below the band asked | A look: the highest line mapped, and which route is above it | Another route in that band, or use it as it is |
 | Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |

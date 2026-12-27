@@ -80,6 +80,7 @@ _ELSEWHERE = frozenset((
     'band_rule', 'damage_added_db', 'damage_b', 'damage_q', 'damage_read_from', 'reads_as', 'steady_tests',
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
     'sum_excess', 'left_out_check', 'share_of_the_field', 'against_the_lab_test',
+    'waveform_mapped_hz', 'against_the_mapped_matrix',
     'peaks_over_s'))
 #: of an event a step counted, what its note does not say
 _OF_EVENT = ('kurtosis', 'kurtosis_from')

@@ -13329,11 +13329,7 @@
               ]
             },
             {
-              "id": "project.map_to_component",
-              "kinds": [
-                "random",
-                "random_and_tones"
-              ]
+              "id": "project.map_to_component"
             },
             {
               "id": "project.take_axis",
@@ -17164,13 +17160,13 @@
         {
           "id": "project.map_to_component",
           "title": "Map to Component",
-          "summary": "Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
+          "summary": "Measured matrices, or time histories, taken from the gauges to the component by a map made before, one for each named. A history goes through the bands that give a waveform (direct, rigid, modal, measured, predicted) up to the first that gives a level alone, with no delay added and not across a gap, and says where it stops. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
           "params": [
             {
               "name": "source",
-              "label": "Field matrix, at the gauges",
+              "label": "Field matrix or time history, at the gauges",
               "type": "enum",
-              "options_from": "objects:psd|specification"
+              "options_from": "objects:psd|specification|time_history"
             },
             {
               "name": "more",

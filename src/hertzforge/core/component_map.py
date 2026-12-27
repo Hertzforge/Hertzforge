@@ -562,6 +562,8 @@ def _stretched(held: Mapping[str, Any], shapes: ShapesAt, high: float,
 
 
 #: said wherever a modal band's check with a gauge left out is reported
+#: how what a map made says that its mapping was compared with nothing
+NOT_CHECKED = 'not made, since nothing was compared with a measurement'
 NOT_A_BOUND = ('Leaving a gauge out checks the map at the gauges; it does not bound the error at '
                'a point that carries none')
 

@@ -66,7 +66,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.octave_bands` (level 1; for random, random_and_tones)
 - `project.find_tones` (level 1; for random, random_and_tones)
 - `project.expand_field` (level 1; for random, random_and_tones)
-- `project.map_to_component` (level 1; for random, random_and_tones)
+- `project.map_to_component` (level 1)
 - `project.take_axis` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
@@ -1139,9 +1139,9 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.map_to_component`
 
-Map to Component. Measured matrices taken from the gauges to the component by a map made before, one for each matrix named. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
+Map to Component. Measured matrices, or time histories, taken from the gauges to the component by a map made before, one for each named. A history goes through the bands that give a waveform (direct, rigid, modal, measured, predicted) up to the first that gives a level alone, with no delay added and not across a gap, and says where it stops. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
 
-- `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
+- `source` (the name of an object: `psd` or `specification` or `time_history`; required): Field matrix or time history, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).
 - `map` (the name of an object: `component_map`; required): Map to the component.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.

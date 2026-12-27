@@ -225,12 +225,12 @@ def test_the_step_names_the_map_and_says_when_what_it_was_made_from_changed():
     assert 'Face has changed since Map was made from it' in said.said
 
 
-def test_a_history_and_a_matrix_without_a_gauge_are_refused_in_words():
+def test_a_history_beside_a_matrix_and_a_matrix_without_a_gauge_are_refused_in_words():
     p, _names = state('map')
     p.add('Run', TimeHistory(np.arange(8) / 8.0, np.zeros((1, 8)), response_dof=['1X+'],
                              ordinate_dim='acceleration'))
     said = ask(p, 'map_to_component', source='Table', more='Run', map='Map', **RECORD)
-    assert said.kind == 'refused' and 'is not mapped to a component yet' in said.said
+    assert said.kind == 'refused' and 'are mapped in a step each' in said.said
     short = copy.deepcopy(p['Table'])
     short.delete_records([k for k, pair in enumerate(
         zip(short.response_dof, short.reference_dof, strict=True)) if '2Y+' in pair])

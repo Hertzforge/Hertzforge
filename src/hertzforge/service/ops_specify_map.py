@@ -1,5 +1,6 @@
 """The two operations of a map to a component (`core.component_map`): one makes it from a region of
-gauges, and the other applies it to the measured matrices of an event.
+gauges, and the other applies it to the measured matrices or the time histories of an event
+(`history_at_component`).
 
 Make Map to Component answers with the routes there are first, before any is chosen: whether each
 can run for these gauges, what it reaches, the band it holds over and what is known of its error. A
@@ -35,6 +36,7 @@ from . import acting, band_ends, typed_units
 from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Option, Param
+from .history_at_component import arithmetic_table, history_at_component, traces
 from .made_names import after
 from .ops_environment import INSIDE, _who_chose, run_operation, step_of
 from .ops_specify_component import COMPONENT, _in_meters
@@ -90,6 +92,8 @@ RECORDS = Param('records', 'Field matrices to hold the lab test and a band by FR
                 'line)', 'string', default='', multiline=True)
 BASIS = Param('basis', 'Basis of each stated level, one to a line', 'string', default='',
               multiline=True, required_when='a band is stated')
+SOURCE = replace(mimo.FIELD, label='Field matrix or time history, at the gauges',
+                 options_from='objects:psd|specification|time_history')
 KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
 MAP = Param('map', 'Map to the component', 'enum', options_from='objects:component_map')
 
@@ -100,8 +104,6 @@ _FACTOR = re.compile(r'(?P<factor>[\d.eE+-]+)\s*(?:x|times)\s+(?P<channel>\S.*)'
 _BY_LINES = (*cm.BY_FRFS, 'lab')
 #: typed in the place of a route: the package's own split of the lines no other band takes
 SUGGESTED = 'suggested'
-#: how a mapped matrix says that its mapping was compared with nothing
-_NOT_CHECKED = 'not made, since nothing was compared with a measurement'
 #: why a map comes before a reference
 _MAP_FIRST = ('A derived reference has had pairs set to zero and its levels changed channel by '
               'channel, so it is no longer the motion of one structure. The order that works: map '
@@ -1298,16 +1300,21 @@ class _Mapped(NamedTuple):
     findings: list[SpecifyFinding]
 
 
-def _refuse_not_a_matrix(project: Any, name: str) -> None:
-    """Refuse what this step does not take yet, in words."""
-    from hertzforge.core.data import Psd, Specification
+def _histories(project: Any, names: Sequence[str]) -> bool:
+    """Whether what is named is time histories, or matrices; anything else is refused in words."""
+    from hertzforge.core.data import Psd, Specification, TimeHistory
 
-    if name not in project:
-        raise refused(f'the project has no object {name!r} to map', detail=of_param('source'))
-    if not isinstance(project[name], (Psd, Specification)):
-        raise refused(f'{name} is not a spectral density matrix. A time history or a set of tones '
-                      'is not mapped to a component yet: compute its cross-spectral matrix and map '
-                      'that', detail=of_param('source'))
+    for name in names:
+        if name not in project:
+            raise refused(f'the project has no object {name!r} to map', detail=of_param('source'))
+        if not isinstance(project[name], (Psd, Specification, TimeHistory)):
+            raise refused(f'{name} is not a spectral density matrix or a time history: map the matrix '
+                          'or the history it was made from', detail=of_param('source'))
+    of = [isinstance(project[name], TimeHistory) for name in names]
+    if any(of) and not all(of):
+        raise refused('matrices and time histories are mapped in a step each: name the ones of one kind',
+                      detail=of_param('more'))
+    return all(of)
 
 
 def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _Mapped:
@@ -1336,7 +1343,7 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
     made = mimo._marked(project, mimo._object_like(
         project[name], out.frequency, out.density, held.targets,
         f'{name} at the component by {map_name}', mimo._label(project, [name])), [name],
-        reached=reached, check=(checked or _NOT_CHECKED) if reached else '')
+        reached=reached, check=(checked or cm.NOT_CHECKED) if reached else '')
     averages = mimo._averages_of(project[name], 'acceleration')
     if averages is None:
         notes.append(f'{name} does not say how many averages it is worth, so the mapped matrix '
@@ -1376,17 +1383,67 @@ def _changed(project: Any, held: cm.ComponentMap, map_name: str) -> list[str]:
             or content_hash(project[each['name']]) != each['sha256']]
 
 
+def histories_to_component(project: Any, params: dict[str, Any], names: Sequence[str],
+                           held: cm.ComponentMap, map_name: str) -> list[dict]:
+    """Time histories through the map (`core.map_history`), each with its marks, its unit and the
+    lines it holds, and the check of the arithmetic beside it."""
+    with step_of(project, APPLY, params, 'reduce',
+                 {'source': names[:1], 'more': names[1:], 'map': [map_name]}) as step:
+        with core_refusals():
+            mapped = [history_at_component(project, held, map_name, name) for name in names]
+        place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
+        since, added = _changed(project, held, map_name), []
+        rests = held.findings(map_name, min(each.low for each in mapped),
+                              max(each.high for each in mapped))
+        for k, each in enumerate(mapped):
+            added.append(mimo._added(project, after(each.name, place), each.made, each.name))
+            step.produced.append(added[-1])
+            step.of[added[-1]] = [each.name, map_name]
+            mimo._quality(step, [*(rests if not k else ()), *each.findings],
+                          list(dict.fromkeys([*since, *each.notes])), each.name,
+                          route_of_each_band=each.routes,
+                          waveform_mapped_hz=[each.low, each.high],
+                          **({'left_out_check': each.checked} if each.checked else {}),
+                          **({'share_of_the_field': each.shares} if each.shares else {}),
+                          **({'against_the_mapped_matrix': each.arithmetic} if each.arithmetic else {}))
+        if len(names) == 1:
+            step.of.clear()                     # all that was read
+        reached = list(dict.fromkeys(each.reached for each in mapped if each.reached))
+        if reached:
+            step.models.append(map_name)
+        step.note = (f'a prediction and not a measurement: {"; ".join(reached)}' if reached else
+                     'the gauges\' own values: every band is direct')
+    title = added[0] if len(added) == 1 else f'{len(added)} time histories at the component'
+    one = len(mapped) == 1
+    rows = [*(row for each in added for row in mimo._made_row(project, each, [*names, map_name])),
+            *(v.row('Rests on' + ('' if one else f', {each.name}'),
+                    f'a prediction and not a measurement: {each.reached}' if each.reached else
+                    'the gauges\' own values: every band is direct', None,
+                    'warn' if each.reached else 'info') for each in mapped),
+            *(v.row('Waveform mapped' + ('' if one else f', {each.name}'),
+                    cm.span_said(each.low, each.high), None, 'info') for each in mapped),
+            *_map_rows(held)]
+    notes = [*since, *(note if one or each.name in note else f'{each.name}: {note}'
+                       for each in mapped for note in each.notes)]
+    return [v.reading(title, rows), _band_table(held), *arithmetic_table(mapped),
+            *_share_table({each.name: each.shares for each in mapped}),
+            *mimo._said([*rests, *(x for each in mapped for x in each.findings)], notes),
+            *(traces(name, project[name]) for name in added)]
+
+
 def map_to_component(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.map_to_component`: measured matrices taken from a region's gauges to the component
-    by a map made before. Every matrix named is mapped alike, in one step, or none is."""
+    """`project.map_to_component`: measured matrices, or time histories, taken from a region's
+    gauges to the component by a map made before. All that is named is mapped alike, in one step, or
+    none is."""
     names = mimo._named_once([params['source'], *mimo._lines(params.get('more') or '')])
-    for name in names:
-        _refuse_not_a_matrix(project, name)
+    signals = _histories(project, names)
     map_name = params['map']
     held: cm.ComponentMap = project[map_name]
     with core_refusals():
         # a level an agent's import says a person stated is nobody's until a person confirms it
         refuse_waiting(map_name, held)
+    if signals:
+        return histories_to_component(project, params, names, held, map_name)
     with step_of(project, APPLY, params, 'reduce',
                  {'source': names[:1], 'more': names[1:], 'map': [map_name]}) as step:
         with core_refusals():
@@ -1474,11 +1531,13 @@ OPERATIONS = all_whole((
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(
         id=APPLY, title='Map to Component', workspace='specify',
-        summary='Measured matrices taken from the gauges to the component by a map made before, one '
-                'for each matrix named. Do this before the reference is derived. What a rigid body, '
+        summary='Measured matrices, or time histories, taken from the gauges to the component by a map '
+                'made before, one for each named. A history goes through the bands that give a waveform '
+                '(direct, rigid, modal, measured, predicted) up to the first that gives a level alone, '
+                'with no delay added and not across a gap, and says where it stops. Do this before the reference is derived. What a rigid body, '
                 'mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each '
                 'band; what a gauge at the target gave is that gauge\'s own.',
-        params=(mimo.FIELD, mimo.MAPPED_WITH, MAP, INSIDE),
+        params=(SOURCE, mimo.MAPPED_WITH, MAP, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=map_to_component, previews=True,
         preview_reads=mimo.preview_reads),
 ))

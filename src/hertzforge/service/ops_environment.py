@@ -1362,7 +1362,8 @@ STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENS
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
 STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
-                               Offered('project.map_to_component', _DENSITY),
+                               # a matrix, or the time histories of a shock, a sine or a replication
+                               Offered('project.map_to_component'),
                                Offered('project.take_axis', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),

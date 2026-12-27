@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from hertzforge import Project
+from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.data import HARDWARE, TimeHistory
 from hertzforge.core.screen_record import (
     finding_as_held,
@@ -84,6 +85,8 @@ def project_of(kind, fill, gap=GAP, values=None):
     lost = (T >= gap[0]) & (T < gap[1])
     made.ordinate[0, lost] = np.nan
     p.add('Run', made)
+    p.add('Map', ComponentMap('points', ['1Z+', '2Z+'], ['3Z+'], [
+        {'low': 10.0, 'high': 500.0, 'route': 'rigid', 'matrix': [[0.5, 0.5]]}]))
     run(p, 'add_environment_source', event='Cruise', source='Run', source_class='field')
     run(p, 'start_derivation', event='Cruise', name='Record')
     run(p, 'screen_data', source='Run', derivation='Record',
@@ -124,6 +127,7 @@ ASKED = {
                                   rate='10 oct/min'))],
     'find_tones': [('random', {'source': 'Run Screened'})],
     'lift_tones': [('random', dict(MADE, classes='100: sine', dof='1Z+'))],
+    'map_to_component': [('random', dict(MADE, map='Map')), ('shock', dict(MADE, map='Map'))],
     'replication_reference': [('random', MADE), ('random', dict(MADE, trim='1 to 20')),
                               ('random', dict(MADE, trim='20 to 30'))],
 }

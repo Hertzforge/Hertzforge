@@ -209,6 +209,8 @@ SEVERITY_OF: dict[str, str] = {
     'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
     'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
     'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
+    # a map applied to a waveform
+    'history_stops_below_band': 'look',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
@@ -496,6 +498,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                           ('add_gauges', 'map_by_another_route'), False),
     'field_share': ('Share of the field the map carries', 'keep', (), False),
     'field_share_not_judged': ('Share of the field is not judged', 'keep', ('add_gauges',), False),
+    # a map applied to a time history (`core.map_history`), with its `details['sheet']`
+    'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
+                                 ('map_by_another_route',), False),
     # one axis of a component's interface (`core.single_axis`), each with its `details['sheet']`:
     # what is left out is described, and no amount of it is said to be small
     'axis_way': ('Axis taken one way', 'keep', (), False),
