@@ -811,3 +811,14 @@ def test_a_logarithmic_sweep_is_drawn_on_a_log_frequency_axis(projects):
         drawn = [each for each in RUN_REPORTS['sine'](project, project.object_groups).blocks
                  if each.get('names_curves') == 'Tracked level']
         assert drawn and all(bool(each.get('log_frequency')) is wanted for each in drawn)
+
+
+def test_the_report_of_a_run_is_called_by_its_run(projects):
+    """Reports of several runs were listed as Report, Report (2), Report (3)."""
+    from hertzforge.service import reports
+
+    project = copy.deepcopy(projects['srs'])
+    run = next(name for name, obj in project.items() if isinstance(obj, RunRecord))
+    group = next(each['name'] for each in project.object_groups if run in each['members'])
+    assert reports.generate(project, {'template': 'run', 'run': run}) == f'Report of {group}'
+    assert reports.generate(project, {'template': 'run', 'run': run, 'name': 'Mine'}) == 'Mine'
