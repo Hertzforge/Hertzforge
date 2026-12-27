@@ -175,7 +175,9 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	const level = f?.level_db ?? s?.level_db ?? null;
 	const commanded = s?.level_db ?? f?.commanded_db ?? null;
 	if (f && level !== null && commanded !== null && !onLevel(level, commanded)) return { mark: 'ramp', text: `Ramping to ${db(commanded)} at ${hz(freq)}`, tone: 'info' };
-	const atLevel = phase === 'full_level' ? `at full level, ${db(level)}` : `at ${db(level)}`;
+	// on its level it is named by the level asked for, as the header names it: the error beside it says how near
+	const named = commanded ?? level;
+	const atLevel = phase === 'full_level' ? `at full level, ${db(named)}` : `at ${db(named)}`;
 	const test = s?.test ?? f?.test ?? null;
 	if (test === 'sweep') {
 		const dir = s?.direction ?? f?.direction;

@@ -112,7 +112,7 @@
 	<dl class="nums">
 		<div>
 			<dt>Level</dt>
-			<dd class="num" data-testid="sine-level-words" data-ended={shown.ended ? 'true' : 'false'}>{db(level ?? commanded)}{#if shown.ended}<span class="sub">{level === null ? ' never driven' : ' last level in force'}</span>{:else if level !== null && commanded !== null && !onLevel(level, commanded)}<span class="sub">{` to ${db(commanded)}`}</span>{/if}</dd>
+			<dd class="num" data-testid="sine-level-words" data-ended={shown.ended ? 'true' : 'false'}>{db(!shown.ended && level !== null && commanded !== null && onLevel(level, commanded) ? commanded : (level ?? commanded))}{#if shown.ended}<span class="sub">{level === null ? ' never driven' : ' last level in force'}</span>{:else if level !== null && commanded !== null && !onLevel(level, commanded)}<span class="sub">{` to ${db(commanded)}`}</span>{/if}</dd>
 		</div>
 		{#if shown.ended}
 			<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">The run has ended</dd></div>
