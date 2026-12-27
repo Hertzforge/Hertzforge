@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 import pytest
 
@@ -67,6 +69,31 @@ def test_a_record_and_its_screened_copy_are_one():
     step = project['R'].steps[-1]
     assert 'One record has no scatter' in step['note']
     assert 'copy_left_out' in [f['kind'] for q in step['quality'] for f in q.get('findings', ())]
+
+
+def test_a_limit_on_a_response_counts_a_record_once():
+    project = flights()
+    assert opens_with(project, 'response_limits') == ['S1 CPSDs', 'S2 CPSDs']
+    given = {'source': 'S1 CPSDs', 'limited': '1Z+', 'statistic': 'envelope', 'derivation': 'R'}
+    # a copy is left out, and said
+    project.add('Copy', deepcopy(project['S1 CPSDs']))
+    done(project, 'response_limits', **given, more='S2 CPSDs\nCopy')
+    step = project['R'].steps[-1]
+    assert step['params']['more'] == 'S2 CPSDs'
+    assert 'copy_left_out' in [f['kind'] for q in step['quality'] for f in q.get('findings', ())]
+    # the record read again by other frames is no copy, and is still one record
+    f = project['S1 CPSDs'].abscissa
+    done(project, 'reduce_data', source='S1', frame_s=1.0 / (f[1] - f[0]), overlap=0.0, derivation='R')
+    again = next(each['name'] for each in project['R'].steps[-1]['produced']
+                 if 'CPSDs' in each['name'])
+    given['more'] = f'S2 CPSDs\n{again}'
+    before = len(project['R'].steps)
+    answer = request(project, 'response_limits', **given)
+    assert answer.kind == 'refused' and 'come from the one record S1' in answer.said, answer.said
+    assert len(project['R'].steps) == before
+    said = done(project, 'response_limits', **given, count_repeats=True)
+    assert 'as repeats' in words(said)
+    assert 'Counted as repeats, as asked' in project['R'].steps[-1]['note']
 
 
 def test_one_record_read_in_two_channels_is_no_record_twice():

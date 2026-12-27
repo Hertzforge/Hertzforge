@@ -11493,6 +11493,7 @@
           "confidence",
           "k",
           "sigma_db",
+          "count_repeats",
           "derivation"
         ],
         "min_level": 1
@@ -20859,6 +20860,12 @@
               "step": 0.5,
               "reads": "a bare number is in dB; or type it, \"3 dB\"",
               "required_when": "a tolerance limit rests on one record"
+            },
+            {
+              "name": "count_repeats",
+              "label": "Count parts of one record as repeats",
+              "type": "boolean",
+              "default": false
             },
             {
               "name": "derivation",

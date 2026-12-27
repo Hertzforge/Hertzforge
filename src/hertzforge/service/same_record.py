@@ -35,10 +35,10 @@ from .unused_params import with_notes
 COUNTS = frozenset(f'project.{name}' for name in (
     'combine_sources', 'derive_specification', 'limit_shocks', 'find_tones', 'lift_tones',
     'limit_sines', 'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference',
-    'field_limit'))
+    'field_limit', 'response_limits'))
 #: of those, the ones that read a matrix of every pair of channels where a source has one
 MATRICES = frozenset(f'project.{name}' for name in (
-    'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference'))
+    'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference', 'response_limits'))
 #: the params with one value for each source, in their order
 IN_ORDER = {'weights': ',', 'adders': ',', 'averages': ',', 'events': ';'}
 #: how many samples of a row tell it from another before the whole of it is compared

@@ -1583,6 +1583,7 @@ Response Limits. A ceiling at a point whose response a test must not pass, or a 
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `k` (number; default `2.0`): k.
 - `sigma_db` (number; default `0.0`): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
+- `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
