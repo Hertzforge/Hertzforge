@@ -368,6 +368,40 @@ def can_be_run(entries: Entries) -> str:
             f'{labels.title_of(CHECKS[0])})')
 
 
+#: what Check Feasibility holds a waveform's peaks to: the setting of each limit, the quantity its
+#: findings name, and the dimension it is in
+_STATION_LIMITS = (('acceleration', 'acceleration', 'acceleration'), ('velocity', 'velocity', 'velocity'),
+                   ('stroke', 'displacement', 'length'), ('force', 'force', 'force'))
+
+
+def _held_to_station(held: Mapping[str, Any]) -> str:
+    """What the last Check Feasibility of a record held the specification to and what it did not
+    check, '' where none was run."""
+    step = max((each for steps in held['stages'].values() for each in steps
+                if each['operation'] == CHECKS[0]), key=lambda each: each['step'], default=None)
+    if step is None:
+        return ''
+    found = [each for entry in held['quality'] if entry.get('step') == step['step']
+             for each in entry.get('findings') or ()]
+    over = {each.get('kind') for each in found}
+    unread = {((each.get('details') or {}).get('facts') or {}).get('what') for each in found
+              if each.get('kind') == 'cannot_check'}
+    out: dict[str, list[str]] = {'**over**': [], 'within': [], 'not checked:': []}
+    for name, quantity, dimension in _STATION_LIMITS:
+        limit = step['params'].get(name)
+        to = '**over**' if limit and f'peak_{quantity}' in over else \
+            'within' if limit and quantity not in unread else 'not checked:'
+        out[to].append(f'{name} {shown.held(limit, dimension)}' if to != 'not checked:' else name)
+    at = f'at {labels.title_of(CHECKS[0])} (step {step["step"]}): '
+    if not out['**over**'] and not out['within']:
+        return f'{at}no limit of a station was given, so nothing was held to one'
+    return at + '; '.join(f'{words} {_and(names)}' for words, names in out.items() if names)
+
+
+def _and(names: Sequence[str]) -> str:
+    return ' and '.join(filter(None, (', '.join(names[:-1]), names[-1])))
+
+
 #: a level of a rotation as a pair of sensors a meter apart reads it, in SI
 _G_PER_METER = 9.80665
 _STATES = {'3dof': ('specified',) * 3 + ('free',) * 3, '6dof': ('specified',) * 6}
@@ -620,11 +654,11 @@ def _waveform(held: Mapping[str, Any], entries: Entries, spec: Any) -> list[tupl
         + (f' and {len(fixed) - 3} more' if len(fixed) > 3 else '') if fixed else 'none recorded'))
     peaks = [each for each in last(entries, 'peaks') or () if isinstance(each, Mapping)]
     checked = [each for each in peaks if each.get('limit') is not None]
-    out.append(('Station check', '; '.join(
+    out.append(('Station check', _held_to_station(held) or ('; '.join(
         f'{exactly(each["channel"])} {each["quantity"]} {_of_unit(each["value"], each)} against '
         f'{_of_unit(each["limit"], each)}, '
         + ('within it' if each.get('within') else '**over it**') for each in checked[:4])
-        if checked else 'not checked against a station'))
+        if checked else 'not checked against a station')))
     return out
 
 

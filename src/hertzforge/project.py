@@ -12990,7 +12990,7 @@ class Project(dict):
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,
-                'tailoring': tailoring_of(self, record),
+                'tailoring': tailoring_of(self, record, specification),
                 'chain': chain_of(self, record, specification), 'at_station': at_station}
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
