@@ -273,6 +273,35 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
     }
 }
 
+/// An agent that is first to set Model Finder up is told that a person has to be, and the
+/// words are gone once one has been. That it may then configure the person's own settings
+/// is in the test above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_first_configure_is_refused_with_what_to_do() {
+    const REMEDY: &str = "A person makes the first setup of this module at this station";
+    let mut b = Bench::new("agent-first", 0.03, 4.0).await;
+    hand_off(&mut b).await;
+    let e = b
+        .agent
+        .refused("model_finder.configure", json!({"config": config()}))
+        .await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    assert!(e["message"].as_str().unwrap().contains(REMEDY), "{e}");
+
+    b.person.ok("seat.take_back", json!({})).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config()}))
+        .await;
+    hand_off(&mut b).await;
+    let over = with(&["channels", "drives", "0", "ceiling_vrms"], json!(9));
+    let e = b
+        .agent
+        .refused("model_finder.configure", json!({"config": over}))
+        .await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    assert!(!e["message"].as_str().unwrap().contains(REMEDY), "{e}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_raised_ceiling_and_a_protection_turned_off_are_a_persons_and_recorded() {
     let mut b = Bench::new("person", 0.03, 0.0).await;

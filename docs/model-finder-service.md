@@ -340,6 +340,9 @@ An agent's `configure` is also refused `protected_setting` when it would change 
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap,
 the drop a gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
 until a person configures or clears.
+Where no person has configured Model Finder at the station, an agent's `configure` is refused either way: with a
+drive's `ceiling_vrms` it is refused `protected_setting`, and without one `bad_params`, as each drive needs its own.
+A person configures first.
 `docs/agent-seat.md` explains the levels.
 
 ## Refusals
@@ -380,7 +383,9 @@ A climb that ends early has a name as well: `exposure_budget` or `most_bursts` f
 A run whose folder is deleted, or can no longer be written, ends `failed` with the reason
 `record_incomplete` at any point. Its drives are ramped down and no model is stored. `end.message` and
 `record.problem` say what failed, and `exposure` still has everything that was driven: note it by hand,
-since the folder may not have it.
+since the folder may not have it. The run looks for `table.json`, which is written once when the run arms.
+It looks before each result, at least every five seconds, and once more when the run ends. A folder that
+holds a new `run.json` but no `table.json` counts as deleted.
 
 ## Where It Runs
 
