@@ -406,6 +406,22 @@ def standing_text(record: Any) -> str:
     return '' if said is None else said.removeprefix(SEEDED_FROM).rstrip('.')
 
 
+#: the mark of each state a specification may have been in, as the setup's screen has it, by how the
+#: sentence of `io.seeds.standing_of` says it after the name. A name may hold a comma or a quote.
+_STANDING_MARKS = (
+    (re.compile(r'", revision [^\s,]+, which is superseded by '), 'Superseded'),
+    (re.compile(r'", (?:revision [^\s,]+|an? [a-z ]+ that is not issued), which (?:was changed|rests on '
+                r'what changed) since '), 'Changed since issue'),
+    (re.compile(r'", an? [a-z ]+ that is not issued$'), 'Not issued'))
+
+
+def standing_mark(record: Any) -> str:
+    """That standing in a word or two, for a reader who reads no further; '' where the sentence
+    says none of them."""
+    said = standing_text(record)
+    return next((mark for pattern, mark in _STANDING_MARKS if pattern.search(said)), '')
+
+
 #: the fields of these readings, each beside the one of `run_records.FIELDS` it reads better
 FIELDS = {
     'run_levels': lambda r: read(r).level_changes_text(),
