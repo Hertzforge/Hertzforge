@@ -3222,7 +3222,9 @@ answers `{"path"}`, what `series.load` takes. A folder that is there is never wr
 checked whole before a file is written: a member that is not known, a setup the station cannot read or
 whose checks warn, which would stop the series,
 an article model that is not the one named, or anything `series.load` would refuse is `bad_plan`, with
-all of it in `problems`. It signs, loads and plays nothing.
+all of it in `problems`. It signs, loads and plays nothing. A plan whose `name` is empty is never built,
+and is answered with everything else that would keep it from being built: a screen asks so before it says
+that a plan is ready.
 
 **The list.** `series.list` answers `{"prepared", "saved", "models", "data_folder"}`, the latest 50 of each and
 the path of the service's data folder. A `path` in it, and in the answer of `series.build`, is relative to

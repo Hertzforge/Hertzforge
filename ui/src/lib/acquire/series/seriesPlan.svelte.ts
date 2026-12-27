@@ -212,22 +212,28 @@ export class SeriesPlanDraft {
 	/** A name no other test has. */
 	private free(name: string): string {
 		const taken = new Set(this.draft.tests.map((t) => t.name.trim()));
+		// A copy of a copy counts on: "Life (2)" gives "Life (3)".
+		const first = name.replace(/ \(\d+\)$/, '');
 		let out = name;
-		for (let n = 2; taken.has(out); n++) out = `${name} (${n})`;
+		for (let n = 2; taken.has(out); n++) out = `${first} (${n})`;
 		return out;
 	}
 
-	/** Add a test from a setup. The object it was filled from is its specification; a revision is asked for. */
+	/** Add a test from a setup. The specification it was filled from is its own, with the revision it was issued as; any other revision is asked for. */
 	add(name: string, setup: Record<string, unknown>, origin: SetupOrigin): void {
 		const from = origin.kind === 'seed' ? origin : null;
+		// A setup saved or run since it was filled names its specification in the document it is to.
+		const named = from ? null : /^(.+), revision (\S+)$/.exec(str(obj(setup.specification).document).trim());
+		const issued = str(from?.issued?.revision) || (named?.[2] ?? '');
+		const called = (from && issued && str(from.issued?.specification)) || from?.object || named?.[1];
 		const title = name.trim() || str(setup.title) || 'Test';
 		this.draft.tests.push({
 			id: this.next++,
 			name: this.free(title),
-			specification: from?.object ?? title,
-			revision: '',
-			// Its revision is the person's to type.
-			source: from?.checksum ? { sha256: from.checksum, name: from.object, revision: '' } : null,
+			specification: called ?? title,
+			revision: issued,
+			// A revision that is not known is the person's to type.
+			source: from?.checksum && called ? { sha256: from.checksum, name: called, revision: issued } : null,
 			setup,
 			start: 'step',
 			lines: '100',
@@ -296,6 +302,11 @@ export class SeriesPlanDraft {
 		need(!!d.by.trim(), 'Name who answers for the limits.');
 		return out;
 	});
+
+	/** Nothing but the series' own name is wanted. */
+	get named(): boolean {
+		return this.wants.length === (this.draft.name.trim() ? 0 : 1);
+	}
 
 	/** The plan as the control service takes it and as a file holds it. */
 	wire(): SeriesPlan {

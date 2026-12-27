@@ -72,6 +72,15 @@ describe('a new plan', () => {
 });
 
 describe('the tests of a plan', () => {
+	it('takes the revision a specification was issued as, and counts a copy of a copy on', () => {
+		const p = new SeriesPlanDraft(null);
+		p.add('', { ...SETUP, title: 'Life, revision A' }, { kind: 'seed', object: 'Life Object', checksum: 'ab12', issued: { specification: 'Life', revision: 'A' } });
+		expect(p.wire().tests[0].specification).toEqual({ name: 'Life', revision: 'A', sha256: 'ab12' });
+		p.copy(0);
+		p.copy(1);
+		expect(p.draft.tests.map((t) => t.name)).toEqual(['Life, revision A', 'Life, revision A (2)', 'Life, revision A (3)']);
+	});
+
 	it('keeps their order and gives each a name of its own', () => {
 		const p = whole();
 		const names = () => p.draft.tests.map((t) => t.name);
@@ -151,12 +160,25 @@ describe('the screen', () => {
 		return { control, series, html };
 	}
 
-	it('says what is wanted, and waits for it', () => {
-		const { html, series } = board([]);
+	it('says it is ready only once the service finds nothing against a setup', async () => {
+		const { html, series, control } = board([]);
 		expect(html()).toContain('there is none in the service');
 		expect(html()).toMatch(/plan-data-folder"[^>]*>\/data</);
 		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="plan-build"/);
 		series.plan.draft = whole().draft;
+		expect(html()).toContain('Reading the setups.');
+		const finds = (problems: unknown[]) => (control.refuse['series.build'] = new RequestError('refused', 'No.', 'series.build', 'bad_plan' as never, { problems }));
+		finds([{ step: null, reason: 'no_name', message: 'The series has no name.' }, { step: 1, reason: 'would_stop', message: 'Life (2): its reference asks for more than its drives can give.' }]);
+		await series.judge();
+		expect((control.sent.at(-1)!.params as { plan: { name: string } }).plan.name).toBe('');
+		expect(html()).toMatch(/plan-test-1-stops[^]*Its reference asks for more/);
+		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="plan-build"/);
+		expect(html()).toContain('Life (2) cannot be in a series');
+		finds([{ step: null, reason: 'no_name', message: 'The series has no name.' }]);
+		series.plan.remove(1);
+		expect(html()).toContain('Reading the setups.');
+		await series.judge();
+		expect(html()).toContain('Ready to build.');
 		expect(html()).toMatch(/aria-disabled="false"[^>]*data-testid="plan-build"/);
 	});
 

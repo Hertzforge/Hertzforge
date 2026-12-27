@@ -2088,6 +2088,19 @@ fn an_answer_to_another_step_changes_nothing() {
 
 #[test]
 fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
+    // What Specify writes, whole: named as what it is, not by each member that is not known.
+    let planned =
+        json!({"format": "hertzforge-test-series/2", "title": "", "tests": [{"event": "Ascent"}]});
+    let p = Runner::new(&planned).err().unwrap();
+    assert_eq!((p.len(), p[0].reason), (1, "format_not_read_yet"));
+    for said in [
+        "hertzforge-test-series/2",
+        "hertzforge-series-run/1",
+        "Specify",
+        "Build a Series",
+    ] {
+        assert!(p[0].message.contains(said), "{said}: {}", p[0].message);
+    }
     for (path, value, reason) in [
         ("/format", json!("x"), "bad_format"),
         ("/source", json!("HARDWARE"), "simulator_only"),

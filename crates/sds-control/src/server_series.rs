@@ -1120,7 +1120,13 @@ impl Service {
                     .filter(|w| !seat::NOT_A_CHECK.iter().any(|n| w["reason"] == *n))
                     .map(|w| {
                         let word = |k: &str| w[k].as_str().unwrap_or_default().to_owned();
-                        (word("reason"), word("message"))
+                        let (reason, message) = (word("reason"), word("message"));
+                        let message = if reason == "reference_rank_above_drives" {
+                            more_controls_than_drives(&setup)
+                        } else {
+                            message
+                        };
+                        (reason, message)
                     })
                     .collect::<Vec<_>>();
                 let checked = found.is_empty().then_some((setup, ctx));
@@ -1217,7 +1223,7 @@ impl Service {
                 message,
             }])
         };
-        let plan: Plan = serde_json::from_value(raw.clone()).map_err(|e| {
+        let mut plan: Plan = serde_json::from_value(raw.clone()).map_err(|e| {
             one(
                 None,
                 "plan_not_read",
@@ -1242,25 +1248,29 @@ impl Service {
         raw["model"]["path"] = json!(build::named(&self.opts.data_root, &at));
         let mut problems = build::problems(&plan);
         let from = at.clone();
-        let model = read(move || {
+        let found = read(move || {
             hertzforge_article_model::ArticleModel::read(&at).map_err(|e| e.to_string())
         })
         .await
-        .and_then(|r| r)
-        .map_err(|e| {
-            one(
-                None,
-                "model_not_read",
-                format!("The article model cannot be read: {e}."),
-            )
-        })?;
-        if model.content_hash() != plan.model.content_hash {
-            return Err(one(
-                None,
-                "model_not_read",
-                "The article model in that folder is not the one that was chosen.".to_owned(),
-            ));
-        }
+        .and_then(|r| r);
+        // The setups are judged whatever the model is, so that all of it is said at once.
+        let model = match found {
+            Ok(m) if m.content_hash() == plan.model.content_hash => Some(m),
+            other => {
+                let message = match other {
+                    Ok(_) => {
+                        "The article model in that folder is not the one that was chosen.".into()
+                    }
+                    Err(e) => format!("The article model cannot be read: {e}."),
+                };
+                problems.push(Problem {
+                    step: None,
+                    reason: "model_not_read",
+                    message,
+                });
+                None
+            }
+        };
         let mut curves = Vec::new();
         for (i, t) in plan.tests.iter().enumerate() {
             let played = build::played(&t.setup);
@@ -1287,18 +1297,29 @@ impl Service {
                 Err(e) => problems.push(Problem {
                     step: Some(i),
                     reason: "setup_not_read",
-                    message: format!("{}'s setup cannot be used: {e}.", t.name),
+                    message: format!("{}: this setup cannot be used: {e}.", t.name),
                 }),
             }
         }
-        if !problems.is_empty() {
+        // A plan with no name is never built, and one that wants nothing else is judged to the
+        // end: a person is told of all of it before they are told it is ready.
+        let unnamed = plan.name.trim().is_empty();
+        let Some(model) = model.filter(|_| problems.len() == usize::from(unnamed)) else {
             return Err(not_built(&problems));
+        };
+        if unnamed {
+            plan.name = "Not named yet".to_owned();
         }
         let stamp = crate::random::record::utc_stamp(now_unix());
         let day = format!("{}-{}-{}", &stamp[..4], &stamp[4..6], &stamp[6..8]);
         let (series, revisions) = build::compose(&plan, &Model::of(&model), &curves, &day);
         // What the loader would refuse is refused here, before a file is written.
-        Runner::new(&series).map_err(|p| not_built(&p))?;
+        if let Err(found) = Runner::new(&series) {
+            problems.extend(found);
+        }
+        if !problems.is_empty() {
+            return Err(not_built(&problems));
+        }
         let data = self.opts.data_root.clone();
         let path = read(move || {
             let model = (from.as_path(), &model);
@@ -3260,6 +3281,20 @@ fn only_gauges_too_many(comparison: &Value, drives: &[u32]) -> bool {
         && !test
             .iter()
             .any(|r| drives.iter().any(|d| r["channel"] == *d))
+}
+
+/// What a person is told of a setup whose reference its drives cannot make line by line. Run by
+/// hand, a person reads the warning and decides; a series starts no test whose checks warn.
+fn more_controls_than_drives(setup: &MimoSetup) -> String {
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    format!(
+        "its reference asks for more than its drives can give at once ({}, {}), so each control \
+         comes as near its level as they allow and no nearer. A series does not take that kind of \
+         setup yet, because it starts no test whose checks warn. Run this setup by itself in MIMO \
+         Random, or control no more gauges than there are drives.",
+        count(setup.controls.len(), "control"),
+        count(setup.drives.len(), "drive"),
+    )
 }
 
 /// The warnings of a setup's answer that keep a test from starting, in words.

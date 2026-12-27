@@ -3058,6 +3058,28 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
             with(&|p| p["model"]["content_hash"] = json!("another")),
             "not the one that was chosen",
         ),
+        (
+            // Four controls on two drives: run by hand it only warns.
+            with(&|p| {
+                let drives = &mut p["tests"][1]["setup"]["channels"]["drives"];
+                *drives = json!([drives[0], drives[1]]);
+            }),
+            "Life 2: its reference asks for more than its drives can give at once (4 controls, 2 \
+             drives)",
+        ),
+        (
+            with(&|p| {
+                let s = &mut p["tests"][1]["setup"];
+                s["space"] = json!({"kind": "virtual", "dofs": ["X"],
+                    "response_transform": {"rows": 1, "cols": 4, "values": [0.25, 0.25, 0.25, 0.25]}});
+                let held = &s["reference"];
+                let f = held["freqs_hz"].clone();
+                let lines = f.as_array().unwrap().len();
+                s["reference"] = json!({"kind": "inline", "freqs_hz": f, "n": 1,
+                    "re": vec![1e-3; lines], "im": vec![0.0; lines]});
+            }),
+            "Life 2: this setup cannot be used: it controls motions worked out from several gauges",
+        ),
     ] {
         let e = c.refused("series.build", bad).await;
         assert_eq!(e["reason"], "bad_plan", "{e}");
@@ -3071,6 +3093,30 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
         )
         .await;
     assert_eq!(e["reason"], "bad_params", "{e}");
+    // A plan nobody has finished: what its setups come to is said with the rest, so a screen can
+    // ask while it is filled, and with no name nothing is ever built.
+    let unfinished = with(&|p| {
+        p["name"] = json!("");
+        p["model"] = json!({"path": "", "content_hash": ""});
+        p["tests"][2]["setup"]["channels"]["controls"][0]["alarm_db"] = json!([7, 7]);
+    });
+    let e = c.refused("series.build", unfinished).await;
+    let found = e["detail"]["problems"]
+        .as_array()
+        .or(e["problems"].as_array());
+    let found: Vec<&str> = (found.unwrap().iter())
+        .map(|p| p["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(found, ["no_name", "model_not_read", "would_stop"], "{e}");
+    // One that wants nothing but its name says only that, and still writes nothing.
+    let nameless = with(&|p| p["name"] = json!(""));
+    let e = c.refused("series.build", nameless).await;
+    let found = e["detail"]["problems"]
+        .as_array()
+        .or(e["problems"].as_array())
+        .unwrap();
+    assert_eq!(found.len(), 1, "{e}");
+    assert_eq!(found[0]["reason"], "no_name", "{e}");
     let kept = || {
         let all = std::fs::read_dir(b.prepared()).unwrap().flatten();
         all.filter(|f| f.path().join("series.json").exists())

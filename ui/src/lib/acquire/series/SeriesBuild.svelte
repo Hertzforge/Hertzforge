@@ -5,6 +5,7 @@
 	 * cautious values; the article model and the limits. Building makes the series and loads it for
 	 * its first signature. It signs nothing and plays nothing.
 	 */
+	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { saveFile } from '$lib/viz/saveFile';
@@ -30,7 +31,14 @@
 	const onScreen = $derived(app.mimo.wire ?? null);
 	/** Building loads the series too, so both are asked. */
 	const refused = $derived(series.whyNo('build') ?? series.whyNo('load'));
-	const whyNot = $derived(refused ?? plan.wants[0] ?? null);
+	/** What the service found, while it is of the plan as it stands. */
+	const judged = $derived(series.judged?.of === series.asks ? series.judged : null);
+	/** The first test the service would refuse, by what the person calls it. */
+	const stopped = $derived.by(() => {
+		const i = d.tests.findIndex((t) => judged?.tests[t.id]?.length);
+		return i < 0 ? null : `${d.tests[i].name.trim() || `Test ${i + 1}`} cannot be in a series: what stands against it is said under it.`;
+	});
+	const whyNot = $derived(refused ?? plan.wants[0] ?? stopped ?? judged?.plan[0] ?? (judged ? null : 'Reading the setups.'));
 	const when = (unix: number | null) => (unix === null ? '' : new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
 
 	let listing = $state.raw<SetupListing | null>(null);
@@ -55,6 +63,18 @@
 		else listing = null;
 	});
 	$effect(() => plan.keep());
+	/** The plan as it was when it was last looked at: a refusal is over at the next change to it. */
+	let was: string | null = null;
+	$effect(() => {
+		const now = JSON.stringify(plan.wire());
+		if (was !== null && now !== was) untrack(() => series.dismissRefusal());
+		was = now;
+	});
+	$effect(() => {
+		if (refused || series.asks === null) return;
+		const later = setTimeout(() => void series.judge(), 300);
+		return () => clearTimeout(later);
+	});
 
 	async function add(name: string) {
 		if (adding !== null) return;
@@ -70,7 +90,9 @@
 	function addScreen() {
 		if (onScreen) plan.add('', $state.snapshot(onScreen) as unknown as Record<string, unknown>, knownOrigin(app.mimo)?.recorded ?? { kind: 'typed' });
 	}
+	/** Its Setup, to fill or change one: not the page a run that ended left it on. */
 	function toMimo() {
+		if (!app.mimo.isLive) app.mimo.step = 'setup';
 		app.tests.choose('mimo_random');
 	}
 	/** The row a person moved goes with the keyboard. */
@@ -164,6 +186,7 @@
 					</div>
 					<p class="aq-small">MIMO Random. {s.words}.</p>
 					{#if s.problem}<p class="aq-small" data-testid="plan-test-{i}-problem"><ModelMark mark="warn" word="Cannot Be Used" /> {s.problem}</p>{/if}
+					{#if !s.problem}{#each judged?.tests[t.id] ?? [] as why, k (k)}<p class="aq-small" data-testid="plan-test-{i}-stops"><ModelMark mark="warn" word="Cannot Be Used" /> {why}</p>{/each}{/if}
 					<fieldset>
 						<legend>Passes if</legend>
 						<label class="line">At every control, at least <input class="field num" inputmode="decimal" bind:value={t.lines} data-testid="plan-test-{i}-lines" /> percent of the lines are inside the alarm lines (100 is the strictest)</label>
@@ -233,7 +256,7 @@
 
 	<div class="aq-actions end">
 		<button class="btn primary" class:off={!!whyNot} aria-disabled={!!whyNot} aria-describedby="plan-why" data-testid="plan-build" onclick={() => !whyNot && series.build()}>Build and Load the Series</button>
-		<span id="plan-why" class="aq-small" aria-live="polite" data-testid="plan-why">{whyNot ?? 'Ready to build. Nothing is signed and nothing plays.'}</span>
+		<span id="plan-why" class="aq-small" aria-live="polite" data-testid="plan-why">{whyNot ?? (judged?.unread ? `The setups could not be read before building: ${judged.unread} Building reads them.` : 'Ready to build. Nothing is signed and nothing plays.')}</span>
 	</div>
 	{#if !refused && plan.wants.length > 1}
 		<details><summary>{plan.wants.length} things are still wanted</summary><ul class="wants" data-testid="plan-wants">{#each plan.wants as w (w)}<li>{w}</li>{/each}</ul></details>
