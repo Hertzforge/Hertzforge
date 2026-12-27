@@ -1575,7 +1575,8 @@ def _mimo_data_build() -> tuple[dict, dict]:
             'x': freq, 'x_values': push('f64', [4], coh_lines),
             'values': push('f32', [2, 4], MIMO_DATA_HEAT),
             'value': {'label': 'Error', 'unit': 'dB'},
-            'row_bands': [{'alarm_db': [3, 3], 'abort_db': [6, 6]}] * 2}
+            'row_bands': [{'alarm_db': [3, 3], 'abort_db': [6, 6]}] * 2,
+            'lines_beyond': [[0, 0]] * 2}
     labels = ['Control X', 'Control Y']
     message = {
         'type': 'event', 'topic': 'mimo_random.data', 'seq': 120,
