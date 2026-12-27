@@ -66,7 +66,7 @@ OCTAVE_KEEP = Param('keep', 'Add the banded object (else the preview)', 'boolean
                     default=False)
 RECORDS = Param('records', 'Records (blank: all)', 'string', default='')
 #: the spectra banded with the first, by the same settings; blank is the first alone
-BANDED_WITH = Param('more', 'And these, banded alike (one to a line; blank: none)', 'string',
+BANDED_WITH = Param('more', 'And these, banded alike', 'string',
                     default='', multiline=True)
 AT = Param('frequency', 'At', 'number', default=None, unit='Hz', min=0.0, step=1.0)
 TONE_WINDOW = Param('window', 'Window', 'enum', default='averaged', options=(
@@ -974,7 +974,8 @@ OPERATIONS = tuple(map(counted_once, (
         id='project.octave_bands', title='Octave Bands', workspace='random',
         summary='A PSD or specification integrated onto proportional octave bands, its '
                 'total power unchanged, previewed as steps over the first record picked; '
-                'Apply adds the banded records picked, and those of the other spectra named.',
+                'Apply adds the banded records picked, and those of the other spectra named, '
+                'one to a line.',
         params=(DENSITY, BANDS, RECORDS, BANDED_WITH, OCTAVE_KEEP, INSIDE),
         outputs=('spectrum', 'reading', 'waterfall'),
         run=octave_bands, previews=True, previews_in_place=True, commits='keep',
