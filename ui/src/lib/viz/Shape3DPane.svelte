@@ -5,8 +5,10 @@
 	 * another object or a part, clicking away or an edit drawing the model again opens where
 	 * they left it. `radius` is the model's size then; a model grown or shrunk past a quarter (a
 	 * block's widths typed, a larger geometry picked) is fitted again (Brandon, 2026-11-10).
+	 * `aspect` is the pane's width to height then: the camera steps back or in for a pane of
+	 * another shape, which would otherwise cut off a long model fitted in a wide one.
 	 */
-	let kept: { position: number[]; target: number[]; up: number[]; radius: number } | null = null;
+	let kept: { position: number[]; target: number[]; up: number[]; radius: number; aspect: number } | null = null;
 	/**
 	 * Whether the person paused the animation. A view is drawn again whenever what it shows
 	 * changes (the frequency line dragged beside it, another object picked), and a shape paused
@@ -98,7 +100,7 @@
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
 	import { sphereSprite } from './sphere';
 	import { shapeDots, splitOnFaces } from './edges';
-	import { homeFit, homePose as poseOf } from './fit';
+	import { homeFit, homePose as poseOf, keptDistance } from './fit';
 	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
 
 	interface Props {
@@ -961,6 +963,8 @@
 	const centre = new Vector3();
 	/** The model's size as this view framed it, kept with its camera. */
 	let framedRadius = 0;
+	/** The pane's width to height when it last had a size; a pane being hidden or taken down has none. */
+	let paneAspect = 0;
 
 	function init() {
 		try {
@@ -1386,6 +1390,12 @@
 			camera.position.fromArray(pose.position);
 			camera.up.fromArray(pose.up);
 			controls.target.fromArray(pose.target);
+			if (pose.aspect && paneAspect) {
+				const back = camera.position.clone().sub(controls.target);
+				const dir = back.clone().normalize();
+				back.setLength(keptDistance(back.length(), view.home, fitBox, centre, dir, camera.up, camera.fov, pose.aspect, paneAspect));
+				camera.position.copy(controls.target).add(back);
+			}
 			// the camera kept from the last view may stand farther off than this one's own
 			// depth reaches: the model must not fall past the far plane
 			const reach = camera.position.distanceTo(centre) + Math.max(sphere.radius, 1e-6);
@@ -1415,6 +1425,7 @@
 		if (!renderer) return;
 		const w = Math.max(1, canvasHost.clientWidth);
 		const h = Math.max(1, canvasHost.clientHeight);
+		if (canvasHost.clientWidth && canvasHost.clientHeight) paneAspect = w / h;
 		renderer.setSize(w, h, false);
 		renderer.domElement.style.width = '100%';
 		renderer.domElement.style.height = '100%';
@@ -1835,7 +1846,7 @@
 		cancelAnimationFrame(raf);
 		resizeObs?.disconnect();
 		if (!renderer) return;
-		kept = { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray(), radius: framedRadius };
+		kept = { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray(), radius: framedRadius, aspect: paneAspect || (kept?.aspect ?? 0) };
 		handles?.detach();
 		handles?.getHelper().removeFromParent();
 		handles?.dispose();
