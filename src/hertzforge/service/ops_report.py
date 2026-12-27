@@ -45,7 +45,7 @@ MEASURED_PICKS = Param('measured_records', 'Records (blank: all)', 'string', def
 SPECIFICATION_PICKS = Param('specification_records', 'Records (blank: all)', 'string',
                             default='')
 NUMBER = Param('number', 'Finding', 'string', default='')
-SEARCH = Param('search', 'Also look in', 'string', default='')
+SEARCH = Param('search', 'Also look in', 'string', default='', path=True)
 
 def _words(text: str) -> str:
     return text.strip()
@@ -1224,7 +1224,7 @@ OPERATIONS = (
         id='project.index_file', title='Attach File', workspace='report',
         summary='Add a file on the service\'s machine to the data index, hashed now: a '
                 'document sent with the report, or a file it names.',
-        params=(Param('path', 'File', 'string', default=''),
+        params=(Param('path', 'File', 'string', default='', path=True),
                 Param('holds', 'What it holds', 'string', default=''),
                 Param('role', 'Role', 'enum', default='attached', options=(
                     Option('attached', 'Attached to the report'),
@@ -1244,7 +1244,7 @@ OPERATIONS = (
         id='project.export_report_template', title='Save Report Template', workspace='report',
         summary='Save a report on its own as a template another project can generate from, '
                 'in the templates folder when no path is given.',
-        params=(REPORT, Param('path', 'Path', 'string', default='')),
+        params=(REPORT, Param('path', 'Path', 'string', default='', path=True)),
         outputs=('reading',), run=export_report_template),
     Operation(
         id='project.generate_from_template', title='Generate from Saved Template',
@@ -1259,7 +1259,7 @@ OPERATIONS = (
         summary='The report of a test series run by rules, from the folder the control service '
                 'keeps the series in: what was signed and by whom, the curves, steps, checks, '
                 'runs and stops. A folder that was edited is refused.',
-        params=(Param('path', 'Series folder', 'string', default=''),
+        params=(Param('path', 'Series folder', 'string', default='', path=True),
                 Param('name', 'Name', 'string', default='')),
         outputs=('reading',), run=series_report),
     Operation(
@@ -1267,18 +1267,18 @@ OPERATIONS = (
         summary='Write the report each controller run\'s type calls for, beside the run or '
                 'into a folder; the open project is not changed. Last left at 0 reads the '
                 'whole run.',
-        params=(Param('runs', 'Runs', 'string', default=''),
-                Param('folder', 'Folder', 'string', default=''),
+        params=(Param('runs', 'Runs', 'string', default='', path=True),
+                Param('folder', 'Folder', 'string', default='', path=True),
                 Param('kind', 'Report', 'enum', default='auto', options=RUN_KINDS),
                 Param('last', 'Last', 'number', default=0.0, unit='s', min=0.0, step=10.0),
-                Param('geometry', 'Geometry file', 'string', default=''),
+                Param('geometry', 'Geometry file', 'string', default='', path=True),
                 Param('marking', 'Marking', 'string', default='')),
         outputs=('table',), run=reports_from_runs),
     Operation(
         id='project.attach_run_log', title='Attach Run Log', workspace='report',
         summary='Bring one test of a run log into the project, frozen at an entry. A test or '
                 'entry left at 0 is the log\'s one test or its last entry.',
-        params=(Param('path', 'Run log', 'string', default=''),
+        params=(Param('path', 'Run log', 'string', default='', path=True),
                 Param('test', 'Test', 'integer', default=0, min=0, step=1),
                 Param('upto', 'To entry', 'integer', default=0, min=0, step=1),
                 Param('name', 'Name', 'string', default='')),

@@ -2374,7 +2374,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
 
 DERIVED_IN = Param('derivation', 'Derivation', 'enum', options_from='objects:derivation_record')
 SPECIFICATION = Param('specification', 'Reference', 'enum', options_from='objects:specification')
-FOLDER = Param('folder', 'New folder on the service\'s machine', 'string')
+FOLDER = Param('folder', 'New folder on the service\'s machine', 'string', path=True)
 
 #: how each operation's reference is made again from its step, for its folder
 BUILDERS = {'project.derive_reference_matrix': build_annex,

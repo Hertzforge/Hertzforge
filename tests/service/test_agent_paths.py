@@ -13,6 +13,7 @@ from hertzforge.service import agent_levels, agent_paths
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import OPERATIONS
 
+from . import specify_states
 from .specify_clients import Client
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,3 +120,36 @@ def test_the_rest_of_the_data_folder_is_an_agents_to_name(data):
     agent_paths.check('tables.save', {'path': str(data / 'work' / 'stations.csv')})
     agent_paths.check('tables.save', {'path': str(data / 'runs' / 'station' / 'a.csv')})
     agent_paths.check('runs.list', {'folder': str(data)})
+
+
+#: params whose name or label speaks of a file and that name none
+NO_PATH = {('project.unindex_file', 'file'): 'a name in the data index'}
+
+
+def test_every_param_that_speaks_of_a_file_is_declared_a_path():
+    """The guard goes by the declaration, so one left out would be held to less."""
+    from hertzforge.service.server import OPERATIONS
+
+    speaks = re.compile(r'\b(?:path|file|folder|directory|ledger)s?\b', re.IGNORECASE)
+    left_out = {(op.id, param.name) for op in OPERATIONS for param in op.params
+                if param.type == 'string' and not param.path
+                and (param.name in agent_paths.PATH_KEYS
+                     or speaks.search(f'{param.name.replace("_", " ")} {param.label}'))}
+    assert left_out == set(NO_PATH)
+
+
+def test_a_param_called_target_is_a_path_only_where_it_is_one(data):
+    """Preview Lab Test's names a specification, Truncate Rattlesnake File's a file to write, and
+    a run log's an entry."""
+    agent = Client(Project('Paths'), 'Helper', agent_levels.PREPARE)
+    project, given = specify_states.request('preview_lab_test', data / 'x.bin')
+    lab = Client(project, 'Helper', agent_levels.OBSERVE).op('preview_lab_test', **given)
+    assert given['target'] and lab.ok, lab.said
+    for op, given in (('truncate_rattlesnake_file', {'target': '/elsewhere/copy.nc4'}),
+                      ('truncate_rattlesnake_file', {'target': 'copy.nc4'}),
+                      ('import_article_model', {'path': str(data / 'model'),
+                                                'ledger_path': 'ledger.json'}),
+                      ('reports_from_runs', {'geometry': 'geometry.unv'})):
+        answer = agent.op(op, **given)
+        assert not answer.ok and answer.error['reason'] == 'path_outside_data_root', answer.said
+    agent_paths.check('runlog.form', {'form': 'correct', 'target': '3'})

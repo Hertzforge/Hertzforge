@@ -2294,14 +2294,14 @@ OPERATIONS = all_whole((
         summary='Read a measured model of a test article from its folder, and the ledger of its '
                 'checks from a file when there is one. A model with no check on its own setup is '
                 'not taken as current.',
-        params=(Param('path', 'Model folder', 'string'),
-                Param('ledger_path', 'Check ledger', 'string', default=''), NAME),
+        params=(Param('path', 'Model folder', 'string', path=True),
+                Param('ledger_path', 'Check ledger', 'string', default='', path=True), NAME),
         outputs=('reading', 'table'), run=import_article_model),
     Operation(
         id='project.set_model_ledger', title='Update Model Checks', workspace='specify',
         summary='Take a longer check ledger for an article model, and list the derivations that '
                 'rest on another check. What was measured does not change.',
-        params=(MODEL, Param('path', 'Check ledger', 'string')),
+        params=(MODEL, Param('path', 'Check ledger', 'string', path=True)),
         outputs=('reading', 'table'), run=set_model_ledger, edits=True),
     Operation(
         id='project.new_tailoring_policy', title='Sign Tailoring Policy', workspace='specify',
@@ -2486,11 +2486,11 @@ OPERATIONS = all_whole((
         id='project.write_test_series', title='Write Test Series', workspace='specify',
         summary='Write a series, with its policy\'s name, envelope and signatures and '
                 'each test\'s setup whole, as a JSON file.',
-        params=(SERIES, Param('path', 'File', 'string')), outputs=('reading',),
+        params=(SERIES, Param('path', 'File', 'string', path=True)), outputs=('reading',),
         run=write_test_series),
     Operation(
         id='project.read_test_series', title='Read Test Series', workspace='specify',
-        summary='Read a series from its file.', params=(Param('path', 'File', 'string'), NAME),
+        summary='Read a series from its file.', params=(Param('path', 'File', 'string', path=True), NAME),
         outputs=('table', 'reading'), run=read_test_series),
     Operation(
         id='project.remove_series_test', title='Remove Test of Series', workspace='specify',

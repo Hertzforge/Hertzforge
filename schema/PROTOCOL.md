@@ -120,8 +120,9 @@ file can have; `detail.path` gives it escaped), and `path_outside_data_root`. Th
 folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
 the data folder once every link along it is followed, a dangling one included. The analysis
 service's requests name their paths in many members, so it looks at every text at any depth:
-`path`, `folder`, `pair_path`, `paths`, `out`, `target`, `search` and `runs` are paths whenever
-they hold text (one per line or separated by semicolons), and any other text is taken for a
+`path`, `folder`, `pair_path`, `paths`, `out`, `search` and `runs` are paths whenever
+they hold text (one per line or separated by semicolons), a param of an operation is one where the
+operation declares it a path, whatever it is called, and any other text is taken for a
 path when it starts with `/`, `\`, `~`, `./`, `../` or a drive letter, or names something that
 exists from the service's working folder. `detail` is `{"method","param","path","params"}`.
 A person's requests are not checked.

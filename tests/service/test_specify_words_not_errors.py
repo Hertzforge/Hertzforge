@@ -39,7 +39,7 @@ def test_every_operation_answers_a_wrong_value_in_words(everything, tmp_path, mo
     found = {}
     for op in OPERATIONS:
         paths = {param.name: str(tmp_path / param.name) for param in op.params
-                 if param.type == 'string' and param.name in agent_paths.PATH_KEYS}
+                 if param.path}
         texts = {param.name: ['1'] if param.name in COUNTED else
                  ['1', '\n'.join(everything), *everything]
                  for param in op.params if param.type == 'string' and param.name not in paths
@@ -59,14 +59,17 @@ def test_every_operation_answers_a_wrong_value_in_words(everything, tmp_path, mo
 
 
 @pytest.mark.parametrize('op', [op for op in OPERATIONS
-                                if any(param.name in agent_paths.PATH_KEYS for param in op.params)],
+                                if any(param.path or param.name in agent_paths.PATH_KEYS
+                                       for param in op.params)],
                          ids=lambda op: op.id)
-def test_a_param_is_a_path_unless_it_names_an_object(op):
+def test_a_param_is_a_path_where_it_is_declared_one(op):
     for param in op.params:
         def asked(value, name=param.name):
             agent_paths.check('op.run', {'op': op.id, 'params': {name: value}})
-        if param.kinds:
+        if not param.path:
             asked('Run 1')
-        elif param.name in agent_paths.PATH_KEYS:
+        else:
+            with pytest.raises(ProtocolError, match='only inside'):
+                asked('Run 1')
             with pytest.raises(ProtocolError, match='only inside'):
                 asked('/elsewhere/file')
