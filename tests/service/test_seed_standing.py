@@ -137,3 +137,28 @@ def test_a_saved_setup_says_what_its_specification_is_when_it_is_opened_again(mo
     monkeypatch.undo()
     project[name].ordinate[0] *= 1.5
     assert said()['state'] == 'changed'
+
+
+def test_the_origin_of_a_setup_on_a_screen_is_answered_as_it_is_now():
+    from hertzforge.service import projects
+
+    project, name = issued_from('random')
+    state = type('Open', (), {'project': project})()
+    taken = seeds.seed(project, name, 'random')['origin']
+    assert projects.setups(state, {'origin': taken})['origin'] == taken
+    project[name].ordinate[0] *= 1.5
+    now = projects.setups(state, {'origin': taken})
+    assert now['origin']['standing']['state'] == 'changed' and not now['setups']
+    assert 'origin' not in projects.setups(state, {})
+    (offer,) = [each for each in seeds.offers(project, 'random') if each['name'] == name]
+    assert offer['issued']['label'].endswith('changed since issue')
+
+
+def test_a_specification_a_run_brought_is_offered_as_that_runs_copy(tmp_path):
+    folder = tmp_path / 'run'
+    shutil.copytree(RUNS / 'random', folder)
+    path = run_convert.convert(str(folder)).path
+    project = Project('Life')
+    project.import_file(path)
+    offers = [each for each in seeds.offers(project, 'random') if 'pecification' in each['kind']]
+    assert offers and all(each['of_run'] and 'issued' not in each for each in offers)

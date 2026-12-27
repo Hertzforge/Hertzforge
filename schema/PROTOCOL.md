@@ -1126,7 +1126,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |
 | `project.define_units` | `{"name","units":[{"side","key","unit"}]}` | `{"converted":[record...],"project"}` |
-| `project.setups` | `{}` | `{"setups":[...],"runs":[...]}`: what a test's screen can open (Test Setups below) |
+| `project.setups` | `{"origin"?}` | `{"setups":[...],"runs":[...],"origin"?}`: what a test's screen can open; with the `origin` of a setup on a screen, only what that is now (Test Setups below) |
 | `project.save_setup` | `{"name","setup","replace"?}` | `{"name","project"}` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
@@ -1261,7 +1261,7 @@ their values, that ask for it (empty where the choice is another operation). The
 record's `name`) or `seed` (with the analysis object's name as `object`, its SHA-256 as
 `checksum`, and what it filled as `fills`). An `origin` of any kind may carry `standing`
 (`{"state","words"}`, what the specification it was seeded from is; `project.setups` and
-`project.open_setup` answer what it is now, from the `object` and `checksum` kept beside it),
+`project.open_setup` answer what it is now, `project.setups` that of any `origin` it is given, from the `object` and `checksum` kept beside it),
 `edited` (true when the setup was changed after the seed was taken) and `made_controls` (the
 channels a seed's channel table made controls). A setup may also carry `reference_name`, a string:
 what the stored reference its `config` gives by SHA-256 is called, left out where it is not known
@@ -1473,10 +1473,12 @@ is another, else null; and
 what time, and `void`, why in words, on one that no longer holds. The entry of an object that was issued carries `issued`, one for each revision it is
 of: `environment`, `event`, `specification` (the name its revisions are listed by), `revision`,
 `derivation`, `superseded_by`, `at`, when it was issued, and `label`, all of it as a list to choose
-from says it ("Ascent, revision B, 2026-12-25, in force"). Each issued revision has an object of its
+from says it ("Ascent, revision B, 2026-12-25, in force", or "changed since issue" in place of "in
+force"). Each issued revision has an object of its
 own, one issued unchanged too. An object's name need not say its revision, since a person may rename
 it; what a screen says of a revision is read here. The offers of `project.seeds` and the `origin` of
-`project.seed` name a revision by the same members. The project's own summary carries `saved_by`,
+`project.seed` name a revision by the same members; an offer that came with a run has the run's id as
+`of_run`. The project's own summary carries `saved_by`,
 `{"agent","at","steps"}`, where an agent was the last to save its file at this station: the agent,
 when, and which steps are its own, in words.
 An article model's entry carries `refresh_of`, the hash of the model that was measured, when it is a

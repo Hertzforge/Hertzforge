@@ -159,7 +159,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
     issues = compatibility_issues(project)
     run_folders = _run_folders(project)
     issued = [{'environment': name, **each} for name, life in project.items()
-              if isinstance(life, Environment) for each in life.issues()]
+              if isinstance(life, Environment) for each in life.issues(project)]
     made_in: dict[str, list[str]] = {}
     for name, record in project.items():
         if isinstance(record, DerivationRecord):
@@ -578,6 +578,7 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of a file brought in before: the same file, by its checksum, or one
     that holds the same data as an object the project has."""
     from hertzforge.core.environment import holds_data
+    from hertzforge.io.seeds import kept_by_runs
 
     from .ops_specify_names import twin_of
 
@@ -603,10 +604,13 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
             out.append(f'{entry["name"]}: the same file, byte for byte, as the one {before[0]} '
                        'came from')
             said.update(mine)
+    # two runs of one test drive the same and may read the same: neither is a file brought in twice
+    runs = kept_by_runs(project)
     out += [f'{name} holds exactly what {twin} holds: the same data may have been brought in twice'
             for name in added if name not in said and holds_data(project[name])
             and (twin := twin_of(project, name))
-            and twin not in added]
+            and twin not in added
+            and (name not in runs or runs.get(twin, runs[name]) == runs[name])]
     return out
 
 
@@ -1627,13 +1631,21 @@ def activate(state: OpenProject | None, params: Mapping[str, Any]) -> None:
 def setups(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.setups`: what a test's screen can open, the project's
     saved setups and its runs' records, each with the module it is for.
-    With no project open both lists are empty: there is nothing to open."""
+    With no project open both lists are empty: there is nothing to open. With `origin`, that of a
+    draft on a screen, the same origin as the project holds it now comes too: a specification may
+    be superseded or changed while a setup made from it is open."""
     from hertzforge.core.run_record import RunRecord
     from hertzforge.core.test_setup import TestSetup
     from hertzforge.io.seeds import origin_now
 
+    origin = params.get('origin')
+    if origin is not None and not isinstance(origin, Mapping):
+        raise bad_request('project.setups "origin" is the origin of a setup')
     if state is None:
-        return {'setups': [], 'runs': []}
+        return {'setups': [], 'runs': [], **({} if origin is None else {'origin': dict(origin)})}
+    if origin is not None:
+        # asked of one draft at every change of the project: the lists are not wanted then
+        return {'setups': [], 'runs': [], 'origin': origin_now(state.project, origin)}
     saved, runs = [], []
     for name, obj in state.project.items():
         if isinstance(obj, TestSetup):
