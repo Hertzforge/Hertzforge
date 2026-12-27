@@ -2968,6 +2968,34 @@ TWR_GRID = {'fs_hz': 12800, 'record_len': 4096, 'df_hz': 3.125, 'record_s': 0.32
             'section_start': 512, 'section_len': 2048, 'actual': False}
 TWR_GRID_ACTUAL = dict(TWR_GRID, actual=True)
 
+def _twr_highpass(samples, corner_hz):
+    """What TWR's first-order high-pass does to the waveform, its mean taken out first."""
+    mean = math.fsum(samples) / len(samples)
+    before = [x - mean for x in samples]
+    k = math.tan(math.pi * corner_hz / TWR_FS)
+    after = [0.0]
+    for x, x_prev in itertools.pairwise(before):
+        after.append((x - x_prev) / (1 + k) + (1 - k) / (1 + k) * after[-1])
+
+    def pair(read, digits):
+        return [float(f'{read(w):.{digits}g}') for w in (before, after)]
+
+    def peak(w):
+        return max(map(abs, w))
+
+    def rms(w):
+        return math.sqrt(math.fsum(x * x for x in w) / len(w))
+
+    said = [f'{x:g} g' for x in pair(peak, 4) + pair(rms, 4)]
+    return {'corner_hz': corner_hz, 'peak': pair(peak, 6), 'rms': pair(rms, 6),
+            'already_hz': None,
+            'message': f"TWR's high-pass at {corner_hz} Hz is applied to the waveform before it is "
+                       f'played: its peak goes from {said[0]} to {said[1]} and its rms from '
+                       f'{said[2]} to {said[3]}. Clearing the drift high-pass, under Reference, '
+                       'plays the waveform as it was issued or imported, though TWR still removes '
+                       'its mean and tapers its ends.'}
+
+
 TWR_PREVIEW_DERIVED = {
     'grid': TWR_GRID,
     'section': {'peak': 0.254232, 'rms': 0.14249, 'duration_s': 0.16},
@@ -2979,6 +3007,7 @@ TWR_PREVIEW_DERIVED = {
                     'message': 'The section at full level is within its kinematic ceilings.',
                     'checks': [{'name': 'disp_pkpk_in', 'value': 0.000781673, 'limit': 1,
                                 'pass': True}]},
+    'highpass': _twr_highpass(TWR_R1, 5),
 }
 
 TWR_DERIVED = dict(TWR_PREVIEW_DERIVED)
