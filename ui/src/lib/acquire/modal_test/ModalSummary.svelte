@@ -6,6 +6,7 @@
 	 * service's own words; and what is left to fix, each a click from its section.
 	 */
 	import { modalRows, modalSections, type ModalSection } from './modalTestSetup';
+	import { nothingMissing } from '../words';
 	import type { ModalTestStore } from './modalTestStore.svelte';
 	import { num, SOURCE_WORDS } from './modalTestWords';
 
@@ -20,6 +21,7 @@
 	const c = $derived(modal.checkOf);
 	const ch = $derived(modalRows(modal.rows));
 	const sections = $derived(modalSections(d.mode));
+	const warned = $derived(sections.some((s) => modal.counts[s.id].warnings > 0));
 	const todo = $derived(sections.filter((s) => modal.counts[s.id].errors > 0));
 	const dofName = (r: { node?: number | null; direction?: string | null }) => `${r.node ?? '-'}${r.direction ?? ''}`;
 </script>
@@ -72,7 +74,7 @@
 				{/each}
 			</ul>
 		{:else if dry?.check}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(sections.map((s) => ({ label: s.label, warnings: modal.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>

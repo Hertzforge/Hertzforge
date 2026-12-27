@@ -247,6 +247,14 @@ describe('stationWords', () => {
 	});
 });
 
+describe('nothingMissing', () => {
+	it('says a summary is clear only where no tab has a warning', async () => {
+		const { nothingMissing } = await import('./words');
+		expect(nothingMissing([{ label: 'Channels', warnings: 0 }])).toBe('Nothing is missing.');
+		expect(nothingMissing([{ label: 'Channels', warnings: 1 }, { label: 'Limits', warnings: 2 }])).toBe('Nothing is missing; 3 warnings to read on Channels and Limits.');
+	});
+});
+
 describe('readyNote', () => {
 	it('says nothing is missing, and names the tabs that hold warnings', async () => {
 		const { readyNote } = await import('./words');
