@@ -737,7 +737,7 @@ def offers(project: Any, module: str) -> list[dict[str, Any]]:
     `refused`; it is there so that a person who looks for it is told. What is
     issued is first, taken or not: it is what a person comes for. Its `issued` says which
     `revision` of which `specification` it is, `at` what time, what it is `superseded_by`, and
-    the `label` a list to choose from has."""
+    the `label` a list to choose from has. One that came with a run has the run, as `of_run`."""
     from ..core.environment import nothing_changes
 
     if module not in FILLS:
@@ -746,6 +746,20 @@ def offers(project: Any, module: str) -> list[dict[str, Any]]:
     # a recording of minutes is read whole for each hash, so each is read once for the listing
     with nothing_changes():
         return _offers(project, module)
+
+
+def kept_by_runs(project: Any) -> dict[str, str]:
+    """{object: the run} of each object that came in with a run's record, linked to it as a run
+    folder's objects are: a specification among them is the run's own copy of what it ran to."""
+    from ..core.run_record import RunRecord
+
+    out = {}
+    for group in project.object_groups:
+        held = [name for name in group['members'] if name in project]
+        runs = [project[name] for name in held if isinstance(project[name], RunRecord)]
+        if len(runs) == 1:
+            out.update(dict.fromkeys(held, str(runs[0].run_id or runs[0].title or runs[0].run_uid)))
+    return out
 
 
 def _offers(project: Any, module: str) -> list[dict[str, Any]]:
@@ -782,7 +796,10 @@ def _offers(project: Any, module: str) -> list[dict[str, Any]]:
         if entry['name'] in issued:
             entry['issued'] = {key: issued[entry['name']][key] for key in (
                 'specification', 'revision', 'at', 'superseded_by', 'label')}
-    names = issued_names(project)
+    names, kept = issued_names(project), kept_by_runs(project)
+    for entry in out:
+        if entry['name'] in kept and 'issued' not in entry:
+            entry['of_run'] = kept[entry['name']]
     # the revision in force before those it took the place of
     return sorted(out, key=lambda entry: (entry['name'] not in names, entry.get(
         'issued', {}).get('superseded_by') is not None))
