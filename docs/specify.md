@@ -1608,6 +1608,9 @@ After every step that changes the project, a recovery copy of it is written: bes
 or in the data folder for a project never saved. When work was left unsaved, the next start offers to
 restore it, with its time, or to discard it. Saving the project removes the copy.
 
+A page closed, or left with Back, does the same: a new page offers the copy at once, and the same tab
+opened again takes its project back.
+
 ### Several Environments in One Project
 
 A project holds as many service lives as an article has, and each issues as many specifications as it
