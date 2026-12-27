@@ -3205,7 +3205,8 @@ that was edited is refused `record_altered`.
 - `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
-  `stopped` or `left_out`; `detail` what it came to, in words.
+  `stopped` or `left_out` (of a series that has ended, `stopped` is the step it ended at and `left_out`
+  each after it that was not run); `detail` what it came to, in words.
 - `same_person`, the words that both signatures are by one person, or null. Where the policy's
   `two_people` is not `not_required`, a second signature under the first one's name is refused
   `same_person`; capitals and spaces do not tell two names apart.
