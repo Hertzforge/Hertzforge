@@ -9,6 +9,7 @@
 //! shows (`docs/article-model.md`, "Reading on Another Grid"). The delay is already
 //! out: every response here is in the timing level's time.
 
+use crate::response::reach;
 use crate::{ArticleModel, MatrixStack, ModelError, C64};
 use std::fmt;
 
@@ -93,7 +94,9 @@ pub enum AdaptError {
         asked: (f64, f64),
         /// The model's, Hz.
         measured: (f64, f64),
-        /// The module's lines the model does not know, and all of them.
+        /// The module's lines the model does not know, Hz, in runs from the first to the last
+        /// of lines side by side; how many they are, and all of the module's.
+        missing: Vec<(f64, f64)>,
         unknown: usize,
         lines: usize,
     },
@@ -137,24 +140,30 @@ impl fmt::Display for AdaptError {
             AdaptError::Band {
                 asked,
                 measured,
+                missing,
                 unknown,
                 lines,
             } => {
                 write!(
                     f,
                     "the model does not know the response on {unknown} of the test's {lines} \
-                     lines; its band is {:.1} to {:.1} Hz and the test's is {:.1} to {:.1} Hz",
-                    measured.0, measured.1, asked.0, asked.1
+                     lines: {}",
+                    runs_words(missing)
                 )?;
-                // The bands alone would then not show what is missing.
-                if measured.0 <= asked.0 && asked.1 <= measured.1 {
+                let (low, high) = (hz_words(measured.0), hz_words(measured.1));
+                // The test's end lines may themselves be the ones past the model's band.
+                if asked.0 < measured.0 || measured.1 < asked.1 {
+                    write!(
+                        f,
+                        ". The model was measured from {low} to {high} Hz: give the test a band \
+                         with every line in that, or measure a model over the test's band"
+                    )
+                } else {
                     f.write_str(
-                        "; at another line spacing a line is made from the model's lines on both \
-                         sides of it, and there are none past the ends of its band: narrow the \
-                         test's band a little, or use the model's spacing",
-                    )?;
+                        ". Those lines are inside the model's band, and this level of it did not \
+                         measure them: load another level, or measure the model again",
+                    )
                 }
-                Ok(())
             }
             AdaptError::Resolution {
                 asked_df_hz,
@@ -191,11 +200,10 @@ impl Adapted {
     /// The same, or the refusal when a line of the module's band is not known: what a
     /// module asks before the model stands in for its own identification.
     pub fn whole(self, model: &ArticleModel) -> Result<Self, AdaptError> {
-        let unknown = self.covered.iter().filter(|c| !**c).count();
-        if unknown == 0 {
+        if self.covered.iter().all(|c| *c) {
             return Ok(self);
         }
-        Err(band_error(model, self.grid, unknown))
+        Err(band_error(model, self.grid, &self.covered))
     }
 
     /// Where each direction of a line comes from, strongest first.
@@ -235,14 +243,49 @@ impl Adapted {
     }
 }
 
-fn band_error(model: &ArticleModel, grid: ModuleGrid, unknown: usize) -> AdaptError {
+/// The refusal of a grid whose lines are known where `covered` says.
+fn band_error(model: &ArticleModel, grid: ModuleGrid, covered: &[bool]) -> AdaptError {
     let (lo, hi) = grid.band;
+    let hz = |k: usize| (lo + k) as f64 * grid.df_hz;
+    let mut missing: Vec<(f64, f64)> = Vec::new();
+    for k in (0..covered.len()).filter(|&k| !covered[k]) {
+        match missing.last_mut().filter(|_| k > 0 && !covered[k - 1]) {
+            Some(run) => run.1 = hz(k),
+            None => missing.push((hz(k), hz(k))),
+        }
+    }
     AdaptError::Band {
-        asked: (lo as f64 * grid.df_hz, (hi - 1) as f64 * grid.df_hz),
+        asked: (hz(0), hz(hi - lo - 1)),
         measured: model.valid_band_hz(),
-        unknown,
+        missing,
+        unknown: covered.iter().filter(|c| !**c).count(),
         lines: hi - lo,
     }
+}
+
+/// The most runs of lines a refusal names one by one.
+const RUNS_NAMED: usize = 3;
+
+/// Runs of lines in words: `at 20.31 Hz and from 980 to 1000 Hz`.
+fn runs_words(runs: &[(f64, f64)]) -> String {
+    let one = |&(a, b): &(f64, f64)| match a == b {
+        true => format!("at {} Hz", hz_words(a)),
+        false => format!("from {} to {} Hz", hz_words(a), hz_words(b)),
+    };
+    let mut said: Vec<String> = runs.iter().take(RUNS_NAMED).map(one).collect();
+    if let Some(more) = runs.len().checked_sub(RUNS_NAMED).filter(|n| *n > 0) {
+        said.push(format!("in {more} more places"));
+    }
+    match said.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => said.concat(),
+    }
+}
+
+/// A frequency to a hundredth of a hertz, with no zeros after it.
+fn hz_words(f: f64) -> String {
+    let said = format!("{f:.2}");
+    said.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 impl ArticleModel {
@@ -292,7 +335,7 @@ impl ArticleModel {
         if out.covered.iter().any(|c| *c) {
             Ok(out)
         } else {
-            Err(band_error(self, grid, hi - lo))
+            Err(band_error(self, grid, &out.covered))
         }
     }
 
@@ -331,6 +374,7 @@ impl ArticleModel {
         if first.div_ceil(m) > (end - 1) / m {
             return Ok(out);
         }
+        let valid = self.header().validity.band;
         let on = self.on_grid(level, grid.df_hz)?;
         let source = self.response(level)?.source;
         let d = out.frf.cols();
@@ -353,7 +397,8 @@ impl ArticleModel {
                     c[k] = from[at];
                 }
             }
-            let used = line * m - m / 2 - first..=line * m + m / 2 - first;
+            let r = reach(line * m, m, valid).unwrap_or(0);
+            let used = line * m - r - first..=line * m + r - first;
             for j in 0..d {
                 let of = used.clone().map(|b| source[b * d + j]);
                 out.source[k * d + j] = of.min().unwrap_or(-1);

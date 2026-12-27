@@ -75,7 +75,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
+| `format_minor` | integer | yes | The minor version, `0`, `1` or `2`. A writer states the lowest that has what the model holds: `2` when a reading in `surveys` has `bands_not_judged`, `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -273,8 +273,13 @@ resonance at every level; a level lists only the ones found in its own measureme
 band), `f_hz`, `damping_ratio` (a fraction of critical), `f_error_hz` (optional, minor
 version 1: one standard error of `f_hz`) and `peak_response`, one value per gauge or `null`. Model Finder reads every
 level the same way against the survey, and draws the error from the level's own frames: it reads
-the resonance again with an eighth of them left out in turn. Two levels tell a change of
-frequency when it is at least 4 times the root sum square of their errors. With no error in the
+the resonance again with an eighth of them left out in turn. To that it adds what the window can do
+to the reading, which grows as the resonance gets fewer lines wide: two drives of different shape
+read one narrow resonance at two frequencies (`resolution_hz` and `read` in the Model Finder crate's
+`level.rs` have the figure and where it comes from). Two levels tell a change of
+frequency when it is at least 4 times the root sum square of their errors. One pole gives both the
+frequency and the damping ratio, so `f_error_hz / f_hz` is also one standard error of
+`damping_ratio`. With no error in the
 table nothing says which changes are told. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
@@ -399,19 +404,31 @@ gauge, the one of greatest strength: a gauge turned round can otherwise cancel t
   what noise makes (the median over the band of `sqrt(N_i) / |H_s V|` for that gauge). A band that
   reads at or over the lower gate and less than that times noise is not judged, and neither is a line
   where the gauge has no stored response. A gauge judged on fewer than half of all the lines given to
-  the check is in `gauges_not_judged`.
+  the check, or with more than half of its bands not judged, is in `gauges_not_judged`.
+- **A band that noise alone could make is set aside**, by the same rule for all gauges together as for
+  each by itself: it reads at or over the lower gate and less than 1.5 times what noise makes. The
+  gates judge the bands that are left, `worst_third_octave` is the worst of those, and
+  `bands_not_judged` names the others. A change in a band set aside cannot be seen. So the check as a
+  whole is `not_judged_burst`, unless it reads `changed` (a band that was judged is over the upper
+  gate, or a resonance came or went; a smaller change in a band that was judged does not count), when
+  a band set aside holds a resonance of the stored table (between its edges, or within the resonance's
+  half-power bandwidth of them; a band that took in others has the edges of them all), for all gauges
+  together or for a gauge that answers at it with at least a tenth of what the most answering gauge
+  does; when more than one band in five is set aside for all gauges together; and when any is and the
+  model has no resonance table, since then it cannot be said that the band holds none.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `method` | string | yes | The definition used: its name, a slash and its version |
 | `whole_band_median` | number | yes | The median of the measure over the lines judged |
 | `worst_third_octave` | object | yes | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
-| `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db`, `damping_before` and `damping_after` (the damping ratios fitted in the stored response and in the new one) and `moved` (whether the shift is more than the fit's own scatter) |
+| `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db`, `damping_before` and `damping_after` (the damping ratios fitted in the stored response and in the new one) and `moved` (whether the shift is more than the fit's own scatter, and a gauge changed beside it by more than its averages alone would read) |
 | `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
 | `resonances_gone` | list | yes | Resonances of the stored response not found now: `f_hz`, and `mode` when the stored table names it. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
 | `worst_gauge` | object | no | The gauge with the largest band when each is read by itself: `channel`, `value` and `center_hz`, over the bands that could be judged |
-| `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines. Left out when there are none |
+| `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines, or with more than half of their bands not judged. Left out when there are none |
+| `bands_not_judged` | list | no | The bands set aside, lowest first: `center_hz`; `value`, what it read; `noise`, what noise alone reads there; `whole`, whether it was set aside for all gauges together; and, optionally, `gauges`, the channels it was set aside for by themselves (then `value` and `noise` are the most of theirs when `whole` is false), and `modes`, the resonances of the stored table in it. Left out when there are none. In a model it needs `format_minor` 2, in a ledger 1 |
 
 The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`: below
 `current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
@@ -634,7 +651,10 @@ multiple.
 
 On a coarser grid, each new line at `f'` takes the model's lines within `m df_hz / 2` of `f'`, with
 weight 1, or 1/2 for a line exactly at that distance (there are two of these when `m` is even).
-It is covered only when all of them are in `validity.band` and complete at the level. With
+Near an end of `validity.band` it takes only as many lines as there are in the band on both sides
+alike, and at the end line itself the model's own line there, so a test on the model's own band is
+covered to both ends. It is covered only when its frequency is in `validity.band` and all the lines
+it takes are complete at the level. With
 `p_j` and `v_j` the line's directions and powers, `p_max` the largest power and `a` the level's
 `direction_floor`:
 
@@ -768,7 +788,7 @@ these does not hold:
   every `burst` its exposure names is there;
 - an `f_error_hz` is in a model of minor version 1 or later, and is 0 or more;
 - a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
-  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either;
+  `surveys.gates`, `not_back` or `different` when it is not or a resonance in it `moved`, and `not_judged` with either;
 - a `typed_ceiling` was typed at least once, `ceiling_share` is not above the first `share`, and
   `highest_share` is not above every one of them (a thousandth or two is allowed for rounding).
 
@@ -852,7 +872,7 @@ is reached by a link. It is one JSON object:
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-model-ledger/1` |
-| `format_minor` | integer | yes | `0` |
+| `format_minor` | integer | yes | `0`, or `1` from the first entry whose reading has `bands_not_judged` |
 | `model` | hash | yes | The model's `content_hash` |
 | `entries` | list | yes | One per check, oldest first. Empty before the first |
 
@@ -979,11 +999,11 @@ gauge is a monitor in most tests' channel tables. A gauge that is a `control` in
 
 | `verdict` | Meaning |
 |---|---|
-| `current` | The whole and every gauge by itself read below the lower gate, and every gauge was judged |
-| `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged |
+| `current` | The whole and every gauge by itself read below the lower gate, every gauge was judged, and no resonance moved |
+| `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged, or it is below them and a resonance `moved` by at least 4 times the root sum square of the model's `f_error_hz` for it, counted twice, once for the model and once for the check. Without an `f_error_hz`, `moved` alone decides |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
+| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or bands that noise alone could make were set aside where a change could hide in them (The reading, above) and the check does not read `changed` |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A
@@ -1099,6 +1119,10 @@ folder as `<folder>.ledger.json`. Pick the model in the project tree and its pag
 
 ![An article model's page: its identity, its response at two levels and its resonances](screenshots/article-model-light.png)
 
+On a screen narrower than 1300 pixels the project tree and the action table start folded, to give the
+page their room. **Project** and **Actions**, above the page, open them, and the cross at the top of each
+folds it again. What you put away or left open elsewhere stays as it was.
+
 From the top:
 
 - **The hash and the verdict.** The verdict is the ledger's last one on the model's own unit and
@@ -1112,7 +1136,10 @@ From the top:
   at which level, why the run held, who let it go on and the reason. After an abrupt step the model is
   not to be relied on near or above that level until you know what changed. Under it is how the closing
   survey read when the model was stored, and then each survey a person took with Survey Again since, with
-  when and by whom. The model itself does not change with those: they come from the log of its run. After
+  when and by whom. A level's line gives what it was asked for, from the run's ceiling and from the highest
+  test, and what it reached. A resonance that moved and whose own peak was not found at that level is
+  said to be so: the movement was read from the response around it. The model itself does not change with
+  those: they come from the log of its run. After
   another survey, press Show the Model on the run's page to bring it here. When a stop broke off a burst or
   a survey, **Not Finished, Left Out** names it, who stopped it and how long it was driven: the model has no reading of it, and Time
   Driven counts it as left out.
@@ -1125,11 +1152,12 @@ From the top:
   response.
 - **Resonances Against Level** plots how far each resonance's frequency has moved from the quietest
   level it was found at, or its damping as read at each level, and lists each step of frequency from
-  one level to the next. How finely damping is read is not worked out, so a difference between levels
-  is not stated as a change, here or in the report. **Smallest
+  one level to the next. Damping is read no finer than the frequency, so a difference of fewer percentage
+  points than the Smallest Change Told is not told, and none is stated as a change. **Smallest
   Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
   be the reading and not the article. A model whose maker gave no errors says Not stated there. A
-  resonance that was not found at a level has no value there and is listed as not found. A model
+  resonance that was not found at a level has no value there and is listed as not found, and a line under
+  the table says which, where, and what that can mean. A model
   stored from a test may have no resonance table, and the page says so.
 - **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
   found, and what was done about it.

@@ -4,7 +4,7 @@
 	 * what the selection shows. A module (`only`) differs in which verbs the table offers. An act's
 	 * result joins the tree; a reading takes the view until its default row is clicked.
 	 */
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { paneKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
 	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
@@ -12,7 +12,7 @@
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import { textSaid } from '$lib/project/runNames';
 	import ActionTable from './ActionTable.svelte';
-	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
+	import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpecMatrix from '$lib/viz/SpecMatrix.svelte';
 	import { withoutTwice } from '$lib/viz/pairs';
@@ -90,6 +90,38 @@
 		} catch {
 			// kept for this session only
 		}
+	}
+	/**
+	 * An article model's page is read across, so on a narrow screen it starts with the tree and the
+	 * action table folded to their buttons. That fold is this page's own: what a person put away or
+	 * left open elsewhere is neither changed nor written over.
+	 */
+	let screenWidth = $state(typeof window === 'undefined' ? Infinity : window.innerWidth);
+	const folds = $derived(foldsBeside(screenWidth, articleModel !== null && !replacing));
+	let unfolded = $state({ tree: false, table: false });
+	$effect(() => {
+		// each time it comes into force, both start folded again
+		if (!folds) unfolded = { tree: false, table: false };
+	});
+	const treeShut = $derived(folds ? !unfolded.tree : treeAway);
+	const tableShut = $derived(folds ? !unfolded.table : tableAway);
+	/** Fold or open the tree, and put the focus on what stands in its place. */
+	async function foldTree(away: boolean) {
+		if (folds) unfolded.tree = !away;
+		else keepTree(away);
+		await follows(away ? 'project-tree-back' : 'project-tree-away');
+	}
+	async function foldTable(away: boolean) {
+		if (folds) unfolded.table = !away;
+		else {
+			tableAway = away;
+			keepTable();
+		}
+		await follows(away ? 'action-table-back' : 'action-table-away');
+	}
+	async function follows(testid: string) {
+		await tick();
+		document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
 	}
 	function dragEdge(e: PointerEvent) {
 		e.preventDefault();
@@ -195,11 +227,11 @@
 
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} bind:innerWidth={screenWidth} />
 
-<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeAway ? '0px' : 'min(316px, 25vw)'}">
-	<aside class="side" class:away={treeAway} aria-label="The project">
-		<ProjectPanel {app} onaway={() => keepTree(true)} />
+<div class="analyze" style="--table-width: {replacing || tableShut || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeShut ? '0px' : 'min(316px, 25vw)'}">
+	<aside class="side" class:away={treeShut} aria-label="The project">
+		<ProjectPanel {app} onaway={() => foldTree(true)} />
 		{#if !app.catalog}
 			<section class="block">
 				<h2 class="eyebrow">Analysis</h2>
@@ -213,11 +245,11 @@
 	{#if replacing}
 		<main class="shown replacing">{@render replacing()}</main>
 	{:else}
-	{#if a.onProject && !tableAway}
+	{#if a.onProject && !tableShut}
 		<aside class="actions" aria-label="What the selection can do">
 			<div class="tablehead">
 				<h2 class="eyebrow">Actions</h2>
-				<button class="btn ghost icon sm" data-testid="action-table-away" aria-label="Put the action table away" title="Put the action table away" onclick={() => { tableAway = true; keepTable(); }}><Icon name="close" size={12} /></button>
+				<button class="btn ghost icon sm" data-testid="action-table-away" aria-label="Put the action table away" title="Put the action table away" onclick={() => foldTable(true)}><Icon name="close" size={12} /></button>
 			</div>
 			<ActionTable {app} {only} />
 			<div class="edge" role="separator" aria-orientation="vertical" aria-label="Width of the action table" data-testid="action-table-edge" onpointerdown={dragEdge}></div>
@@ -225,13 +257,13 @@
 	{/if}
 
 	<main class="shown" aria-label="What the selection shows">
-		{#if treeAway || (a.onProject && tableAway)}
+		{#if treeShut || (a.onProject && tableShut)}
 			<div class="chips">
-				{#if treeAway}
-					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => keepTree(false)}><Icon name="chevron" size={12} /> Project</button>
+				{#if treeShut}
+					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => foldTree(false)}><Icon name="chevron" size={12} /> Project</button>
 				{/if}
-				{#if a.onProject && tableAway}
-					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => { tableAway = false; keepTable(); }}><Icon name="chevron" size={12} /> Actions</button>
+				{#if a.onProject && tableShut}
+					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => foldTable(false)}><Icon name="chevron" size={12} /> Actions</button>
 				{/if}
 			</div>
 		{/if}
@@ -557,6 +589,10 @@
 		display: flex;
 		gap: var(--sp-2);
 		margin-bottom: var(--sp-2);
+	}
+	/* the page scrolls under them */
+	.chips .chip {
+		background: var(--bg-1);
 	}
 	.analyze {
 		display: grid;

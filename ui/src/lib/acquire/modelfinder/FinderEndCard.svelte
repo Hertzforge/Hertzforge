@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** The end of a run: how it ended, the closing survey's verdict with every survey taken again since, the stored model with its hash and the way to its page, and the run's folder. */
+	import { getApp } from '$lib/app/state.svelte';
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { FinderReading } from '$lib/protocol/modelFinder';
@@ -29,11 +30,12 @@
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
-	/** Who asks for the survey: asked for every time, and never filled in from the last one. */
-	let name = $state('');
+	/** The person at the station, until another name is typed. */
+	let typedName = $state<string | null>(null);
+	const name = $derived(typedName ?? getApp().person.name ?? '');
 	const againWait = $derived(finder.again.reason ?? (name.trim() ? null : NAME_FIRST));
 	async function surveyAgain() {
-		if (againWait === null && (await finder.surveyAgain(name))) name = '';
+		if (againWait === null && (await finder.surveyAgain(name))) typedName = null;
 	}
 	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress, s.closing, s.surveys) : null);
 	const open = $derived(s?.end?.hold ? openHoldWords(s.end.hold) : null);
@@ -119,7 +121,7 @@
 					<div class="later" data-testid="mf-again">
 						<p>{againWords(s)} <strong>The drives come on as soon as you press it.</strong> Leave the article mounted as it was, and let it rest first.</p>
 						<label for="mf-again-name">Your name, kept with the survey</label>
-						<div class="row"><input id="mf-again-name" class="field" bind:value={name} autocomplete="name" maxlength="200" disabled={!finder.isController} data-testid="mf-again-name" />
+						<div class="row"><input id="mf-again-name" class="field" bind:value={() => name, (v) => (typedName = v)} autocomplete="name" maxlength="200" disabled={!finder.isController} data-testid="mf-again-name" />
 							<button class="btn" class:off={againWait !== null} aria-disabled={againWait !== null} title={againWait ?? 'One more low-level survey, compared with the opening one'} onclick={() => void surveyAgain()} data-testid="mf-survey-again">Survey Again</button>{#if againWait}<span class="aq-small" data-testid="mf-again-wait">{againWait}</span>{/if}</div>
 					</div>
 				{/if}

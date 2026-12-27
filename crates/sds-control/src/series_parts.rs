@@ -40,7 +40,7 @@ pub fn report(folder: &Path) -> Result<ModelReport, String> {
         source: h.provenance.source,
         design: h.identity.design.name.clone(),
         unit: h.identity.unit.as_ref().map(|u| u.serial.clone()),
-        closing: (h.surveys.closing_reading.as_ref()).map(|r| h.surveys.gates.judge(r)),
+        closing: h.closing_verdict(),
         highest_db: Some(h.validity.highest.overall_db),
     })
 }
@@ -53,11 +53,9 @@ pub fn closing_words(folder: &Path) -> Option<String> {
         Err(e) => return Some(format!("The model cannot be read: {e}")),
     };
     let h = model.header();
-    let read = match &h.surveys.closing_reading {
-        Some(r) => match h.surveys.gates.judge(r) {
-            Verdict::Current => return None,
-            v => format!("read {}", words(v)),
-        },
+    let read = match h.closing_verdict() {
+        Some(Verdict::Current) => return None,
+        Some(v) => format!("read {}", words(v)),
         None if h.provenance.made_by == MadeBy::ModelFinder => "was not made".into(),
         None => return None,
     };
@@ -123,6 +121,7 @@ impl SeriesParts for Prepared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hertzforge_article_model::header::{BandNotJudged, ClimbClosing};
 
     /// Told nothing of it, the report of a series said that the model had no closing check.
     #[test]
@@ -134,5 +133,26 @@ mod tests {
         // Said before the signature only where it was not Current, and only of a climb.
         assert_eq!(closing_words(&golden.join("article_model_climb")), None);
         assert_eq!(closing_words(&golden.join("article_model_partial")), None);
+    }
+
+    /// The bands that are left read Current, and the survey that set the others aside was not
+    /// judged.
+    #[test]
+    fn a_closing_survey_that_noise_left_not_judged_does_not_read_current() {
+        let climb =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/article_model_climb");
+        let mut h = ArticleModel::read(&climb).unwrap().header().clone();
+        assert_eq!(h.closing_verdict(), Some(Verdict::Current));
+        h.surveys.closing_reading.as_mut().unwrap().bands_not_judged = Some(vec![BandNotJudged {
+            center_hz: 100.0,
+            value: 0.2,
+            noise: 0.2,
+            whole: true,
+            gauges: None,
+            modes: Some(vec![1]),
+        }]);
+        assert_eq!(h.closing_verdict(), Some(Verdict::Current));
+        h.climb.as_mut().unwrap().closing_state = Some(ClimbClosing::NotJudged);
+        assert_eq!(h.closing_verdict(), Some(Verdict::NotJudgedBurst));
     }
 }

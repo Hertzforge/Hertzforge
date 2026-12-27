@@ -67,6 +67,10 @@ describe('the Model Finder store', () => {
 		await mf.checkSetup();
 		expect(mf.plan?.rows.map((r) => r.part)).toEqual(['opening_survey_1', 'opening_survey_2', 'level', 'level', 'level', 'closing_survey']);
 		expect(mf.now).toBeNull();
+		// a note on the plan as a whole is on the Levels tab, not on every one and counted on Channels
+		expect(mf.fieldWarnings.levels).toEqual(['A drive has no shaker record: its force, velocity and stroke are not checked.']);
+		expect(mf.fieldWarnings.setup).toBeUndefined();
+		expect(mf.counts.levels.warnings).toBe(1);
 		mf.setup.levels.ladder_db = [-3, -6];
 		expect(mf.plan).toBeNull(); // the old plan is not shown for a new draft
 		await mf.checkSetup();

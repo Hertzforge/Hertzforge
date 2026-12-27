@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** A hold: what changed, in the service's words, and the words a person may give, which are the ones the service lists. Each needs the person's name and a reason. */
+	import { getApp } from '$lib/app/state.svelte';
 	import type { FinderReleaseAction } from '$lib/protocol/modelFinder';
 	import ModelMark from '../model/ModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
@@ -11,12 +12,13 @@
 	let { finder }: Props = $props();
 	const hold = $derived(finder.now?.state === 'held' ? finder.now.hold : null);
 	let reason = $state('');
-	/** Asked for every time, and never filled in from the last one. */
-	let name = $state('');
+	/** The person at the station, until another name is typed. */
+	let typedName = $state<string | null>(null);
+	const name = $derived(typedName ?? getApp().person.name ?? '');
 	const LABELS: Record<FinderReleaseAction, string> = { continue: 'Continue', end_climb: 'End the Climb' };
 	const why = $derived(hold ? (finder.holdAction(hold.actions[0], reason, name).reason ?? null) : null);
 	async function release(a: FinderReleaseAction) {
-		if (await finder.releaseHold(a, reason, name)) reason = name = '';
+		if (await finder.releaseHold(a, reason, name)) [reason, typedName] = ['', null];
 	}
 </script>
 
@@ -32,7 +34,7 @@
 		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here{hold.what === 'earlier_hold' ? ' and leaves that hold open' : ', and the next run on these channels holds until a person acknowledges it'}.</p>
 		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? continueWords(hold) : END_CLIMB_WORDS}</li>{/each}</ul>
 		<label for="mf-hold-name">Your name</label>
-		<input id="mf-hold-name" class="field" bind:value={name} autocomplete="name" maxlength="200" disabled={!finder.isController} data-testid="mf-hold-name" />
+		<input id="mf-hold-name" class="field" bind:value={() => name, (v) => (typedName = v)} autocomplete="name" maxlength="200" disabled={!finder.isController} data-testid="mf-hold-name" />
 		<label for="mf-hold-why">Why go on? Your name and your reason are kept with the run and in the service's register of holds.</label>
 		<div class="row">
 			<input id="mf-hold-why" class="field" bind:value={reason} autocomplete="off" disabled={!finder.isController} data-testid="mf-hold-why" />

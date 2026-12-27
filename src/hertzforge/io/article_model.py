@@ -48,8 +48,8 @@ LEDGER_FORMAT = 'hertzforge-model-ledger/1'
 CHECKED_FILE = 'checked.json'
 CHECKED_FORMAT = 'hertzforge-model-checked/1'
 #: the minor version of each format this module knows in full
-FORMAT_MINOR = 1
-LEDGER_MINOR = 0
+FORMAT_MINOR = 2
+LEDGER_MINOR = 1
 CONVENTION = 'G = E[X X^H] per line'
 #: the most objects and lists that may be inside one another, the outermost counted
 MAX_DEPTH = 128
@@ -759,12 +759,18 @@ class ArticleModel:
         about = np.arange(-(step // 2), step // 2 + 1)
         weight = np.where(2 * np.abs(about) == step, 0.5, 1.0)
         taken = lines[:, None] * step + about - lo
-        inside = (taken >= 0) & (taken < hi - lo)
-        taken = np.where(inside, taken, 0)
-        covered = np.all(inside & may[taken], axis=1)
+        # at an end of the band, as many lines as there are on both sides
+        first, end = (int(k) for k in self.header['validity']['band'])
+        center = lines * step
+        reach = np.minimum(center - first, end - 1 - center)
+        used = np.abs(about) <= np.maximum(reach, 0)[:, None]
+        weights = np.where(used, weight, 0.0)
+        weights /= weights.sum(axis=1, keepdims=True)
+        taken = np.where(used, taken, 0)
+        covered = (reach >= 0) & np.all(~used | may[np.clip(taken, 0, hi - lo - 1)], axis=1)
 
         def average(values: np.ndarray) -> np.ndarray:
-            return np.tensordot(values[taken[covered]], weight, axes=(1, 0))
+            return np.einsum('lk,lk...->l...', weights[covered], values[taken[covered]])
 
         power = _powers(formed.directions, held.drive)
         floor = float(self.levels[level]['random'].get('direction_floor', 0.0))
@@ -1070,6 +1076,8 @@ def _check_setup(model: ArticleModel) -> None:
         read = header['surveys'].get(name, {})
         worst = [read['worst_gauge']['channel']] if 'worst_gauge' in read else []
         _roles([*worst, *read.get('gauges_not_judged', ())], gauges, f'surveys.{name}', 'gauge')
+        for band in read.get('bands_not_judged', ()):
+            _roles(band.get('gauges', ()), gauges, f'surveys.{name}', 'gauge')
 
 
 def _distinct(values: Sequence, where: str) -> None:
@@ -1183,9 +1191,10 @@ def _check_climb(model: ArticleModel) -> None:
     if state is not None:
         surveys = model.header['surveys']
         _need('closing_reading' in surveys, 'climb.closing_state: there is no closing survey')
-        current = _judged(surveys['closing_reading'], surveys['gates']) == 'current'
+        read, gates = surveys['closing_reading'], surveys['gates']
         _need(state not in ('unchanged', 'not_back', 'different')
-              or (state == 'unchanged') == current,
+              or (_judged(read, gates) == 'current' if state == 'unchanged' else
+                  _judged(read, gates) != 'current' or _gives(read, gates, 'drifted')),
               f'climb.closing_state is "{state}", which surveys.closing_reading and the gates do '
               f'not give')
 
@@ -1449,7 +1458,10 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     # the lowest that has what the header holds, so that older software validates it
     newer = 'climb' in body or any('f_error_hz' in found for level in body.get('levels') or ()
                                    for found in level.get('resonances') or ())
-    made = {'format': FORMAT, 'format_minor': int(newer), 'content_hash': '',
+    read = body.get('surveys')
+    aside = isinstance(read, dict) and any(
+        'bands_not_judged' in (read.get(name) or ()) for name in ('repeat_reading', 'closing_reading'))
+    made = {'format': FORMAT, 'format_minor': 2 if aside else int(newer), 'content_hash': '',
             'binary': {'file': BINARY_FILE, 'bytes': len(binary), 'sha256': _sha256(binary)},
             'convention': CONVENTION}
     given = sorted(set(made) & set(body))
@@ -1591,11 +1603,14 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
     path = os.fspath(path)
     name = model.content_hash if isinstance(model, ArticleModel) else str(model)
     stored = (read_ledger(path) if os.path.exists(path) else
-              {'format': LEDGER_FORMAT, 'format_minor': LEDGER_MINOR, 'model': name,
+              {'format': LEDGER_FORMAT, 'format_minor': 0, 'model': name,
                'entries': []})
     _need('seq' not in entry, 'an entry\'s "seq" is put in when it is added, and is not given')
     added = {'seq': len(stored['entries']) + 1, **entry}
     ledger = {**stored, 'model': name, 'entries': [*stored['entries'], added]}
+    if 'bands_not_judged' in (added.get('reading') or ()):
+        # the lowest that has what the ledger holds
+        ledger['format_minor'] = max(1, ledger['format_minor'])
     _check_ledger(ledger, 'the new ledger')
     if isinstance(model, ArticleModel):
         if 'drive_rms_v' in entry:
@@ -1656,6 +1671,15 @@ def _judged(reading: Mapping[str, Any], gates: Mapping[str, Any]) -> str:
             and 'gauges_not_judged' not in reading else 'drifted')
 
 
+def _gives(reading: Mapping[str, Any], gates: Mapping[str, Any], verdict: str) -> bool:
+    """Whether a verdict is one the reading and the gates give. A resonance that moved makes a
+    reading under the gates drifted when the shift is over what the model says it can tell, which
+    the reading does not hold: so it may be either."""
+    found = _judged(reading, gates)
+    return verdict == found or (found == 'current' and verdict == 'drifted' and any(
+        shift.get('moved') for shift in reading['resonance_shifts']))
+
+
 def _check_judged(entry: Mapping[str, Any]) -> None:
     """The verdict is the one the reading and the gates give, and a setup is
     the same only with the unit known."""
@@ -1669,7 +1693,7 @@ def _check_judged(entry: Mapping[str, Any]) -> None:
         return
     reading = entry['reading']
     found = _judged(reading, gates)
-    _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, '
+    _need(_gives(reading, gates, verdict), f'the entry\'s verdict is "{verdict}", and its reading, '
                             f'{_worst_value(reading)} in the worst third octave of the whole or of one gauge, gives "{found}"')
     came_or_went = {'resonance_appeared', 'resonance_gone'}
     _need(verdict == 'changed' or not came_or_went & {x['pattern'] for x in entry['sorting']},

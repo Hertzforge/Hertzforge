@@ -737,7 +737,10 @@ shows the last verdict the model had on its own unit and setup.
 **On the screen.** The choice is on the Identification tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
 stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
-levels and its last verdict, and compares it with the setup the control service holds. Say what is
+levels and its last verdict, and compares it with the setup the control service holds. When the
+response jumped at a level of the climb that made it, or the closing survey did not read unchanged, the
+card says so in the words of the model's own page. A level is named by its number in the model, from 0,
+the same everywhere. Say what is
 on the station now, compare again, and load. Loading applies the setup first when it has changed.
 Start at Level can be chosen once a preview or a load has found the same unit on an untouched
 setup. The card is the one Random, Mixed Mode and TWR have ([random.md](random.md), "On the Screen").
@@ -765,6 +768,10 @@ ceiling or an abort line of the test is cut there, before it could end the run, 
 The time the check drove the article, and the rms and the peak of every drive and gauge, are in the
 run's record and the ledger.
 
+The check compares with the model's survey, its level 0, and not with the louder level the run starts
+from: a louder level is measured with a drive shaped to the article, which reads a narrow resonance
+otherwise than a flat one does. When the two levels differ the card names both.
+
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
 at the worst gauge by itself, whichever is larger. It is compared with two gates, which come from
@@ -774,10 +781,11 @@ stored from a test has none.
 | Verdict | Meaning | What the run does |
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
+| Any verdict, with bands named | The bands named could not be judged, since noise alone could make what they read. The verdict is of the others, and a change in a band named cannot be seen | As the verdict says. A drift with bands named makes no refresh of the model. |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
 | Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
-| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, fewer than half of the band's lines could be compared, or noise alone could make what a band read and that band holds a resonance (or more than one band in five is so, or the model names no resonances). Of what the other bands read, only Changed stands then | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when

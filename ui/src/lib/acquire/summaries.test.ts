@@ -8,10 +8,8 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-/** Its sentence is brought to the others with the rest of the Model Finder's screens. */
-const APART = ['FinderSummary.svelte'];
 const SUMMARIES = readdirSync(HERE, { recursive: true, encoding: 'utf8' })
-	.filter((f) => f.endsWith('Summary.svelte') && !APART.some((a) => f.endsWith(a)))
+	.filter((f) => f.endsWith('Summary.svelte'))
 	.map((file) => ({ file, text: readFileSync(join(HERE, file), 'utf8').replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, '') }));
 
 describe("a setup summary's ready sentence", () => {

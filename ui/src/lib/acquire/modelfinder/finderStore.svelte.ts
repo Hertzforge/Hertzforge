@@ -268,8 +268,8 @@ export class ModelFinderStore {
 	}
 
 	private keyFor(item: ReportItem): string {
-		// the service speaks of the plan as a whole in a finding without a place: the Levels tab's
-		return item.reason === ('plan_note' as string) && !item.field ? 'levels' : keyOf(item, this.rows, this.setup);
+		// the service speaks of the plan as a whole in a finding on no one field: the Levels tab's
+		return item.reason === ('plan_note' as string) && (!item.field || item.field === 'config') ? 'levels' : keyOf(item, this.rows, this.setup);
 	}
 
 	get counts(): Record<string, { errors: number; warnings: number }> {

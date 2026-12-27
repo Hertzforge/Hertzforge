@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { ABRUPT_WORDS, CLOSING_SAID, answerOf, bandsWords, bannerWords, gaugeReadingWords, toJudge, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -146,6 +146,36 @@ describe('Compare on a changed article', () => {
 		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.0%/);
 	});
 
+	it('names the resonance that moved, and by how much, where that kept the verdict from Current', () => {
+		const c = split('drifted', 0.02, 0.03, 'resonance_moved');
+		c.decided!.resonance = { mode: 4, f_before_hz: 412.5, f_after_hz: 404.25, shift_percent: -2 };
+		expect(differsWords(c)).toMatch(/by 3\.0%.* and resonance 4 moved -2\.00%, from 412\.5 to 404\.3 Hz, so it does not read Current\./);
+		const run = copy({ checks: [c], mode: 'step', mode_in_force: 'step' });
+		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Drifted.*3\.0%.*resonance 4 moved -2\.00%/);
+	});
+
+	it('names the bands that could not be judged beside every verdict, and what gives one', () => {
+		const at = (center_hz: number, more: object = {}) => ({ center_hz, value: 0.4, noise: 0.5, whole: true, ...more });
+		expect(bandsWords([])).toBe('');
+		expect(bandsWords([at(25, { modes: [1] })])).toBe('the 25 Hz band could not be judged: noise alone could make it, and resonance 1 is in it');
+		expect(bandsWords([at(25), at(31.5, { whole: false, gauges: [4, 2] })])).toBe('the 25 Hz band, and the 31.5 Hz band of channels 2 and 4 could not be judged: noise alone could make them');
+		expect(bandsWords([20, 25, 31.5, 40].map((hz) => at(hz)))).toBe('4 bands from 20 to 40 Hz could not be judged: noise alone could make them');
+
+		const c = split('current', 0.02, 0.03);
+		c.decided!.bands_not_judged = c.reading!.bands_not_judged = [at(25)];
+		expect(differsWords(c)).toMatch(/by 3\.0%.*; the 25 Hz band could not be judged: noise alone could make it\./);
+		const panel = (check: MimoModelCheck) => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [check], mode: 'step', mode_in_force: 'step' }) }).model } }).body);
+		expect(panel(c)).toMatch(/Current.*3\.0% on channel 2, the 25 Hz band not judged/);
+		const held = { ...c, verdict: 'not_judged_burst' as const };
+		expect(toJudge(held, 'step')).toMatch(/More level gives a verdict there.*Compare/);
+		expect(toJudge(held, 'compare')).toMatch(/More averages or more level/);
+		expect(toJudge(c, 'step')).toBeNull();
+
+		const g = { channel: 2, label: 'a', worst: null, judged: 0.9, changed: false } as never;
+		expect(gaugeReadingWords(g, c.gates, { bands_not_judged: [at(25, { gauges: [2] })] }).word).toBe('Under the lower gate in the bands judged');
+		expect(gaugeReadingWords(g, c.gates, { gauges_not_judged: [2] })).toEqual({ mark: 'unknown', word: 'Not judged: noise alone could make most of its bands' });
+	});
+
 	it('names no check burst in Compare, which plays none', () => {
 		const said = (mode: 'compare' | 'step') => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [{ ...split('drifted', 0.02, 0.03), verdict: 'not_judged_burst' }], mode, mode_in_force: mode }) }).model } }).body);
 		expect(said('compare')).toMatch(/Not Judged(?! \(Burst\))/);
@@ -168,10 +198,13 @@ describe('Compare on a changed article', () => {
 			(model as unknown as { host: object }).host = Object.create(model.host, { takesRecent: { value: takesRecent } });
 			return text(render(ModelSource, { props: { model } }).body);
 		};
-		expect(shown(true)).toMatch(/With a Check Burst Without One/);
+		expect(shown(true)).toMatch(/It Plays First Drive Time With a Check Already Made/);
 		const out = shown(false);
-		expect(out).toMatch(/With a Check Burst/);
-		expect(out).not.toMatch(/Without One|Without a burst/);
+		expect(out).toMatch(/It Plays First Drive Time/);
+		// each row says what it plays: the identification's plays no check burst
+		expect(out).toMatch(/Identifies for itself, or Compare The identification About/);
+		expect(out).toMatch(/Starts from the model A check burst About/);
+		expect(out).not.toMatch(/Already Made|already made/);
 	});
 
 	it('says so when one gauge stands apart', () => {
@@ -452,5 +485,43 @@ describe('the time at full level on MIMO Random', () => {
 		expect(at({})).toMatch(/at this level, runs until stopped/);
 		expect(at({ remaining_at_level_s: 25 })).not.toMatch(/until stopped/);
 		expect(at({ phase: 'engaged' })).not.toMatch(/until stopped/);
+	});
+});
+
+describe('what the climb that made a model met', () => {
+	const climb = { abrupt: [{ level: 2, asked_db: -8.5, from_ceiling_db: -6, reasons: ['Resonance 1 at 26.3 Hz moved 2.22 percent in one step, seen most at gauge 7.'] }], closing: { state: 'not_judged' as const, changed: false } };
+	const card = (preview: Partial<MimoModelPreview>, loaded: Partial<ModelStatus> | null = null) => {
+		const acq = screen({ model: loaded ? copy(loaded) : undefined });
+		acq.model.draft.source = 'model';
+		acq.model.previewed = { key: '', preview: { ...PREVIEW, ...preview } };
+		return render(ModelSource, { props: { model: acq.model } }).body;
+	};
+
+	it('is said on the card before the model is loaded, as its own page says it', () => {
+		const said = text(card({ climb }));
+		expect(said).toContain('The Response Jumped at One Level');
+		expect(said).toContain("Level 2, asked -6.0 dB from the run's ceiling (-8.5 dB from the highest test): Resonance 1 at 26.3 Hz moved 2.22 percent in one step, seen most at gauge 7.");
+		expect(said).toContain('The closing survey, when the model was stored Not Judged The closing survey could not be compared with the opening one.');
+	});
+
+	it('is said of a loaded model that no preview on the card stands for', () => {
+		expect(card({ climb }, { climb })).not.toContain('model-loaded-climb');
+		expect(card({ content_hash: 'sha256:other', climb: null }, { climb })).toContain('model-loaded-climb-jumped');
+	});
+
+	it('is not said of a clean climb, or of a model no climb made', () => {
+		for (const none of [null, undefined, { abrupt: [], closing: { state: 'unchanged' as const, changed: false } }]) expect(card({ climb: none })).not.toContain('model-preview-climb');
+	});
+
+	it("is in the words of the model's own page, held against them", () => {
+		const python = readFileSync(resolve(process.cwd(), '../src/hertzforge/core/article_model_reading.py'), 'utf-8').replace(/'\s*\n\s*'/g, '');
+		expect(python).toContain(ABRUPT_WORDS);
+		for (const said of Object.values(CLOSING_SAID)) for (const words of [said.word, said.message]) expect(python).toContain(words);
+	});
+
+	it('names the level a check compares with, where it is not the level read', () => {
+		const at = (checked?: number) => card({}, { level: { ...MODEL.level, index: 3, of: 4, checked } });
+		expect(text(at(0))).toMatch(/Checked against Level 0, the model's survey\./);
+		for (const same of [3, undefined]) expect(at(same)).not.toContain('model-checked-against');
 	});
 });

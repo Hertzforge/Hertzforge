@@ -2520,10 +2520,12 @@ fn reading_words(e: &Entry, shown: &Value) -> String {
         ),
         _ => (whole.center_hz, String::new()),
     };
+    let aside = r.bands_words().map(|b| format!("; {b}"));
     format!(
         ": the response differs from the model's by {} in the worst third-octave band{at}, at \
-         {hz:.0} Hz",
-        percent(worst(r))
+         {hz:.0} Hz{}",
+        percent(worst(r)),
+        aside.unwrap_or_default()
     )
 }
 
