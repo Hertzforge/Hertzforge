@@ -4455,7 +4455,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 gone.append(name)
                 say('sources', f'{name} is not in the project',
                     'Import it again under that name, or remove the source from the event', True,
-                    kind='source_missing', facts=[name])
+                    kind='source_missing', facts=[name], about=name)
             elif state == CHANGED:
                 finding = _changed_source(name, objects[name])
                 out.append(OpenFinding(

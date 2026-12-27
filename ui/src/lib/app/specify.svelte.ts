@@ -1976,6 +1976,11 @@ export class SpecifyState {
 		return this.steps.some((step) => of.includes(step.number) && !!step.notAgain);
 	}
 
+	/** Whether a finding is of a source the project does not hold: the service offers to take it out, and a file can bring it back. */
+	lacksSource(finding: Finding): boolean {
+		return finding.opens.some((each) => each.operation === REMOVE_SOURCE);
+	}
+
 	/** Whether a finding is of values an agent chose, which Issue Revision approves. */
 	approves(finding: Finding): boolean {
 		return finding.finding.startsWith(APPROVAL) && this.stages.some((s) => s.operations.includes(ISSUE));

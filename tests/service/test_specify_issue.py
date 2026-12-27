@@ -616,6 +616,8 @@ def test_the_plan_says_where_each_event_stands(kind, module):
     run(p, 'project.issue_derivation', with_open=True, by='A. Person')
     row = planned(p)[0]['Event']
     assert (row['Status'], row['Needs']) == ('Spec issued as revision A', '')
+    # and the table that says so is not called what it will issue
+    assert run(p, 'project.plan_specifications')[0]['title'] == 'Life has issued, by event'
 
 
 def test_a_superseded_revision_is_shown_as_such_and_said_in_a_seed():

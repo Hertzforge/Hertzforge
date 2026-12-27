@@ -894,6 +894,11 @@ describe('what waits for a press on the page', () => {
 		const box = text('<' + part(html(), 'replace-step').split('</div>')[0]);
 		expect(box).toMatch(/^<> Run It Again and Replace Step 1 Leave It as It Is$/);
 	});
+	it('puts the focus on the answer that changes nothing, so a second Enter replaces no step', () => {
+		const source = readFileSync(new URL('./Specify.svelte', import.meta.url), 'utf8');
+		expect(source).toContain(`'[data-testid="specify-error"] .acts .ghost'`);
+		expect(source.match(/btn ghost sm" onclick=\{leaveAsk\}>Leave It as It Is/g)).toHaveLength(2);
+	});
 	it('offers the way to bring a changed file in again, by its whole path', async () => {
 		const { app, html } = await opened();
 		app.specify.pickStage(0);

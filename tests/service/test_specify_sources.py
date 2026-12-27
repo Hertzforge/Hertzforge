@@ -3,6 +3,8 @@ unit, a file imported twice, a source gone; and several files imported at once."
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -131,6 +133,11 @@ def test_a_source_that_is_gone_is_one_finding_with_both_ways_out():
         'source_missing']
     said = next(each for each in found if each.kind == 'source_missing').action
     assert 'Import it again' in said and 'remove the source' in said
+    table = request(project, 'open_findings', derivation='R').views[1]
+    (row,) = [dict(zip(table['columns'], each, strict=True)) for each in table['rows']
+              if 'S2 is not in the project' in each[2]]
+    assert [(each['operation'], each['params']) for each in json.loads(row['Opens'])] == [
+        ('project.remove_environment_source', {'environment': 'Life', 'event': 'E', 'name': 'S2'})]
     project.add('S2', held)
     assert not [each for each in open_findings(project, project['R'], project['Life'],
                                                project['Life'].event('E'))

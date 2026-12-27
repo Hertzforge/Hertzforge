@@ -772,7 +772,10 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
                            revision['specification'], revision['record'], revision['by'],
                            revision['at'],
                            _revision_now(life, revision, project)])
-    return [v.table(f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
+    # nothing is left to issue once every event has issued and none is in work
+    done = bool(coming) and all(each[4] and 'in work' not in each[5].lower() and not each[6]
+                                for each in coming)
+    return [v.table(f'{name} has issued, by event' if done else f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
                                            'Issued', 'Status', 'Needs'), coming),
             v.table(f'Issued from {name}', ('Specification', 'Event', 'Revision', 'Object',
                                             'Derivation', 'Issued by', 'At', 'Now'), issued)]

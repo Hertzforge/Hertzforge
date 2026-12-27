@@ -238,6 +238,16 @@ def draft():
     return person
 
 
+def test_a_series_says_what_was_put_in_it_and_what_was_there_already():
+    person = Client(tailor.issued())
+    made = person.op('new_test_series', environment='Life', name='Series')
+    assert '1 test, one for each specification issued from Life: Spec' in str(made.result['views'][0])
+    again = person.op('add_series_test', series='Series', specification='Spec')
+    said = str(again.result['views'][0])
+    assert 'Spec (2) was put in, and Spec was in the series already, as Spec' in said
+    assert 'Remove one if it is to run once' in said
+
+
 def test_a_field_is_cleared_by_name_and_blank_leaves_it():
     person = draft()
     edit = {'series': 'Series', 'test': 'Spec'}

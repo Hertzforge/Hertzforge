@@ -1888,6 +1888,13 @@ describe('what the forms are answered with and sent', () => {
 		expect(readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it'], ['Shape', 'Note', 'Few', ''])])[0].opens).toEqual([]);
 	});
 
+	it('has a file imported beside the form that takes out a source the project does not hold', async () => {
+		const opens = JSON.stringify([{ label: 'Remove Source', operation: 'project.remove_environment_source', stage: 'sources', params: { environment: 'Life', event: 'Cruise', name: 'Flight 2' } }]);
+		const read = (given: string) => readFindings([table(['Stage', 'Matters', 'Finding', 'What clears it', 'Opens'], ['Sources', 'Blocks issue', 'Flight 2 is not in the project', 'Import it again', given])])[0];
+		const { s } = await make(project(...FULL, record('Record')));
+		expect([s.lacksSource(read(opens)), s.lacksSource(read(''))]).toEqual([true, false]);
+	});
+
 	it('goes to the derivation that blocks this one, though it is of another event', async () => {
 		const { s } = await make(project(...FULL, record('Record'), { ...record('Landing Matrix'), derives: { environment: 'Life', event: 'Landing', revision: null } }));
 		const finding = { ...s['read'].findings[0], said: 'Landing Matrix, which made Matrix, is itself blocked by 2 findings' };

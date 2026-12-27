@@ -62,6 +62,7 @@ from .whole_steps import all_whole
 BRING, REMOVE, UNDO = ('project.bring_up_to_date', 'project.remove_derivation_step',
                        'project.undo_last_step')
 ADD_SOURCE = 'project.add_environment_source'
+REMOVE_SOURCE = 'project.remove_environment_source'
 SCREEN, APPLY = 'project.screen_data', 'project.apply_finding_action'
 #: whether what runs now is part of what is undone as one, which holds what there was before it
 _IN_ONE: ContextVar[bool] = ContextVar('in_one_act', default=False)
@@ -297,8 +298,14 @@ def removals(project: Any, name: str, record: DerivationRecord, found: Sequence[
 
 def adds_source(project: Any, record: DerivationRecord, each: OpenFinding) -> list[dict[str, Any]]:
     """The form that adds a source, as `opens_of` gives it, beside a finding of steps whose every
-    source left an event that has none now."""
+    source left an event that has none now; beside a source that is not in the project, the one
+    that takes it out of the event."""
     event = _of_event(project, record)
+    if each.kind == 'source_missing' and event is not None and not record.frozen:
+        return [{'label': _op_title(REMOVE_SOURCE), 'operation': REMOVE_SOURCE,
+                 'stage': 'sources', 'params': {'environment': record.aliases.get(record.environment,
+                                                              record.environment),
+                            'event': record.event, 'name': each.about}}]
     if record.frozen or event is None or event['sources'] or each.kind != KIND \
             and each.kind not in STALE:
         return []
