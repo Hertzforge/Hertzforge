@@ -1960,8 +1960,9 @@
 	</svg>
 {/snippet}
 
-{#snippet limitsNamed()}
-	{#each limitKeys as k, i (i)}
+{#snippet limitsNamed(listed = false)}
+	<!-- `listed`: limits that share a look have a line of their own beside this -->
+	{#each listed ? limitKeys.filter((k) => !k.entry.crowd) : limitKeys as k, i (i)}
 		<li>{@render swatch(k.entry)}<span class="name">{k.words}</span> <span class="style">{k.entry.styleWords}</span></li>
 	{/each}
 {/snippet}
@@ -2106,7 +2107,7 @@
 		{#if live && readout}<li class="xline num" class:linked={xReadout !== null && !cursorIsLocal}>{view.x.label} <span class="xval">{xReadout ?? '-'}</span> {view.x.unit ?? ''}</li>{/if}
 		{#if folds}
 			<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
-			{#if !legendOpen}{@render limitsNamed()}{/if}
+			{#if !legendOpen}{@render limitsNamed(true)}{/if}
 		{/if}
 		{#each crowds as { what, all }, i (i)}
 			<li>{@render swatch(all[0])}<span class="name">{all.length} curves: {what}</span> <span class="style">{all[0].styleWords}</span></li>
