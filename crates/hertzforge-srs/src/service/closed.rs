@@ -362,7 +362,7 @@ impl SrsShockService {
         let mut h_max = 0.0f64;
         for (k, &f) in frf.freqs_hz.iter().enumerate() {
             if f >= self.cfg.f_lo_hz && f <= self.cfg.f_hi_hz {
-                h_max = h_max.max(frf.mag[k]);
+                h_max = h_max.max(frf.seed_mag[k]);
             }
         }
         (h_floor_frac * h_max).max(f64::MIN_POSITIVE)
@@ -376,7 +376,7 @@ impl SrsShockService {
         Some(
             component_hz
                 .iter()
-                .map(|&fc| super::interp_clamped(&frf.freqs_hz, &frf.mag, fc).max(floor))
+                .map(|&fc| super::interp_clamped(&frf.freqs_hz, &frf.seed_mag, fc).max(floor))
                 .collect(),
         )
     }
