@@ -14,7 +14,7 @@ function drawn(lines: LowSeries[], band: boolean) {
 	const ys: number[] = [];
 	const put = (_x: number, y: number) => void ys.push(y);
 	const ctx = { globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 0, beginPath: () => void (ys.length = 0), moveTo: put, lineTo: put, closePath() {}, fill: () => out.push(`${ctx.fillStyle} ${ys}`), stroke: () => out.push(`${ctx.strokeStyle} ${ys}`) };
-	drawLows(ctx, lines, { x: (v) => v, y: (v) => v }, { band, logX: false, logY: false, width: 1, color: (s) => s.series.name });
+	drawLows(ctx, lines, { x: (v) => v, y: (v) => v }, { band, logX: false, logY: false, width: () => 1, color: (s) => s.series.name });
 	return out;
 }
 

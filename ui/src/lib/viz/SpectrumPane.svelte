@@ -1020,7 +1020,7 @@
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		const at = { x: (v: number) => u.valToPos(v, 'x', true), y: (v: number) => u.valToPos(v, 'y', true) };
-		drawLows(ctx, styled, at, { band: envelope, logX, logY, width: devicePixelRatio || 1, color: (s) => s.color ?? cssVar(s.colorVar) });
+		drawLows(ctx, styled, at, { band: envelope, logX, logY, width: (s) => s.style.width * (devicePixelRatio || 1), color: (s) => s.color ?? cssVar(s.colorVar) });
 		ctx.restore();
 	}
 
