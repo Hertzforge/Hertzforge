@@ -18,7 +18,7 @@
 	import type { SpectrumView } from '$lib/protocol/types';
 	import type { PaneNote } from '$lib/viz/paneOptions';
 	import { MODAL_HIT_KINDS, type ModalHitKind } from '$lib/protocol/modal_test';
-	import RunBar from '../RunBar.svelte';
+	import RunVerbs from '../RunVerbs.svelte';
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -170,19 +170,9 @@
 	{/if}
 {/snippet}
 
-{#snippet barNums()}
-	<div>
-		<dt>Point</dt>
-		<dd class="num">{s ? `${s.point + 1} of ${s.counts.totals.points_planned}` : '-'}</dd>
-	</div>
-	<div>
-		<dt>Measured</dt>
-		<dd class="num">{s ? `${s.counts.totals.points_measured} of ${s.counts.totals.points_planned}` : '-'}</dd>
-	</div>
-{/snippet}
-
 <div class="measure" class:shaker={!impact} data-testid="mt-measure" data-mode={mode} data-state={s?.state ?? 'none'}>
-	<div class="bar"><RunBar acq={modal} onoverride={() => {}} {abortKeys} nums={barNums} /></div>
+	<!-- The state, the point and who holds control are in the screen's header, once. -->
+	<section class="bar" aria-label="Run control" data-testid="run-bar"><RunVerbs acq={modal} onoverride={() => {}} {abortKeys} /></section>
 
 	<aside class="left">
 		<section class="panel state" data-testid="mt-state">
@@ -402,6 +392,9 @@
 
 	.bar {
 		grid-area: bar;
+		background: var(--bg-1);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-lg);
 	}
 
 	.left,
