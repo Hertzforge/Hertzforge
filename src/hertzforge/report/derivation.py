@@ -85,7 +85,7 @@ from ..core.tone_phase import phases_told
 from ..units import SI, UNKNOWN, UnitSystem, dimension_of, from_si, pretty_unit
 from . import derivation_body as body
 from . import derivation_kinds as kinds
-from . import labels, measured_behind, one_page, points_file, sheet_lists, shown
+from . import from_system, labels, measured_behind, one_page, points_file, sheet_lists, shown
 from .derivation_figures import NARROW
 from .markdown import exactly
 from .recorded import (
@@ -3038,13 +3038,14 @@ def _outside_text(held: Mapping[str, Any]) -> list[str]:
 
 def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, Any]] = (),
                 rest: Sequence[dict[str, Any]] = (), several: bool = False,
-                appendix: bool = False) -> list[dict[str, Any]]:
+                appendix: bool = False, system: Sequence[dict[str, Any]] = ()) -> list[dict[str, Any]]:
     """`content` as a report's blocks, from the data to the line: what was issued and the
     `figures` of its line over what it came from, then the sources, the steps, what they found,
     the `rest` of what the sheet has no room for, and the settings. A section with nothing to say
     is left out. `name` is the record's name in the project, and `several` is whether what was
     issued has cross terms between its channels, and `appendix` whether its points are listed at
-    the back of the report."""
+    the back of the report. `system` is how a component's came from the system it is in
+    (`from_system`), after the sources and ahead of what was made of them."""
     title, replaced, seen = held['title'], _replaced(held), set()
     head = [f'Environment: {_said(title["environment"])}, event {_said(title["event"])}'
             + (f', at {_said(title["location"])}' if title['location'] else '')]
@@ -3121,7 +3122,7 @@ def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, 
     # off the page of the sheet before it
     opening |= {'new_page': True, 'entry': 2, 'standing': _standing(title),
                 'of': [title['environment'], _family(title), title['revision']]}
-    return [opening, *figures, *blocks(second), *rest, *blocks(third)]
+    return [opening, *figures, *blocks(second[:1]), *system, *blocks(second[1:]), *rest, *blocks(third)]
 
 
 def _superseded(held: Mapping[str, Any], page: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -3464,7 +3465,8 @@ def _derived(read: Read, objects: Mapping[str, Any], within: bool = False) -> li
     if held['in_short']:
         return _superseded(held, page)
     said = {'several': bool((page['plot']['between'] or {}).get('pairs')),
-            'appendix': bool(appendix_blocks(page))}
+            'appendix': bool(appendix_blocks(page)),
+            'system': from_system.blocks(held['lists']['system'], objects)}
     if within:
         opening, *others = blocks_from(held, name, (), rest_blocks(page), **said)
         del opening['new_page']

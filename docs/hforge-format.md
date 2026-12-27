@@ -780,9 +780,10 @@ earlier revision; one taken back is in `history` as its `line`. `issued` has
 `system_data` only for a specification that rests on a map to a component: a
 list, each with `derivation` ("" for this record), the system's `environment`
 and `event`, the `component`, `records` (each field record with `name`,
-`sha256`, `label` and what `stood` in the component's place), `maps` (each with
+`sha256`, `label`, what `stood` in the component's place and `through`, the
+objects made of it on the way, with their hashes), `maps` (each with
 its `gauges`, `channels`, `routes`, what it was `made_from`, `modes`, `checks`,
-`basis` and `not_checked`, in Hz and dB) and `allowances`, and, for a test along
+`basis`, `not_checked` and `shares`, in Hz and dB) and `allowances`, and, for a test along
 one axis, `axis` (which it is, each way it was `taken`, `cross_axis`, the
 environments `beside` it, what is `known` from simulation and what its response
 was `compared` with). `supersedes` is `{"specification", "revision",

@@ -10,6 +10,7 @@ from typing import Any
 from ..core import component_map as cm
 from ..core import expansion_allowance as ea
 from ..core.component import STOOD_SAID
+from ..core.data import HARDWARE, SIM
 from ..core.system_data import simulated, stood_counts
 from ..core.wording import count_of, few_said
 from . import derivation_body as body
@@ -89,15 +90,17 @@ def _in_place(records: Sequence[Mapping[str, Any]], maps: Sequence[Mapping[str, 
     return '; '.join(out)
 
 
-def _allowance(allowances: Sequence[Mapping[str, Any]]) -> str:
-    said = []
-    for each in allowances:
-        by = each['by']
-        who = 'an agent' if by['by'] == 'agent' else 'a person'
-        said.append(f'{ea.said(each["bands"])}, by {who}'
-                    + (f' ({exactly(by["name"])})' if by.get('name') else '')
-                    + (f': {body.prose(each["basis"])}' if each['basis'] else ''))
-    return '; '.join(said) or 'None was added'
+def allowance_said(each: Mapping[str, Any]) -> str:
+    """An allowance for the error of a map, who chose it and its basis."""
+    by = each['by']
+    who = 'an agent' if by['by'] == 'agent' else 'a person'
+    return (f'{ea.said(each["bands"])}, by {who}' + (f' ({exactly(by["name"])})' if by.get('name') else '')
+            + (f': {body.prose(each["basis"])}' if each['basis'] else ''))
+
+
+def origin_said(label: str | None) -> str:
+    """Whether a record is simulated, in words."""
+    return {SIM: 'simulated', HARDWARE: 'measured'}.get(label or '', 'not stated')
 
 
 def rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -121,7 +124,8 @@ def rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
         ('Made from', of_maps(_made_from)),
         ('Checked', of_maps(_checked)),
         ('In the component\'s place', _in_place(held['records'], maps)),
-        ('Expansion allowance', _allowance(held['allowances'])),
+        ('Expansion allowance',
+         '; '.join(map(allowance_said, held['allowances'])) or 'None was added'),
         *([('Not checked', unchecked)] if unchecked else [])]
 
 

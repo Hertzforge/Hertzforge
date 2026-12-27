@@ -36,16 +36,20 @@ def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification
 
     Each has `derivation` ('' for the record itself), `environment` and `event` (the system's),
     `component`, `records` (each field record with its `name`, `sha256`, `label`, which says whether it
-    is simulated, and what `stood` in the component's place), `maps` (`_of_map`), and `allowances`
+    is simulated, what `stood` in the component's place, and `through`, what was mapped from it and then
+    taken along an axis, in order), `maps` (`_of_map`, with the `shares` of the records), and `allowances`
     (each with its `bands`, `basis` and `by`, who chose it). One of a test along one axis has `axis` too
     (`_axis`).
     """
-    names, _through = ea.maps_behind(objects, record)
+    names, through = ea.maps_behind(objects, record)
     allowances = _allowances(record, specification)
     if names:
         span = ea.span_of(objects.get(specification))
         return [{'derivation': '', **_field(objects, record, specification),
-                 'maps': [_of_map(objects, name, span) for name in names], 'allowances': allowances,
+                 'maps': [{**_of_map(objects, name, span), 'shares': _shares(
+                     each for each in through if len(names) == 1 or name in {
+                         read['name'] for read in each['reads'] if read.get('param') == 'map'})}
+                     for name in names], 'allowances': allowances,
                  **_axis(objects, record, specification)}]
     out: list[dict[str, Any]] = []
     seen = _seen | {id(record)}
@@ -68,6 +72,15 @@ def _allowances(record: DerivationRecord, specification: str) -> list[dict[str, 
              'basis': str(steps[k]['params'].get('basis') or ''),
              'by': dict(steps[k]['chosen'].get('allowance') or {'by': 'person'})}
             for k in sorted(dv._rests_on(steps, specification)) if steps[k]['operation'] == ea.ADDS]
+
+
+def _shares(steps: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """How much of each field record's motion a map by FRFs carries, as the last step to take the record
+    through it found (`ComponentMap.shares`), with the `record`."""
+    last = {(entry['record'], each['low'], each['high']): {'record': entry['record'], **each}
+            for step in steps for entry in step.get('quality', ())
+            for each in entry.get('share_of_the_field') or ()}
+    return list(last.values())
 
 
 def _axis(objects: Mapping[str, Any], record: DerivationRecord, specification: str) -> dict[str, Any]:
@@ -100,24 +113,40 @@ def _field(objects: Mapping[str, Any], record: DerivationRecord, specification: 
     specification was made from."""
     called, event = record.aliases.get(record.environment, record.environment), record.event
     component = ''
-    system: Mapping[str, Any] = {}
     found: dict[str, None] = {}
+    used = cc.behind(objects, specification)
+    # what was mapped from each record and, along an axis, taken of that
+    into: dict[str, list[str]] = {}
     while (life := objects.get(called)) is not None and getattr(life, 'rests_on', None) is not None:
         held = next((each for each in life.events if each['name'] == event), None)
         if held is None or 'original' not in held:
             break
         component = life.rests_on['component']['name']
+        sources = mapped_sources(objects, called, held)
+        for (name, _sort), source in sources.items():
+            into.setdefault(name, []).append(source['object'])
         if 'axis' not in life.rests_on:
-            found = dict.fromkeys(name for name, _sort in mapped_sources(objects, called, held))
+            found = dict.fromkeys(name for name, _sort in sources)
         called, event = life.rests_on['environment'], held['original']['event']
     system = next((each for each in getattr(objects.get(called), 'events', ())
                    if each['name'] == event), {})
-    of, used = objects.get(component), cc.behind(objects, specification)
+    of = objects.get(component)
     labels = {each['object']: each.get('label') for each in system.get('sources', ())}
+
+    def through(name: str) -> list[dict[str, str]]:
+        out, waiting = [], list(into.get(name, ()))
+        while waiting:
+            each = waiting.pop(0)
+            if each in used and each in objects:
+                out.append({'name': each, 'sha256': content_hash(objects[each])})
+                waiting += [later for later in into.get(each, ()) if later != each]
+        return out
+
     return {'environment': called, 'event': event, 'component': component, 'records': [
         {'name': name, 'sha256': content_hash(objects[name]),
          'label': labels.get(name) or getattr(objects[name], 'source', None),
-         'stood': _stood(objects, of, name)} for name in found if name in used and name in objects]}
+         'stood': _stood(objects, of, name), 'through': through(name)}
+        for name in found if name in used and name in objects]}
 
 
 def _stood(objects: Mapping[str, Any], component: Any, name: str) -> list[str]:
