@@ -20,6 +20,7 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import FinderSummary from './FinderSummary.svelte';
 import FinderLowerCeiling from './FinderLowerCeiling.svelte';
 import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 import StateChip from '../StateChip.svelte';
@@ -182,6 +183,24 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Simulator Only');
 		expect(words(html)).toContain(SIM_ONLY);
 		expect(render(FinderHere, { props: { finder: finder(null) } }).body).not.toContain('mf-simulator-only');
+	});
+
+	it('say how many warnings a complete setup leaves to read and on which step, and that it checks clean only with none', () => {
+		const at = (counts: Record<string, { errors: number; warnings: number }>) => {
+			const none = Object.fromEntries(['channels', 'article', 'tests', 'levels', 'record'].map((id) => [id, { errors: 0, warnings: 0 }]));
+			const current = { ok: true, errors: [], warnings: [], runs_here: { allowed: true, reason: null, message: null }, plan: null };
+			const store = finder(null, { setup: defaultFinderSetup(), channels: { controls: [], drives: [], limits: [], monitors: [] }, plan: null, current, counts: { ...none, ...counts }, fieldErrors: {}, local: {}, checking: false, setupStatus: 'none' });
+			return render(FinderSummary, { props: { finder: store, onopen: () => {} } }).body;
+		};
+		expect(words(at({}))).toContain('Nothing is missing: the setup checks clean.');
+		const html = at({ channels: { errors: 0, warnings: 1 }, levels: { errors: 0, warnings: 2 } });
+		expect(words(html)).not.toContain('checks clean');
+		expect(words(html)).toMatch(/Left to Read Nothing is missing\. 3 warnings to read before the run: Channels: 1 warning Levels: 2 warnings/);
+		expect(html).toMatch(/<button[^>]*data-testid="mf-warned-levels"/);
+		expect(html).not.toContain('mf-warned-tests');
+		const wrong = at({ tests: { errors: 1, warnings: 0 }, levels: { errors: 0, warnings: 1 } });
+		expect(words(wrong)).toContain('Left to Fix Tests: 1 error');
+		expect(wrong).not.toContain('Left to Read');
 	});
 
 	it('say before Start how high the run goes, how long, what ends it, what is off, and what Stop leaves out', () => {

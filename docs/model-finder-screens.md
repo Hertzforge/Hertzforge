@@ -35,6 +35,7 @@ Ctrl and period aborts it from any of them.
 
 Setup has five tabs, with a summary beside each. The control service checks the setup as you edit.
 The summary shows the plan it returns, every refusal and note in its words, and what is left to fix.
+When nothing is missing it says how many warnings are left to read and on which tabs, each a click away.
 A number that cannot be right is marked on its own field as it is typed.
 
 The first setup is filled in so that only the article is left to name. Its test and its drive ceilings
