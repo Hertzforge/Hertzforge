@@ -94,8 +94,8 @@
 		<section class="aq-panel" aria-labelledby="rt-grid">
 			<div class="aq-head"><h2 id="rt-grid">Band Grid</h2><span class="aq-sub">Every spectrum of the test is on this grid.</span></div>
 			<div class="aq-fields">
-				<NumberField id="rt-lo" label="From" unit="Hz" step={10} min={0} bind:value={b.f_lo_hz} errors={errs('bands.f_lo_hz')} disabled={locked} testid="srs-band-lo" help="The first band's centre." />
-				<NumberField id="rt-hi" label="To" unit="Hz" step={100} min={0} bind:value={b.f_hi_hz} errors={errs('bands.f_hi_hz')} disabled={locked} testid="srs-band-hi" help="The grid runs to the first centre at or above it, below half the sample rate." />
+				<NumberField id="rt-lo" label="From" unit="Hz" step={10} min={0} bind:value={b.f_lo_hz} errors={errs('bands.f_lo_hz')} disabled={locked} testid="srs-band-lo" help="The first band's center." />
+				<NumberField id="rt-hi" label="To" unit="Hz" step={100} min={0} bind:value={b.f_hi_hz} errors={errs('bands.f_hi_hz')} disabled={locked} testid="srs-band-hi" help="The grid runs to the first center at or above it, below half the sample rate." />
 				<div class="sel">
 					<label for="rt-n" class="lbl">Bands an octave</label>
 					<select id="rt-n" class="field num" bind:value={b.bands_per_octave} disabled={locked} data-testid="srs-bands-per-octave">

@@ -501,7 +501,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 				t.controls.forEach((ctl, i) => {
 					const pts = ctl.target.kind === 'breakpoints' ? ctl.target.points : [];
 					if (pts.length && (pts[0][0] > t.bands.f_lo_hz || pts[pts.length - 1][0] < top))
-						errors.push(item('target_not_covering', `The breakpoints run from ${pts[0][0]} to ${pts[pts.length - 1][0]} Hz; they cover the band grid, from ${t.bands.f_lo_hz} Hz to its top centre at ${round(top, 2)} Hz.`, `config.target.controls[${i}].target.points`));
+						errors.push(item('target_not_covering', `The breakpoints run from ${pts[0][0]} to ${pts[pts.length - 1][0]} Hz; they cover the band grid, from ${t.bands.f_lo_hz} Hz to its top center at ${round(top, 2)} Hz.`, `config.target.controls[${i}].target.points`));
 				});
 			}
 		}
