@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { ABRUPT_WORDS, CLOSING_SAID, answerOf, bannerWords, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { ABRUPT_WORDS, CLOSING_SAID, answerOf, bandsWords, bannerWords, gaugeReadingWords, toJudge, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -152,6 +152,28 @@ describe('Compare on a changed article', () => {
 		expect(differsWords(c)).toMatch(/by 3\.0%.* and resonance 4 moved -2\.00%, from 412\.5 to 404\.3 Hz, so it does not read Current\./);
 		const run = copy({ checks: [c], mode: 'step', mode_in_force: 'step' });
 		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Drifted.*3\.0%.*resonance 4 moved -2\.00%/);
+	});
+
+	it('names the bands that could not be judged beside every verdict, and what gives one', () => {
+		const at = (center_hz: number, more: object = {}) => ({ center_hz, value: 0.4, noise: 0.5, whole: true, ...more });
+		expect(bandsWords([])).toBe('');
+		expect(bandsWords([at(25, { modes: [1] })])).toBe('the 25 Hz band could not be judged: noise alone could make it, and resonance 1 is in it');
+		expect(bandsWords([at(25), at(31.5, { whole: false, gauges: [4, 2] })])).toBe('the 25 Hz band, and the 31.5 Hz band of channels 2 and 4 could not be judged: noise alone could make them');
+		expect(bandsWords([20, 25, 31.5, 40].map((hz) => at(hz)))).toBe('4 bands from 20 to 40 Hz could not be judged: noise alone could make them');
+
+		const c = split('current', 0.02, 0.03);
+		c.decided!.bands_not_judged = c.reading!.bands_not_judged = [at(25)];
+		expect(differsWords(c)).toMatch(/by 3\.0%.*; the 25 Hz band could not be judged: noise alone could make it\./);
+		const panel = (check: MimoModelCheck) => text(render(ModelRun, { props: { model: screen({ state: 'running', model: copy({ checks: [check], mode: 'step', mode_in_force: 'step' }) }).model } }).body);
+		expect(panel(c)).toMatch(/Current.*3\.0% on channel 2, the 25 Hz band not judged/);
+		const held = { ...c, verdict: 'not_judged_burst' as const };
+		expect(toJudge(held, 'step')).toMatch(/More level gives a verdict there.*Compare/);
+		expect(toJudge(held, 'compare')).toMatch(/More averages or more level/);
+		expect(toJudge(c, 'step')).toBeNull();
+
+		const g = { channel: 2, label: 'a', worst: null, judged: 0.9, changed: false } as never;
+		expect(gaugeReadingWords(g, c.gates, { bands_not_judged: [at(25, { gauges: [2] })] }).word).toBe('Under the lower gate in the bands judged');
+		expect(gaugeReadingWords(g, c.gates, { gauges_not_judged: [2] })).toEqual({ mark: 'unknown', word: 'Not judged: noise alone could make most of its bands' });
 	});
 
 	it('names no check burst in Compare, which plays none', () => {

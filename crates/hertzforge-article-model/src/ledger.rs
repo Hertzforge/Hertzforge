@@ -17,7 +17,7 @@ use std::path::Path;
 pub const FORMAT: &str = "hertzforge-model-ledger/1";
 const NAME: &str = "hertzforge-model-ledger";
 const MAJOR: u64 = 1;
-const MINOR: u64 = 0;
+const MINOR: u64 = 1;
 
 /// The mark a model's folder has of its checks: a file beside the header, outside the
 /// `content_hash`, so that a ledger that was lost or left behind is missed.
@@ -149,6 +149,12 @@ pub struct Judgment {
 }
 
 impl Entry {
+    /// Whether its reading names bands it could not judge, a member of minor version 1.
+    fn has_bands(&self) -> bool {
+        let r = self.reading.as_ref();
+        r.is_some_and(|r| r.bands_not_judged.is_some())
+    }
+
     /// Its check stopped the run for a person with something to look at, which stays open until
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
@@ -366,7 +372,8 @@ impl Ledger {
     pub fn new(content_hash: &str) -> Result<Self, ModelError> {
         let ledger = Ledger {
             format: FORMAT.into(),
-            format_minor: MINOR,
+            // The lowest that has what the ledger holds, so that older software reads it.
+            format_minor: 0,
             model: content_hash.into(),
             entries: Vec::new(),
         };
@@ -446,7 +453,8 @@ impl Ledger {
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's
     /// `seq` is set to its place. Every byte of the text up to the end of the last
-    /// stored entry is kept as it is. A ledger of a later minor version is refused,
+    /// stored entry is kept as it is, but for `format_minor`, which rises to 1 with the
+    /// first reading that names bands it could not judge. A ledger of a later minor version is refused,
     /// since it is not known in full, and so is an entry about any model but the
     /// ledger's: `model` is the `content_hash` of the model that was checked.
     pub fn append_text(stored: &str, model: &str, entry: &Entry) -> Result<String, ModelError> {
@@ -477,7 +485,10 @@ impl Ledger {
         let comma = if ledger.entries.is_empty() { "" } else { "," };
         let added = serde_json::to_string_pretty(&entry).map_err(unwritable)?;
         let added = added.replace('\n', "\n    ");
-        let text = format!("{kept}{comma}\n    {added}\n  {}", &stored[*end..]);
+        let mut text = format!("{kept}{comma}\n    {added}\n  {}", &stored[*end..]);
+        if entry.has_bands() && ledger.format_minor == 0 {
+            text = raised(&text)?;
+        }
         Self::check_extends(stored, &text)?;
         Ok(text)
     }
@@ -539,9 +550,25 @@ impl Ledger {
                 )
             })?;
             e.check()?;
+            need(self.format_minor >= 1 || !e.has_bands(), || {
+                format!(
+                    "entry {}: bands_not_judged: minor version 0 has no such member",
+                    i + 1
+                )
+            })?;
         }
         Ok(())
     }
+}
+
+/// A ledger's text of minor version 0 with minor version 1 in its place. No other member of a
+/// ledger has the name, and in a text a quote is written with a backslash.
+fn raised(text: &str) -> Result<String, ModelError> {
+    const NAME: &str = "\"format_minor\"";
+    let after = text.find(NAME).map(|at| at + NAME.len());
+    let zero = after.and_then(|from| Some(from + text[from..].find('0')?));
+    let at = zero.ok_or_else(|| ModelError::Rule("the ledger has no format_minor".into()))?;
+    Ok(format!("{}1{}", &text[..at], &text[at + 1..]))
 }
 
 impl Entry {

@@ -2540,6 +2540,10 @@ impl ModelFinder {
                     c.driven_s()
                 )),
             }
+            let last = c.last().1.reading.as_ref();
+            if let Some(bands) = last.and_then(Reading::bands_words) {
+                self.note(format!("In the last closing survey, {bands}."));
+            }
             self.closing = Some(c);
             let ending = self.ending.clone().unwrap_or(Ending::Completed);
             self.state = FinderState::Done(ending);
@@ -2886,7 +2890,10 @@ impl ModelFinder {
     }
 
     fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
-        compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)
+        let mut c =
+            compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)?;
+        c.name_bands(&self.cfg.gauges());
+        Ok(c)
     }
 
     /// The resonances `found` in a level as it reads them itself, without any that reads out
@@ -2942,6 +2949,7 @@ impl ModelFinder {
         if c.verdict == CheckVerdict::Current {
             c = but(GaugeCondition::Missing)?;
         }
+        c.name_bands(&gauges);
         if let Some(r) = &mut c.reading {
             let not_judged = r.gauges_not_judged.get_or_insert_default();
             not_judged.extend(self.aside.iter().map(|g| g.channel));

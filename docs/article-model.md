@@ -75,7 +75,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
+| `format_minor` | integer | yes | The minor version, `0`, `1` or `2`. A writer states the lowest that has what the model holds: `2` when a reading in `surveys` has `bands_not_judged`, `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -404,7 +404,17 @@ gauge, the one of greatest strength: a gauge turned round can otherwise cancel t
   what noise makes (the median over the band of `sqrt(N_i) / |H_s V|` for that gauge). A band that
   reads at or over the lower gate and less than that times noise is not judged, and neither is a line
   where the gauge has no stored response. A gauge judged on fewer than half of all the lines given to
-  the check is in `gauges_not_judged`.
+  the check, or with more than half of its bands not judged, is in `gauges_not_judged`.
+- **A band that noise alone could make is set aside**, by the same rule for all gauges together as for
+  each by itself: it reads at or over the lower gate and less than 1.5 times what noise makes. The
+  gates judge the bands that are left, `worst_third_octave` is the worst of those, and
+  `bands_not_judged` names the others. A change in a band set aside cannot be seen. So the check as a
+  whole is `not_judged_burst`, unless a band that was judged shows a change or a resonance came or
+  went, when a band set aside holds a resonance of the stored table (on its lines, or within the
+  resonance's half-power bandwidth of them), for all gauges together or for a gauge that answers at it
+  with at least a tenth of what the most answering gauge does; when more than one band in five is set
+  aside for all gauges together; and when any is and the model has no resonance table, since then it
+  cannot be said that the band holds none.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -416,7 +426,8 @@ gauge, the one of greatest strength: a gauge turned round can otherwise cancel t
 | `resonances_gone` | list | yes | Resonances of the stored response not found now: `f_hz`, and `mode` when the stored table names it. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
 | `worst_gauge` | object | no | The gauge with the largest band when each is read by itself: `channel`, `value` and `center_hz`, over the bands that could be judged |
-| `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines. Left out when there are none |
+| `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines, or with more than half of their bands not judged. Left out when there are none |
+| `bands_not_judged` | list | no | The bands set aside, lowest first: `center_hz`; `value`, what it read; `noise`, what noise alone reads there; `whole`, whether it was set aside for all gauges together; and, optionally, `gauges`, the channels it was set aside for by themselves (then `value` and `noise` are the most of theirs when `whole` is false), and `modes`, the resonances of the stored table in it. Left out when there are none. In a model it needs `format_minor` 2, in a ledger 1 |
 
 The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`: below
 `current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
@@ -860,7 +871,7 @@ is reached by a link. It is one JSON object:
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-model-ledger/1` |
-| `format_minor` | integer | yes | `0` |
+| `format_minor` | integer | yes | `0`, or `1` from the first entry whose reading has `bands_not_judged` |
 | `model` | hash | yes | The model's `content_hash` |
 | `entries` | list | yes | One per check, oldest first. Empty before the first |
 
@@ -991,7 +1002,7 @@ gauge is a monitor in most tests' channel tables. A gauge that is a `control` in
 | `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged, or it is below them and a resonance `moved` by at least 4 times the root sum square of the model's `f_error_hz` for it, counted twice, once for the model and once for the check. Without an `f_error_hz`, `moved` alone decides |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
+| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or bands that noise alone could make were set aside where a change could hide in them (The reading, above) and no band that was judged shows a change |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A

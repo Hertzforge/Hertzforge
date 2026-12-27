@@ -622,9 +622,42 @@ def found(entry: Mapping[str, Any]) -> list[str]:
                  for row in reading['resonances_appeared']]
         said += [f'Resonance {row["mode"]}, at {row["f_hz"]:.5g} Hz, is gone.'
                  for row in reading['resonances_gone']]
+        aside = bands_words(reading.get('bands_not_judged', ()))
+        if aside:
+            said.append(f'{aside[0].upper()}{aside[1:]}.')
     said += [_pattern(row) for row in entry['sorting']]
     reach = _extent(entry.get('extent'))
     return [*said, reach] if reach else said
+
+
+def _listed(values: Sequence[Any]) -> str:
+    said = [f'{value:g}' for value in values]
+    return said[0] if len(said) == 1 else f'{", ".join(said[:-1])} and {said[-1]}'
+
+
+def _bands(some: Sequence[Mapping[str, Any]]) -> str:
+    at = sorted(band['center_hz'] for band in some)
+    if len(at) > 3:
+        return f'{len(at)} bands from {at[0]:g} to {at[-1]:g} Hz'
+    return f'the {_listed(at)} Hz band{"s" if len(at) > 1 else ""}'
+
+
+def bands_words(bands: Sequence[Mapping[str, Any]]) -> str:
+    """The bands a check could not judge, and why, as a clause; empty when it judged them all."""
+    if not bands:
+        return ''
+    whole = [band for band in bands if band['whole']]
+    rest = [band for band in bands if not band['whole']]
+    said = [_bands(whole)] if whole else []
+    if rest:
+        channels = sorted({g for band in rest for g in band.get('gauges', ())})
+        said.append(f'{_bands(rest)} of channel{"s" if len(channels) > 1 else ""} '
+                    f'{_listed(channels)}')
+    them = 'them' if len(bands) > 1 else 'it'
+    modes = sorted({mode for band in bands for mode in band.get('modes', ())})
+    held = '' if not modes else (f', and resonance{"s" if len(modes) > 1 else ""} {_listed(modes)} '
+                                 f'{"are" if len(modes) > 1 else "is"} in {them}')
+    return f'{", and ".join(said)} could not be judged: noise alone could make {them}{held}'
 
 
 def _gauge(gauge: Mapping[str, Any]) -> str:

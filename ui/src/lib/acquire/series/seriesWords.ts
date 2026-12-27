@@ -4,9 +4,10 @@
  * sends those, and the screen shows them as they are. Pure.
  */
 
+import type { ModelBandNotJudged } from '$lib/protocol/mimo';
 import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm, SeriesVerb } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
-import { change, sentence, type Mark } from '../model/model';
+import { bandsWords, change, sentence, type Mark } from '../model/model';
 
 /** The service's reason on a hardware station, word for word (`series_simulator_only`). */
 export const SIMULATOR_ONLY = 'A series runs on the simulator only, and a hardware station is selected.';
@@ -333,7 +334,8 @@ const TOGETHER = 'all gauges together';
 export function madeOn(on: Obj): string {
 	const moved = obj(on.resonance);
 	const besides = on.by === 'resonance_moved' ? `. ${typeof moved.mode === 'number' ? `Resonance ${moved.mode} moved ${Number(moved.shift_percent).toFixed(2)}%` : 'A resonance moved'}, so it does not read Current` : on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
-	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}`;
+	const aside = bandsWords(list(on.bands_not_judged) as ModelBandNotJudged[]);
+	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}${aside && `. ${sentence(aside)}`}`;
 }
 
 /** The reading beside it that the verdict was not made on, or null where there is none. */

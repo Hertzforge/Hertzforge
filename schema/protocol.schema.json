@@ -5538,6 +5538,21 @@
         "gauges_not_judged": {
           "description": "Gauges judged on under half of the lines, by their channels in the model.",
           "type": "array", "items": {"type": "integer", "minimum": 0}
+        },
+        "bands_not_judged": {"$ref": "#/$defs/modelBandsNotJudged"}
+      }
+    },
+    "modelBandsNotJudged": {
+      "description": "Third-octave bands at or over the lower gate that noise alone could make read so: set aside, and the verdict is of the others. Left out when there are none.",
+      "type": "array", "minItems": 1, "items": {
+        "type": "object", "required": ["center_hz", "value", "noise", "whole"], "additionalProperties": false,
+        "properties": {
+          "center_hz": {"type": "number", "exclusiveMinimum": 0},
+          "value": {"type": "number", "minimum": 0},
+          "noise": {"description": "What noise alone reads there.", "type": "number", "minimum": 0},
+          "whole": {"description": "Of every gauge together; false: only of the gauges named.", "type": "boolean"},
+          "gauges": {"description": "By their channels in the model.", "type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+          "modes": {"description": "The model's resonances in it.", "type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}}
         }
       }
     },
@@ -5897,7 +5912,8 @@
           "type": ["object", "null"], "required": ["mode", "f_before_hz", "f_after_hz", "shift_percent"], "additionalProperties": false,
           "properties": {"mode": {"type": "integer", "minimum": 1}, "f_before_hz": {"type": "number", "exclusiveMinimum": 0},
                          "f_after_hz": {"type": "number", "exclusiveMinimum": 0}, "shift_percent": {"type": "number"}}
-        }
+        },
+        "bands_not_judged": {"$ref": "#/$defs/modelBandsNotJudged"}
       }
     },
     "mimoModelLedgerEntry": {

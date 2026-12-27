@@ -48,8 +48,8 @@ LEDGER_FORMAT = 'hertzforge-model-ledger/1'
 CHECKED_FILE = 'checked.json'
 CHECKED_FORMAT = 'hertzforge-model-checked/1'
 #: the minor version of each format this module knows in full
-FORMAT_MINOR = 1
-LEDGER_MINOR = 0
+FORMAT_MINOR = 2
+LEDGER_MINOR = 1
 CONVENTION = 'G = E[X X^H] per line'
 #: the most objects and lists that may be inside one another, the outermost counted
 MAX_DEPTH = 128
@@ -1076,6 +1076,8 @@ def _check_setup(model: ArticleModel) -> None:
         read = header['surveys'].get(name, {})
         worst = [read['worst_gauge']['channel']] if 'worst_gauge' in read else []
         _roles([*worst, *read.get('gauges_not_judged', ())], gauges, f'surveys.{name}', 'gauge')
+        for band in read.get('bands_not_judged', ()):
+            _roles(band.get('gauges', ()), gauges, f'surveys.{name}', 'gauge')
 
 
 def _distinct(values: Sequence, where: str) -> None:
@@ -1456,7 +1458,10 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
     # the lowest that has what the header holds, so that older software validates it
     newer = 'climb' in body or any('f_error_hz' in found for level in body.get('levels') or ()
                                    for found in level.get('resonances') or ())
-    made = {'format': FORMAT, 'format_minor': int(newer), 'content_hash': '',
+    read = body.get('surveys')
+    aside = isinstance(read, dict) and any(
+        'bands_not_judged' in (read.get(name) or ()) for name in ('repeat_reading', 'closing_reading'))
+    made = {'format': FORMAT, 'format_minor': 2 if aside else int(newer), 'content_hash': '',
             'binary': {'file': BINARY_FILE, 'bytes': len(binary), 'sha256': _sha256(binary)},
             'convention': CONVENTION}
     given = sorted(set(made) & set(body))
@@ -1598,11 +1603,14 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
     path = os.fspath(path)
     name = model.content_hash if isinstance(model, ArticleModel) else str(model)
     stored = (read_ledger(path) if os.path.exists(path) else
-              {'format': LEDGER_FORMAT, 'format_minor': LEDGER_MINOR, 'model': name,
+              {'format': LEDGER_FORMAT, 'format_minor': 0, 'model': name,
                'entries': []})
     _need('seq' not in entry, 'an entry\'s "seq" is put in when it is added, and is not given')
     added = {'seq': len(stored['entries']) + 1, **entry}
     ledger = {**stored, 'model': name, 'entries': [*stored['entries'], added]}
+    if 'bands_not_judged' in (added.get('reading') or ()):
+        # the lowest that has what the ledger holds
+        ledger['format_minor'] = max(1, ledger['format_minor'])
     _check_ledger(ledger, 'the new ledger')
     if isinstance(model, ArticleModel):
         if 'drive_rms_v' in entry:

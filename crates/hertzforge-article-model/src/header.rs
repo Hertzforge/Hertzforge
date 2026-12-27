@@ -716,6 +716,84 @@ pub struct Reading {
     /// one of these a reading is not `Current`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauges_not_judged: Option<Vec<u32>>,
+    /// The third-octave bands that could not be judged, lowest first: noise alone could make
+    /// what they read. They are set aside, and the verdict is of the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bands_not_judged: Option<Vec<BandNotJudged>>,
+}
+
+/// A third-octave band at or over the lower gate that noise alone could make read so.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BandNotJudged {
+    pub center_hz: f64,
+    /// What it read: of every gauge together, or the most of the gauges named.
+    pub value: f64,
+    /// What noise alone reads there.
+    pub noise: f64,
+    /// It could not be judged for every gauge together.
+    pub whole: bool,
+    /// The channels of the gauges it could not be judged for by themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauges: Option<Vec<u32>>,
+    /// The model's resonances in it that its gauges see: with one, the check as a whole is not
+    /// judged unless another band shows a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<u32>>,
+}
+
+impl Reading {
+    /// The bands that could not be judged, and why, as a clause; none when all were.
+    pub fn bands_words(&self) -> Option<String> {
+        let all = self.bands_not_judged.as_ref().filter(|b| !b.is_empty())?;
+        let list = |mut v: Vec<String>| match v.pop() {
+            Some(last) if !v.is_empty() => format!("{} and {last}", v.join(", ")),
+            last => last.unwrap_or_default(),
+        };
+        let numbers = |v: Vec<u32>| {
+            let v: std::collections::BTreeSet<u32> = v.into_iter().collect();
+            (v.len(), list(v.iter().map(u32::to_string).collect()))
+        };
+        // This many are named one by one.
+        let name = |some: &[&BandNotJudged]| match some {
+            [first, .., last] if some.len() > 3 => format!(
+                "{} bands from {} to {} Hz",
+                some.len(),
+                first.center_hz,
+                last.center_hz
+            ),
+            _ => format!(
+                "the {} Hz band{}",
+                list(some.iter().map(|b| b.center_hz.to_string()).collect()),
+                if some.len() > 1 { "s" } else { "" }
+            ),
+        };
+        let (whole, rest): (Vec<_>, Vec<_>) = all.iter().partition(|b| b.whole);
+        let mut said = Vec::new();
+        if !whole.is_empty() {
+            said.push(name(&whole));
+        }
+        if !rest.is_empty() {
+            let (n, channels) = numbers(
+                rest.iter()
+                    .flat_map(|b| b.gauges.clone())
+                    .flatten()
+                    .collect(),
+            );
+            let s = if n > 1 { "s" } else { "" };
+            said.push(format!("{} of channel{s} {channels}", name(&rest)));
+        }
+        let them = if all.len() > 1 { "them" } else { "it" };
+        let mut out = format!(
+            "{} could not be judged: noise alone could make {them}",
+            said.join(", and ")
+        );
+        let (n, modes) = numbers(all.iter().flat_map(|b| b.modes.clone()).flatten().collect());
+        if n > 0 {
+            let (s, are) = if n > 1 { ("s", "are") } else { ("", "is") };
+            out.push_str(&format!(", and resonance{s} {modes} {are} in {them}"));
+        }
+        Some(out)
+    }
 }
 
 /// The worst third-octave band of the gauge that changed the most.
@@ -1103,6 +1181,13 @@ pub struct Place<'a> {
 }
 
 impl Header {
+    /// Whether the reading of a survey names bands it could not judge.
+    pub(crate) fn has_bands(&self) -> bool {
+        let s = &self.surveys;
+        let mut read = s.repeat_reading.iter().chain(&s.closing_reading);
+        read.any(|r| r.bands_not_judged.is_some())
+    }
+
     /// Whether any resonance says how fine its frequency was read.
     pub(crate) fn has_errors(&self) -> bool {
         let mut found = self.levels.iter().filter_map(|l| l.resonances.as_ref());

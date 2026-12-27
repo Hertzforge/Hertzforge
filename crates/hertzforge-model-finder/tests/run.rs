@@ -348,8 +348,10 @@ fn opening_surveys_that_differ_by_their_scatter_alone_do_not_hold_the_run() {
         Grid::study(),
     );
     let f = opened(&c, 1.0);
-    let worst = &f.repeat_reading().unwrap().worst_third_octave;
-    assert!(worst.value > 0.2, "{worst:?}");
+    let reading = f.repeat_reading().unwrap();
+    let noisy = reading.bands_not_judged.as_ref().unwrap();
+    let worst = noisy.iter().filter(|b| b.whole).map(|b| b.value);
+    assert!(worst.fold(0.0, f64::max) > 0.2, "{reading:?}");
     assert_eq!(*f.state(), FinderState::Climb, "{}", f.repeat_noise());
 }
 
@@ -829,7 +831,10 @@ fn the_stored_model_holds_the_whole_run() {
     let (m, _folder) = stored(&f, "whole");
     let h = m.header();
     assert_eq!(h.provenance.made_by, MadeBy::ModelFinder);
-    assert_eq!(h.format_minor, 1);
+    // Its repeated survey names bands that noise alone could make.
+    let repeat = h.surveys.repeat_reading.as_ref().unwrap();
+    assert!(repeat.bands_not_judged.is_some());
+    assert_eq!(h.format_minor, 2);
     assert_eq!(h.levels.len(), 7, "the survey and six levels");
     let reached: Vec<f64> = h
         .levels

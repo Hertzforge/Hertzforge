@@ -649,7 +649,7 @@ def test_sine_and_pulse_levels_and_transformations_are_valid():
 @pytest.mark.parametrize('change, field', [
     (lambda m: m.update(surprise=1), 'surprise'),
     (lambda m: m.update(format='hertzforge-article-model/2'), 'format'),
-    (lambda m: m.update(format_minor=2), 'format_minor'),
+    (lambda m: m.update(format_minor=3), 'format_minor'),
     (lambda m: m.update(content_hash='15342742'), 'content_hash'),
     (lambda m: m['provenance'].pop('source'), 'source'),
     (lambda m: m['provenance'].update(source='simulated'), 'source'),

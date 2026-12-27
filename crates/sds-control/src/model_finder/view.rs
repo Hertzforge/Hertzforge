@@ -1041,6 +1041,15 @@ fn check_json(f: &Facts, c: &Check, survey: &str) -> Value {
             format!("{survey} was compared with the opening one and not judged."),
         ),
     };
+    // The verdict is of the bands that could be judged, so the others are named beside it.
+    let aside = c.reading.as_ref().and_then(|r| r.bands_words());
+    let message = match aside {
+        Some(bands) if c.verdict == Judged::NotJudgedBurst => {
+            format!("{survey} could not be judged: {bands}.")
+        }
+        Some(bands) => format!("{message} But {bands}."),
+        None => message,
+    };
     let (below, above) = gates(&c.gates);
     let reading = c
         .reading
@@ -1526,6 +1535,8 @@ mod tests {
             worst: Some(at(value)),
             judged: 1.0,
             is_change: value > 0.1,
+            set_aside: Vec::new(),
+            bands: 1,
         });
         Check {
             verdict,
@@ -1540,6 +1551,7 @@ mod tests {
                 significant_line_fraction: 0.1,
                 worst_gauge: None,
                 gauges_not_judged: None,
+                bands_not_judged: None,
             }),
             gauges: gauges.into(),
             alarms: Alarms::default(),

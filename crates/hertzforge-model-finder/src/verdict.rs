@@ -673,6 +673,7 @@ mod tests {
             significant_line_fraction: 0.1,
             worst_gauge: None,
             gauges_not_judged: None,
+            bands_not_judged: None,
         }
     }
 

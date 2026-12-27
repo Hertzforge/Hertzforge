@@ -162,6 +162,28 @@ pub(crate) fn reading(at: &str, r: &Reading) -> Check {
             need(seen.insert(c), || format!("{at} names channel {c} twice"))?;
         }
     }
+    if let Some(bands) = &r.bands_not_judged {
+        let at = format!("{at}.bands_not_judged");
+        need(!bands.is_empty(), || {
+            format!("{at} is empty; it is left out when every band was judged")
+        })?;
+        for b in bands {
+            positive(&format!("{at}.center_hz"), b.center_hz)?;
+            not_negative(&format!("{at}.value"), b.value)?;
+            not_negative(&format!("{at}.noise"), b.noise)?;
+            need(b.whole || b.gauges.is_some(), || {
+                format!("{at}: a band that was judged for all gauges together names the gauges it was not for")
+            })?;
+            for (what, list) in [("gauges", &b.gauges), ("modes", &b.modes)] {
+                need(list.as_ref().is_none_or(|l| !l.is_empty()), || {
+                    format!("{at}.{what} is empty; it is left out when there are none")
+                })?;
+                for &n in list.iter().flatten() {
+                    counted(&format!("{at}.{what}"), n.into())?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -262,6 +284,9 @@ pub(crate) fn schema(h: &Header) -> Check {
     per_gauge("validity.highest.gauges", &h.validity.highest.gauges)?;
     need(h.format_minor >= 1 || !h.has_errors(), || {
         "levels.resonances.f_error_hz: minor version 0 has no such member".into()
+    })?;
+    need(h.format_minor >= 2 || !h.has_bands(), || {
+        "surveys: bands_not_judged: minor versions 0 and 1 have no such member".into()
     })?;
     h.climb.as_ref().map_or(Ok(()), |c| {
         need(h.format_minor >= 1, || {
@@ -852,7 +877,10 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
     ] {
         let Some(r) = r else { continue };
         let worst = r.worst_gauge.iter().map(|g| g.channel);
-        for channel in worst.chain(r.gauges_not_judged.iter().flatten().copied()) {
+        let bands = r.bands_not_judged.iter().flatten();
+        let alone = bands.flat_map(|b| b.gauges.iter().flatten().copied());
+        let not_judged = r.gauges_not_judged.iter().flatten().copied();
+        for channel in worst.chain(not_judged).chain(alone) {
             need(h.gauges().iter().any(|g| g.channel == channel), || {
                 format!("{at} names channel {channel}, which is not a gauge of the model")
             })?;

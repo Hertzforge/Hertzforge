@@ -222,7 +222,7 @@ async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_small_drifts_add_up_to_a_change() {
-    stored_model::many_small_drifts_add_up_to_a_change(&RANDOM, config).await;
+    stored_model::many_small_drifts_add_up_to_a_change(&RANDOM, config, 0.998).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

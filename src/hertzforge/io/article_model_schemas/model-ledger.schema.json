@@ -121,10 +121,13 @@
       "required": ["format", "format_minor", "model", "entries"],
       "properties": {
         "format": {"const": "hertzforge-model-ledger/1"},
-        "format_minor": {"const": 0},
+        "format_minor": {"enum": [0, 1]},
         "model": {"$ref": "#/$defs/sha256"},
         "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
-      }
+      },
+      "if": {"required": ["entries"], "properties": {"entries": {"contains": {
+              "required": ["reading"], "properties": {"reading": {"required": ["bands_not_judged"]}}}}}},
+      "then": {"properties": {"format_minor": {"minimum": 1}}}
     }
   }
 }

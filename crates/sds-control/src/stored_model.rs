@@ -18,7 +18,7 @@ use hertzforge_article_model::adapt::{AdaptError, Adapted, ModuleGrid, WantedLev
 use hertzforge_article_model::apart::check;
 use hertzforge_article_model::check::{
     gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition, GaugeReading,
-    Resonance, Uncertainty, MIN_JUDGED,
+    Resonance, Uncertainty,
 };
 use hertzforge_article_model::compare::{compare, IdentityComparison};
 use hertzforge_article_model::header::*;
@@ -1144,7 +1144,7 @@ impl Loaded {
         failed: Option<String>,
         earlier_hold: Vec<HoldReason>,
     ) -> HoldReading {
-        let short = self.named(r, |g| g.judged < MIN_JUDGED);
+        let short = self.named(r, |g| !g.is_judged());
         let j = &r.judgment;
         let limited = j.sorting.iter().any(|f| f.pattern == Pattern::LimitReached);
         let (limit_reached, over_prediction) = if limited { (over, None) } else { (None, over) };
@@ -1152,6 +1152,7 @@ impl Loaded {
             verdict: j.verdict,
             alarms: j.alarms(),
             one_gauge: self.named(r, |g| g.is_change),
+            bands_aside: j.reading.as_ref().and_then(|r| r.bands_words()),
             gauges_short: (!short.is_empty()).then_some(short),
             moved: j.decided().and_then(|d| d.resonance).map(|m| {
                 format!(

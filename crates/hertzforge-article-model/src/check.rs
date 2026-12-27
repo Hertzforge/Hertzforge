@@ -44,8 +44,8 @@ use std::fmt;
 
 pub use crate::delay::DelayFit;
 pub use crate::header::{
-    ChannelRow, GateBasis, Gates, Reading, ResonanceAppeared, ResonanceGone, ResonanceShift,
-    ThirdOctave, WorstGauge,
+    BandNotJudged, ChannelRow, GateBasis, Gates, Reading, ResonanceAppeared, ResonanceGone,
+    ResonanceShift, ThirdOctave, WorstGauge,
 };
 pub use crate::ledger::{Pattern, SetupState, Verdict};
 
@@ -74,6 +74,15 @@ const NOISE_MARGIN: f64 = 1.5;
 const SIGNIFICANCE_Z: f64 = 2.326_347_9;
 /// A gauge judged on a smaller share of the lines than this is not judged.
 pub const MIN_JUDGED: f64 = 0.5;
+/// A check with a larger share of its third-octave bands set aside than this is not judged as a
+/// whole: more than one in five that noise alone could make says that the burst was too noisy,
+/// not that one part of the range was.
+pub const MOST_SET_ASIDE: f64 = 0.2;
+/// A gauge with a larger share of its bands set aside than this is not judged.
+const MOST_OF_A_GAUGE: f64 = 0.5;
+/// A gauge sees a resonance when it answers there with at least this share of what the gauge that
+/// answers the most does.
+const SEES: f64 = 0.1;
 /// A third-octave band with fewer lines than this joins the next one up.
 const MIN_BAND_LINES: usize = 5;
 
@@ -357,6 +366,9 @@ pub struct Decided {
     pub channel: Option<u32>,
     /// The resonance that moved the most of those that did, when that is what decided.
     pub resonance: Option<Moved>,
+    /// The bands that were set aside, which the verdict is not of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bands_not_judged: Option<Vec<BandNotJudged>>,
 }
 
 /// A resonance that moved.
@@ -428,6 +440,7 @@ impl Judgment {
             value,
             center_hz,
             channel: gauge.map(|g| g.channel),
+            bands_not_judged: r.bands_not_judged.clone(),
             resonance: most
                 .filter(|_| by == DecidedBy::ResonanceMoved)
                 .map(|s| Moved {
@@ -462,7 +475,10 @@ fn came_or_went(r: &Reading) -> bool {
 /// held to 0.10 to 0.20, so a noisy setup cannot widen them past a change that matters. A worst
 /// band that is not a finite number gives the default gates.
 pub fn gates_from_repeat(repeat: &Reading) -> Gates {
-    let worst = repeat.worst_third_octave.value;
+    // Noise is a part of how a setup repeats, so the bands it could make count here.
+    let noisy = repeat.bands_not_judged.iter().flatten();
+    let noisy = noisy.filter(|b| b.whole).map(|b| b.value);
+    let worst = noisy.fold(repeat.worst_third_octave.value, f64::max);
     if !worst.is_finite() {
         return Gates::default();
     }
@@ -534,6 +550,29 @@ pub struct GaugeReading {
     pub judged: f64,
     /// Whether its worst band is a change: at or over the lower gate.
     pub is_change: bool,
+    /// Its bands at or over the lower gate that noise alone could make read so, which are among
+    /// neither.
+    pub set_aside: Vec<SetAside>,
+    /// How many bands it has.
+    pub bands: usize,
+}
+
+impl GaugeReading {
+    /// Whether enough of it was judged to say anything of it.
+    pub fn is_judged(&self) -> bool {
+        self.judged >= MIN_JUDGED
+            && self.set_aside.len() as f64 <= MOST_OF_A_GAUGE * self.bands as f64
+    }
+}
+
+/// A band that could not be judged: at or over the lower gate, and noise alone could make it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetAside {
+    pub center_hz: f64,
+    pub value: f64,
+    pub noise: f64,
+    /// The stored resonances in it that the gauge, or for all of them any gauge, sees.
+    pub modes: Vec<u32>,
 }
 
 /// The outcome of a check.
@@ -563,6 +602,15 @@ pub struct Check {
 }
 
 impl Check {
+    /// Names in the reading the bands that single gauges could not be judged in, for one whose
+    /// reading is kept without a [`Check::judgment`]. `channels` are the input's gauges.
+    pub fn name_bands(&mut self, channels: &[u32]) {
+        if let Some(reading) = &mut self.reading {
+            let named = name_bands(reading, &self.gauges, |g| Ok::<_, Infallible>(channels[g]));
+            let Ok(()) = named;
+        }
+    }
+
     /// What a ledger entry keeps of this check. `gauges` and `drives` are the model's rows in the
     /// order of the input the check was given.
     pub fn judgment(
@@ -647,12 +695,62 @@ fn name_gauges<E>(
             value: worst.value,
         });
     }
-    let not_judged = gauges.iter().filter(|g| g.judged < MIN_JUDGED);
+    let not_judged = gauges.iter().filter(|g| !g.is_judged());
     let not_judged: Vec<u32> = not_judged
         .map(|g| channel(g.gauge))
         .collect::<Result<_, _>>()?;
     reading.gauges_not_judged = Some(not_judged).filter(|g| !g.is_empty());
+    name_bands(reading, gauges, channel)
+}
+
+/// Puts the bands the gauges could not be judged in beside the ones of all of them that are
+/// there.
+fn name_bands<E>(
+    reading: &mut Reading,
+    gauges: &[GaugeReading],
+    channel: impl Fn(usize) -> Result<u32, E>,
+) -> Result<(), E> {
+    let mut bands = reading.bands_not_judged.take().unwrap_or_default();
+    for g in gauges {
+        for b in &g.set_aside {
+            let at = bands.iter().position(|x| x.center_hz == b.center_hz);
+            let at = at.unwrap_or_else(|| {
+                bands.push(BandNotJudged {
+                    whole: false,
+                    ..b.named()
+                });
+                bands.len() - 1
+            });
+            let into = &mut bands[at];
+            if !into.whole && b.value > into.value {
+                (into.value, into.noise) = (b.value, b.noise);
+            }
+            into.gauges.get_or_insert_default().push(channel(g.gauge)?);
+            for m in &b.modes {
+                let modes = into.modes.get_or_insert_default();
+                if !modes.contains(m) {
+                    modes.push(*m);
+                }
+            }
+        }
+    }
+    bands.sort_by(|a, b| a.center_hz.total_cmp(&b.center_hz));
+    reading.bands_not_judged = Some(bands).filter(|b| !b.is_empty());
     Ok(())
+}
+
+impl SetAside {
+    /// As a reading names it, of all gauges together.
+    fn named(&self) -> BandNotJudged {
+        BandNotJudged {
+            center_hz: self.center_hz,
+            value: self.value,
+            noise: self.noise,
+            whole: true,
+            gauges: None,
+            modes: Some(self.modes.clone()).filter(|m| !m.is_empty()),
+        }
+    }
 }
 
 /// What each gauge's response is divided by before a check, so that gauges in different units
@@ -784,7 +882,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let (delay, delay_error_s) = pair.align().unzip();
     let bands = third_octaves(input.freqs_hz, &pair.lines);
     let whole = pair.change(&pair.used, None);
-    let (worst, noise) = worst_band(&bands, &whole);
+    let (worst, noise, set_aside) = pair.judged_bands(&bands, &whole);
     let own = pair.used.iter().map(|&g| pair.gauge_reading(g, None));
     let own: Vec<GaugeReading> = own.collect();
     let changed: Vec<usize> = own
@@ -817,6 +915,8 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         resonances_gone: resonances.gone.clone(),
         worst_gauge: None,
         gauges_not_judged: None,
+        bands_not_judged: Some(set_aside.iter().map(SetAside::named).collect())
+            .filter(|b: &Vec<BandNotJudged>| !b.is_empty()),
     };
 
     let is_change = over(worst.value, noise, &input.gates);
@@ -848,13 +948,20 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let Ok(()) = numbered;
     let judged = input.gates.judge_against(&judged_reading, input.resonances);
     let came_or_went = came_or_went(&judged_reading);
-    // The whole reads over the lower gate, noise alone could have made it, and no gauge says more.
-    let in_noise = worst.value >= input.gates.current_below
-        && worst.value < NOISE_MARGIN * noise
+    // What was set aside may hide a change, so without one in the bands that are left it is not
+    // said that there is none: where a resonance would show it, or where too much of the range is
+    // gone. A model that names no resonances cannot say that a band holds none.
+    let mut hidden = set_aside
+        .iter()
+        .chain(own.iter().flat_map(|g| &g.set_aside));
+    let too_many = set_aside.len() as f64 > MOST_SET_ASIDE * bands.len() as f64;
+    let no_table = input.resonances.is_empty() && !set_aside.is_empty();
+    let in_noise = (too_many || no_table || hidden.any(|b| !b.modes.is_empty()))
+        && !is_change
         && changed.is_empty()
         && !came_or_went;
     if !in_noise {
-        let not_judged = own.iter().filter(|g| g.judged < MIN_JUDGED);
+        let not_judged = own.iter().filter(|g| !g.is_judged());
         sorting.extend(not_judged.map(|g| gauge_fault(Pattern::GaugeNotJudged, g.gauge)));
     }
 
@@ -1232,14 +1339,23 @@ impl<'a> Pair<'a> {
             worst: None,
             judged: 0.0,
             is_change: false,
+            set_aside: Vec::new(),
+            bands: 0,
         };
         let mut judged = 0;
         for band in third_octaves(self.input.freqs_hz, &lines) {
             let Some((value, noise)) = band_median(&band, |at| Some(change[at])) else {
                 continue;
             };
+            read.bands += 1;
             let is_change = over(value, noise, gates);
             if value >= gates.current_below && !is_change {
+                read.set_aside.push(SetAside {
+                    center_hz: band.center_hz,
+                    value,
+                    noise,
+                    modes: self.seen_in(&lines[band.lines.clone()], gauge),
+                });
                 continue;
             }
             judged += band.lines.len();
@@ -1253,6 +1369,68 @@ impl<'a> Pair<'a> {
         }
         read.judged = judged as f64 / self.input.freqs_hz.len() as f64;
         read
+    }
+
+    /// The worst band of those that can be judged, what noise reads in it, and the ones that
+    /// cannot. With none left, the worst of all.
+    fn judged_bands(&self, bands: &[Band], change: &[Change]) -> (ThirdOctave, f64, Vec<SetAside>) {
+        let gates = &self.input.gates;
+        let (mut left, mut aside) = (Vec::new(), Vec::new());
+        for band in bands {
+            let read = band_median(band, |at| Some(change[at]));
+            let (value, noise) = read.unwrap_or((0.0, 0.0));
+            if value < gates.current_below || over(value, noise, gates) {
+                left.push(band.clone());
+                continue;
+            }
+            let lines = &self.lines[band.lines.clone()];
+            let near = self.modes_near(lines).map(|r| r.mode);
+            aside.push(SetAside {
+                center_hz: band.center_hz,
+                value,
+                noise,
+                modes: near.collect(),
+            });
+        }
+        let judged = if left.is_empty() { bands } else { &left };
+        let (worst, noise) = worst_band(judged, change);
+        (worst, noise, aside)
+    }
+
+    /// The stored resonances on these lines, or within a half-power bandwidth of them.
+    fn modes_near<'l>(&'l self, lines: &'l [usize]) -> impl Iterator<Item = &'l Resonance> {
+        let freqs = self.input.freqs_hz;
+        let ends = lines.first().zip(lines.last());
+        let ends = ends.map(|(&a, &b)| (freqs[a], freqs[b]));
+        self.input.resonances.iter().filter(move |r| {
+            let reach = 2.0 * r.damping_ratio * r.f_hz;
+            ends.is_some_and(|(low, high)| r.f_hz >= low - reach && r.f_hz <= high + reach)
+        })
+    }
+
+    /// Those of them that a gauge sees.
+    fn seen_in(&self, lines: &[usize], gauge: usize) -> Vec<u32> {
+        let freqs = self.input.freqs_hz;
+        let sees = |r: &&Resonance| {
+            let half = r.damping_ratio * r.f_hz;
+            let off = |&&b: &&usize| (freqs[b] - r.f_hz).abs();
+            let mut at: Vec<usize> = (self.lines.iter())
+                .filter(|b| off(b) <= half)
+                .copied()
+                .collect();
+            if at.is_empty() {
+                at.extend(self.lines.iter().min_by(|a, b| off(a).total_cmp(&off(b))));
+            }
+            let size = |g: usize| -> f64 {
+                at.iter()
+                    .map(|&b| self.power(&self.stored_seen, b, g))
+                    .sum()
+            };
+            let most = self.used.iter().map(|&g| size(g)).fold(0.0, f64::max);
+            size(gauge) >= SEES * SEES * most
+        };
+        let near = self.modes_near(lines).filter(sees);
+        near.map(|r| r.mode).collect()
     }
 
     /// Whether the burst measured a drive's own column on a line.
@@ -1421,6 +1599,7 @@ fn chi_square_limit(degrees: f64) -> f64 {
 }
 
 /// A third-octave band: its nominal center and its places in the list of compared lines.
+#[derive(Clone)]
 struct Band {
     center_hz: f64,
     lines: std::ops::Range<usize>,
@@ -1618,7 +1797,9 @@ fn sort_change(
             .drive_gains()
             .filter(|g| g.iter().all(|g| g.abs() > 1e-6));
         if let Some(gains) = gains {
-            let (after, noise) = worst_band(bands, &pair.change(&pair.used, Some(&gains)));
+            // A band set aside may read the most, and is not what says that nothing is left.
+            let without = pair.change(&pair.used, Some(&gains));
+            let (after, noise, _) = pair.judged_bands(bands, &without);
             if !over(after.value, noise, gates) {
                 let same = gains
                     .iter()

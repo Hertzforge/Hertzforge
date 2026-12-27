@@ -337,7 +337,9 @@ async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_small_drifts_add_up_to_a_change() {
-    stored_model::many_small_drifts_add_up_to_a_change(&TWR, auto).await;
+    // Steps a little larger than the other modules': the check burst of this one is noisier, and
+    // no refresh is made of a drift that leaves a band noise alone could make.
+    stored_model::many_small_drifts_add_up_to_a_change(&TWR, auto, 0.997).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

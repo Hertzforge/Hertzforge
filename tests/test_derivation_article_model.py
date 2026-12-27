@@ -196,10 +196,10 @@ def test_what_model_finder_refuses_a_derivation_refuses_in_its_words(tmp_path, c
 
 def test_a_later_minor_version_without_a_part_a_derivation_reads_is_refused():
     def change(header):
-        header['format_minor'] = 2
+        header['format_minor'] = 3
         header['levels'][0].pop('time_at_level_s')
 
-    assert again(model(), lambda header: header.update(format_minor=2, more=1)).exposure()
+    assert again(model(), lambda header: header.update(format_minor=3, more=1)).exposure()
     with pytest.raises(ArticleModelError, match='has no "time_at_level_s"'):
         again(model(), change)
 

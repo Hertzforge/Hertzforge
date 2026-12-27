@@ -424,7 +424,7 @@ def test_a_later_minor_version_may_hold_arrays_not_known_here(folder):
     _rehash(folder, binary=raw)
     with pytest.raises(am.ArticleModelError, match='belong to no array'):
         am.read(folder)
-    _rehash(folder, _set('format_minor', value=2))
+    _rehash(folder, _set('format_minor', value=3))
     assert np.allclose(am.read(folder).response(0).frf, MADE.truth(0))
 
 
@@ -470,7 +470,7 @@ def test_a_measured_direction_with_no_power_is_refused(folder):
 
 def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
     def later(header):
-        header['format_minor'] = 2
+        header['format_minor'] = 3
         header['levels'][0]['humidity'] = 0.4
         header['weather'] = {'rain': True}
         header['nothing'] = None
@@ -502,7 +502,7 @@ def test_a_later_minor_version_holds_the_known_members_to_the_schema(folder, cha
 
 def test_a_later_minor_version_that_lost_a_member_is_refused_in_words(folder):
     def later(header):
-        header['format_minor'] = 2
+        header['format_minor'] = 3
         del header['storage']
     _rehash(folder, later)
     with pytest.raises(am.ArticleModelError, match='has no "storage"'):
@@ -993,10 +993,10 @@ def test_a_ledger_with_a_gap_or_a_later_minor_version(tmp_path):
     ledger = json.loads(LEDGER.read_text(encoding='utf-8'))
     lost = {**ledger, 'entries': [{k: v for k, v in entry.items() if k != 'verdict'}
                                   for entry in ledger['entries']]}
-    path.write_text(json.dumps({**lost, 'format_minor': 1}))
+    path.write_text(json.dumps({**lost, 'format_minor': 2}))
     with pytest.raises(am.ArticleModelError, match='has no "verdict"'):
         am.read_ledger(path)
-    path.write_text(json.dumps({**ledger, 'format_minor': 1, 'later': True}))
+    path.write_text(json.dumps({**ledger, 'format_minor': 2, 'later': True}))
     assert len(am.read_ledger(path)['entries']) == len(ledger['entries'])
     with pytest.raises(am.ArticleModelError, match='does not write'):
         am.append_entry(path, _entry(), ledger['model'])
@@ -1004,3 +1004,34 @@ def test_a_ledger_with_a_gap_or_a_later_minor_version(tmp_path):
     path.write_text(json.dumps(ledger))
     with pytest.raises(am.ArticleModelError, match='no gaps'):
         am.read_ledger(path)
+
+
+BAND = {'center_hz': 40, 'value': 0.12, 'noise': 0.11, 'whole': True}
+
+
+def test_bands_that_could_not_be_judged_raise_the_minor_versions(tmp_path):
+    entry = _entry()
+    entry['reading'] = {**entry['reading'], 'bands_not_judged': [BAND]}
+    path = tmp_path / 'ledger.json'
+    path.write_bytes(LEDGER.read_bytes())
+    am.append_entry(path, _entry(), am.read(GOLDEN))
+    assert am.read_ledger(path)['format_minor'] == 0
+    am.append_entry(path, entry, am.read(GOLDEN))
+    ledger = am.read_ledger(path)
+    assert ledger['format_minor'] == 1
+    assert ledger['entries'][-1]['reading']['bands_not_judged'] == [BAND]
+    path.write_text(json.dumps({**ledger, 'format_minor': 0}))
+    with pytest.raises(am.ArticleModelError, match='format_minor'):
+        am.read_ledger(path)
+
+
+def test_the_bands_a_check_could_not_judge_are_named():
+    from hertzforge.core.article_model_reading import bands_words
+
+    assert bands_words([]) == ''
+    assert bands_words([{**BAND, 'modes': [1]}]) == (
+        'the 40 Hz band could not be judged: noise alone could make it, and resonance 1 is in it')
+    alone = {**BAND, 'center_hz': 31.5, 'whole': False, 'gauges': [4, 2]}
+    assert bands_words([BAND, alone]) == (
+        'the 40 Hz band, and the 31.5 Hz band of channels 2 and 4 could not be judged: '
+        'noise alone could make them')

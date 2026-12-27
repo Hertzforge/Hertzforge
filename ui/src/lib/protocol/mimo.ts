@@ -579,6 +579,19 @@ export interface MimoModelLedgerEntry {
 	decided?: ModelDecided | null;
 }
 
+/** A third-octave band a check could not judge. */
+export interface ModelBandNotJudged {
+	center_hz: number;
+	/** What it read, and what noise alone reads there. */
+	value: number;
+	noise: number;
+	/** Of every gauge together; not, only of the `gauges` named, by the model's channels. */
+	whole: boolean;
+	gauges?: number[];
+	/** The model's resonances in it, where the whole check is not judged for them. */
+	modes?: number[];
+}
+
 /** The number a verdict was decided on, the one to show beside it: the larger of the worst
  * third-octave band of the whole (`channel` null) and the worst gauge's. By `resonance`, one came or
  * went, which reads changed at any value; by `gauge_not_judged`, a value under the lower gate reads
@@ -590,6 +603,8 @@ export interface ModelDecided {
 	channel: number | null;
 	/** The resonance that moved the most, when that decided. */
 	resonance?: { mode: number; f_before_hz: number; f_after_hz: number; shift_percent: number } | null;
+	/** The bands that were set aside, as the reading names them. */
+	bands_not_judged?: ModelBandNotJudged[];
 }
 
 /** A hold no person has answered: why that check held, the run it held and the folder that run had
@@ -712,6 +727,8 @@ export interface MimoModelReading {
 	worst_gauge?: { channel: number; center_hz: number; value: number };
 	/** Gauges judged on under half of the lines, by the model's channels. */
 	gauges_not_judged?: number[];
+	/** Bands over the lower gate that noise alone could make so: set aside, and the verdict is of the others. */
+	bands_not_judged?: ModelBandNotJudged[];
 	resonance_shifts: {
 		mode: number;
 		f_before_hz: number;
