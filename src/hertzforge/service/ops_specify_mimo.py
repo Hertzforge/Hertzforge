@@ -742,7 +742,7 @@ def _counted(project: Any, params: Mapping[str, Any], records: Sequence[rm.Recor
         return [f'{count}, and they came from {count_of(len(held), "unit")}: {", ".join(held)}'], []
     many = f'{count_of(len(held), "unit")}'
     return [f'{count}, and they came from {many}: {", ".join(held)}. {alike}'], [_finding(
-        'fewer_units', records[0].label, measured=float(len(held)), limit=float(len(records)),
+        'fewer_units', ', '.join(r.label for r in records), measured=float(len(held)), limit=float(len(records)),
         unit='units', measure='behind the records',
         effect=f'{count_of(len(records), "record")} came from {many}. {alike}, and the matrix says less of '
                'how one unit differs from the next.',

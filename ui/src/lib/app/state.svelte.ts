@@ -340,7 +340,7 @@ class AnalyzeState {
 	/** What the service refused of the form as it stands, at the fields it named. */
 	get refusals(): Record<string, string> {
 		const last = this.refusedRun;
-		return last && this.runError === last.words && last.of === this.asRun() ? refusedFields(last.detail, this.formParams, asSentence(last.words)) : {};
+		return last && this.runError === last.words && last.of === this.asRun() ? refusedFields(last.detail, this.formParams, asSentence(last.words), this.currentValues) : {};
 	}
 
 	get errors(): Record<string, string> {

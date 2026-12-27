@@ -79,7 +79,7 @@ def test_where_the_slopes_are_the_limit_it_does_not_ask_for_breakpoints(project)
     found = finding(project)
     assert found['details']['held_by'] == 'slopes' and found['actions'] == ['steepen_slopes']
     assert 'steeper slopes' in found['effect'] and 'breakpoints does' in found['effect']
-    steeper = found['effect'].split('(')[1].split(' holds it')[0]
+    steeper = found['effect'].split('(')[1].split(')')[0]
     shape(project, name, slopes=steeper, max_breakpoints=60)
     assert rnd.kinds(rnd.last(project)) == []
     # a slope typed for the ramps is wanted; one stated as the steepest wanted still holds

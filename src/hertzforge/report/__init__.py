@@ -768,10 +768,14 @@ def _field_value(obj, field, us):
         return None
     # a data array: counts first, then whatever its abscissa can say
     n = len(obj.abscissa)
+    from ..core.report import channels_held
+
     channels = len({(dof, obj.known_dim(i))
                     for i, dof in enumerate(obj.response_dof)})
     counts = {'num_records': obj.num_records,
               'num_channels': channels,
+              # as a report made since counts them; one issued before reads as it did
+              'num_inputs': channels_held(obj),
               'num_averages': obj.num_records // max(channels, 1),
               'num_samples': n}
     if field in counts:
@@ -1852,10 +1856,13 @@ def _scalogram_candidates(block, source):
     select = block.get('select', '')
     wanted_dim = select[4:] if select.startswith('dim:') else None
     dims = list(np.atleast_1d(source.ordinate_dim))
+    # a shock run's history holds every pulse; its report names the one read
+    pulse, blocks = block.get('pulse'), getattr(source, 'block', None)
     return [i for i in range(len(source.response_dof))
-            if wanted_dim is None
-            or base_quantity(str(dims[min(i, len(dims) - 1)]))
-            == wanted_dim]
+            if (wanted_dim is None
+                or base_quantity(str(dims[min(i, len(dims) - 1)]))
+                == wanted_dim)
+            and (pulse is None or blocks is None or blocks[i] == f'pulse {pulse}')]
 
 
 def scalogram_channel_options(block: Mapping[str, Any], objects: Mapping[str, Any],

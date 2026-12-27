@@ -62,7 +62,7 @@
 	/** A sheet handed on alone begins with the report's own title as its heading: it is not written twice. */
 	const titled = $derived.by(() => {
 		const first = shown[0]?.kind === 'text' ? (shown[0].html ?? '') : '';
-		const heading = /^\s*<h2[^>]*>([\s\S]*?)<\/h2>/.exec(first)?.[1];
+		const heading = /^\s*(?:<div[^>]*>\s*)*<h[23][^>]*>([\s\S]*?)<\/h[23]>/.exec(first)?.[1];
 		if (heading === undefined) return false;
 		const plain = heading.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(39|x27);/g, "'").replace(/&amp;/g, '&');
 		return plain.trim() === page.title.trim();

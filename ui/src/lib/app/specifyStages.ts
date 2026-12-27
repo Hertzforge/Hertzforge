@@ -297,8 +297,11 @@ export function byKind(findings: Finding[]): Finding[][] {
 	return [...kinds.values()];
 }
 
-/** What clears a finding, its steps left to the list beside it where there are several. */
-export const clears = (finding: Finding): string => (finding.steps.length > 1 ? finding.action.replace(AGAIN, '$1o each of these steps again') : finding.action);
+/** What clears a finding, its steps left to the list beside it where there are several, and nothing of accepting it where that is not offered. */
+export function clears(finding: Finding, accepted = true): string {
+	const said = accepted ? finding.action : finding.action.replace(/, or accept (?:it as it is|them as they are)(?=\.?$)/, '');
+	return finding.steps.length > 1 ? said.replace(AGAIN, '$1o each of these steps again') : said;
+}
 
 /** Whether a finding only says what a step did, which doing the step again would say once more. */
 export const asksNothing = (finding: Finding): boolean => /^nothing to do\b/i.test(finding.action);

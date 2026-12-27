@@ -16485,7 +16485,7 @@
             },
             {
               "name": "alarm_db",
-              "label": "Alarm, either way",
+              "label": "Alarm (the warning band of a plot), either way",
               "type": "number",
               "unit": "dB",
               "min": 0.1,
@@ -20640,7 +20640,7 @@
             },
             {
               "name": "findings",
-              "label": "Findings",
+              "label": "Findings, by their numbers",
               "type": "string"
             },
             {
@@ -25490,7 +25490,7 @@
         {
           "id": "project.octave_bands",
           "title": "Octave Bands",
-          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named.",
+          "summary": "A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named, one to a line.",
           "params": [
             {
               "name": "spectrum",
@@ -25538,7 +25538,7 @@
             },
             {
               "name": "more",
-              "label": "And these, banded alike (one to a line; blank: none)",
+              "label": "And these, banded alike",
               "type": "string",
               "default": "",
               "multiline": true

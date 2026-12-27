@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validate } from '$lib/forms/params';
 import type { ParamDescriptor, ProjectChildren, ProjectObject, TableView, View } from '$lib/protocol/types';
-import { belongs, blankWords, clearable, damageAsked, headed, momentSaid, motionsTogether, needed, numbersSaid, timeSaid, timesSaid, newestFirst, clockSaid, withBlanks, partWords, pickedFrom, plainly, recordsOf, shownValue } from './specifyForm';
+import { belongs, blankWords, clearable, damageAsked, headed, localLabel, momentSaid, motionsTogether, needed, numbersSaid, timeSaid, timesSaid, newestFirst, clockSaid, withBlanks, partWords, pickedFrom, plainly, recordsOf, shownValue } from './specifyForm';
 
 const param = (name: string, more: Partial<ParamDescriptor> = {}) => ({ name, label: name, type: 'number', ...more }) as ParamDescriptor;
 
@@ -145,6 +145,14 @@ describe('times and revisions as they are shown', () => {
 		expect(said).toContain(`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} `);
 		expect(said).toMatch(at.getTimezoneOffset() ? /UTC[+-]\d+(:\d\d)?\)?$/ : / UTC$/);
 		expect(momentSaid('some day')).toBe('some day');
+	});
+
+	it('says the day of an issued revision by the clock on the wall, whichever day the label has', () => {
+		// 18:00 in Mountain time on the 26th, when the UTC day has turned
+		const at = '2026-12-27T01:00:00+00:00';
+		for (const day of ['2026-12-26', '2026-12-27'])
+			expect(localLabel({ at, label: `Ascent, 2026-01-02, revision A, ${day}, in force` })).toBe(`Ascent, 2026-01-02, revision A, ${momentSaid(at)}, in force`);
+		expect(localLabel({ at, label: 'Ascent, revision A, 2026-12-26, superseded by B' })).toBe(`Ascent, revision A, ${momentSaid(at)}, superseded by B`);
 	});
 	it('says a time in local words wherever it stands in a sentence, a table or a reading', () => {
 		const at = '2026-12-25T12:33:04+00:00';

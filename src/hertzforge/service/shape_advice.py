@@ -150,8 +150,8 @@ def binding(limit: FieldLimit, shape: str, most: int, wanted: float, slopes: Seq
         ticker.tick()
         more |= {-ramp, ramp}
         if _held(limit, wanted, sorted(more), band_rule) is not None:
-            return Binding('slopes', base, f'Allow steeper slopes ({_said(more)} holds it), or '
-                           'choose Straight lines.', 'steepen_slopes')
+            return Binding('slopes', base, f'Allow steeper slopes ({_said(more)}), '
+                           'which hold it, or choose Straight lines.', 'steepen_slopes')
     return Binding('slopes', base, 'Choose Straight lines' + (', or allow more overshoot.' if can_allow else '.'),
                    'steepen_slopes')
 

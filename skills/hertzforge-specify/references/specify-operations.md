@@ -275,7 +275,7 @@ Changed Source. Say what is right of a source that changed since it was added: u
 Apply Action. Do one thing about the findings numbered in a screened record: mask, repair, high-pass, leave as it is, or leave the channel or the record out. A repair clears no mark it did not repair. A pyroshock takes only a high-pass, and no shock takes one over its ceiling.
 
 - `data` (the name of an object: `time_history`; required): Screened record.
-- `findings` (string; required): Findings.
+- `findings` (string; required): Findings, by their numbers.
 - `action` (one of `mask`, `interpolate`, `remove_mean`, `detrend`, `high_pass`, `align`, `keep`, `reject_channel`, `reject_record`, `limit_band`, `maximax`, `overlap`, `shorten_frames`, `drop_channel`, `drop_cross_terms`, `name_another_pair`, `split`, `state_interval`; required): Action.
 - `corner_hz` (number; default `0.0`): High-pass corner (0: the one suggested). Units: a bare number is in Hz, whatever the project displays. Suggested by `project.high_pass_corner`.
 - `order` (integer; default `3`): Order of the trend.
@@ -1128,12 +1128,12 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.octave_bands`
 
-Octave Bands. A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named.
+Octave Bands. A PSD or specification integrated onto proportional octave bands, its total power unchanged, previewed as steps over the first record picked; Apply adds the banded records picked, and those of the other spectra named, one to a line.
 
 - `spectrum` (the name of an object: `psd` or `specification`; required): Spectrum.
 - `per_octave` (one of `1`, `2`, `3`, `6`, `12`, `24`; default `6`): Spacing.
 - `records` (string; default `""`): Records (blank: all).
-- `more` (string; default `""`): And these, banded alike (one to a line; blank: none).
+- `more` (string; default `""`): And these, banded alike.
 - `keep` (boolean; default `false`): Add the banded object (else the preview).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
@@ -1537,7 +1537,7 @@ Set Test Duration. State how long the test runs at these levels, by the time a d
 Set Tolerance. The alarm and the abort of a specification, either way about its level. A profile is written with ±3 dB and ±6 dB, which are the project's own default until a person states them.
 
 - `specification` (the name of an object: `specification`; required): Specification.
-- `alarm_db` (number; required): Alarm, either way. Units: a bare number is in dB; or type it, "3 dB".
+- `alarm_db` (number; required): Alarm (the warning band of a plot), either way. Units: a bare number is in dB; or type it, "3 dB".
 - `abort_db` (number; required): Abort, either way. Units: a bare number is in dB; or type it, "3 dB".
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 

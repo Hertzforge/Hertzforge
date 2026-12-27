@@ -1226,7 +1226,14 @@ def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
     _test(profile['test'], sets)
-    return [*profile['notes'], *_unheld(profile, findings)]
+    return [*profile['notes'], *_dwells(profile['test']), *_unheld(profile, findings)]
+
+
+def _dwells(test: Mapping[str, Any]) -> list[str]:
+    """Where a dwell's time at full level came from, which may not be the event's."""
+    if test['kind'] != 'dwell':
+        return []
+    return [f'The time at full level, {test["end"]["seconds"]:g} s, is how long the specified tone lasts.']
 
 
 def _test(test: Mapping[str, Any], sets) -> None:
@@ -1458,7 +1465,7 @@ def _mimo_sine(obj: Any, sets, protective, findings, order: list[str] | None = N
         _put(sets, f'{at}.phase', control['phase'])
     _put(sets, 'phase_specified', True)
     _test(found['test'], sets)
-    notes = [_in_order(dofs), *found['notes'], *_unheld(found, findings)]
+    notes = [_in_order(dofs), *found['notes'], *_dwells(found['test']), *_unheld(found, findings)]
     told, name = phases_told(obj), obj.tones[0].name
     notes += _phases_measured(told, [name])
     if found['in_phase'] and not told.get(name):

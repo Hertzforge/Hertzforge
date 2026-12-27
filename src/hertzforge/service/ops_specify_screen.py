@@ -1542,7 +1542,9 @@ def _apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None)
         done.append(v.table('Found while repairing', ('Finding', 'What can be done'), [
             (each.describe(), as_one(ways_out(each))) for each in work.found]))
     if work.notes:
-        done.append(v.reading('Notes', v.notes(work.notes, 'warn')))
+        done.append(v.reading('Notes', [
+            row for note in work.notes
+            for row in v.notes([note], 'info' if note.startswith('Settled ') else 'warn')]))
     return [*done, *_said_of_screen(
         name, work.held, _label_of(project, params['derivation'], name)),
         *_read_filled(name, made, work.read)]
@@ -2298,7 +2300,7 @@ OPERATIONS = all_whole((
                 'high-pass, leave as it is, or leave the channel or the record out. A repair '
                 'clears no mark it did not repair. A pyroshock takes only a high-pass, and no '
                 'shock takes one over its ceiling.',
-        params=(SCREENED, Param('findings', 'Findings', 'string'),
+        params=(SCREENED, Param('findings', 'Findings, by their numbers', 'string'),
                 Param('action', 'Action', 'enum', options=tuple(
                     Option(key, label) for key, label in ACTION_LABELS.items())),
                 Param('corner_hz', 'High-pass corner (0: the one suggested)', 'number',

@@ -1,3 +1,4 @@
+import { refusedFields } from '$lib/forms/told';
 import { describe, expect, it, vi } from 'vitest';
 import { AppState } from './state.svelte';
 import { readConfig } from './config';
@@ -296,6 +297,7 @@ describe('the open findings and the plan as the service says them', () => {
 		const [many, two, one] = readFindings([table(columns, ['Combine', 'Blocks issue', 'Low 0.4', 'Hold the ends or do steps 3, 4 and 12 again, or accept it as it is', '3', 'a', 'Low 0.4 dB'], ['Combine', 'Note', 'Two', 'Do steps 3 and 4 again', '3', 'c', 'Two'], ['Combine', 'Note', 'Few', 'Do step 3 again', '3', 'b', 'Few'])]);
 		expect([many.steps, two.steps, one.steps]).toEqual([['3', '4', '12'], ['3', '4'], ['3']]);
 		expect(clears(many)).toBe('Hold the ends or do each of these steps again, or accept it as it is');
+		expect(clears({ ...one, action: 'Do step 2 again from Run 2 Screened, or accept it as it is' }, false)).toBe('Do step 2 again from Run 2 Screened');
 		expect(clears(two)).toBe('Do each of these steps again');
 		expect(clears(one)).toBe('Do step 3 again');
 		expect([many.finding, many.said]).toEqual(['Low 0.4', 'Low 0.4 dB']);
@@ -421,6 +423,13 @@ describe('a refusal that names its field', () => {
 		await s.run();
 		expect(runs).toHaveLength(sent + 1);
 		expect(s.refusals).toEqual({});
+	});
+
+	it('does not say that two fields left blank do not go together', () => {
+		const at = [{ name: 'b', label: 'Exponent', type: 'number' }, { name: 'q', label: 'Q', type: 'number' }] as never;
+		const said = refusedFields({ params: ['b', 'q'] }, at, 'Give the exponent and Q.', { b: null, q: null });
+		expect(said.b).toBe('Give the exponent and Q.');
+		expect(said.q).toBe('This is blank too. The reason it is needed is under Exponent.');
 	});
 
 	it('points the other fields named to the first, and leaves out what the form does not show', async () => {
@@ -2648,6 +2657,15 @@ describe('what a form of Specify opens with, and who signs', () => {
 		s.openAtSources(ADD.id);
 		expect(s.values.source, 'one that is a source already is passed over').toBe('Other');
 		expect(s.notes.source).toEqual({ lead: 'DEFAULT.', text: 'It came in with the last import.' });
+	});
+	it('opens Add Source on nothing where something came in after the last import by another way', async () => {
+		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };
+		const { app, s } = await make(project(...FULL, psd('Rail Impact')));
+		app.catalog = { operations: [...app.catalog!.operations, ADD] } as never;
+		app.project.cameIn = ['Other'];
+		s.openAtSources(ADD.id);
+		expect(s.values.source).toBe('');
+		expect(s.notes.source?.lead).toBeUndefined();
 	});
 	it('opens Add Source on nothing once the derivation has steps: what came in last may be of another event', async () => {
 		const ADD = { id: 'project.add_environment_source', title: 'Add Source', params: [ENVIRONMENT, EVENT, enumOf('source', 'objects:psd')] };

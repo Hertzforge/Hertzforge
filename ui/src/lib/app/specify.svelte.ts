@@ -13,13 +13,14 @@ import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
 import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
-import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, momentSaid, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
+import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
 import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded } from './specifyStages';
 
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
 const ADD_SOURCE = 'project.add_environment_source';
+const ALL_ADDED = 'Every object this takes is a source of the event already. Import or make another to add it.';
 /** The kinds of object each kind of event can be derived from. */
 const SERVES: Record<string, string[]> = {
 	random: ['time_history', 'psd', 'specification'],
@@ -60,6 +61,8 @@ const SAME_THING: Record<string, string> = { threshold: 'rise_db', rise_db: 'thr
 /** Fields whose lines are each of one object: what several objects keep is put together. */
 const BY_LINE = new Set(['reject', 'restore', 'weights', 'adders']);
 const SET_TOLERANCE = 'project.set_tolerance';
+/** What changes a specification itself, and makes no other: of one that is issued, a copy (`_on_its_own` in `ops_sheets.py`). */
+const EDITED_IN_PLACE = new Set(['project.edit_specification', SET_TOLERANCE]);
 /** The bands of a specification, by the field that states each. */
 const BANDS: Record<string, string> = { alarm_db: 'Alarm', abort_db: 'Abort' };
 const SCREEN_DATA = 'project.screen_data';
@@ -90,8 +93,6 @@ const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
-/** The label of an issued revision, the day in it as the moment it is on the clock of this machine. */
-const localLabel = (issued: { at: string; label: string }): string => (issued.at ? issued.label.replace(issued.at.slice(0, 10), () => momentSaid(issued.at)) : issued.label);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
@@ -583,7 +584,8 @@ export class SpecifyState {
 		// what this derivation made is no source of it
 		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
 		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
-		return { ...p, options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
+		const taken = !options.some((o) => o.value !== '') && p.options.some((o) => already.has(String(o.value)));
+		return { ...p, ...(taken ? { none_said: ALL_ADDED } : {}), options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */
@@ -710,7 +712,7 @@ export class SpecifyState {
 			else if (p.name === 'dofs' && dofs.length) out.dofs = { many: true, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (p.name === 'shared' && dofs.length) out.shared = { many: false, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (this.listOf(p).length) out[p.name] = { many: !!p.offers, heading: /shock/.test(p.offers ?? p.picks ?? '') ? 'Records of shocks' : 'Channels', options: this.listOf(p).map((each) => ({ value: each, label: each })) };
-			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Made in this derivation', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
+			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Sources of the event, and what was made of them', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
 				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
@@ -863,7 +865,7 @@ export class SpecifyState {
 
 	/** The fields a refusal is of: those it names, or else the one that holds what it says was asked for. */
 	private refusedWhere(words: string): Record<string, string> {
-		const named = refusedFields(this.refusedOf.detail, this.formParams, words);
+		const named = refusedFields(this.refusedOf.detail, this.formParams, words, this.refusedOf.values);
 		return Object.keys(named).length ? named : refusedAsked(words, this.formParams, this.refusedOf.values);
 	}
 
@@ -878,7 +880,9 @@ export class SpecifyState {
 	get refusedAt(): string | null {
 		if (!this.runError || !Object.keys(this.refusedWhere(this.runError)).length) return null;
 		const names = Object.keys(this.refusals);
-		return putRight(this.formParams.filter((p) => names.includes(p.name))) ?? '';
+		const at = this.formParams.filter((p) => names.includes(p.name));
+		// one refusal at several fields is put right at any of them
+		return at.length > 1 ? `Nothing was run. Put one of these right: ${at.map(plainLabel).join('; ')}.` : (putRight(at) ?? '');
 	}
 
 	/** What the service refused was of the form as it was, and a value has been changed since. */
@@ -931,9 +935,13 @@ export class SpecifyState {
 		}
 		const source = this.opId === ADD_SOURCE && this.params.find((p) => p.name === 'source');
 		const held = this.event?.sources.map((each) => each.object) ?? [];
-		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: 'Every object this takes is a source of the event already. Import or make another to add it.' };
-		if (source && this.nothingToAdd) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: ALL_ADDED };
+		if (source && this.nothingToAdd && (source as { none_said?: string }).none_said !== ALL_ADDED) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
 		if (this.addable.length) out.source = { ...out.source, text: `${out.source ? `${out.source.text} ` : ''}Others of its kind can be ticked at the foot of this form, to add them in the same step.` };
+		const worked = EDITED_IN_PLACE.has(this.opId ?? '') && this.openRecord && this.issuedHere.find((each) => each.object === this.values.specification);
+		if (worked) out.specification = this.steps.some((step) => step.makes.includes(worked.object))
+			? { lead: `Issued as revision ${worked.revision}.`, text: `${this.openRecord!.name} changes a copy of its own; what is issued stays as it is.` }
+			: { lead: `Issued as revision ${worked.revision}.`, text: 'What is issued does not change. Start its next revision, or work on a copy.' };
 		if (this.orderWanted) out.order = { lead: 'Required.', text: 'No document read here gives the order for this margin and this floor.' };
 		return out;
 	}
@@ -1013,6 +1021,10 @@ export class SpecifyState {
 	/** What the last import brought in that is not a source of the event yet. */
 	private get justIn(): string[] {
 		const held = this.event?.sources.map((each) => each.object) ?? [];
+		// what came into the project after them, by another way than this window's own import, is the last there is
+		const kinds = objectKinds(this.params.find((p) => p.name === 'source') ?? ({} as ParamDescriptor));
+		const last = this.objects.filter((o) => kinds.includes(o.kind) && !(o as ProjectObject & { made_in?: string[] }).made_in?.length).at(-1);
+		if (last && !this.app.project.cameIn.includes(last.name)) return [];
 		return this.app.project.cameIn.filter((name) => !held.includes(name));
 	}
 	/** A person worked in a field. */

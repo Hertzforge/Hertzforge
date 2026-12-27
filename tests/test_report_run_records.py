@@ -25,8 +25,10 @@ from hertzforge import Project
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
 from hertzforge.core.run_record import RunRecord
+from hertzforge.core.run_reports import RUN_REPORTS
+from hertzforge.core.sine import LINEAR, LOG
 from hertzforge.io import run_convert, run_folder
-from hertzforge.report import render_html
+from hertzforge.report import _scalogram_candidates, render_html
 from hertzforge.report import run_records as rec
 from hertzforge.report import runs as rr
 
@@ -758,3 +760,65 @@ def test_a_shock_run_that_never_reached_full_level_does_not_say_its_pulses_did(p
         record.end['outcome'].update(judged=[], all_within=None, full_level_s=None)
     text = rec.outcome_summary_text(_changed(projects['classical_shock'], held)['Run Record'])
     assert text.startswith('nothing was judged: ')
+
+
+def test_two_inputs_at_one_point_are_two_channels_of_a_runs_own_recording():
+    from hertzforge.core.runs import RunIdentity
+    from hertzforge.report import _field_value
+
+    t = np.arange(8) / 8
+    twice = TimeHistory(t, np.ones((2, 8)), ['1Z+', '1Z+'], ordinate_dim=['acceleration'] * 2,
+                        ordinate_unit=['g'] * 2)
+    from hertzforge.units import DEFAULT_SYSTEM as us
+    # repeats of one channel, until it is known the records were taken together
+    assert _field_value(twice, 'num_inputs', us) == '1'
+    twice.run_identity = RunIdentity(run='r-0001', sources=(('run', 'controller'),))
+    assert _field_value(twice, 'num_inputs', us) == '2'
+
+
+def test_a_run_record_on_screen_names_its_clock_and_says_its_levels_and_hold(projects):
+    from hertzforge.service import show
+
+    record = projects['random']['Run Record']
+    shown = {label: rec.field_value(record, field) for label, field in show.RUN_FACTS}
+    assert '(UTC' in shown['Started'] and 'T' not in shown['Started'].split(' (')[0]
+    assert 'recorded time from the start of the run' in shown['Levels']
+    # one hold, said once: the judgment does not count the ramp to full level as time there
+    assert re.match(r'[\d.]+ s, from ', shown['At full level'])
+    assert 's at full level' not in shown['Against its tolerances']
+    assert 'control_psd' not in shown['Against its tolerances']
+
+
+def test_the_energy_in_time_is_read_from_a_pulse_at_the_highest_level(projects):
+    """The scalogram of an SRS run read the first row of its history, the pulse fired lowest."""
+    from hertzforge.report.run_shock import highest_fired
+
+    project = projects['srs']
+    record = next(obj for obj in project.values() if type(obj).__name__ == 'RunRecord')
+    block = next(each for each in RUN_REPORTS['srs'](project, project.object_groups).blocks
+                 if each.get('mode') == 'scalogram')
+    assert block['pulse'] in highest_fired(record)[1]
+    source = project[block['source']]
+    assert source.block[_scalogram_candidates(block, source)[0]] == f'pulse {block["pulse"]}'
+
+
+def test_a_logarithmic_sweep_is_drawn_on_a_log_frequency_axis(projects):
+    project = copy.deepcopy(projects['sine'])
+    spec = next(obj for obj in project.values() if type(obj).__name__ == 'SineSweepSpecification')
+    for kind, wanted in ((LOG, True), (LINEAR, False)):
+        for tone in spec.tones:
+            tone.segment_type = np.full_like(tone.segment_type, kind)
+        drawn = [each for each in RUN_REPORTS['sine'](project, project.object_groups).blocks
+                 if each.get('names_curves') == 'Tracked level']
+        assert drawn and all(bool(each.get('log_frequency')) is wanted for each in drawn)
+
+
+def test_the_report_of_a_run_is_called_by_its_run(projects):
+    """Reports of several runs were listed as Report, Report (2), Report (3)."""
+    from hertzforge.service import reports
+
+    project = copy.deepcopy(projects['srs'])
+    run = next(name for name, obj in project.items() if isinstance(obj, RunRecord))
+    group = next(each['name'] for each in project.object_groups if run in each['members'])
+    assert reports.generate(project, {'template': 'run', 'run': run}) == f'Report of {group}'
+    assert reports.generate(project, {'template': 'run', 'run': run, 'name': 'Mine'}) == 'Mine'

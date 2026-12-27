@@ -14,6 +14,7 @@ from typing import Any
 
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.test_series import PHASES, TestSeries
+from hertzforge.core.wording import when_said
 
 from . import acting
 from . import views as v
@@ -31,7 +32,7 @@ def standing(project: Mapping[str, Any]) -> dict[int, tuple[str, TestSeries, dic
     out = {}
     for name, each in project.items():
         if isinstance(each, TestSeries):
-            signed = {phase: f'{held["by"]}, {held["at"]}' for phase in PHASES
+            signed = {phase: f'{held["by"]}, {when_said(held["at"])}' for phase in PHASES
                       for held in [each.signed(phase)]
                       if held is not None and not each.not_standing(project, phase)}
             if signed:

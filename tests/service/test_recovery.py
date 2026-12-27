@@ -13,12 +13,14 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 from websockets.asyncio.client import connect
 
 from hertzforge.core.environment import Environment
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.io import atomic
 from hertzforge.io.atomic import FileChanged
 from hertzforge.project import Project
@@ -383,6 +385,7 @@ SERVICE = """
 import sys, time
 from hertzforge.core.environment import Environment
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.project import Project
 from hertzforge.service import acting, recovery
 file, who = sys.argv[1:]
@@ -530,7 +533,10 @@ def test_an_offered_copy_says_what_it_holds(places):
     left(client)
     (copy,) = recovery.found()
     assert copy['last_step'] == 'Combine Sources, in Record'
-    assert copy['title'] in copy['said'] and copy['at'] in copy['said']
+    assert copy['title'] in copy['said']
+    # the sentence is on the reader's clock; `at` is in UTC, which the page turns to its own
+    assert when_said(datetime.fromisoformat(copy['at'].replace(' UTC', '+00:00')).isoformat()) \
+        in copy['said'] and copy['at'].endswith(' UTC')
     assert 'The last step done in it is Combine Sources, in Record.' in copy['said']
 
 

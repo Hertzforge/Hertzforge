@@ -4290,13 +4290,25 @@ def _kept_no_history(objects: Mapping[str, Any],
             and resolve_binding(time, objects, object_groups) is None)
 
 
+def channels_held(data: Any) -> int:
+    """How many channels a data array holds. Records of one DOF and quantity are repeats of one
+    channel, but for a controller's own recording, where each record is an input of its own."""
+    from .data import TimeHistory
+    from .runs import FROM_CONTROLLER
+
+    identity = getattr(data, 'run_identity', None)
+    if isinstance(data, TimeHistory) and identity is not None \
+            and dict(identity.sources).get('run') == FROM_CONTROLLER:
+        return data.num_records
+    return len({(dof, data.known_dim(i)) for i, dof in enumerate(data.response_dof)})
+
+
 def _channels(objects: Mapping[str, Any], object_groups: Sequence[Mapping[str, Any]] | None,
               time: str) -> str:
     """How many channels the record at `time` has, in words that agree with the number."""
     history = objects.get(resolve_binding(time, objects, object_groups) or '')
-    one = history is not None and len({(dof, history.known_dim(i)) for i, dof in enumerate(
-        history.response_dof)}) == 1
-    return f'{_ref(time, "num_channels")} channel{"" if one else "s"}'
+    one = history is not None and channels_held(history) == 1
+    return f'{_ref(time, "num_inputs")} channel{"" if one else "s"}'
 
 
 def _recorded_on(objects: Mapping[str, Any], object_groups: Sequence[Mapping[str, Any]] | None,

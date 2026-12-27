@@ -33,7 +33,7 @@ from .canonical import checked_choice, digest, now, text
 from .data import HARDWARE, SIM, autospectrum
 from .person_name import named
 from .remembered import Remembered
-from .wording import Needs, count_of, kind_said
+from .wording import Needs, count_of, day_said, kind_said
 
 #: the kinds of event, and what each is specified as
 KINDS = {'random': 'a power spectral density',
@@ -888,7 +888,7 @@ class Environment:
                             'revision': each['revision'], 'object': each['specification'],
                             'derivation': each['record'], 'superseded_by': by, 'at': each['at'],
                             'label': f'{entry["name"]}, revision {each["revision"]}, '
-                                     f'{str(each["at"])[:10]}, '
+                                     f'{day_said(each["at"])}, '
                                      + ('in force' if by is None else f'superseded by {by}')})
         return out
 

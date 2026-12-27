@@ -481,6 +481,14 @@ describe('the setup summary', () => {
 		expect(s.map((x) => x.section)).toEqual(MIMO_SECTIONS.filter((x) => x.id !== 'record').map((x) => x.id));
 	});
 
+	it('says the first error of a section in its own words, and how many more there are', () => {
+		const x = inputs({});
+		const said = (count: object) => summarize({ ...x, counts: { ...x.counts, limits: { errors: 1, warnings: 0, ...count } } }).find((s) => s.section === 'limits')!.missing;
+		expect(said({ first: 'the abort is inside the alarm' })).toEqual(['The abort is inside the alarm.']);
+		expect(said({ errors: 3, first: 'Type a number.' })).toEqual(['Type a number. 2 more here.']);
+		expect(said({})).toEqual(['Fix the error here.']);
+	});
+
 	it('asks for the repair when the service refused lines it can repair', () => {
 		const refused = { ...structuredClone(built), ok: false, reference: null, psd: { ...built.psd, violations: 4, repair: { lines: 4, clamped: 4, max_change: 0.3, pairs: [] }, repair_accepted: false } };
 		const s = summarize(inputs({ ref: refused as never }));

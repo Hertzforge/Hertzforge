@@ -158,11 +158,11 @@
 						</td>
 						<td class="freq">
 							{#if s.kind === 'fixed'}
-								<NumberField compact id="{table}-{i}-f" label="Frequency, row {i + 1}" unit="Hz" value={s.freq_hz} min={0} onchange={(v) => set(i, 'schedule.freq_hz', (x) => (x.schedule.freq_hz = num(v)))} disabled={locked} testid="mixed-{table}-{i}-freq" />
+								<NumberField compact digits={4} id="{table}-{i}-f" label="Frequency, row {i + 1}" unit="Hz" value={s.freq_hz} min={0} onchange={(v) => set(i, 'schedule.freq_hz', (x) => (x.schedule.freq_hz = num(v)))} disabled={locked} testid="mixed-{table}-{i}-freq" />
 							{:else if s.kind === 'sweep'}
-								<NumberField compact id="{table}-{i}-lo" label="From, row {i + 1}" unit="Hz" value={s.band_hz[0]} min={0} onchange={(v) => set(i, 'schedule.band_hz', (x) => (x.schedule.band_hz = [num(v), x.schedule.band_hz[1]]))} disabled={locked} testid="mixed-{table}-{i}-lo" />
-								<NumberField compact id="{table}-{i}-hi" label="To, row {i + 1}" unit="Hz" value={s.band_hz[1]} min={0} onchange={(v) => set(i, 'schedule.band_hz', (x) => (x.schedule.band_hz = [x.schedule.band_hz[0], num(v)]))} disabled={locked} testid="mixed-{table}-{i}-hi" />
-								<NumberField compact id="{table}-{i}-rate" label="Rate, row {i + 1}" unit={s.law === 'log' ? 'oct/min' : 'Hz/s'} value={s.law === 'log' ? s.oct_per_min : s.hz_per_s} min={0} onchange={(v) => set(i, s.law === 'log' ? 'schedule.oct_per_min' : 'schedule.hz_per_s', (x) => (s.law === 'log' ? (x.schedule.oct_per_min = num(v)) : (x.schedule.hz_per_s = num(v))))} disabled={locked} testid="mixed-{table}-{i}-rate" />
+								<NumberField compact digits={4} id="{table}-{i}-lo" label="From, row {i + 1}" unit="Hz" value={s.band_hz[0]} min={0} onchange={(v) => set(i, 'schedule.band_hz', (x) => (x.schedule.band_hz = [num(v), x.schedule.band_hz[1]]))} disabled={locked} testid="mixed-{table}-{i}-lo" />
+								<NumberField compact digits={4} id="{table}-{i}-hi" label="To, row {i + 1}" unit="Hz" value={s.band_hz[1]} min={0} onchange={(v) => set(i, 'schedule.band_hz', (x) => (x.schedule.band_hz = [x.schedule.band_hz[0], num(v)]))} disabled={locked} testid="mixed-{table}-{i}-hi" />
+								<NumberField compact digits={3} id="{table}-{i}-rate" label="Rate, row {i + 1}" unit={s.law === 'log' ? 'oct/min' : 'Hz/s'} value={s.law === 'log' ? s.oct_per_min : s.hz_per_s} min={0} onchange={(v) => set(i, s.law === 'log' ? 'schedule.oct_per_min' : 'schedule.hz_per_s', (x) => (s.law === 'log' ? (x.schedule.oct_per_min = num(v)) : (x.schedule.hz_per_s = num(v))))} disabled={locked} testid="mixed-{table}-{i}-rate" />
 								<select class="field sm law" value={s.law} disabled={locked} aria-label="Sweep law, row {i + 1}" onchange={(e) => set(i, 'schedule.law', (x) => (x.schedule.law = e.currentTarget.value as 'log' | 'linear'))} data-testid="mixed-{table}-{i}-law">
 									<option value="log">Log</option>
 									<option value="linear">Linear</option>
@@ -190,7 +190,7 @@
 							{@const b = r as MixedBandDraft}
 							<td><NumberField compact id="{table}-{i}-lv" digits={4} label="Level, row {i + 1}" unit="g²/Hz" value={b.level_g2_hz} min={0} errors={E[key(i, 'level')] ?? []} onchange={(v) => set(i, 'level_g2_hz', (x) => ((x as MixedBandDraft).level_g2_hz = num(v)))} disabled={locked} testid="mixed-{table}-{i}-level" /></td>
 							<td class="width">
-								<NumberField compact id="{table}-{i}-w" label="Width, row {i + 1}" unit={b.width.by === 'hz' ? 'Hz' : undefined} value={b.width.by === 'hz' ? b.width.hz : b.width.share} min={0} errors={E[key(i, 'width')] ?? []} onchange={(v) => set(i, b.width.by === 'hz' ? 'width.hz' : 'width.share', (x) => ((x as MixedBandDraft).width[b.width.by === 'hz' ? 'hz' : 'share'] = num(v)))} disabled={locked} testid="mixed-{table}-{i}-width" />
+								<NumberField compact digits={4} id="{table}-{i}-w" label="Width, row {i + 1}" unit={b.width.by === 'hz' ? 'Hz' : undefined} value={b.width.by === 'hz' ? b.width.hz : b.width.share} min={0} errors={E[key(i, 'width')] ?? []} onchange={(v) => set(i, b.width.by === 'hz' ? 'width.hz' : 'width.share', (x) => ((x as MixedBandDraft).width[b.width.by === 'hz' ? 'hz' : 'share'] = num(v)))} disabled={locked} testid="mixed-{table}-{i}-width" />
 								<select class="field sm" value={b.width.by} disabled={locked} aria-label="Width in, row {i + 1}" onchange={(e) => set(i, 'width.by', (x) => ((x as MixedBandDraft).width.by = e.currentTarget.value as 'hz' | 'share'))} data-testid="mixed-{table}-{i}-widthby">
 									<option value="hz">Hz</option>
 									<option value="share">Share of center</option>

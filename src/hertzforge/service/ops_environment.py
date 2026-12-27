@@ -745,7 +745,7 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
         for revision in each['revisions']:
             issued.append([each['name'], each['event'], revision['revision'],
                            revision['specification'], revision['record'], revision['by'],
-                           revision['at'],
+                           when_said(revision['at']),
                            _revision_now(life, revision, project)])
     return [v.table(f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
                                            'Issued', 'Status', 'Needs'), coming),
@@ -1117,7 +1117,7 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
                 found_in=next((each.of for each in found if each.finding == finding), ()))
     void = void_acceptances(record, project, *_life_now(project, record))
     rows = [[unmarked(each['finding']), each['by'],
-             each['at'] + (f', for revision {each["carried_from"]}'
+             when_said(each['at']) + (f', for revision {each["carried_from"]}'
                            if each.get('carried_from') else ''), each['text'],
              next((f'No longer holds: {one["why"]}' for one in void
                    if one == {**each, 'why': one['why']}), 'Holds')]
@@ -1593,7 +1593,7 @@ def _done_again_by(project: Any, step: Mapping[str, Any]) -> tuple[str, str]:
 
 def _when(at: str) -> str:
     """A time of a record, "2026-12-24T12:02:33+00:00", as a person reads it."""
-    return f'{at[:10]} {at[11:16]} UTC'
+    return when_said(at)
 
 
 def _history(record: DerivationRecord) -> list[list[str]]:
