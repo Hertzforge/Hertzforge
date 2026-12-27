@@ -119,6 +119,14 @@ describe('the MIMO Shock store', () => {
 		expect(ms.actions.apply.enabled).toBe(true);
 	});
 
+	it('says on Setup that the simulator has no structure of the size, before Start would', async () => {
+		const { ms } = await screen();
+		expect(ms.fieldErrors['station.simulator.shock_plant']).toBeUndefined();
+		ms.setup.drives = [...ms.setup.drives, ...ms.setup.drives.slice(0, 2)];
+		expect(ms.fieldErrors['station.simulator.shock_plant'][0]).toMatch(/4 controls by 4 drives or 6 controls by 3 drives, and this setup has 4 by 6/);
+		expect(ms.counts.channels.errors).toBeGreaterThan(0);
+	});
+
 	it("a new SRS setup's targets cover the default band grid, so it checks clean as it opens", async () => {
 		const { ms } = await screen();
 		ms.setKind('srs');

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MimoShockControlVerdict, MimoShockEnd, MimoShockPulseRow, MimoShockReview } from '$lib/protocol/mimoShock';
 import { verdictGrid } from './msGrid';
-import { abortLineOf, driveNeeds, endWords, floorNote, errorSaid, ladderRungs, lastPulseWords, needsAcknowledgement, reasonsWords, rungWord, scaledCrossings, scaledCrossingWords, otherWarnings, signedDb, spreadWarning, stepNoteWords } from './msWords';
+import { abortLineOf, driveNeeds, endWords, floorNote, errorSaid, ladderRungs, lastPulseWords, needsAcknowledgement, failedWords, reasonsWords, rungWord, scaledCrossings, scaledCrossingWords, otherWarnings, signedDb, spreadWarning, stepNoteWords } from './msWords';
 
 function control(channel: number, over: number, reasons: MimoShockControlVerdict['reasons'] = [], scaled = -2): MimoShockControlVerdict {
 	return {
@@ -51,6 +51,9 @@ describe('the words', () => {
 		expect(errorSaid(srs(3.6, 3.6), [-1.5, 3])).toEqual({ value: '+3.6 dB', said: 'Over the +3.0 dB limit at 630 Hz' });
 		// the farthest band is over, and allowed: the low one is known to be out, not by how much
 		expect(errorSaid(srs(2.5, 2.5), [-1.5, 3])).toEqual({ value: 'Below -1.5 dB', said: 'Under the -1.5 dB limit' });
+		const both = srs(2.5, 2.5);
+		expect(errorSaid({ ...both, srs: { ...both.srs, low_err_db: -2.1, low_band_hz: 40 } }, [-1.5, 3])).toEqual({ value: '-2.1 dB', said: 'Under the -1.5 dB limit at 40 Hz' });
+		expect(failedWords(pulse(0, -12, [both, srs(3.6, 3.6), control(1, 0)]), [-1.5, 3])).toBe('2 of 3 controls: 1 under-test, 1 over-test');
 		expect(errorSaid(control(1, 1.6, ['tolerance']), null)).toEqual({ value: '+1.6 dB', said: 'Over-test' });
 		expect(verdictGrid([pulse(0, -12, [srs(1.5, -4.2)])], [3], 24, [-1.5, 3]).cells[0][0]?.label).toBe('Control 3, pulse 1: fail (Tolerance), -4.2 dB, under the -1.5 dB limit at 630 Hz');
 	});

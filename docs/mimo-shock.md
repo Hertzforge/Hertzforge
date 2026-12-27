@@ -83,7 +83,8 @@ every test type shares. MIMO Shock reads its enabled rows:
 
 On the simulator, the simulated structure the run is played on is chosen in Configure, under
 **Simulator Models**; its size must match the controls and drives. By default it is "Sized to the
-Channel Table", which takes the standard model of the table's size. A run set up and then given
+Channel Table", which takes the standard model of the table's size. Where there is no model of the
+run's size, Channels says so, with the sizes there are, before you apply the setup. A run set up and then given
 other simulator models in Configure is refused at arm until it is set up again.
 
 ### Targets
@@ -265,7 +266,8 @@ reasons it failed, by name:
 
 Every control also reports its **signed error**, in dB: positive is an over-test (the peak over the
 target's peak, or the SRS above its target), negative an under-test. The pulse's detail shows each
-control's error, its delay, and how far it stood from its scaled and its absolute abort line.
+control's error, its delay, and how far it stood from its scaled and its absolute abort line. It leads
+with how many controls failed, and on what: under-test, over-test, timing, polarity or duration.
 
 Reported, not judged: the energy and rms duration against the target's (a warning outside their
 stated tolerance), and a spread of the controls' arrivals wider than the timing window.

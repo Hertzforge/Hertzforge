@@ -1040,6 +1040,15 @@ impl Actor {
                         "worst_band_hz": num(super::view::r(t.natural_hz[wi], 2)),
                         "bands": nf, "passed_bands": passed,
                     });
+                    // the farthest band can be over the target while another is under its limit
+                    let low = errs
+                        .iter()
+                        .zip(&t.natural_hz)
+                        .min_by(|a, b| a.0.total_cmp(b.0));
+                    if let Some((e, hz)) = low.filter(|(e, _)| we > 0.0 && **e < 0.0) {
+                        srs_json["low_err_db"] = num(super::view::r(*e, 2));
+                        srs_json["low_band_hz"] = num(super::view::r(*hz, 2));
+                    }
                     Some(SrsFigures {
                         freqs_hz: t.natural_hz.clone(),
                         hi: tp
