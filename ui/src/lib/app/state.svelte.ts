@@ -92,10 +92,12 @@ import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/p
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
+import { tell } from '$lib/shell/ask.svelte';
+import { addressOf, isMove, placeAt, type Place } from './places';
 import { readConfig, type ShellConfig } from './config';
 import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
 import { SpecifyState } from './specify.svelte';
 import { asksCount, COUNT_WORDS, needed, withBlanks } from './specifyForm';
 import { keepSpecifyShown, specifyShown } from './specifySetting';
@@ -2622,6 +2624,8 @@ export class ProjectState {
 
 	/** Let a copy go for good. */
 	async discardRecovery(id: string): Promise<void> {
+		const copy = this.recovery.find((each) => each.id === id);
+		if (copy && !(await askFirst(`The copy of ${copy.title} holds work that was not saved. Discarding it cannot be undone.`, 'Discard', 'Discard the Copy?'))) return;
 		try {
 			await this.app.analysis.request('project.recover', { id, action: 'discard' });
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
@@ -3060,16 +3064,29 @@ export class ProjectState {
 		}
 		if (Object.keys(parts).length) return this.deleteParts(parts);
 		if (!names.length || !(await this.mayDelete(names))) return false;
-		return this.remove(names);
+		return this.said('Not Deleted', await this.remove(names));
 	}
 
-	/** Whether to delete `names`: asked, with what rests on them, when anything does. */
+	/** Whether an act was done; one that was refused says why in the app's box, for the tree's own line may be scrolled away. */
+	private said(title: string, done: boolean): boolean {
+		if (!done && this.error && tell(title, this.error)) this.error = null;
+		return done;
+	}
+
+	/**
+	 * Whether to delete `names`: asked, with what rests on them, when anything does. What the service
+	 * would refuse is said in place of the question, before anyone has said yes to it.
+	 */
 	private async mayDelete(names: string[], what?: string): Promise<boolean> {
 		let rests = restsInSummary(this.summary, names);
 		let unsure = false;
 		try {
 			rests = saidToRest(await this.app.analysis.request<RestsOn>('project.rests_on', { names }));
-		} catch {
+		} catch (err) {
+			if (what === undefined && err instanceof RequestError && err.code === 'refused') {
+				this.error = message(err);
+				return this.said('Cannot Be Deleted', false);
+			}
 			// a service that cannot say: what the summary holds, and a question where there is a derivation
 			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
 		}
@@ -3081,7 +3098,7 @@ export class ProjectState {
 	async deleteParts(parts: Record<string, number[]>): Promise<boolean> {
 		const what = Object.entries(parts).map(([name, picks]) => `${picks.length} of ${name}`).join(', ');
 		if (!(await this.mayDelete(Object.keys(parts), what))) return false;
-		const ok = await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false);
+		const ok = this.said('Not Deleted', await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false));
 		if (ok) {
 			const records = { ...this.selection.records };
 			for (const name of Object.keys(parts)) {
@@ -3724,18 +3741,16 @@ export class AppState {
 	}
 
 	start(): void {
-		// #analyze and #model are addresses the analysis had; any of its earlier ids opens it (`go`)
-		const named = (hash: string) => {
-			const h = hash.replace(/^#\/?/, '');
-			return h === 'analyze' ? 'signals' : h === 'model' ? 'geometry' : h;
-		};
-		const fromHash = named(location.hash);
-		if (isWorkspace(fromHash)) this.go(fromHash);
+		const from = placeAt(location.hash);
+		if (from) this.go(from.workspace);
 		window.addEventListener('hashchange', () => {
-			const h = named(location.hash);
-			if (isWorkspace(h)) this.go(h);
+			const to = placeAt(location.hash);
+			if (to) this.goTo(to);
+			// a screen that cannot be shown now is not left standing in the address
+			this.address(false);
 		});
 
+		let addressed = false;
 		$effect.root(() => {
 			// Fetch the catalog whenever the analysis service (re)connects.
 			$effect(() => {
@@ -3802,9 +3817,8 @@ export class AppState {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modelFinder, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				const ws = this.workspace;
-				// in place of the address there: the router keeps the history's own state, and warns of one written past it
-				if (location.hash !== `#${ws}`) location.replace(`#${ws}`);
+				this.address(addressed);
+				addressed = true;
 			});
 		});
 
@@ -3865,6 +3879,22 @@ export class AppState {
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
 		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();
+	}
+
+	/** The address of the screen on show, put in the browser's: as a new step of its history where the person moved (`moved`). */
+	private address(moved: boolean): void {
+		const to = addressOf({ workspace: this.workspace, screen: this.tests.screen, stage: this.specify.stage });
+		if (location.hash === `#${to}`) return;
+		// the address alone: the router keeps the history's own state, and warns of one written past it
+		if (moved && !this.config.embed && isMove(location.hash, to)) location.hash = to;
+		else location.replace(`#${to}`);
+	}
+
+	/** The place an address names, as Back and Forward ask for it. */
+	private goTo(place: Place): void {
+		this.go(place.workspace);
+		if (place.workspace === 'acquire' && place.screen && place.screen !== this.tests.screen) this.tests.go(place.screen);
+		if (this.workspace === 'specify' && place.stage !== undefined && place.stage !== this.specify.stage && place.stage < this.specify.stages.length) this.specify.pickStage(place.stage);
 	}
 
 	/** Go to the setup step of a test whose screen may stand on its last run. */

@@ -1242,6 +1242,8 @@ describe('what a seed panel says in words', () => {
 		const on = (seconds: number) => vetSeed(answer, { module: 'random', protocol: 'sds/1', config: { schedule: { full_level_s: seconds } }, roundTrip: (c: Config) => c, canImport: false }).time;
 		expect(on(300)).toEqual(['Time at full level: 5 min, as the draft has it']);
 		expect(on(60)).toEqual(['Time at full level: 5 min']);
+		const vetted = vetSeed(answer, { module: 'random', protocol: 'sds/1', config: { schedule: { full_level_s: 60 } }, roundTrip: (c: Config) => c, canImport: false });
+		expect([vetted.said, vetted.unsaid, vetted.changes.length]).toEqual([[], [], 1]);
 	});
 
 	it('says before it is taken that no alarm can come before the abort, why, and where to type one', () => {

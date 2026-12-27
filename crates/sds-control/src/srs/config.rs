@@ -1942,7 +1942,7 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
                     "band_above_grid",
                     at("bands.f_hi_hz"),
                     format!(
-                        "The band grid's top centre is {} Hz, at or above half the sample rate \
+                        "The band grid's top center is {} Hz, at or above half the sample rate \
                          ({} Hz).",
                         num(round(top, 2)),
                         num(fs / 2.0)
@@ -2001,7 +2001,7 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
                         at("target.points"),
                         format!(
                             "The breakpoints run from {} to {} Hz; they cover the band grid, \
-                             from {} Hz to its top centre at {} Hz.",
+                             from {} Hz to its top center at {} Hz.",
                             num(first.0),
                             num(last.0),
                             num(b.f_lo_hz),

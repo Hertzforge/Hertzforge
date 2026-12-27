@@ -357,7 +357,8 @@ export function vetSeed(
 	return {
 		refused: null,
 		changes: all.map((each) => each.line),
-		said: said.map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
+		// how long the test lasts stands above the list (`time`) and is not said in it again
+		said: said.filter((each) => !TIME.test(each.path)).map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
 		unsaid: unsaid.map((each) => each.line),
 		// what the draft had and the seed's own kind of test has no use for is among the changes, taken out
 		lost: held.filter((d) => d.from !== undefined && put.some((p) => of(p)(d))).map((d) => lostWords(d, merged)),
@@ -564,7 +565,7 @@ function preparedWords(config: Config, prepared: readonly string[]): string[] {
 }
 
 /** Where each module's alarm band is typed: its setup tab. */
-export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile & Schedule', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
+export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
 
 /** The members that say how long the test lasts at its level. */
 const TIME = /(^|\.)(full_level_s|full_level_duration_s|full_level_pulses|repeats)$|^test\.end$/;

@@ -96,6 +96,7 @@
 								<button type="button" role="radio" aria-checked={s.direction === 'up'} disabled={locked} onclick={() => (s.direction = 'up')} data-testid="sine-dir-up">Up</button>
 								<button type="button" role="radio" aria-checked={s.direction === 'down'} disabled={locked} onclick={() => (s.direction = 'down')} data-testid="sine-dir-down">Down</button>
 							</div>
+							<span class="aq-small aq-muted">At the first level. Each later level goes on the way the sweep was heading.</span>
 						</div>
 					</div>
 				</div>

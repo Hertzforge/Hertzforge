@@ -51,19 +51,25 @@
 	let fileResults = $state<FileResult[]>([]);
 
 	// which table the panel edits: the open project's, in the grid Analysis edits it in, or the
-	// control service's own. The project's is the default wherever a project has one.
+	// control service's own. The project's is the default where it was set up for a test; one that
+	// came with an imported recording is offered, and shown when it is asked for.
 	let projectTables = $state<string[]>([]);
-	let which = $state<'project' | 'service'>(localStorage.getItem('hertzforge.channelsFrom') === 'service' ? 'service' : 'project');
+	let forTest = $state(false);
+	let chosen = $state<'project' | 'service' | null>(null);
+	const which = $derived(chosen ?? (forTest && localStorage.getItem('hertzforge.channelsFrom') !== 'service' ? 'project' : 'service'));
 	const fromProject = $derived(which === 'project' && projectTables.length > 0);
 	function setWhich(next: 'project' | 'service') {
-		which = next;
+		chosen = next;
 		localStorage.setItem('hertzforge.channelsFrom', next);
 	}
 	// the table flagged for a simulation is the one shown; else the project's only one
 	const flagged = $derived(simulation.flags.table);
 	$effect(() => {
 		void simulation.stamp;
-		void acq.projectTableNames(flagged).then((names) => (projectTables = names));
+		void acq.projectTables(flagged).then((found) => {
+			projectTables = found.names;
+			forTest = found.forTest || !!flagged;
+		});
 	});
 	let numberButtons = $state<HTMLButtonElement[]>([]);
 

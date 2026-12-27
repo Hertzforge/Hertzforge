@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The operator's screen for a closed-loop Random test, in two steps as Eigen ran it: Setup
-	 * (station and channels, profile and schedule, control and limits, one section at a time, with
+	 * (channels, profile, schedule, control, limits and the run record, one section at a time with the summary beside it, and
 	 * Apply Setup and "Proceed to Run" in the bar at the bottom), then Run (the pages of plots, and
 	 * the control dock with the run's verbs, level, numbers and log). One header line heads both:
 	 * the way back to the test types while no run is live, the steps, the run's state, clock and
@@ -12,6 +12,8 @@
 	import '$lib/acquire/acquire.css';
 	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from './setupFlow';
 	import type { AppState } from '$lib/app/state.svelte';
+	import { setupHelp } from '$lib/acquire/helpText.svelte';
+	import AcquisitionEditor from '$lib/acquire/AcquisitionEditor.svelte';
 	import ChannelTable from '$lib/acquire/ChannelTable.svelte';
 	import ControlEditor from '$lib/acquire/ControlEditor.svelte';
 	import RunView from '$lib/acquire/RunView.svelte';
@@ -45,13 +47,14 @@
 		if (app.tests.takeFocus()) heading?.focus();
 	});
 
-	const TEST_KEYS = ['profile', 'acquisition', 'schedule'];
-	const CONTROL_KEYS = ['control', 'limits', 'feasibility'];
+	const TEST_KEYS = ['profile', 'acquisition'];
+	const PROTECT_KEYS = ['control.max_lines_out', 'control.max_loops_out', 'control.drive_ceiling_vrms', 'control.drive_abort_vrms'];
+	const LIMIT_KEYS = ['limits', 'feasibility', ...PROTECT_KEYS];
 	const RECORD_KEYS = ['title', 'operator', 'article', 'notes', 'specification', 'record'];
 
-	function countUnder(prefixes: string[], map: Record<string, string[]>): number {
+	function countUnder(prefixes: string[], map: Record<string, string[]>, but: string[] = []): number {
 		return Object.entries(map)
-			.filter(([k]) => prefixes.some((p) => k === p || k.startsWith(`${p}.`)))
+			.filter(([k]) => !but.includes(k) && prefixes.some((p) => k === p || k.startsWith(`${p}.`)))
 			.reduce((n, [, v]) => n + v.length, 0);
 	}
 
@@ -62,8 +65,10 @@
 		const rows = [...tf.table, ...[...tf.rows.values()].flat()];
 		return [
 			{ id: 'station' as const, label: 'Channels', errors: rows.filter((f) => f.level === 'error').length, warnings: rows.filter((f) => f.level === 'warning').length },
-			{ id: 'test' as const, label: 'Profile & Schedule', errors: countUnder(TEST_KEYS, E), warnings: countUnder(TEST_KEYS, W) },
-			{ id: 'control' as const, label: 'Control & Limits', errors: countUnder(CONTROL_KEYS, E), warnings: countUnder(CONTROL_KEYS, W) },
+			{ id: 'test' as const, label: 'Profile', errors: countUnder(TEST_KEYS, E), warnings: countUnder(TEST_KEYS, W) },
+			{ id: 'schedule' as const, label: 'Schedule', errors: countUnder(['schedule'], E), warnings: countUnder(['schedule'], W) },
+			{ id: 'control' as const, label: 'Control', errors: countUnder(['control'], E, PROTECT_KEYS), warnings: countUnder(['control'], W, PROTECT_KEYS) },
+			{ id: 'limits' as const, label: 'Limits', errors: countUnder(LIMIT_KEYS, E), warnings: countUnder(LIMIT_KEYS, W) },
 			{ id: 'record' as const, label: 'Run Record', errors: countUnder(RECORD_KEYS, E), warnings: countUnder(RECORD_KEYS, W) }
 		];
 	});
@@ -105,6 +110,8 @@
 
 	let tablist = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
+	/** The height the section is shown in, which the summary beside it keeps to. */
+	let room = $state(600);
 
 	// Each section opens at its top.
 	$effect(() => {
@@ -172,6 +179,7 @@
 	<div class="notices" class:clear={!running}><div class="float"><Notices {acq} /></div></div>
 
 	{#if !running}
+	<div class="tabrow">
 	<div class="tabs" role="tablist" aria-label="Acquire and control sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
 		{#each tabs as t (t.id)}
 			<button
@@ -206,34 +214,38 @@
 			</span>
 		{/if}
 	</div>
+	<button type="button" class="helptoggle" aria-pressed={setupHelp.shown} data-testid="setup-help-toggle" title="Show or hide the explanation under each heading" onclick={() => setupHelp.toggle()}>
+		{setupHelp.shown ? 'Hide Explanations' : 'Show Explanations'}
+	</button>
+	</div>
 
-	<div class="body" bind:this={body} id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
-		<SetupFileBar {app} module="random" />
-		{#if acq.tab === 'station'}
+	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
+		<div class="withsum">
 			<div class="stack">
-				<ChannelTable {acq} />
-			</div>
-		{:else if acq.tab === 'test'}
-			<div class="two">
-				<div class="stack">
+				{#if acq.tab === 'station'}
+					<ChannelTable {acq} />
+				{:else if acq.tab === 'test'}
 					<ProfileEditor {acq} />
+					<AcquisitionEditor {acq} />
 					<ReferencePreview {acq} />
-				</div>
-				<div class="stack">
-					<SetupSummary {acq} />
+				{:else if acq.tab === 'schedule'}
 					<ScheduleEditor {acq} />
-				</div>
+				{:else if acq.tab === 'record'}
+					<RunRecord host={acq} />
+				{:else if acq.tab === 'limits'}
+					<ControlEditor {acq} part="limits" />
+				{:else}
+					<ModelSourceLine model={acq.model} />
+					<ControlEditor {acq} part="control">
+						{#snippet source()}<ModelCard model={acq.model} />{/snippet}
+					</ControlEditor>
+				{/if}
 			</div>
-		{:else if acq.tab === 'record'}
-			<div class="stack"><RunRecord host={acq} /></div>
-		{:else}
-			<div class="narrow">
-				<ModelSourceLine model={acq.model} />
-				<ControlEditor {acq}>
-					{#snippet source()}<ModelCard model={acq.model} />{/snippet}
-				</ControlEditor>
+			<div class="side">
+				<SetupFileBar {app} module="random" />
+				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => select(id as AcquireTab)} />
 			</div>
-		{/if}
+		</div>
 	</div>
 
 	<footer class="flowbar" data-testid="setup-footer">
@@ -273,12 +285,20 @@
 		min-height: 0;
 	}
 
-	.tabs {
+	.tabrow {
 		display: flex;
 		align-items: flex-end;
-		gap: 2px;
+		gap: var(--sp-3);
 		margin: var(--sp-3) var(--sp-5) 0;
 		border-bottom: 1px solid var(--line-2);
+	}
+
+	.tabs {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		align-items: flex-end;
+		gap: 2px;
 		/* a second row before a tab nobody can see */
 		flex-wrap: wrap;
 	}
@@ -390,9 +410,46 @@
 		--foot: var(--sp-6);
 	}
 
-	/* the section stands clear of the setup file bar over it */
-	.body > :not(:first-child) {
-		margin-top: var(--sp-3);
+	/* Explanations hidden: a section opens on its fields. */
+	.body.quiet :global(.aq-lead) {
+		display: none;
+	}
+
+	.helptoggle {
+		flex: none;
+		margin-bottom: 4px;
+		padding: 2px 8px;
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-sm, 4px);
+		background: transparent;
+		color: var(--text-2);
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+
+	.helptoggle[aria-pressed='true'] {
+		color: var(--text-1);
+		border-color: var(--line-2, var(--line-1));
+	}
+
+	.withsum {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 300px;
+		gap: var(--sp-3);
+		align-items: start;
+	}
+
+	/* The summary stays in view while a long section scrolls. */
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		min-width: 0;
+		position: sticky;
+		top: 0;
+		max-height: calc(var(--room) - var(--sp-3));
+		--foot: 0px;
+		overflow-y: auto;
 	}
 
 	.body:focus {
@@ -469,32 +526,12 @@
 		min-width: 0;
 	}
 
-	.two {
-		display: grid;
-		grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
-		gap: var(--sp-3);
-		align-items: start;
-	}
-
-	.narrow {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-3);
-		max-width: 1180px;
-	}
-
-	@media (max-width: 1180px) {
-		.two {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-
 	@media (max-width: 760px) {
 		.body {
 			padding-left: var(--sp-3);
 			padding-right: var(--sp-3);
 		}
-		.tabs {
+		.tabrow {
 			margin-left: var(--sp-3);
 			margin-right: var(--sp-3);
 		}

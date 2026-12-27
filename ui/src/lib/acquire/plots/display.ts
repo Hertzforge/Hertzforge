@@ -19,7 +19,8 @@ import {
 	type Dash,
 	type GridLines,
 	type HoldMode,
-	type LegendPlace,
+	keptLegend,
+	legendKept,
 	type LineFamily,
 	type Marker,
 	type PlotDisplay,
@@ -34,7 +35,6 @@ export const FAMILIES: LineFamily[] = ['measured', 'reference', 'tolerance', 'ab
 export const SCALES: AxisScale[] = ['auto', 'log', 'linear'];
 export const RANGES: RangeMode[] = ['auto', 'band', 'fixed', 'held'];
 export const GRIDS: GridLines[] = ['major', 'minor', 'none'];
-export const LEGENDS: LegendPlace[] = ['inside', 'outside', 'off'];
 export const CORNERS: Corner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 export const CURSORS: CursorMode[] = ['none', 'one', 'two', 'peak', 'peaks', 'harmonics'];
 export const HOLDS: HoldMode[] = ['none', 'peak', 'min', 'average', 'exponential'];
@@ -151,7 +151,7 @@ export function readDisplay(raw: unknown): PlotDisplay {
 		x: readAxis(raw.x),
 		y: readAxis(raw.y),
 		grid: oneOf(raw.grid, GRIDS, d.grid),
-		legend: oneOf(raw.legend, LEGENDS, d.legend),
+		legend: legendKept(raw.legend),
 		legendCorner: oneOf(raw.legendCorner, CORNERS, d.legendCorner),
 		readout: typeof raw.readout === 'boolean' ? raw.readout : d.readout,
 		hidden,
@@ -214,7 +214,7 @@ export function saveDisplay(d: PlotDisplay) {
 		x: saveAxis(d.x),
 		y: saveAxis(d.y),
 		grid: d.grid,
-		legend: d.legend,
+		legend: keptLegend(d.legend),
 		legendCorner: d.legendCorner,
 		readout: d.readout,
 		hidden: FAMILIES.filter((f) => d.hidden.includes(f)),

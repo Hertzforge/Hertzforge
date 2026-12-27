@@ -138,7 +138,7 @@ export class SineStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<SineDraft>(defaultSineSetup());
-	section = $state<SineSection>('profile');
+	section = $state<SineSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -730,7 +730,6 @@ export class SineStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

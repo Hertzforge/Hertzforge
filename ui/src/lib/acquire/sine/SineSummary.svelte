@@ -32,7 +32,8 @@
 		if (t.kind === 'rstd') return SINE_TEST_WORDS.rstd;
 		const s = t.sweep;
 		const rate = s.law === 'log' ? num(s.oct_per_min, 'oct/min', 3) : num(s.hz_per_s, 'Hz/s', 3);
-		const end = s.end_by === 'sweeps' ? `${s.sweeps} sweeps` : s.end_by === 'duration' ? num(s.duration_s, 's') : `${s.sweeps} sweeps or ${num(s.duration_s, 's')}`;
+		const count = `${s.sweeps} ${s.sweeps === 1 ? 'sweep' : 'sweeps'}`;
+		const end = s.end_by === 'sweeps' ? count : s.end_by === 'duration' ? num(s.duration_s, 's') : `${count} or ${num(s.duration_s, 's')}`;
 		return `Sweep, ${band} at ${rate}, ${end}`;
 	});
 	const rows = $derived(d.profile.rows.length);

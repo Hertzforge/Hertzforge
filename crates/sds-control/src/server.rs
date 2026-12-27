@@ -4156,6 +4156,7 @@ impl Service {
             alarms: Vec::new(),
             lines: None,
             control_psd: None,
+            control_psd_level_db: None,
             drive_psd: None,
             inputs: None,
             coherence: None,

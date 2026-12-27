@@ -81,7 +81,7 @@ const SRS_RATIO: LawEntry = {
 	params: [{ key: 'max_db_per_pulse', label: 'Largest change per pulse', help: 'The most any component may move from one pulse to the next.', kind: 'number', unit: 'dB', min: 0.5, max: 5, step: 0.5, default: 3 }],
 	diagnostics: [
 		{ key: 'worst_band_error_db', label: 'Worst band error', unit: 'dB', help: 'The band furthest from the target on the last pulse.', layout: null },
-		{ key: 'worst_band_hz', label: 'Worst band', unit: 'Hz', help: "That band's centre.", layout: null },
+		{ key: 'worst_band_hz', label: 'Worst band', unit: 'Hz', help: "That band's center.", layout: null },
 		{ key: 'clamped_components', label: 'Components held back', unit: '', help: 'Components whose move was held to the largest change per pulse.', layout: null }
 	],
 	shapes: null,

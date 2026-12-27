@@ -15,7 +15,11 @@ confirms it (`core.brought_in`). An agent is offered its own copies and no other
 
 A service that keeps a copy holds a lock beside its line, which the system lets go of when the
 process ends, however it ends. So a copy is another service's only while that one runs, whatever
-program has the number it had."""
+program has the number it had.
+
+A page closed and a page read again look the same to the service, so it holds the project for a
+moment for the page to take back. The copy is offered in that time too: whoever opens the
+application again a moment after closing it is not shown an empty project with no word of the work."""
 
 from __future__ import annotations
 
@@ -95,6 +99,9 @@ class Aside:
 
     #: the copies the connections of this process keep
     live: ClassVar[set[str]] = set()
+    #: those of `live` whose page went away or broke off: offered to any page, while the project is
+    #: still held for its own to take back (`server.Service.keep`)
+    left: ClassVar[set[str]] = set()
 
     def __init__(self) -> None:
         self.id: str = uuid.uuid4().hex
@@ -151,6 +158,7 @@ class Aside:
     def let_go(self) -> None:
         """Leave the copy where it is for a later page to find."""
         Aside.live.discard(self.id)
+        Aside.left.discard(self.id)
         if self._lock is not None:
             atomic._let_go(_lock_of(self.id), self._lock)
             self._lock = None
@@ -167,7 +175,7 @@ def _gone(path: str) -> None:
 
 
 def _held() -> list[dict[str, Any]]:
-    """What each copy no running service keeps is of; for an agent, its own alone."""
+    """What each copy with no page on it is of; for an agent, its own alone."""
     out, asks = [], acting.agent()
     try:
         names = sorted(os.listdir(_folder()))
@@ -186,7 +194,9 @@ def _held() -> list[dict[str, Any]]:
             known = None if line.get('known') is None else Held(**line['known'])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if not copy.endswith(SUFFIX) or ident in Aside.live or _kept_by_another(ident):
+        if not copy.endswith(SUFFIX):
+            continue
+        if ident not in Aside.left and (ident in Aside.live or _kept_by_another(ident)):
             continue
         if asks is not None and agent != asks:
             continue
@@ -241,6 +251,11 @@ def _one(params: Mapping[str, Any]) -> dict[str, Any]:
         if each['id'] == ident:
             return each
     raise not_found('that recovery copy is not there any more')
+
+
+def offered(params: Mapping[str, Any]) -> None:
+    """Refuse a copy that is not there, or that is not for whoever asks."""
+    _one(params)
 
 
 def restore(params: Mapping[str, Any]) -> tuple[Any, Aside]:

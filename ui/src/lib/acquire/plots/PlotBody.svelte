@@ -396,6 +396,12 @@
 		gap: var(--sp-2);
 	}
 
+	/* many plots in one pane: each keeps a height it can be read at, and the pane scrolls */
+	.panes:not(.lanes):has(> :nth-child(3)) {
+		grid-auto-rows: minmax(min(190px, 100%), 1fr);
+		overflow-y: auto;
+	}
+
 	.panes.lanes {
 		gap: 2px;
 	}

@@ -18,6 +18,7 @@
 	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
 	import type { Modifiers } from './selection';
 	import { tick } from 'svelte';
+	import { nameParts } from './names';
 	import { spans, ticks } from './brackets';
 	import { draggedElements, movesInto } from './elementDrag';
 	import { landsBefore, reordered, treeOrder } from './order';
@@ -446,7 +447,7 @@
 	}
 
 	/** The link brackets: each group's members as rows, and where those rows sit, measured after each render. */
-	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group))));
+	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))));
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
 	const striped = $derived(ticks(p.summary?.links, p.summary?.objects ?? []));
 	const groupAt = $derived(new Map(painted.map((s) => [s.rows[0], s])));
@@ -592,9 +593,6 @@
 						<line x1={x} y1={top} x2={x} y2={bottom} />
 						{#each ys as y, k (k)}<line x1={x} y1={y} x2={x + 4} y2={y} />{/each}
 					</g>
-					{#if span.name && bottom - top > 40}
-						<text x={x - 1} y={bottom - 4} transform="rotate(-90 {x - 1} {bottom - 4})" fill={span.color} font-size="8" textLength={Math.min(bottom - top - 8, span.name.length * 5)} lengthAdjust="spacingAndGlyphs">{span.name}</text>
-					{/if}
 				{/if}
 			{/each}
 			{#each striped as t (t.row)}
@@ -684,10 +682,11 @@
 					onblur={() => void commitRename()}
 				/>
 			{:else}
-				<!-- a long name takes a second line, and is cut at the end of it; the row in focus shows it whole -->
-				<span class="name">{o.name}</span>
+				<!-- a long name takes a second line, cut in the middle so its end is always read; the row in focus shows it whole -->
+				{@const long = nameParts(o.name)}
+				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name">{o.name}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
-				{#if o.issue}<span class="mark" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
+				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
 				<span class="holds" title={o.holds}>{o.holds ? counted(o.holds) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
@@ -1043,6 +1042,35 @@
 		line-clamp: 2;
 	}
 
+	.name.long {
+		display: block;
+		flex: 1 1 0;
+	}
+
+	.name.long .start {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.name.long .end {
+		display: block;
+		white-space: pre;
+	}
+
+	.row:focus-visible .name.long .start,
+	.row:focus-visible .name.long .end {
+		display: inline;
+		overflow: visible;
+		white-space: normal;
+	}
+
+	.name.long ~ .holds {
+		flex: none;
+		max-width: 88px;
+	}
+
 	.row:focus-visible .name {
 		-webkit-line-clamp: none;
 		line-clamp: none;
@@ -1069,7 +1097,8 @@
 		text-align: right;
 		/* a count cut short is another count: it takes a second line, and is never cut */
 		white-space: normal;
-		flex: 0 1 auto;
+		/* it gives way before the name does */
+		flex: 0 999 auto;
 		max-width: 50%;
 	}
 
@@ -1093,6 +1122,16 @@
 	/* a shape set only some of whose modes are flagged */
 	.sim.part {
 		opacity: 0.45;
+	}
+
+	/* a tag, so its words are not read as the end of the name beside them */
+	.mark.tag {
+		flex: none;
+		padding: 0 4px;
+		white-space: nowrap;
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm);
 	}
 
 	.mark.stale {

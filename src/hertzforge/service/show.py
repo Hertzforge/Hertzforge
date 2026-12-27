@@ -27,7 +27,7 @@ note says what was left out.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -664,6 +664,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.report import Report
     from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import TestSetup
 
     if isinstance(obj, ElementShapeSet):
         return _element_table(name, obj, picks)
@@ -682,6 +683,16 @@ def _alone(project: Any, name: str, picks: list[int],
             for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
+    if isinstance(obj, TestSetup):
+        origin = obj.origin.get('standing') or {}
+        words = str(origin.get('words') or '') if isinstance(origin, Mapping) else ''
+        held = obj.describe()
+        return [v.reading(name, [
+            v.row('Title', obj.title or name, None, 'info'),
+            v.row('Holds', held[:1].upper() + held[1:], None, 'info'),
+            *([v.row('Where it stands', words, None, 'info')] if words else []),
+            *([v.row('Notes', obj.notes, None, 'info')] if obj.notes else []),
+            v.row('Opened in', 'the setup of its test, in Acquire & Control', None, 'info')])], []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
 
 

@@ -601,7 +601,6 @@ export class ModalTestStore {
 		this.served = { run_id: res.state.run_id, config, check: res.check };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 
