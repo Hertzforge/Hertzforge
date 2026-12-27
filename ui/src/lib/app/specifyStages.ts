@@ -551,7 +551,7 @@ export function recorded(p: ParamDescriptor, text: string): ParamValue | undefin
 /** The headings a long list is read under, each with the ids it takes. */
 const GROUPS: [string, RegExp][] = [
 	['Change the derivation', /^project\.(bring_up_to_date|remove_derivation_step|undo_last_step)$/],
-	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
+	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|add_assumption|take_back_assumption|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
 	['Send to a test', /^project\.(issue_to_\w+|write_reference_folder)$/],
 	['Tailor to a model of the structure', /^project\.(tailor_\w+|\w+_article_model|set_model_ledger|new_tailoring_policy)$/],
 	['Test series', /^project\.(\w*series\w*|pretest_exposure)$/],

@@ -453,6 +453,9 @@ OPERATIONS: dict[str, int | None] = {
     'project.issue_derivation': PERSON_ONLY,
     'project.bring_up_to_date': PERSON_ONLY,
     'project.withdraw_acceptance': PERSON_ONLY,
+    # a line on the sheet, marked as the agent's; it takes back only an agent's
+    'project.add_assumption': PLAN,
+    'project.take_back_assumption': PLAN,
     'project.same_channels': PERSON_ONLY,
     'project.import_files': PLAN,
     'project.set_test_duration': PLAN,

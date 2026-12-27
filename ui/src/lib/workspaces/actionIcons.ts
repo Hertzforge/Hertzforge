@@ -364,6 +364,8 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.issue_derivation': 'report',
 	'project.confirm_brought_in': 'report',
 	'project.withdraw_acceptance': 'unlink',
+	'project.add_assumption': 'add',
+	'project.take_back_assumption': 'unlink',
 	// doing a step again, taking one out, and bringing the rest up to date
 	'project.bring_up_to_date': 'refresh',
 	'project.remove_derivation_step': 'trash',

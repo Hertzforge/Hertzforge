@@ -696,6 +696,7 @@ operations, because the hand-over differs by kind.
 | Purpose | Operations |
 |---|---|
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
+| What the sheet is signed with | Add Assumption or Known Difference, Take Back Assumption or Known Difference: a line of your own on the sheet's list, marked as added, with who added it. An agent's is marked as the agent's. It settles nothing and holds nothing |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
 | Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
 | What a component's test does to it | Compare Component Test with Field. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |

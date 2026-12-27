@@ -9,10 +9,11 @@ import pytest
 from issue_checks import accept_no_check
 
 from hertzforge.core import assumptions
+from hertzforge.core.derivation import DerivationRecord
 from hertzforge.report import derivation as told
 from hertzforge.report import sheet_lists
 
-from .specify_states import done, state
+from .specify_states import ask, done, state
 from .test_specify_allowance import along, checked, looks
 from .test_specify_single_axis import _flown, flown, still_open  # noqa: F401  (fixtures)
 
@@ -137,6 +138,63 @@ def test_a_known_difference_is_said_in_words_and_comes_first():
     assert first.startswith('- **Known difference.** The bay was empty. Of 2 records: `R`, `S`.')
     assert first.endswith('1 of the findings that say it is open.') and 'One thing' in second
     assert sheet_lists.fact(held)[0][1].startswith('1 and 1 known difference, on the page after')
+
+
+# ---- lines somebody adds ------------------------------------------------------------------------
+
+
+def test_a_line_somebody_adds_is_under_the_packages_and_marked_with_who_added_it(limited):
+    p, name, where = limited
+    done(p, 'add_assumption', text='The fixture  is taken\nas stiff.', by='C. Person', **where)
+    done(p, 'add_assumption', agent='helper', text='The bay was empty.', kind='known_difference',
+         by='C. Person', **where)
+    # and one in the derivation below is the specification's too
+    done(p, 'add_assumption', text='The gauges were not moved.', by='D. Person',
+         derivation='Cruise at Box Derivation')
+    issue(p, name, where)
+    lines = listed(p, name)
+    known, stiff, moved = lines[-3:]
+    assert stiff.startswith('- The fixture is taken as stiff. Added by `C. Person`, 20')
+    assert known.startswith('- **Known difference.** The bay was empty. Added by an agent (`helper`), ')
+    assert 'C. Person' not in known and 'Added by `D. Person`' in moved
+    assert not any('Added by' in each for each in lines[:-3])
+
+
+def test_a_line_is_taken_back_with_both_acts_kept_and_a_persons_only_by_a_person():
+    p, _names = state('listed')
+    record = p['Record']
+    done(p, 'add_assumption', agent='helper', text='Another.', derivation='Record')
+    said = ask(p, 'take_back_assumption', 'helper', line='1', derivation='Record')
+    assert said.kind == 'refused' and 'only what an agent added' in said.said
+    done(p, 'take_back_assumption', agent='helper', line='Another.', derivation='Record')
+    done(p, 'take_back_assumption', line='1', by='C. Person', derivation='Record')
+    assert record.sheet_lines == []
+    assert [(each['what'], each['by'], each['line']['text']) for each in record.history[-2:]] == [
+        ('line_taken_back', {'by': 'agent', 'name': 'helper'}, 'Another.'),
+        ('line_taken_back', {'by': 'person', 'name': 'C. Person'}, 'The bay was empty.')]
+    again = DerivationRecord.from_json(record.to_json())
+    assert again.sha256 == record.sha256 and again.history == record.history
+
+
+@pytest.mark.parametrize('given, said', [
+    ({'text': ' ', 'by': 'A. Person'}, 'this one is empty'), ({'text': 'A.'}, 'names the person'),
+    ({'text': 'The bay was empty.', 'by': 'A. Person'}, 'has that line already')])
+def test_a_line_that_is_none_or_nobodys_or_there_already_is_refused_in_words(given, said):
+    p, _names = state('listed')
+    answer = ask(p, 'add_assumption', derivation='Record', **given)
+    assert answer.kind == 'refused' and said in answer.said
+    assert len(p['Record'].sheet_lines) == 1
+
+
+def test_an_issued_list_is_closed_and_the_next_revision_carries_the_line():
+    p, names = state('listed')
+    issue(p, names['spec'], {'derivation': 'Record'})
+    assert '| Assumptions | 1, on the page after' in text(p, names['spec'])[0]
+    answer = ask(p, 'add_assumption', text='More.', by='A. Person', derivation='Record')
+    assert answer.kind == 'refused' and 'issued as revision A' in answer.said
+    (held,) = p['Record'].revise(0).sheet_lines
+    assert held['carried_from'] == 'A' and held['text'] == 'The bay was empty.'
+    assert DerivationRecord.from_json(p['Record'].to_json()).sheet_lines == p['Record'].sheet_lines
 
 
 def test_a_specification_that_rests_on_no_map_has_no_list():

@@ -163,6 +163,8 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.accept_derivation_finding` (a person's alone)
 - `project.confirm_brought_in` (a person's alone)
 - `project.withdraw_acceptance` (a person's alone)
+- `project.add_assumption` (level 1)
+- `project.take_back_assumption` (level 1)
 - `project.issue_derivation` (a person's alone)
 - `project.open_findings` (level 1)
 - `project.check_feasibility` (level 1)
@@ -192,6 +194,15 @@ Give `derivation` on every operation that has it: without it an agent is refused
 Accept a Finding. Record in a derivation that a named person accepts a finding or a condition, by its name and in their own words. Several are each recorded, with the one name and reason. The finding stands, and no longer holds the issue; the report prints it with their name.
 
 **A person's alone. Never call it.**
+
+### `project.add_assumption`
+
+Add Assumption or Known Difference. Add a line of your own to the list the specification sheet is signed with, beside those the findings say themselves. The sheet marks it as added, with who added it. It settles no finding and holds no issue.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
+- `text` (string; required): Line, one sentence.
+- `kind` (one of `assumption`, `known_difference`; default `"assumption"`): It is.
+- `by` (string; default `""`): Added by.
 
 ### `project.add_breakpoint`
 
@@ -2016,6 +2027,14 @@ Take One Axis. One axis of a component's interface from one matrix of its motion
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.take_back_assumption`
+
+Take Back Assumption or Known Difference. Take a line that was added off the list of a derivation that is not issued. The record keeps both acts. What the findings say themselves stays on the list.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
+- `line` (string; required): Line, by its number or its words.
+- `by` (string; default `""`): Taken back by.
 
 ### `project.test_series`
 

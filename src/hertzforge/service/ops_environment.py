@@ -1289,6 +1289,7 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.accept_derivation_finding'),
                     Offered('project.confirm_brought_in'),
                     Offered('project.withdraw_acceptance'),
+                    Offered('project.add_assumption'), Offered('project.take_back_assumption'),
                     Offered('project.issue_derivation'), _BY_HAND,
                     # check and issue (service.ops_specify_issue)
                     Offered('project.open_findings'), Offered('project.check_feasibility'),
@@ -1524,12 +1525,14 @@ def _when(at: str) -> str:
 
 
 def _history(record: DerivationRecord) -> list[list[str]]:
-    """A row for each step or acceptance that stood in a record and does not any more."""
+    """A row for each step, acceptance or line added to the sheet that stood in a record and does
+    not any more."""
     rows = []
     for each in record.history:
-        if 'step' not in each and 'acceptance' not in each:
+        if not {'step', 'acceptance', 'line'} & set(each):
             continue                                    # a step put back, which stands again
         what = (each['acceptance']['finding'] if 'acceptance' in each
+                else each['line']['text'] if 'line' in each
                 else _op_title(each['step']['operation']))
         rows.append([str(each.get('number', '')), UNDONE[each['what']], what,
                      each['by'].get('name') or (STATION if each['by']['by'] == 'person' else ''),

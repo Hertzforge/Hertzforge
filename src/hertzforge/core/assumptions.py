@@ -19,6 +19,8 @@ from .wording import unmarked
 
 #: how a sentence of a known difference may start, which a list that marks it says beside it
 _MARKED = 'Known difference. '
+#: the `kind` of a line a person or an agent added (`DerivationRecord.add_sheet_line`)
+ADDED = 'added'
 
 Standing = tuple[OpenFinding, 'dict[str, Any] | None']
 
@@ -39,13 +41,18 @@ def _found_in(record: DerivationRecord) -> dict[str, list[str]]:
 
 
 def _own(record: DerivationRecord, standing: Iterable[Standing]) -> list[dict[str, Any]]:
-    """The lines of a record's own findings."""
+    """The lines of a record's own findings, and after them those added to it."""
     found_in = _found_in(record)
-    return [{'sheet': each.sheet, 'known_difference': each.known_difference, 'kind': each.kind,
+    said = [{'sheet': each.sheet, 'known_difference': each.known_difference, 'kind': each.kind,
              'severity': each.severity, 'finding': str(each.finding),
              'steps': list(each.steps), 'derivation': '',
              'records': found_in.get(str(each.finding), []), 'accepted': dv.acceptance_kept(given)}
             for each, given in standing if each.sheet]
+    return said + [
+        {'sheet': each['text'], 'known_difference': each['known_difference'], 'kind': ADDED,
+         'severity': 'note', 'finding': '', 'steps': [], 'derivation': '', 'records': [],
+         'accepted': None, 'added': {key: each[key] for key in ('by', 'at', 'carried_from')
+                                     if key in each}} for each in record.sheet_lines]
 
 
 def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification: str,
@@ -71,11 +78,12 @@ def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification
         accepted by there), `steps` (of its own derivation, from 0), `derivation` (the one it is
         of; '' for the record itself), `records` (those it was found in) and `accepted` (None, or
         `by`, `at` and `text`). An acceptance given here of what was open in a derivation below
-        stands for it.
+        stands for it. A line somebody added has the kind `ADDED`, no name, and `added`: `by`
+        (who, as a choice has it) and `at`.
     """
     out = _own(record, standing)
     here = {unmarked(str(each.finding)): given for each, given in standing if given is not None}
-    below: dict[tuple[str, str], dict[str, Any]] = {}
+    below: dict[tuple[str, str, str], dict[str, Any]] = {}
     seen = _seen | {id(record)}
     for read in {(each.derivation, each.made): each
                  for each in read_from(objects, record, specification)}.values():
@@ -87,7 +95,7 @@ def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification
                 line['accepted'] = dv.acceptance_kept(here.get(unmarked(name)))
             line |= {'finding': name, 'derivation': line['derivation'] or read.derivation, 'steps': []}
             held = below.setdefault((line['derivation'], line['finding'].rpartition(
-                f'{line["derivation"]}: ')[2]), line)
+                f'{line["derivation"]}: ')[2], line['sheet']), line)
             held['accepted'] = held['accepted'] or line['accepted']
     return [*out, *below.values()]
 
@@ -106,13 +114,16 @@ def _of_read(objects: Mapping[str, Any], held: DerivationRecord, made: str, seen
 def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Each sentence once, however many findings say it: `sheet`, without the words that mark a known
     difference, `known_difference`, `kinds`, `records` (every record of them), and `accepted`, each
-    acceptance of one of them, with `open`, how many of them nobody accepted."""
-    out: dict[str, dict[str, Any]] = {}
-    for each in lines:
+    acceptance of one of them, with `open`, how many of them nobody accepted. A line somebody added
+    has who did in `added`, and is after them, apart from one of a finding in the same words."""
+    out: dict[tuple[bool, str], dict[str, Any]] = {}
+    for each in sorted(lines, key=lambda one: 'added' in one):
         sentence = ' '.join(str(each['sheet']).split()).removeprefix(_MARKED)
-        held = out.setdefault(sentence, {
+        held = out.setdefault(('added' in each, sentence), {
             'sheet': sentence, 'known_difference': False, 'kinds': [], 'records': [],
-            'accepted': [], 'open': 0})
+            'accepted': [], 'open': 0, 'added': []})
+        if 'added' in each:
+            held['added'].append(each['added'])
         held['known_difference'] |= bool(each['known_difference']) \
             or str(each['sheet']).startswith(_MARKED)
         held['kinds'] += [each['kind']] * (each['kind'] not in held['kinds'])

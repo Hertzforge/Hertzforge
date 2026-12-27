@@ -10735,6 +10735,27 @@
         "min_level": null
       },
       {
+        "id": "project.add_assumption",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "text",
+          "kind",
+          "by"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.take_back_assumption",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "line",
+          "by"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.declare_component",
         "workspace": "specify",
         "params": [
@@ -13882,6 +13903,12 @@
               "id": "project.withdraw_acceptance"
             },
             {
+              "id": "project.add_assumption"
+            },
+            {
+              "id": "project.take_back_assumption"
+            },
+            {
               "id": "project.issue_derivation"
             },
             {
@@ -16216,6 +16243,72 @@
               "label": "Accepted by",
               "type": "string",
               "default": ""
+            }
+          ]
+        },
+        {
+          "id": "project.add_assumption",
+          "title": "Add Assumption or Known Difference",
+          "summary": "Add a line of your own to the list the specification sheet is signed with, beside those the findings say themselves. The sheet marks it as added, with who added it. It settles no finding and holds no issue.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
+            },
+            {
+              "name": "text",
+              "label": "Line, one sentence",
+              "type": "string"
+            },
+            {
+              "name": "kind",
+              "label": "It is",
+              "type": "enum",
+              "default": "assumption",
+              "options": [
+                {
+                  "value": "assumption",
+                  "label": "An assumption"
+                },
+                {
+                  "value": "known_difference",
+                  "label": "A known difference"
+                }
+              ]
+            },
+            {
+              "name": "by",
+              "label": "Added by",
+              "type": "string",
+              "default": "",
+              "required_when": "a person adds it"
+            }
+          ]
+        },
+        {
+          "id": "project.take_back_assumption",
+          "title": "Take Back Assumption or Known Difference",
+          "summary": "Take a line that was added off the list of a derivation that is not issued. The record keeps both acts. What the findings say themselves stays on the list.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
+            },
+            {
+              "name": "line",
+              "label": "Line, by its number or its words",
+              "type": "string"
+            },
+            {
+              "name": "by",
+              "label": "Taken back by",
+              "type": "string",
+              "default": "",
+              "required_when": "a person takes it back"
             }
           ]
         },

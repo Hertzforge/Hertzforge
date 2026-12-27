@@ -50,7 +50,8 @@ def acts(obj: Any) -> int:
         return len(obj.ledger['entries'])
     if isinstance(obj, DerivationRecord):
         return len(obj.as_dict()['acceptances']) + obj.frozen + sum(
-            map(_a_persons, (each for step in obj.steps for each in step['chosen'].values())))
+            map(_a_persons, (each for step in obj.steps for each in step['chosen'].values()))) + sum(
+            _a_persons(each['by']) for each in obj.sheet_lines)
     if isinstance(obj, Environment):
         return sum(len(each['revisions']) for each in obj.specifications) + sum(
             map(_a_persons, (chosen for event in obj.events for held in (event, *event['sources'])

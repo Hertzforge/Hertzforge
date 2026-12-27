@@ -61,6 +61,8 @@ SIGNS_FOR_NO_ONE = {
     'project.tailor_specification': 'an agent is named as itself, whatever it sends',
     'project.import_article_model': 'a ledger is refused to an agent',
     'project.apply_finding_action': 'an agent is named as itself, whatever it sends',
+    'project.add_assumption': 'an agent is named as itself, whatever it sends',
+    'project.take_back_assumption': 'an agent is named as itself, whatever it sends',
 }
 #: a test series keeps who chose the values of each change itself
 SERIES = {'project.new_test_series', 'project.add_series_test', 'project.edit_series_test',

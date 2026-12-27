@@ -502,11 +502,14 @@ def _form() -> dict[str, Any]:
     undone = {'what': TEXT, 'by': {'by': TEXT}, 'at': TEXT, 'number?': COUNT, 'step?': step,
               'instead?': [[TEXT]], 'place?': COUNT, 'count?': COUNT, 'back?': COUNT,
               'act?': COUNT, 'order?': [COUNT], 'acceptance?': acceptance, 'text?': TEXT}
+    line = {'text': TEXT, 'known_difference': FLAG, 'by': {'by': TEXT}, 'at': TEXT,
+            'carried_from?': TEXT}
+    undone['line?'] = line
     return {'environment?': TEXT, 'event?': TEXT, 'event_held?': Maybe(group),
             'revision?': Maybe(TEXT), 'supersedes?': Maybe(group),
             'specification?': Maybe(named), 'issued?': Maybe({'by': TEXT, 'at': TEXT, 'at_station?': TEXT}),
             'created?': TEXT, 'software?': TEXT, 'steps?': [step],
-            'acceptances?': [acceptance], 'history?': [undone]}
+            'acceptances?': [acceptance], 'history?': [undone], 'sheet_lines?': [line]}
 
 
 #: the hashes of records read last (`DerivationRecord.sha256`). This project's own
@@ -573,6 +576,7 @@ class DerivationRecord:
         self._steps: list[dict[str, Any]] = []
         self._acceptances: list[dict[str, Any]] = []
         self._history: list[dict[str, Any]] = []
+        self._sheet_lines: list[dict[str, Any]] = []
         self._seal: str | None = None
         #: how it came by import (`core.brought_in`), not part of what it says; None for one made here
         self.brought: dict[str, Any] | None = None
@@ -601,6 +605,13 @@ class DerivationRecord:
         return lazy_copy(standing(self, self._acceptances))
 
     @property
+    def sheet_lines(self) -> list[dict[str, Any]]:
+        """The lines a person or an agent added to the sheet's Assumptions and Known Differences
+        (`add_sheet_line`), oldest first, as copies: each with `text`, `known_difference`, `by`
+        (who, as a choice has it), `at` and, for one of an earlier revision, `carried_from`."""
+        return lazy_copy(self._sheet_lines)
+
+    @property
     def history(self) -> list[dict[str, Any]]:
         """What stood in the record and does not any more, oldest first, as
         copies. Each has `what`, one of `UNDONE`, `by` and `at`; a step that
@@ -613,7 +624,7 @@ class DerivationRecord:
         (`as_one_act`). One undone has in `back` the entry, from 1, that was
         taken back, and no `step` where that one was only taken out. An
         acceptance withdrawn has `acceptance`
-        and the `text` of why."""
+        and the `text` of why, and a line taken back off the sheet's list `line`."""
         return lazy_copy(self._history)
 
     @property
@@ -648,7 +659,8 @@ class DerivationRecord:
         return {'schema': SCHEMA, **{name: getattr(self, name) for name in self._MEMBERS},
                 'steps': self._steps, 'acceptances': self._acceptances,
                 # said only where there is some, so a record without hashes as it did
-                **({'history': self._history} if self._history else {})}
+                **({'history': self._history} if self._history else {}),
+                **({'sheet_lines': self._sheet_lines} if self._sheet_lines else {})}
 
     def to_json(self) -> str:
         """The record's canonical JSON (`from_json` reads it)."""
@@ -694,6 +706,7 @@ class DerivationRecord:
         out._steps = list(held.get('steps', ()))
         out._acceptances = list(held.get('acceptances', ()))
         out._history = list(held.get('history', ()))
+        out._sheet_lines = list(held.get('sheet_lines', ()))
         if out.issued is not None:
             out._seal = out.sha256 if seal is None else seal
         return out
@@ -1306,6 +1319,74 @@ class DerivationRecord:
         self._history.append({'what': 'withdrawn', 'by': choice('person', by), 'at': now(),
                               'text': _text(text or ''), 'acceptance': acceptance})
 
+    def add_sheet_line(self, text: str, by: str | Mapping[str, Any],
+                       known_difference: bool = False) -> None:
+        """Add a line to what the specification sheet lists under Assumptions and Known Differences
+        (`core.assumptions`), beside those the findings say themselves. It settles no finding and
+        holds no issue; the sheet marks it as added, with who added it.
+
+        Parameters
+        ----------
+        text : str
+            The line, a sentence. It is kept as one line.
+        by : str or mapping
+            The person who adds it, by name, or an agent, as `choice` gives it.
+        known_difference : bool, default False
+            Whether it is of a difference that is known, and not an assumption.
+        """
+        self._open()
+        who = self._adds(by, 'a line added to the sheet names the person who adds it')
+        said = ' '.join(_text(text).split())
+        if not said:
+            raise Needs('a line added to the sheet is a sentence, and this one is empty', 'text')
+        if any(each['text'] == said for each in self._sheet_lines):
+            raise Needs(f'the list has that line already: {said}', 'text')
+        self._sheet_lines.append({'text': said, 'known_difference': bool(known_difference),
+                                  'by': who, 'at': now()})
+
+    def take_back_sheet_line(self, line: int | str, by: str | Mapping[str, Any]) -> str:
+        """Take a line that was added off the sheet's list. Both acts stay in the record
+        (`history`). An agent takes back only what an agent added.
+
+        Parameters
+        ----------
+        line : int or str
+            Its number among those added, from 1, or its words.
+        by : str or mapping
+            Who takes it back, as `add_sheet_line` has it.
+
+        Returns
+        -------
+        str
+            Its words.
+        """
+        self._open()
+        who = self._adds(by, 'taking a line back names the person who does it')
+        if not self._sheet_lines:
+            raise Needs('no line was added to the list, so there is none to take back. What the '
+                        'findings say themselves stays on it', 'line')
+        said = ' '.join(_text(str(line)).split())
+        at = next((k for k, each in enumerate(self._sheet_lines) if each['text'] == said), None)
+        if at is None and said.isdecimal() and 1 <= int(said) <= len(self._sheet_lines):
+            at = int(said) - 1
+        if at is None:
+            raise Needs(f'{count_of(len(self._sheet_lines), "line", verb="were")} added, numbered '
+                        f'from 1, and none is {said!r}', 'line')
+        if who['by'] == 'agent' and self._sheet_lines[at]['by']['by'] != 'agent':
+            raise Needs('a person added that line, and an agent takes back only what an agent '
+                        'added', 'line')
+        held = self._sheet_lines.pop(at)
+        self._history.append({'what': 'line_taken_back', 'by': who, 'at': now(), 'line': held})
+        return str(held['text'])
+
+    @staticmethod
+    def _adds(by: str | Mapping[str, Any], missing: str) -> dict[str, Any]:
+        """Who adds a line or takes one back: a person by name, or an agent."""
+        if isinstance(by, Mapping) and by.get('by') == 'agent':
+            return checked_choice(by)
+        name = by.get('name') if isinstance(by, Mapping) else by
+        return choice('person', _signer(name or '', missing))
+
     def replaced(self, name: str, sha256: str) -> tuple[str, str] | None:
         """What stands for a product of a step that is not in the record any
         more: the name and hash of what it was replaced with, however often;
@@ -1524,6 +1605,8 @@ class DerivationRecord:
             out._steps = out._steps[:len(kept)]
         out._acceptances = [{'carried_from': self.revision, **copy.deepcopy(each)}
                             for each in self._acceptances if each.get('of')]
+        out._sheet_lines = [{'carried_from': self.revision, **copy.deepcopy(each)}
+                            for each in self._sheet_lines]
         for old, new in self.aliases.items():
             out.rename_source(old, new)
         # through names nothing has, so two that swapped do not meet
@@ -1712,9 +1795,11 @@ def _agent_s(step: Mapping[str, Any]) -> bool:
         chosen['by'] == 'agent' and 'policy' in chosen for chosen in step['chosen'].values())
 
 
-#: what became of a step or an acceptance that is in a record's history and not in the record
+#: what became of a step, an acceptance or a line added to the sheet's list that is in a record's
+#: history and not in the record
 UNDONE = {'done_again': 'Done again', 'taken_out': 'Taken out', 'undone': 'Undone',
-          'not_kept': 'Not kept for this revision', 'withdrawn': 'Withdrawn'}
+          'not_kept': 'Not kept for this revision', 'withdrawn': 'Withdrawn',
+          'line_taken_back': 'Taken back off the sheet'}
 
 
 def finding_id(finding: str) -> str:

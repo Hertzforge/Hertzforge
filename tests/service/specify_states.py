@@ -354,6 +354,14 @@ def _accepted() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _listed() -> tuple[Project, dict]:
+    """A line a person added to the sheet's list."""
+    project, names = state('random')
+    project['Record'].add_sheet_line('The bay was empty.', 'A. Person')
+    return project, names
+
+
+@functools.cache
 def _changed() -> tuple[Project, dict]:
     """A source replaced since the steps that read it."""
     project, names = state('random')
@@ -442,7 +450,7 @@ def _component() -> tuple[Project, dict]:
 
 STATES = {
     'component': _component, 'at component': _at_component, 'on fixture': _on_fixture, 'unloaded': _unloaded, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
-    'spelled': _spelled,
+    'spelled': _spelled, 'listed': _listed,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
     'reference': _reference, 'table': _table, 'field': _field, 'shock': _shock, 'pulse': _pulse,
@@ -521,6 +529,8 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                     'with_open': True, **RECORD}),
     'replay_derivation': ('random', RECORD),
     'withdraw_acceptance': ('accepted', {'finding': 'Something seen', 'by': 'A. Person', **RECORD}),
+    'add_assumption': ('random', {'text': 'The bay was empty.', 'by': 'A. Person', **RECORD}),
+    'take_back_assumption': ('listed', {'line': '1', 'by': 'A. Person', **RECORD}),
     'set_test_duration': ('random', {'specification': '{spec}', 'preset': 'nasa_qualification',
                                      **RECORD}),
     'set_number_of_shocks': ('shock', {'specification': '{spec}', 'number_of_shocks': 3,

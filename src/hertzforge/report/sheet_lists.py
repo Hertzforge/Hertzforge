@@ -48,6 +48,17 @@ def _accepted(each: Mapping[str, Any]) -> str:
         f'{"is" if each["open"] == 1 else "are"} open' if each['open'] else '')
 
 
+def _added(each: Mapping[str, Any]) -> str:
+    """That a line was added, by whom and when; '' for one a finding says."""
+    said = '; '.join(dict.fromkeys(
+        (f'an agent ({exactly(held["by"].get("name") or "not named")})'
+         if held['by']['by'] == 'agent' else exactly(held['by']['name']))
+        + f', {when_said(held["at"])}'
+        + (f', for revision {held["carried_from"]}' if held.get('carried_from') else '')
+        for held in each['added']))
+    return f'Added by {said}' if said else ''
+
+
 def _line(each: Mapping[str, Any], alike: bool) -> str:
     """One line of the list. That it is a known difference is said in words, ahead of it. `alike`
     is one beside another that says the same thing with the numbers of another record, so it names
@@ -58,7 +69,7 @@ def _line(each: Mapping[str, Any], alike: bool) -> str:
     if len(each['records']) > 1:
         names = few_said(map(exactly, each['records']), NAMED)
         after.append(f'Of {count_of(len(each["records"]), "record")}: {names}')
-    after.append(_accepted(each))
+    after += [_accepted(each), _added(each)]
     return ('- ' + ('**Known difference.** ' if each['known_difference'] else '')
             + ' '.join([_sentence(each['sheet']), *(
                 part if part.endswith('.`') else f'{part}.' for part in after if part)]))
@@ -82,8 +93,8 @@ def blocks(held: Mapping[str, Any], title: str) -> list[dict[str, Any]]:
     lines = held['assumptions']
     if not lines:
         return []
-    # what is known to differ is read first
-    lines = sorted(lines, key=lambda each: not each['known_difference'])
+    # what is known to differ is read first, and what somebody added after what was found
+    lines = sorted(lines, key=lambda each: (bool(each['added']), not each['known_difference']))
     said_by = Counter(kind for each in lines for kind in each['kinds'])
     over = (f'{title}, continued. The signature covers this list, as it stood when the '
             'specification was issued.')

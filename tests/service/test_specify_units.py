@@ -127,8 +127,8 @@ NO_UNIT = {
     'unit', 'start_mode', 'recipes',
     'clear', 'combine_events', 'coherence', 'finding', 'column', 'chosen', 'revises', 'paths',
     'candidates', 'before', 'accept_motions', 'why',
-    # whose acceptance it is, by name
-    'accepted_by',
+    # whose acceptance it is, by name; a line of the sheet's list, by its number or its words
+    'accepted_by', 'line',
     # an object or a line of them, and channels, by their names
     'specification', 'shapes', 'limited', 'watched',
     # a point of a component, by its name, and points by their DOFs

@@ -160,6 +160,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
     'bring_up_to_date': 'Bring Up-to-Date', 'remove_derivation_step': 'Remove Step',
     'undo_last_step': 'Undo Step', 'withdraw_acceptance': 'Withdraw',
+    'add_assumption': 'Add Assumption', 'take_back_assumption': 'Take Back',
     'same_channels': 'Same Channels', 'import_files': 'Import Files',
     'set_test_duration': 'Test Duration', 'set_number_of_shocks': 'Set Shocks',
     # check and issue (service.ops_specify_issue)

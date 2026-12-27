@@ -773,7 +773,10 @@ another than `by`. It has `assumptions` only where a finding has a sentence for
 the specification sheet: a list, each with `sheet` (the sentence),
 `known_difference`, `kind`, `severity`, `finding`, `steps`, `derivation` (the
 one it is of, "" for this record), `records` and `accepted` (null, or `by`,
-`at` and `text`). `supersedes` is `{"specification", "revision",
+`at` and `text`), and `added` (`by` and `at`) for a line somebody added. Those
+lines are in the record as `sheet_lines`, only where there are any, each
+`{"text", "known_difference", "by", "at"}` with `carried_from` for one of an
+earlier revision; one taken back is in `history` as its `line`. `supersedes` is `{"specification", "revision",
 "sha256"}` of the record a revision was started from, and, where that
 record was not as issued, also `intact` (false), `found` (its hash as it
 was) and `revised_by`. Each step is `{"stage", "operation",
