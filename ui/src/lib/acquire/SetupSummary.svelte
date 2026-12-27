@@ -110,6 +110,8 @@
 			{:else if status === 'applied'}
 				{#if acq.model.missing}Left before a run: {acq.model.missing}{/if}
 				Applied{run?.run_id ? ` to run ${run.run_id}` : ''}: {run ? STATE_WORDS[run.state].toLowerCase() : ''}.
+			{:else if status === 'changed' && acq.tableMoved}
+				The channel table changed since the service took this setup. Apply it again to run it.
 			{:else if status === 'changed'}
 				Changed on this screen since the service took it{acq.held?.config.title ? ` ("${acq.held.config.title}")` : ''}. Apply it again to run it, or put the service's setup back.
 				<button class="btn sm ghost" onclick={() => acq.revertSetup()} disabled={acq.locked} data-testid="setup-put-back">Put Back</button>

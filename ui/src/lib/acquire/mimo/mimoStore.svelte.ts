@@ -33,7 +33,7 @@ import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
 import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
-import { errorCount, mergeErrors, type FieldErrors, sameKey } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
@@ -191,7 +191,7 @@ export class MimoState {
 	private openedFor = $state.raw<string[]>([]);
 	rigidKey = $state('');
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	// ---- the Predict page's plots -----------------------------------------------------------
 	/** The first control of the achievable reference's grid window on the Predict page. */
@@ -485,6 +485,15 @@ export class MimoState {
 		return out;
 	}
 
+	/** Each section's errors in words, each once. */
+	get reasons(): Partial<Record<MimoSection, string[]>> {
+		const out: Partial<Record<MimoSection, string[]>> = {};
+		const add = (s: MimoSection, m: string) => void ((out[s] ??= []).includes(m) || out[s]!.push(m));
+		for (const [k, v] of Object.entries(this.fieldErrors)) for (const m of v) add(sectionOf(k), m);
+		for (const e of this.acq.tableReport?.errors ?? []) add('channels', e.message);
+		return out;
+	}
+
 	get setupErrorCount(): number {
 		return Object.values(this.counts).reduce((n, c) => n + c.errors, 0);
 	}
@@ -492,9 +501,7 @@ export class MimoState {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return sameKey(held.key, this.key) ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -1031,8 +1038,9 @@ export class MimoState {
 	}
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the setup names its rows. */

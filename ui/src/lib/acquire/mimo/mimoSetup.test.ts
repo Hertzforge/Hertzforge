@@ -37,7 +37,8 @@ import {
 	toWireSetup,
 	ensureDofBands,
 	type EffectiveSpace,
-	type MimoDraft
+	type MimoDraft,
+	channelReasons
 } from './mimoSetup';
 import { missingList, missingWords, summarize, type SummaryInputs } from './summary';
 
@@ -524,3 +525,10 @@ describe("the run record's words", () => {
 	});
 });
 
+
+describe('errors in words', () => {
+	it('gives each reason once with its channels', () => {
+		const m = 'A drive ceiling is above 0 and at most 10 V rms.';
+		expect(channelReasons({ 'drive.14.ceiling_vrms': [m], 'drive.13.ceiling_vrms': [m], 'drive.13': ['shown on its row'], 'control.2.alarm_db': ['Wrong band.'] })).toEqual([`Channels 13, 14: ${m}`, 'Channel 2: Wrong band.']);
+	});
+});
