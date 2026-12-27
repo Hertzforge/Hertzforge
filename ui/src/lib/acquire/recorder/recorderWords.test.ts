@@ -110,7 +110,7 @@ describe('the Recorder words', () => {
 
 	it('format the Recorder numbers in their units', () => {
 		expect([bytesWords(1073741824), bytesWords(204800), bytesWords(512), bytesWords(null)]).toEqual(['1 GiB', '200 kiB', '512 bytes', '-']);
-		expect([spanWords(40), spanWords(720), spanWords(519045), spanWords(null)]).toEqual(['40 s', '12 min', '144 h 10 min', '-']);
+		expect([spanWords(40), spanWords(720), spanWords(87000), spanWords(519045), spanWords(null)]).toEqual(['40 s', '12 min', '24 h 10 min', '6 days', '-']);
 	});
 
 	it("name a Recorder refusal's state, mode and space in the Recorder's own words", () => {

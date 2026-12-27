@@ -73,7 +73,7 @@
 		{#if status?.trigger}
 			<div><dt>Fires</dt><dd class="num" data-testid="recorder-fires">{status.trigger.fires}{#if status.trigger.left !== null}<span class="sub">, {status.trigger.left} left</span>{/if}</dd></div>
 		{/if}
-		<div><dt>Above the floor</dt><dd class="num" data-testid="recorder-above-floor">{spanWords(status?.disk?.seconds_above_floor)}</dd></div>
+		<div><dt>Recording time left</dt><dd class="num" data-testid="recorder-above-floor">{spanWords(status?.disk?.seconds_above_floor)}</dd></div>
 		{#if !compact}
 			<div><dt>Group delay</dt><dd class="num">{grid ? delayWords(grid.group_delay_frames) : '-'}</dd></div>
 			<div><dt>Backlog</dt><dd class="num">{rec ? secs(rec.backlog_s, 2) : '-'}</dd></div>
