@@ -134,6 +134,17 @@ def predict(frf: Any, frf_name: str, spec: Any, name: str, seconds: float,
     return Predicted(name, f, tuple(points), np.maximum(levels, 0.0), float(seconds), how, tuple(notes))
 
 
+def resonances(frf: Any, channel: str) -> list[float]:
+    """The resonances of the component on its fixture along one motion of the base, in Hz; none for
+    FRFs from shakers, whose peaks are the setup's as well."""
+    from .component_reference import peaks
+
+    _points, held, drives, base = drives_of(frf)
+    at = column_of(channel, drives) if base else None
+    return [] if at is None else peaks(np.asarray(frf.abscissa, dtype=float),
+                                       np.nan_to_num(np.abs(held[:, :, at[0]])).T)
+
+
 # ---- beside the field ---------------------------------------------------------------------------
 
 
@@ -290,4 +301,4 @@ def compared(objects: Mapping[str, Any], record: Any) -> bool:
 
 
 __all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'beside', 'column_of', 'compared', 'drives_of',
-           'equal_level', 'findings', 'levels_of', 'predict']
+           'equal_level', 'findings', 'levels_of', 'predict', 'resonances']

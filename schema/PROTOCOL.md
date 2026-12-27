@@ -227,7 +227,8 @@ The analysis service's `1.7` added `project.declare_component`, `project.state_s
 `project.check_component_map`, `project.map_to_component`, `project.map_tones`,
 `project.derive_for_component`, `project.add_expansion_allowance`, `project.compare_component_test`,
 `project.correct_mass_loading`,
-`project.response_limits`, `project.derive_single_axis` and `project.take_axis`; the param `region` of `project.derive_table_reference` and `project.expand_field`; and the object kinds
+`project.response_limits`, `project.derive_single_axis` and `project.take_axis`; the param `region` of `project.derive_table_reference` and `project.expand_field`; the param `resonances` of
+`project.shape_profile`; and the object kinds
 `component`, `region` and `component_map` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match

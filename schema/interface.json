@@ -11413,6 +11413,7 @@
           "over_db",
           "damage_b",
           "damage_q",
+          "resonances",
           "dof",
           "keep",
           "derivation"
@@ -20355,6 +20356,12 @@
               "max": 500.0,
               "step": 1.0,
               "blank_ok": true
+            },
+            {
+              "name": "resonances",
+              "label": "Resonances of the component on its mount, in Hz (blank: not known)",
+              "type": "string",
+              "default": ""
             },
             {
               "name": "dof",

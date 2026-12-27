@@ -27,6 +27,7 @@ from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.compliance import rms
 from hertzforge.core.component_map import REACHED_WORDS, ComponentMap
+from hertzforge.core.component_reference import coherence
 from hertzforge.core.data import parse_dof
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import (
@@ -1100,6 +1101,10 @@ def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMa
             for name, said in _checks_of(project, names).items()]
 
 
+def _ends(ref: rm.ReferenceMatrix) -> tuple[float, float]:
+    return float(ref.frequencies[0]), float(ref.frequencies[-1])
+
+
 def _mapping_said(obj: Any) -> str:
     """How an object was mapped: through mode shapes, or by the routes of a map to a component."""
     how = how_mapped(obj)
@@ -1535,6 +1540,7 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
+                    *coherence(project, names, ref.channels, *_ends(ref)),
                     *_of_reference(ref, names[0]), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
@@ -2486,6 +2492,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
+                    *coherence(project, names, ref.channels, *_ends(ref)),
                     *_of_table(table, names[0]), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],

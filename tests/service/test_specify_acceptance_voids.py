@@ -90,6 +90,8 @@ VOIDS = {
     'component_test_apart': ('record channel measured limit bands tests field frfs service_seconds '
                              'test_seconds exponent'),
     'mass_loading_corrected': 'record bands component item structure axis most_lowered_db most_raised_db',
+    'shape_fills_notch': 'record measured limit resonances known_from',
+    'coherence_from_map': 'record bands map records controls motions',
     'component_differs': 'record map_with field_with rests_on',
     'component_loads_mount': 'record in_place records mass_kg stand_in_kg',
     'map_level_differs': 'record measured limit bands checked_with field',
@@ -311,6 +313,10 @@ STEPS = {
     ),
     'test_specify_mass_loading': (
         'test_a_mass_on_an_equal_mass_falls_to_a_quarter',
+    ),
+    'test_specify_component_reference': (
+        'test_twelve_controls_through_a_rigid_map_have_six_independent_motions',
+        'test_a_profile_over_a_notch_at_a_typed_resonance_is_said_with_its_size',
     ),
     'test_specify_configuration': (
         'test_a_band_past_the_lab_tests_own_is_named',

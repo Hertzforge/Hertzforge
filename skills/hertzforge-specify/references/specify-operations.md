@@ -1761,6 +1761,7 @@ Shape Profile. A profile over a limit in at most the breakpoints allowed, over t
 - `over_db` (number; default `1.5`): List where over by. Units: a bare number is in dB; or type it, "3 dB".
 - `damage_b` (number; required): Added damage read at exponent b.
 - `damage_q` (number; required): Added damage read at Q.
+- `resonances` (string; default `""`): Resonances of the component on its mount, in Hz (blank: not known).
 - `dof` (string; default `""`): Written at DOF.
 - `keep` (boolean; default `false`): Keep.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.

@@ -1614,6 +1614,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Map made at another level than the data | A look: the lab test that checked the map was more than 6 dB from the field record at the gauges they share, this project's own size | A check with another run, or use it as it is |
 | Outside the band the lab test covered | A look: the bands where the map is used past its lab test, or more than a tenth past the first and last mode of a test's shapes (this project's own size) | Another route in that band, or use it as it is |
 | Map not checked at the component | A look: no lab test checked the map at a point of the component in the band it is used in | A check with a lab test, or use it as it is |
+| Coherence set by the map, not the data | A look, on a reference made from mapped matrices: it has more controls than the map has independent motions in a band. A rigid band gives six at most, a modal band its modes, a band by FRFs its forces | Fewer controls, the levels with no cross terms, or use it as it is |
 
 What was in the component's place is stated for each source of an event, with the mass of a simulator where
 it is known. Two that are stated and differ are a known difference, which the finding's sentence for the
@@ -1860,6 +1861,12 @@ duration and count unless another is typed.
 | Finding | What It Says | What Clears It |
 |---|---|---|
 | Component test misses or exceeds the field at a response point | A look: at this point the tests are more than 3 dB over or under the field in the bands named, by the largest or by the damage. The size is this project's own | Another level or way to take the axis, or use it as it is |
+| Shape fills a notch the component makes | A look: at a resonance of the component the shaped profile is more than 6 dB over the limit it was drawn over, this project's own size. The component holds its mount still there, so the field has a notch and the profile has none | A ceiling on the response at a point of the component, or use it as it is |
+
+The resonances are read from FRFs that are from the motion of a base: each peak of a response at twice the
+base or more. Without such FRFs, type them in Shape Profile, under *Resonances of the component on its mount*,
+and the same finding shows there. Either way it is the profile that is held against its limit, before any
+allowance or margin, at the frequency itself.
 
 Once a test is compared, *Response to the tests not computed* is no longer open on its axis. It is open
 again when the specification changes.

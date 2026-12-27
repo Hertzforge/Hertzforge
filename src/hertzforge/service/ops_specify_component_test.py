@@ -10,6 +10,7 @@ from typing import Any
 
 from hertzforge.core import component_test as ct
 from hertzforge.core.canonical import text
+from hertzforge.core.component_reference import filled, shaped_over
 from hertzforge.core.data import HARDWARE
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.environment import Environment, marks_of
@@ -124,7 +125,8 @@ def compare_component_test(project: Any, params: dict[str, Any]) -> list[dict]:
                 raise refused(f'the tests and {field} have no two lines in common, so nothing can be '
                               'compared; give the FRFs lines in the band of both', detail=of_param('field'))
             of = _of_frfs(project, frfs)
-            found = ct.findings(rows, tests, names[0], field, frfs, of, service, params['exponent'])
+            found = [*ct.findings(rows, tests, names[0], field, frfs, of, service, params['exponent']),
+                     *_notches(project, names, frfs)]
         notes = [*dict.fromkeys(note for test in tests for note in test.notes), lasts,
                  *(said.replace('The peaks are read over', f'{name} is taken to last')
                    for name, (_seconds, said) in zip(names, times, strict=True) if said)]
@@ -147,8 +149,22 @@ def compare_component_test(project: Any, params: dict[str, Any]) -> list[dict]:
         _table(rows, names), *_curves(project, tests, field, points, rows), *mimo._said(found, notes)]
 
 
+def _notches(project: Any, names: Sequence[str], frfs: str) -> list[SpecifyFinding]:
+    """Where the profile behind a single-axis test is over its limit at a resonance the FRFs show."""
+    out = []
+    for name in names:
+        channels, pair = set(map(str, project[name].response_dof)), shaped_over(project, name)
+        if pair is None or len(channels) != 1:
+            continue
+        profile, limit = pair
+        out += filled(project[profile], project[limit], limit,
+                      ct.resonances(project[frfs], next(iter(channels))), f'read from {frfs}')
+    return out
+
+
 def _verdict(rows: Sequence[ct.Beside], found: Sequence[SpecifyFinding], many: int) -> str:
     what = 'The tests' if many > 1 else 'The test'
+    found = [each for each in found if each.channel_name]
     if not found:
         return f'{what} came within {ct.APART_DB:g} dB of the field in every band at every point compared'
     return (f'{what} came more than {ct.APART_DB:g} dB from the field at '

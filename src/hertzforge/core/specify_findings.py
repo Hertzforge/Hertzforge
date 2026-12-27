@@ -120,6 +120,8 @@ ACTIONS: dict[str, str] = {
     'none_there': 'Leave the cross terms there at none.',
     'accept_approximate': 'Keep the nearest independent drives\' cross terms.',
     'change_levels': 'Change the levels.',
+    'hold_response': 'Carry a ceiling on the response at a point of the component.',
+    'fewer_controls': 'Control at fewer points.',
     'change_setup': 'Change the setup the drives act through.',
     'hold_cap': 'Hold the levels at the cap.',
     'accept_unchecked': 'Accept, by name, that nothing checks it.',
@@ -222,7 +224,8 @@ SEVERITY_OF: dict[str, str] = {
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
     'axes_not_together': 'note',
     'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
-    'component_test_apart': 'look', 'mass_loading_corrected': 'note',
+    'component_test_apart': 'look', 'mass_loading_corrected': 'note', 'shape_fills_notch': 'look',
+    'coherence_from_map': 'look',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -543,6 +546,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'component_test_apart': ('Component test misses or exceeds the field at a response point', 'keep',
                              ('change_levels',), False),
     'mass_loading_corrected': ('Corrected for a load by a model', 'keep', (), False),
+    'shape_fills_notch': ('Shape fills a notch the component makes', 'keep', ('hold_response',), False),
+    'coherence_from_map': ('Coherence set by the map, not the data', 'keep',
+                           ('fewer_controls', 'drop_cross_terms'), False),
     # a spectrum in octave bands, and a level carried past the data
     'end_bands_left_out': ('End bands left out', 'keep', (), False),
     'end_bands_not_known': ('End bands not checked', 'keep', (), False),
