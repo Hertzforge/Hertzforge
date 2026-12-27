@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core import persons_notches as pn
 from hertzforge.core import sine_environment as sn
 from hertzforge.core import sine_profile as sp
 from hertzforge.core import sweep_reach as reach
@@ -683,7 +684,8 @@ def notch_sine(project: Any, params: Resolved) -> list[dict]:
                                                  'Notched'), made, dofs, 'notch_sine',
                       f'{name}, notched: {params["why"].strip()}',
                       **({} if by_hand else {'function': params['function']}))
-        step.quality = [{'record': name, **_keys(made)}]
+        step.quality = [{'record': name, **_keys(made), pn.KEPT: pn.levels_kept(
+            project[added], [(each['low_hz'], each['high_hz']) for each in new])}]
         put_findings(step, name, [found, *unjudged])
         step.note = ' '.join([f'Notched: {params["why"].strip()}.',
                               *filter(None, [taken.note()])])
