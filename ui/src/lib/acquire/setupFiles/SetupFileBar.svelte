@@ -61,8 +61,10 @@
 
 	async function show(which: 'save' | 'setup' | 'run' | 'seed') {
 		files.refused = null;
+		// with a seed or a setup waiting the list behind it is not on screen: this press asks for it
+		const listed = open === which && !files.seedPending && !files.pending;
 		if (!(await files.cancel())) return;
-		open = open === which ? null : which;
+		open = listed ? null : which;
 		if (open === 'save' && !files.saveName) files.saveName = host.title();
 		if (open === 'seed') await files.refreshSeeds();
 		else if (open) await files.refresh();
@@ -110,7 +112,8 @@
 		await settle();
 	}
 	async function putAway() {
-		await files.cancel();
+		// Cancel puts the list away with what came from it, so the next press opens it
+		if (await files.cancel()) open = null;
 		await settle();
 	}
 	/** Stop waiting for the seed this screen was opened for, or for the one just picked. */
