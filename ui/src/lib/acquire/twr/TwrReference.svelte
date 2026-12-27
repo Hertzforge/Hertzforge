@@ -15,6 +15,7 @@
 	import NumberField from '../NumberField.svelte';
 	import TwrKinematics from './TwrKinematics.svelte';
 	import { DETRENDS } from './twrSetup';
+	import { atWaveform, waveformHome } from './waveformHome';
 	import type { TwrStore } from './twrStore.svelte';
 
 	interface Props {
@@ -175,7 +176,7 @@
 				<div class="wide" data-testid="twr-coverage"><dt>Reachable by the correction</dt><dd class="num">{n(c.fraction * 100)}% of the section's energy, {c.band_hz[0]} to {c.band_hz[1]} Hz above {c.ref_floor_db} dB under its peak; an error floor of {n(c.error_floor_pct, 3)}%</dd></div>
 			</dl>
 			<TwrKinematics kinematics={prepared.derived.kinematics} feasibility={prepared.derived.feasibility} unit={twr.unit} />
-			{#each prepared.views as v, i (i)}<div class="plot" data-testid="twr-preview-view-{i}"><ViewRenderer view={v} minHeight={150} lowLine={bothSides(v)} /></div>{/each}
+			{#each prepared.views.map((v) => atWaveform(v, waveformHome(g))) as v, i (i)}<div class="plot" data-testid="twr-preview-view-{i}"><ViewRenderer view={v} minHeight={150} lowLine={bothSides(v)} /></div>{/each}
 			<p class="aq-small aq-muted">Prepared by the control service from the stored reference: a computation, never a measurement. Identification can only lower the reachable share, by its coherence.</p>
 		{:else if previewState === 'error'}
 			<p class="aq-small warnline" role="status">{twr.previewError}</p>

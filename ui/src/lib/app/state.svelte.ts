@@ -3549,7 +3549,7 @@ export class AppState {
 			const chs = (this.mimoTwr.served?.config ?? this.mimoTwr.wire).channels;
 			const of = (role: string) => chs.filter((c) => c.role === role).map((c) => c.channel);
 			return chs.length ? { controls: of('control'), drives: of('drive'), limits: of('limit') } : null;
-		});
+		}, () => this.mimoTwr.status?.grid ?? null);
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,
@@ -3579,7 +3579,7 @@ export class AppState {
 			setupTitle: () => this.twr.status?.title ?? (config.popout ? null : this.twr.setup.title),
 			showing: () => twrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'twr' && this.twr.step === 'run'),
 			page: twrPopout ? config.page : null
-		});
+		}, () => this.twr.status?.grid ?? null);
 		const explorerPopout = config.popout && config.popoutTest === 'explorer';
 		this.explorerViews = new ExplorerViewsState(this.control, {
 			setupTitle: () => this.explorer.status?.title ?? (config.popout ? null : this.explorer.setup.title),

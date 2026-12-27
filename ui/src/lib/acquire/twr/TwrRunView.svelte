@@ -93,7 +93,7 @@
 		<LawLine law={status?.law} testid="twr-run-law" />
 		<TwrLevelCard {status} gatePct={twr.gatePct} {compact} />
 	{:else if kind === 'plays'}
-		<TwrPlayTable plays={twr.plays} law={twr.runLaw} record={twr.record} busy={twr.recordBusy} ontoggle={(i) => void twr.toggleRecord(i)} />
+		<TwrPlayTable plays={twr.plays} law={twr.runLaw} record={twr.record} grid={twr.status?.grid ?? null} busy={twr.recordBusy} ontoggle={(i) => void twr.toggleRecord(i)} />
 	{/if}
 {/snippet}
 
