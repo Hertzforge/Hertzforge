@@ -364,6 +364,17 @@ async fn an_empty_correction_band_is_refused_and_a_clip_over_the_ceiling_warned_
         .map(|i| i["reason"].as_str().unwrap())
         .collect();
     assert!(reasons.contains(&"clip_above_ceiling"), "{r}");
+    // a gate under the least error the band can reach can never be met
+    let mut fine = config(&sha, "auto", true);
+    fine["schedule"]["gate_pct"] = json!(0.001);
+    let r = c.ok("twr.configure", json!({"config": fine})).await;
+    let floor = r["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["reason"] == "error_floor_over_gate")
+        .unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(floor["field"], "correction.band_hz", "{r}");
     let mut at = config(&sha, "auto", true);
     at["limits"]["drive_vpk_ceiling"] = json!(5);
     at["limits"]["drive_clip_vpk"] = json!(5);

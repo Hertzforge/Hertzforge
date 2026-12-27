@@ -769,8 +769,12 @@ impl Actor {
     /// What the run now corrects by, identified or taken from a model, or why it has
     /// nothing: on to the review or the seed.
     fn identified(&mut self, r: Result<Identified, MethodError>) {
-        if r.is_ok() {
-            self.prerun_checks();
+        if let Ok(found) = &r {
+            let coverage = match found {
+                Identified::Done { facts, .. } => facts.coverage,
+                _ => None,
+            };
+            self.prerun_checks(coverage);
         }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
@@ -1604,11 +1608,18 @@ impl Actor {
         Some(ordinal)
     }
 
-    /// The pre-run checks, once the identification is done: none applies to a
-    /// replication yet (its drive is predicted only once the law is seeded), and
-    /// the state and the log say so.
-    fn prerun_checks(&mut self) {
-        let checks = vec![crate::prerun::none_apply("time waveform replication")];
+    /// The pre-run checks, once the identification is done: the least error the run
+    /// can reach against its gate, and the full-level drive against its ceiling.
+    fn prerun_checks(&mut self, coverage: Option<f64>) {
+        let cfg = &self.plan.cfg;
+        let checks = crate::prerun::twr::checks(&crate::prerun::twr::TwrFacts {
+            coverage,
+            band_hz: cfg.shape.band(cfg.sysid_band_hz),
+            gate_pct: cfg.gate_pct,
+            predicted_vpk: self.engine.full_level_vpk(),
+            ceiling_vpk: cfg.drive_vpk_ceiling,
+            auto: cfg.mode == TwrRunMode::Auto,
+        });
         self.shared.add_log_data(
             "feasibility",
             crate::prerun::log_text(&checks),

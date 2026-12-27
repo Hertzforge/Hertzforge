@@ -26,9 +26,9 @@ describe('the pre-run checks list', () => {
 });
 
 describe('the mock services pre-run checks', () => {
-	it('give every module at least one check, and a module with none says so', () => {
+	it('give every module at least one check, and TWR reads its error floor', () => {
 		for (const m of ['random', 'sine', 'shock', 'srs', 'mixed', 'twr'] as const) expect(mockChecks(m).length).toBeGreaterThan(0);
-		expect(mockChecks('twr')).toEqual([expect.objectContaining({ code: 'none_apply', severity: 'info' })]);
+		expect(mockChecks('twr')).toEqual([expect.objectContaining({ code: 'error_floor', severity: 'info' })]);
 	});
 
 	it('sit beside the verdict from arm, and only once the run is armed', () => {

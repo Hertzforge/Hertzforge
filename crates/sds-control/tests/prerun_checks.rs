@@ -417,9 +417,10 @@ async fn an_srs_review_hold_reports_the_band_coverage() {
     stop_and_read_the_record(&mut c, "srs", &checks).await;
 }
 
-/// Time waveform replication has no pre-run check yet; its review hold says so.
+/// Time waveform replication's review hold gives the reference's error floor beside the gate, and
+/// the drive the program is predicted to ask for beside the ceiling.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_twr_review_hold_says_no_check_applies() {
+async fn a_twr_review_hold_gives_the_error_floor_and_the_predicted_drive() {
     let schema = Schema::load();
     let mut o = options(
         FixedScanner(Err(StationBuildError::NiDriverUnavailable(
@@ -460,7 +461,11 @@ async fn a_twr_review_hold_says_no_check_applies() {
     let review = module_state(&mut c, "twr", "review").await;
     schema.assert_valid(&review, Some("twrState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["none_apply"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["error_floor", "drive_headroom"],
+        "{review}"
+    );
     assert_eq!(checks[0]["severity"], "info", "{checks}");
     stop_and_read_the_record(&mut c, "twr", &checks).await;
 }

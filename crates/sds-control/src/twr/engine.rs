@@ -213,6 +213,11 @@ pub trait TwrEngine: Send {
     fn set_level(&mut self, to: LevelMove) -> Result<f64, MethodError>;
     /// The drive in force's peak at `level_db`, volts, once seeded.
     fn predicted_vpk_at(&self, level_db: f64) -> Option<f64>;
+    /// The peak of the full-level drive the identification predicts, volts, before the
+    /// law is seeded: what an automatic run is refused on when it is over the ceiling.
+    fn full_level_vpk(&self) -> Option<f64> {
+        None
+    }
     /// Hold the law's corrections off, or resume them.
     fn freeze(&mut self, frozen: bool);
     /// The controlled stop: nothing more plays.
@@ -658,7 +663,33 @@ pub(crate) fn noise_words(target: &[f64], achieved: &[f64], gate_pct: f64) -> St
     )
 }
 
+/// A drive refused at the ceiling, for a person: what was over what, that it did not
+/// play, and what to change. Other trips keep the core's words.
+fn trip_words(t: &TwrTrip, message: String) -> String {
+    let TripKind::DriveVpk {
+        vpk,
+        ceiling_vpk,
+        predicted,
+    } = &t.kind
+    else {
+        return message;
+    };
+    format!(
+        "{} peaks at {} V, over the drive ceiling of {} V, so it was not played. A lower \
+         reference scale or level needs less drive; raise the ceiling, under Limits, only if the \
+         amplifier and the shaker take it.",
+        if *predicted {
+            "The full-level drive the identification predicts"
+        } else {
+            "The next drive"
+        },
+        num(sig(*vpk, 4)),
+        num(sig(*ceiling_vpk, 4)),
+    )
+}
+
 pub fn end_of_trip(t: &TwrTrip, message: String) -> EngineEnd {
+    let message = trip_words(t, message);
     let trip = |facts| {
         Some(Trip {
             facts,
@@ -1212,6 +1243,10 @@ impl TwrEngine for ServiceEngine {
         let now = svc.status().level_db;
         svc.drive_in_force_vpk()
             .map(|v| v * 10f64.powf((level_db - now) / 20.0))
+    }
+
+    fn full_level_vpk(&self) -> Option<f64> {
+        self.svc.as_ref()?.predicted_full_level_vpk()
     }
 
     fn freeze(&mut self, frozen: bool) {

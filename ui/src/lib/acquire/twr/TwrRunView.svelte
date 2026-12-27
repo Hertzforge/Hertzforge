@@ -13,6 +13,7 @@
 	import ModelRun from '../model/ModelRun.svelte';
 	import LawLine from '../pulse/LawLine.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
+	import { TWR_TRIP_WORDS } from './twrWords';
 	import RunLine from '../pulse/RunLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
@@ -78,6 +79,8 @@
 	<ModelRun model={twr.model} {compact} />
 	{#if status?.state === 'held'}
 		<RunLine tone="warn" testid="twr-held" head="Held at the Coherence Check" msg="The identification's mean coherence stayed under its floor, so nothing drives. New Run releases the hold; raise the identification drive in the setup first if it was too low." />
+	{:else if status?.state === 'finished' && status.end?.trip}
+		<RunLine tone="warn" testid="twr-ended-by" head={TWR_TRIP_WORDS[status.end.trip.kind]} msg={status.end.message} />
 	{/if}
 {/snippet}
 

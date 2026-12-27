@@ -1447,6 +1447,19 @@ impl WireTwr {
                 ));
             }
         }
+        if let Some((_, _, preview)) = &shaped {
+            if preview.error_floor_pct() > self.gate_pct && r.errors.is_empty() {
+                r.warnings.push(Item::field(
+                    "error_floor_over_gate",
+                    "correction.band_hz",
+                    crate::prerun::twr::floor_over_gate(
+                        preview.coverage,
+                        preview.band_hz,
+                        self.gate_pct,
+                    ),
+                ));
+            }
+        }
         if let Some((stored, _, preview)) = &shaped {
             if preview.grid.fs_hz != stored.fs_hz && r.errors.is_empty() {
                 r.warnings.push(Item::field(
