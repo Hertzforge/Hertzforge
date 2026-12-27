@@ -533,6 +533,11 @@ def _stretched(held: Mapping[str, Any], shapes: ShapesAt, high: float,
     return out
 
 
+#: said wherever a modal band's check with a gauge left out is reported
+NOT_A_BOUND = ('Leaving a gauge out checks the map at the gauges; it does not bound the error at '
+               'a point that carries none')
+
+
 def check_said(conditions: Mapping[str, Any]) -> str:
     """How a modal band came out when each point of gauges was left out in turn, in words."""
     held = conditions.get('left_out_check') or {}

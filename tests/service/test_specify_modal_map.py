@@ -159,6 +159,9 @@ def test_the_check_is_held_where_a_matrix_is_given_and_not_checked_is_said_where
         check = band['conditions']['left_out_check']
         assert check['status'] == 'pass' and check['worst_db'] < 0.01
     assert good.read('check')['name'] == 'Field'
+    # a pass is at the gauges, and the product says it is no bound at a point with no gauge
+    mapped(p, 'Good')
+    assert any('does not bound the error' in each for each in last(p)['quality'][0]['notes'])
     # one gauge that moves as no mode does, from 900 Hz up: the bands there fail and are made
     p.add('Local', psd_of(FIELD_F, local(p, '15Z+', 900.0, 1e3), GAUGES))
     name = made(p, name='Local Map', check='Local', allowed_db=3.0)

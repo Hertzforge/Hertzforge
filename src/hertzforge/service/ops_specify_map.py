@@ -745,6 +745,9 @@ def _map_one(project: Any, held: cm.ComponentMap, map_name: str, name: str) -> _
         held.checked(top, first), held.lab_said(top, first))))
     notes += out.notes + [f'{cm.span_said(each["low"], each["high"])}: {held.past(each, top)}'
                           for each in here if held.past(each, top)]
+    if held.checked(top, first):
+        # a simulated case passed two bands whose worst target was 8.2 dB off
+        notes.append(cm.NOT_A_BOUND)
     made = mimo._marked(project, mimo._object_like(
         project[name], out.frequency, out.density, held.targets,
         f'{name} at the component by {map_name}', mimo._label(project, [name])), [name],

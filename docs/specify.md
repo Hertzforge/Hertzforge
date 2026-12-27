@@ -1415,7 +1415,8 @@ Where the gauges give no one answer, the band takes a Tikhonov weight or fewer m
 
 Name a matrix of the event to check it with: each point of gauges is left out in turn, and the map holds how
 each band came out. Without one, the map says it was not checked that way. A band that fails is made and
-marked, and not refused.
+marked, and not refused. A band that passes was checked at the gauges, which does not bound the error at a
+point that carries none; Check Map Against the Lab Test does that where the lab test has gauges there.
 
 The interface's motions come from the interface points the shapes have, with a rigid body fitted to those
 points. Two such points, or points in a line, give fewer motions, and the map says which.
