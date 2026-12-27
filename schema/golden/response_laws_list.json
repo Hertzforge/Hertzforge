@@ -10,7 +10,7 @@
     "name": "pseudo-inverse, closed loop",
     "version": "1.2.0",
     "author": "Hertzforge",
-    "summary": "Starts from the regularized pseudo-inverse drive, then each loop corrects a lower-triangular factor of the reference from the measured error (Smallwood's coupling-matrix correction), autospectra first in channel order, each factor diagonal and each drive PSD held to a per-loop limit, the sources held to the plant's rank. Every drive is positive semi-definite by construction.",
+    "summary": "Starts from the regularized pseudo-inverse drive, then each loop corrects a lower-triangular factor of the reference from the measured error (Smallwood's coupling-matrix correction), autospectra first in channel order, each factor diagonal and each drive PSD held to a per-loop limit, the sources held to the system's rank. Every drive is positive semi-definite by construction.",
     "sha256": null,
     "check": {
      "status": "built_in",
@@ -24,7 +24,7 @@
      {
       "key": "regularization",
       "label": "Regularization",
-      "help": "How the inverse of the plant treats weak directions. Truncated drops singular values below the amount times the largest; Tikhonov damps every one with the amount times the largest as the damping; none inverts every singular value above the numerical floor.",
+      "help": "How the inverse of the system treats weak directions. Truncated drops singular values below the amount times the largest; Tikhonov damps every one with the amount times the largest as the damping; none inverts every singular value above the numerical floor.",
       "kind": "choice",
       "options": [
        "truncated",
@@ -80,7 +80,7 @@
      {
       "key": "rank_tolerance",
       "label": "Rank tolerance",
-      "help": "Singular values of the plant above this fraction of the largest count toward its rank. The reference factor keeps no more independent sources than the rank.",
+      "help": "Singular values of the system above this fraction of the largest count toward its rank. The reference factor keeps no more independent sources than the rank.",
       "kind": "number",
       "unit": "",
       "min": 0,
@@ -91,7 +91,7 @@
      {
       "key": "weighting",
       "label": "Error weighting",
-      "help": "How the least-squares inverse weighs each control's error when there are more controls than drives: equally, or relative to its reference PSD so a quiet control counts as much as a loud one. No effect on a square plant.",
+      "help": "How the least-squares inverse weighs each control's error when there are more controls than drives: equally, or relative to its reference PSD so a quiet control counts as much as a loud one. No effect on a square system.",
       "kind": "choice",
       "options": [
        "none",
@@ -141,14 +141,14 @@
       "key": "condition",
       "label": "Condition number",
       "unit": "",
-      "help": "Largest over smallest singular value of the plant on each line (weighted when the law weights). 0 out of band; 1e300 on a singular line.",
+      "help": "Largest over smallest singular value of the system on each line (weighted when the law weights). 0 out of band; 1e300 on a singular line.",
       "layout": "per_line"
      },
      {
       "key": "kept",
       "label": "Singular values kept",
       "unit": "",
-      "help": "How many singular values of the plant the inverse used on each line.",
+      "help": "How many singular values of the system the inverse used on each line.",
       "layout": "per_line"
      },
      {

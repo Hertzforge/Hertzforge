@@ -115,6 +115,11 @@ pub struct Reading {
     pub one_gauge: String,
     /// The gauges judged on too few lines, by name, when there are any.
     pub gauges_short: Option<String>,
+    /// The bands that could not be judged, in words, when there are any. The verdict is of the
+    /// others, and a model is not renewed from a burst that has them.
+    pub bands_aside: Option<String>,
+    /// The resonance that moved, in words, when the bands alone would have read current.
+    pub moved: Option<String>,
     /// A response read far over the model's prediction and ended the burst, in words.
     pub over_prediction: Option<String>,
     /// A limit of the test that a response reached and that ended the burst, in words.
@@ -175,9 +180,15 @@ impl Reading {
             added_up: self.changed() && refresh.judged() && !refresh.changed(),
             since: (!self.changed() && refresh.changed()).then(|| named.content_hash.clone()),
         };
+        // One burst, whichever it is read against.
+        let (mut used, other) = match by_measured {
+            true => (self, refresh),
+            false => (refresh, self),
+        };
+        used.bands_aside = used.bands_aside.or(other.bands_aside);
         Reading {
             both: Some(both),
-            ..if by_measured { self } else { refresh }
+            ..used
         }
     }
 
@@ -556,7 +567,7 @@ impl<B> Hold<B> {
                 let words = "The model was checked, and the run ended before it took the model.";
                 return Decision::Write(Outcome {
                     kind: CheckKind::BeforeTest,
-                    message: and_both(with(words, &r.gauges_short, &reasons), &both),
+                    message: and_both(with(words, &r, &reasons), &both),
                     action: Action {
                         note: both,
                         ..action(ActionKind::Recorded)
@@ -567,7 +578,7 @@ impl<B> Hold<B> {
             (Some(mode), Some(burst)) => {
                 let (kind, message, why) = goes_on(r.verdict, mode, r.as_the_model);
                 self.state = State::Taking;
-                let mut message = and_both(with(message, &r.gauges_short, &reasons), &both);
+                let mut message = and_both(with(message, &r, &reasons), &both);
                 // The answer to an earlier burst of this run is written now that the model is
                 // used, and closes the hold that burst left.
                 let by_person = self.answered.take();
@@ -673,7 +684,7 @@ impl<B> Hold<B> {
                 _ => resonance(),
             });
         }
-        let mut message = with(message, &r.gauges_short, &reasons);
+        let mut message = with(message, &r, &reasons);
         let mut note = in_words(&reasons);
         // With a refresh, the words of both readings say it.
         if let Some(v) = r.would_read.filter(|_| !not_judged && both.is_none()) {
@@ -792,13 +803,13 @@ impl<B> Hold<B> {
                 });
                 let words = "The burst after the run could not be judged, so it is played once \
                              more.";
-                let message = with(words, &r.gauges_short, &found);
+                let message = with(words, &r, &found);
                 return Decision::Repeat(outcome(ActionKind::BurstRepeated, message, note));
             }
             let words =
                 "The check after the run could not be judged. Look at the setup before the \
                          next run.";
-            let message = with(words, &r.gauges_short, &found);
+            let message = with(words, &r, &found);
             self.because = Some((found, message.clone()));
             return Decision::Write(outcome(ActionKind::StoppedForPerson, message, note));
         }
@@ -827,29 +838,37 @@ impl<B> Hold<B> {
                 "The run is complete, and the check after it found a change. The model is not \
                  renewed, and the next run that would use it holds until a person acknowledges \
                  this with a reason.",
-                &r.gauges_short,
+                &r,
                 &found,
             );
             let note = format!("{}; {since}", in_words(&found));
             self.because = Some((found, message.clone()));
             return Decision::Write(outcome(ActionKind::StoppedForPerson, message, note));
         }
-        // Only a drift that every gauge was judged for is a new state of the article.
+        // Only a drift that every gauge and band was judged for is a new state of the article: a
+        // refresh is one measurement, so it cannot keep the stored response in some bands.
         // A renewed model has a ledger of its own, and would leave behind a hold that no
         // person has answered.
         let open = !r.earlier_hold.is_empty() && self.acknowledged.is_none();
-        let renew =
+        let drifted =
             r.verdict == Verdict::Drifted && !r.as_the_model && r.gauges_short.is_none() && !open;
+        let renew = drifted && r.bands_aside.is_none();
         let (kind, words) = if renew {
             (
                 ActionKind::BurstRefresh,
                 "Checked after the run. The response has drifted from the model by a little, so \
                  this burst is kept beside the model as its refresh.",
             )
+        } else if drifted {
+            (
+                ActionKind::Recorded,
+                "Checked after the run. The response has drifted from the model by a little, and \
+                 not every band could be judged, so no refresh of the model is made of this burst.",
+            )
         } else {
             (ActionKind::Recorded, "Checked after the run and recorded.")
         };
-        let words = with(words, &r.gauges_short, &found);
+        let words = with(words, &r, &found);
         let message = match &r.both {
             Some(_) => format!("{words} Here, {since}."),
             None => format!(
@@ -979,11 +998,20 @@ impl<B> Hold<B> {
     }
 }
 
-/// The message with the gauges that could not be judged and the reasons.
-fn with(message: &str, short: &Option<String>, reasons: &[HoldReason]) -> String {
+/// The message with the resonance that moved, the gauges that could not be judged and the
+/// reasons.
+fn with(message: &str, r: &Reading, reasons: &[HoldReason]) -> String {
     let mut out = message.to_owned();
-    if let Some(names) = short {
+    if let Some(moved) = &r.moved {
+        out.push_str(&format!(" {moved}."));
+    }
+    if let Some(names) = &r.gauges_short {
         out.push_str(&format!(" Too few lines could be judged at {names}."));
+    }
+    // Of a check that was not judged it is the reason, and is said there.
+    if let Some(bands) = r.bands_aside.as_ref().filter(|_| r.judged()) {
+        let (first, rest) = bands.split_at(1);
+        out.push_str(&format!(" {}{rest}.", first.to_uppercase()));
     }
     if !reasons.is_empty() {
         out.push_str(&format!(" Here, {}.", in_words(reasons)));
@@ -1016,7 +1044,7 @@ fn unjudged(r: &Reading) -> HoldReason {
             words.unwrap_or_else(|| "a gauge could not be used".into()),
         );
     }
-    let words = r.not_judged.clone();
+    let words = r.not_judged.clone().or_else(|| r.bands_aside.clone());
     (
         "burst_not_judged",
         words.unwrap_or_else(|| "the burst was too short or too noisy".into()),
@@ -1138,6 +1166,8 @@ mod tests {
             alarms,
             one_gauge: "channel 2 (Arm)".into(),
             gauges_short: None,
+            bands_aside: None,
+            moved: None,
             over_prediction: None,
             limit_reached: None,
             not_judged: None,
@@ -1673,6 +1703,53 @@ mod tests {
         };
         let r = by(far, quiet(Verdict::ComparedOnly));
         assert_eq!(hold(Mode::Step, SetupState::OtherUnit).goes_on(&r), None);
+    }
+
+    /// A refresh is one measurement, so it cannot keep the stored response in the bands noise
+    /// could make: nothing is refreshed, and the words say why and name them.
+    #[test]
+    fn a_drift_with_bands_that_could_not_be_judged_refreshes_nothing() {
+        let bands = "the 40 Hz band could not be judged: noise alone could make it";
+        let aside = |verdict| Reading {
+            bands_aside: Some(bands.into()),
+            ..read(verdict, NONE)
+        };
+        let named = Named {
+            seq: 1,
+            run_uid: "run-1".into(),
+            at_unix: 0.0,
+            content_hash: "sha256:1".into(),
+            folder: "bracket-after-run-1".into(),
+        };
+        let against_a_refresh =
+            aside(Verdict::Drifted).by_both(Some((&named, read(Verdict::Drifted, NONE))));
+        for r in [aside(Verdict::Drifted), against_a_refresh] {
+            let mut h: Hold<u8> = Hold::new(Mode::Compare, SetupState::Same, true);
+            h.begun_after();
+            let Decision::Write(out) = h.judged_after(r, None) else {
+                panic!("nothing was written")
+            };
+            assert_eq!(out.action.kind, ActionKind::Recorded);
+            assert!(out.message.contains("no refresh"), "{}", out.message);
+            assert!(
+                out.message.contains("The 40 Hz band could not"),
+                "{}",
+                out.message
+            );
+        }
+        // A check that goes on says it, and one that was not judged gives it as the reason.
+        let mut h = hold(Mode::Step, SetupState::Same);
+        assert!(matches!(
+            check(&mut h, aside(Verdict::Current)),
+            Decision::Take(7)
+        ));
+        let said = h.taken(true).unwrap().message;
+        assert!(said.contains("The 40 Hz band could not"), "{said}");
+        let mut h = hold(Mode::Step, SetupState::Same);
+        let Decision::Repeat(out) = check(&mut h, aside(Verdict::NotJudgedBurst)) else {
+            panic!("a burst that was not judged is repeated")
+        };
+        assert!(out.message.contains(bands), "{}", out.message);
     }
 
     /// Every test ends 0.06 from the refresh before it and 0.013 further from the

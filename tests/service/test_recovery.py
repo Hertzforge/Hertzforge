@@ -7,14 +7,20 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pathlib
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 from websockets.asyncio.client import connect
 
 from hertzforge.core.environment import Environment
+from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.io import atomic
 from hertzforge.io.atomic import FileChanged
 from hertzforge.project import Project
@@ -179,6 +185,76 @@ def test_a_recovery_copy_is_no_line_of_the_projects_script(tmp_path):
     assert project.journal == before and project.file is None
 
 
+def test_a_step_taken_while_the_copy_is_written_keeps_its_line(tmp_path, monkeypatch):
+    """The copy is held inside its write while another thread runs a verb. The service decides by
+    the journal whether an operation changed the project, so a line lost is work not kept."""
+    project = Project('Held')
+    project.new_environment('Life')
+    before = list(project.journal)
+    writing, go_on = threading.Event(), threading.Event()
+    write = Project._write
+
+    def held(self, *args, **kwargs):
+        writing.set()
+        assert go_on.wait(30)
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Project, '_write', held)
+    with ThreadPoolExecutor(1) as pool:
+        copy = pool.submit(recovery.write_copy, project, str(tmp_path / 'a.recovery.hforge'))
+        try:
+            assert writing.wait(30)
+            project.new_environment('Cruise')
+        finally:
+            go_on.set()
+        copy.result()
+    assert project.journal == [*before, "project.new_environment('Cruise')"]
+
+
+def test_a_report_edited_while_a_copy_waits_its_turn_is_in_the_copy(places):
+    """The copy of the step before waits for the project, and the edit waits behind it."""
+    data, _home = places
+    service = Service()
+
+    async def waiting(lock, count):
+        for _ in range(2000):
+            if len(lock._waiters or ()) == count:
+                return
+            await asyncio.sleep(0.005)
+        raise AssertionError(f'{count} never waited for the project')
+
+    async def run():
+        async with await start(service, port=0) as server:
+            port = server.sockets[0].getsockname()[1]
+            async with connect(f'ws://127.0.0.1:{port}', max_size=None) as socket:
+                await socket.recv()
+                client = Client(socket)
+                await client.call('project.claim', {'session': 'page'})
+                await client.call('project.new', {'title': 'Bracket'})
+                page = service.pages['page']
+                page.project.project.add('Report', Report('Report', [
+                    {'kind': 'text', 'text': 'Before'}]))
+                page.project.modified = True
+                lock = page.project_lock
+                async with lock:
+                    page.set_aside()
+                    await waiting(lock, 1)
+                    edit = asyncio.create_task(client.call('report.operate', {
+                        'name': 'Report', 'op': 'text', 'at': 0,
+                        'value': 'After'}))
+                    await waiting(lock, 2)
+                await edit
+                while service.writing:
+                    await asyncio.gather(*service.writing)
+                (copy,) = (json.loads(pathlib.Path(each).read_text())['copy']
+                           for each in files(data) if each.endswith('.json'))
+                return Project.open(copy)['Report'].blocks[0]['text']
+
+    held = asyncio.run(asyncio.wait_for(run(), 60))
+    service.close()
+    assert held == 'After'
+
+
 def test_a_restored_copy_is_not_saved_over_what_another_window_saved(places, tmp_path):
     file = str(tmp_path / 'Bracket.hforge')
     mine = Project('Bracket')
@@ -308,6 +384,8 @@ def test_a_module_of_tests_leaves_none_of_its_own_copies_and_nobody_elses(places
 SERVICE = """
 import sys, time
 from hertzforge.core.environment import Environment
+from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.project import Project
 from hertzforge.service import acting, recovery
 file, who = sys.argv[1:]
@@ -455,5 +533,82 @@ def test_an_offered_copy_says_what_it_holds(places):
     left(client)
     (copy,) = recovery.found()
     assert copy['last_step'] == 'Combine Sources, in Record'
-    assert copy['title'] in copy['said'] and copy['at'] in copy['said']
+    assert copy['title'] in copy['said']
+    # the sentence is on the reader's clock; `at` is in UTC, which the page turns to its own
+    assert when_said(datetime.fromisoformat(copy['at'].replace(' UTC', '+00:00')).isoformat()) \
+        in copy['said'] and copy['at'].endswith(' UTC')
     assert 'The last step done in it is Combine Sources, in Record.' in copy['said']
+
+
+@pytest.mark.parametrize('closed', ['tab', 'broken'])
+@pytest.mark.parametrize('action', ['restore', 'discard'])
+def test_a_page_opened_again_is_offered_the_work_at_once(places, closed, action):
+    """A tab closed with unsaved work and a new one opened a moment later: the project is still held
+    for a reload, and the new page is offered it then, not after the time a reload may take."""
+    data, _home = places
+
+    async def run():
+        service = Service()
+        async with await start(service, port=0) as server:
+            url = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+            async with connect(url, max_size=None) as open_still:
+                await open_still.recv()
+                other = Client(open_still)
+                await other.call('project.claim', {'session': 'other'})
+                socket = await connect(url, max_size=None)
+                await socket.recv()
+                client = Client(socket)
+                await client.call('project.claim', {'session': 'closed'})
+                await an_environment(client)
+                assert (await other.call('project.recovery'))['copies'] == [], 'it is open there'
+                # no wait for the copy: a tab is closed as soon as the last step is answered
+                if closed == 'tab':
+                    await socket.close(1001)
+                else:
+                    socket.transport.abort()
+                while 'closed' not in service.kept:
+                    await asyncio.sleep(0.01)
+            async with connect(url, max_size=None) as new:
+                await new.recv()
+                page = Client(new)
+                assert await page.call('project.claim', {'session': 'new'}) == {'project': None}
+                (copy,) = (await page.call('project.recovery'))['copies']
+                summary = (await page.call('project.recover', {'id': copy['id'], 'action': action})
+                           )['project']
+                assert [each['name'] for each in summary['objects']] == (
+                    ['Life'] if action == 'restore' else [])
+                assert (await page.call('project.recovery'))['copies'] == []
+                assert 'closed' not in service.kept, 'one page has it, and no other takes it back'
+        service.close()
+
+    asyncio.run(asyncio.wait_for(run(), 60))
+    assert len([each for each in files(data) if each.endswith('.recovery.hforge')]) == (
+        1 if action == 'restore' else 0)
+
+
+def test_a_page_that_reloads_still_takes_its_own_project_back_beside_an_offer(places):
+    """What is offered to another page is still the reloaded page's, until someone takes it."""
+    async def run():
+        service = Service()
+        async with await start(service, port=0) as server:
+            url = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+            socket = await connect(url, max_size=None)
+            await socket.recv()
+            client = Client(socket)
+            await client.call('project.claim', {'session': 'page'})
+            await an_environment(client)
+            await socket.close(1001)
+            while 'page' not in service.kept:
+                await asyncio.sleep(0.01)
+            async with connect(url, max_size=None) as other, connect(url, max_size=None) as again:
+                await other.recv()
+                await again.recv()
+                (copy,) = (await Client(other).call('project.recovery'))['copies']
+                back = (await Client(again).call('project.claim', {'session': 'page'}))['project']
+                assert [each['name'] for each in back['objects']] == ['Life'] and back['modified']
+                gone = await Wire.call(Client(other), 'project.recover',
+                                       {'id': copy['id'], 'action': 'discard'})
+                assert gone['error']['code'] == 'not_found', 'it is open in its own page again'
+        service.close()
+
+    asyncio.run(asyncio.wait_for(run(), 60))

@@ -132,6 +132,18 @@ pub struct WirePart {
     pub body: WireBody,
 }
 
+impl WireBody {
+    /// A tone's or a narrowband's schedule.
+    fn schedule(&self) -> Option<&WireSchedule> {
+        match self {
+            WireBody::Tone { schedule, .. } | WireBody::Narrowband { schedule, .. } => {
+                Some(schedule)
+            }
+            WireBody::Floor | WireBody::Unknown(_) => None,
+        }
+    }
+}
+
 impl WirePart {
     pub fn kind(&self) -> &str {
         match &self.body {
@@ -1087,6 +1099,54 @@ impl WireMixed {
         }
     }
 
+    /// When a tone or narrowband ends by its own schedule or window, seconds of parts
+    /// time; `None` for one that plays for the whole test.
+    fn part_ends_s(&self, p: &WirePart) -> Option<f64> {
+        let own = match p.body.schedule()? {
+            WireSchedule::Fixed { freq_hz, end } => end.map(|e| match e {
+                DwellEnd::Seconds(s) => s,
+                DwellEnd::Cycles(n) => n as f64 / freq_hz,
+            }),
+            WireSchedule::Sweep {
+                band: (lo, hi),
+                rate,
+                start_hz,
+                direction,
+                sweeps,
+                duration_s,
+            } => {
+                let span_s = |a: f64, b: f64| match *rate {
+                    SweepRate::LogOctPerMin(x) => 60.0 * (b / a).log2() / x,
+                    SweepRate::LinearHzPerSec(x) => (b - a) / x,
+                };
+                let start = start_hz.unwrap_or(*lo);
+                let first = match direction {
+                    Direction::Up => span_s(start, *hi),
+                    Direction::Down => span_s(*lo, start),
+                };
+                let swept = sweeps.map(|n| first + f64::from(n.max(1) - 1) * span_s(*lo, *hi));
+                match (swept, *duration_s) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                }
+            }
+            // It ends with the part it follows, which is counted itself.
+            WireSchedule::Follow { of, .. } => {
+                let of = self.parts.iter().find(|q| &q.id == of && q.id != p.id)?;
+                match of.body.schedule() {
+                    Some(WireSchedule::Follow { .. }) | None => None,
+                    Some(_) => self.part_ends_s(of),
+                }
+            }
+            WireSchedule::Segments => None,
+        };
+        let own = own.map(|s| s + p.on_s);
+        match (own, p.off_s) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     fn check_schedule(&self, r: &mut Report, i: usize, s: &WireSchedule) {
         let at = |k: &str| format!("parts[{i}].schedule.{k}");
         match s {
@@ -1704,6 +1764,47 @@ impl WireMixed {
                             names[i],
                             num(p.on_s),
                             num(round(end_s, 3))
+                        ),
+                    ));
+                }
+            }
+        }
+        // The run ends with its last tone or narrowband: where they all end before
+        // the schedule does, full level is cut short or never reached.
+        if let Some(end_s) = test_s {
+            let playing: Vec<(usize, Option<f64>)> = (self.parts.iter().enumerate())
+                .filter(|(_, p)| p.enabled && p.body != WireBody::Floor)
+                .map(|(i, p)| (i, self.part_ends_s(p)))
+                .collect();
+            let last = playing
+                .iter()
+                .filter_map(|&(i, t)| t.map(|t| (i, t)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let (true, Some((i, last_s))) = (playing.iter().all(|(_, t)| t.is_some()), last) {
+                let before_s = end_s - self.random.full_level_s;
+                if last_s < end_s - 0.5 {
+                    let at_full = (last_s - before_s).max(0.0);
+                    let spent = if at_full > 0.0 {
+                        format!(
+                            "it will spend {} s of its {} s at full level",
+                            num(round(at_full, 1)),
+                            num(self.random.full_level_s)
+                        )
+                    } else {
+                        format!(
+                            "it will never reach full level, which starts at {} s",
+                            num(round(before_s, 1))
+                        )
+                    };
+                    r.warnings.push(Item::field(
+                        "part_never_plays",
+                        format!("parts[{i}].schedule.end"),
+                        format!(
+                            "The run ends with its last tone or narrowband, {} at {} s of parts \
+                             time, which counts the levels before full too: {spent}. Leave its \
+                             end empty to play it for the whole test.",
+                            part_names(&self.parts)[i],
+                            num(round(last_s, 1)),
                         ),
                     ));
                 }

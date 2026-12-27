@@ -179,7 +179,8 @@ describe('TWR goldens through the shell', () => {
 
 	it.skipIf(!hasFrame('response_twr_reference_preview'))('the preparation carries the grid, section, kinematics, coverage and feasibility, and four views', () => {
 		const r = frame<ResponseOk<TwrReferencePreviewResult>>('response_twr_reference_preview').result;
-		expect(Object.keys(r.derived).sort()).toEqual(['coverage', 'feasibility', 'grid', 'kinematics', 'section']);
+		expect(Object.keys(r.derived).sort()).toEqual(['coverage', 'feasibility', 'grid', 'highpass', 'kinematics', 'section']);
+		expect(r.derived.highpass).toMatchObject({ corner_hz: 5, peak: [0.25, 0.254232], rms: [0.144478, 0.144409] });
 		expect(Math.log2(r.derived.grid.record_len) % 1).toBe(0);
 		expect(r.views.map((v) => v.title)).toEqual(['Section', 'Spectrum', 'Velocity', 'Displacement']);
 	});

@@ -315,6 +315,7 @@ pub struct PreviewDerived {
     pub ref_floor_db: f64,
     pub coverage: f64,
     pub feasibility: Feasibility,
+    pub highpass: reference::HighpassFacts,
 }
 
 /// The feasibility verdict, its words and the checks behind it.
@@ -368,6 +369,7 @@ impl PreviewDerived {
                 "error_floor_pct": num(sig(self.error_floor_pct(), 4)),
             },
             "feasibility": self.feasibility.to_json(),
+            "highpass": self.highpass.to_json(),
         })
     }
 }
@@ -1447,6 +1449,26 @@ impl WireTwr {
                 ));
             }
         }
+        if let Some((_, prepared, preview)) = &shaped {
+            if preview.error_floor_pct() > self.gate_pct && r.errors.is_empty() {
+                r.warnings.push(Item::field(
+                    "error_floor_over_gate",
+                    "correction.band_hz",
+                    [
+                        Some(crate::prerun::twr::floor_over_gate(
+                            preview.coverage,
+                            preview.band_hz,
+                            self.gate_pct,
+                        )),
+                        prepared.costliest_edge(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                ));
+            }
+        }
         if let Some((stored, _, preview)) = &shaped {
             if preview.grid.fs_hz != stored.fs_hz && r.errors.is_empty() {
                 r.warnings.push(Item::field(
@@ -1464,9 +1486,10 @@ impl WireTwr {
         if !r.errors.is_empty() {
             return (r, None, shaped.map(|(s, _, _)| s));
         }
-        let (Some((stored, _, preview)), Some(facts)) = (shaped, facts) else {
+        let (Some((stored, _, mut preview)), Some(facts)) = (shaped, facts) else {
             return (r, None, None);
         };
+        preview.highpass.already_hz = reference::already_highpassed(&self.notes, &stored.name);
         let section_s = preview.section_s;
         let record_s = preview.grid.record_s();
         let derived = Derived {

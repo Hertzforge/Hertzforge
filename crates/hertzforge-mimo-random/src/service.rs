@@ -91,7 +91,7 @@ impl fmt::Display for MimoError {
         match self {
             MimoError::Config(e) => write!(f, "configuration: {e}"),
             MimoError::BadState(s) => write!(f, "{s}"),
-            MimoError::Plant(s) => write!(f, "plant loop: {s}"),
+            MimoError::Plant(s) => write!(f, "station loop: {s}"),
             MimoError::Law(s) => write!(f, "control law: {s}"),
             MimoError::IdentUnreachable(s) => write!(f, "identification: {s}"),
             MimoError::Blocked(s) => write!(f, "{s}"),
@@ -1210,7 +1210,7 @@ impl MimoRandomService {
         }
         if plant.n_outputs() != self.n_d {
             return Err(MimoError::Plant(format!(
-                "the plant loop drives {} outputs and the test has {} drives",
+                "the station loop drives {} outputs and the test has {} drives",
                 plant.n_outputs(),
                 self.n_d
             )));

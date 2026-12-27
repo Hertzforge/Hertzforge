@@ -4,14 +4,15 @@
 	 * what the selection shows. A module (`only`) differs in which verbs the table offers. An act's
 	 * result joins the tree; a reading takes the view until its default row is clicked.
 	 */
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { paneKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
 	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
 	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
+	import { textSaid } from '$lib/project/runNames';
 	import ActionTable from './ActionTable.svelte';
-	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
+	import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpecMatrix from '$lib/viz/SpecMatrix.svelte';
 	import { withoutTwice } from '$lib/viz/pairs';
@@ -56,11 +57,12 @@
 
 	// the action column's width, dragged by its edge and remembered; put away, it waits in the frame's header
 	const TABLE_KEY = 'hertzforge.actionTable';
+	const TABLE_WIDTH = 320;
 	function remembered(): { width: number; away: boolean } {
 		try {
-			return { width: 320, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
+			return { width: TABLE_WIDTH, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
 		} catch {
-			return { width: 320, away: false };
+			return { width: TABLE_WIDTH, away: false };
 		}
 	}
 	// the project tree, put away by its close button as the action table is, and remembered
@@ -89,10 +91,43 @@
 			// kept for this session only
 		}
 	}
+	/**
+	 * An article model's page is read across, so on a narrow screen it starts with the tree and the
+	 * action table folded to their buttons. That fold is this page's own: what a person put away or
+	 * left open elsewhere is neither changed nor written over.
+	 */
+	let screenWidth = $state(typeof window === 'undefined' ? Infinity : window.innerWidth);
+	const folds = $derived(foldsBeside(screenWidth, articleModel !== null && !replacing));
+	let unfolded = $state({ tree: false, table: false });
+	$effect(() => {
+		// each time it comes into force, both start folded again
+		if (!folds) unfolded = { tree: false, table: false };
+	});
+	const treeShut = $derived(folds ? !unfolded.tree : treeAway);
+	const tableShut = $derived(folds ? !unfolded.table : tableAway);
+	/** Fold or open the tree, and put the focus on what stands in its place. */
+	async function foldTree(away: boolean) {
+		if (folds) unfolded.tree = !away;
+		else keepTree(away);
+		await follows(away ? 'project-tree-back' : 'project-tree-away');
+	}
+	async function foldTable(away: boolean) {
+		if (folds) unfolded.table = !away;
+		else {
+			tableAway = away;
+			keepTable();
+		}
+		await follows(away ? 'action-table-back' : 'action-table-away');
+	}
+	async function follows(testid: string) {
+		await tick();
+		document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
+	}
 	function dragEdge(e: PointerEvent) {
 		e.preventDefault();
 		const start = e.clientX;
-		const from = tableWidth;
+		// from where it is drawn: a narrow window draws the default width narrower
+		const from = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? tableWidth;
 		const move = (m: PointerEvent) => {
 			tableWidth = Math.min(900, Math.max(160, from + m.clientX - start));
 		};
@@ -192,11 +227,11 @@
 
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} bind:innerWidth={screenWidth} />
 
-<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? 0 : tableWidth}px; --tree-width: {treeAway ? 0 : 316}px">
-	<aside class="side" class:away={treeAway} aria-label="The project">
-		<ProjectPanel {app} onaway={() => keepTree(true)} />
+<div class="analyze" style="--table-width: {replacing || tableShut || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeShut ? '0px' : 'min(316px, 25vw)'}">
+	<aside class="side" class:away={treeShut} aria-label="The project">
+		<ProjectPanel {app} onaway={() => foldTree(true)} />
 		{#if !app.catalog}
 			<section class="block">
 				<h2 class="eyebrow">Analysis</h2>
@@ -210,11 +245,11 @@
 	{#if replacing}
 		<main class="shown replacing">{@render replacing()}</main>
 	{:else}
-	{#if a.onProject && !tableAway}
+	{#if a.onProject && !tableShut}
 		<aside class="actions" aria-label="What the selection can do">
 			<div class="tablehead">
 				<h2 class="eyebrow">Actions</h2>
-				<button class="btn ghost icon sm" data-testid="action-table-away" aria-label="Put the action table away" title="Put the action table away" onclick={() => { tableAway = true; keepTable(); }}><Icon name="close" size={12} /></button>
+				<button class="btn ghost icon sm" data-testid="action-table-away" aria-label="Put the action table away" title="Put the action table away" onclick={() => foldTable(true)}><Icon name="close" size={12} /></button>
 			</div>
 			<ActionTable {app} {only} />
 			<div class="edge" role="separator" aria-orientation="vertical" aria-label="Width of the action table" data-testid="action-table-edge" onpointerdown={dragEdge}></div>
@@ -222,13 +257,13 @@
 	{/if}
 
 	<main class="shown" aria-label="What the selection shows">
-		{#if treeAway || (a.onProject && tableAway)}
+		{#if treeShut || (a.onProject && tableShut)}
 			<div class="chips">
-				{#if treeAway}
-					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => keepTree(false)}><Icon name="chevron" size={12} /> Project</button>
+				{#if treeShut}
+					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => foldTree(false)}><Icon name="chevron" size={12} /> Project</button>
 				{/if}
-				{#if a.onProject && tableAway}
-					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => { tableAway = false; keepTable(); }}><Icon name="chevron" size={12} /> Actions</button>
+				{#if a.onProject && tableShut}
+					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => foldTable(false)}><Icon name="chevron" size={12} /> Actions</button>
 				{/if}
 			</div>
 		{/if}
@@ -237,8 +272,8 @@
 			{@const top = topColumns(readViews)}
 			<section class="selected" data-testid="reading-view" aria-label="The reading">
 				<header>
-					<h3>{a.reading.title}</h3>
-					<p class="meta" data-testid="reading-of">{a.reading.of || (a.shown?.title ?? '')}</p>
+					<h3>{textSaid(a.reading.title)}</h3>
+					<p class="meta" data-testid="reading-of">{textSaid(a.reading.of || (a.shown?.title ?? ''))}</p>
 					{#if twoForms(a.reading.views)}
 						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
 							<div class="aq-seg sm" role="radiogroup" aria-label="Surface or flat">
@@ -267,13 +302,13 @@
 									{@const folded = a.folded.includes(paneKey(v))}
 									<div class="view pane {v.view}" class:sized={paneGrow[paneKey(v)] !== undefined} style:--grow={paneGrow[paneKey(v)]} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 										<header class="phead">
-											<h4>{v.title}</h4>
+											<h4>{textSaid(v.title)}</h4>
 											<button class="btn ghost sm" aria-expanded={!folded} data-testid="fold-{paneKey(v)}" title={folded ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{folded ? 'Show' : 'Hide'}</button>
 										</header>
 										{#if !folded}<div class="pbody">{@render readView(v, i, true)}</div>{/if}
 									</div>
 									{#if divides(v, column.slice(k + 1).map((j) => readViews[j]), (w) => a.folded.includes(paneKey(w)))}
-										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {v.title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(v.title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 									{/if}
 								{/each}
 								{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
@@ -295,7 +330,7 @@
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>
-					<h3>{a.shown?.title ?? 'Selection'}</h3>
+					<h3>{textSaid(a.shown?.title ?? 'Selection')}</h3>
 					{#if a.shown?.note}<p class="meta" data-testid="selection-note">{a.shown.note}</p>{/if}
 					{#if a.matrixRead === 'failed'}<p class="meta" role="status">The matrix could not be read, so its records are drawn.</p>{/if}
 					{#if a.showError}<p class="meta error" role="alert">{a.showError}</p>{/if}
@@ -385,7 +420,7 @@
 							{#if headed && offers}
 								<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
 								<header class="phead">
-									<h4>{v.title}</h4>
+									<h4>{textSaid(v.title)}</h4>
 									{#if folds(v)}
 										<button class="btn ghost sm" aria-expanded={!isFolded(v)} data-testid="fold-{paneKey(v)}" title={isFolded(v) ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{isFolded(v) ? 'Show' : 'Hide'}</button>
 									{/if}
@@ -475,7 +510,7 @@
 									{#each column as i, k (i)}
 										{@render pane(views[i], i)}
 										{#if divides(views[i], column.slice(k + 1).map((j) => views[j]), isFolded)}
-											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {views[i].title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(views[i].title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 										{/if}
 									{/each}
 									{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
@@ -555,6 +590,10 @@
 		gap: var(--sp-2);
 		margin-bottom: var(--sp-2);
 	}
+	/* the page scrolls under them */
+	.chips .chip {
+		background: var(--bg-1);
+	}
 	.analyze {
 		display: grid;
 		grid-template-columns: var(--tree-width) var(--table-width) minmax(0, 1fr);
@@ -625,9 +664,16 @@
 		align-items: flex-start;
 		max-width: 460px;
 		margin: 8vh 0 0 4vw;
+		min-width: 0;
+	}
+
+	.frame svg {
+		display: block;
+		max-width: 100%;
 	}
 
 	.frame {
+		max-width: 100%;
 		margin-bottom: var(--sp-4);
 		padding: var(--sp-3);
 		background: var(--bg-1);
@@ -680,8 +726,8 @@
 	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a
 	   narrow pane instead of losing its end */
 	.selected header .meta {
-		flex: 1;
-		min-width: 0;
+		flex: 1 1 180px;
+		min-width: min(180px, 100%);
 		white-space: normal;
 	}
 
@@ -736,6 +782,18 @@
 
 	.svviews.several:not(.panes) .view.shape3d {
 		min-height: 440px;
+	}
+
+	/* a reading's plot is as tall as its title, its scale buttons and its legend need: held to a
+	   plot's 340px, the tiles after it lay over the curves' names */
+	.svviews.several:not(.panes) .view.spectrum {
+		height: auto;
+		min-height: 340px;
+	}
+
+	/* its height is its content's, so the legend's share of it is given in rows */
+	.svviews.several:not(.panes) .view.spectrum :global(.legend:not(.whole)) {
+		max-height: 7.5rem;
 	}
 
 	/* the plot under the 3-D view is given a taller plot than one in a column keeps (minHeight 360),

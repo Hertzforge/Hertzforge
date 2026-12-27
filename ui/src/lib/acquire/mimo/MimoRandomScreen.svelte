@@ -60,8 +60,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="mimo_random" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<MimoSummary {mimo} onopen={open} />
 {/snippet}
 
@@ -83,6 +86,7 @@
 	sections={MIMO_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{predict}
 	{run}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

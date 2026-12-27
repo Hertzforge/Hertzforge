@@ -37,6 +37,7 @@ import {
 	type PerControl
 } from '$lib/protocol/mimoMixed';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
+import type { Brought } from '../setupFiles/brought';
 import { breakpointsWire, defaultTable } from '../mimo/mimoSetup';
 import { newSchedule, type ScheduleDraft, type WindowDraft } from '../mixed/mixedSetup';
 import { defaultRecord, followTitle, titleNumber, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
@@ -121,6 +122,8 @@ export interface MmixDraft {
 		coherence: number;
 		phase_deg: number;
 		acceptRepair: boolean;
+		/** What the setup opened or the seed taken said of the reference it brought. */
+		brought?: Brought;
 	};
 	tones: MmixToneDraft[];
 	bands: MmixBandDraft[];

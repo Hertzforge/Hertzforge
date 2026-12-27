@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render } from 'svelte/server';
 import { expect, it, vi } from 'vitest';
 import { AppState } from '$lib/app/state.svelte';
@@ -17,4 +18,12 @@ it('the pill of a stopped series is off while another test runs, and says what i
 	live.mockReturnValue('model_finder');
 	expect(pill()).toContain('disabled');
 	expect(pill()).toContain('title="Opens when the Model Finder run ends."');
+});
+
+/** Beside a run's pill the unit picker left the bar of a narrow window (W2-30). */
+it('no window width takes the unit picker off the bar', () => {
+	const css = /<style>([^]*)<\/style>/.exec(readFileSync('src/lib/shell/TopBar.svelte', 'utf8'))![1].replace(/\/\*[^]*?\*\//g, '');
+	const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*display:\s*none/g)].map((m) => m[1]);
+	expect(hidden.length).toBeGreaterThan(3);
+	expect(hidden.filter((selectors) => /\.units\b/.test(selectors))).toEqual([]);
 });

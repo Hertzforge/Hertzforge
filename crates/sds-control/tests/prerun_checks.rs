@@ -221,6 +221,49 @@ async fn a_sine_review_hold_names_the_profile_break_its_sweep_crosses() {
     stop_and_read_the_record(&mut c, "sine", &checks).await;
 }
 
+/// A band that starts under what the burst can drive at the rate: the review says so, as
+/// the setup's own warning did, and never "no warnings".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sine_review_hold_says_where_the_identification_starts_as_the_setup_did() {
+    let schema = Schema::load();
+    let addr = serve(service()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let config = json!({
+        "title": "Sine Under the Identification",
+        "profile": {"rows": [{"freq_hz": 10, "quantity": "accel_g", "value": 0.2},
+                             {"freq_hz": 2000, "quantity": "accel_g", "value": 0.2}]},
+        "test": {"kind": "sweep", "band_hz": [10, 2000],
+                 "rate": {"law": "log", "oct_per_min": 6}, "start_hz": 10,
+                 "direction": "up", "end": {"sweeps": 1}},
+        "acquisition": {"fs_hz": 16384, "tick_ms": 20},
+        "schedule": {"mode": "auto", "levels_db": [0], "per_level": {"sweeps": 1},
+                     "full_level": {"sweeps": 1}},
+        "identification": {"review": true},
+        "limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 8}
+    });
+    let r = c.ok("sine.configure", json!({ "config": config })).await;
+    let said = r["warnings"]
+        .as_array()
+        .and_then(|w| w.iter().find(|i| i["reason"] == "under_identification"))
+        .unwrap_or_else(|| panic!("the setup warns: {r}"))["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    c.ok("sine.start", json!({})).await;
+    let review = module_state(&mut c, "sine", "review").await;
+    schema.assert_valid(&review, Some("sineState"));
+    let checks = review["feasibility"]["checks"].clone();
+    let headroom = checks
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["code"] == "drive_headroom"))
+        .unwrap();
+    assert_eq!(headroom["severity"], "warning", "{checks}");
+    assert!(headroom["message"].as_str().unwrap().starts_with(&said));
+    assert_eq!(headroom["values"]["identified_from_hz"], 16.384, "{checks}");
+    stop_and_read_the_record(&mut c, "sine", &checks).await;
+}
+
 /// A Mixed Mode run with two fixed tones over the floor: their harmonics, sum,
 /// difference and third-order products land on the floor's lines; at the assumed
 /// distortion level the harmonics, sum and difference are past the floor's alarm
@@ -323,13 +366,72 @@ async fn a_classical_shock_review_hold_reports_the_pulse_coverage() {
     let review = module_state(&mut c, "shock", "review").await;
     schema.assert_valid(&review, Some("shockState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["pulse_coverage"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["pulse_coverage", "drive_headroom"],
+        "{review}"
+    );
     // The simulator's plant is smooth and the identification coherent across the
     // pulse's band: its energy is all on trusted lines.
     let coverage = checks[0]["values"]["coverage"].as_f64().unwrap();
     assert!(coverage > 0.95, "{checks}");
     assert_eq!(checks[0]["severity"], "info", "{checks}");
     stop_and_read_the_record(&mut c, "shock", &checks).await;
+}
+
+/// A pulse the station cannot play, 20 g for 11 ms on the simulator: the review says the volts it
+/// needs and that the run will stop, and the run that goes on is still aborted before a pulse, at
+/// the same volts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_classical_shock_over_the_drive_abort_is_said_before_it_is_fired() {
+    let mut o = options(
+        FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+            "not installed on this test host".into(),
+        ))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.shock_engine = None;
+    o.mimo_driver = None;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let config = json!({
+        "title": "Shock Over the Abort",
+        "pulse": {"shape": "half_sine", "amplitude_g": 20, "duration_ms": 11},
+        "acquisition": {"fs_hz": 20480},
+        "schedule": {"mode": "auto", "levels_db": [-12, 0], "pulses": [1, 1],
+                     "advance": "on_pass", "max_pulses_per_level": 5},
+        "spacing": {"cooling_s": 0.05, "settling_s": 0, "compute_s": 0},
+        "identification": {"duration_s": 2, "nfft": 4096, "review": true},
+        "limits": {"drive_vpk_ceiling": 9, "drive_vpk_abort": 10}
+    });
+    c.ok("shock.configure", json!({ "config": config })).await;
+    c.ok("shock.start", json!({})).await;
+    let review = module_state(&mut c, "shock", "review").await;
+    let check = review["feasibility"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["code"] == "drive_headroom")
+        .unwrap_or_else(|| panic!("no drive_headroom at the review: {review}"))
+        .clone();
+    assert_eq!(check["severity"], "warning", "{check}");
+    let words = check["message"].as_str().unwrap();
+    assert!(words.contains("over the drive abort of 10 V"), "{words}");
+    assert!(words.contains("before its first pulse"), "{words}");
+    let predicted = check["values"]["predicted"].as_f64().unwrap();
+    assert!(predicted > 30.0, "{check}");
+    c.ok("shock.proceed", json!({})).await;
+    let end = module_state(&mut c, "shock", "finished").await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    let said = end["end"]["message"].as_str().unwrap();
+    let volts: f64 = said
+        .split_whitespace()
+        .find_map(|w| w.parse().ok())
+        .unwrap_or_else(|| panic!("no volts in: {said}"));
+    assert!((volts / predicted - 1.0).abs() < 0.01, "{said} / {check}");
 }
 
 /// An identification band that starts above most of the pulse's energy: the run
@@ -409,7 +511,11 @@ async fn an_srs_review_hold_reports_the_band_coverage() {
     let review = module_state(&mut c, "srs", "review").await;
     schema.assert_valid(&review, Some("srsState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["band_coverage"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["band_coverage", "drive_headroom"],
+        "{review}"
+    );
     // Third-octave centres from 100 Hz end at 2015.9 Hz, past the band's 2000 Hz
     // edge but on lines the identification measured: every band is covered.
     assert_eq!(checks[0]["values"]["bands"], 14, "{checks}");
@@ -417,9 +523,11 @@ async fn an_srs_review_hold_reports_the_band_coverage() {
     stop_and_read_the_record(&mut c, "srs", &checks).await;
 }
 
-/// Time waveform replication has no pre-run check yet; its review hold says so.
+/// Time waveform replication's review hold gives the reference's error floor beside the gate, and
+/// the drive the program is predicted to ask for beside the ceiling, and says what the module's
+/// own high-pass takes out of a waveform with content under it, as the setup said it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_twr_review_hold_says_no_check_applies() {
+async fn a_twr_review_hold_gives_the_error_floor_and_the_predicted_drive() {
     let schema = Schema::load();
     let mut o = options(
         FixedScanner(Err(StationBuildError::NiDriverUnavailable(
@@ -437,7 +545,8 @@ async fn a_twr_review_hold_says_no_check_applies() {
     let mut text = String::new();
     for i in 0..12_800 {
         let t = i as f64 / fs;
-        let v = 0.4 * (-t / 0.3).exp() * (2.0 * std::f64::consts::PI * 150.0 * t).sin();
+        let v = 0.4 * (-t / 0.3).exp() * (2.0 * std::f64::consts::PI * 150.0 * t).sin()
+            + 0.1 * (2.0 * std::f64::consts::PI * 2.0 * t).sin();
         text.push_str(&format!("{v}\n"));
     }
     let sha = c
@@ -451,16 +560,32 @@ async fn a_twr_review_hold_says_no_check_applies() {
         "title": "TWR Review",
         "reference": {"sha256": sha},
         "identification": {"drive_vrms": 0.1, "duration_s": 2, "review": true},
-        "schedule": {"mode": "manual", "levels_db": [-12, 0]},
+        "schedule": {"mode": "manual", "levels_db": [-12, 0], "gate_pct": 40},
         "run": {"schedule": "loop", "count": 1},
         "limits": {"drive_vpk_ceiling": 5}
     });
-    c.ok("twr.configure", json!({ "config": config })).await;
+    let setup = c.ok("twr.configure", json!({ "config": config })).await;
     c.ok("twr.start", json!({})).await;
     let review = module_state(&mut c, "twr", "review").await;
     schema.assert_valid(&review, Some("twrState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["none_apply"], "{review}");
+    assert_eq!(
+        codes(&checks),
+        ["error_floor", "drive_headroom", "reference_highpass"],
+        "{review}"
+    );
     assert_eq!(checks[0]["severity"], "info", "{checks}");
+    let said = &checks[2];
+    let at_setup = &setup["derived"]["highpass"];
+    assert_eq!(said["severity"], "warning", "{checks}");
+    assert_eq!(said["message"], at_setup["message"], "{checks}");
+    assert_eq!(said["values"]["corner_hz"], 5, "{checks}");
+    assert_eq!(said["values"]["rms"], at_setup["rms"], "{checks}");
+    // 0.1 at 2 Hz beside the burst: a first-order filter at 5 Hz passes 0.37 of it
+    let rms: Vec<f64> = serde_json::from_value(said["values"]["rms"].clone()).unwrap();
+    let burst2 = 0.08 * 0.15 * (1.0 - (-2.0f64 / 0.3).exp());
+    let expected = |low: f64| (burst2 + low * low / 2.0).sqrt();
+    assert!((rms[0] / expected(0.1) - 1.0).abs() < 0.02, "{rms:?}");
+    assert!((rms[1] / expected(0.0371) - 1.0).abs() < 0.03, "{rms:?}");
     stop_and_read_the_record(&mut c, "twr", &checks).await;
 }

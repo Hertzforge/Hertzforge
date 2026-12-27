@@ -145,9 +145,9 @@ impl BuiltinMimoLaw for ShapeConstrainedLaw {
             name: "shape-constrained (SVD)",
             version: "1.2.0",
             author: "Hertzforge",
-            summary: "Holds the drive on each line to the m directions the plant responds to \
+            summary: "Holds the drive on each line to the m directions the system responds to \
                       most (its leading right singular vectors), so the drive stays where the \
-                      plant is strong: much lower drive for some loss of fidelity between \
+                      system is strong: much lower drive for some loss of fidelity between \
                       modes. m is fixed, or set per line by a singular-value ratio. Closed loop \
                       by the same factor correction as the default law, run inside the \
                       constraint.",
@@ -166,7 +166,7 @@ impl BuiltinMimoLaw for ShapeConstrainedLaw {
                     key: "shapes",
                     label: "Directions kept",
                     help: "With selection by count: how many directions to keep on every line \
-                           (fewer where the plant's rank is lower).",
+                           (fewer where the system's rank is lower).",
                     kind: ParamKindDecl::Integer {
                         unit: "",
                         min: 1,

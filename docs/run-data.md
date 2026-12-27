@@ -79,7 +79,7 @@ hardware, the record holds:
 
 1. **The channel table as used,** every column.
 2. **The station:** its devices and their serial numbers, the rates, and for a simulated run the
-   plant and its seed.
+   structure and its seed.
 3. **The setup as accepted, whole,** with the profile, target or reference as resolved.
 4. **The limits and aborts in force.**
 5. **The control settings:** the law's identity, parameters and file, and the identification.
@@ -115,7 +115,10 @@ in the saved setup.
 A setup seeded from a specification that is not issued, is superseded or was changed since its
 issue keeps that in its origin, as `standing` (`state`, and `words`, a sentence that names the
 specification and its revision), after an edit, a save and a reload too. The setup bar and the
-saved setup say it from there. A run's record has no member of its own for the origin: `run.json`
+saved setup say it from there. One seeded from a revision that is as issued keeps its sentence too, in
+the bar and in the list of saved setups. The origin also keeps the `object` and its `checksum`, so the
+analysis service says what the specification is now each time the setup is listed or opened, and
+`edited` where the setup was changed after the seed was taken. A run's record has no member of its own for the origin: `run.json`
 is written by the control service from the configuration it was sent. So the sentence is put at
 the head of `notes` each time the configuration is made from the draft, and `run.json` keeps it
 there. Deleting it from the Notes field takes it out of none of the three.

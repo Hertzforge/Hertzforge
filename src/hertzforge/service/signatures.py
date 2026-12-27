@@ -14,6 +14,7 @@ from typing import Any
 
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.test_series import PHASES, TestSeries
+from hertzforge.core.wording import when_said
 
 from . import acting
 from . import views as v
@@ -31,7 +32,7 @@ def standing(project: Mapping[str, Any]) -> dict[int, tuple[str, TestSeries, dic
     out = {}
     for name, each in project.items():
         if isinstance(each, TestSeries):
-            signed = {phase: f'{held["by"]}, {held["at"]}' for phase in PHASES
+            signed = {phase: f'{held["by"]}, {when_said(held["at"])}' for phase in PHASES
                       for held in [each.signed(phase)]
                       if held is not None and not each.not_standing(project, phase)}
             if signed:
@@ -65,7 +66,8 @@ def ask(before: Mapping[int, tuple[str, TestSeries, dict[str, str]]], project: M
     agent, said = acting.agent(), '; '.join(gone)
     if agent is not None:
         raise refused(f'this would leave a signature not standing, which is for a person to '
-                      f'decide; agent "{agent}" may not. {said}', 'person_only')
+                      f'decide; agent "{agent}" may not. {said}. Tell the person: what you would change '
+                      'and why, and that they make the change and sign again', 'person_only')
     if not acting.may_void():
         raise refused(f'This leaves {"a signature" if len(gone) == 1 else "signatures"} not '
                       f'standing. {said}. Nothing was changed. Go on, and sign again after, or '

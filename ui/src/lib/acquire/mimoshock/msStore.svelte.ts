@@ -17,7 +17,7 @@
 import { actionable } from '$lib/acquire/table';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, LogEntry, RunRecordRef, View, StationClass } from '$lib/protocol/types';
+import type { ChannelRow, LogEntry, RunRecordRef, SimStation, View, StationClass } from '$lib/protocol/types';
 import type { LawsListResult } from '$lib/protocol/mimo';
 import {
 	MIMO_SHOCK_TOPICS,
@@ -40,7 +40,7 @@ import { holdForLimits, type ActionId, type ActionState, type RunHead, type Setu
 import { lawParamErrors, lawValues, type LawDraft } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -133,7 +133,7 @@ export class MimoShockStore {
 	log = $state.raw<LogEntry[]>([]);
 	/** The pulse whose judgement the verdict detail shows, by row index; null: the latest. */
 	picked = $state<number | null>(null);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
@@ -224,7 +224,18 @@ export class MimoShockStore {
 		const fromCheck = this.check && this.checkedKey === this.key ? msByKey(this.check.errors) : {};
 		const lawMissing: FieldErrors =
 			this.laws && !this.law ? { 'law.id': [this.kindLaws.length ? 'Choose a control law for this kind of target.' : 'The catalog holds no control law for this kind of target.'] } : {};
-		return mergeErrors(mergeErrors(this.local, fromCheck), lawMissing);
+		return mergeErrors(mergeErrors(mergeErrors(this.local, fromCheck), lawMissing), this.noStructure);
+	}
+
+	/** The simulator has no structure of this run's size, and none is chosen: the service refuses to arm it, so it is said here first. */
+	private get noStructure(): FieldErrors {
+		const sim = this.acq.selected;
+		if (sim?.kind !== 'sim' || sim.simulator?.shock_plant) return {};
+		const structures = this.acq.stations?.stations.find((s): s is SimStation => s.kind === 'sim')?.models?.shock_plant ?? [];
+		const [controls, drives] = [this.setup.controls.length, this.setup.drives.length];
+		if (!structures.length || structures.some((m) => m.inputs === controls && m.drives === drives)) return {};
+		const sizes = [...new Set(structures.map((m) => `${m.inputs} controls by ${m.drives} drives`))].join(' or ');
+		return { 'station.simulator.shock_plant': [`The simulator plays MIMO Shock on a structure of ${sizes}, and this setup has ${controls} by ${drives}. Change the controls or the drives to one of these sizes, or run it on a station.`] };
 	}
 
 	get fieldWarnings(): FieldErrors {
@@ -246,9 +257,7 @@ export class MimoShockStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	get pending(): string | null {
@@ -674,12 +683,17 @@ export class MimoShockStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_shock');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -701,7 +715,6 @@ export class MimoShockStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPulses(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

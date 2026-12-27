@@ -316,7 +316,10 @@ def test_an_import_says_the_origin_is_not_stated_and_where_to_state_it(walk, tmp
     path.write_text('time,1Z+\n' + ''.join(f'{k / 100},{k % 7}\n' for k in range(200)))
     want = 'origin not stated: state it when adding it as a source'
     answer = walk.client.call('project.import', {'path': str(path)})
-    assert answer['added'][0] in answer['notes'][0] and want in answer['notes'][0]
+    # after what the reader could not tell from the file, which is to be looked at first
+    clock, *_units, origin = answer['notes']
+    assert 'names no unit: read as seconds' in clock
+    assert answer['added'][0] in origin and want in origin
     assert want in str(walk.look('import_text', path=str(path)))
 
 
@@ -370,7 +373,10 @@ def test_a_field_of_lines_says_so_and_what_a_line_holds():
     ('Flight 1 Screened', 'Screened', 'Flight 1 Screened'),
     ('Flight 1 Screened (2)', 'Screened', 'Flight 1 Screened'),
     ('Run 1 Reference (Levels Only)', 'Reference (Buzz Test)', 'Run 1 Reference (Buzz Test)'),
-    ('Unscreened', 'Screened', 'Unscreened Screened')])
+    ('Unscreened', 'Screened', 'Unscreened Screened'),
+    ('Sine', 'Sine Limit', 'Sine Limit'),
+    ('Truck Sine', 'Sine Profile', 'Truck Sine Profile'),
+    ('Cosine', 'Sine Limit', 'Cosine Sine Limit')])
 def test_what_was_done_is_said_once_in_a_name(source, what, name):
     assert after(source, what) == name
 

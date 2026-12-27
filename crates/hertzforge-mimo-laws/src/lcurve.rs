@@ -319,7 +319,7 @@ impl BuiltinMimoLaw for LCurveTikhonovLaw {
                       on each line (Hansen 1992; Hansen and O'Leary 1993), applied to the \
                       reference's own spectral matrix or to the buzz-test reference. Designed \
                       from the identification and held, and again whenever the FRF is updated, \
-                      so it then follows the plant. No error correction either way.",
+                      so it then follows the system. No error correction either way.",
             params: vec![
                 ParamDecl {
                     key: "cross_terms",

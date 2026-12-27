@@ -582,6 +582,8 @@
      0.0
     ],
     "time_s": 37.0,
+    "level": 1,
+    "measured_db": -8.0,
     "ceiling_s": 5.75,
     "controls": [
      {

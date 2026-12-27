@@ -114,7 +114,7 @@ def test_with_the_runs_sample_rate_the_preview_is_what_the_simulator_plays(proje
     assert rows['Delay'][0] == 6.0 and 'Note' not in rows
     # the preview runs past the fitted band, and says the plant is not held there
     assert rows['Filter'][1] == 'warn'
-    assert rows['Filter'][0] == ('fitted to 950 Hz; above it the plant is not held to these '
+    assert rows['Filter'][0] == ('fitted to 950 Hz; above it the structure is not held to these '
                                  'FRFs')
     plain, _table, _reading = run(project, sample_rate=2048.0)
     plant = project.simulation_plant('Modes', 'Channels', force_per_volt=100.0,
@@ -357,7 +357,7 @@ def test_frfs_per_volt_are_played_as_they_are_and_take_no_force(measured):
     assert np.allclose(spectrum['series'][2]['y'], np.abs(same.matrix[1:, 2, 0]))
     with pytest.raises(ProtocolError, match='per volt of drive already'):
         frf_run(measured, source='Per volt')
-    with pytest.raises(ProtocolError, match='per unit force, so the plant needs the force'):
+    with pytest.raises(ProtocolError, match='per unit force, so the structure needs the force'):
         frf_run(measured, force_per_volt=0.0)
 
 

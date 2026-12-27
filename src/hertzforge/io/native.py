@@ -1661,7 +1661,7 @@ def save_test_setup(setup: TestSetup, group: h5py.Group) -> None:
     """Write a `TestSetup` into `group`: its module, protocol, title and
     origin kind as attributes, and its configuration, channel table,
     origin and notes each as one UTF-8 string dataset, the first three
-    as JSON."""
+    as JSON; its reference's name as another, only where it has one."""
     import json
 
     import h5py
@@ -1678,6 +1678,8 @@ def save_test_setup(setup: TestSetup, group: h5py.Group) -> None:
     text('table', json.dumps(setup.table))
     text('origin', json.dumps(setup.origin))
     text('notes', setup.notes)
+    if setup.reference_name:
+        text('reference_name', setup.reference_name)
 
 
 def load_test_setup(group: h5py.Group) -> TestSetup:
@@ -1701,7 +1703,8 @@ def load_test_setup(group: h5py.Group) -> TestSetup:
                      protocol=attr('protocol', PROTOCOL),
                      table=json.loads(table) if table else None, title=attr('title', ''),
                      notes=text('notes') or '',
-                     origin=json.loads(held_origin) if held_origin else None)
+                     origin=json.loads(held_origin) if held_origin else None,
+                     reference_name=text('reference_name') or '')
 
 
 def _text_in(group: h5py.Group, name: str) -> str:

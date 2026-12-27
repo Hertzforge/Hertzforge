@@ -66,6 +66,9 @@ describe('the article model page', () => {
 		const r = goldenAnswer('resonances');
 		const { html, text } = await page({ resonances: { ...r, tracks: [{ ...r.tracks[0], points: r.tracks[0].points.slice(0, 1), missing: [1], whole: null }] } });
 		expect(html.match(/model-mode-missing/g)).toHaveLength(1);
+		// the words under the table are the ones the end of the run gives
+		expect(text).toContain('Not found: resonance 1 at level 1. There it moved too far to follow, flattened out or left the band.');
+		expect((await page()).html).not.toContain('model-not-found');
 		expect(text).toMatch(/1\s+-5\.7 dB\s+Not found at this level/);
 	});
 
@@ -73,7 +76,7 @@ describe('the article model page', () => {
 		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', left_out: [], notes: ['Continued after a hold: go on (by A. Operator)'], closing: null, again: [] };
 		const jumped = await page({ read: { ...goldenAnswer('read'), climb } });
 		expect(jumped.html).toMatch(/data-testid="model-climb" data-abrupt="1"/);
-		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
+		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB, reached -5.7 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
 		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, abrupt: [], abrupt_words: null } } })).text).not.toContain('Jumped');
 		expect((await page()).html).not.toContain('model-climb');
 	});

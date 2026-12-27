@@ -2,6 +2,7 @@
 
 import type { MimoPhase, MimoStatus } from '$lib/protocol/mimo';
 import { formatDb } from '$lib/viz/format';
+import { bandClass, type BandClass, type RowBand } from '$lib/viz/scales';
 import { endedEarly, noMoreBursts, onlyEarlierHold } from '../../model/model';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
@@ -75,3 +76,10 @@ export function errorOfRows(rows: readonly string[], status: Pick<MimoStatus, 's
 	const labels = status?.shape?.labels ?? [];
 	return rows.map((name) => status?.control_error_db?.[labels.indexOf(name)] ?? null);
 }
+
+/** An rms error, dB: how far the lines are from the reference, above or below, so it has no sign. */
+export const sizeDb = (e: number | null | undefined): string => (e === null || e === undefined || !Number.isFinite(e) ? '-' : `${Math.abs(e).toFixed(2)} dB`);
+
+/** Where an rms error stands against a control's bands. It does not say which side it is on, so the narrower one judges it. */
+export const sizeClass = (e: number, band: RowBand | undefined): BandClass | null =>
+	band ? bandClass(e, { alarm_db: [Math.min(...band.alarm_db), Math.min(...band.alarm_db)], abort_db: [Math.min(...band.abort_db), Math.min(...band.abort_db)] }) : null;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DRAWN_FROM, drawnRows, flagOn, scrollFor, stacks, tableHtml, TALLEST } from './table';
-import { blockText, currentRow, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, rideMark, riding, spanned, tableText, toggled } from './table';
+import { amount, blockText, currentRow, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, rideMark, riding, spanned, tableText, toggled } from './table';
 
 describe('a table of words whose columns do not fit', () => {
 	const words = [['1', 'Descent 1 Screened differs from what was recorded']];
@@ -32,6 +32,11 @@ describe('table', () => {
 	it('reads numbers as numbers and words as words', () => {
 		for (const n of ['439.2000', '-0.5', '1e-3', '0.5-0.25j', '+2.1 %', '12']) expect(numeric(n)).toBe(true);
 		for (const w of ['101X+', '—', '', 'Mode 1', '2X-']) expect(numeric(w)).toBe(false);
+	});
+
+	it('keeps a number with its unit, and a date with its time, on one line', () => {
+		for (const whole of ['1.5 Hz', '2026-12-26 15:08 MST (UTC-7)', '2026-12-26 15:08:03']) expect(amount(whole)).toBe(true);
+		for (const words of ['Highway', '2026-12-26 15:08 MST (UTC-7), for revision B']) expect(amount(words)).toBe(false);
 	});
 
 	it('copies as tab-separated text, headings first, a tab inside a cell made a space', () => {

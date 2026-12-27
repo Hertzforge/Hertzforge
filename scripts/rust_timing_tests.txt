@@ -321,6 +321,7 @@ sds-control  test:twr_golden_run  todays_code_writes_the_golden_twr_run_folder
 sds-control  test:twr_golden_run  the_golden_twr_run_repeats_exactly
 sds-control  lib  record::tests::a_tap_never_waits_for_a_stalled_writer_and_keeps_the_gap_in_place
 sds-control  lib  record::tests::crossing_the_free_space_floor_stops_the_stream_and_tells_the_run
+sds-control  lib  record::tests::a_folder_deleted_just_before_a_manifest_write_is_told_as_gone
 
 # MIMO Random's soft start on the controller's service: the status is published on
 # a wall-clock cadence, so the first engaged level it shows depends on how many

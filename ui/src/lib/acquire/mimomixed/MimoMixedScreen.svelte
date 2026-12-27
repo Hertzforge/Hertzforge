@@ -88,8 +88,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="mimo_mixed" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<MmixSummary {mm} onopen={(s: MmixSection) => open(s)} />
 {/snippet}
 
@@ -106,6 +109,7 @@
 	sections={MMIX_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

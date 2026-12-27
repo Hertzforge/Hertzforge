@@ -16,9 +16,11 @@
 		status: MixedState | null;
 		live: MixedLiveHead | null;
 		partName: (id: string) => string;
+		/** The controller's words that the parts came in before the floor had equalized, or null. */
+		floorLate?: string | null;
 		compact?: boolean;
 	}
-	let { status, live, partName, compact = false }: Props = $props();
+	let { status, live, partName, floorLate = null, compact = false }: Props = $props();
 
 	const st = $derived(mixedLevelStatus(status, live));
 	const shown = $derived(levelReadout(live?.level_db ?? null, live?.commanded_db ?? status?.level_db ?? null, status?.end));
@@ -64,7 +66,7 @@
 
 	<dl class="nums">
 		<div><dt>Parts time</dt><dd class="num" data-testid="mixed-parts-s">{status?.parts_s === null || status?.parts_s === undefined ? 'Not yet' : clock(status.parts_s)}</dd></div>
-		<div><dt>At this level</dt><dd class="num">{clock(status?.at_level_s)}{#if status?.remaining_at_level_s !== null && status?.remaining_at_level_s !== undefined}<span class="sub">, {clock(status.remaining_at_level_s)} left</span>{/if}</dd></div>
+		<div><dt>At this level</dt><dd class="num">{clock(status?.at_level_s)}{#if !shown.ended && status?.remaining_at_level_s !== null && status?.remaining_at_level_s !== undefined}<span class="sub">, {clock(status.remaining_at_level_s)} left</span>{/if}</dd></div>
 		{#if shown.ended}
 			<div><dt>Composite</dt><dd class="num" data-testid="mixed-total">The run has ended</dd></div>
 			<div><dt>Summed drive</dt><dd class="num" data-testid="mixed-drive">The run has ended</dd></div>
@@ -73,6 +75,7 @@
 			<div><dt>Summed drive</dt><dd class="num" data-testid="mixed-drive">{num(total?.drive_vpk, 'V pk')}<span class="sub">{`, ${num(total?.drive_vrms, 'V rms')}`}</span></dd></div>
 		{/if}
 	</dl>
+	{#if floorLate}<p class="line warn" data-testid="mixed-floor-late">{floorLate}</p>{/if}
 	{#if status?.limiting}<p class="line warn" data-testid="mixed-limiting">A cap, a limit channel or the drive ceiling holds a part down.</p>{/if}
 
 	{#if law && !compact}

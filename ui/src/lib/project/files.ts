@@ -9,6 +9,7 @@
  * shell needs no Tauri package of its own and runs unchanged in a browser.
  */
 
+import { asking } from '$lib/shell/ask.svelte';
 import { isMac } from '$lib/platform';
 import type { ExportFormat } from '$lib/protocol/types';
 
@@ -62,6 +63,7 @@ export function opensOnDrop(path: string, emptyProject: boolean): boolean {
 /** Whether the person will lose the unsaved changes in `title` to open `next`. */
 export async function askToReplace(title: string, next: string): Promise<boolean> {
 	const text = `${title} has unsaved changes, and opening ${next} replaces it. Open it anyway?`;
+	if (asking.shown) return asking.put({ title: 'Unsaved Changes', text, ok: 'Open', cancel: 'Keep Working' });
 	const ask = tauri()?.dialog?.ask;
 	if (ask) return ask(text, { title: 'Hertzforge', okLabel: 'Open', cancelLabel: 'Keep Working' });
 	return globalThis.confirm?.(text) ?? false;
@@ -187,8 +189,9 @@ export async function chooseSaveFile(title: string, defaultPath: string, filters
 	return dialog.save({ title, defaultPath, filters });
 }
 
-/** Whether to go on, asked in the native dialog or the browser's. */
+/** Whether to go on, asked in the app's own box; in a window without one, by the system's or the browser's. */
 export async function confirmFirst(text: string, ok: string, title = 'Hertzforge'): Promise<boolean> {
+	if (asking.shown) return asking.put({ title: title === 'Hertzforge' ? `${ok}?` : title, text, ok, cancel: 'Cancel' });
 	const ask = tauri()?.dialog?.ask;
 	if (ask) return ask(text, { title, okLabel: ok, cancelLabel: 'Cancel' });
 	return globalThis.confirm?.(text) ?? false;
@@ -308,9 +311,10 @@ export async function chooseRunLog(purpose: 'open' | 'new'): Promise<string | nu
 	return Array.isArray(chosen) ? (chosen[0] ?? null) : chosen;
 }
 
-/** Whether to let a project's unsaved changes go: asked in the native dialog, or the browser's. */
+/** Whether to let a project's unsaved changes go: asked in the app's own box, as `confirmFirst` asks. */
 export async function discardUnsaved(title: string): Promise<boolean> {
 	const text = `${title} has unsaved changes. Discard them?`;
+	if (asking.shown) return asking.put({ title: 'Unsaved Changes', text, ok: 'Discard', cancel: 'Cancel' });
 	const dialog = tauri()?.dialog;
 	if (dialog) return dialog.ask(text, { title: 'Unsaved Changes', kind: 'warning', okLabel: 'Discard', cancelLabel: 'Cancel' });
 	return typeof window !== 'undefined' && window.confirm(text);

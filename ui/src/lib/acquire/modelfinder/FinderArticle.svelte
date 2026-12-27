@@ -4,6 +4,7 @@
 	import ModelIdentity from '../model/ModelIdentity.svelte';
 	import type { StoredModel } from '../model/storedModel.svelte';
 	import { under } from '../setup';
+	import { identityWrong } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
@@ -15,11 +16,12 @@
 	// The identity form is the stored-model card's, which reads its model for these alone.
 	const model = $derived({ draft: { identity: d.identity }, host: { drives: finder.channels.drives, article: d.record.article, places: { article: 'on the Run Record tab' } } } as unknown as StoredModel);
 	const items = $derived([...under(finder.fieldErrors, 'identity').map((message) => ({ level: 'error' as const, message })), ...under(finder.fieldWarnings, 'identity').map((message) => ({ level: 'warning' as const, message }))]);
+	const wrong = $derived(identityWrong(finder.fieldErrors));
 </script>
 
 <section class="aq-panel" aria-labelledby="mf-article-t" data-testid="mf-article">
 	<div class="aq-head"><h2 id="mf-article-t">Article and Setup</h2><span class="aq-sub">Stored with the model, and compared when a test starts from it.</span></div>
 	<p class="aq-small aq-muted" data-testid="mf-design-why">The design is needed: it names the model, and a test that starts from the model compares it with the article on the station.</p>
-	<ModelIdentity {model} disabled={finder.locked} idPrefix="mf-id" />
-	<Findings {items} testid="mf-identity-said" />
+	<ModelIdentity {model} disabled={finder.locked} idPrefix="mf-id" {wrong} saidIn="mf-identity-said" />
+	<Findings {items} id="mf-identity-said" testid="mf-identity-said" />
 </section>

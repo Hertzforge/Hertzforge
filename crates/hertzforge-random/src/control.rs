@@ -845,7 +845,7 @@ impl HinvConfig {
             key: "trust_h_floor_frac",
             label: "Trust gain floor",
             help: "Off at 0, the default: a line is held for low coherence only. Above 0, a \
-                   line whose plant gain is below this fraction of the in-band peak also \
+                   line whose system gain is below this fraction of the in-band peak also \
                    holds its shape.",
             unit: "",
             kind: KnobKind::Number,
@@ -856,8 +856,8 @@ impl HinvConfig {
         HinvKnob {
             key: "lambda",
             label: "Inversion regularization",
-            help: "Regularization of the plant inverse the starting drive is shaped from, in \
-                   the plant's power-gain units. 0 inverts the plant exactly on every line \
+            help: "Regularization of the system inverse the starting drive is shaped from, in \
+                   the system's power-gain units. 0 inverts the system exactly on every line \
                    with a measured gain. With a trust gain floor set, the exact inverse stops \
                    at the floor and the lines below it are shaped as if their gain were the \
                    floor.",
@@ -1035,7 +1035,7 @@ impl HinvLaw {
     pub const AUTHOR: &'static str = "Hertzforge contributors";
     /// What the law does, for its manifest.
     pub const SUMMARY: &'static str = "The default law. The starting drive is shaped by the \
-        regularized inverse of the identified plant, so the response starts on the target \
+        regularized inverse of the identified system, so the response starts on the target \
         shape. Each loop a level servo holds the in-band RMS on target and a per-line trim \
         flattens the remaining error while keeping the in-band mean, a damped step at a time \
         and never more than the largest step. Lines with low coherence hold their shape \

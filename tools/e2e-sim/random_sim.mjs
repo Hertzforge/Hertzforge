@@ -404,22 +404,25 @@ try {
 	await fill(a, '#acq-fs', 12800);
 	await a.locator('#acq-npts').selectOption('2048');
 	await fill(a, '#acq-navg', 8);
+	await tab(a, 'schedule');
 	await tid(a, 'schedule-auto').click();
 	await fill(a, '#lv-0-dw', 10);
 	await fill(a, '#lv-1-dw', 10);
 	await fill(a, '#lv-full', 30);
 
-	// The control section: drive ceiling 0.3 V rms, abort 0.33, clip at 3 sigma, identification
-	// at most 0.2 V rms over 4 averages, review after identification.
-	await tab(a, 'control');
+	// The limits and control sections: drive ceiling 0.3 V rms, abort 0.33, clip at 3 sigma,
+	// identification at most 0.2 V rms over 4 averages, review after identification.
+	await tab(a, 'limits');
 	await fill(a, '#ctl-drive_ceiling_vrms', 0.3);
 	const driveAbortOff = tid(a, 'ctl-drive_abort_vrms-off');
 	if (await driveAbortOff.isChecked()) await driveAbortOff.uncheck();
 	await fill(a, '#ctl-drive_abort_vrms', 0.33);
+	await tab(a, 'control');
 	await fill(a, '#ctl-max_sigma', 3);
 	await fill(a, '#ctl-pre-avg', 4);
 	await fill(a, '#ctl-pre-max', 0.2);
 	// A response limit on the monitored input, well above anything this run reaches.
+	await tab(a, 'limits');
 	await tid(a, 'limit-add').click();
 	await a.locator('#lim-0-ch').selectOption('3');
 	await shot(a, '02-control-and-limits');
@@ -704,8 +707,9 @@ try {
 	await until(b, 'the observer line to name the holder', async (p) => /has control$/.test((await tid(p, 'session-role').getAttribute('title')) ?? ''));
 	const seatLine = await text(b, 'session-role');
 	check('observer: the seat line reads "Observing, <holder> has control"', /^Observing, \S.* has control$/.test(seatLine), JSON.stringify(seatLine));
-	await tab(b, 'record');
+	await tab(b, 'test');
 	await until(b, 'the observer to read the setup back', async (p) => (await tid(p, 'setup-status').getAttribute('data-status')) === 'applied');
+	await tab(b, 'record');
 	check('second screen: shows the setup the service holds', (await b.locator('[data-testid="rec-title"]').inputValue()) === TITLE, await b.locator('[data-testid="rec-title"]').inputValue());
 	await tab(b, 'test');
 	check('second screen: the same derived numbers', Number(await text(b, 'derived-grms')) === grms, `${await text(b, 'derived-grms')} g rms`);

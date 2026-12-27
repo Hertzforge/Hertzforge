@@ -101,8 +101,7 @@
      "kind": "tone",
      "schedule": {
       "kind": "fixed",
-      "hz": 144.0,
-      "for_s": 2.77777778
+      "hz": 144.0
      },
      "amplitude": [
       {
@@ -169,7 +168,7 @@
     0.5
    ]
   },
-  "full_level_duration_s": 3.0,
+  "full_level_duration_s": 2.778,
   "level_ramp_s": 0.5,
   "shutdown_ramp_s": 0.5,
   "part_ramp_s": 0.5,
@@ -1348,8 +1347,7 @@
        "kind": "tone",
        "schedule": {
         "kind": "fixed",
-        "hz": 144.0,
-        "for_s": 2.77777778
+        "hz": 144.0
        },
        "amplitude": [
         {
@@ -1413,6 +1411,10 @@
     "value": "Shaker Floor, not issued"
    },
    {
+    "path": "full_level_duration_s",
+    "value": 2.778
+   },
+   {
     "path": "specification.document",
     "value": "Shaker Floor, not issued"
    }
@@ -1433,7 +1435,8 @@
    "the reference's channels, in order: 1Z+, 2Z+, 3Z+, 4Z+",
    "the sample rate is set to 4096 Hz and the frame to 512 points, so the test's lines are the specification's, 8 Hz apart, and the band reaches no more than 0.4 of the sample rate",
    "Phase between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). The specification states no phase between the channels for Blade: it asks for each tone in phase at every one. The seed writes 0 degrees at each control.",
-   "Coherence between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). The specification states no coherence between the channels for Gear. The seed writes 0, the module's own value: what the band adds is independent at each control."
+   "Coherence between channels not specified (1Z+, 2Z+, 3Z+, 4Z+). The specification states no coherence between the channels for Gear. The seed writes 0, the module's own value: what the band adds is independent at each control.",
+   "the specification states no time on test: the time at full level is set to 2.778 s, its longest tone's"
   ],
   "origin": {
    "kind": "seed",

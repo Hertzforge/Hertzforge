@@ -553,6 +553,22 @@
         },
         "gauges_not_judged": {
           "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}
+        },
+        "bands_not_judged": {
+          "type": "array", "minItems": 1, "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["center_hz", "value", "noise", "whole"],
+            "properties": {
+              "center_hz": {"$ref": "#/$defs/positive"},
+              "value": {"$ref": "#/$defs/nonnegative"},
+              "noise": {"$ref": "#/$defs/nonnegative"},
+              "whole": {"type": "boolean"},
+              "gauges": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}},
+              "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/mode"}}
+            },
+            "if": {"properties": {"whole": {"const": false}}},
+            "then": {"required": ["gauges"]}
+          }
         }
       }
     },
@@ -750,7 +766,7 @@
                    "provenance", "grid", "storage", "level_reference", "levels", "surveys", "validity"],
       "properties": {
         "format": {"const": "hertzforge-article-model/1"},
-        "format_minor": {"enum": [0, 1]},
+        "format_minor": {"enum": [0, 1, 2]},
         "content_hash": {"$ref": "#/$defs/sha256"},
         "binary": {
           "type": "object", "additionalProperties": false,
@@ -780,10 +796,16 @@
       "if": {"not": {"required": ["limits"]}},
       "then": {"properties": {"levels": {"items": {"properties": {"limit_mask": false}}}}},
       "allOf": [
-        {"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"const": 1}}}},
+        {"if": {"required": ["climb"]}, "then": {"properties": {"format_minor": {"minimum": 1}}}},
         {"if": {"required": ["levels"], "properties": {"levels": {"contains": {"required": ["resonances"], "properties": {
                 "resonances": {"contains": {"required": ["f_error_hz"]}}}}}}},
-         "then": {"properties": {"format_minor": {"const": 1}}}}
+         "then": {"properties": {"format_minor": {"minimum": 1}}}},
+        {"if": {"required": ["surveys"], "properties": {"surveys": {
+                "required": ["repeat_reading"], "properties": {"repeat_reading": {"required": ["bands_not_judged"]}}}}},
+         "then": {"properties": {"format_minor": {"minimum": 2}}}},
+        {"if": {"required": ["surveys"], "properties": {"surveys": {
+                "required": ["closing_reading"], "properties": {"closing_reading": {"required": ["bands_not_judged"]}}}}},
+         "then": {"properties": {"format_minor": {"minimum": 2}}}}
       ]
     }
   }

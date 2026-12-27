@@ -817,7 +817,11 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             report.errors.push(Item::field(
                 "out_of_range",
                 format!("{path}.ceiling_vrms"),
-                "A drive ceiling is above 0 and at most 10 V rms.",
+                format!(
+                    "The ceiling of drive channel {channel} is {} V rms; a drive ceiling is \
+                     above 0 and at most 10 V rms.",
+                    num(ceiling_vrms)
+                ),
             ));
         }
         if abort_vrms.is_some_and(|a| a <= ceiling_vrms) {
@@ -853,11 +857,23 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         }
         let peak_v =
             number(d, "peak_v", &path)?.unwrap_or_else(|| (DEFAULT_CREST * ceiling_vrms).min(10.0));
-        if !(peak_v >= ceiling_vrms && peak_v <= 10.0) {
+        // Under a ceiling already refused, a peak the output can make is not a second error.
+        let ceiling_ok = ceiling_vrms > 0.0 && ceiling_vrms <= 10.0;
+        if !(peak_v <= 10.0
+            && if ceiling_ok {
+                peak_v >= ceiling_vrms
+            } else {
+                peak_v > 0.0
+            })
+        {
             report.errors.push(Item::field(
                 "out_of_range",
                 format!("{path}.peak_v"),
-                "A drive's peak is at least its rms ceiling and at most 10 V.",
+                format!(
+                    "The peak of drive channel {channel} is {} V; it is at least the drive's rms \
+                     ceiling and at most 10 V.",
+                    num(peak_v)
+                ),
             ));
         }
         let shaker = match opt(d, "shaker") {

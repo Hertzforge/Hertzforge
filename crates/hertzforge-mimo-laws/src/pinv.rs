@@ -146,7 +146,7 @@ impl BuiltinMimoLaw for PseudoInverseLaw {
                       a lower-triangular factor of the reference from the measured error \
                       (Smallwood's coupling-matrix correction), autospectra first in channel \
                       order, each factor diagonal and each drive PSD held to a per-loop limit, \
-                      the sources held to the plant's rank. Every drive is positive \
+                      the sources held to the system's rank. Every drive is positive \
                       semi-definite by construction.",
             params,
             diagnostics: vec![

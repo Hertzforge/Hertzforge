@@ -73,8 +73,9 @@ def _exact_inline(text: str) -> str:
         if len(name) > 2 and name[0] == name[-1] == ' ' and '`' in name:
             name = name[1:-1]
         # a short one, a channel's or a preset's, stays on its line
-        whole = ' style="white-space: nowrap"' if len(name) <= 12 else ''
-        held.append(f'<code{whole}>{html.escape(name, quote=False)}</code>')
+        whole = '; white-space: nowrap' if len(name) <= 12 else ''
+        # in the letters of the words around it: it is a name a person gave, and no code
+        held.append(f'<code style="font: inherit{whole}">{html.escape(name, quote=False)}</code>')
         return f'\x00{len(held) - 1}\x00'
 
     text = html.escape(_EXACT.sub(kept, text.replace('\x00', '')), quote=False)

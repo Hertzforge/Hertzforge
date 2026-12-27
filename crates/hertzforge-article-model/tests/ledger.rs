@@ -265,10 +265,38 @@ fn a_check_of_another_model_is_not_added() {
     assert_eq!(after.last().unwrap().checked, e.checked);
 }
 
+/// The first reading that names bands it could not judge makes the ledger one of minor version 1,
+/// which is what older software goes by.
+#[test]
+fn bands_that_could_not_be_judged_raise_the_ledgers_minor_version() {
+    let mut e = next();
+    e.reading.as_mut().unwrap().bands_not_judged =
+        Some(vec![hertzforge_article_model::check::BandNotJudged {
+            center_hz: 40.0,
+            value: 0.12,
+            noise: 0.11,
+            whole: true,
+            gauges: None,
+            modes: None,
+        }]);
+    let plain = Ledger::append_text(&text(), &model(), &next()).unwrap();
+    assert_eq!(Ledger::parse(&plain).unwrap().format_minor, 0);
+    let raised = Ledger::append_text(&text(), &model(), &e).unwrap();
+    let after = Ledger::parse(&raised).unwrap();
+    assert_eq!(after.format_minor, 1);
+    assert_eq!(after.last().unwrap().reading, e.reading);
+    let again = Ledger::append_text(&raised, &model(), &next()).unwrap();
+    assert_eq!(Ledger::parse(&again).unwrap().format_minor, 1);
+    let old = raised.replacen("\"format_minor\": 1", "\"format_minor\": 0", 1);
+    assert_ne!(old, raised);
+    let refused = Ledger::parse(&old).unwrap_err().to_string();
+    assert!(refused.contains("bands_not_judged"), "{refused}");
+}
+
 #[test]
 fn a_ledger_of_a_later_minor_version_is_read_and_not_written() {
     let mut v: Value = serde_json::from_str(&text()).unwrap();
-    v["format_minor"] = json!(1);
+    v["format_minor"] = json!(2);
     v["entries"][0]["later"] = json!(true);
     assert_eq!(Ledger::parse(&v.to_string()).unwrap().entries.len(), 4);
     let e = Ledger::append_text(&v.to_string(), &model(), &next()).unwrap_err();

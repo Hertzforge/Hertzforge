@@ -18,7 +18,7 @@ const keys = (o: object) => Object.keys(o).sort();
 
 /** Every member a state carries, as the shell's type names them. */
 const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'released', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
-const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'lowered_lines', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
+const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'level', 'lowered_lines', 'measured_db', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
 
 const CLOSING_KEYS = ['after_s', 'again', 'changed_above', 'current_below', 'label', 'may_survey_again', 'message', 'original', 'reading', 'set_aside', 'size', 'stage_db', 'surveys', 'verdict'];
 

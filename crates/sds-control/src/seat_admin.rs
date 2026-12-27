@@ -749,7 +749,15 @@ fn new_password(console: &mut dyn Console) -> Result<String, String> {
     seat::hash_password(&first)
 }
 
-/// A client's fingerprint, typed or read from its certificate's PEM file.
+/// What makes a certificate the agent listener accepts, on the agent box. `openssl` on a
+/// Mac makes a version 1 certificate unless it is given an extension to carry.
+const MAKE_CERTIFICATE: &str = "openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
+    -subj \"/CN=agent box\" -addext \"basicConstraints=critical,CA:FALSE\" \
+    -keyout agent_key.pem -out agent_cert.pem";
+
+/// A client's fingerprint, typed or read from its certificate's PEM file. A file whose
+/// certificate the listener could not read (version 1) is refused here, where the reason
+/// can be said: a handshake that fails names none.
 fn client_fingerprint(text: &str) -> Result<String, String> {
     if let Ok(fp) = seat::normalize_fingerprint(text) {
         return Ok(fp);
@@ -757,6 +765,12 @@ fn client_fingerprint(text: &str) -> Result<String, String> {
     use rustls::pki_types::{pem::PemObject, CertificateDer};
     let cert = CertificateDer::from_pem_file(text).map_err(|e| {
         format!("{text} is neither a SHA-256 fingerprint nor a readable PEM certificate ({e})")
+    })?;
+    rustls::server::ParsedCertificate::try_from(&cert).map_err(|e| {
+        format!(
+            "{text} is not a certificate the agent listener accepts ({e}); it must be X.509 \
+             version 3. Make another on the agent box with\n\n    {MAKE_CERTIFICATE}\n"
+        )
     })?;
     Ok(seat::fingerprint(cert.as_ref()))
 }

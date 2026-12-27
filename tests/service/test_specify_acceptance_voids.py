@@ -44,6 +44,7 @@ from . import test_specify_shock_words as words
 from . import test_specify_sine as sine_tests
 from . import test_specify_tone_phase as phases
 from . import test_specify_tones as tone_tests
+from .specify_clients import Client
 from .specify_states import RECORD, done, flat, life_of, state
 from .test_environment_ops import run
 from .test_specify_revisions_apart import derived
@@ -107,6 +108,7 @@ VOIDS = {
     'pseudo_velocity': 'record channel measured limit bands at_hz',
     'timing_open': 'record channel channels',
     'tones_undecided': 'record bands read suggested',
+    'tones_assumed': 'record bands read assumed',
     'floor_unbalanced': 'record channel measured limit',
     'reference_scaled': 'record measured limit why',
     'extreme_response_over_service': 'record measured limit bands at_hz event read read_from_s',
@@ -137,6 +139,8 @@ VOIDS = {
     'margins_stacked': 'record margins',
     'order_not_documents': 'record document_order margin order',
     'terms_not_applied': 'record channel channels by uncertainty_db weight',
+    'agent_raised': 'record measured bands steps',
+    'levels_not_compared': 'record made why steps',
     'sine_notched': 'record channel channels notches why',
     'sweeps_not_stated': 'record',
     'sine_tolerance_not_stated': 'record not_stated',
@@ -201,6 +205,8 @@ VOIDS = {
     'rest_level_not_found': 'record low_by',
     'ends_while_ringing': 'record measured limit bands',
     'under_stated_lowest': 'record measured limit bands lines records',
+    'waveform_outside_band': 'channel error_pct gate_pct band_hz',
+    'level_conditioned': 'record channel measured limit peak_before peak_after rms_before rms_after',
     'ends_not_at_rest': 'record channel channels measured limit shares',
     'levels_at_noise': 'record channel channels measured limit bands',
     'shock_record_too_long': (
@@ -238,6 +244,12 @@ STEPS = {
         'test_a_screen_finds_it[trend--]',
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
+    ),
+    'test_replication_records': (
+        'test_a_reference_says_what_its_filters_did_to_the_peak_and_the_rms',
+    ),
+    'test_seeds_shakers': (
+        'test_a_waveform_with_content_twr_takes_out_says_so_with_the_error_it_leaves',
     ),
     'test_specify_what_the_records_are': (
         'test_levels_written_at_a_dof_the_records_are_not_of_are_a_finding[1X+-True]',
@@ -296,6 +308,9 @@ STEPS = {
         'test_six_sensors_cannot_check_themselves',
         'test_the_condition_of_the_fit_is_always_recorded_and_found_where_it_is_large',
     ),
+    'test_specify_levels_compared': (
+        'test_what_cannot_be_compared_is_said_and_goes_through',
+    ),
     'test_specify_mission': (
         'test_a_level_at_rest_is_asked_for_where_the_record_does_not_show_it[project.life_damage]',
         'test_a_level_over_the_caps_waits_for_an_acceptance_by_name',
@@ -306,6 +321,9 @@ STEPS = {
     'test_specify_mostly_masked': (
         'test_a_shock_window_with_nothing_left_says_so',
         'test_a_sweep_that_is_mostly_masked_says_so',
+    ),
+    'test_specify_notch_kept': (
+        'test_levels_a_person_lowered_and_an_agent_raised_are_a_finding',
     ),
     'test_specify_random': (
         'test_a_deviation_stated_for_many_records_is_noted[15-3.0-said1]',
@@ -373,6 +391,8 @@ STEPS = {
         'test_a_floor_that_does_not_add_up_is_a_finding',
         'test_a_peak_past_the_station_is_a_finding',
         'test_a_scale_needs_its_reason_and_is_a_finding',
+        'test_a_tone_all_tests_agree_on_takes_its_class_as_a_stated_assumption',
+        'test_a_tone_whose_tests_disagree_waits_for_a_person',
     ),
 }
 
@@ -802,6 +822,31 @@ def _a_revision_since():
         yield project, 'Record 2'
 
 
+def _a_notch_undone():
+    """A person's notch gone round by a sweep of the profile before it, and then by a louder one."""
+    project = sine_tests.service()
+    profile, _ = sine_tests.to_profile(project)
+    louder = Client(project).do('margin_sine', source=profile, margin_db=3.0, **RECORD).added[0]
+    done(project, 'notch_sine', source=profile, how='hand', center_hz=100.0, width_hz=20.0,
+         depth_db=6.0, why='Agreed', **RECORD)
+    for source in (profile, louder):
+        done(project, 'sweep_sine', source=source, rate='2 oct/min', **RECORD)
+        yield project
+
+
+def _a_notch_elsewhere():
+    """A person's notch in the derivation of another event from the same data, and then a deeper."""
+    from .test_specify_notched_elsewhere import second
+    from .test_specify_tailor import WATCHED, agreed, issued, tailored
+
+    project = agreed(issued())
+    tailored(project, limits=f'{WATCHED}: 0.05')
+    second(project)
+    yield project, 'Second'
+    tailored(project, limits=f'{WATCHED}: 0.02')
+    yield project, 'Second'
+
+
 def _a_product_gone():
     project = _chain()
     _made(project, 'project.add_margin', ['Profile'], 'With Margin', 'margin_duration')
@@ -831,6 +876,18 @@ def _the_time_changed():
         yield project, 'R'
 
 
+def _a_table_beside():
+    project = life_of(flat(1.0), flat(2.0))
+    project['Spec'] = Specification([10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
+                                    ordinate_dim='acceleration**2/frequency')
+    project['Life'].remove_source('E', 'S2')
+    _step(project, 'project.combine_sources', ['S1'], ['Spec'])
+    project['Life'].add_source('E', 'S2', project['S2'], 'table')     # after the step ran
+    yield project
+    project['Life']._source('E', 'S2')['weight'] = 2.0
+    yield project
+
+
 #: for each kind of the derivation's own that a person can accept, a project where it is open and
 #: the same one after what it was worded from changed, when it must be open again
 CHANGES = {
@@ -839,7 +896,9 @@ CHANGES = {
     'input_changed': _a_source_changed, 'link_changed': _a_link_changed,
     'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
     'input_taken_out': _an_input_taken_out, 'terms_unspent': _terms_no_step_applied,
-    'revision_since': _a_revision_since, 'product_missing': _a_product_gone,
+    'revision_since': _a_revision_since, 'person_set_undone': _a_notch_undone,
+    'person_set_elsewhere': _a_notch_elsewhere,
+    'product_missing': _a_product_gone, 'source_beside': _a_table_beside,
     'no_test_time': _not_stated('random', lambda: Specification(
         [10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
         ordinate_dim='acceleration**2/frequency')),

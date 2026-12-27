@@ -13,7 +13,7 @@
 //! - Law 4's achieved coherence and phase match the identification's.
 //! - Law 1's per-loop change never exceeds its cap.
 //! - Every law's drive is positive semi-definite on every line, every loop.
-//! - The L-curve law with `redesign` follows an FRF update; without it, holds.
+//! - The L-curve law follows an FRF update, and holds while there is none.
 
 // Index loops over lines and channels mirror the matrix algebra they check.
 #![allow(clippy::needless_range_loop)]

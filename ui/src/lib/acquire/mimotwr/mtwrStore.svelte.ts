@@ -43,7 +43,7 @@ import { lawParamErrors, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { actionable } from '../table';
 import { regresses } from '../runOrder';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -51,6 +51,7 @@ import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErr
 import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, mtwrStartNeeds, mtwrStartWaits, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
 import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS, UNSEEN_CHOICE_WORDS } from './mtwrWords';
 import { headed } from '../setupFiles/setupFile';
+import { endBrought, originNow, takeBrought } from '../setupFiles/brought';
 import { modelWords, TWR_STRUCTURE_WORDS } from '../simModels';
 import { seatSize, servedWaits, stationWaits } from './mtwrStation';
 
@@ -173,7 +174,7 @@ export class MimoTwrStore {
 	lawProblems = $state.raw<{ file: string; reason: string }[]>([]);
 	plays = $state.raw<MimoTwrPlayRow[]>([]);
 	log = $state.raw<LogEntry[]>([]);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
@@ -257,7 +258,13 @@ export class MimoTwrStore {
 		return this.offeredLaws.find((l) => l.id === this.setup.law.id) ?? null;
 	}
 
-	readonly wire = $derived.by((): MimoTwrConfig => headed(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null), this.acq.origins.mimo_twr));
+	/** What took the place of the reference set the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { sha256, brought } = this.setup.reference;
+		return brought && brought.sha256 !== sha256 ? 'another reference set imported here' : null;
+	}
+
+	readonly wire = $derived.by((): MimoTwrConfig => headed(toMtwrConfig(this.setup, (this.laws ?? []).find((l) => l.id === this.setup.law.id) ?? null), originNow(this.acq.origins.mimo_twr, this.replacedBy)));
 	/** The simulator's structure the station names (Configure), null on hardware. The service checks it at configure and arm, so another one is a setup to apply again. */
 	get stationModel(): string | null {
 		const sel = this.acq.selected;
@@ -322,9 +329,7 @@ export class MimoTwrStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	get pending(): string | null {
@@ -660,13 +665,19 @@ export class MimoTwrStore {
 		return true;
 	}
 
-	/** Import a reference set by its path: the service checks and keeps it; the draft takes it, its columns offered to the channels. */
-	async importReference(path: string): Promise<boolean> {
+	/** Import a reference set by its path: the service checks and keeps it; the draft takes it, its columns offered to the channels. A `seeds` own set comes with the seed's words. */
+	async importReference(path: string, seeds = false): Promise<boolean> {
 		if (this.locked) return false;
 		const res = await this.act<MimoTwrReferenceImportResult>('Import Reference', MIMO_TWR_REFERENCE_IMPORT, { path: path.trim() });
 		if (!res) return false;
 		this.sets = { ...this.sets, [res.reference.sha256]: res.reference };
 		write(this.localStore, SETS_KEY, JSON.stringify(this.sets));
+		const { brought, sha256 } = this.setup.reference;
+		if (brought && !seeds && res.reference.sha256 !== sha256) {
+			const blank = defaultMtwrSetup().title;
+			if (res.reference.sha256 === brought.sha256) takeBrought(this.setup, brought, blank);
+			else if (sha256 === brought.sha256) endBrought(this.setup, brought, blank);
+		}
 		useReference(this.setup, res.reference, this.acq.rows);
 		this.acq.note = { tone: 'pass', text: `Imported the reference set: ${res.reference.columns.length} ${res.reference.columns.length === 1 ? 'column' : 'columns'} at ${res.reference.rate_hz} Hz.` };
 		return true;
@@ -675,7 +686,9 @@ export class MimoTwrStore {
 	adoptServed(): boolean {
 		const c = this.served?.config;
 		if (!c || this.locked) return false;
+		const { brought } = this.setup.reference;
 		this.setup = fromMtwrConfig(c);
+		if (brought) this.setup.reference.brought = brought;
 		fitMtwrChannels(this.setup, this.acq.rows);
 		return true;
 	}
@@ -723,12 +736,17 @@ export class MimoTwrStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_twr');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -751,7 +769,6 @@ export class MimoTwrStore {
 		this.served = { run_id: res.state.run_id ?? '', config, derived: res.derived, views: [] };
 		void this.loadPlays(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

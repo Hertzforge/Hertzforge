@@ -247,7 +247,8 @@ export type TwrItemReason =
 	| 'clip_above_ceiling'
 	| 'highpass_above_band'
 	| 'identification_too_short'
-	| 'reference_resampled';
+	| 'reference_resampled'
+	| 'error_floor_over_gate';
 
 export type TwrReportItem = Omit<ReportItem, 'reason'> & { reason: TwrItemReason };
 
@@ -303,6 +304,18 @@ export interface TwrPreviewDerived {
 	kinematics: TwrKinematics;
 	coverage: TwrCoverage;
 	feasibility: TwrFeasibilityFacts;
+	/** What the drift high-pass does to the reference; left out by a control service before 2.5. */
+	highpass?: TwrHighpassFacts;
+}
+
+/** The reference's peak and rms either side of TWR's own high-pass, `[before, after]`, null where none is set. */
+export interface TwrHighpassFacts {
+	corner_hz: number | null;
+	peak: [number, number] | null;
+	rms: [number, number] | null;
+	/** Where the waveform's own derivation high-passed it already, as the setup's notes say. */
+	already_hz: number | null;
+	message: string;
 }
 
 export interface TwrDerived extends TwrPreviewDerived {

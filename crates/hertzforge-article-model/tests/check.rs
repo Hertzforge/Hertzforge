@@ -4,6 +4,7 @@
 //! Each test prints what it read; `cargo test -- --nocapture` shows it.
 
 use hertzforge_article_model::check::*;
+use hertzforge_article_model::header::{ChannelRow, Role};
 use num_complex::Complex64;
 use std::f64::consts::PI;
 
@@ -168,6 +169,7 @@ fn table(modes: &[Mode]) -> Vec<Resonance> {
             mode,
             f_hz: m.f,
             damping_ratio: m.z,
+            error_hz: None,
         })
         .collect()
 }
@@ -311,6 +313,25 @@ fn noise_alone_is_never_sorted_as_a_change() {
 }
 
 #[test]
+fn a_shift_noise_alone_could_make_is_not_a_move() {
+    // Weakly coherent averages of one article: the fits scatter by more than they say.
+    let mut far = 0.0f64;
+    for coherence in [0.5, 0.35, 0.25] {
+        for seed in 1..=20 {
+            let c = Case::seeded(&MODES, coherence, seed).check("weak coherence");
+            for s in &reading(&c).resonance_shifts {
+                far = far.max(s.shift_percent.abs());
+                assert_eq!(s.moved, Some(false), "{coherence} {seed} {s:?}");
+            }
+        }
+    }
+    assert!(
+        far > 0.1,
+        "no fit scattered: the test sees nothing ({far} %)"
+    );
+}
+
+#[test]
 fn identical_noiseless_responses_read_zero() {
     let mut case = Case::new(&MODES);
     case.stored = response(&MODES);
@@ -398,6 +419,79 @@ fn one_resonance_moved_two_percent_reads_changed_at_its_band() {
     let s = &r.resonance_shifts[3];
     assert!((s.shift_percent + 2.0).abs() < 0.1);
     assert!((s.shift_bandwidths + 2.0 / 2.4).abs() < 0.05);
+}
+
+fn row(channel: u32) -> ChannelRow {
+    ChannelRow {
+        channel,
+        label: format!("Channel {channel}"),
+        node: None,
+        direction: None,
+        role: Role::Control,
+        quantity: None,
+        units: "g".into(),
+        polarity: None,
+        sensor: None,
+        sensitivity: None,
+    }
+}
+
+/// The fourth resonance, which every gauge sees faintly: a hundredth of what the others make.
+fn faint(by: f64) -> Case {
+    let with = |by: f64| {
+        let mut modes = MODES.to_vec();
+        modes[3].gauges = modes[3].gauges.map(|g| 0.01 * g);
+        modes[3].f *= 1.0 + by;
+        modes
+    };
+    let mut case = Case::seeded(&with(by), 0.998, 1);
+    case.stored = noisy(&response(&with(0.0)), 0.998, AVERAGES, 1001);
+    case
+}
+
+/// The gates judge how much of the response changed, and a mode every gauge sees faintly makes
+/// little of it. That it moved is a change of the article all the same.
+#[test]
+fn a_faint_resonance_that_moved_is_never_current() {
+    let case = faint(-0.02);
+    let c = case.check("faint, 2 %");
+    let r = reading(&c);
+    assert!(r.worst_third_octave.value < c.gates.current_below, "{r:?}");
+    assert_eq!(r.resonance_shifts[3].moved, Some(true));
+    assert_eq!(c.verdict, Verdict::Drifted);
+    assert_eq!(modes_moved(&c), [4]);
+    assert_eq!(c.alarms, Alarms::default());
+    // The reading alone does not hold the errors the model states, so it may be either.
+    assert_eq!(c.gates.judge(r), Verdict::Current);
+    assert!(c.gates.gives(r, Verdict::Drifted) && c.gates.gives(r, Verdict::Current));
+    assert!(!c.gates.gives(r, Verdict::Changed));
+    // What decided is the resonance, by its number and its shift.
+    let rows: Vec<ChannelRow> = (1..=(G + D) as u32).map(row).collect();
+    let (gauges, drives) = rows.split_at(G);
+    let (gauges, drives): (Vec<_>, Vec<_>) = (gauges.iter().collect(), drives.iter().collect());
+    let d = c.judgment(&gauges, &drives).unwrap().decided().unwrap();
+    assert_eq!(d.by, DecidedBy::ResonanceMoved);
+    let at = d.resonance.unwrap();
+    assert_eq!(at.mode, 4);
+    assert!((at.shift_percent + 2.0).abs() < 0.1, "{at:?}");
+    // Nothing moved, nothing read.
+    let c = faint(0.0).check("faint, unchanged");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert!(!c.gates.gives(reading(&c), Verdict::Drifted));
+}
+
+/// A shift inside what the model says its own readings can tell is none.
+#[test]
+fn a_shift_under_the_models_own_error_leaves_the_verdict() {
+    let shift_hz = 0.02 * MODES[3].f;
+    let limit = |error_hz: f64| {
+        let mut case = faint(-0.02);
+        case.resonances[3].error_hz = Some(error_hz);
+        case.check("faint, 2 %, with a stated error").verdict
+    };
+    let told = shift_hz / (TOLD_ERRORS * 2f64.sqrt());
+    assert_eq!(limit(0.8 * told), Verdict::Drifted);
+    assert_eq!(limit(1.2 * told), Verdict::Current);
 }
 
 /// A shift past the lines first fitted is followed, and is not one resonance lost and one new.
@@ -872,6 +966,257 @@ fn a_poor_burst_is_not_judged() {
     }
 }
 
+/// `case` with the lines of `hz` measured at a coherence of 0.8, where noise alone reads over the
+/// lower gate, at the gauges `at`.
+fn loud(case: Case, now: &[Mode], hz: std::ops::RangeInclusive<f64>, at: &[usize]) -> Case {
+    louder(case, now, hz, at, 0.8, 77)
+}
+
+/// The same at another coherence, with noise of its own.
+fn louder(
+    mut case: Case,
+    now: &[Mode],
+    hz: std::ops::RangeInclusive<f64>,
+    at: &[usize],
+    coherence: f64,
+    seed: u64,
+) -> Case {
+    let poor = noisy(&response(now), coherence, AVERAGES, seed);
+    for (line, f) in case.freqs.iter().enumerate() {
+        for &g in at.iter().filter(|_| hz.contains(f)) {
+            let row = line * G + g;
+            case.coherence[row] = coherence;
+            let row = row * D..(row + 1) * D;
+            case.measured[row.clone()].copy_from_slice(&poor[row]);
+        }
+    }
+    case
+}
+
+const ALL: [usize; G] = [0, 1, 2];
+
+/// The centers of the bands the check named, with the resonances in them.
+fn aside(c: &Check) -> Vec<(f64, Vec<u32>)> {
+    let bands = reading(c).bands_not_judged.iter().flatten();
+    let each = bands.map(|b| (b.center_hz, b.modes.clone().unwrap_or_default()));
+    each.collect()
+}
+
+#[test]
+fn a_noisy_band_with_no_resonance_is_set_aside_and_named() {
+    let c = loud(Case::new(&MODES), &MODES, 36.0..=44.0, &ALL).check("noise at 40 Hz");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert_eq!(aside(&c), [(40.0, vec![])]);
+    // The worst band is of those that were judged.
+    let r = reading(&c);
+    assert!(r.worst_third_octave.value < c.gates.current_below);
+    assert_eq!(
+        r.bands_words().unwrap(),
+        "the 40 Hz band could not be judged: noise alone could make it"
+    );
+    // With no table it cannot be said that the band holds no resonance.
+    let mut case = loud(Case::new(&MODES), &MODES, 36.0..=44.0, &ALL);
+    case.resonances.clear();
+    assert_eq!(case.check("no table").verdict, Verdict::NotJudgedBurst);
+}
+
+#[test]
+fn a_noisy_band_that_holds_a_resonance_leaves_the_check_not_judged() {
+    let c = loud(Case::new(&MODES), &MODES, 71.0..=89.0, &ALL).check("noise at 80 Hz");
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+    assert_eq!(aside(&c), [(80.0, vec![1])]);
+    assert_eq!(
+        reading(&c).bands_words().unwrap(),
+        "the 80 Hz band could not be judged: noise alone could make it, and resonance 1 is in it"
+    );
+    // A resonance next to the band, within its half-power bandwidth of the edge.
+    let mut now = MODES;
+    now[0].f = 90.5;
+    let mut case = Case::new(&now);
+    case.stored = noisy(&response(&now), COHERENCE, AVERAGES, 1001);
+    case.resonances = table(&now);
+    let c = loud(case, &now, 71.0..=89.0, &ALL).check("noise below 90.5 Hz");
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+    assert_eq!(aside(&c), [(80.0, vec![1])]);
+}
+
+/// At one gauge that sees the resonance, though all of them together do not show the noise.
+#[test]
+fn a_gauges_noisy_band_that_holds_a_resonance_it_sees_leaves_the_check_not_judged() {
+    let seen = |size: f64| {
+        let mut now = MODES;
+        now.iter_mut().for_each(|m| m.gauges[2] *= size);
+        let mut case = Case::new(&now);
+        case.stored = noisy(&response(&now), COHERENCE, AVERAGES, 1001);
+        loud(case, &now, 71.0..=89.0, &[2]).check("one gauge")
+    };
+    let c = seen(0.3);
+    assert!(!reading(&c)
+        .bands_not_judged
+        .iter()
+        .flatten()
+        .any(|b| b.whole));
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+    assert_eq!(c.gauges[2].set_aside[0].modes, [1]);
+    // It hardly answers there, and the other gauges judge the resonance.
+    let c = seen(0.03);
+    assert_eq!(c.verdict, Verdict::Current);
+    assert_eq!(c.gauges[2].set_aside.len(), 1);
+    assert!(c.gauges[2].set_aside[0].modes.is_empty());
+}
+
+#[test]
+fn more_than_one_noisy_band_in_five_leaves_the_check_not_judged() {
+    // Ten bands and no resonance the model names in any that is noisy.
+    let few = |to: f64| {
+        let mut case = loud(Case::new(&MODES), &MODES, 20.0..=to, &ALL);
+        case.resonances.retain(|r| r.f_hz > 600.0);
+        case.check("noise from the lowest line")
+    };
+    let (some, many) = (few(56.0), few(140.0));
+    let bands = some.gauges[0].bands as f64;
+    let share = |c: &Check| aside(c).len() as f64 / bands;
+    assert!(
+        share(&some) > 0.1 && share(&some) <= MOST_SET_ASIDE,
+        "{:?}",
+        aside(&some)
+    );
+    assert_eq!(some.verdict, Verdict::Current);
+    assert!(
+        share(&many) > MOST_SET_ASIDE && share(&many) < 0.5,
+        "{:?}",
+        aside(&many)
+    );
+    assert!(aside(&many).iter().all(|(_, modes)| modes.is_empty()));
+    assert_eq!(many.verdict, Verdict::NotJudgedBurst);
+}
+
+/// Resonance 1 moved in the noise and resonance 4 where the check can judge: the drift there says
+/// nothing of the one that cannot be seen.
+#[test]
+fn a_noisy_band_that_holds_a_resonance_is_not_judged_whatever_drifted_elsewhere() {
+    let noise_at_80 = |by: f64, seed: u64| {
+        let now = moved(|k| match k {
+            0 => 0.01,
+            3 => by,
+            _ => 0.0,
+        });
+        let case = Case::seeded(&now, COHERENCE, 1 + seed);
+        louder(case, &now, 71.0..=89.0, &ALL, 0.8, 700 + seed).check("noise at 80 Hz")
+    };
+    let mut hidden = 0;
+    for seed in 0..30 {
+        let c = noise_at_80(0.003, seed);
+        assert!(aside(&c).contains(&(80.0, vec![1])), "{seed}");
+        // One gauge by itself may read the move over its noise and over the upper gate.
+        let own = c.gauges.iter().filter_map(|g| g.worst.as_ref());
+        if own.map(|w| w.value).any(|v| v > c.gates.changed_above) {
+            assert_eq!(c.verdict, Verdict::Changed, "{seed}");
+        } else {
+            assert_eq!(c.verdict, Verdict::NotJudgedBurst, "{seed}");
+            hidden += 1;
+        }
+        assert_eq!(noise_at_80(0.02, seed).verdict, Verdict::Changed, "{seed}");
+    }
+    assert!(hidden >= 25, "the noise hid the move in {hidden} of 30");
+}
+
+#[test]
+fn more_than_one_noisy_band_in_five_is_not_judged_whatever_drifted_elsewhere() {
+    let mostly_noise = |by: f64, seed: u64| {
+        let now = moved(|k| if k == 3 { by } else { 0.0 });
+        let case = Case::seeded(&now, COHERENCE, 1 + seed);
+        louder(case, &now, 20.0..=500.0, &ALL, 0.6, 700 + seed)
+    };
+    for seed in 0..30 {
+        let mut case = mostly_noise(0.003, seed);
+        // With the table, and with only the resonances above the noise in it.
+        assert_eq!(case.check("a drift").verdict, Verdict::NotJudgedBurst);
+        case.resonances.retain(|r| r.f_hz > 600.0);
+        let c = case.check("a drift, and no resonance in the noise");
+        assert!(aside(&c).iter().all(|(_, modes)| modes.is_empty()));
+        assert_eq!(c.verdict, Verdict::NotJudgedBurst, "{seed}");
+        let c = mostly_noise(0.02, seed).check("a change");
+        assert_eq!(c.verdict, Verdict::Changed, "{seed}");
+    }
+    // In noise from end to end no band is judged, and what the worst reads is not a change.
+    let c = louder(Case::new(&MODES), &MODES, 20.0..=2000.0, &ALL, 0.6, 700).check("all noise");
+    assert!(reading(&c).worst_third_octave.value > c.gates.changed_above);
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+}
+
+/// Lines 4 Hz apart end one band at 444 Hz and begin the next at 448, and the edge between them is
+/// at 446.7.
+#[test]
+fn a_resonance_between_the_lines_of_two_noisy_bands_is_in_one_of_them() {
+    let mut now = MODES;
+    (now[2].f, now[2].z) = (446.0, 0.002);
+    let mut case = Case::new(&now);
+    case.stored = noisy(&response(&now), COHERENCE, AVERAGES, 1001);
+    case.resonances = table(&now);
+    let mut case = loud(case, &now, 356.0..=560.0, &ALL);
+    let keep = |per_line: usize| move |at: &usize| (20 + at / per_line).is_multiple_of(4);
+    let thin = |h: &[Complex64]| -> Vec<Complex64> {
+        (0..h.len()).filter(keep(G * D)).map(|at| h[at]).collect()
+    };
+    (case.stored, case.measured) = (thin(&case.stored), thin(&case.measured));
+    let rows = (0..case.coherence.len()).filter(keep(G));
+    case.coherence = rows.map(|at| case.coherence[at]).collect();
+    case.freqs.retain(|f| f % 4.0 == 0.0);
+    let c = case.check("a resonance between the lines");
+    // Its half-power bandwidth reaches over the edge.
+    assert_eq!(aside(&c), [(400.0, vec![3]), (500.0, vec![3])]);
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+}
+
+/// A change where the check can judge reads as it does with no noise elsewhere, and one where it
+/// cannot is not seen: the band is named.
+#[test]
+fn a_change_is_told_beside_a_band_set_aside_and_named_when_it_is_in_one() {
+    for (by, verdict) in [(0.003, Verdict::Drifted), (0.02, Verdict::Changed)] {
+        let now = moved(|k| if k == 3 { by } else { 0.0 });
+        let quiet = Case::new(&now).check("changed");
+        let c = loud(Case::new(&now), &now, 36.0..=44.0, &ALL).check("changed, and noise");
+        assert_eq!((quiet.verdict, c.verdict), (verdict, verdict));
+        assert_eq!(aside(&c), [(40.0, vec![])]);
+        assert_eq!(
+            reading(&c).worst_third_octave.center_hz,
+            reading(&quiet).worst_third_octave.center_hz
+        );
+    }
+    let mut case = loud(Case::new(&MODES), &MODES, 36.0..=44.0, &ALL);
+    case.scale(|line, _, _| {
+        if (16..=24).contains(&line) {
+            1.1.into()
+        } else {
+            1.0.into()
+        }
+    });
+    let c = case.check("a change in the noise");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert_eq!(aside(&c), [(40.0, vec![])]);
+}
+
+/// The noise reads more than the change does, and it is not what is left of one with a gain out.
+#[test]
+fn a_change_smaller_than_the_noise_set_aside_is_not_put_down_to_a_gain() {
+    let mut case = loud(Case::new(&MODES), &MODES, 36.0..=44.0, &ALL);
+    // The 500 Hz band, between two resonances.
+    case.scale(|line, _, _| {
+        if (430..=535).contains(&line) {
+            1.07.into()
+        } else {
+            1.0.into()
+        }
+    });
+    let c = case.check("a small change beside the noise");
+    let r = reading(&c);
+    assert!(r.bands_not_judged.as_ref().unwrap()[0].value > r.worst_third_octave.value);
+    assert_eq!(r.worst_third_octave.center_hz, 500.0);
+    assert_eq!(c.verdict, Verdict::Drifted);
+    assert!(!c.alarms.common_gain);
+}
+
 #[test]
 fn a_faulty_gauge_is_a_setup_fault() {
     let fault = |c: &Check| {
@@ -947,6 +1292,7 @@ fn the_gates_from_a_repeat_are_held_at_both_ends() {
             significant_line_fraction: 0.0,
             worst_gauge: None,
             gauges_not_judged: None,
+            bands_not_judged: None,
         })
     };
     let pair = |g: Gates| (g.current_below, g.changed_above);

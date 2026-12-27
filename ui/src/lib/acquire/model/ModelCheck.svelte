@@ -27,6 +27,7 @@
 		closedWords,
 		decidedWords,
 		differsWords,
+		toJudge,
 		extentWords,
 		gateValue,
 		gateWords,
@@ -87,6 +88,7 @@
 	const worst = $derived(c ? worstGauge(c) : null);
 	const own = $derived(m?.history.last_own ?? null);
 	const verdict = $derived(c ? verdictOf(c.verdict, m) : null);
+	const toLouder = $derived(c && m ? toJudge(c, m.mode) : null);
 	const both = $derived(c ? verdictWords(c, m?.refresh?.used) : null);
 	const extent = $derived(extentWords(c?.extent ?? null));
 	const moved = $derived(r ? movedTo(r) : null);
@@ -171,6 +173,7 @@
 			{#if c && !playing}
 				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${answered ? 'Before the reason below was given: ' : ''}${plainWords(c.message)}${onlyInRegister(m)}`}</p>
 				{#if both}<p class="aq-small" data-testid="model-both">{both}</p>{/if}
+				{#if toLouder}<p class="aq-small" data-testid="model-to-judge">{toLouder}</p>{/if}
 			{/if}
 		</div>
 		{#if over && m.hold}
@@ -244,19 +247,26 @@
 							</tr>
 						{/each}
 						{#if worst?.worst}
-							{@const w = gaugeReadingWords(worst, c.gates)}
+							{@const w = gaugeReadingWords(worst, c.gates, r)}
 							<tr class="judged" data-testid="model-worst-gauge">
 								<td>Worst gauge by itself, channel {worst.channel} ({worst.label}), at {hz(worst.worst.center_hz)} Hz</td>
 								<td class="num">{change(worst.worst.value)}</td>
 								<td><ModelMark mark={w.mark} word={w.word} /></td>
 							</tr>
 						{/if}
+						{#each r.bands_not_judged ?? [] as b (b.center_hz)}
+							<tr data-testid="model-band-aside" data-center={b.center_hz}>
+								<td>Third-octave band at {hz(b.center_hz)} Hz{b.whole ? '' : `, ${(b.gauges ?? []).length > 1 ? 'channels' : 'channel'} ${(b.gauges ?? []).join(', ')} alone`}</td>
+								<td class="num">{change(b.value)}</td>
+								<td><ModelMark mark="unknown" word="Not judged: noise alone reads {change(b.noise)}{b.modes?.length ? `. Resonance ${b.modes.join(', ')} is in it` : ''}" /></td>
+							</tr>
+						{/each}
 						<tr data-testid="model-median"><td>Median over the whole band</td><td class="num">{change(r.whole_band_median)}</td><td>-</td></tr>
 						<tr data-testid="model-significant"><td>Lines changed by more than noise</td><td class="num">{Math.round(r.significant_line_fraction * 100)}%</td><td>-</td></tr>
 					</tbody>
 				</table>
 				<p class="help" data-testid="model-gates">
-					A difference is a share of the response. Current under {gateValue(c.gates.current_below)}, Changed over {gateValue(c.gates.changed_above)}, Drifted between. {c.gates.basis === 'repeat' ? "The gates come from the model's own repeated survey." : 'The model has no repeated survey to set gates of its own, so these are the standard ones.'}{c.worst_band_noise !== null ? ` Noise alone could make ${change(c.worst_band_noise)} of the worst band.` : ''} {c.lines.compared} of {c.lines.band} lines compared.
+					A difference is a share of the response. Current under {gateValue(c.gates.current_below)}, Changed over {gateValue(c.gates.changed_above)}, Drifted between. {c.gates.basis === 'repeat' ? "The gates come from the model's own repeated survey." : 'The model has no repeated survey to set gates of its own, so these are the standard ones.'}{c.worst_band_noise !== null ? ` Noise alone could make ${change(c.worst_band_noise)} of the worst band judged.` : ''} {c.lines.compared} of {c.lines.band} lines compared.
 				</p>
 
 				{#if c.gauges.length}
@@ -266,7 +276,7 @@
 							<thead><tr><th>Gauge</th><th class="num">Worst Band, Hz</th><th class="num">Difference</th><th>Reads</th></tr></thead>
 							<tbody>
 								{#each c.gauges as g (g.channel)}
-									{@const w = gaugeReadingWords(g, c.gates)}
+									{@const w = gaugeReadingWords(g, c.gates, r)}
 									<tr data-channel={g.channel}><td>{g.channel}, {g.label}</td><td class="num">{g.worst ? hz(g.worst.center_hz) : '-'}</td><td class="num">{g.worst ? change(g.worst.value) : '-'}</td><td><ModelMark mark={w.mark} word={w.word} /></td></tr>
 								{/each}
 							</tbody>

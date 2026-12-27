@@ -458,6 +458,27 @@ fn stops(rule: Rule, why: impl Into<String>) -> Does {
     Does::Stops(rule, vec![why.into()])
 }
 
+/// Why a finished run stops the series, each reason a sentence, and what the person does next.
+fn to_person(rule: Rule, why: Vec<String>) -> Vec<String> {
+    let mut said: Vec<String> = why
+        .iter()
+        .map(|w| {
+            let w = w.trim().trim_end_matches('.');
+            // A recipe keeps its name as it is written.
+            match w.strip_prefix("the ") {
+                Some(rest) => format!("The {rest}."),
+                None => format!("{w}."),
+            }
+        })
+        .collect();
+    let choices: Vec<&str> = rule.choices().iter().map(|c| c.title()).collect();
+    said.push(format!(
+        "Read the run's report, then choose: {}.",
+        choices.join(", ")
+    ));
+    said
+}
+
 impl Runner {
     /// A series, unsigned.
     pub fn new(raw: &Value) -> Result<Runner, Vec<Problem>> {
@@ -1381,10 +1402,10 @@ impl Runner {
         }
         if !failed.is_empty() {
             failed.extend(open);
-            return Does::Stops(Rule::RunRecipe, failed);
+            return Does::Stops(Rule::RunRecipe, to_person(Rule::RunRecipe, failed));
         }
         if !open.is_empty() {
-            return Does::Stops(Rule::RunNotJudged, open);
+            return Does::Stops(Rule::RunNotJudged, to_person(Rule::RunNotJudged, open));
         }
         let judged = if passed.is_empty() {
             "no rule judges it".to_owned()
@@ -2312,6 +2333,12 @@ impl Runner {
                     _ if stopped_at == Some(i) => "stopped",
                     Mark::Done => "done",
                     Mark::LeftOut => "left_out",
+                    // Once the series has ended nothing waits: it ended at the first step
+                    // not done, and those after it were not run.
+                    Mark::Pending if state == State::Ended && self.current() == Some(i) => {
+                        "stopped"
+                    }
+                    Mark::Pending if state == State::Ended => "left_out",
                     Mark::Pending if self.m.under_way && current == Some(i) => "running",
                     Mark::Pending => "pending",
                 };
@@ -2493,10 +2520,12 @@ fn reading_words(e: &Entry, shown: &Value) -> String {
         ),
         _ => (whole.center_hz, String::new()),
     };
+    let aside = r.bands_words().map(|b| format!("; {b}"));
     format!(
         ": the response differs from the model's by {} in the worst third-octave band{at}, at \
-         {hz:.0} Hz",
-        percent(worst(r))
+         {hz:.0} Hz{}",
+        percent(worst(r)),
+        aside.unwrap_or_default()
     )
 }
 

@@ -547,7 +547,7 @@ describe('the words of a stored model', () => {
 		expect(modelName(EVENT.model)).toBe('Bracket, B-1, revision A, serial SN 1');
 		expect(modelName({ design: { name: 'Bracket' }, unit: null })).toBe('Bracket');
 		expect(levelWords(fresh())).toBe("The one level stored, -20.1 dB from the model's own reference");
-		expect(levelWords(fresh({ level: { index: 2, of: 3, overall_db: -6, chosen: 'highest', asked_db: null } }))).toBe("Level 3 of 3, the highest, -6.0 dB from the model's own reference");
+		expect(levelWords(fresh({ level: { index: 2, of: 3, overall_db: -6, chosen: 'highest', asked_db: null } }))).toBe("Level 2, the highest of the 3 stored, -6.0 dB from the model's own reference");
 		expect(differenceWords({ part: 'channels', name: 'serial_number', outcome: 'only_in_test', model: null, test: '77', channel: 2 })).toEqual({ where: 'Channel 2: serial number', model: 'Not stated', test: '77' });
 	});
 
@@ -555,7 +555,7 @@ describe('the words of a stored model', () => {
 		expect(madeWords(PREVIEW.made)).toBe('Stored from a test, on the simulator, run 20261112-120000_mimo_random_m-0002');
 		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
 		expect(levelsWords(PREVIEW)).toBe("The one level stored, -20.1 dB from the model's own reference");
-		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe("-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the model's own reference");
+		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe("-20.0, -6.0 dB. Level 1, the highest of the 2 stored, -6.0 dB from the model's own reference");
 		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.6% off in the band at 500 Hz on channel 1, serial SN 1');
 		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null, decided: null })).toBe('serial number not stated');
 	});
