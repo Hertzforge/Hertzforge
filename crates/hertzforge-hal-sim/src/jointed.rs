@@ -401,7 +401,8 @@ impl JointedStep {
                 if !(band_hz.is_finite() && band_hz > 0.0 && band_hz < 0.5 * fs_hz) {
                     return Err(format!(
                         "the equalized step's band {band_hz} Hz is not between 0 and the \
-                         Nyquist frequency of {fs_hz} Hz"
+                         Nyquist frequency of {} Hz",
+                        0.5 * fs_hz
                     ));
                 }
                 if !(1..=16).contains(&half_taps) {
@@ -706,8 +707,9 @@ impl JointedPlant {
             }
             if !(m.f_hz.is_finite() && m.f_hz > 0.0 && m.f_hz < 0.5 * fs_hz) {
                 return Err(format!(
-                    "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {fs_hz} Hz",
-                    m.f_hz
+                    "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {} Hz",
+                    m.f_hz,
+                    0.5 * fs_hz
                 ));
             }
             if !(m.zeta.is_finite() && m.zeta > 0.0 && m.zeta < MAX_DAMPING) {

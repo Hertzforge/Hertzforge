@@ -541,8 +541,9 @@ impl PlantModel {
                         && (fitted || mode.f_hz < 0.5 * fs_hz))
                     {
                         return Err(format!(
-                            "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {fs_hz} Hz",
-                            mode.f_hz
+                            "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {} Hz",
+                            mode.f_hz,
+                            0.5 * fs_hz
                         ));
                     }
                     if !(mode.q.is_finite() && mode.q > 0.0) {
@@ -572,7 +573,8 @@ impl PlantModel {
                     if !(band_hz.is_finite() && band_hz > 0.0 && band_hz < 0.5 * fs_hz) {
                         return Err(format!(
                             "a fitted mode's band, {band_hz} Hz, is not between 0 and the \
-                             Nyquist frequency of {fs_hz} Hz"
+                             Nyquist frequency of {} Hz",
+                            0.5 * fs_hz
                         ));
                     }
                 }
