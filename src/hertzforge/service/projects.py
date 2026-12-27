@@ -607,11 +607,17 @@ def unit_notes(project: Any, added: Iterable[str], said: Iterable[str] = ()) -> 
 def origin_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of the data it added whose file states no origin, measured or
     simulated."""
+    from hertzforge.core.data import Specification
     from hertzforge.core.environment import holds_data
+    from hertzforge.core.run_record import RunRecord
 
+    added = list(added)
+    # a run's record and what the run was held to are neither measured nor simulated
+    of_a_run = any(isinstance(project[name], RunRecord) for name in added)
     brought = [f'{name}: {said}' for name in added if (said := says(project[name]))]
     silent = [name for name in added
               if holds_data(project[name]) and hasattr(project[name], 'source')
+              and not (of_a_run and isinstance(project[name], (RunRecord, Specification)))
               and not project[name].source]
     return [*brought, *[(f'{", ".join(silent)}: origin not stated: state it when adding it as a source '
              'of a service life')] * bool(silent)]

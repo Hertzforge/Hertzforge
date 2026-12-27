@@ -185,3 +185,32 @@ def test_the_verbs_answer_through_a_connection(validate):
                                                    {'name': 'Sweep', 'arm': True}))
     finally:
         service.close()
+
+
+def test_a_saved_setup_selected_in_the_tree_says_what_it_holds():
+    from hertzforge.project import Project
+    from hertzforge.core.test_setup import TestSetup
+    from hertzforge.service import show
+
+    project = Project()
+    project.add('Setup', TestSetup('random', {}, title='Low level survey', notes='First of two'))
+    views, notes = show._alone(project, 'Setup', [])
+    assert notes == []
+    said = {row['label']: row['value'] for row in views[0]['rows']}
+    assert said['Title'] == 'Low level survey' and said['Notes'] == 'First of two'
+    assert said['Holds'] == 'Random setup, typed'
+
+
+def test_only_a_runs_own_specification_is_not_asked_for_its_origin():
+    from hertzforge.core.data import Psd, Specification
+    from hertzforge.project import Project
+    from hertzforge.core.run_record import RunRecord
+
+    f = [20.0, 2000.0]
+    project = Project()
+    project.add('Specification', Specification(f, [[0.01, 0.01]], ['1Z+']))
+    project.add('Measured', Psd(f, [[0.01, 0.01]], ['1Z+']))
+    names = ['Specification', 'Measured']
+    assert projects.origin_notes(project, names)[0].startswith('Specification, Measured: ')
+    project.add('Run', RunRecord({'test': 'random', 'run_uid': 'u'}, {}, {}))
+    assert projects.origin_notes(project, [*names, 'Run'])[0].startswith('Measured: ')
