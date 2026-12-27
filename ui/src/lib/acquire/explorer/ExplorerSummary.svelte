@@ -7,6 +7,7 @@
 	 * section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
+	import { nothingMissing } from '../words';
 	import { EXPLORER_SECTIONS, explorerChannels, type ExplorerSection } from './explorerSetup';
 	import type { ExplorerStore } from './explorerStore.svelte';
 
@@ -18,6 +19,7 @@
 
 	const d = $derived(explorer.setup);
 	const dry = $derived(explorer.check && explorer.checkedKey === explorer.key ? explorer.check.derived : null);
+	const warned = $derived(EXPLORER_SECTIONS.some((s) => explorer.counts[s.id].warnings > 0));
 	const todo = $derived(EXPLORER_SECTIONS.filter((s) => explorer.counts[s.id].errors > 0));
 	const ch = $derived(explorerChannels(explorer.rows));
 	const n = (v: number, sig = 4) => formatNumber(v, sig);
@@ -60,7 +62,7 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(EXPLORER_SECTIONS.map((s) => ({ label: s.label, warnings: explorer.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>
