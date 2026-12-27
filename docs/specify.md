@@ -1546,7 +1546,8 @@ or Z of the interface from its mapped records. Each axis gets **an environment o
 (*Box in Life along X*), that rests on the component's. Its events have the durations and counts of the
 component's events, and each record is one spectrum there. The Random stages then work on it as on any field
 spectrum: Combine Sources, Shape Profile, Add Margin, Set Test Duration and the response check. The answer
-names the axes that go together. Without Make Them it shows everything below and changes nothing.
+names the axes that go together. Without Make Them it shows everything below and changes nothing. For each
+record it runs Take One Axis, a step in Reduce that takes one axis from one matrix and can be run by hand.
 
 **The way an axis is taken.** The interface moves in six ways, and a single-axis test has one line. There is
 no single right way to go from one to the other, so it is a choice:
@@ -1584,7 +1585,10 @@ none has a pass:
 | Not rigid | The share of the interface's motion no rigid motion holds. Not known where the record is six motions, where the points have no more channels than rigid motions, and in a band a rigid-body map reached |
 | Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed: a project holds no functions of a component on its fixture |
 
-Each is a note in the step, with a sentence for the specification sheet. With them goes what is known before
+Each is a note in the step, with a sentence for the specification sheet. In a derivation's findings they read
+*Rotations left out of a single axis*, *Axes run one at a time*, *Motion no fixture gives* and *Response to
+the tests not computed*, beside *Axis taken one way*, which says how the axis was taken and by whom. None
+can fail, and none says that little is lost. With them goes what is known before
 any data is looked at: in simulation, on the same two families, running the axes one at a time lost about
 1.6 dB of the component's stress in both, and dropping the rotations lost about 1.0 dB on the box family and
 1.7 dB on the frame family.
