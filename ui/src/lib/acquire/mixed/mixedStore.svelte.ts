@@ -53,6 +53,7 @@ import {
 	freeId,
 	fromMixedConfig,
 	localErrors,
+	localWarnings,
 	MIXED_SECTIONS,
 	toneLawStart,
 	mergeMixedSetup,
@@ -345,7 +346,7 @@ export class MixedStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mixedByKey(this.setup, actionable(this.check.warnings)) : {};
+		return mergeErrors(localWarnings(this.setup), this.check && this.checkedKey === this.key ? mixedByKey(this.setup, actionable(this.check.warnings)) : {});
 	}
 
 	/** The two law panels' findings. */
