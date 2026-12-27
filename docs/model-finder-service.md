@@ -115,7 +115,9 @@ who last changed each.
 **Each burst.** `bursts` has one entry per burst: what was asked, what was predicted, what was
 measured, how near the limits it came, where the drive was lowered and why, and the verdict in
 words. The verdicts are As Predicted, Level Dependent and Smooth, Abrupt, and Not Judged.
-`verdict.reasons` are the measurement's own words. `over_limit` estimates how long the response stood
+`level` is the level of the model it left, counted from 0, the survey, and null when it left none.
+`measured_db` is the level measured over the controls, in dB of the highest test at full level, as a
+stored model states its levels. `verdict.reasons` are the measurement's own words. `over_limit` estimates how long the response stood
 over its limit and how long at the limit would do the same damage by a fatigue curve. Neither is a life
 estimate.
 
