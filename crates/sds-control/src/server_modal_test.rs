@@ -332,7 +332,7 @@ impl Service {
                 format!("modal_test.{method} needs a started test."),
             ));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let r = tokio::task::spawn_blocking(move || run.call(cmd, by))
             .await
             .map_err(|e| MethodError::internal(format!("the call failed: {e}")))?;
@@ -355,7 +355,7 @@ impl Service {
             let Some(run) = inner.modal_test.clone() else {
                 return Ok(mrun::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().is_live() {
             return Ok(mrun::state_json(Some(&run.view())));

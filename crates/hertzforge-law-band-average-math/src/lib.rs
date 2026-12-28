@@ -32,13 +32,14 @@ mod sweep;
 
 pub use bands::{band_line_ranges, nth_octave_edges};
 pub use hertzforge_sdm::C64;
-pub use params::{CrossSolve, KappaRule, Params, Regularization, TfUpdateBlend};
+pub use params::{CrossSolve, KappaRule, Params, Regularization};
 
 use bands::Bands;
 use direct::{DirectBand, DirectDrive};
 use fit::{hermitized, psd_fit, real_dot};
-use hertzforge_sdm::HermitianStack;
+use hertzforge_sdm::{linalg::outer_lower, HermitianStack};
 use linalg::{hermitian_eig, svd, HermitianEig, Svd};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One call's data. The two control SDMs are packed stacks, read in place; the
 /// rest is flat, `[line][row][col]`, row-major. `n_lines` is the full grid
@@ -53,18 +54,13 @@ pub struct Frame<'a> {
     pub frequencies: &'a [f64],
     /// Lines x controls x controls, at the level the drive is wanted for.
     pub specification: Option<&'a HermitianStack>,
-    /// Lines x controls x drives. The system identification's on the first call,
-    /// the running estimate afterwards.
+    /// Lines x controls x drives. The system identification's on the first call, and
+    /// the FRF to work from on a call that updates it; empty on every other call.
     pub transfer_function: &'a [C64],
     /// Lines x controls x controls. Only `use_buzz` reads it.
     pub sysid_response_cpsd: Option<&'a HermitianStack>,
     /// Lines x controls. Only `min_coherence` reads it.
     pub multiple_coherence: Option<&'a [f64]>,
-    /// CPSD frames behind the running estimates. On the first call this seeds the
-    /// cumulative blend's average count; pass the system identification's count.
-    pub frames: usize,
-    /// The estimate is accepted only when `frames >= total_frames`.
-    pub total_frames: usize,
     /// The measured response's autospectra, lines x controls. With
     /// `last_output_cpsd`, or the call is a fresh solve.
     pub last_response_asd: Option<&'a [f64]>,
@@ -98,23 +94,38 @@ struct BandBuilt {
     total: usize,
 }
 
-/// `f` of each of `bands`, in their order, split over up to `threads` threads.
+/// `f` of each of `bands`, in their order, split over up to `threads` threads. A thread
+/// takes the next band when it is done with one, from the last band down: a band's lines
+/// grow with its frequency, so equal runs of bands would leave most of the work to the
+/// thread with the highest, and the longest band is best started first.
 fn over_bands<T: Send>(threads: usize, bands: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     if threads <= 1 || bands.len() < 2 {
         return bands.iter().map(|&b| f(b)).collect();
     }
-    let chunk = bands.len().div_ceil(threads);
-    let f = &f;
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = bands
-            .chunks(chunk)
-            .map(|part| scope.spawn(move || part.iter().map(|&b| f(b)).collect::<Vec<T>>()))
+    let left = AtomicUsize::new(bands.len());
+    let take = || {
+        left.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .ok()
+            .map(|n| n - 1)
+    };
+    let (f, take) = (&f, &take);
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(bands.len()))
+            .map(|_| {
+                scope.spawn(move || {
+                    std::iter::from_fn(take)
+                        .map(|i| (i, f(bands[i])))
+                        .collect::<Vec<_>>()
+                })
+            })
             .collect();
         workers
             .into_iter()
             .flat_map(|w| w.join().expect("a band's work does not panic"))
             .collect()
-    })
+    });
+    done.sort_unstable_by_key(|&(i, _)| i);
+    done.into_iter().map(|(_, value)| value).collect()
 }
 
 /// One band's factored sensitivity, `k` singular values wide.
@@ -164,7 +175,6 @@ pub struct BandAverage {
     /// Half decades the drive price is raised by while the RMS limit binds.
     price_step: usize,
     h_lim: Vec<C64>,
-    n_avg: f64,
 
     // Regularization.
     cond_number: Option<f64>,
@@ -221,7 +231,6 @@ impl BandAverage {
             price_energy: 0.0,
             price_step: 0,
             h_lim: Vec::new(),
-            n_avg: 0.0,
             cond_number,
             band_kappa: None,
             front: None,
@@ -261,7 +270,6 @@ impl BandAverage {
             }
             self.build_sensitivity(frame.transfer_function, false, None);
             self.built = true;
-            self.n_avg = self.params.n_e_seed.unwrap_or(frame.frames as f64);
         }
 
         let (Some(response), Some(output)) = (frame.last_response_asd, frame.last_output_cpsd)
@@ -286,7 +294,7 @@ impl BandAverage {
         };
 
         if self.params.use_tf_update
-            && frame.frames >= frame.total_frames
+            && !frame.transfer_function.is_empty()
             && frame.transfer_function.iter().all(|x| x.is_finite())
         {
             self.build_sensitivity(frame.transfer_function, true, frame.multiple_coherence);
@@ -304,6 +312,12 @@ impl BandAverage {
             return Ok(self.trimmed());
         }
         Ok(output.to_vec())
+    }
+
+    /// From now on condition every drive for the FRF's measurement, and solve again from
+    /// each FRF passed ([`Params::use_tf_update`]).
+    pub fn start_updates(&mut self) {
+        self.params.use_tf_update = true;
     }
 
     /// Split the band solves over up to `n` threads. Each band's solve is its own,
@@ -420,7 +434,7 @@ impl BandAverage {
         if !self.initialized {
             stack("specification", frame.specification)?;
         }
-        if !self.built || self.params.use_tf_update && frame.frames >= frame.total_frames {
+        if !self.built || self.params.use_tf_update && !frame.transfer_function.is_empty() {
             check(
                 "transfer_function",
                 frame.transfer_function.len(),
@@ -574,14 +588,13 @@ impl BandAverage {
         &self.spec_asd_octave[b * self.n_ctrl..(b + 1) * self.n_ctrl]
     }
 
-    /// One band's sensitivity from `h`, averaged into the band's previous one by
-    /// `w` when `do_blend`, and factored. It reads nothing of another band.
+    /// One band's sensitivity from `h`, factored; with `update`, what the update leaves
+    /// out keeps the band's previous one. It reads nothing of another band.
     fn band_sensitivity(
         &self,
         b: usize,
         h: &[C64],
-        do_blend: bool,
-        w: f64,
+        update: bool,
         gate: Option<(f64, &[f64])>,
     ) -> BandBuilt {
         let (c, d) = (self.n_controls, self.n_drives);
@@ -627,24 +640,59 @@ impl BandAverage {
         };
 
         let mut a = vec![C64::ZERO; rows * n2];
-        let (auto_rows, cross_rows) = a.split_at_mut(n_ctrl * n2);
-        for (p, row) in auto_rows.chunks_exact_mut(n2).enumerate() {
-            let ci = self.ctrl_idx[p];
-            accumulate(row, h, sel, weights(p), c, d, ci, ci, width);
-        }
-        for (i, row) in cross_rows.chunks_exact_mut(n2.max(1)).enumerate() {
-            let (p, q) = self.cross_pairs[i];
-            let (cp, cq) = (self.ctrl_idx[p], self.ctrl_idx[q]);
-            accumulate(row, h, sel, weights(n_ctrl + i), c, d, cp, cq, width);
+        if n_pairs == 0 {
+            for (p, row) in a.chunks_exact_mut(n2).enumerate() {
+                accumulate(row, h, sel, weights(p), c, d, self.ctrl_idx[p], width);
+            }
+        } else {
+            // Every pair of controls in one product of the band's FRF with itself, over
+            // its lines. A line a control's coherence gates out is zero in its rows, and
+            // the row's weights say what its coherent lines stand in for.
+            let (m, lines) = (n_ctrl * d, sel.len());
+            let mut x = vec![C64::ZERO; m * lines];
+            for (p, rows) in x.chunks_exact_mut(d * lines).enumerate() {
+                for (k, (&line, &hz)) in sel.iter().zip(wk).enumerate() {
+                    if gate.is_some_and(|(least, coh)| coh[line * c + self.ctrl_idx[p]] < least) {
+                        continue;
+                    }
+                    let root = hz.sqrt();
+                    for i in 0..d {
+                        rows[i * lines + k] = h[(line * c + self.ctrl_idx[p]) * d + i].scale(root);
+                    }
+                }
+            }
+            let products = outer_lower(&x, m, lines);
+            let pairs = (0..n_ctrl)
+                .map(|p| (p, p))
+                .chain(self.cross_pairs.iter().copied());
+            for ((r, row), (p, q)) in a.chunks_exact_mut(n2).enumerate().zip(pairs) {
+                let stands_for = if gate.is_some() && frac[r] > 0.0 {
+                    frac[r]
+                } else {
+                    1.0
+                };
+                let scale = 1.0 / (width * stands_for);
+                for i in 0..d {
+                    for j in 0..d {
+                        let (above, below) = (p * d + i, q * d + j);
+                        let v = if above >= below {
+                            products[above * m + below]
+                        } else {
+                            products[below * m + above].conj()
+                        };
+                        row[i * d + j] = v.scale(scale);
+                    }
+                }
+            }
         }
 
-        let held_band = do_blend
+        let held_band = update
             && self.params.hold_capped_bands
             && self.load_capped[b]
             && !self.a_bands[b].is_empty();
         if held_band {
             a = self.a_bands[b].clone();
-        } else if do_blend && !self.a_bands[b].is_empty() {
+        } else if update && !self.a_bands[b].is_empty() {
             let prev = &self.a_bands[b];
             let mut keep = vec![false; rows];
             if let Some(excluded) = &self.excluded {
@@ -666,10 +714,6 @@ impl BandAverage {
                 let range = row * n2..(row + 1) * n2;
                 if kept {
                     a[range.clone()].copy_from_slice(&prev[range]);
-                } else {
-                    for (x, old) in a[range.clone()].iter_mut().zip(&prev[range]) {
-                        *x = old.scale(1.0 - w) + x.scale(w);
-                    }
                 }
             }
         }
@@ -704,27 +748,17 @@ impl BandAverage {
         }
     }
 
-    /// Builds and factors the per-band sensitivity from `h`, averaged into the
-    /// previous one when `blend` and FRF updates are on. `coherence` gates the
-    /// update's lines per row when `min_coherence` is set.
-    fn build_sensitivity(&mut self, h: &[C64], blend: bool, coherence: Option<&[f64]>) {
+    /// Builds and factors the per-band sensitivity from `h`. With `update`, a band or
+    /// row the update leaves out keeps its previous one, and `coherence` gates the
+    /// lines per row when `min_coherence` is set.
+    fn build_sensitivity(&mut self, h: &[C64], update: bool, coherence: Option<&[f64]>) {
         let n_bands = self.n_bands();
         if self.a_bands.is_empty() {
             self.a_bands = vec![Vec::new(); n_bands];
             self.a_octave = vec![Vec::new(); n_bands];
             self.c_cross_octave = vec![Vec::new(); n_bands];
         }
-        let do_blend = blend && self.params.use_tf_update && self.built;
-        let mut w = 0.0;
-        if do_blend {
-            match self.params.tf_update_blend {
-                TfUpdateBlend::Cumulative => {
-                    w = 1.0 / (self.n_avg + 1.0);
-                    self.n_avg += 1.0;
-                }
-                TfUpdateBlend::Beta(beta) => w = beta,
-            }
-        }
+        let update = update && self.params.use_tf_update && self.built;
         let (c, d) = (self.n_controls, self.n_drives);
         if !self.limit_idx.is_empty() {
             let mut lim = Vec::with_capacity(self.n_lines * self.limit_idx.len() * d);
@@ -733,15 +767,9 @@ impl BandAverage {
                     lim.extend_from_slice(&h[(k * c + l) * d..(k * c + l + 1) * d]);
                 }
             }
-            if do_blend && !self.h_lim.is_empty() {
-                for (old, new) in self.h_lim.iter_mut().zip(&lim) {
-                    *old = old.scale(1.0 - w) + new.scale(w);
-                }
-            } else {
-                self.h_lim = lim;
-            }
+            self.h_lim = lim;
         }
-        let gate = if do_blend {
+        let gate = if update {
             self.params.min_coherence.zip(coherence)
         } else {
             None
@@ -749,7 +777,7 @@ impl BandAverage {
         let bands: Vec<usize> = (0..n_bands).filter(|&b| self.driven(b)).collect();
         let law = &*self;
         let built = over_bands(self.threads, &bands, |b| {
-            law.band_sensitivity(b, h, do_blend, w, gate)
+            law.band_sensitivity(b, h, update, gate)
         });
         let mut factored: Vec<Option<Factored>> = (0..n_bands).map(|_| None).collect();
         let mut direct: Vec<Option<DirectBand>> = (0..n_bands).map(|_| None).collect();
@@ -1559,7 +1587,8 @@ impl BandAverage {
     }
 }
 
-/// Adds `w H[p, i] conj(H[q, j]) / width` over the band's lines into a row of the sensitivity.
+/// Adds `w H[p, i] conj(H[p, j]) / width` over the band's lines into a level's row of the
+/// sensitivity.
 #[allow(clippy::too_many_arguments)]
 fn accumulate(
     row: &mut [C64],
@@ -1569,7 +1598,6 @@ fn accumulate(
     c: usize,
     d: usize,
     p: usize,
-    q: usize,
     width: f64,
 ) {
     for (&line, &w) in sel.iter().zip(weights) {
@@ -1577,10 +1605,9 @@ fn accumulate(
             continue;
         }
         let hp = &h[(line * c + p) * d..(line * c + p + 1) * d];
-        let hq = &h[(line * c + q) * d..(line * c + q + 1) * d];
         for (i, x) in hp.iter().enumerate() {
             let (re, im) = (w * x.re, w * x.im);
-            for (out, y) in row[i * d..(i + 1) * d].iter_mut().zip(hq) {
+            for (out, y) in row[i * d..(i + 1) * d].iter_mut().zip(hp) {
                 out.re += re * y.re + im * y.im;
                 out.im += im * y.re - re * y.im;
             }
@@ -1746,7 +1773,6 @@ mod tests {
             h: &'a [C64],
             response: Option<&'a [C64]>,
             output: Option<&'a [C64]>,
-            frames: usize,
         ) -> Frame<'a> {
             Frame {
                 frequencies: &self.frequencies,
@@ -1754,8 +1780,6 @@ mod tests {
                 transfer_function: h,
                 sysid_response_cpsd: Some(packed(&self.spec, self.lines, self.controls)),
                 multiple_coherence: None,
-                frames,
-                total_frames: 10,
                 // The tests hold whole response matrices; the law reads the diagonals.
                 last_response_asd: response.map(|r| {
                     let c = (r.len() / self.frequencies.len()).isqrt();
@@ -1813,7 +1837,7 @@ mod tests {
     fn the_first_solve_meets_the_band_targets_and_is_psd_and_flat_in_band() {
         let plant = plant(512, 6, 3, 2e-3);
         let mut law = plant.law(BASE);
-        let drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let d = 3;
         assert_eq!(drive.len(), 512 * 9);
         // Inside the spec's bandwidth the drive is PSD, and outside it there is none.
@@ -1856,10 +1880,10 @@ mod tests {
     fn the_law_holds_the_drive_without_gain_correction_or_updates() {
         let plant = plant(256, 4, 2, 1e-3);
         let mut law = plant.law(&format!("{BASE}\ngain_correction:False"));
-        let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let response = plant.response(&plant.h, &first);
         let next = law
-            .control(&plant.frame(&plant.h, Some(&response), Some(&first), 10))
+            .control(&plant.frame(&plant.h, Some(&response), Some(&first)))
             .unwrap();
         assert_eq!(first, next);
     }
@@ -1869,17 +1893,17 @@ mod tests {
         let plant = plant(256, 4, 2, 1e-3);
         let mut a = plant.law(BASE);
         let mut b = plant.law(BASE);
-        let first = a.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
-        let _ = b.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let first = a.control(&plant.frame(&plant.h, None, None)).unwrap();
+        let _ = b.control(&plant.frame(&plant.h, None, None)).unwrap();
         // The article reads 2 dB high on every channel.
         let response = scaled(&plant.response(&plant.h, &first), 10f64.powf(0.2));
         let next_a = a
-            .control(&plant.frame(&plant.h, Some(&response), Some(&first), 10))
+            .control(&plant.frame(&plant.h, Some(&response), Some(&first)))
             .unwrap();
         // The same measurement at a tenth of the level.
         let (low_response, low_output) = (scaled(&response, 0.01), scaled(&first, 0.01));
         let next_b = b
-            .control(&plant.frame(&plant.h, Some(&low_response), Some(&low_output), 10))
+            .control(&plant.frame(&plant.h, Some(&low_response), Some(&low_output)))
             .unwrap();
         for (x, y) in next_a
             .as_chunks::<4>()
@@ -1899,30 +1923,29 @@ mod tests {
     }
 
     #[test]
-    fn updates_wait_for_a_full_finite_window_and_are_blended_in() {
+    fn an_update_replaces_the_frf_and_a_call_without_a_finite_one_holds_the_drive() {
         let plant = plant(256, 4, 2, 1e-3);
         let text = format!("{BASE}\nuse_tf_update:True\ngain_correction:False");
         let mut law = plant.law(&text);
-        let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let response = plant.response(&plant.h, &first);
         let doubled = scaled(&plant.h, 2.0);
 
-        let partial = law
-            .control(&plant.frame(&doubled, Some(&response), Some(&first), 9))
+        let none = law
+            .control(&plant.frame(&[], Some(&response), Some(&first)))
             .unwrap();
-        assert_eq!(partial, first);
+        assert_eq!(none, first);
         let mut poisoned = doubled.clone();
         poisoned[500].re = f64::NAN;
         let held = law
-            .control(&plant.frame(&poisoned, Some(&response), Some(&first), 10))
+            .control(&plant.frame(&poisoned, Some(&response), Some(&first)))
             .unwrap();
         assert_eq!(held, first);
         assert!(law.take_log().is_empty());
 
         let updated = law
-            .control(&plant.frame(&doubled, Some(&response), Some(&first), 10))
+            .control(&plant.frame(&doubled, Some(&response), Some(&first)))
             .unwrap();
-        assert_ne!(updated, first);
         let log = law.take_log();
         assert_eq!(log.len(), 1);
         assert!(
@@ -1930,18 +1953,37 @@ mod tests {
             "{}",
             log[0]
         );
-        // One frame of eleven with a plant reading 4 times the power: drive down by
-        // (10 + 4) / 11 = 14/11 in power.
+        // The plant now reads 4 times the power, so the drive is a quarter: nothing of
+        // the first FRF is left in it.
         let power =
             |d: &[C64]| -> f64 { d.as_chunks::<4>().0.iter().map(|p| p[0].re + p[3].re).sum() };
-        assert!((power(&first) / power(&updated) - 14.0 / 11.0).abs() < 0.01);
+        assert!((power(&first) / power(&updated) - 4.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn updates_started_during_the_run_condition_the_drive_from_then_on() {
+        let plant = plant(256, 6, 3, 1e-3);
+        let condition = |drive: &[C64]| {
+            let e = hermitian_eig(&drive[900..909], 3);
+            e.values[0] / e.values[2].max(1e-300)
+        };
+        let text = format!("{BASE}\ngain_correction:False\ndrive_condition_number:5");
+        let mut law = plant.law(&text);
+        let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
+        let response = plant.response(&plant.h, &first);
+        law.start_updates();
+        let next = law
+            .control(&plant.frame(&plant.h, Some(&response), Some(&first)))
+            .unwrap();
+        println!("condition {} then {}", condition(&first), condition(&next));
+        assert!(condition(&next) < 0.5 * condition(&first));
     }
 
     #[test]
     fn the_conditioning_load_floors_every_drive_and_bounds_the_condition() {
         let plant = plant(256, 6, 3, 1e-3);
         let mut law = plant.law(&format!("{BASE}\nuse_tf_update:True"));
-        let drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let k = 100;
         let e = hermitian_eig(&drive[k * 9..(k + 1) * 9], 3);
         assert!(e.values[2] > 0.0);
@@ -1952,16 +1994,14 @@ mod tests {
     fn the_rms_limit_is_held_in_the_solve() {
         let plant = plant(256, 4, 2, 1e-3);
         let mut free = plant.law("df:1.0\ndrive_rms_limit:none\nkappa_rule:knee");
-        let unlimited = free
-            .control(&plant.frame(&plant.h, None, None, 10))
-            .unwrap();
+        let unlimited = free.control(&plant.frame(&plant.h, None, None)).unwrap();
         let top = rms(&unlimited, 2).into_iter().fold(0.0, f64::max);
         for rule in ["knee", "front"] {
             let mut law = plant.law(&format!(
                 "df:1.0\nkappa_rule:{rule}\ndrive_rms_limit:{}",
                 0.5 * top
             ));
-            let drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+            let drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
             for r in rms(&drive, 2) {
                 assert!(
                     r <= 0.5 * top * (1.0 + 1e-12),
@@ -1978,9 +2018,7 @@ mod tests {
         let mut plant = plant(256, 5, 2, 1e-3);
         // Channel 5's "specification" is a limit a tenth of what it would read.
         let mut free = plant.law(BASE);
-        let baseline = free
-            .control(&plant.frame(&plant.h, None, None, 10))
-            .unwrap();
+        let baseline = free.control(&plant.frame(&plant.h, None, None)).unwrap();
         let y = plant.response(&plant.h, &baseline);
         let c = plant.controls;
         for k in 0..plant.lines {
@@ -1988,7 +2026,7 @@ mod tests {
             plant.spec[i] = y[i].scale(0.1);
         }
         let mut law = plant.law(&format!("{BASE}\nlimit_channel_indices:5"));
-        let drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let response = plant.response(&plant.h, &drive);
         for k in 0..plant.lines {
             let i = (k * c + 4) * c + 4;
@@ -2000,7 +2038,7 @@ mod tests {
         // The measured trim takes half the exceedance in dB off the next drive.
         let high: Vec<C64> = scaled(&response, 4.0);
         let next = law
-            .control(&plant.frame(&plant.h, Some(&high), Some(&drive), 10))
+            .control(&plant.frame(&plant.h, Some(&high), Some(&drive)))
             .unwrap();
         let k = 100;
         let i = k * 4;
@@ -2033,7 +2071,7 @@ mod tests {
         let mut without = plant.law(BASE);
         let k = 100;
         let error = |law: &mut BandAverage, plant: &Plant| {
-            let drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+            let drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
             let y = plant.response(&plant.h, &drive);
             let (mut e, mut n) = (0.0, 0.0);
             for p in 0..c {
@@ -2086,6 +2124,52 @@ mod tests {
         (sum / (100 * c) as f64).sqrt()
     }
 
+    /// The levels' and pairs' rows, taken from one product over a band's lines, are the
+    /// weighted sums over the lines both controls are coherent on, each scaled so those
+    /// lines stand in for the band.
+    #[test]
+    fn a_bands_rows_are_its_weighted_sums_with_and_without_a_coherence_gate() {
+        let mut plant = plant(512, 6, 3, 2e-3);
+        unreachable_cross_terms(&mut plant);
+        let mut law = plant.law(CROSS);
+        law.control(&plant.frame(&plant.h, None, None)).unwrap();
+        assert!(!law.cross_pairs.is_empty());
+        let (c, d) = (plant.controls, plant.drives);
+        let coherence: Vec<f64> = (0..plant.lines * c)
+            .map(|i| if (i * 7) % 11 < 4 { 0.2 } else { 0.9 })
+            .collect();
+        let b = law.sel.iter().position(|s| s.len() > 30).unwrap();
+        let width = law.bands.as_ref().unwrap().widths[b];
+        let pairs: Vec<_> = (0..law.n_ctrl)
+            .map(|p| (p, p))
+            .chain(law.cross_pairs.iter().copied())
+            .collect();
+        for gate in [None, Some((0.5, coherence.as_slice()))] {
+            let built = law.band_sensitivity(b, &plant.h, false, gate);
+            for (row, &(p, q)) in built.a.chunks_exact(d * d).zip(&pairs) {
+                let ok = |line: usize, p: usize| gate.is_none_or(|(t, k)| k[line * c + p] >= t);
+                let lines = || law.sel[b].iter().zip(&law.wk[b]);
+                let all: f64 = law.wk[b].iter().sum();
+                let kept: f64 = lines()
+                    .filter(|(&l, _)| ok(l, p) && ok(l, q))
+                    .map(|(_, w)| w)
+                    .sum();
+                assert_eq!(gate.is_some(), kept < all);
+                for i in 0..d {
+                    for j in 0..d {
+                        let mut want = C64::ZERO;
+                        for (&l, &w) in lines().filter(|(&l, _)| ok(l, p) && ok(l, q)) {
+                            let at = |c_: usize, d_: usize| plant.h[(l * c + c_) * d + d_];
+                            want += (at(p, i) * at(q, j).conj()).scale(w * all / kept / width);
+                        }
+                        let e = (row[i * d + j] - want).norm_sqr().sqrt();
+                        assert!(e < 1e-12, "{p}, {q}: {i}, {j} is {e:e} off");
+                    }
+                }
+            }
+        }
+    }
+
     /// Where the cross terms cannot all be met, the direct solve keeps the levels far
     /// closer than the fit, whose dropped eigenvalues move them, and its drive is
     /// realizable.
@@ -2096,7 +2180,7 @@ mod tests {
         let solve = |text: &str| {
             plant
                 .law(&format!("{CROSS}\n{text}"))
-                .control(&plant.frame(&plant.h, None, None, 10))
+                .control(&plant.frame(&plant.h, None, None))
                 .unwrap()
         };
         let direct = solve("drive_price:0.00001");
@@ -2128,7 +2212,7 @@ mod tests {
         let other = scaled(&plant.h, 1.3);
         let run = |first: &[C64]| {
             let mut law = plant.law(CROSS);
-            law.control(&plant.frame(first, None, None, 10)).unwrap();
+            law.control(&plant.frame(first, None, None)).unwrap();
             law.build_sensitivity(&plant.h, false, None);
             law.solve_octave().unwrap()
         };
@@ -2149,20 +2233,20 @@ mod tests {
         unreachable_cross_terms(&mut plant);
         let free = plant
             .law(CROSS)
-            .control(&plant.frame(&plant.h, None, None, 10))
+            .control(&plant.frame(&plant.h, None, None))
             .unwrap();
         let limit = 0.5 * rms(&free, 3).into_iter().fold(0.0, f64::max);
         let mut law = plant.law(&format!(
             "df:1.0\ncontrol_to_cross_terms:True\ndrive_rms_limit:{limit}"
         ));
-        let mut drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let mut drive = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         for _ in 0..4 {
             for r in rms(&drive, 3) {
                 assert!(r <= limit * (1.0 + 1e-12), "{r} against {limit}");
             }
             let response = plant.response(&plant.h, &scaled(&drive, 1.2));
             drive = law
-                .control(&plant.frame(&plant.h, Some(&response), Some(&drive), 10))
+                .control(&plant.frame(&plant.h, Some(&response), Some(&drive)))
                 .unwrap();
         }
         assert!(law.take_log().iter().any(|l| l.contains("drive price")));
@@ -2201,7 +2285,7 @@ mod tests {
         made_by_every_drive(&mut plant);
         let drive = plant
             .law(&format!("{CROSS}\ndrive_price:0.0000001\ncross_weight:1"))
-            .control(&plant.frame(&plant.h, None, None, 10))
+            .control(&plant.frame(&plant.h, None, None))
             .unwrap();
         let e = hermitian_eig(&drive[150 * 64..151 * 64], 8);
         assert!(e.values[7] > 0.2 * e.values[0], "{:?}", e.values);
@@ -2227,7 +2311,7 @@ mod tests {
             .law(&format!(
                 "{CROSS}\ndrive_price:0.00001\nuse_tf_update:True\ndrive_condition_number:20"
             ))
-            .control(&plant.frame(&plant.h, None, None, 10))
+            .control(&plant.frame(&plant.h, None, None))
             .unwrap();
         let e = hermitian_eig(&conditioned[150 * 9..151 * 9], 3);
         assert!(e.values[2] > 0.01 * e.values[0], "{:?}", e.values);
@@ -2242,7 +2326,7 @@ mod tests {
         let mut plant = plant(256, 4, 3, 1e-3);
         made_by_every_drive(&mut plant);
         let mut law = plant.law(&format!("{CROSS}\ndrive_price:0.0000001\ncross_weight:1"));
-        let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         law.gain = Some(vec![2.0; law.n_bands() * plant.controls]);
         let louder = law.solve_octave().unwrap();
         for (a, b) in louder[150 * 9..151 * 9]
@@ -2264,7 +2348,7 @@ mod tests {
         let condition = |text: &str| {
             let drive = plant
                 .law(&format!("{CROSS}{text}"))
-                .control(&plant.frame(&plant.h, None, None, 10))
+                .control(&plant.frame(&plant.h, None, None))
                 .unwrap();
             let e = hermitian_eig(&drive[100 * 9..101 * 9], 3);
             e.values[0] / e.values[2].max(1e-300)
@@ -2278,14 +2362,14 @@ mod tests {
     fn a_failed_gauge_is_named_and_recovers() {
         let plant = plant(256, 4, 2, 1e-3);
         let mut law = plant.law(BASE);
-        let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
         let healthy = plant.response(&plant.h, &first);
         let mut failed = healthy.clone();
         for k in 0..plant.lines {
             failed[(k * 4 + 2) * 4 + 2] = failed[(k * 4 + 2) * 4 + 2].scale(1e-4);
         }
         let _ = law
-            .control(&plant.frame(&plant.h, Some(&failed), Some(&first), 10))
+            .control(&plant.frame(&plant.h, Some(&failed), Some(&first)))
             .unwrap();
         let log = law.take_log();
         assert!(
@@ -2294,7 +2378,7 @@ mod tests {
             "{log:?}"
         );
         let _ = law
-            .control(&plant.frame(&plant.h, Some(&healthy), Some(&first), 10))
+            .control(&plant.frame(&plant.h, Some(&healthy), Some(&first)))
             .unwrap();
         assert!(law
             .take_log()
@@ -2307,15 +2391,13 @@ mod tests {
         let plant = plant(64, 2, 2, 1e-3);
         let mut law = plant.law(BASE);
         assert!(law
-            .control(&plant.frame(&plant.h[1..], None, None, 10))
+            .control(&plant.frame(&plant.h[1..], None, None))
             .is_err());
         let mut unset = BandAverage::new(Params::default(), 64, 2, 2);
-        assert!(unset
-            .control(&plant.frame(&plant.h, None, None, 10))
-            .is_err());
+        assert!(unset.control(&plant.frame(&plant.h, None, None)).is_err());
         let mut buzz = plant.law("df:1.0\nuse_buzz:True\ndrive_rms_limit:none");
         let zero = HermitianStack::zeros(64, 2);
-        let mut frame = plant.frame(&plant.h, None, None, 10);
+        let mut frame = plant.frame(&plant.h, None, None);
         frame.sysid_response_cpsd = Some(&zero);
         assert!(buzz.control(&frame).is_err());
     }
@@ -2331,10 +2413,10 @@ mod tests {
                 "df:1.0\ndrive_rms_limit:none\nuse_tf_update:True\n{cross}"
             ));
             law.set_threads(threads);
-            let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+            let first = law.control(&plant.frame(&plant.h, None, None)).unwrap();
             let response = plant.response(&plant.h, &scaled(&first, 1.2));
             let second = law
-                .control(&plant.frame(&plant.h, Some(&response), Some(&first), 10))
+                .control(&plant.frame(&plant.h, Some(&response), Some(&first)))
                 .unwrap();
             (first, second)
         };
@@ -2351,7 +2433,7 @@ mod tests {
         let plant = plant(256, 6, 3, 1e-3);
         for rule in ["front", "knee", "lcurve"] {
             let mut law = plant.law(&format!("df:1.0\ndrive_rms_limit:none\nkappa_rule:{rule}"));
-            law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+            law.control(&plant.frame(&plant.h, None, None)).unwrap();
             let kappa = law.band_kappa().unwrap();
             assert!(kappa.iter().all(|&k| (1.0..=1e5).contains(&k)), "{rule}");
             let log = law.take_log();

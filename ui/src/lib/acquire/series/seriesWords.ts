@@ -4,9 +4,10 @@
  * sends those, and the screen shows them as they are. Pure.
  */
 
+import type { ModelBandNotJudged } from '$lib/protocol/mimo';
 import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm, SeriesVerb } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
-import { change, sentence, type Mark } from '../model/model';
+import { bandsWords, change, sentence, type Mark } from '../model/model';
 
 /** The service's reason on a hardware station, word for word (`series_simulator_only`). */
 export const SIMULATOR_ONLY = 'A series runs on the simulator only, and a hardware station is selected.';
@@ -49,6 +50,13 @@ export const STEP_STATE_WORDS: Record<StepMark, string> = {
 	left_out: 'Left Out',
 	sign: 'Waiting for a Signature'
 };
+
+/** A step's state in words. Of a series that has ended nothing waits for a person, and what was left was not run. */
+export function stepWord(mark: StepMark, state: SeriesState): string {
+	if (state === 'ended' && mark === 'stopped') return 'Stopped';
+	if (state === 'ended' && mark === 'left_out') return 'Not Run';
+	return STEP_STATE_WORDS[mark];
+}
 
 /** How a step is shown: the signing step under way waits for a person, nothing runs. */
 export function stepMark(s: SeriesStep, state: SeriesState): StepMark {
@@ -331,8 +339,10 @@ const TOGETHER = 'all gauges together';
 
 /** The number a check's verdict was made on (`saw.decided`), with whose it is and what else decided. */
 export function madeOn(on: Obj): string {
-	const besides = on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
-	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}`;
+	const moved = obj(on.resonance);
+	const besides = on.by === 'resonance_moved' ? `. ${typeof moved.mode === 'number' ? `Resonance ${moved.mode} moved ${Number(moved.shift_percent).toFixed(2)}%` : 'A resonance moved'}, so it does not read Current` : on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
+	const aside = bandsWords(list(on.bands_not_judged) as ModelBandNotJudged[]);
+	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}${aside && `. ${sentence(aside)}`}`;
 }
 
 /** The reading beside it that the verdict was not made on, or null where there is none. */
@@ -355,7 +365,8 @@ export const shortHashes = (words: string): string => words.replace(/(?:sha256:)
 /** A recipe's verdict on a run, sealed by the service that judged it, or why there is none. */
 export function verdictWords(v: unknown): { name: string; mark: Mark; word: string; why: string } {
 	const o = obj(v);
-	const name = str(obj(o.recipe).id);
+	const id = str(obj(o.recipe).id);
+	const name = id === 'run.pass_conditions' ? 'Pass Conditions' : id;
 	const why = str(o.not_judged) || list(o.reasons).map(str).join('; ');
 	if (o.verdict === 'pass') return { name, mark: 'pass', word: 'Met', why };
 	if (o.verdict === 'fail') return { name, mark: 'fail', word: 'Not Met', why };

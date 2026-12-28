@@ -173,7 +173,7 @@ def test_a_model_not_checked_has_no_verdict(tmp_path, validate):
     ledger = article_model.read_ledger(LEDGER)
     path = tmp_path / 'checks.json'
     # only another unit's check, in a ledger of a later minor version
-    path.write_text(json.dumps({**ledger, 'format_minor': 1, 'later': True,
+    path.write_text(json.dumps({**ledger, 'format_minor': 2, 'later': True,
                                 'entries': [{**ledger['entries'][3], 'seq': 1}]}))
     whole, last = (request(f'article_model.{name}', {'path': str(path)})
                    for name in ('ledger', 'verdict'))
@@ -183,7 +183,7 @@ def test_a_model_not_checked_has_no_verdict(tmp_path, validate):
     assert last['verdict'] is None and last['entry'] is None and last['checks'] == 1
 
 
-@pytest.mark.parametrize('minor, newer', [(0, False), (1, True), (2, True)])
+@pytest.mark.parametrize('minor, newer', [(0, False), (1, False), (2, True)])
 def test_every_answer_on_a_ledger_says_alike_whether_it_is_newer(tmp_path, minor, newer):
     folder = shutil.copytree(MODEL, tmp_path / 'model')
     path = pathlib.Path(article_model.ledger_path(folder))
@@ -382,7 +382,8 @@ def test_a_climb_with_an_abrupt_change_says_so_and_who_let_it_go_on(validate):
         header['climb']['notes'] = ['Continued after a hold: looked at it (by A Person)']
 
     said = article_models.summary(climbed(jumped))['climb']
-    assert said['abrupt'] == [{'asked_db': pytest.approx(-6 + 20 * np.log10(0.75)), 'level': 1,
+    assert said['abrupt'] == [{'asked_db': pytest.approx(-6 + 20 * np.log10(0.75)),
+                               'from_ceiling_db': -6.0, 'level': 1,
                                'reasons': ['The resonance at 96 Hz is gone.']}]
     assert 'Do not rely on the model' in said['abrupt_words']
     assert said['notes'] == ['Continued after a hold: looked at it (by A Person)']

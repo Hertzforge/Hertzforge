@@ -130,7 +130,11 @@ def status(project: Any, name: str, suggestions: bool = True) -> dict[str, Any]:
     """Where the derivation `name` stands (`schema/PROTOCOL.md`, `project.derivation_status`)."""
     record = project.get(name)
     if not isinstance(record, DerivationRecord):
-        raise refused(f'the project has no derivation {name!r}')
+        held = [each for each, obj in project.items() if isinstance(obj, DerivationRecord)]
+        raise refused((f'the project has no derivation {name!r}' if name else
+                       'name the derivation') + (
+            f'; it has {", ".join(held)}' if held else
+            '; it has none yet: start one with Start Derivation (project.start_derivation)'))
     with nothing_changes():
         stages, waiting, *_rest = env.stages(
             project, {'derivation': name, 'environment': '', 'event': ''})
@@ -162,7 +166,7 @@ def status(project: Any, name: str, suggestions: bool = True) -> dict[str, Any]:
         'issued': None if not record.frozen else {
             'revision': record.revision, 'by': record.issued['by'], 'inputs_changed': changed,
             'superseded_by': next((each['superseded_by'] for life in project.values()
-                                   if isinstance(life, Environment) for each in life.issues()
+                                   if isinstance(life, Environment) for each in life.issues(project)
                                    if each['derivation'] == name), None)},
         'can_be_issued': reading['rows'][0]['value'], 'stages': rows, 'findings': findings,
         'superseded': [{'id': digits, 'stage': _STAGE[stage], 'finding': finding,

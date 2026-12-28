@@ -379,8 +379,8 @@ async fn a_table_the_plant_cannot_place_is_refused_by_row() {
     assert_eq!(items.len(), 1, "{e}");
     let words = items[0]["message"].as_str().unwrap();
     assert!(
-        words.contains("the simulator's plant \"Four by four\"")
-            && words.contains("row 2 is at 9X+, and the plant has no output there")
+        words.contains("the simulator's structure \"Four by four\"")
+            && words.contains("row 2 is at 9X+, and the structure has no output there")
             && words.contains("row 6 has no node and direction"),
         "{words}"
     );

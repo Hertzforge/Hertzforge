@@ -349,6 +349,8 @@ def state(fit: Fit) -> dict[str, Any]:
         'pending': {'frequency': float(pending['frequency']),
                     'damping': float(pending['damping']),
                     'held': bool(pending['overridden'])},
+        # why the peak Find Mode went to is not taken for a mode, '' when it is one
+        'find_note': session.find_note,
         'preview': None if not preview else {
             'frequency': float(preview['frequency']),
             'damping': float(preview['damping']),

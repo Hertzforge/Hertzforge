@@ -17,13 +17,16 @@ afterwards; the report itself is drawn again by the Report workspace.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from hertzforge.core import acts
 from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.ranges import low_to_high
+from hertzforge.core.test_series import TestSeries
+from hertzforge.report.persons import behind as drawn_of
+from hertzforge.report.persons import drawn, under, unsettled
 
 from . import acting
 from . import views as v
@@ -42,7 +45,7 @@ MEASURED_PICKS = Param('measured_records', 'Records (blank: all)', 'string', def
 SPECIFICATION_PICKS = Param('specification_records', 'Records (blank: all)', 'string',
                             default='')
 NUMBER = Param('number', 'Finding', 'string', default='')
-SEARCH = Param('search', 'Also look in', 'string', default='')
+SEARCH = Param('search', 'Also look in', 'string', default='', path=True)
 
 def _words(text: str) -> str:
     return text.strip()
@@ -120,8 +123,10 @@ def report_features(project: Any, params: dict[str, Any]) -> list[dict]:
     off with what it waits on. A feature switched on whose requirement
     is not met is refused, and nothing changes."""
     from hertzforge.report.features import FEATURES, enabled
+    from hertzforge.report.identity import record_off
 
     name = params['source']
+    holding = under(project[name])
     if params['preset'] != 'custom':
         chosen = refusing(project.report_features, name, preset=params['preset'])
     else:
@@ -130,6 +135,8 @@ def report_features(project: Any, params: dict[str, Any]) -> list[dict]:
         chosen = refusing(project.report_features, name,
                        enable=[key for key in FEATURES if key in wanted - held],
                        disable=[key for key in FEATURES if key in held - wanted])
+    record_off(project[name], {key: FEATURES[key].title for key in holding
+                               if key not in chosen.enabled}, acting.who())
     return [_features_reading(name, chosen.enabled, chosen.notes)]
 
 
@@ -246,7 +253,7 @@ def _who_did(entry: Mapping[str, Any]) -> list[str]:
     from hertzforge.core import findings as core
 
     missing = core.not_recorded(entry)
-    return core.who_did(entry) + ([f'Not recorded: {"; ".join(missing)}'] if missing else [])
+    return core.who_did(entry, every=True) + ([f'Not recorded: {"; ".join(missing)}'] if missing else [])
 
 
 def _on_record(project: Any, name: str) -> list[dict]:
@@ -269,6 +276,7 @@ def _on_record(project: Any, name: str) -> list[dict]:
     if flash.FEATURE in enabled(report):
         rows += [v.row('Flash report', line, None, 'info')
                  for line in (*flash.entered_by(report), flash.not_recorded(report)) if line]
+    rows += [v.row('Turned off', line, None, 'warn') for line in identity.turned_off(report)]
     rows += [v.row('Report editor', line, None, 'info') for line in identity.edits(report)]
     if rows and waits(report):
         rows.insert(0, v.row('Import', says(report), None, 'warn'))
@@ -307,6 +315,14 @@ def report_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['status'] != 'unchanged':
         fields['status'] = '' if params['status'] == 'not stated' else params['status']
     number = _words(params['number']) or None
+    # what a finding comes to is a person's where a specification is issued from it, by whichever
+    # of these it would be written
+    if theirs := [part for part in ('fact', 'approval', 'status') if part in fields] \
+            or (['removal'] if params['remove'] else []):
+        _a_persons_in(project, name, f'the {" and ".join(theirs)} of {number or "a finding"}',
+                      f'the {" and ".join(theirs)} you propose and why, and that they enter it with '
+                      'Finding' + ('; a fact you may draft for them to accept (Draft Fact from a '
+                                   'Measurement)' if 'fact' in theirs else ''))
     if params['remove']:
         if number is None:
             raise refused('name the finding to remove, such as D-1')
@@ -373,35 +389,33 @@ def draft_findings_from_run_log(project: Any, params: dict[str, Any]) -> list[di
             *_register(project, name)]
 
 
-def _names_in(held: Any) -> Iterator[str]:
-    """Every text anywhere in a report's blocks, and what an open slot stands for."""
-    if isinstance(held, str):
-        yield held
-    elif isinstance(held, Mapping):
-        for each in held.values():
-            yield from _names_in(each)
-    elif isinstance(held, (list, tuple)):
-        for each in held:
-            yield from _names_in(each)
+def _policies_apart(project: Any, name: str) -> list[dict]:
+    """The signed series behind a report whose policy in the project is not the one signed."""
+    on, rows = drawn(project[name], project), []
+    for called, series in project.items():
+        if not isinstance(series, TestSeries) or not (apart := series.policy_apart(project)):
+            continue
+        behind = {called}
+        for test in series.tests:
+            record = project.get(test['derivation']['name'])
+            behind |= {test['specification']['object'], test['derivation']['name'],
+                       *(record.rests_on() if isinstance(record, DerivationRecord) else ())}
+        if behind & on:
+            rows.append(v.row(called, apart, None, 'warn'))
+    return [v.reading('Policies That Are Not the Ones Signed', rows)] if rows else []
 
 
-def _a_persons_to_accept(project: Any, name: str, what: str, runs: Sequence[str] = ()) -> None:
-    """Refuse an agent that accepts or discards `what` in a report that draws on a derivation: on
-    its record or on anything it rests on. `runs` are what is accepted besides rests on."""
+def _a_persons_in(project: Any, name: str, what: str, tell: str, runs: Sequence[str] = ()) -> None:
+    """Refuse an agent that does `what` in a report that draws on a derivation: on its record or on
+    anything it rests on. `tell` is what it is to tell the person instead, and `runs` are what is
+    accepted besides rests on."""
     agent = acting.agent()
     if agent is None:
         return
-    texts = {*_names_in(vars(project[name])), *runs}
-    drawn = {each for each, obj in project.items()
-             if each in texts or f'@any:{type(obj).__name__}' in texts}
-    for held, record in project.items():
-        if not isinstance(record, DerivationRecord):
-            continue
-        shared = drawn & {held, *record.rests_on()}
-        if shared:
-            raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
-                          f'so accepting or discarding {what} is a person\'s act; agent '
-                          f'"{agent}" may not, and may say what it recommends', 'person_only')
+    for held, shared in drawn_of(project[name], project, runs):
+        raise refused(f'{name} draws on {min(shared)}, which the derivation {held} rests on, '
+                      f'so {what} is a person\'s act; agent "{agent}" may not, and may say what '
+                      f'it recommends. Tell the person: {tell}', 'person_only')
 
 
 def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -416,7 +430,9 @@ def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     number = _words(params['number'])
     if not number:
         raise refused('name the finding whose draft to accept or discard, such as D-1')
-    _a_persons_to_accept(project, name, f'the draft of {number}')
+    _a_persons_in(project, name, f'accepting or discarding the draft of {number}',
+                  f'what you recommend of {number}, and that they do it with Accept or Discard a '
+                  'Draft')
     fact = _words(params['fact']) or None
     discard = params['decision'] == 'discard'
     if discard and fact is not None:
@@ -499,8 +515,8 @@ def report_check(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = ([v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in lines]
             or [v.row('Owed', 'nothing: every section says something', None, 'pass')])
-    return [v.reading(f'What {name} still owes', rows), *_since_issue(project, name),
-            *_on_record(project, name)]
+    return [v.reading(f'What {name} still owes', rows), *_policies_apart(project, name),
+            *_since_issue(project, name), *_on_record(project, name)]
 
 
 # ---- test dates and calibration ----------------------------------------------------
@@ -669,7 +685,9 @@ def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['report']
     # every record of the project is a run of it
-    _a_persons_to_accept(project, name, 'its chronology', histories(project))
+    _a_persons_in(project, name, 'accepting or discarding its chronology',
+                  'what the chronology says, and that they accept it with Accept Chronology',
+                  histories(project))
     refusing(project.accept_chronology, name, _words(params['text']) or None,
              by=acting.who())
     return [*_markdown(f'Chronology of {name}', words(project[name], 'chronology')),
@@ -683,6 +701,21 @@ def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
 OPINIONS_NONE = {'unchanged': None, 'none': True, 'take_back': False}
 
 
+def _whose(report: Any, opinions: list[tuple[str, str]]
+           ) -> tuple[list[tuple[str, str]], list[str]]:
+    """The opinions an agent sent as the page keeps them, and the names it typed: one already on
+    the page keeps whose it is, and any other is the agent's own. A person's are as they say."""
+    from hertzforge.core import acts
+    from hertzforge.report.flash import held
+
+    if acting.agent() is None:
+        return opinions, []
+    there = {(each['by'], each['text']) for each in held(report).get('opinions', ())}
+    mine = acts.said(acting.who()).removeprefix('by ')
+    return ([(by if (by, text) in there else mine, text) for by, text in opinions],
+            list(dict.fromkeys(by for by, text in opinions if (by, text) not in there)))
+
+
 def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.report_flash`: type the parts of a flash report only the
     author can write (`Project.report_flash`): the condition on release,
@@ -692,7 +725,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.report.flash import LABELS, entered_by, held
 
     name = params['report']
-    opinions = None
+    opinions, typed = None, []
     if _words(params['opinions']):
         opinions = []
         for item in _list(params['opinions']):
@@ -700,6 +733,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
             if not said:
                 raise refused(f'{item!r}: write an opinion as who: what was said')
             opinions.append((by.strip(), text.strip()))
+        opinions, typed = _whose(project[name], opinions)
     refusing(project.report_flash, name,
           **{key: _words(params[key]) for key in LABELS if _words(params[key])},
           opinions=opinions, opinions_none=OPINIONS_NONE[params['opinions_none']],
@@ -711,6 +745,9 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     if page.get('opinions_none'):
         rows.append(v.row('Opinions', 'none given', None, 'info'))
     rows += [v.row('Who entered it', line, None, 'info') for line in entered_by(project[name])]
+    if typed:
+        rows.append(v.row('Names not kept', f'{", ".join(typed)}: what an agent enters is recorded as '
+                          'the agent\'s. A person enters the opinion of a person', None, 'warn'))
     rows += [v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in refusing(project.report_check, name)]
     return [v.reading(f'Flash report {name}', rows)]
@@ -967,6 +1004,9 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
             fields[field.key] = [person.strip() for person in given.split(',') if person.strip()]
         else:
             fields[field.key] = given
+    if fields['authorized'] != value(report, 'authorized'):
+        _a_persons_in(project, name, 'naming who authorizes it',
+                      'who you think authorizes it, and that they enter the name in Report Identity')
     with core_refusals():
         project.report_identity(name, by=acting.who(), **fields)
     rows = [v.row(field.label, ', '.join(value(report, field.key))
@@ -979,6 +1019,7 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
     rows.append(v.row('Before issue', 'every required field entered' if not owed
                       else 'still to enter: ' + ', '.join(owed), None,
                       'pass' if not owed else 'warn'))
+    rows += [v.row('Not a person\'s', line, None, 'warn') for line in unsettled(report, project)]
     return [v.reading(f'Identity of {name}', rows)]
 
 
@@ -1188,7 +1229,7 @@ OPERATIONS = (
         id='project.index_file', title='Attach File', workspace='report',
         summary='Add a file on the service\'s machine to the data index, hashed now: a '
                 'document sent with the report, or a file it names.',
-        params=(Param('path', 'File', 'string', default=''),
+        params=(Param('path', 'File', 'string', default='', path=True),
                 Param('holds', 'What it holds', 'string', default=''),
                 Param('role', 'Role', 'enum', default='attached', options=(
                     Option('attached', 'Attached to the report'),
@@ -1208,7 +1249,7 @@ OPERATIONS = (
         id='project.export_report_template', title='Save Report Template', workspace='report',
         summary='Save a report on its own as a template another project can generate from, '
                 'in the templates folder when no path is given.',
-        params=(REPORT, Param('path', 'Path', 'string', default='')),
+        params=(REPORT, Param('path', 'Path', 'string', default='', path=True)),
         outputs=('reading',), run=export_report_template),
     Operation(
         id='project.generate_from_template', title='Generate from Saved Template',
@@ -1223,7 +1264,7 @@ OPERATIONS = (
         summary='The report of a test series run by rules, from the folder the control service '
                 'keeps the series in: what was signed and by whom, the curves, steps, checks, '
                 'runs and stops. A folder that was edited is refused.',
-        params=(Param('path', 'Series folder', 'string', default=''),
+        params=(Param('path', 'Series folder', 'string', default='', path=True),
                 Param('name', 'Name', 'string', default='')),
         outputs=('reading',), run=series_report),
     Operation(
@@ -1231,18 +1272,18 @@ OPERATIONS = (
         summary='Write the report each controller run\'s type calls for, beside the run or '
                 'into a folder; the open project is not changed. Last left at 0 reads the '
                 'whole run.',
-        params=(Param('runs', 'Runs', 'string', default=''),
-                Param('folder', 'Folder', 'string', default=''),
+        params=(Param('runs', 'Runs', 'string', default='', path=True),
+                Param('folder', 'Folder', 'string', default='', path=True),
                 Param('kind', 'Report', 'enum', default='auto', options=RUN_KINDS),
                 Param('last', 'Last', 'number', default=0.0, unit='s', min=0.0, step=10.0),
-                Param('geometry', 'Geometry file', 'string', default=''),
+                Param('geometry', 'Geometry file', 'string', default='', path=True),
                 Param('marking', 'Marking', 'string', default='')),
         outputs=('table',), run=reports_from_runs),
     Operation(
         id='project.attach_run_log', title='Attach Run Log', workspace='report',
         summary='Bring one test of a run log into the project, frozen at an entry. A test or '
                 'entry left at 0 is the log\'s one test or its last entry.',
-        params=(Param('path', 'Run log', 'string', default=''),
+        params=(Param('path', 'Run log', 'string', default='', path=True),
                 Param('test', 'Test', 'integer', default=0, min=0, step=1),
                 Param('upto', 'To entry', 'integer', default=0, min=0, step=1),
                 Param('name', 'Name', 'string', default='')),

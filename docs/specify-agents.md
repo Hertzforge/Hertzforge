@@ -23,10 +23,15 @@ python -m hertzforge.mcp --service analysis --url wss://<station>:8795/ \
    The analysis service listens for agents at the port after the control service's (`8795` beside
    `8794`). `hertzforge client --service analysis --url ... mcp` does the same. The address and
    certificates may come from the environment instead (`docs/client.md`, "The MCP Adapter").
-4. Hand the agent the seat from the station's screen. The analysis service asks the control service
+4. Have the host start a second adapter, for the control service: the same command with
+   `--service control` and the control service's port (`8794`). Every agent needs it, not only one that
+   runs tests: the seat is handed to an agent connected to the control service, and without that
+   connection the hand-off is refused `agent_not_connected`.
+5. Hand the agent the seat from the station's screen. The analysis service asks the control service
    who holds it. An agent that needs only analysis still needs the seat for more than reading.
 
-An agent that also runs tests needs a second adapter, for the control service.
+To raise an agent's level later, take the seat back first, then hand it off again at the new level. The
+project the agent has open is kept.
 
 For a local model, use any host that runs the model and speaks MCP over standard input and output.
 The model has to call tools and follow a page of instructions. `--only` lists fewer tools for a
@@ -50,6 +55,10 @@ several shakers. Its list of operations is written from the service's own catalo
 does not read skills over MCP can have the folder copied into its skills folder, or its `SKILL.md`
 given to the model as instructions.
 
+An answer over MCP gives an array as its type and shape. To read the values of a spectrum, run
+`project.table` through `op.run` with its name as `object`: a row for each frequency, a column for each
+channel, with units. One of more than 200 lines lists the highest line of each of 200 groups.
+
 `project.derivation_status` gives the agent, as data, what the workspace shows: the state of each
 stage, the open findings with what clears each, the values the Suggest buttons offer with their
 reasons, and what waits for a person.
@@ -59,7 +68,7 @@ reasons, and what waits for a person.
 - Type every physical quantity with its unit: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. It is then what
   it says, whatever the project displays. A unit of another kind is refused.
 - A bare number of acceleration, velocity, length, force or mass is read in the project's display
-  unit, not in SI. That is g, in/s, in, lbf and slinch unless `units.system` has set another system.
+  unit, not in SI. That is g, in/s, in, lbf and lb unless `units.system` has set another system.
   `project.derivation_status` gives the system and these units in `units`.
 - A param left out is its default, in the unit the schema gives beside it as `default_unit`, whatever the
   project displays.
@@ -84,21 +93,29 @@ reasons, and what waits for a person.
 At every level these are a person's alone:
 
 - accept a finding, and approve what an agent chose;
-- accept or discard a drafted finding or a chronology in a report that draws on a derivation;
+- in a report that draws on a derivation: accept or discard a drafted finding or a chronology, write a
+  finding's fact, approval or status, take a finding out, name who authorizes the report, and take out
+  the last of what the report draws on of the derivation;
 - say what is done about a finding that only a person can settle, such as a spike;
 - issue a specification;
 - sign a tailoring policy or a test series, and bring in a series that is signed;
 - give the check ledger of an article model;
 - start a screen or a shock limit afresh, which drops what a person stated and decided;
-- tailor outside a signed policy, or a specification that no signed test series holds, or undo a notch or a limit a
-  person set;
+- tailor outside a signed policy, or a specification that no signed test series holds;
+- undo a notch or a limit a person set: raise a level inside the notch, or take a gauge over the limit, in the
+  specification, in what is made from it or in a copy of it, whatever its channels are called. While the article
+  model the limit was set with is not in the project as it was, or gives no response to compare, the limit cannot be
+  checked, and raising any level is refused;
+- remove, replace or rename a specification that holds a person's notch or limit, or the article model the limit is
+  checked with. An agent may remove and rename its own copies and results;
 - tailor under a policy whose signature does not stand;
 - change a specification by tailoring, or attach a measured model, for an event of a test series whose first signature
   does not stand;
 - while a project holds such a series: take a test out of it, remove it, write what it holds to a file without it, or
   tailor for an event that has no specification a person issued outside it;
 - change an event an issued specification rests on, or its sources;
-- remove or replace a derivation record, or anything an issued specification rests on.
+- remove or replace a derivation record, or anything an issued specification rests on;
+- remove, replace or rename a tailoring policy a signature rests on.
 
 An agent may prepare a revision whose levels were taken again (Match Field Response), inside a policy.
 It always takes a person's approval. What was issued cannot be removed piece by piece by anyone.
@@ -132,11 +149,39 @@ name and what is new in it.
   revision while that content is the same.
 - An object changed outside its step is found by its content hash, whoever changed it. Once a
   later step has read it so, the finding stays until a person accepts it.
+- Levels a person lowered by a step of their own, with no notch or limit, an agent may raise. The step
+  leaves a finding that says where, by how much at most and over which step of the person's. Only a
+  person accepts it, and nothing is ready to issue while it is open.
+- A person's notch or limit belongs to the derivation, and not to the object it was made in. What is about to be
+  issued is compared with each one set in the derivation, in a revision it revises or in another derivation of
+  the same event. One it does not hold is a finding (`person_set_undone`) that names the notch or the limit, the step
+  that set it and by how much it is passed, or why it cannot be checked. It is found however it came about:
+  levels typed again, a margin or a sweep of the profile before the notch, a step recorded by hand. After an agent's
+  act it blocks the issue until a person accepts it. Where the steps show that a person did it, it is a look. The
+  report lists it with who accepted it.
+- A new derivation from the same sources is a new piece of work, and only a person issues it. Where a person set a
+  notch or a limit in a derivation of another event that read one of the same sources, of the same article, and this
+  one has none there, a finding (`person_set_elsewhere`) says which, where and from what source. It is a look: it
+  holds no issue, and a person accepts it.
 - In a report that draws on no derivation, an agent at Plan may accept or discard a drafted finding,
-  accept the chronology, and write a finding's fact, approval or status. The report and the
+  accept the chronology, write a finding's fact, approval or status, and name who authorizes the
+  report. In a report that draws on a derivation each of these is a person's. The report and the
   journal record who did each: the agent by its client's name and level, or someone at the station, and when. The
   page and `project.report_check` say it in words, and say so when the words were changed later.
-  In a report from before this was kept it reads "Not recorded", never as a person's.
+  In a report from before this was kept it reads "Not recorded", never as a person's. When the report
+  comes to draw on a derivation, an approval, a closing or an authorized name an agent wrote stays as
+  written, is said to be no person's, and keeps the report from being issued until a person clears it
+  and enters it.
+- An opinion an agent enters on a flash report is printed as the agent's, whatever name it types.
+- What a person is on record for writing in a report (an opinion or another part of a flash report, an
+  authorized name, any part of a finding, an accepted chronology) an agent may not change
+  or take out, in any report. A list an agent sends has to hold a person's entries as they stand.
+  An entry nobody is on record for is held the same way, since it may be a person's. An agent may not
+  delete a report that holds either, or that a person edited, nor turn off a report feature that shows
+  one. It may write a cause where there is none, and change its own.
+- Text or a caption an agent writes with `report.operate` is said on the page to be the agent's, where
+  the report draws on a derivation. In section 9, more than that there were none is no approval: the
+  report is not issued until a person writes it.
 - On an issued report such an act is recorded in the project and the issued report stands as it was. The
   answer says so at once: the page changes, and is exported again, only through an amendment.
 - Taking an event or a source out of a service life is a line in the project's journal, with the

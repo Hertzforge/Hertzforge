@@ -63,13 +63,15 @@ class Taken(Exception):
 
 def writes(call):
     """Whether a call opens a file for writing, or puts one in place."""
-    name = ast.unparse(call.func)
-    modes = [each.value for each in (*call.args, *(k.value for k in call.keywords))
+    name, given = ast.unparse(call.func), call.args
+    if name.endswith('once_free'):                     # which makes the call it is given
+        name, given = ast.unparse(given[0]), given[1:]
+    modes = [each.value for each in (*given, *(k.value for k in call.keywords))
              if isinstance(each, ast.Constant) and isinstance(each.value, str)]
     if name in ('open', 'h5py.File', 'netCDF4.Dataset'):
         return any(mode and set(mode) <= set('wabx+t') and set(mode) & set('wax') for mode in modes)
-    return (name in ('np.save', 'np.savez', 'np.savez_compressed', 'os.replace', 'savemat',
-                     'book.save') or name.endswith(('.write_text', '.write_bytes')))
+    return (name in ('np.save', 'np.savez', 'np.savez_compressed', 'os.replace', 'os.rename',
+                     'savemat', 'book.save') or name.endswith(('.write_text', '.write_bytes')))
 
 
 def functions(tree, inside=''):

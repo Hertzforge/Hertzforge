@@ -410,7 +410,8 @@ impl ArticleModel {
     /// multiple of it. Any other is refused, since the model does not say what lies
     /// between its lines.
     ///
-    /// Each new line averages the model's lines within half a new spacing of it. The
+    /// Each new line averages the model's lines within half a new spacing of it, or at an
+    /// end of the model's band those that are there on both sides alike ([`reach`]). The
     /// response is averaged with the drive power for a weight, a carried direction
     /// counting with the floor's power; the coherence and autospectra come from the
     /// stored matrices averaged. This is close to what a shorter frame would measure
@@ -454,16 +455,18 @@ impl ArticleModel {
         let valid = self.header().validity.band;
         for (new, covered) in covered.iter_mut().enumerate() {
             let center = (first + new) * m;
-            for k in center as i64 - (m / 2) as i64..=(center + m / 2) as i64 {
-                let inside = usize::try_from(k)
-                    .ok()
-                    .filter(|k| (valid[0]..valid[1]).contains(k));
-                let Some(b) = inside.map(|k| k - lo).filter(|&b| formed.complete[b]) else {
-                    *covered = false;
-                    break;
-                };
-                let edge = m.is_multiple_of(2) && k.abs_diff(center as i64) as usize == m / 2;
-                let share = if edge { 0.5 } else { 1.0 };
+            let used = reach(center, m, valid).map(|r| center - r..=center + r);
+            let Some(used) = used.filter(|u| u.clone().all(|k| formed.complete[k - lo])) else {
+                *covered = false;
+                continue;
+            };
+            let share = |k: usize| match m.is_multiple_of(2) && k.abs_diff(center) == m / 2 {
+                true => 0.5,
+                false => 1.0,
+            };
+            let total: f64 = used.clone().map(share).sum();
+            for k in used {
+                let (b, share) = (k - lo, share(k) / total);
                 for i in 0..g {
                     let h = (0..d).map(|c| formed.sum.get(b, i, c)).collect::<Vec<_>>();
                     for c in 0..d {
@@ -472,19 +475,18 @@ impl ArticleModel {
                         a.set(new, i, c, a.get(new, i, c) + cross.get(b, i, c) * share);
                     }
                     if let (Some(to), Some(from)) = (&mut rr[i], &auto[i]) {
-                        to[new] += from[b] * share / m as f64;
+                        to[new] += from[b] * share;
                     }
                 }
                 for r in 0..d {
                     for c in r..d {
                         w.set(new, r, c, w.get(new, r, c) + weight.get(b, r, c) * share);
-                        let x = drive.get(b, r, c) * (share / m as f64);
+                        let x = drive.get(b, r, c) * share;
                         dd.set(new, r, c, dd.get(new, r, c) + x);
                     }
                 }
             }
         }
-        a.data_mut().iter_mut().for_each(|x| *x /= m as f64);
 
         // The model's own grid is read as it is.
         let mut frf = if m == 1 {
@@ -589,6 +591,15 @@ impl ArticleModel {
             .map(|(e, a)| ratios(e, a))
             .collect())
     }
+}
+
+/// How many of the model's lines on either side of `center` a line `m` times as wide takes: half of
+/// `m`, or at an end of the `valid` lines as many as there are on both sides, so that the average
+/// stays about `center`. `None` when `center` itself is not a valid line.
+pub(crate) fn reach(center: usize, m: usize, valid: [usize; 2]) -> Option<usize> {
+    let below = center.checked_sub(valid[0])?;
+    let above = valid[1].checked_sub(center + 1)?;
+    Some((m / 2).min(below).min(above))
 }
 
 /// `NaN` on every line that is not `keep`.

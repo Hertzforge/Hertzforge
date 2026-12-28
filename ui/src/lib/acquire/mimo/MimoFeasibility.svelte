@@ -14,7 +14,8 @@
 	let { mimo }: Props = $props();
 
 	const feas = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check.feasibility : null);
-	const pred = $derived(mimo.status?.prediction ?? null);
+	// the prediction is of the setup the service holds: with another in the draft it is not these drives'
+	const pred = $derived(mimo.setupStatus === 'applied' ? (mimo.status?.prediction ?? null) : null);
 	const names = $derived(new Map(mimo.channels.drives.map((r) => [r.index, r.description.trim() || `Channel ${r.index}`])));
 
 	const VERDICT: Record<string, string> = { pass: 'Within the ratings', advisory: 'Advisory', exceeded: 'Exceeds the ratings', not_evaluated: 'After identification' };

@@ -236,14 +236,14 @@ mod tests {
     use crate::table::Table;
 
     fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = crate::temp_folder::removed_after(std::env::temp_dir().join(format!(
             "sds-control-keep-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        )));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

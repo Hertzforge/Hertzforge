@@ -422,8 +422,8 @@ impl Honesty {
         Self {
             path:
                 "This run is Path B (host-closes-loop): Hertzforge synthesizes every pulse, plays \
-                   it into the plant, and closes the SRS iteration on the host. The plant today \
-                   is the hertzforge-hal-sim synthetic resonance plant; real-hardware Path B homes \
+                   it into the structure, and closes the SRS iteration on the host. The structure today \
+                   is the hertzforge-hal-sim simulated structure; real-hardware Path B homes \
                    (direct-DAC hardware, NI) are gated on separate workstreams."
                     .into(),
             control_law: "The SrsSynthesisLaw per-band gain iteration (and its predictive- \

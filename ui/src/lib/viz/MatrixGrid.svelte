@@ -81,6 +81,9 @@
 	const tiles = $derived(off === 'none');
 	const GUTTER = $derived(tiles ? TILE_GUTTER : MATRIX_GUTTER);
 	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra, spacing, perOctave));
+	/** The legend names the zones only where some are drawn. */
+	const drawn = $derived(spectra?.some((v) => v) ?? false);
+	const zoned = $derived(drawn && cells.some((c) => !!c.zones?.length));
 	const xr = $derived(frequencyRange(cells));
 	const geom = $derived(tiles ? tileGeometry(width, height, n, TILE_GUTTER) : gridGeometry(width, height, n, MATRIX_GUTTER));
 	/** The drawing's height: the box's, or taller when the tiles need the page to scroll. */
@@ -546,10 +549,14 @@
 	<div class="legend" aria-hidden="true">
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="m" /></svg>measured</span>
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="r" /></svg>reference</span>
-		<span><i class="zone warning"></i>alarm to abort</span>
-		<span><i class="zone over"></i>above abort</span>
-		<span><i class="zone under"></i>below abort</span>
-		<span><i class="mark over"></i><i class="mark under"></i>line past abort</span>
+		{#if zoned}
+			<span><i class="zone warning"></i>alarm to abort</span>
+			<span><i class="zone over"></i>above abort</span>
+			<span><i class="zone under"></i>below abort</span>
+			<span><i class="mark over"></i><i class="mark under"></i>line past abort</span>
+		{:else if drawn}
+			<span data-testid="grid-no-limits">No alarm or abort limits come with these spectra, so no line is marked.</span>
+		{/if}
 		<span class="sep">{tiles ? "Each control's autospectrum; the cross terms are off." : off === 'csd' ? 'Off the diagonal: cross-spectrum magnitude' : 'Above the diagonal: coherence, 0 to 1. Below: phase, -180 to 180 deg.'}</span>
 	</div>
 </div>

@@ -67,8 +67,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="recorder" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<RecorderSummary {recorder} onopen={(s: RecorderSection) => open(s)} />
 {/snippet}
 
@@ -85,6 +88,7 @@
 	sections={RECORDER_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

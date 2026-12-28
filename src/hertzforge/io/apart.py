@@ -21,7 +21,11 @@ So those files are opened first in a process of their own (`apart_worker`):
   process is let go a minute after the last file.
 
 A process that dies, or that says nothing for `STALLED` seconds, is a
-refusal in words, and only that process is lost.
+refusal in words, and only that process is lost. It is an `UncheckedFile`:
+a damaged file does that, and so does a sound one on a busy computer or a
+slow drive, so it is not remembered as damage is, and the next try checks
+the file again. One import opens a file many times over, and `one_try` keeps
+it from waiting each time for a file that has no end.
 """
 
 from __future__ import annotations
@@ -37,12 +41,19 @@ import sys
 import tempfile
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextvars import ContextVar
 from typing import Any
 
 from . import classic_netcdf
-from .refusals import DamagedFile
+from .atomic import once_free
+from .refusals import DamagedFile, UncheckedFile
 
-#: seconds without a sign of progress that mean a file has no end
+#: seconds without a sign of progress after which a check is given up. The
+#: longest a sound file is quiet is while one piece of 16 MB is read, well
+#: under a second from a disk, and 15 s allows a drive of about 1 MB/s. A
+#: longer wait would be every other file's too, since one process checks
+#: them all in turn, and a check given up too soon costs one more try
 STALLED = 15.0
 #: seconds a process may take to start and load its library, on a busy machine
 STARTING = 120.0
@@ -142,8 +153,10 @@ class _Kept:
                 return _answer(worker, base, job, args, stalled)
             except _Lost as lost:
                 self.let_go()
-                raise DamagedFile(f'{lost} Copy or write it again from where it came '
-                                  'from.') from None
+                raise UncheckedFile(f'{base} was not read, because the check made first did not '
+                                    f'finish: {lost}. Try again. If it keeps ending so, the file '
+                                    'is likely damaged: copy or write it again from where it '
+                                    'came from.') from None
             except DamagedFile:
                 raise
             except BaseException:
@@ -169,6 +182,8 @@ class _Kept:
 _walker = _Kept()
 _kernel = _Kept(idle=_KEPT)
 _checked: OrderedDict[tuple, str | None] = OrderedDict()
+#: within `one_try`, why the check of a file did not finish, by its path
+_unfinished: ContextVar[dict[str, str] | None] = ContextVar('_unfinished', default=None)
 atexit.register(_walker.let_go)
 atexit.register(_kernel.let_go)
 
@@ -177,21 +192,50 @@ def _answer(worker: _Worker, base: str, job: str, args: tuple, stalled: float) -
     try:
         said = worker.ask(job, args, stalled)
     except TimeoutError:
-        raise _Lost(f'{base} is damaged: reading it does not come to an end.') from None
+        raise _Lost('nothing more was heard from it, as on a busy computer or a slow drive, or '
+                    'with a damaged file that has no end') from None
     if said is None:
-        raise _Lost(f'{base} is damaged: reading it stops the library that reads such files.')
+        raise _Lost('its process ended early, as on a computer short of memory, or with a '
+                    'damaged file that ends the program reading it')
     if said[0] == 'refused':
         raise DamagedFile(said[1] if base in said[1] else f'{base}: {said[1]}')
     return said[1]
 
 
+@contextlib.contextmanager
+def one_try() -> Iterator[None]:
+    """One try at a file, which opens it many times: each importer that looks
+    whether it is its kind, then the reader. A check that did not finish is
+    not made again before the try ends, and `unfinished` says which it was,
+    since an importer that looks says no more than yes or no. A try within
+    another is part of it."""
+    if _unfinished.get() is not None:
+        yield
+        return
+    began = _unfinished.set({})
+    try:
+        yield
+    finally:
+        _unfinished.reset(began)
+
+
+def unfinished(path: str | os.PathLike) -> UncheckedFile | None:
+    """The refusal of a file whose check did not finish in this `one_try`."""
+    said = (_unfinished.get() or {}).get(os.path.abspath(os.path.expanduser(str(path))))
+    return None if said is None else UncheckedFile(said)
+
+
 def check(path: str | os.PathLike, netcdf: bool = False) -> None:
     """DamagedFile where reading an HDF5 or netCDF file would end or hang
     the process that reads it. Any other file, and one that is not there,
-    returns at once: what is wrong with it is its reader's to say."""
+    returns at once: what is wrong with it is its reader's to say. One the
+    system refuses is a PermissionError, since its reader may be let in a
+    moment later and would read a file nobody checked."""
     path = os.path.abspath(os.path.expanduser(str(path)))
+    if os.path.isdir(path):                            # which Windows refuses to open as a file
+        return
     try:
-        with open(path, 'rb') as f:
+        with once_free(open, path, 'rb') as f:
             head = f.read(8)
             held = os.fstat(f.fileno())
             # a MATLAB 7.3 file has its own header before the HDF5 one, which
@@ -204,6 +248,8 @@ def check(path: str | os.PathLike, netcdf: bool = False) -> None:
                         return
                     f.seek(at)
                     head = f.read(8)
+    except PermissionError:
+        raise
     except OSError:
         return
     if head[:3] == b'CDF':
@@ -213,6 +259,8 @@ def check(path: str | os.PathLike, netcdf: bool = False) -> None:
         if key in _checked:
             _checked.move_to_end(key)
             said = _checked[key]
+        elif (lost := unfinished(path)) is not None:
+            raise lost
         else:
             said = None
             base = os.path.basename(path)
@@ -221,6 +269,11 @@ def check(path: str | os.PathLike, netcdf: bool = False) -> None:
                     # before the library is handed it: it believes the header
                     classic_netcdf.check(path)
                 _walker.answer(base, 'sound', (path, netcdf), STALLED)
+            except UncheckedFile as lost:
+                tried = _unfinished.get()
+                if tried is not None:
+                    tried[path] = str(lost)
+                raise
             except DamagedFile as refused:
                 said = str(refused) if base in str(refused) else f'{base} is damaged: {refused}'
             _checked[key] = said
@@ -244,7 +297,7 @@ def open_hdf5(path: str | os.PathLike) -> Any:
     import h5py
 
     check(path)
-    return h5py.File(path, 'r')
+    return once_free(h5py.File, path, 'r')
 
 
 def open_netcdf(path: str | os.PathLike) -> Any:

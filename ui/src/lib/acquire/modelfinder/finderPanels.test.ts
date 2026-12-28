@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderClosingVerdict, FinderPart, FinderRelease, FinderRun, FinderState } from '$lib/protocol/modelFinder';
+import { getApp } from '$lib/app/state.svelte';
 import FinderAhead from './FinderAhead.svelte';
+import FinderArticle from './FinderArticle.svelte';
+import FinderLevels from './FinderLevels.svelte';
+import { defaultFinderSetup } from './finderSetup';
 import FinderBefore from './FinderBefore.svelte';
 import { CLOSING_WORDS, closingTitle, endWords, lostWords, overLimitWords, repeatWords, setAsideWords, verdictMark } from './finderWords';
 import FinderEndCard from './FinderEndCard.svelte';
@@ -16,6 +20,7 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import FinderSummary from './FinderSummary.svelte';
 import FinderLowerCeiling from './FinderLowerCeiling.svelte';
 import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 import StateChip from '../StateChip.svelte';
@@ -178,6 +183,24 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Simulator Only');
 		expect(words(html)).toContain(SIM_ONLY);
 		expect(render(FinderHere, { props: { finder: finder(null) } }).body).not.toContain('mf-simulator-only');
+	});
+
+	it('say how many warnings a complete setup leaves to read and on which step, and that it checks clean only with none', () => {
+		const at = (counts: Record<string, { errors: number; warnings: number }>) => {
+			const none = Object.fromEntries(['channels', 'article', 'tests', 'levels', 'record'].map((id) => [id, { errors: 0, warnings: 0 }]));
+			const current = { ok: true, errors: [], warnings: [], runs_here: { allowed: true, reason: null, message: null }, plan: null };
+			const store = finder(null, { setup: defaultFinderSetup(), channels: { controls: [], drives: [], limits: [], monitors: [] }, plan: null, current, counts: { ...none, ...counts }, fieldErrors: {}, local: {}, checking: false, setupStatus: 'none' });
+			return render(FinderSummary, { props: { finder: store, onopen: () => {} } }).body;
+		};
+		expect(words(at({}))).toContain('Nothing is missing: the setup checks clean.');
+		const html = at({ channels: { errors: 0, warnings: 1 }, levels: { errors: 0, warnings: 2 } });
+		expect(words(html)).not.toContain('checks clean');
+		expect(words(html)).toMatch(/Left to Read Nothing is missing\. 3 warnings to read before the run: Channels: 1 warning Levels: 2 warnings/);
+		expect(html).toMatch(/<button[^>]*data-testid="mf-warned-levels"/);
+		expect(html).not.toContain('mf-warned-tests');
+		const wrong = at({ tests: { errors: 1, warnings: 0 }, levels: { errors: 0, warnings: 1 } });
+		expect(words(wrong)).toContain('Left to Fix Tests: 1 error');
+		expect(wrong).not.toContain('Left to Read');
 	});
 
 	it('say before Start how high the run goes, how long, what ends it, what is off, and what Stop leaves out', () => {
@@ -375,6 +398,7 @@ describe('the panels', () => {
 		const live = page({ ...PLAYING, clock: { ...PLAYING.clock, driven_s: 27.8 }, exposure: { ...PLAYING.exposure, driven_s: 22.8 } });
 		expect(words(live)).toContain('To come');
 		expect(words(live)).not.toContain('22.8 s');
+		expect(words(live)).toContain('A difference of fewer percentage points than the Smallest Change Told is not told at this frame');
 	});
 
 	const card = (now: FinderRun) => { const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never; return words(render(FinderEndCard, { props: { finder: finder(now), opener, modelOpener: opener } }).body); };
@@ -451,5 +475,68 @@ describe('the panels', () => {
 		expect(words(html)).toMatch(/What to do next\. Check that every drive/);
 		expect(words(html)).toContain('Bracket, part B-1, revision B');
 		expect(words(html)).toContain('Serial 0007');
+	});
+});
+
+describe('what a person reads by a name', () => {
+	const input = (html: string, id: string) => html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0] ?? '';
+
+	it('is the article field the message is about, outlined, and no other', () => {
+		const setup = defaultFinderSetup();
+		const form = (fieldErrors: Record<string, string[]>) => render(FinderArticle, { props: { finder: { setup, fieldErrors, fieldWarnings: {}, channels: { drives: [] }, locked: false } as never } }).body;
+		const blank = form({ 'identity.design.name': ['Name the design.'] });
+		expect(input(blank, 'mf-id-design')).toMatch(/aria-invalid="true"/);
+		expect(input(blank, 'mf-id-design')).toContain('aria-describedby="mf-identity-said"');
+		// the serial number, blank too, is not what the message asks for
+		expect(input(blank, 'mf-id-serial')).not.toMatch(/aria-invalid|class="[^"]*\bask\b/);
+		// with nothing wrong, it is what a person is asked to look at
+		expect(input(form({}), 'mf-id-serial')).toMatch(/class="[^"]*\bask\b/);
+		// a field in the part that starts closed opens it
+		const inside = form({ 'identity.fixture.name': ['Name the fixture.'] });
+		expect(input(inside, 'mf-id-fixture')).toMatch(/aria-invalid="true"/);
+		expect(inside).toMatch(/<details[^>]* open/);
+		expect(blank).not.toMatch(/<details[^>]* open/);
+	});
+
+	it('is one level, with what was asked and what was measured beside its number', () => {
+		const [b] = DONE.bursts;
+		const said = (over: object) => words(render(FinderRunPanel, { props: { finder: finder({ ...DONE, bursts: [{ ...b, ...over }] } as FinderRun, { actions: finderActions(ctx({ run: DONE, setup: 'applied' })), primary: null, run: { state: 'finished' }, chip: { state: 'finished', label: 'Finished', detail: '' }, burst: null, log: [], logs: [] }), abortKeys: '', opener: OPENER, modelOpener: OPENER } as never }).body);
+		expect(said({ level: 2, asked_db: -6, response_db: -8.5, measured_db: -10.63 })).toContain('Level 2 of the model. Asked -6 dB from the ceiling, -8.5 dB from the highest test. Measured -10.6 dB from the highest test.');
+		// one that left no level has no number to be called by, and nothing measured
+		const none = said({ level: null, measured_db: null });
+		expect(none).toContain('from the highest test.');
+		expect(none).not.toMatch(/Level null|Measured -/);
+	});
+
+	it('is each gauge of the plan, one row to a gauge, with twelve of them', () => {
+		const channels = Array.from({ length: 12 }, (_, i) => i + 1);
+		const plan = { ...HELD.plan, gauges: channels.map((c) => ({ ...HELD.plan.gauges[0], channel: c, label: `Panel ${c}` })), rows: HELD.plan.rows.map((r) => ({ ...r, control_rms: channels.map((channel) => ({ channel, rms: channel / 10 })) })) };
+		const html = render(FinderLevels, { props: { finder: finder(null, { plan, setup: defaultFinderSetup(), fieldErrors: {}, fieldWarnings: {}, locked: false }) } }).body;
+		const table = html.slice(html.indexOf('data-testid="mf-plan-gauges"')).split('</table>')[0];
+		expect(words(table).trim()).toMatch(/Gauge Surveys -6 dB -3 dB 0 dB \(ceiling\) 1, Panel 1 \(g\) 0\.1 0\.1 0\.1 0\.1 2, Panel 2 .* 12, Panel 12 \(g\) 1\.2 1\.2 1\.2 1\.2$/);
+	});
+
+	it('is the person at the station, in every place that asks for one, and stays theirs to change', () => {
+		const typed = golden('event_model_finder_typed_ceiling').data as FinderRun;
+		const names = () => [
+			input(render(FinderHoldCard, { props: { finder: finder(HELD) } }).body, 'mf-hold-name'),
+			input(render(FinderTypedCeiling, { props: { finder: finder(typed) } }).body, 'mf-typed-name'),
+			input(render(FinderEndCard, { props: { finder: finder(DONE), opener: OPENER, modelOpener: OPENER } }).body, 'mf-again-name')
+		];
+		const person = getApp().person;
+		const was = person.name;
+		try {
+			for (const nobody of [null, '']) {
+				person.name = nobody;
+				for (const field of names()) expect(field).toMatch(/value=""|^(?!.*value=)/);
+			}
+			person.name = 'A. Person';
+			for (const field of names()) {
+				expect(field).toContain('value="A. Person"');
+				expect(field).not.toContain('readonly');
+			}
+		} finally {
+			person.name = was;
+		}
 	});
 });

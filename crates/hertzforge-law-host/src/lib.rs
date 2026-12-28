@@ -74,6 +74,19 @@ mod mimo_bindings {
     });
 }
 
+/// The `random-mimo-measured` world, which a law file may export beside
+/// `random-mimo`. Its stacks are the ones [`mimo_bindings`] generated.
+mod mimo_spectra_bindings {
+    wasmtime::component::bindgen!({
+        path: "../../wit/control-law",
+        world: "random-mimo-measured",
+        with: {
+            "hertzforge:control-law/types": crate::bindings::hertzforge::control_law::types,
+            "hertzforge:control-law/mimo-types": crate::mimo_bindings::hertzforge::control_law::mimo_types,
+        },
+    });
+}
+
 mod convert;
 mod error;
 mod host;

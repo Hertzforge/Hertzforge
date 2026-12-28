@@ -27,6 +27,7 @@ import type {
 } from '$lib/protocol/mimo';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { lawWireParams, type LawValue } from '../law/lawForm';
+import type { Brought } from '../setupFiles/brought';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -140,11 +141,12 @@ export interface MimoDraft {
 		/** The operator accepted the repair the service described. */
 		acceptRepair: boolean;
 		previewPair: [number, number];
+		/** What the setup opened or the seed taken said of the reference it brought. */
+		brought?: Brought;
 		rigid: { sensors: Record<string, SensorGeometry>; reference_point: [number, number, number]; length_unit: string };
 	};
 	law: { id: string; params: Record<string, LawValue> };
 	frf: 'hold' | 'update';
-	frf_blend: number;
 	estimation: { fs_hz: number; n_pts: number; frames_per_loop: number; window: 'hann' | 'rectangular'; overlap: number; memory_loops: number };
 	identification: { level_db: number; frames: number; noise_frames: number; coherence_floor: number; condition_limit: number; review: boolean };
 	control: {
@@ -214,7 +216,6 @@ export function defaultMimoSetup(): MimoDraft {
 		},
 		law: { id: DEFAULT_LAW, params: {} },
 		frf: 'hold',
-		frf_blend: 0.5,
 		// 12800 Hz is on the NI 9234's grid (51200 over 4); 8192 Hz was refused at Start on the first NI run
 		// (HMI pass, 2026-12-14). 8192 points keep the lines 1.5625 Hz apart.
 		estimation: { fs_hz: 12800, n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
@@ -631,7 +632,6 @@ export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 		identification: { ...d.identification },
 		control: {
 			frf: d.frf,
-			frf_blend: d.frf_blend,
 			level_ramp_s: d.control.level_ramp_s,
 			shutdown_ramp_s: d.control.shutdown_ramp_s,
 			max_loops_out: d.control.max_loops_out,
@@ -715,6 +715,20 @@ export const UNIT_CHOICES = ['g', 'm/s²', 'in/s', 'mil', 'lbf', 'N', 'V'];
 /** The control settings that end a run, on the Limits section; the rest are the loop's, on Control. */
 export const ABORT_KEYS = ['abort_on', 'abort_bands_per_octave', 'lines_out_as', 'max_lines_out', 'max_lines_out_percent', 'max_loops_out'] as const;
 
+/** Why fields of the channel table are wrong, each reason once with the channels it is about: a compact field shows its own on hover alone. */
+export function channelReasons(errors: Record<string, string[]>): string[] {
+	const on = new Map<string, number[]>();
+	for (const [key, said] of Object.entries(errors)) {
+		const channel = Number(/^(?:drive|control|limit)\.(\d+)\.(?:ceiling_vrms|peak_v|abort_vrms|alarm_db|abort_db|ceiling|abort_margin_db)$/.exec(key)?.[1] ?? NaN);
+		if (!Number.isFinite(channel)) continue;
+		for (const m of said) {
+			const list = on.get(m) ?? on.set(m, []).get(m)!;
+			if (!list.includes(channel)) list.push(channel);
+		}
+	}
+	return [...on].map(([m, list]) => `${list.length === 1 ? 'Channel' : 'Channels'} ${list.sort((a, b) => a - b).join(', ')}: ${m}`);
+}
+
 export function sectionOf(key: string): MimoSection {
 	if (/^(title|operator|article|notes|specification|record|metadata)(\.|$)/.test(key)) return 'record';
 	if (/^channels\.(virtual_limits|reference_limits)/.test(key) || ABORT_KEYS.some((k) => key === `control.${k}`)) return 'limits';
@@ -760,7 +774,7 @@ export function channelErrors(rows: ChannelRow[], d: MimoDraft): FieldErrors {
 		need(out, `${k}.moving_mass_lb`, s.moving_mass_lb);
 		if (s.abort_vrms !== null) need(out, `${k}.abort_vrms`, s.abort_vrms);
 		if (Number.isFinite(s.ceiling_vrms) && (s.ceiling_vrms <= 0 || s.ceiling_vrms > 10)) add(out, `${k}.ceiling_vrms`, 'Above 0 and at most 10 V rms.');
-		if (Number.isFinite(s.peak_v) && Number.isFinite(s.ceiling_vrms) && (s.peak_v < s.ceiling_vrms || s.peak_v > 10)) add(out, `${k}.peak_v`, 'At least the rms ceiling and at most 10 V.');
+		if (Number.isFinite(s.peak_v) && Number.isFinite(s.ceiling_vrms) && (s.peak_v > 10 || (s.ceiling_vrms > 0 && s.ceiling_vrms <= 10 ? s.peak_v < s.ceiling_vrms : s.peak_v <= 0))) add(out, `${k}.peak_v`, 'At least the rms ceiling and at most 10 V.');
 		if (s.abort_vrms !== null && Number.isFinite(s.abort_vrms) && s.abort_vrms <= s.ceiling_vrms) add(out, `${k}.abort_vrms`, 'Above the ceiling, or off.');
 		if (s.shaker_text.trim() && !shakerRecord(s.shaker_text)) add(out, `${k}.shaker`, 'The shaker record does not read as a record (JSON object). Load the file again or clear it.');
 	}
@@ -851,7 +865,6 @@ export function settingErrors(d: MimoDraft): FieldErrors {
 	if (c.lines_out_as === 'percent') need(out, 'control.max_lines_out_percent', c.max_lines_out_percent);
 	else need(out, 'control.max_lines_out', c.max_lines_out, true);
 	need(out, 'control.law_misses', c.law_misses, true);
-	if (d.frf === 'update') need(out, 'control.frf_blend', d.frf_blend);
 	const last = d.schedule.levels.length - 1;
 	d.schedule.levels.forEach((l, k) => {
 		need(out, `schedule.levels.${k}.db`, l.db);

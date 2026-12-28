@@ -81,7 +81,8 @@ _LISTS = {
     'srs': {
         'filled': """
             bands.bands_per_octave bands.f_hi_hz bands.f_lo_hz bands.q envelope.abort_db
-            envelope.alarm_db envelope.per_band.*.abort_db envelope.per_band.*.alarm_db notes
+            envelope.alarm_db envelope.per_band.*.abort_db envelope.per_band.*.alarm_db
+            identification.nfft notes
             schedule.levels_db schedule.max_pulses_per_level schedule.pulses target.accel_g
             target.kind target.points specification.document title
         """,
@@ -91,7 +92,7 @@ _LISTS = {
             feasibility.moving_mass_lb.drive_adapter feasibility.moving_mass_lb.fixturing
             feasibility.moving_mass_lb.slip_table feasibility.moving_mass_lb.test_article
             feasibility.residual_disp_in feasibility.residual_velocity_ips feasibility.shaker
-            identification.excitation identification.nfft metadata.*.key metadata.*.label
+            identification.excitation metadata.*.key metadata.*.label
             metadata.*.value operator record.streams schedule.advance schedule.mode
             schedule.start_db spacing.compute_s spacing.cooling_s spacing.settling_s
             specification.clause synthesis.components.engine
@@ -146,15 +147,15 @@ _LISTS = {
     },
     'twr': {
         'filled': """
-            notes prep.detrend prep.highpass_hz prep.taper_frac reference.path reference.sha256
-            specification.document title
+            acquisition.fs_hz correction.band_hz identification.band_hz
+            identification.duration_s identification.nfft notes prep.detrend prep.highpass_hz
+            prep.taper_frac reference.path reference.sha256 specification.document title
         """,
         'left': """
-            acquisition.fs_hz adaptation.during_playback article control.alignment_frames
-            control.law.id control.law.params correction.band_hz correction.min_band_energy
+            adaptation.during_playback article control.alignment_frames
+            control.law.id control.law.params correction.min_band_energy
             correction.ref_floor_db feasibility.disp_pkpk_in feasibility.kinematics_hp_hz
-            feasibility.peak_accel feasibility.peak_velocity_ips identification.band_hz
-            identification.duration_s identification.excitation identification.nfft
+            feasibility.peak_accel feasibility.peak_velocity_ips identification.excitation
             inverse.tikhonov_floor metadata.*.key metadata.*.label metadata.*.value operator
             pads.post pads.pre prep.auto_resample prep.scale
             record.streams run.count run.duration_s run.schedule
@@ -228,7 +229,7 @@ _LISTS = {
         'left': """
             article backend.kind channels.article_mass_lb channels.drives.*.channel
             channels.drives.*.moving_mass_lb channels.drives.*.shaker control.frf
-            control.frf_blend control.level_ramp_s control.soft_start_db
+            control.level_ramp_s control.soft_start_db
             estimation.frames_per_loop estimation.memory_loops estimation.overlap
             estimation.window identification.frames law.id law.params operator record.streams
             schedule.levels.*.db schedule.levels.*.dwell_s schedule.mode
@@ -387,7 +388,8 @@ _LISTS = {
             limits.*.ceiling_psd limits.*.channel_index
             law.ceiling_rule.id protections.divergence_floor_db
             protections.divergence_loops protections.envelope_abort_lines
-            protections.overload_fraction protections.settle_loops shutdown_ramp_s
+            protections.envelope_abort_percent protections.overload_fraction
+            protections.settle_loops shutdown_ramp_s
         """,
     },
     'mimo_twr': {

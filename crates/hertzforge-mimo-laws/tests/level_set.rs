@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use hertzforge_law_host::{Param, ParamValue};
-use hertzforge_mimo_laws::{BuiltinMimoLaw, NearlyIndependentLaw, ParamVal};
+use hertzforge_mimo_laws::{BuiltinMimoLaw, NearlyIndependentLaw, ParamVal, WithFrfUpdate};
 use hertzforge_sdm::law::{DiagnosticData, MimoControlLaw, MimoLoopOutputs};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
@@ -248,7 +248,8 @@ fn drives_are_positive_semi_definite_in_both_forms_on_every_shape() {
 fn the_law_file_agrees_in_the_open_form_with_the_level_set() {
     for (nc, nd, seed_no) in [(3usize, 2usize, 83u64), (6, 4, 84), (3, 5, 85)] {
         let s = run_for(seed_no, nc, nd);
-        let mut native = NearlyIndependentLaw::with_params(&s.setup, &[open()]).expect("law");
+        let mut native =
+            <WithFrfUpdate<NearlyIndependentLaw>>::with_params(&s.setup, &[open()]).expect("law");
         let mut file = wasm_law(
             "hertzforge_law_mimo_nearly_independent",
             &s.setup,
@@ -262,7 +263,7 @@ fn the_law_file_agrees_in_the_open_form_with_the_level_set() {
     // A 1 percent change of the regularization constant is seen in the open
     // form.
     let s = run_for(86, 6, 4);
-    let mut native = NearlyIndependentLaw::with_params(
+    let mut native = <WithFrfUpdate<NearlyIndependentLaw>>::with_params(
         &s.setup,
         &[open(), ("regularization_constant", ParamVal::Number(0.01))],
     )

@@ -10,10 +10,11 @@
 	import { tick } from 'svelte';
 	import type { MimoModelIdentityItem, MimoModelLedger, MimoModelMode } from '$lib/protocol/mimo';
 	import ModelBurst from './ModelBurst.svelte';
+	import ModelClimb from './ModelClimb.svelte';
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, checkedWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, rateWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -154,6 +155,7 @@
 					{#if ledger?.not_recorded}
 						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(ledger.not_recorded)}</span></p>
 					{/if}
+					<ModelClimb climb={p.climb} testid="model-preview-climb" />
 					<ModelHolds holds={openHolds({ history: p.ledger })} testid="model-preview-open-hold" />
 				</section>
 			{/if}
@@ -217,15 +219,15 @@
 					{#if time}
 						<h4>Drive Time Before the Schedule</h4>
 						<table class="aq-table">
-							<thead><tr><th>The Run</th><th class="num">With a Check Burst</th>{#if model.host.takesRecent}<th class="num">Without One</th>{/if}</tr></thead>
+							<thead><tr><th>The Run</th><th>It Plays First</th><th class="num">Drive Time</th>{#if model.host.takesRecent}<th class="num">With a Check Already Made</th>{/if}</tr></thead>
 							<tbody>
 								{#each timeRows(time) as t (t.id)}
-									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td>{#if model.host.takesRecent}<td class="num">{t.without}</td>{/if}</tr>
+									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td>{t.plays}</td><td class="num">{t.burst}</td>{#if model.host.takesRecent}<td class="num">{t.without}</td>{/if}</tr>
 								{/each}
 							</tbody>
 						</table>
 						<p class="aq-small" data-testid="model-time-message">{time.message}</p>
-						{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It is read again for this run, and must read Current. You ask for it when the run holds.</p>{/if}
+						{#if model.host.takesRecent}<p class="help">With a check already made no burst plays: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It is read again for this run, and must read Current. You ask for it when the run holds.</p>{/if}
 					{/if}
 				</section>
 			{/if}
@@ -284,6 +286,7 @@
 					<dl>
 						<div><dt>Measured on</dt><dd>{loaded.source === 'SIM' ? 'The simulator' : 'Hardware'}</dd></div>
 						<div><dt>Level read</dt><dd>{levelWords(loaded)}</dd></div>
+						{#if checkedWords(loaded.level)}<div><dt>Checked against</dt><dd data-testid="model-checked-against">{checkedWords(loaded.level)}</dd></div>{/if}
 						<div><dt>Mode</dt><dd>{MODE_WORDS[loaded.mode].label}</dd></div>
 						<div><dt>Lines covered</dt><dd class="num">{loaded.lines.known} of {loaded.lines.band} in the test's band</dd></div>
 						<div><dt>Gates</dt><dd class="num">Current under {gateValue(loaded.gates.current_below)}, Changed over {gateValue(loaded.gates.changed_above)}, {loaded.gates.basis === 'repeat' ? "from the model's own repeated survey" : 'the standard ones: the model has no repeated survey'}</dd></div>
@@ -303,6 +306,8 @@
 						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
 					{/if}
 					{#if loaded.mode !== 'compare'}<ModelHolds holds={openHolds(loaded)} testid="model-loaded-open-hold" />{/if}
+					<!-- the preview above says it of the same model -->
+					{#if p?.content_hash !== loaded.content_hash}<ModelClimb climb={loaded.climb} testid="model-loaded-climb" />{/if}
 					{@render differences(loaded.identity)}
 					{#if loaded.outside?.band_hz}
 						<p class="aq-notice warn aq-small" data-testid="model-outside"><span>This test's band goes past the model's: {formatNumber(loaded.outside.band_hz.asked[0])} to {formatNumber(loaded.outside.band_hz.asked[1])} Hz asked, {formatNumber(loaded.outside.band_hz.measured[0])} to {formatNumber(loaded.outside.band_hz.measured[1])} Hz measured.</span></p>

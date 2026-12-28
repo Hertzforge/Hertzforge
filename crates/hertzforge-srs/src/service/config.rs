@@ -908,7 +908,7 @@ impl SrsTestConfig {
             if self.sysid.is_none() {
                 return Err(ConfigError::BadConfig(
                     "the closed loop needs system identification: the drive in volts comes \
-                     from the identified plant"
+                     from the identified system"
                         .into(),
                 ));
             }

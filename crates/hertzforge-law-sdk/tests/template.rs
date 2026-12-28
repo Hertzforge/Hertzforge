@@ -32,6 +32,7 @@ fn inputs<'a>(
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     }
 }
 

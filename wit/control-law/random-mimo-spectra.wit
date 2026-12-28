@@ -1,0 +1,48 @@
+package hertzforge:control-law@0.1.0;
+
+// Each loop's own spectra, for a multiple-output Random law that measures the
+// FRF during the run.
+//
+// This is an addition to the `random-mimo` world (random-mimo.wit), whose
+// conventions hold here too: a law file exports both, or `random-mimo` alone. It
+// is a world of its own because a field added to `mimo-inputs`, or a case to
+// `mimo-input`, would change those types, and every law file built before it
+// would stop loading.
+//
+// A law that exports it can be run with the FRF updated during the run. A law that
+// does not is run with the FRF held from system identification.
+
+/// The spectra of one loop, unaveraged over loops.
+interface random-mimo-spectra {
+    use mimo-types.{matrix-stack, hermitian-stack};
+
+    /// What one control loop measured, at full level, in the spaces the law's
+    /// other inputs are in. The three come from the same frames, so
+    /// H = S_yv inv(S_vv) is that loop's own FRF where the drive excited every
+    /// direction; with fewer frames than drives no loop excites them all, and a
+    /// law averages the spectra over loops before it inverts.
+    record loop-spectra {
+        /// The control response SDM, controls by controls.
+        response: hermitian-stack,
+        /// The response-to-drive cross spectrum, controls by drives: entry
+        /// (c, d) = E[Y_c conj(V_d)].
+        response-drive: matrix-stack,
+        /// The drive SDM as it was measured, drives by drives.
+        drive: hermitian-stack,
+        /// Frames averaged into them.
+        frames: u32,
+    }
+
+    /// Hand the law one loop's spectra. Called right before the `iterate` of the
+    /// same loop and within that call's time budget, only while the operator has
+    /// the FRF updated during the run, and never before `seed`. A loop whose
+    /// measurement was not judged has none. An error fails the loop as an
+    /// `iterate` error does.
+    measured: func(spectra: loop-spectra) -> result<_, string>;
+}
+
+/// The world a law file exports beside `random-mimo` to be given each loop's
+/// spectra.
+world random-mimo-measured {
+    export random-mimo-spectra;
+}

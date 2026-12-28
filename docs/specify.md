@@ -43,8 +43,8 @@ worked in. They are not enforced: a stage can be left out or gone back to.
 **A step done again** takes the place of the step it does again: the same operation at the same stage on
 the same input. Its product keeps the name the first had, and what was made from the old product is stale
 until it is done again too, unless the new one holds the same. A form never opens on what it made itself: Add
-Margin opens on the profile without the margin and Shape Profile on the limit, and run on that again they ask to
-replace their step. It can be done again from other sources, such as
+Margin opens on the profile without the margin and Shape Profile on the limit, with the values the step in the
+derivation was run with, and run on that again they ask to replace their step. **Start over** gives the defaults. It can be done again from other sources, such as
 the screened copies of the records it read. What follows it then rests on what took the old one's place. The record keeps the step that was replaced, under *What is no longer in it*. An
 agent does its own steps again and leaves a person's standing. What an issued revision or another derivation
 rests on is never written over: the new product is then an object of its own. Screen Data always reads the
@@ -52,7 +52,13 @@ event's sources, a screened copy named to it standing for its source, and keeps 
 decided about the data.
 
 **Several stale steps** are one finding with one action, **Bring Up to Date**, which runs each of them again in
-order, once, with its own recorded values, and takes a changed source as it is now. Its preview says
+order, once, with its own recorded values, and takes a changed source as it is now. A source taken out of the
+event is left out of every step that read it, with what was stated for it, and the answer names it and the steps.
+A source added to the event after a step that reads its sources ran makes that step and what follows stale too, a finding
+names it, and nothing is issued until it is read or taken out of the event. A source the event had when the
+step ran, and that was not ticked, holds nothing: the plan of the environment says how many of them the revision read.
+Where that cannot be done by a rule, nothing is run and the finding says what to do: remove a step that read only
+that source, or was recorded by hand on it; where the event has no source left, add one. Its preview says
 how many steps that is, and which. If one step cannot be run, nothing is
 changed. Where a product they read was deleted, the finding says which steps to do again first. A step that is
 still stale after it is named, with why. **Remove Step** takes a step and what it made out of the derivation. A step that used what it made is
@@ -68,7 +74,7 @@ Sources, for work done by an operation that does not record itself, such as Inte
 this way is marked as recorded by hand. It stands in for no operation's own step: it screens nothing,
 applies no weight and clears no finding. An operation that records itself is refused here. The workspace
 cannot run such a step again, since it did not run it the first time: a finding of one offers **Accept**
-alone, and not *Do step again*. To redo the work, do it again by hand and add it as a new step.
+alone, and not *Do Step Again*. To redo the work, do it again by hand and add it as a new step.
 
 An object a derivation made can also be edited without naming that derivation, on the sheet or from
 the tree. The edit is then written into the derivation as a step recorded by hand, and the finding
@@ -141,7 +147,7 @@ Set up what is known: the service life, its events and the objects each event re
 |---|---|
 | Create Environment | An empty service life |
 | Add Event, Edit Event, Remove Event | An event's kind, seconds each time, occurrences and location. One a specification was issued from stays |
-| Add Source, Remove Source | Names an object of the project as field data, lab data, a model or a table, with a weight and an uncertainty in dB, and the unit, an article or a vehicle, it was measured on where you know it. States its origin, measured or simulated, and the unit of its values, where the object does not |
+| Add Source, Remove Source | Names an object of the project as field data, lab data, a model or a table, with a weight and an uncertainty in dB, and the unit, an article or a vehicle, it was measured on where you know it. States its origin, measured or simulated, and the unit of its values, where the object does not. Several objects of one kind can be ticked at the foot of the form and added at once: each is a source of its own, with the one class, origin, weight and unit given. Where one is refused, none is added, and the answer names each refused with why |
 | Set Origin | States whether a source that does not say was measured or simulated, after it was added, with who stated it. **State Origin** or **Edit Origin** under the source opens it with the source filled in. No step is to be done again for it |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
@@ -193,7 +199,8 @@ and tolerances are this project's own.
 Sources come from the project, so import them first (`docs/importing-data.md`). An import asks nothing about
 origin: where the file does not state it, the answer says so, and Add Source is where you state it. It asks one
 thing: where the file has changed since what the project holds came from it, whether what it holds now takes that
-place, or comes in beside. The stages say when the file of a source has changed on the disk.
+place, or comes in beside. The list of stages says at Sources when the file of a source has changed on the disk,
+and a source whose object was removed is marked *Not in the project*.
 
 ### Screen
 
@@ -207,7 +214,8 @@ gets a copy with a mask, its findings and any repair.
 | Apply Action | Does one thing about the findings numbered: mask, repair, high-pass, or leave a channel or record out. To use a record as it is, a person accepts the finding by name, which says who |
 | Propose Shocks in Several | Propose Shocks on several records by one rule, as one step, marking in each every event nothing is said against. A record with none to mark is said with why, and holds up no other |
 | Detect Shocks | Marks the shocks in a time history, in place |
-| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring up to date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Mark Shock | Marks one shock by hand, by its start and stop on the record's clock, or moves one that is marked. The form opens on the first shock as it stands, so that applying it untouched moves nothing, and a shock moved off all it covered is said. On the copy a proposal made, the copy stays the record that is used, and the step says what was marked before and after. *Bring Up to Date* does not run this step again: it keeps the marks as you made them, on the record as it is now, and runs the steps after it. It stops, with nothing changed, where a mark is past the end of the record |
+| Unmark Shock | Takes one shock off a record, by its number. A record left with none is not read by Screen Shocks, Reduce Shocks or Shock Limit until it is marked again |
 | Propose Shocks | Finds the transients of a long record by a rule, and proposes each with its start, end, peak and why. Marks the ones a person lists, or every one nothing is said against, on a copy |
 | Suggest Shock Settings | The grid, band, high-pass corner and records to leave out, each with why. Nothing is applied |
 | Screen Shocks | Checks every marked shock for lost samples, clipping, zero shift, velocity, polarity and noise |
@@ -297,7 +305,7 @@ and who took it, and the share of the record left valid.
 | Record not screened, Check not made | Screen it, or accept that it was not |
 | Cannot be screened | It is a spectrum with no time history behind it. A look: read where it came from |
 | Samples missing inside the event | The channel is left out for that event |
-| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name |
+| Zero shift | The channel is left out for that event, and a zero shift is not corrected. It blocks the issue until a person leaves the channel out, or accepts it by name. Accepted, the record is used from the next step on, unless something else rejects it; the same holds for a flat top, a record that ends while ringing and a velocity that does not come back |
 | Flat top at the peak, Velocity that does not come back, Positive and negative spectra apart, No quiet stretch to read noise from | A person leaves the channel out, states what the event did, or accepts it |
 | Event touches samples that are not data, Event longer than a shock, Proposed event not marked | A look: a person lists the events to mark |
 | Event takes up most of its record | A note. A record cut to its shock, as a triggered one is, is marked by the rule all the same |
@@ -308,6 +316,8 @@ and who took it, and the share of the record left valid.
 | Timing between channels not specified | A note |
 | Pulse longer than a several-shaker shock test holds | Raise the lowest frequency, or lower the highest so that the test runs at a lower sample rate; or a person accepts it. The longest record of MIMO Shock does not hold the pulse, and the finding says from which frequency up it would |
 | Waveform does not start and end at rest | Put both ends at rest, with a taper long enough for it, or a person accepts it |
+| Level changed by the conditioning | A look: the filters, the taper or the sample rate changed the peak or the rms by 5 % or more, and the finding gives both. Widen the filters, take another part of the record, or issue it as it is |
+| Part of the waveform outside what TWR corrects | A look, given when TWR is seeded: the waveform has energy TWR cannot correct at its rate, and the finding says what error that leaves against the draft's gate. Make the reference again with the high-pass and the low-pass the finding names |
 | Record ends while still ringing | The channel is left out for that event, or a person keeps it. A longer record settles it |
 
 ![Simulated: the Screen stage after Screen Data, with two findings that block the issue and the actions each allows](screenshots/specify-stage-screen.png)
@@ -329,7 +339,7 @@ Turn what the mask leaves into spectra.
 | Reduce Data | Power spectral densities (PSDs), a cross-spectral matrix, the maximax of a changing level, or shock response spectra |
 | Reduce Shocks | The maximax shock response spectrum of every valid shock, on one grid, with its effective durations |
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
-| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time |
+| Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time. The class of each is picked in a row of its own: sine, narrowband, not a tone or separate sines |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
@@ -375,7 +385,7 @@ Take one limit from several records.
 |---|---|
 | Combine Sources | The limit over the records of one or more sources, as a spectrum of its own, over the band given or the one they share |
 | Field Limit | The limit and an envelope over it, to look at before a specification is derived. Applied in a derivation, it adds the limit itself, so that Shape Profile opens on it. That limit is for one control: of a source that holds several, Field Limit is run once for each, with its records under Records, and each limit is named for its control. A profile shaped over a record as measured says that no statistic is in it. From and To state the band, here and in Derive Specification: past it a record may hold only the roll-off of its filter |
-| Derive Specification | Limit, straight-line envelope and margin in one step |
+| Derive Specification | Limit, straight-line envelope and margin in one step, over the band stated under From and To, also where the records are in octave bands |
 | Shock Limit | The limit over every event and channel, held to a published floor if asked |
 | Sine Limit | One amplitude against frequency over tables, tracked levels and one-tone specifications |
 | Lift Tones | Takes the classed tones off each spectrum, leaving the floor to combine |
@@ -446,6 +456,7 @@ not applied.
 | Average low in damage | Nothing blocks. Combine the records by their damage-weighted sum, add margin, or derive the loud records on their own. It needs a look above 0.5 dB over the band, this project's own |
 | Records disagree on coherence | Nothing blocks. The records of one event are more than 0.3 apart in the coherence of a pair of controls, the largest less the smallest, this project's own size. The finding names the pairs, the lines and how many records. The reference has the coherence of their average. Records of few averages differ by scatter alone, so read it beside their averages; add records, or keep it (Hertzforge Journal 2026-027) |
 | Tone at one level at every control | Nothing blocks. A tone was larger at one control than at another, and is written at one level at all of them, so the others see more than the event gave them. The finding says how much more. A person asked for it in Lift Tones, or the tones were lifted at one control and laid on a floor of several, or it is a narrow band, which has one level over the floor it lies on. For sines, lift them at every control with each its own level |
+| Class of a tone assumed from its tests | Nothing blocks. The width, kurtosis and spread of the tone say one class in every record it is in, and nobody chose it. The finding gives the numbers, and says where they are weak evidence. Give the class in Find Tones, or in Lift Tones if the tone was lifted already, to take it otherwise |
 | Phase of a tone between controls assumed | Nothing blocks. The tone is written in phase at every control, because no record gives its phase between them or the records disagree by more than 20°, this project's own limit. The stress depends on it. Add records that hold every control at once, or keep it |
 | Fewer units than records | Nothing blocks. Records of one unit are not independent, so they can count for less than their number. Add records of other units. Looked for in a reference matrix, where every record's source names its unit |
 | Sum high in damage | Nothing blocks. The damage-weighted sum stands more than 3 dB over the level that does the events' damage at that control, this project's own size: it equals the annex's cap on raising a level. Keep it, or lower the level by hand |
@@ -514,6 +525,8 @@ resonators under the profile and under the limit, by the narrow-band method. It 
 would do the same damage, averaged over natural frequency. It is read for an acceleration density only.
 The list is of the shape the form has chosen, so what a count costs there is what the profile kept will cost. It ends
 at the count that keeps the overshoot you asked for, since more are not used.
+With a count chosen, Shape Profile shows the profile's breakpoints and its overall rms, and lists each different
+profile once.
 Derive Specification, Field Limit and the straight lines of Shape Shock open with no count either. A preview of Derive
 Specification or Field Limit without one gives the same list, and neither is applied from its form without one. A script
 that gives none runs on 12, and what it makes says that this was the program's default and no judgment. With flat segments and ramps, a second table sets the slopes you gave beside straight
@@ -583,8 +596,8 @@ or accept it. Only *Profile below its limit* blocks. The
 findings on table coordinates are under
 [Several Shakers](#several-shakers).
 
-![Simulated: the Shape stage with the form of Shape Profile and its band, and its preview: three spectra, the limit over
-them and a profile of five breakpoints, and below it how far the profile stands over the limit](screenshots/specify-stage-shape.png)
+![Simulated: the Shape stage with the form of Shape Profile and its band, and its preview: how far the
+profile stands over the limit, and three spectra, the limit over them and a profile of eight breakpoints](screenshots/specify-stage-shape.png)
 
 ### Margin and Duration
 
@@ -666,6 +679,8 @@ the difference takes away at a point can be more than the margin adds.
 | Little of the record follows the sweep | A look: check the ends, the rate, the way and the start in Track Sine Sweep |
 | Level over the caps, Extreme response over service | More test time, or a person accepts the excess with a reason |
 | Margin below zero | It blocks, and every operation that adds a margin refuses until a person accepts it for this margin on these values |
+| Levels a person lowered, raised by an agent | It blocks until a person accepts it. It says where, by how much at most, and over which step of the person's |
+| Levels not compared with those before | The step stands, but its levels could not be put beside those it read, as where every tone has another name. It blocks until a person accepts it where an agent did the step and a person had lowered levels there; it is a look where a person did the step |
 | Margins from more than one preset | A person accepts it, or the step is done again |
 | Margin and floor in the other order | Apply the two in the order the margin's document has, which the finding names |
 | Less damage than asked for | Carry the spectrum past its band, read closer natural frequencies, or keep it |
@@ -681,7 +696,7 @@ operations, because the hand-over differs by kind.
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
 | Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
-| The tolerance | Set Tolerance: the alarm and the abort, either way about the level. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them |
+| The tolerance | Set Tolerance: the alarm and the abort, either way about the level. On a floor with its tones they are set on each tone too, about its amplitude, and the result names both. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them. It is set at any band: where the end levels were held flat past the limit, the result and the sheet say that the tolerance there is about a level with no data behind it |
 | Issue and replay | Issue Revision, Replay Derivation |
 | What a revision changed | Compare Revisions: any two issued revisions on one axis, with the controls only one of them has, the number of shocks or sweeps where it changed, and the difference in decibels by band. **Compare** beside an issued revision opens it, and the answer of Issue Revision has it for the revision before. Sine tones are drawn without the table by band, and waveforms are drawn over time without one |
 | Hand over one control | Issue to Random, Issue to Mixed Mode, Issue to Sine, Issue to SRS, Issue to Classical Shock, Issue to TWR |
@@ -813,7 +828,7 @@ operator before the draft takes it.
 | Shock response spectrum | SRS | Target, grid, Q, tolerance and abort bands | |
 | Shock response spectrum | MIMO Shock | Target of each control, grid, Q, tolerance band | Timing and polarity between the controls: timing is free and every polarity positive, as a finding. The abort band, as a finding: MIMO Shock aborts on a margin over the peak of the waveform, which is another number |
 | Waveform | Classical Shock | Shape, peak and duration | |
-| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted | A waveform has no tolerance or abort band |
+| Waveform | TWR, MIMO TWR | Every sample, converted exactly to the controls' unit, with the unit it was kept in noted. TWR is also given its rate, and the band it identifies and corrects in, from where the waveform's own energy is. TWR's own drift high-pass (5 Hz, for the shaker's stroke) stays on unless Specify high-passed the waveform, and TWR says at the setup, at its review and in the run's report what it does to the peak and the rms; clear it to play the waveform without it | A waveform has no tolerance or abort band |
 | Waveform in volts | Playback | Every sample, in volts as they are | The output each drive goes to, the level and the ceiling are the operator's. The drive file is written when the draft takes the seed |
 
 Besides what is said of the timing, the findings a seed carries are *Phase between channels not specified* and *Coherence between channels not
@@ -856,6 +871,9 @@ the scatter is assumed and the report says so.
 it, and the finding says how far. Averaging into octave bands first, straight lines, or both follow it
 more closely. A band average is lower than the peak inside it, so that is a choice to state.
 
+Octave Bands bands several spectra in one step: name the others under *And these, banded alike*, one to a line.
+Each is banded at the same spacing, over the same records, and is an object of its own.
+
 **The ends of a banded spectrum.** Octave Bands keeps whole bands, so the last band of a spectrum that stops at
 2,000 Hz can reach past it and read low: by 15.6 dB in 1/6 octaves for a flat spectrum. No level is taken from
 such a band. A step leaves out each end band that would read over 0.1 dB low for being partly covered, this
@@ -870,7 +888,14 @@ the first and the last line then stands out to the band asked. It is recorded as
 A tone is read as the peak of a sine and not as a density, whose height depends on the line spacing.
 Find Tones shows three signs of a sine side by side: how wide the line is, the kurtosis of its band
 (about 1.5 for a sine, 3 for a narrow band of random) and how its level spreads. No accepted threshold
-parts the two, so a person gives the class. Lift Tones then takes them off, the floor is combined and
+parts the two. Where all three agree in every record the tone is in, it takes that class as an assumption: the
+finding *Class of a tone assumed from its tests* says it is the software's suggestion and what it rests on, and
+nothing waits. Give the tone another class at any time; what was made from it is then out of date until it is
+done again. Where the signs disagree, a person gives the class. Two cautions, which rest on simulated trials,
+are said with a class: a sine in a record of 10 s or less is weak evidence, since a band of random 0.1 Hz wide
+can pass for one there, and a longer record would firm it up; and under 2.5 times the floor's rms in the 4 Hz
+around the tone, the class is not reliable. The second is left out where the spectrum does not give that ratio:
+its lines are coarser than about 1 Hz, the band runs past what was read, or another tone is in it. Lift Tones then takes them off, the floor is combined and
 shaped as any random spectrum, and Add Tones to Floor lays them back.
 
 What to expect, on synthetic records:
@@ -1015,10 +1040,18 @@ quantity, the way the Sine test writes it. A stretch that follows a slope, a not
 
 Some events should not be turned into a spectrum: one that is not Gaussian, or whose order in time
 matters. Replication Reference takes one unbroken part of a record as the waveform to follow, with the
-offset, filters, taper and sample rate asked for. It keeps the level, the length and the peaks. A gap
+offset, filters, taper and sample rate asked for. What you do not ask for is left as measured: the level, the
+length and the order in time. A filter, a taper or a lower sample rate can take from the peak, and a high-frequency
+peak loses most. The result gives each channel's peak and rms about the mean, as measured and in the reference, and
+where either changed by 5 % or more a finding says so (*Level changed by the conditioning*). It does not block the
+issue, and the sheet carries both numbers. A gap
 makes a part unusable, whether samples are missing or Screen Data masked them. It is refused, with where the
 gaps are and the longest part clear of them, until you state a part that has none. A scale takes a reason, and a level under the one measured needs
 a person's acceptance (*Reference not at its measured level*).
+
+An event that is replicated is not reduced, combined, shaped or given a margin, and those stages say *Not
+needed*. Begin at Screen, which is needed as for any record; the step that makes the reference, Replication
+Reference, is at Check and issue.
 
 The taper is made before the high-pass, because a high-pass over an untapered end makes a drift that
 double integration turns into travel. The suggested taper, ten periods of the high-pass corner or 5 %
@@ -1219,13 +1252,21 @@ writes the reference in X, Y, Z and the three rotations. Each motion is one of:
 
 - **Specified**: in the reference, and controlled.
 - **Limited**: not in the reference. It has a ceiling, which goes to a side file beside the reference
-  folder. Nothing in this version enforces it during a run.
+  folder. MIMO Random reads that file, and holds the motion under its ceiling where the setup asks for it, under
+  **Limits on Combinations of Controls**. It is off until switched on there.
 - **Free**: neither. It is reported and not held.
 
 The level of each specified motion, a rotation or a translation, is from the data, one you enter, or zero. A level
-entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. Zero asks for none
-of the motion. The step records which of the three it was, and who chose. With no reference point typed, the motions
-are those of the centroid of the control points, and the preview gives its coordinates.
+entered keeps the coherence and phase of the data, and no margin, time or cap is applied to it. The
+step records which of the three it was, and who chose.
+
+A motion entered as zero is not controlled. No controller can hold a level of zero, which has no decibels. The
+reference folder leaves the motion out of the reference and of its response transformation, and its side file marks the
+motion free and names it as entered at zero. Nothing holds it down in the test, so it moves as the fixture and the
+shakers make it. The result, What Will Be Issued, the sheet and the written folder all say so. To control it near
+nothing, enter a small level. To hold it under a level, mark it limited and give it a ceiling.
+
+With no reference point typed, the motions are those of the centroid of the control points, and the preview gives its coordinates.
 
 A specification in all six motions does not give back everything one in three translations loses. It adds the
 rotations and holds only rigid motion. Of the component stress lost by replacing the field's boundary with three
@@ -1249,7 +1290,7 @@ can be used.
 | Part not rigid | Limit the band, leave a gauge out, specify at the gauges, or accept the fit. The share asked for is 0.9, this project's own |
 | Rigid fit nothing checks, Gauge nothing checks | Add gauges, or accept it. Six sensors fit six motions exactly, so nothing is left to check them with |
 | Motions poorly resolved, Motions not resolved | Leave them free or add gauges. The condition number allowed is 25, this project's own. A reference point far from the gauges is found too, where it raises their noise in a translation over 16 times, also this project's own: take a nearer point, or spread the gauges |
-| Limited motion nothing enforces, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is not enforced |
+| Limited motion held only if asked, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is held only where the setup asks for it |
 | Transformation only the random module reads | Run it in MIMO Random, or specify at the gauges |
 
 **From field gauges to lab controls.** The points gauged in the field are often not the points the lab
@@ -1329,6 +1370,12 @@ is better, or how large the error at a control point is. The every-gauge rule is
 stop early: with the eight EI points it stops at 540 Hz, where the true rms error up to 800 Hz is
 2.02 dB.
 
+**What Check Feasibility does not check.** It holds peaks of acceleration, velocity, travel and force to the
+limits typed. The drive in volts takes an FRF measured on the test article; without one the verdict says the
+drive was not checked, and the test's own identification says the volts at its review. For a shock spectrum it
+says too that it did not check whether an SRS test's pulses can reach the spectrum, which the SRS setup says
+when it takes the seed.
+
 **The station's limits.** Check Feasibility and Preview Lab Test take a peak drive limit for every shaker,
 and **Limits by shaker**, one shaker to a line by its drive, each number with its unit:
 
@@ -1349,7 +1396,7 @@ limit, which ask over 10 times the drive of the least (this project's own number
 a method that matches every control can do it with drives no shaker has. The Tikhonov weight of 0.001 is
 this project's own.
 
-![Simulated: Derive Reference Matrix at Combine, with the levels of six channels and the coherence of their pairs](screenshots/specify-several-shakers.png)
+![Simulated: Derive Reference Matrix at Combine, previewed, with what it gives and the levels of three channels](screenshots/specify-several-shakers.png)
 
 ## Data Quality and Gaps
 
@@ -1489,9 +1536,9 @@ open is a choice you tick. A specification with no time on test, no number of sh
 is told among them.
 
 **To change something after an issue**, start the next revision first. While the record on screen is an
-issued one, its findings show no button, so *Do step again* is not there. At Sources, open Start Derivation,
+issued one, its findings show no button, so *Do Step Again* is not there. At Sources, open Start Derivation,
 choose the issued record under *Next revision of*, say how many first steps to keep, and press Apply. The
-findings of the new revision then offer *Do step again*, which opens that step's form with the values it was
+findings of the new revision then offer *Do Step Again*, which opens that step's form with the values it was
 run with.
 
 The record's SHA-256 is kept with it and shows a later change. It is a hash and not a
@@ -1549,19 +1596,30 @@ Flight Limit Profile, Revision B".
 A figure is found by the name and the content the record holds, so an object that has changed since is
 refused and none is drawn in its place.
 
-The sheet is one printed page, of the revision asked for: how the specification was made, its plot and its
-table, with the unit on every number or column. Where a wide plot and the table do not both fit, the plot is a small
+The sheet is one printed page, of the revision asked for, and more only where several controls have plots the first
+page has no room for: how the specification was made, its plot and its
+table, with the unit on every number or column.
+Where something is known to differ between the test and what it stands for, the sheet has a Known differences
+entry with one sentence of each, and *What This Does Not Cover* in the derivation report has the whole of it. Nothing
+waits for these. They are: what Attach Article Model said of the model the specification was tailored to (its closing check, an
+abrupt step of its climb, and by how much the specification as issued is over the highest response measured), and,
+for a replication with one control whose source was measured at more than one location, that one reference point
+run one axis at a time reads a component's stress low. In a simulated study it did so on average by about 7 dB on
+a box and about 6 dB on frames for the peak stress of a shock, and by about 6 dB and about 4 dB for the stress of
+random vibration; single cases varied widely. An event of the kind Replication does not say which of the two its record is, so
+its entry covers both. The exposure of the pretest is counted against a test series and is in no
+derivation, so it is not on the sheet. Where a wide plot and the table do not both fit, the plot is a small
 one with the table in columns under it. Limits that are the same number of decibels off the level at every point are
 then left to the Tolerance entry. A table still too long is begun on the sheet, which says how many of its
 points it has and that the table continues in the derivation report, or is in the file beside it. On the plot the level is solid, the alarm limits
 are dashed and the abort limits dotted. These are the lines the test is held between while it runs. The *normal tolerance
 limit* in the text of the same sheet is another thing: the statistical limit over the records, which the
 level was made from. With several control channels each has a small plot, under one legend. Where the
-page has no room for all of it, the sheet has the plots and tables that fit, the first channels first, and
-says what it left out and where that is. The sheet ends with lines to sign: who prepared it, who approved it
+first page has no room for every plot, the first channels are on it and the others on a second page, or as many more
+as they take, so every control is on the sheet. The first page says so, and says where a table it has no room for is. The sheet ends with lines to sign: who prepared it, who approved it
 and the date of each. Levels there have four significant figures, zeros at the end included, and times are in the zone
 of the computer that wrote it, which is named. A matrix's cross terms are one line on the sheet: how many pairs
-have one, how coherent they are and what filled them. The derivation report has every channel. It has every
+have one that is not zero at every line, how coherent they are and what filled them. The derivation report has every channel. It has every
 pair for up to 12 pairs, and beyond that it draws the six most coherent and maps the coherence of them all.
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.
@@ -1608,6 +1666,9 @@ After every step that changes the project, a recovery copy of it is written: bes
 or in the data folder for a project never saved. When work was left unsaved, the next start offers to
 restore it, with its time, or to discard it. Saving the project removes the copy.
 
+A page closed, or left with Back, does the same: a new page offers the copy at once, and the same tab
+opened again takes its project back.
+
 ### Several Environments in One Project
 
 A project holds as many service lives as an article has, and each issues as many specifications as it
@@ -1634,9 +1695,9 @@ article would see is a prediction through its model.
 | Tailor to Article | Starts the next revision and does Attach Article Model, Notch at Resonances, Check Station and Predict Gauges as its steps | Anyone, inside the rules below |
 | Attach Article Model | Records the model by its hash, the level read and its last check. It also says what to know before relying on the model, and nothing waits for it: a closing check that was not Current or was not made, an abrupt step of the climb at or below the level read, and by how much the specification is over the highest response measured, above which the model is held as it was | Same |
 | Choose Control Set | Records which of the specification's gauges the test is controlled at, of those the policy names. No level changes, and the control law stays as the test names it | Same |
-| Fill Cross Terms | Puts a specification that gives only levels on the model's lines, and fills the cross terms with the article's own as measured, those of the buzz test, those of the least drive that gives the levels, or none. The buzz test takes its low-level data from the model: the frequency responses the station identified on the mounted article, with uncorrelated drives of one size. With no level given it reads the lowest level of the model, since it is a low-level run, and the other fills read the highest. The step names the level. No level changes. Which to take: *When only levels exist*, under [Several Shakers](#several-shakers) | Same |
+| Fill Cross Terms | Puts a specification that gives only levels on the model's lines, and fills the cross terms with the article's own as measured, those of the buzz test, those of the least drive that gives the levels, or none. The buzz test takes its low-level data from the model: the frequency responses the station identified on the mounted article, with uncorrelated drives of one size. With no level given it reads the lowest level of the model, since it is a low-level run, and the other fills read the highest. The step names the level. No level changes. Which to take: *When only levels exist*, under [Several Shakers](#several-shakers). It draws the levels and the coherence and phase of the pairs. Only what the derivation made before it was tailored is filled, and only where it left every cross term open: for a matrix that has them, start another derivation, make its levels with Reference from Levels and no cross terms, and attach the model to that | Same |
 | Match Field Response | Runs the derivation again with its field data taken to the control through the model, so that the gauges the policy names have their field response. For one control. The margin, duration and statistics are kept | Only by a policy. An agent may prepare it, and a person always approves it |
-| Notch at Resonances | Lowers a copy at the article's resonances, just enough to hold each limited gauge at its limit | Same as Attach Article Model |
+| Notch at Resonances | Lowers a copy at the article's resonances, just enough to hold each limited gauge at its limit. A gauge over its limit away from a resonance is one finding, with every band it is over in and the most it is over by | Same as Attach Article Model |
 | Check Station | Records the drives the specification takes, against the station limits the model holds. Its force rating is an rms for random and is compared with the rms; Check Feasibility does the same when its force limit is stated as an rms | Same |
 | Predict Gauges | Records the response at every gauge, marked as a prediction | Same |
 
@@ -1651,7 +1712,7 @@ notches, the bands of coherence and phase, and how far a level may move. None is
 published source.
 
 - An agent tailors only a specification that a test series a person signed holds, in whatever project it is, and only
-  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set.
+  under the policy that series was signed with. Another policy, though a person signed it, says nothing of this series. It cannot undo a notch or a limit a person set, in the specification or in a copy.
 - A policy whose signature does not stand, such as one signed under an earlier format, holds nothing. An agent's
   tailoring under it is refused, at every level. A person's is allowed: nothing is judged by the policy, and each step
   says that it was tailored with no standing policy.
@@ -1678,6 +1739,7 @@ published source.
 | Tailored outside the policy | Do the step again inside the policy, or a person accepts it. It blocks |
 | Over a station limit | Another station, or a lower level. A look |
 | Response over its limit | A look. No notch is made away from a resonance |
+| A person's notch, or a person's limit, is not in or not held by the specification | Issue what holds it, or make the specification again from that. It blocks after an agent's act, until a person accepts it; it is a look where a person did it |
 
 ### Imports
 
@@ -1719,7 +1781,7 @@ cannot. This holds for every request that changes a project, such as a new revis
 
 | Operation | What it does | Who may run it |
 |---|---|---|
-| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as go on in steps, go on in steps and run by a person | Anyone |
+| Make Test Series | One test for each issued specification, in the order of the events. What nobody has said is left blank and listed. The terms start as stop for a person, stop for a person and run by a person, as the Test Series board's do | Anyone |
 | Set Series Terms | Who runs the series, and what a runner does after a check of the article that reads Drifted or Compared Only: go on in steps, or stop for a person | Anyone; only a person once it is signed |
 | Add Test to Series, Edit Test of Series, Remove Test of Series | In Edit, a blank field stays as it is, and one named under Clear is left with nothing. The axis, the levels in order, the control law and what passes; the module that runs it, how it is started, and the recipes that judge it. The module is filled in where only one can run the specification, and is chosen by name where several can. The setup is the part of that module's setup the untailored specification fills. Who chose each value is kept | Anyone |
 | Test Series | Shows the tests, what is still blank, and what changed since each was added | Anyone |
@@ -1727,8 +1789,8 @@ cannot. This holds for every request that changes a project, such as a new revis
 | Build Series Envelope | Records the highest level any revision may have at each gauge: the highest over the revisions its tests run, raised by the most the policy lets a level rise. Spectral densities only; the others are listed as left out. A series need not have one | Anyone |
 | Check Against Envelope | Says whether what each test runs, or one specification named, is inside the envelope, and where it is not. A predicted response is refused. Records nothing | Anyone |
 | What Measuring Needs | Shows the highest response asked for at each gauge, its role, the response limits, the policy, and how exposure is counted. Records nothing | Anyone |
-| Count Pretest Exposure | Reports the share of a random test's damage that measuring put on the article, by the exponent and Q of the specification, or by ones given together. It counts the levels and the surveys of the model, and names each part of the measurement that left no response spectrum and is not counted. The share is given as "at least" where a part is left out, or where a time is known only as a lower bound. Records nothing and shortens no test | Anyone |
-| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). Today's runner refuses this format, and the policy's, by name and reads its own ([Test Series](series.md)), so the file is a record and a plan and not yet something the runner plays | Anyone; an agent at level 2 |
+| Count Pretest Exposure | Reports the share of a random test's damage that measuring put on the article, by the exponent and Q of the specification, or by ones given together. It counts the levels and the surveys of the model, and names each part of the measurement that left no response spectrum and is not counted. The share is given as "at least" where a part is left out, or where a time is known only as a lower bound. Where the test names no level yet it is taken at 0 dB for the time on test its specification was derived for, or for as long as the event lasts where the specification states none, and the result says which. Records nothing and shortens no test | Anyone |
+| Write Test Series | Writes the series, its policy's name, envelope and signatures, and each setup whole, as a JSON file ([its fields](series-files.md)). The Test Series board does not load it yet and reads a form of its own ([Test Series](series.md)), so the file is a record and a plan: to run the tests, build the series on the board from the setups saved for them. The step says so when it writes | Anyone; an agent at level 2 |
 | Read Test Series | Reads a series from its file | Anyone; what an agent brings waits for a person ([Imports](#imports)) |
 
 ## A Worked Example
@@ -1927,7 +1989,7 @@ What you may meet:
 - **Several shakers.** Seeds were checked by reading them back and by runs on the simulator. No range is given for how coherence and phase vary between records. Force is not checked with
   several controls.
 - **Table coordinates.** They run only in MIMO Random, and only the reference folder carries the transformation.
-  Limited motions are not enforced. The folders this workspace wrote were read back by the Python reader and not by
+  Limited motions are held only where the setup asks for it. The folders this workspace wrote were read back by the Python reader and not by
   the controller's own.
 - **Mapping.** The check was measured on one simulated structure, with exact shapes and no noise. A model built from a
   test has errors that were not tried. The averages a mapped matrix inherits say nothing of the model's error. Mode

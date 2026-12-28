@@ -38,7 +38,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -60,7 +60,7 @@ import {
 	type SineSection
 } from './sineSetup';
 import { liveParams, sineBarActions, sineIsLive, sineModuleVerbs, sinePrimary, type LiveParamState, type SineVerbContext, type SineVerbId } from './sineVerbs';
-import { SINE_OUTCOME_WORDS, SINE_PHASE_WORDS } from './sineWords';
+import { onLevel, SINE_OUTCOME_WORDS, SINE_PHASE_WORDS } from './sineWords';
 import { headed } from '../setupFiles/setupFile';
 
 const SETUP_KEY = 'hertzforge.acquire.sine.setup.v1';
@@ -138,7 +138,7 @@ export class SineStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<SineDraft>(defaultSineSetup());
-	section = $state<SineSection>('profile');
+	section = $state<SineSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -167,7 +167,7 @@ export class SineStore {
 	imported = $state.raw<ProfileImportNote | null>(null);
 	log = $state.raw<LogEntry[]>([]);
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
@@ -304,9 +304,7 @@ export class SineStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -416,7 +414,9 @@ export class SineStore {
 		const l = this.frameOfRun;
 		// After the run ends the frame holds the ramp's last level; the bar shows the level commanded.
 		if (!l || this.status?.state === 'finished') return null;
-		return { level_db: l.level_db, at_level_s: this.status?.at_level_s ?? null, remaining_at_level_s: null };
+		// on its level the bar shows the level, not the measured one moving about it
+		const on = l.level_db !== null && l.commanded_db !== null && onLevel(l.level_db, l.commanded_db);
+		return { level_db: on ? l.commanded_db : l.level_db, at_level_s: this.status?.at_level_s ?? null, remaining_at_level_s: null };
 	}
 
 	/** The run bar's words for Sine's outcomes and phases. */
@@ -701,13 +701,18 @@ export class SineStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the run uses its rows. */
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('sine');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -730,7 +735,6 @@ export class SineStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

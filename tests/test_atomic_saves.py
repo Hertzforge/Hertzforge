@@ -7,6 +7,9 @@ leaves on the disk, and not what an exception's cleanup does."""
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import io
+import ntpath
 import os
 import subprocess
 import sys
@@ -139,8 +142,7 @@ def test_a_partial_file_still_being_written_is_left_alone(tmp_path):
         assert atomic.clean(path) == []
         assert os.path.exists(mine)
     assert elsewhere.exists()
-    if os.name != 'nt':
-        assert running.exists()
+    assert running.exists()
     os.utime(elsewhere, (0, 0))
     assert atomic.clean(path)
     assert not elsewhere.exists()
@@ -394,10 +396,115 @@ def test_one_file_has_one_key_and_one_lock_however_it_is_spelled(tmp_path):
                         assert atomic._taken(atomic._lock_of(str(other))) is None
 
 
+class OnWindows:
+    """`os` with the name Windows gives it, and the rest as it is here."""
+
+    name = 'nt'
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+class Kernel:
+    """The calls a process is asked about with, where `codes` are the exit codes of the processes
+    there are and `error` is what the system says of any other."""
+
+    def __init__(self, codes, error=87):
+        self.codes, self.error, self.held = codes, error, []
+
+    def OpenProcess(self, _rights, _inherit, process):
+        if process >= 2**32:
+            raise ctypes.ArgumentError('int too long to convert')
+        if process not in self.codes:
+            return 0
+        self.held.append(process)
+        return process
+
+    def GetLastError(self):
+        return self.error
+
+    def GetExitCodeProcess(self, handle, code):
+        code._obj.value = self.codes[handle]
+        return 1
+
+    def CloseHandle(self, handle):
+        self.held.remove(handle)
+
+
+def test_a_process_is_asked_about_on_windows_and_not_taken_for_ended(tmp_path, monkeypatch):
+    kernel = Kernel({41: 259, 42: 0})
+    monkeypatch.setattr(ctypes, 'windll', type('', (), {'kernel32': kernel})(), raising=False)
+    names = {process: tmp_path / f'.T.hforge.{process}.partial' for process in (41, 42, 43, 2**32)}
+    for each in names.values():
+        each.write_bytes(b'x')
+    with monkeypatch.context() as patch:
+        patch.setattr(atomic, 'os', OnWindows())
+        assert atomic.running(os.getpid())
+        assert [atomic.running(each) for each in names] == [True, False, False, False]
+        assert len(atomic.clean(tmp_path / 'T.hforge')) == 1
+        kernel.error = 5                               # another user's, which cannot be asked
+        assert atomic.running(43)
+    assert not kernel.held
+    assert os.listdir(tmp_path) == [names[41].name]
+
+
+def test_the_process_that_holds_a_lock_is_read_without_reaching_the_locked_byte(
+        tmp_path, monkeypatch):
+    """Windows refuses a read that takes in the byte `_locked` locks, 1024 bytes in."""
+    class Read(io.FileIO):
+        def readinto(self, into):
+            if self.tell() + len(into) > 1024:
+                raise PermissionError(13, 'Permission denied')
+            return super().readinto(into)
+
+        def read(self, size=-1):
+            if size < 0 or self.tell() + size > 1024:
+                raise PermissionError(13, 'Permission denied')
+            return super().read(size)
+
+    def opened(path, mode='r', buffering=-1, encoding=None):
+        raw = Read(path, 'r')
+        if not buffering:
+            return raw
+        held = io.BufferedReader(raw)
+        return held if 'b' in mode else io.TextIOWrapper(held, encoding=encoding)
+
+    path = str(tmp_path / 'T.hforge')
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 0.05)
+    with atomic.only_here(path):
+        monkeypatch.setattr(atomic, 'open', opened, raising=False)
+        with pytest.raises(atomic.FileBusy, match=rf'\(process {os.getpid()}\)'), \
+                atomic.only_here(path):
+            raise AssertionError('the lock was taken')
+
+
+def test_a_name_is_folded_a_letter_at_a_time_on_windows(monkeypatch):
+    """There `ß` and `ss` are two names on one disk, and a folder may tell letter case apart, whose
+    answer the end of the key does not undo."""
+    class Paths:
+        realpath, sep = staticmethod(str), '/'
+        normcase = staticmethod(ntpath.normcase)
+
+        def __getattr__(self, name):
+            return getattr(os.path, name)
+
+    def same(there, other, _usual):
+        return there.startswith('/one') and there.lower() == other.lower()
+
+    windows = OnWindows()
+    windows.path, windows.sep = Paths(), '/'
+    monkeypatch.setattr(atomic, 'os', windows)
+    monkeypatch.setattr(atomic, '_is_one', same)
+    assert atomic.key_of('/one/CAFÉ') == atomic.key_of('/one/café')
+    assert atomic.key_of('/one/STRAßE') == atomic.key_of('/one/straße')
+    assert atomic.key_of('/one/straße') != atomic.key_of('/one/STRASSE')
+    assert atomic.key_of('/two/Run') != atomic.key_of('/two/run')
+
+
 @pytest.mark.parametrize('tells_apart', [True, False])
 def test_two_files_that_differ_in_case_have_two_keys_where_the_disk_tells_them_apart(
         tells_apart, monkeypatch):
-    def stat(path):
+    def stat(path, **_how):                            # pytest asks too, of a test that failed
         said = str(path) if tells_apart else unicodedata.normalize('NFC', str(path)).casefold()
         if said not in there:
             raise FileNotFoundError(path)
@@ -416,3 +523,121 @@ def test_a_partial_file_being_written_stays_when_its_folder_is_spelled_otherwise
             file.write(b'1')
         atomic.clean(tmp_path / 'RUNS' / 'a.bin')
     assert (tmp_path / 'Runs' / 'a.bin').read_bytes() == b'1'
+
+
+def refusing(call, times, of=lambda *_: True):
+    """`call`, refused `times` times as Windows refuses a file that another program has open."""
+    left = [times]
+
+    def asked(*args, **kwargs):
+        if left[0] and of(*args):
+            left[0] -= 1
+            raise PermissionError(13, 'Access is denied', args[0])
+        return call(*args, **kwargs)
+    return asked
+
+
+def test_a_save_waits_for_a_program_that_has_the_file_open(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    project('A').save(path)
+    changed = project('A', 'B')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    monkeypatch.setattr(atomic.os, 'replace', refusing(os.replace, 3))
+    changed.save(path, overwrite=True)
+    assert list(Project.open(path)) == ['A', 'B'] and os.listdir(tmp_path) == ['T.hforge']
+
+
+def test_a_save_over_a_file_that_stays_open_is_refused_and_leaves_it(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    project('A').save(path)
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 0.05)
+    monkeypatch.setattr(atomic.os, 'replace', refusing(os.replace, 10**6))
+    with pytest.raises(PermissionError):
+        project('A', 'B').save(path, overwrite=True)
+    assert list(Project.open(path)) == ['A'] and os.listdir(tmp_path) == ['T.hforge']
+
+
+def test_a_lock_that_another_process_is_removing_is_taken_once_it_is_gone(tmp_path, monkeypatch):
+    lock = str(tmp_path / '.T.hforge.lock')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    monkeypatch.setattr(atomic.os, 'open', refusing(os.open, 3, lambda path, *_: path == lock))
+    file = atomic._taken(lock)
+    assert file is not None and os.path.exists(lock)
+    atomic._let_go(lock, file)
+    assert not os.listdir(tmp_path)
+
+
+@pytest.mark.parametrize('wait', [0.0, 30.0])
+def test_a_lock_refused_while_it_is_there_and_gone_when_it_is_read_is_made_anew(
+        wait, tmp_path, monkeypatch):
+    lock = str(tmp_path / '.T.hforge.lock')
+    really, asked = os.open, []
+
+    def going(path, flags, *mode):
+        if path == lock:
+            asked.append(flags)
+            if len(asked) == 1:
+                raise PermissionError(13, 'Access is denied', path)
+            if len(asked) == 2:
+                os.remove(path)
+        return really(path, flags, *mode)
+
+    (tmp_path / '.T.hforge.lock').write_bytes(b'')
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', wait)
+    monkeypatch.setattr(atomic.os, 'open', going)
+    file = atomic._taken(lock)
+    assert file is not None and os.path.samestat(os.fstat(file), os.stat(lock))
+    assert len(asked) == 3 and not asked[1] & os.O_CREAT
+    atomic._let_go(lock, file)
+    assert not os.listdir(tmp_path)
+
+
+def test_a_lock_refused_for_a_moment_however_it_is_opened_is_taken_and_cleaned(
+        tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    for take in (lambda: atomic._let_go(lock, atomic._taken(lock)), lambda: atomic.clean(path)):
+        with open(lock, 'wb'):
+            pass
+        with monkeypatch.context() as patch:
+            patch.setattr(atomic.os, 'open', refusing(os.open, 4, lambda each, *_: each == lock))
+            take()
+        assert not os.listdir(tmp_path)
+
+
+@pytest.mark.parametrize('there', [True, False])
+@pytest.mark.parametrize('wait', [0.0, 0.05])
+def test_a_lock_refused_for_good_is_refused_before_the_wait_for_another_save(
+        there, wait, tmp_path, monkeypatch):
+    """An unreadable lock of another user, and a folder this user may not write in."""
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    if there:
+        with open(lock, 'wb'):
+            pass
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', wait)
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 20.0)
+    monkeypatch.setattr(atomic.os, 'open', refusing(
+        os.open, 10**6, lambda each, flags, *_: each == lock and (there or flags & os.O_CREAT)))
+    began = time.monotonic()
+    with pytest.raises(PermissionError), atomic.only_here(path):
+        raise AssertionError('the lock was taken')
+    assert atomic.clean(path) == []
+    assert time.monotonic() - began < 10.0
+    assert os.listdir(tmp_path) == ([os.path.basename(lock)] if there else [])
+
+
+def test_another_users_lock_that_can_be_read_holds_a_save_back(tmp_path, monkeypatch):
+    path = str(tmp_path / 'T.hforge')
+    lock = atomic._lock_of(path)
+    theirs = atomic._taken(lock)
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 0.1)
+    monkeypatch.setattr(atomic.os, 'open', refusing(
+        os.open, 10**6, lambda each, flags, *_: each == lock and flags & os.O_CREAT))
+    with pytest.raises(atomic.FileBusy), atomic.only_here(path):
+        raise AssertionError('the lock was taken')
+    os.close(theirs)                                   # as when their process ends
+    with atomic.only_here(path):
+        assert atomic._taken(lock) is None
+    assert not os.listdir(tmp_path)

@@ -12,11 +12,11 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { afterLayout, showTop } from './testFrom.svelte';
-	import { MODULE_TITLES, savedWords, type SetupModule } from './setupFile';
-	import { SetupFiles } from './setupFiles.svelte';
-	import { hostFor } from './setupHosts';
-	import { originFor, originKey, SetupOriginState } from './setupOrigin.svelte';
+	import { MODULE_TITLES, savedWords, standingMark, type SetupModule } from './setupFile';
+	import { setupFilesOf } from './setupFilesOf';
 	import SeedPanel from './SeedPanel.svelte';
+	import type { RecordHost } from '../setup';
+	import { offerOperator } from '../record/operator';
 	import WaitLine from './WaitLine.svelte';
 	import { offerLine, readBy, typedForm, type SeedOffer } from './seed';
 	import type { SeedOptions } from './setupFiles.svelte';
@@ -28,24 +28,14 @@
 	}
 	let { app, module }: Props = $props();
 
-	function storage(): Storage | null {
-		try {
-			return typeof localStorage === 'undefined' ? null : localStorage;
-		} catch {
-			return null;
-		}
-	}
-
 	// One bar per screen: the screen's app and module do not change while it is mounted.
-	const files = untrack(() => {
-		const host = hostFor(app, module);
-		const origin = originFor(host.store, () => new SetupOriginState(() => host.key(), app.config.popout ? null : storage(), originKey(module)));
-		return new SetupFiles(host, app.analysis, app.project, origin);
-	});
+	const files = untrack(() => setupFilesOf(app, module));
 	const host = files.host;
 	// a seed not taken leaves nothing behind it, whatever screen comes next
 	onDestroy(() => void files.leave());
 	const origin = files.origin;
+	// every test's setup has this bar, so the run record names who is at the station whether or not its tab is opened
+	$effect(() => offerOperator(host.store as RecordHost, app.person.name));
 
 	let open = $state<'save' | 'setup' | 'run' | 'seed' | null>(null);
 	/** The channel (or record) each offered object is read at, by its name. */
@@ -57,9 +47,11 @@
 
 	async function show(which: 'save' | 'setup' | 'run' | 'seed') {
 		files.refused = null;
+		// with a seed or a setup waiting the list behind it is not on screen: this press asks for it
+		const listed = open === which && !files.seedPending && !files.pending;
 		if (!(await files.cancel())) return;
-		open = open === which ? null : which;
-		if (open === 'save' && !files.saveName) files.saveName = host.title();
+		open = listed ? null : which;
+		if (open === 'save') files.offerName(host.title());
 		if (open === 'seed') await files.refreshSeeds();
 		else if (open) await files.refresh();
 	}
@@ -106,7 +98,8 @@
 		await settle();
 	}
 	async function putAway() {
-		await files.cancel();
+		// Cancel puts the list away with what came from it, so the next press opens it
+		if (await files.cancel()) open = null;
 		await settle();
 	}
 	/** Stop waiting for the seed this screen was opened for, or for the one just picked. */
@@ -114,6 +107,11 @@
 		if (wanted) app.testFrom.take(module);
 		files.stopReading();
 	}
+
+	// a revision issued, or a specification changed, while this setup is open is said without opening it again
+	$effect(() => {
+		if (app.project.summary && files.projectOpen && origin.origin.object) untrack(() => void files.restand());
+	});
 
 	// in one column this bar stands under the whole setup, where nobody would look for what was just asked for
 	const toBar = () => bar?.scrollIntoView({ block: 'start' });
@@ -161,6 +159,7 @@
 	const saveWhy = $derived(files.saveBlocked);
 	const openWhy = $derived(files.openBlocked);
 	const pending = $derived(files.pending);
+	const stateMark = $derived(standingMark(origin.origin));
 	const service = $derived(files.serviceWords);
 	const seedPending = $derived(files.seedPending);
 	const untyped = $derived(files.untyped);
@@ -180,7 +179,7 @@
 			{#each list as o (o.name)}
 				<li>
 					<button class="btn link name" data-testid="setup-seed-item" disabled={files.busy !== null} onclick={() => pick(o.name, seedOptions(o.name, o.channels, o.tones))}>{o.name}</button>
-					<span class="aq-small">{offerLine(o, files.issuedNames.size > 0).text}</span>
+					<span class="aq-small">{#if o.issued?.superseded_by}<strong class="mark">Superseded</strong> {/if}{offerLine(o, true).text}</span>
 					{#if by && new Set(o.channels).size > 1}
 						<label class="aq-small">{by === 'record' ? 'Record' : 'Channel'}
 							<select class="field" data-testid="setup-seed-at" value={readAt[o.name] ?? o.channels[0]} onchange={(e) => (readAt = { ...readAt, [o.name]: (e.currentTarget as HTMLSelectElement).value })}>
@@ -196,7 +195,7 @@
 
 <section class="aq-panel sfb" bind:this={bar} aria-label="Setup file" data-testid="setup-file-{module}">
 	<div class="line">
-		<span class="origin" data-testid="setup-origin" data-kind={origin.origin.kind} data-edited={origin.edited}>{files.originWords}</span>
+		<span class="origin" data-testid="setup-origin" data-kind={origin.origin.kind} data-edited={origin.edited}>{#if stateMark}<strong class="mark" data-testid="setup-origin-mark">{stateMark}</strong> {/if}{files.originWords}</span>
 		<button class="btn" data-testid="setup-save" aria-expanded={open === 'save'} aria-disabled={!!saveWhy} title={saveWhy ?? 'Save this setup into the open project'} onclick={() => show('save')}>Save Setup</button>
 		<button class="btn" data-testid="setup-open" aria-expanded={open === 'setup'} aria-disabled={!!openWhy} title={openWhy ?? 'Open a setup saved in the project'} onclick={() => show('setup')}>Open Setup</button>
 		<button class="btn" data-testid="setup-open-run" aria-expanded={open === 'run'} aria-disabled={!!openWhy} title={openWhy ?? "Open the setup a run in the project ran with"} onclick={() => show('run')}>Open Setup From Run</button>
@@ -243,7 +242,7 @@
 			{#if saveWhy}
 				<p class="aq-small" role="status">{saveWhy}</p>
 			{:else}
-				<label>Name <input class="field" data-testid="setup-save-name" bind:value={files.saveName} /></label>
+				<label>Name <input class="field" size="44" data-testid="setup-save-name" bind:value={files.saveName} /></label>
 				<label class="notes">Notes <textarea class="field" rows="2" data-testid="setup-save-notes" bind:value={files.saveNotes}></textarea></label>
 				{#if files.replacing}
 					<p class="aq-small" role="alert">The project already holds a setup named "{files.replacing}".</p>
@@ -351,6 +350,12 @@
 		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: 8px;
+	}
+	.mark {
+		margin-right: var(--sp-1, 4px);
+		padding: 0 5px;
+		border: 1px solid currentColor;
+		border-radius: var(--radius-sm, 4px);
 	}
 	.form ul,
 	.msg ul {

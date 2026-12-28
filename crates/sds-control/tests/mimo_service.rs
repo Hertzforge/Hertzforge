@@ -382,6 +382,39 @@ async fn an_abort_on_the_ladder_takes_the_drive_down_at_once() {
     assert_every_status_valid(&schema, &c);
 }
 
+/// A run aborted on its first judged loop still shows that loop: what it was aborted for is
+/// what a person wants to see.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_aborted_by_its_envelope_keeps_the_loop_it_was_aborted_on() {
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut s = setup(
+        json!([{"db": -12, "dwell_s": 600}, {"db": 0}]),
+        600.0,
+        false,
+    );
+    for ch in s["channels"]["controls"].as_array_mut().unwrap() {
+        ch["alarm_db"] = json!([0.01, 0.01]);
+        ch["abort_db"] = json!([0.02, 0.02]);
+    }
+    c.ok("mimo_random.setup", json!({"setup": s})).await;
+    c.ok("mimo_random.start", json!({})).await;
+    let done = wait_mimo(&mut c, "the abort", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "aborted", "{done}");
+    let errors = done["control_error_db"].as_array().unwrap();
+    assert_eq!(errors.len(), 4, "{done}");
+    assert!(
+        errors.iter().any(|e| e.as_f64().unwrap() > 0.0),
+        "the loop it was aborted on: {done}"
+    );
+}
+
 /// The time a run waited at its review is not caught up: the simulator goes on at its
 /// speed, or the first level would be over in an instant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

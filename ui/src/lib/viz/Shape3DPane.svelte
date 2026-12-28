@@ -95,7 +95,7 @@
 	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
 	import { drawnOn, legendBox } from './legendStrip';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
-	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
+	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface, statedUnit } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber, counted } from './format';
@@ -341,6 +341,9 @@
 
 	let canvasHost: HTMLDivElement;
 	let triad: SVGSVGElement;
+	/** The tools over the drawing: on a narrow pane they take more than a row, and the drawing starts under them. */
+	let toolsHeight = $state(0);
+	const ONE_ROW = 60;
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
 	let axesSvg: SVGSVGElement;
 
@@ -555,7 +558,7 @@
 	/** Display scaling of the model unit: meters shown as millimeters below one meter. */
 	const display = $derived.by(() => {
 		if (view.unit === 'm' && peak < 1) return { factor: 1000, unit: 'mm' };
-		return { factor: 1, unit: view.unit };
+		return { factor: 1, unit: statedUnit(view.unit) };
 	});
 	/** The slider's top as the peak deflection there, in the display units. */
 	const topPeak = $derived(amplitudeMax * perAmplitude * display.factor);
@@ -1555,7 +1558,7 @@
 		}
 		corner.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).project(camera);
 		const centre = onPicture();
-		const unit = view.unit === 'undefined' ? '' : ` ${view.unit}`;
+		const unit = statedUnit(view.unit) && ` ${view.unit}`;
 		// a label `by` pixels out from `p`, kept on the canvas by its anchor and its width (about 6.5 px a character)
 		const at = (p: Point, out: Point, by: number, anchor: string, text: string) => {
 			const half = 3.3 * text.length;
@@ -2183,7 +2186,7 @@
 				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
 				: view.true_shape
 					? `${view.true_shape.label} (${view.true_shape.unit})`
-					: `Displacement (${display.unit})`
+					: `Displacement${display.unit ? ` (${display.unit})` : ''}`
 	);
 
 	/** The legend's numbers, each at its place along the bar, 0 to 1. */
@@ -2207,6 +2210,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	class="shape3d"
+	style:--tools={toolsHeight > ONE_ROW ? `${toolsHeight + 8}px` : '0px'}
 	data-testid="view-shape3d"
 	tabindex="0"
 	role="group"
@@ -2275,7 +2279,7 @@
 		<div class="failure" role="alert">{failure}</div>
 	{/if}
 
-	<div class="top">
+	<div class="top" bind:clientHeight={toolsHeight}>
 		<div class="toolbar" role="toolbar" aria-label="Mode shape display">
 			{#if moves}
 			<button
@@ -2313,7 +2317,7 @@
 				<label class="scale" title="The slider's top: the peak deflection at its right end">
 					<span class="lbl">to</span>
 					<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
-					<span class="lbl">{display.unit}</span>
+					{#if display.unit}<span class="lbl">{display.unit}</span>{/if}
 				</label>
 			{/if}
 			{/if}
@@ -2498,7 +2502,7 @@
 
 	.canvas {
 		position: absolute;
-		inset: 0;
+		inset: var(--tools) 0 0;
 	}
 
 	.canvas :global(canvas) {
@@ -2638,6 +2642,8 @@
 		bottom: var(--sp-2);
 		left: var(--sp-3);
 		align-items: flex-end;
+		/* the key and the axes stay side by side however narrow the pane */
+		flex-wrap: nowrap;
 	}
 
 	.toolbar {
@@ -2781,7 +2787,8 @@
 	}
 
 	.legend {
-		width: 200px;
+		flex: 0 1 200px;
+		min-width: 0;
 		padding-bottom: 2px;
 	}
 

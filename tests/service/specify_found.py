@@ -16,13 +16,14 @@ from hertzforge.core.specify_findings import SpecifyFinding
 #: seed that records no step
 READ_AGAIN = frozenset((
     'cannot_be_screened', 'not_listed', 'peak_force', 'target_missed', 'notched',
-    'not_synthesized', 'phase_open', 'limit_not_held', 'coherence_open', 'alarm_at_abort'))
+    'not_synthesized', 'phase_open', 'limit_not_held', 'coherence_open', 'alarm_at_abort',
+    'waveform_outside_band'))
 
 
 def _in_an_operation() -> bool:
     frame = sys._getframe(2)
     while frame is not None:
-        name = frame.f_code.co_filename
+        name = frame.f_code.co_filename.replace('\\', '/')           # as Windows has it
         if '/hertzforge/service/' in name or '/hertzforge/io/seeds' in name:
             return True
         frame = frame.f_back

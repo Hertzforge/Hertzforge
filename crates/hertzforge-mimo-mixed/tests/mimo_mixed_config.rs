@@ -282,11 +282,11 @@ fn mimo_mixed_refuses_unknown_rules_and_the_model_update() {
     cfg.law.fill_rule = LawPick::new("hold");
     assert_eq!(name(&cfg), "unknown_fill_rule");
     let mut cfg = base(vec![floor("f")]);
-    cfg.frf_mode = hertzforge_mimo_random::config::FrfMode::Update { blend: 0.1 };
+    cfg.frf_mode = hertzforge_mimo_random::config::FrfMode::Update;
     assert_eq!(name(&cfg), "frf_update_not_built");
-    // MIMO Random's band-judged envelope, percent of lines out and change-cap
-    // divergence count would do nothing on the floor: refused by their field,
-    // not taken.
+    // MIMO Random's band-judged envelope and change-cap divergence count would do
+    // nothing on the floor: refused by their field, not taken. A percent of the
+    // lines out is refused out of range, or beside a count of lines.
     for (field, edit) in [
         (
             "protections.envelope_bands",
@@ -297,7 +297,14 @@ fn mimo_mixed_refuses_unknown_rules_and_the_model_update() {
             c.protections.cap_divergence_lines = 40
         }),
         ("protections.envelope_abort_percent", |c| {
-            c.protections.envelope_abort_percent = Some(10.0)
+            c.protections.envelope_abort_percent = Some(0.0)
+        }),
+        ("protections.envelope_abort_percent", |c| {
+            c.protections.envelope_abort_percent = Some(100.5)
+        }),
+        ("protections.envelope_abort_percent", |c| {
+            c.protections.envelope_abort_percent = Some(10.0);
+            c.protections.envelope_abort_lines = 20;
         }),
     ] {
         let mut cfg = base(vec![floor("f")]);
@@ -472,6 +479,23 @@ fn mimo_mixed_refuses_a_peak_abort_at_its_ceiling_and_short_ramps() {
     assert_eq!(name(&back), "ok");
 }
 
+/// `cfg` with its floor's tolerance lines written over the whole grid. A reference's
+/// tolerance lines are `NaN` where there is none, and JSON has no `NaN` (it writes
+/// `null`, which does not read back as a number).
+fn with_finite_tolerances(mut cfg: MimoMixedConfig) -> MimoMixedConfig {
+    let mut tol = cfg.floor_tolerances();
+    for v in [
+        &mut tol.alarm_upper,
+        &mut tol.alarm_lower,
+        &mut tol.abort_upper,
+        &mut tol.abort_lower,
+    ] {
+        v.iter_mut().filter(|x| x.is_nan()).for_each(|x| *x = 0.0);
+    }
+    cfg.reference.tolerances = tol;
+    cfg
+}
+
 #[test]
 fn mimo_mixed_configuration_round_trips_through_json() {
     let mut t = tone("t1", fixed(100.0), 1.0);
@@ -496,23 +520,7 @@ fn mimo_mixed_configuration_round_trips_through_json() {
         ),
         band("b2", fixed(800.0), 20.0, added(0.05, 0.5)),
     ]);
-    // A reference's tolerance lines are `NaN` where there is none, and JSON
-    // has no `NaN` (it writes `null`, which does not read back as a number):
-    // the round trip is taken with finite lines over the whole grid.
-    let mut cfg = cfg;
-    let mut tol = cfg.floor_tolerances();
-    for v in tol
-        .alarm_upper
-        .iter_mut()
-        .chain(tol.alarm_lower.iter_mut())
-        .chain(tol.abort_upper.iter_mut())
-        .chain(tol.abort_lower.iter_mut())
-    {
-        if v.is_nan() {
-            *v = 0.0;
-        }
-    }
-    cfg.reference.tolerances = tol;
+    let cfg = with_finite_tolerances(cfg);
     let s = serde_json::to_string(&cfg).unwrap();
     let back: MimoMixedConfig = serde_json::from_str(&s).unwrap();
     assert_eq!(back, cfg);
@@ -555,4 +563,34 @@ fn mimo_mixed_configuration_round_trips_through_json() {
     // A drive converts to MIMO Random's and back.
     let d = MimoDrive::new(3, 1.5);
     assert_eq!(MimoDrive::from_spec(&d.to_spec()), d);
+}
+
+/// A setup that gives no protections aborts its floor on 10 % of the lines judged;
+/// one that gives a count of lines, as setups saved before the percent did, keeps
+/// its count, and either reads back as written.
+///
+/// Mutation: default the `protections` member to `Protections::default()`, or fill
+/// in the percent beside a count given.
+#[test]
+fn mimo_mixed_a_floor_aborts_on_a_percent_unless_the_setup_gives_a_count() {
+    let cfg = with_finite_tolerances(base(vec![floor("f")]));
+    let mut j = serde_json::to_value(cfg).unwrap();
+    j.as_object_mut().unwrap().remove("protections");
+    let c: MimoMixedConfig = serde_json::from_value(j.clone()).unwrap();
+    assert_eq!(c.protections.envelope_abort_percent, Some(10.0));
+    c.validate(Some(10_240.0)).expect("valid");
+    let counts = [30, 446, 2000].map(|n| c.protections.envelope_abort_count(n));
+    assert_eq!(counts, [3, 45, 200]);
+
+    j["protections"] = serde_json::json!({
+        "envelope_abort_lines": 10, "divergence_loops": 5, "divergence_floor_db": 3.0,
+        "overload_fraction": 0.9, "settle_loops": 1
+    });
+    let c: MimoMixedConfig = serde_json::from_value(j.clone()).unwrap();
+    assert_eq!(c.protections.envelope_abort_percent, None);
+    c.validate(Some(10_240.0)).expect("valid");
+    let counts = [30, 446, 2000].map(|n| c.protections.envelope_abort_count(n));
+    assert_eq!(counts, [10, 10, 10]);
+    let back = serde_json::to_value(&c).unwrap();
+    assert_eq!(back["protections"], j["protections"]);
 }

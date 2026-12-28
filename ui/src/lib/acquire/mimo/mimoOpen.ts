@@ -77,7 +77,6 @@ export function fromMimoSetup(s: MimoSetup): { draft: MimoDraft; reference: Mimo
 	d.identification = { ...d.identification, ...(s.identification ?? {}) };
 	const c = s.control ?? {};
 	if (c.frf) d.frf = c.frf;
-	if (c.frf_blend !== undefined) d.frf_blend = c.frf_blend;
 	for (const k of ['level_ramp_s', 'shutdown_ramp_s', 'max_loops_out', 'max_lines_out', 'max_lines_out_percent', 'cap_up_db', 'cap_down_db', 'law_budget', 'law_misses'] as const) {
 		if (c[k] !== undefined) d.control[k] = c[k] as number;
 	}

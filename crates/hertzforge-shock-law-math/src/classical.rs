@@ -27,7 +27,7 @@ pub const NAME: &str = "frequency-domain correction";
 /// The law's version in its manifest.
 pub const VERSION: &str = "0.1.0";
 /// What the law does, for its manifest.
-pub const SUMMARY: &str = "Starts from the inverse of the identified plant applied to the \
+pub const SUMMARY: &str = "Starts from the inverse of the identified system applied to the \
     reference pulse, then after each pulse corrects the drive spectrum by a fraction of the \
     inverse times the error, on the bins the controller trusts. Each bin's growth is limited \
     per pulse.";
@@ -40,7 +40,7 @@ pub const KNOBS: &[NumberParam] = &[
         label: "Correction gain",
         unit: "",
         help: "The fraction of each pulse's error corrected before the next pulse. 1 corrects \
-               the whole error at once; smaller values settle more gently when the plant \
+               the whole error at once; smaller values settle more gently when the system \
                estimate is uncertain.",
         min: 0.05,
         max: 1.0,
@@ -210,7 +210,7 @@ impl FdCorrect {
         }
         if inverse.len() != bins || trusted.len() != bins {
             return Err(format!(
-                "the plant has {} inverse bins and {} trusted flags; the record has {bins} bins",
+                "the system has {} inverse bins and {} trusted flags; the record has {bins} bins",
                 inverse.len(),
                 trusted.len()
             ));

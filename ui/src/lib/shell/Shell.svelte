@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { projectName } from '$lib/project/names';
 	import { abortAny, isAbortKey } from '$lib/app/liveRun';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { openLogWindow } from '$lib/runlog/ownWindow';
@@ -12,6 +13,7 @@
 	import PaneGuard from './PaneGuard.svelte';
 	import Specify from '$lib/workspaces/Specify.svelte';
 	import Simulate from '$lib/workspaces/Simulate.svelte';
+	import AskBox from './AskBox.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import { listenForUpdateMenu } from './updates';
 	import UpdateProgress from './UpdateProgress.svelte';
@@ -151,6 +153,11 @@
 		}
 	}
 
+	/** The project's name goes first: it is what a browser tab has room for. */
+	const open = $derived.by(() => {
+		const said = projectName(app.project.summary?.title, app.project.summary?.file);
+		return said === 'Project' ? '' : said;
+	});
 	const info = $derived(app.info);
 	let work = $state<HTMLElement | null>(null);
 
@@ -167,7 +174,7 @@
 </script>
 
 <svelte:window onkeydown={onKey} onbeforeunload={onLeave} />
-<svelte:head>{#if !app.config.popout}<title>{info.title} | Hertzforge</title>{/if}</svelte:head>
+<svelte:head>{#if !app.config.popout}<title>{open ? `${open} | ` : ''}{info.title} | Hertzforge</title>{/if}</svelte:head>
 
 {#if app.config.popout}
 	<DisplayWindow {app} />
@@ -211,6 +218,7 @@
 	</div>
 	<CommandPalette {app} />
 	<UpdateProgress />
+	<AskBox />
 </div>
 {/if}
 

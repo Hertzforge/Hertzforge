@@ -60,8 +60,8 @@ hexadecimal digits),
 `run_id` (the service's own id, which repeats after a restart), `title`,
 `operator`, `article`, `notes`, `specification` (`document`, `clause`, when
 given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
-`sim` for a simulated run (the plant's `model`, its `parameters` and its
-`seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
+`sim` for a simulated run (the structure's `model`, its `parameters` and its
+`seed`; for a structure given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
 `serial`, and on a LAN-XI station `firmware`, `clock`, for several LAN-XI modules `sync` (the `mode`, the `master`'s address, the `domain` and the `switch` they were told to keep time by), and on a hardware station `calibration`: its status, the record it ran under and
 the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A or LAN-XI module,
@@ -128,8 +128,9 @@ is an entry.
 In every module's log, the entry that ends the run has the `outcome` and `by`
 in its `data`. `by` names who sent the end: for a stop or an abort, the client
 that sent it as the session names it (the controller by the name it claimed
-with, such as `Shell (controller)`, or an observer by its address); for a safe
-stop, the service (`the service (nobody held control)`,
+with, such as `Shell (controller)`, or, where the setup it applied names an
+operator, `A. Person at Shell (controller)`; an observer by its address); for a
+safe stop, the service (`the service (nobody held control)`,
 `the service (shutting down)` or `the service (an instrument limit)`). An end nobody sent (the schedule completing, a
 protection, the control law's own end or a fault) has `by` null.
 
@@ -594,7 +595,7 @@ times, its law calls' times and build fields normalized;
 
 ## What a MIMO Shock Run Saves
 
-From arm: `run.json` (with the simulator's plant by name in `sim.plant`),
+From arm: `run.json` (with the simulator's structure by name in `sim.plant`),
 `table.json`, `setup.json` (the configuration as accepted; resolved, the
 control channels with their units and each control's reference peak and rms
 at full level, the drives with their ceilings and aborts, the limit channels,
@@ -657,7 +658,7 @@ writes it.
 
 The golden folder is written by `cargo test -p sds-control --test
 mimo_shock_golden_run` from a short SRS run on the simulator's linear 4 by 4
-plant on records of 64 samples, with fixed seeds, its wall times, build fields
+structure on records of 64 samples, with fixed seeds, its wall times, build fields
 and each law call's measured duration normalized, and each shot of its streams
 cut to its first 80 frames (`cut_from_frames`, on the stream and on each shot);
 `scripts/make_golden_runs.sh` rewrites it.
@@ -907,7 +908,7 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`) |
 | `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
-| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
+| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the structure's gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
 | `results/control_psd` | Each control channel's spectrum as that loop measured it (`values`), the loop's own composite of them (`loop_composite`), and the control estimate (`composite`), the composite averaged over loops that the control law and the envelope act on (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |
@@ -961,7 +962,7 @@ guards; a law file is named by its SHA-256, its bytes are not copied) and
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), the identification's burst included |
 | `streams/drives` | The drive as the device accepted it, in volts, and the reference output's when there is one (`kind` `drives`) |
 | `results/reference` | The profile and its alarm and abort bands at 0 dB, peak, on the run's band: its breakpoints and points between them (`kind` `envelope`) |
-| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the band the gate judges, the response taken the lag it measured later: the H1 estimate (cross spectrum over drive autospectrum), whose magnitude is the plant gain the feedforward starts from (`kind` `frf`) |
+| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the band the gate judges, the response taken the lag it measured later: the H1 estimate (cross spectrum over drive autospectrum), whose magnitude is the structure's gain the feedforward starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
 | `results/channel_levels` | Each input's tracked level, peak, and phase against the drive, with the tone's frequency, the scheduled level, the direction (+1 rising, -1 falling, 0 standing), the pass (the one-way sweep, counted from 0, which changes when the sweep turns or the level changes), and the control point's target, measured value and drive, as the run went (`kind` `sine_levels`, about twenty points a second, records of 64) |
 | `results/control_trace` | Every call of the control law: time from engage, frequency, target, measured, the drive in force, the law's output, the drive the core took, the prediction, why the core held, a miss, a cap, the call's time and the law's declared values (`kind` `sine_control`, records of 64 calls) |
@@ -1090,7 +1091,7 @@ lines (outside it nothing is driven or controlled), matrices in the file's conve
 | `results/control_spectra` | Each loop that judged the response: every controlled quantity's spectral density and its error against the reference, dB (`kind` `psd`) |
 | `results/control_sdm` | The controlled quantities' full spectral matrix at the first loop at full level, every 30 s of loops and at the last loop at full level (`kind` `cpsd`) |
 | `results/drive_sdm` | The drives' full spectral matrix at the same loops (`kind` `cpsd`) |
-| `results/law_calls` | Every call of the control law, in its own space: the response, transfer function and multiple coherence it was given, the drive in force, the cross spectrum when the law takes it, and the drive it returned (Hermitian matrices packed by their upper triangle); the record line says seed or iterate, the loop, the outcome, a miss's words and the law's declared values (`kind` `mimo_law_calls`) |
+| `results/law_calls` | Every call of the control law, in its own space: the response, transfer function and multiple coherence it was given, the drive in force, the cross spectrum when the law takes it, and the drive it returned (Hermitian matrices packed by their upper triangle); while the FRF is updated, also that loop's own spectra (`loop_response`, `loop_response_drive`, `loop_drive`; NaN on a call with none) with their frames in the record line (`loop_frames`); the record line says seed or iterate, the loop, the outcome, a miss's words and the law's declared values (`kind` `mimo_law_calls`) |
 | `end.json` | The end, as the run's state reports it, with what the record counted (loops, law calls, the snapshots' loops) and the report: each controlled quantity's rms, its reference's and its error, each drive's rms and smallest cap, the gates and the overrides |
 
 A run with virtual limits adds `results/virtual_limits` when it ends (`kind`
@@ -1136,7 +1137,7 @@ channels of the table, so the reference, the coherence and the controlled spectr
 as arrays, and the conversion says so.
 
 The golden folder is written by `cargo test -p sds-control --test
-mimo_random_golden_run` from a short run on the simulator's 4 by 4 plant, with fixed
+mimo_random_golden_run` from a short run on the simulator's 4 by 4 structure, with fixed
 seeds, its wall times, build fields and each loop's measured durations normalized, and
 its streams cut to their first 128 frames (`cut_from_frames`);
 `scripts/make_golden_runs.sh` rewrites it.
@@ -1353,7 +1354,7 @@ folder (`schema/golden/runs/model_finder/smooth/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame: the noise floor, the surveys, the bursts and the pauses between them |
 | `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. The station stops between the parts of a run. The drive it still holds then, which a real station plays out and the simulator lets go of, and a ramp the station makes on its own at a stop, have no input frame and are not in the file, so what follows a stop is still at its own frame of the inputs. This is tested on the simulator and on an emulated station, which holds more than a second of drive; Model Finder is not offered on a hardware station yet |
 | `results/finder_limit` | The full-level limit every burst was held under (`kind` `limit`, `layout` `["watched gauge","line"]`, the abscissa in Hz from the band's first line; the watched gauges are the controls and then the limit gauges): array `limit`, `f8` `[watched gauges, lines]`, unit squared per Hz |
-| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
+| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `level` (the level of the model it left, counted from 0, the survey; null when it left none), `measured_db` (the level measured over the controls, in dB of the highest test at full level, as a stored model states its levels; null with `level`), `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
 | `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `released`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
 | `model` | The article model the run stored (`docs/article-model.md`), a folder: the response, coherence and noise at every level reached, the resonances and the limits. Its `made_by` is `model_finder` and it names this run. Absent when the run ended before both opening surveys were measured, or was aborted |
 | `end.json` | The end, as the run's state reports it, the `model`, each stream's frames, drops, gaps and fault, and the state itself |
@@ -1440,6 +1441,19 @@ recorded run has a Run section of the same facts. Mixed Mode, Explorer, the
 Recorder and MIMO Shock have report templates of their own, and the MIMO
 Random report reads the condition numbers, the drive prediction and the
 drives' rms from the record. Data with no run record is reported as it was.
+
+Random, Sine, Classical Shock and SRS runs have reports of their own. The
+report of a run that is judged gives the controller's verdict, from the
+outcome in `end.json`, at its head. A Random run's figure is the control
+estimate (`composite`) of the record that outcome names, not one loop's
+`values`. A classical shock is drawn against its `pulse_reference`. With no
+run chosen and no group the Basis, a report is of the most recent run its
+template reports, and lists the others. A project converted before
+recordings were framed over their time at full level says so in its Random,
+Mixed Mode or MIMO Random report. `hertzforge convert-run FOLDER`, from a
+terminal, converts the run again and replaces the project file made from it,
+including any edits made in it: save a copy first if the project was edited.
+
 The run's log is not written into a run log (`.hflog`): each entry is
 offered to the log keeper as a proposed entry, and only an accepted one is
 written (`hertzforge.core.run_log_events`).

@@ -30,16 +30,20 @@ from hertzforge.core.derivation import (
     WHOLE_STEP,
     DerivationRecord,
     OpenFinding,
+    being_replayed,
     ends_of_chain,
     event_of,
     is_raised,
     named_content,
     open_findings,
+    origin_since,
     raised_as,
     replay,
     since_issue,
     since_said,
+    sources_unread,
     void_acceptances,
+    what_stands,
 )
 from hertzforge.core.environment import (
     CHANGED,
@@ -95,6 +99,8 @@ SOURCE = Param('source', 'Source', 'enum',
                options_from='objects:psd|srs|time_history|sine_level|sine_level_set|specification|'
                             'shock_specification|transient_specification|'
                             'sine_sweep_specification')
+#: the objects after the first that Add Source makes sources in the same step
+MORE_SOURCES = Param('more', 'And these, one name a line', 'string', default='', multiline=True)
 SPECIFICATION = Param('specification', 'Specification', 'enum', default='',
                       options_from='objects:specification|shock_specification|'
                                    'transient_specification|sine_sweep_specification')
@@ -156,6 +162,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
     return {name: who if name in given else choice('default') for name in params}
 
 
+def who_chose(params: Resolved, name: str) -> str:
+    """Who chose a param of the operation running: 'person', 'agent' or 'default', as its step
+    says or will say. In a replay it is as the step was recorded."""
+    replayed = being_replayed()
+    if replayed is not None:
+        held = replayed.record.steps[replayed.step]['chosen']
+    else:
+        held = {**chosen_by([name], params.given), **_BY_RULES.get()[1]}
+    return held.get(name, choice('default'))['by']
+
+
 class Step:
     """A step being made: the operation adds the names of what it `produced`, a `note`, the
     `references` it rests on, the `quality` of the records it read, each entry naming its
@@ -193,6 +210,9 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     request sent (`Resolved.given`), and `reads` the objects it reads, by the param
     that names them. They are hashed before the body runs, and an issued derivation is refused
     before it, so a refused step leaves nothing behind."""
+    from . import levels_lowered
+    from .ops_specify_tailor import keeps_notches  # it reads this module
+
     step = Step()
     name = params.get('derivation') or ''
     if not name:
@@ -223,8 +243,12 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                       'replaces_step', {'step': again + 1, 'operation': op_id, 'title': title,
                                         'reads': of})
     aside = None if again is None else MadeAgain(project, name, again, read, held)
+    kept_notches = keeps_notches(project, op_id, [each['name'] for each in read])
+    moved = levels_lowered.watched(project, name, op_id, stage, [each['name'] for each in read])
     with nullcontext() if aside is None else aside.running():
         yield step
+    kept_notches(step.produced)
+    levels_lowered.put(step.quality, moved(step.produced))
     for each in read:
         if each['name'] in step.models:
             each.update({'class': 'model', 'predicted': True})
@@ -439,7 +463,8 @@ def _a_persons_to_change(project: Any, environment: str, event: str) -> None:
         if event in {event_of(record, life), *map(record.event_now, used - {record.event})}:
             raise refused(f'{at_revision(record.specification["name"], record.revision)}, issued from '
                           f'{name}, rests on the event {event}, so changing it or its sources is a '
-                          f'person\'s act; agent "{agent}" may not', 'person_only')
+                          f'person\'s act; agent "{agent}" may not. Tell the person: what you would '
+                          'change and why, and that they edit the event', 'person_only')
 
 
 def edit_event(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -496,19 +521,60 @@ def remove_event(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.add_environment_source`: the label and the content hash are read from the object."""
+    """`project.add_environment_source`: the label and the content hash are read from the object.
+    With `more`, each object named becomes a source of its own, as if added singly; where one is
+    refused none is added, as with any step refused part way, and the refusal names each."""
     _a_persons_to_change(project, params['environment'], params['event'])
-    from .ops_specify_names import of_event, questioned, same_table, unit_given  # they read this
+    from .ops_specify_names import no_unit, of_event, questioned, same_table  # they read this
+
+    with core_refusals():
+        event = project[params['environment']].event(params['event'])
+    more = [name.strip() for name in params['more'].splitlines() if name.strip()]
+    names = list(dict.fromkeys([params['source'], *more]))
+    if len(names) == 1:
+        _add_one(project, params, event, names[0], params['data_unit'])
+    else:
+        # the unit is of those that state none; where all state one, each says so itself
+        silent = [name for name in names if name in project and no_unit(project[name])]
+        wrong: dict[str, ProtocolError] = {}
+        for name in names:
+            try:
+                _add_one(project, params, event, name,
+                         params['data_unit'] if name in silent or not silent else '')
+            except ProtocolError as error:
+                wrong[name] = error
+        if wrong:
+            raise _none_added(names, wrong)
+    alike = [each for each in of_event(project, params['environment'], params['event'])
+             if each[0] in names]
+    asked = [row for name in names for view in questioned(project, name, event['kind'])
+             for row in view['rows']]
+    added = [v.reading(f'{len(names)} sources added', [
+        v.row(name, f'Added as {params["source_class"]}', None, 'info') for name in names])
+    ] if len(names) > 1 else []
+    return [_events(project, params['environment']), *added, *same_table(alike),
+            *([v.reading('Look at this', asked)] if asked else [])]
+
+
+def _add_one(project: Any, params: Mapping[str, Any], event: Mapping[str, Any], name: str,
+             data_unit: str) -> None:
+    """Make one object a source of the event, with what the form states of it."""
+    from . import projects  # it reads the operations
+    from .ops_specify_names import unit_given  # it reads this
 
     who = _who_chose(params, ('source_class', 'weight', 'uncertainty_db', 'unit', 'origin',
                               'data_unit'))
+    if name not in project:
+        raise refused(f'the project has no object {name!r}', detail=of_param('more'))
+    if projects.kind_of(project[name]) not in SOURCE.kinds:
+        raise refused(f'{name} is of a kind no event takes as a source', detail=of_param('more'))
+    if any(each['object'] == name for each in event['sources']):
+        with core_refusals():
+            raise Needs(f'{name!r} is already a source of {params["event"]!r}',
+                        'source' if name == params['source'] else 'more')
+    stated = unit_given(project, name, data_unit)
     with core_refusals():
-        event = project[params['environment']].event(params['event'])
-        if any(each['object'] == params['source'] for each in event['sources']):
-            raise Needs(f'{params["source"]!r} is already a source of {params["event"]!r}', 'source')
-    stated = unit_given(project, params['source'], params['data_unit'])
-    with core_refusals():
-        project.add_source(params['environment'], params['event'], params['source'],
+        project.add_source(params['environment'], params['event'], name,
                            params['source_class'], params['weight'], params['uncertainty_db'],
                            {'class': who['source_class'], 'weight': who['weight'],
                             'uncertainty_db': who['uncertainty_db'], 'unit': who['unit'],
@@ -516,11 +582,19 @@ def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
                            params['unit'], params['origin'])
     if stated:
         _edited(project, params['environment'], 'unit_of_values', params['event'],
-                params['source'], stated['data_unit'], who['data_unit'])
-    alike = [each for each in of_event(project, params['environment'], params['event'])
-             if each[0] == params['source']]
-    return [_events(project, params['environment']), *same_table(alike),
-            *questioned(project, params['source'], event['kind'])]
+                name, stated['data_unit'], who['data_unit'])
+
+
+def _none_added(names: Sequence[str], wrong: Mapping[str, ProtocolError]) -> ProtocolError:
+    """The refusal of several sources added at once: each one refused, with why, and the rest."""
+    fine = [name for name in names if name not in wrong]
+    said = '. '.join(f'{name}: {error.message}' for name, error in wrong.items())
+    rest = (f'. Nothing is wrong with {", ".join(fine)}: leave out what was refused, or put it '
+            'right, and add again') if fine else ''
+    params = {error.detail['param'] for error in wrong.values()
+              if error.detail and 'param' in error.detail}
+    return refused(f'no source was added, for {len(wrong)} of the {len(names)} cannot be. '
+                   f'{said}{rest}', detail=of_param(*params) if len(params) == 1 else None)
 
 
 def set_origin(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -534,7 +608,14 @@ def set_origin(project: Any, params: dict[str, Any]) -> list[dict]:
                       'origin is stated of it')
     _edited(project, params['environment'], 'origin_of', params['event'], params['name'],
             params['origin'], _who_chose(params, ('origin',))['origin'])
-    return [_events(project, params['environment'])]
+    # of a revision that is issued it says what the revision itself does
+    said = [each for record in project.values() if isinstance(record, DerivationRecord)
+            and record.aliases.get(record.environment, record.environment) == params['environment']
+            for each in origin_since(record, project)
+            if each.startswith(f'The origin of {params["name"]} was')]
+    return [_events(project, params['environment']),
+            *([v.reading('Issued Before', [v.row('Issued before', each, None, 'warn')
+                                           for each in said])] if said else [])]
 
 
 def remove_source(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -567,11 +648,21 @@ def offers_of(derivation: str, found: OpenFinding, held: Sequence[OpenFinding] =
             for source in sources for use, label in CHANGED_SOURCE.items()]
 
 
-def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding
+def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding, kind: str = ''
              ) -> list[dict[str, Any]]:
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
-    uneven for names Octave Bands, on the first spectrum the limit was taken over."""
+    uneven for names Octave Bands, on the first spectrum the limit was taken over, a check that was
+    not made names Check Feasibility, on the specification, and a record nobody screened names what
+    screens one for the `kind` of event."""
+    if found.kind == 'no_check':
+        return [{'label': _op_title('project.check_feasibility'),
+                 'operation': 'project.check_feasibility', 'stage': 'check_issue',
+                 'params': {'derivation': derivation, 'specification': found.about}}]
+    if found.kind == 'not_screened' and found.about:
+        screens = 'project.screen_shocks' if kind == 'shock' else 'project.screen_data'
+        return [{'label': _op_title(screens), 'operation': screens, 'stage': 'screen',
+                 'params': {'derivation': derivation, 'source': found.about}}]
     if found.kind != 'profile_overshoot' or found.step is None:
         return []
     limits = [entry['record'] for entry in record.steps[found.step].get('quality', ())
@@ -646,7 +737,22 @@ def _revision_now(life: Environment, revision: Mapping[str, Any], project: Any) 
     record = project.get(revision['record'])
     since = since_issue(record, project) if isinstance(record, DerivationRecord) else []
     return '; '.join([*said, *life.issued_state(revision, project),
-                      *since_said(since)]) or 'As issued'
+                      *since_said(since), *origin_since(record, project)]) or 'As issued'
+
+
+def _sources_said(project: Any, life: Environment, event: str, listed: int) -> str:
+    """How many sources an event lists and, where the last revision issued of it read fewer, how
+    many it did, which is what its sheet counts."""
+    of = [(revision, project.get(revision['record'])) for each in life.specifications
+          if each['event'] == event for revision in each['revisions'][-1:]]
+    if not of:
+        return str(listed)
+    revision, record = max(of, key=lambda each: each[0]['at'])
+    if not isinstance(record, DerivationRecord) or record.specification is None:
+        return str(listed)
+    unread = sources_unread(project, record, life.event(event), revision['specification'])
+    return str(listed) if len(unread) in (0, listed) else \
+        f'{listed}, {listed - len(unread)} read by revision {revision["revision"]}'
 
 
 @nothing_changes()
@@ -656,7 +762,7 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['environment']
     life = project[name]
     coming = [[each['event'], each['form'][0].upper() + each['form'][1:],
-               f'{each["total_s"]:g}', str(each['sources']),
+               f'{each["total_s"]:g}', _sources_said(project, life, each['event'], each['sources']),
                ', '.join(f'{spec} revision {revision}' for spec, revision in each['issued']),
                each['status'], each['needs']] for each in life.plan(project)]
     issued = []
@@ -664,9 +770,9 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
         for revision in each['revisions']:
             issued.append([each['name'], each['event'], revision['revision'],
                            revision['specification'], revision['record'], revision['by'],
-                           revision['at'],
+                           when_said(revision['at']),
                            _revision_now(life, revision, project)])
-    return [v.table(f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
+    return [v.table(f'What {name} issues', ('Event', 'Specified as', 'Total [s]', 'Sources',
                                            'Issued', 'Status', 'Needs'), coming),
             v.table(f'Issued from {name}', ('Specification', 'Event', 'Revision', 'Object',
                                             'Derivation', 'Issued by', 'At', 'Now'), issued)]
@@ -776,12 +882,20 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     hand, and by whom, and stands in for no operation's own; the workspace's operations record
     themselves, so nobody records one of those by hand. With `run` the operation named is run
     now with the parameters given, and what it makes is what the step made."""
+    from . import agent_levels, levels_lowered
+    from .exports import named_in
+    from .ops_specify_tailor import keeps_notches  # they read this module
+
     given, note = _in_si(project, params['operation'].strip(), _json(params['params'], 'params'))
     said = _json(params['chosen'], 'chosen')
     agent = acting.agent()
-    if _records_itself(params['operation'].strip()):
-        raise refused(f'{_op_title(params["operation"].strip())} records itself when it runs: run it, '
-                      'or name the work done by hand otherwise', detail=of_param('operation'))
+    if _records_itself(op_id := params['operation'].strip()):
+        if agent is not None and agent_levels.OPERATIONS.get(op_id) is agent_levels.PERSON_ONLY:
+            raise refused(f'{_op_title(op_id)} is a person\'s alone, and records itself when they '
+                          f'run it. {agent_levels.instead(op_id)}', 'person_only',
+                          of_param('operation'))
+        raise refused(f'{_op_title(op_id)} records itself when it runs: run it, or name the work '
+                      'done by hand otherwise', detail=of_param('operation'))
     if agent is not None:
         for name, by in said.items():
             if by not in ('agent', {'by': 'agent'}, choice('agent', agent)):
@@ -790,13 +904,22 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
         said = {}
     reads: list[Any] = _named(project, params['reads'])
     produced = _named(project, params['produced'])
+    # what it was given to work on is not always what the step says it read
+    kept_notches = keeps_notches(project, params['operation'].strip(), [
+        *reads, *produced, *(named_in(project, given) if params['run'] else ())])
+    moved = levels_lowered.watched(project, params['derivation'], op_id, params['stage'], [
+        *reads, *(named_in(project, given) if params['run'] else ())])
     if params['run']:
         reads, produced = _run_for(project, params, given, reads)
+    kept_notches(produced)
+    was_read = {each if isinstance(each, str) else each['name'] for each in reads}
     with core_refusals():
         try:
             project.append_step(params['derivation'], params['stage'], params['operation'], given,
                                 {**chosen_by(given, given), **said}, reads, produced,
                                 ' '.join(filter(None, (params['note'], note))),
+                                quality=[each for each in moved(produced)
+                                         if each['record'] in was_read],
                                 by_hand=True, recorded_by=chosen_by(['it'], ['it'])['it'])
         except TypeError as error:
             raise bad_request(str(error)) from None
@@ -849,7 +972,7 @@ def as_the_last(project: Any, record: DerivationRecord, specification: str = '',
         (each for each in life.specifications if each['name'] == revises), None)
     before = None if entry is None else project.get(entry['revisions'][-1]['record'])
     if not isinstance(before, DerivationRecord) or before.specification is None \
-            or since_issue(before, project):    # a new revision of the same steps settles that
+            or since_issue(before, project) or origin_since(before, project):    # a new revision of the same steps settles that
         return ''
     ends = [specification] if specification else [
         each.name for each in ends_of_chain(project, record, _ISSUED_KINDS)]
@@ -934,7 +1057,7 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     held = project[name].issued
     said = other_name(held['by'], held.get('at_station', ''))
     issued = next((each['object'] for each in project[record.aliases.get(
-        record.environment, record.environment)].issues() if each['derivation'] == name), None)
+        record.environment, record.environment)].issues(project) if each['derivation'] == name), None)
     return [*([v.reading('To Look At', said)] if said else []),
             *(compared(project, issued)[1] if issued else []), _steps(name, project[name]),
             *plan(project, {'environment': record.environment})]
@@ -945,7 +1068,9 @@ def _asked_for(project: Any, record: DerivationRecord, found: Sequence[OpenFindi
     """The name of the finding a person asked for, by that name, by its Id or by its words as
     they are shown, which leave out what the name says of the content it is accepted of. Words
     more than one open finding has are refused: which is meant is the person's to say."""
-    shown, _held = together(found)
+    from .ops_specify_redo import out_of_date  # it reads this module
+
+    shown, _held = together(found, out_of_date(project, record, found))
     one = next((each for each in (*shown, *found) if asked in (each.finding, each.id)), None)
     if one is not None or not asked or record.frozen:
         return asked if one is None else one.finding
@@ -995,6 +1120,8 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.accept_derivation_finding`: a person accepts a finding or a condition by name, in
     their own words, in the record. A person's act, as issuing is: an agent is refused here as
     well as by its level."""
+    from .ops_specify_redo import out_of_date  # it reads this module
+
     agent = acting.agent()
     if agent is not None:
         raise refused(f'accepting a finding is a person\'s alone; agent "{agent}" may not',
@@ -1002,9 +1129,10 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['derivation']
     record = project[name]
     found = _open_now(project, record)
+    runs = out_of_date(project, record, found)
     asked = [line.strip() for line in params['finding'].split('\n') if line.strip()]
     wanted = list(dict.fromkeys(each for one in asked or [''] for each in members(
-        found, _asked_for(project, record, found, one))))
+        found, _asked_for(project, record, found, one), runs)))
     stands = next((each for each in found if each.finding in wanted and not each.accepts), None)
     if stands is not None:
         raise refused(f'{stands.words}: nobody can accept this. {stands.why_not} '
@@ -1019,7 +1147,7 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
                 found_in=next((each.of for each in found if each.finding == finding), ()))
     void = void_acceptances(record, project, *_life_now(project, record))
     rows = [[unmarked(each['finding']), each['by'],
-             each['at'] + (f', for revision {each["carried_from"]}'
+             when_said(each['at']) + (f', for revision {each["carried_from"]}'
                            if each.get('carried_from') else ''), each['text'],
              next((f'No longer holds: {one["why"]}' for one in void
                    if one == {**each, 'why': one['why']}), 'Holds')]
@@ -1303,10 +1431,12 @@ for _stage, _ops in {
                    'project.suggest_shock_settings',
                    'project.screen_shocks', 'project.condition_shocks',
                    # marked by hand, on the record itself
-                   'project.set_shock', 'project.detect_shocks'),
-        'reduce': ('project.reduce_shocks',), 'combine': ('project.limit_shocks',),
+                   'project.set_shock', 'project.remove_shock', 'project.detect_shocks'),
+        'reduce': ('project.reduce_shocks',),
+        # a replication takes the place of a limit and what is shaped from it
+        'combine': ('project.limit_shocks', 'project.replicate_shock'),
         'shape': ('project.shape_shock',), 'margin_duration': ('project.margin_shock',),
-        'check_issue': ('project.synthesize_shock_pulse', 'project.replicate_shock')}.items():
+        'check_issue': ('project.synthesize_shock_pulse',)}.items():
     STAGE_OPERATIONS[_stage] = (*(Offered(op, ('shock',)) for op in _ops),
                                 *STAGE_OPERATIONS[_stage])
 
@@ -1338,6 +1468,8 @@ for _stage, _offers in STAGE_OPERATIONS.items():
 #: what stands in the place of `DONE` for an issued derivation whose event says something else now
 INPUTS_CHANGED = 'Inputs changed since issue'
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
+#: a stage a replication passes by: it plays one record again, so there is no spectrum to make
+NOT_NEEDED = 'Not needed'
 
 
 def offered_at(stage: str, kind: str) -> list[str]:
@@ -1350,6 +1482,28 @@ def _said_of_steps(steps: Sequence[Mapping[str, Any]]) -> str:
     said = '; '.join(dict.fromkeys(_op_title(step['operation']) for step in steps))
     made = dict.fromkeys(entry['name'] for step in steps for entry in step['produced'])
     return said + (f' made {", ".join(made)}' if made else '')
+
+
+def _of_a_replication(project: Any, event: Mapping[str, Any], record: DerivationRecord | None,
+                      at: Mapping[str, Sequence[Any]]) -> dict[str, str]:
+    """What each stage of a replication not begun yet is for, in words: it is screened, and its
+    reference is made at Check and issue. A stage it does not need is left out, and one that is
+    issued has nothing left to begin."""
+    from hertzforge.core.derivation import unscreened_sources
+
+    begins = _op_title('project.replication_reference')
+    then = f'{begins}, at {STAGE_LABELS["check_issue"]}'
+    out = {}
+    unseen = unscreened_sources(project, event, record)
+    if record is not None and record.frozen:
+        return {'screen': ''} if unseen else {}
+    if unseen:
+        out['screen'] = (f'Start here: nobody has screened {", ".join(unseen)}, and that blocks the '
+                         f'issue. Then make the waveform from the screened copy with {then}')
+    if not at['check_issue']:
+        out['check_issue'] = (f'{begins} makes the waveform the test plays'
+                              + ('. Screen the record first' if unseen else ''))
+    return out
 
 
 def _op_title(op_id: str) -> str:
@@ -1469,7 +1623,7 @@ def _done_again_by(project: Any, step: Mapping[str, Any]) -> tuple[str, str]:
 
 def _when(at: str) -> str:
     """A time of a record, "2026-12-24T12:02:33+00:00", as a person reads it."""
-    return f'{at[:10]} {at[11:16]} UTC'
+    return when_said(at)
 
 
 def _history(record: DerivationRecord) -> list[list[str]]:
@@ -1493,6 +1647,15 @@ def _opens_with(project: Any, name: str, kind: str,
     from .ops_specify_flow import _measured  # it reads this module
 
     rows = []
+    record = project[name] if name else None
+    made_at = ('combine', 'shape', 'margin_duration')
+    if record is not None and kind in _DENSITY and any(
+            step['stage'] in made_at and step['produced'] for step in record.steps):
+        # the levels of what the derivation made, and not those of one record it was made of
+        last = next((each['name'] for step in reversed(record.steps) for each in step['produced']
+                     if step['stage'] in made_at
+                     and record.aliases.get(each['name'], each['name']) in project), '')
+        rows.append(['project.reference_from_levels', record.aliases.get(last, last)])
     for op_id in dict.fromkeys(op for stage in STAGES for op in offered_at(stage, kind)):
         held = _params_of(op_id)
         if 'more' in held and 'source' in held:
@@ -1528,7 +1691,8 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     from .ops_specify_check import asks, to_issue, tolerance_rows, unchecked  # and so do these
     from .ops_specify_flow import opens_on  # it reads this module
     from .ops_specify_names import no_unit, of_event, same_table
-    from .ops_specify_redo import accepting, to_run, undoes
+    from .ops_specify_redo import accepting, listed_findings, not_done, to_run, undoes
+    from .projects import accepted_as_read
 
     name = params['derivation']
     record: DerivationRecord | None = None
@@ -1557,17 +1721,23 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
     kind = 'random' if event is None else event['kind']
 
     found = open_findings(project, record, life, event)
-    shown, held_as_one = together(found)
+    shown, held_as_one = together(found) if record is None else listed_findings(
+        project, record, found)
     findings = [each for each in shown if each.severity == 'blocks']
     waiting = {stage: sum(1 for each in findings if each[0] == stage) for stage in STAGES}
     # a finding of several stages is listed once, and each of its stages waits
     held_up = {each.stage for each in held_as_one if each.severity == 'blocks'}
+    if record is not None:
+        held_up |= not_done(project, record, found)
     steps = [] if record is None else record.steps
     at = {stage: [step for step in steps if step['stage'] == stage] for stage in STAGES}
     sources = [] if event is None else event['sources']
     issued = record is not None and record.frozen
     since = since_issue(record, project) if issued else []
     files_changed = [] if issued else _files_changed(project, sources)
+    # what a replication needs is said of each stage, since most of them are not for it
+    needs = None if kind != 'replication' else _of_a_replication(
+        project, event, record, at)
     rows = []
     for k, stage in enumerate(STAGES):
         begun = bool(at[stage]) or (stage == 'sources' and bool(sources))
@@ -1577,6 +1747,16 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                  (INPUTS_CHANGED if since else DONE) if issued and (begun or stage == 'check_issue') else
                  NOT_STARTED if not begun else DONE if later else IN_WORK)
         said = [_said_of_steps(at[stage])] if at[stage] else []
+        if needs is not None and not begun and stage != 'sources':
+            if stage in needs:
+                said += [needs[stage]] if needs[stage] else []
+            elif state == NOT_STARTED:
+                state = NOT_NEEDED
+                said.append('Its records are screened already, or accepted as they are'
+                            if stage == 'screen' else
+                            'A replication does not need this stage. Its waveform is made with '
+                            f'{_op_title("project.replication_reference")}, at '
+                            f'{STAGE_LABELS["check_issue"]}')
         if stage == 'sources' and sources:
             said.insert(0, f'{count_of(len(sources), "source")}: '
                         + ', '.join(each['object'] for each in sources))
@@ -1585,7 +1765,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                         + ' has changed on disk')
         if stage == 'check_issue' and issued:
             said.append(f'Issued as revision {record.revision} by {record.issued["by"]}')
-            said += since_said(since)
+            said += [*since_said(since), *origin_since(record, project)]
         if stage == 'check_issue' and record is not None and (
                 any(each.kind == 'no_check' for each in found) or issued and unchecked(record)):
             said.insert(0, 'Not checked')
@@ -1616,6 +1796,9 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                   v.table('Who chose each value',
                           ('Step', 'Parameter', 'Value', 'Chosen by', 'Name', 'Param', 'Shown'),
                           _choices(record, kind)),
+                  # by its place, since the name it is accepted by is kept in SI
+                  v.table('What is accepted', ('Acceptance', 'As it is read'),
+                          [[str(k), said] for k, said in enumerate(accepted_as_read(record))]),
                   v.table('What each source became', ('Object', 'Of', 'Class', 'Step'),
                           [[made, source['object'], source['class'], str(step or '')]
                            for made, source, step in now]),
@@ -1638,12 +1821,17 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
                           [[str(each['step']), each['record'], CALLED[each['fact']], each['said']]
                            for each in facts_of(steps)])]
     # after the others, which readers take by their place
+    if record is not None and not issued and (reads := [
+            [str(k + 1), was, now] for k, rests in enumerate(what_stands(project, record))
+            for was, now in dict.fromkeys((each.name, each.now[0]) for each in rests
+                                          if each.now is not None and each.now[0] != each.name)]):
+        views.append(v.table('What a step reads now', ('Step', 'It read', 'Now'), reads))
     if not issued:
         views.append(v.table('Objects that state no unit', ('Object',),
                              [[each] for each in project if no_unit(project[each])]))
         if life is not None and event is not None:
             views += same_table(of_event(project, of, event['name']))
-    if record is not None and not issued and (kept := kept_values.rows(project, name)):
+    if record is not None and (kept := kept_values.rows(project, name, issued=bool(issued))):
         views.append(v.table(kept_values.TITLE, kept_values.COLUMNS, kept))
     if record is not None and not issued and (bands := tolerance_rows(project, record)):
         views.append(v.table('Tolerance of what would be issued', (
@@ -1698,8 +1886,10 @@ OPERATIONS = all_whole((
                 'not say, as an object read from most files does not. The weight and the '
                 'uncertainty adder are for a combination that reads them. The unit is which '
                 'article or vehicle it was measured on: records of one unit are not independent, '
-                'and a reference matrix says so where every record names its unit.',
-        params=(ENVIRONMENT, SOURCE, EVENT,
+                'and a reference matrix says so where every record names its unit. Several '
+                'objects can be named at once: each is a source of its own, and all have the '
+                'class, the origin and the rest given. Where one is refused, none is added.',
+        params=(ENVIRONMENT, SOURCE, MORE_SOURCES, EVENT,
                 Param('source_class', 'Class', 'enum',
                       options=tuple(Option(each, each.capitalize()) for each in CLASSES)),
                 Param('weight', 'Weight', 'number', default=1.0, min=0.0, step=0.1),
@@ -1718,7 +1908,7 @@ OPERATIONS = all_whole((
                 'does not say it itself. The event keeps who stated it, and no step is to be done '
                 'again for it.',
         params=(ENVIRONMENT, EVENT, Param('name', 'Source', 'string'),
-                replace(ORIGIN, required_when='it is stated')),
+                replace(ORIGIN, required_when='the source does not say it itself')),
         outputs=('table',), run=set_origin, edits=True),
     Operation(
         id='project.remove_environment_source', title='Remove Source', workspace='specify',

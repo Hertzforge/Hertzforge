@@ -11,14 +11,16 @@
 
 use crate::config::{at_level, BurstLaw, FinderConfig};
 use crate::inside::{Excess, Guard, Known, DOWN_S};
-use crate::level::{self, compare, InHand, Measured, ResonanceReading};
+use crate::level::{
+    self, compare, width_lines, InHand, Measured, ResonanceReading, LEAST_WIDTH_LINES,
+};
 use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 use crate::plan::{burst_s, entry_frames, frames_s, survey_entry_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::refusal::{self, BurstRefusal, Ending, Refusal};
 use crate::shape::{moved_worst, shape, ShapeInput, Shaper, Shaping};
 use crate::typed::{TypedCeiling, ROUNDING_DB};
-use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
+use crate::verdict::{is_unresolved, judge, Reason, Step, StepVerdict, Verdict};
 use crate::watch::{averages, referred, scatter_ratio, worst_line, Dose, DoseSum, WorstLine};
 use crate::within::{self, Within};
 use crate::words;
@@ -290,8 +292,6 @@ impl LevelRecord {
     }
 }
 
-/// The fewest lines across a resonance's half-power width that measure its peak.
-const LEAST_WIDTH_LINES: f64 = 2.0;
 /// The most a survey may give a drive, V rms, however low the drive's own ceiling is.
 fn survey_most(d: &DriveSpec) -> f64 {
     d.pretest_max_vrms.min(d.ceiling_vrms)
@@ -2452,6 +2452,13 @@ impl ModelFinder {
             // The second survey's frames say how far the first one's carry: they are as many,
             // at the same drive.
             self.levels[0].read = self.own_reading(survey, &self.levels[0].found, &p.parts, late);
+            // A closing survey is held against these, each as finely as it was read.
+            let survey = &mut self.levels[0];
+            for r in &mut survey.response.resonances {
+                r.error_hz = (survey.read.iter())
+                    .find(|x| x.mode == r.mode)
+                    .map(|x| x.error_hz);
+            }
             self.note_narrow();
             self.opening.push(record);
             // What the averaging of two short surveys alone reads is no change.
@@ -2487,7 +2494,10 @@ impl ModelFinder {
                 }
                 return Ok(());
             }
+            let last = self.closings.last().map(|(_, c)| c.verdict);
             let coming_back = match wait {
+                // It is not said of a survey that was not judged.
+                _ if last == Some(CheckVerdict::NotJudgedBurst) => false,
                 Wait::OutOfExposure => true,
                 Wait::OutOfTime => self.came_nearer(&again)?,
                 _ => false,
@@ -2532,6 +2542,10 @@ impl ModelFinder {
                      whether it recovers.",
                     c.driven_s()
                 )),
+            }
+            let last = c.last().1.reading.as_ref();
+            if let Some(bands) = last.and_then(Reading::bands_words) {
+                self.note(format!("In the last closing survey, {bands}."));
             }
             self.closing = Some(c);
             let ending = self.ending.clone().unwrap_or(Ending::Completed);
@@ -2856,7 +2870,7 @@ impl ModelFinder {
     /// ends before the resonance has rung down, the model reads its peak too low, and a
     /// burst shaped on it comes out higher than predicted.
     fn note_narrow(&mut self) {
-        let lines = |r: &Resonance| 2.0 * r.damping_ratio * r.f_hz / self.df_hz;
+        let lines = |r: &Resonance| width_lines(r.f_hz, r.damping_ratio, self.df_hz);
         let sharpest = self
             .resonances
             .iter()
@@ -2864,17 +2878,25 @@ impl ModelFinder {
         let Some(r) = sharpest.filter(|r| lines(r) < LEAST_WIDTH_LINES) else {
             return;
         };
+        let mut frame = 2 * self.lc.nfft;
+        while lines(r) * ((frame / self.lc.nfft) as f64) < LEAST_WIDTH_LINES {
+            frame *= 2;
+        }
         self.note(format!(
             "The resonance at {:.1} Hz is {:.1} lines wide at half power. Under {LEAST_WIDTH_LINES} \
-             lines its peak reads too low, and the climb may be held or cut under its ceiling. A \
-             frame at least twice as long measures it.",
+             lines its peak reads too low, the climb may be held or cut under its ceiling, and \
+             whether it moves with level may not be judged. A frame of {frame} samples or more \
+             measures it.",
             r.f_hz,
             lines(r)
         ));
     }
 
     fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
-        compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)
+        let mut c =
+            compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)?;
+        c.name_bands(&self.cfg.gauges());
+        Ok(c)
     }
 
     /// The resonances `found` in a level as it reads them itself, without any that reads out
@@ -2930,6 +2952,7 @@ impl ModelFinder {
         if c.verdict == CheckVerdict::Current {
             c = but(GaugeCondition::Missing)?;
         }
+        c.name_bands(&gauges);
         if let Some(r) = &mut c.reading {
             let not_judged = r.gauges_not_judged.get_or_insert_default();
             not_judged.extend(self.aside.iter().map(|g| g.channel));
@@ -2991,10 +3014,16 @@ impl ModelFinder {
 
     /// Whether to take the closing survey again. How fast an article comes back is not
     /// known, and one that softened far reads the same for a while before it moves, so one
-    /// that does not match is given all the time allowed.
+    /// that does not match is given all the time allowed. So is one that was not judged for
+    /// bands set aside, when the bands that are left do not match: it is taken again, and it
+    /// stays not judged if it is the last.
     fn wait_for_article(&self) -> Wait {
         let away = |(_, c): &(SurveyRecord, Check)| {
+            let aside = |r: &Reading| r.bands_not_judged.is_some();
             matches!(c.verdict, CheckVerdict::Drifted | CheckVerdict::Changed)
+                || (c.verdict == CheckVerdict::NotJudgedBurst
+                    && c.reading.as_ref().is_some_and(aside)
+                    && c.shows_a_change())
         };
         if !self.closings.last().is_some_and(away) {
             return Wait::Over;
@@ -3344,6 +3373,8 @@ impl ModelFinder {
             sysid_response: want(MimoInput::SysidResponse).then_some(&sysid_response),
             sysid_drive: want(MimoInput::SysidDrive).then_some(&survey.measured.est.g_dd),
             sysid_noise: noise.as_ref().filter(|_| want(MimoInput::SysidNoise)),
+            // a first drive: no loop has run for the law to update its FRF from
+            loop_spectra: None,
         };
         let out = guarded_call(law.as_mut(), self.clock.as_ref(), LAW_BUDGET_S, |l| {
             l.seed(&inputs)
@@ -3710,17 +3741,20 @@ impl ModelFinder {
             .is_some_and(|(_, db)| reached_rung_db > *db);
         let before = self.levels.last().expect("the survey");
         let coherence = (before.measured.median_coherence(), m.median_coherence());
+        let narrowest = level::narrowest(&held.resonances, &self.levels[0].response.resonances);
         let verdict = judge(
             &Step {
                 first: self.levels.len() == 1,
                 band: self.band,
                 df_hz: self.df_hz,
+                frame: self.lc.nfft,
                 controls,
                 error_db: &error_db,
                 scatter_db: &scatter_db,
                 size: (&said, &found),
                 reading: &reading,
                 resonances: &held.resonances,
+                narrowest: &narrowest,
                 last_way: if rises { &self.last_way } else { &[] },
                 coherence: (&coherence.0, &coherence.1),
                 within: within.as_ref(),
@@ -3728,7 +3762,8 @@ impl ModelFinder {
             &self.cfg.bands,
         );
         for s in &reading.resonance_shifts {
-            if rises && s.moved == Some(true) {
+            let told = !is_unresolved(&narrowest, s, self.df_hz);
+            if rises && s.moved == Some(true) && told {
                 let way = if s.shift_percent < 0.0 { -1 } else { 1 };
                 self.last_way.retain(|(mode, _)| *mode != s.mode);
                 self.last_way.push((s.mode, way));

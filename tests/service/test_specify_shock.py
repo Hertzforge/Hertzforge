@@ -259,6 +259,45 @@ def test_a_velocity_accepted_lets_its_record_be_used():
     assert replay(p, p['Record'])['identical']
 
 
+def test_a_flat_top_accepted_lets_its_record_be_used_without_being_named_again():
+    """What rejects the record is accepted by its name once: the spectra, the limit and what is
+    made of it use the record from then on, and nothing else has to be typed."""
+    a = record(1.0, change=clip)
+    a.shocks = WINDOWS[:1]
+    p = service(a=a)
+    given = {**READ, 'more': '', 'dofs': '1Z+', 'derivation': 'Record'}
+    run(p, 'screen_shocks', **given)
+    rejecting = [f for f in p['Record'].steps[0]['quality'][0]['findings']
+                 if f['default_action'] == 'reject_channel']
+    assert {f['kind'] for f in rejecting} == {'flat_top', 'net_velocity'}
+    way = 'every record is rejected.*Where a record is right as it is, accept its Flat top at the peak'
+    with pytest.raises(ProtocolError, match=way) as error:
+        run(p, 'reduce_shocks', **given)
+    assert error.value.detail['param'] == 'known_change'
+    with pytest.raises(ProtocolError, match=way) as error:
+        run(p, 'limit_shocks', **given, statistic='envelope')
+    assert error.value.detail['param'] == 'restore'
+    names = {SpecifyFinding.from_dict(f).name for f in rejecting}
+    *most, velocity = sorted(names, key=lambda name: 'Velocity' in name)
+    for name in most:
+        accept(p, name)
+    with pytest.raises(ProtocolError, match='every record is rejected.*Velocity') as error:
+        run(p, 'reduce_shocks', **given)
+    assert 'still left out for Velocity' in str(error.value) or 'Flat top' not in str(error.value)
+    accept(p, velocity)
+    added, _ = made_by(p, 'reduce_shocks', **given)
+    assert list(p[added].response_dof) == ['1Z+']
+    # named as well, as it had to be before, it is the same limit
+    limits = [made_by(p, 'limit_shocks', **given, statistic='envelope', restore=each)[0]
+              for each in ('', 'Drop A event 1, 1Z+')]
+    np.testing.assert_array_equal(p[limits[0]].ordinate, p[limits[-1]].ordinate)
+    assert 'used as it is, "Flat top at the peak" accepted by A. Reviewer' in str(
+        p['Record'].steps[-1])
+    run(p, 'shape_shock', limit=limits[-1], tolerance='MIL-STD-810H', dof='1Z+',
+        derivation='Record')
+    assert replay(p, p['Record'])['identical']
+
+
 def test_a_band_with_one_end_typed_takes_the_limits_own_other_or_names_the_field(project):
     limit, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope')
     top = float(project[limit].abscissa[-1])
@@ -745,7 +784,7 @@ def test_a_measured_pulse_is_replicated_unscaled(project, validate):
     np.testing.assert_array_equal(project[added].ordinate, core.specification.ordinate)
     assert rows(found(views, 'Replication of Drop A event 2'))['Scale']['value'] == 'none'
     step = project['Record'].steps[0]
-    assert step['stage'] == 'check_issue' and step['note'] == 'Nothing was scaled'
+    assert step['stage'] == 'combine' and step['note'] == 'Nothing was scaled'
     assert {r['kind'] for r in step['quality'][0]['repairs']} == {'taper', 'high_pass'}
     assert step['quality'][0]['taper_s'] == core.taper
     assert replay(project, project['Record'])['identical']
@@ -873,6 +912,16 @@ def test_a_preview_reads_what_the_operation_does_and_changes_nothing(project, mo
     assert list(project) == before and len(project['Record'].steps) == steps
 
 
+def test_the_velocity_change_stated_for_a_record_is_kept_for_a_replication(project):
+    from hertzforge.service import kept_values
+
+    run(project, 'screen_shocks', source='Drop A', known_change='0.001 m/s', derivation='Record',
+        per_octave='12')
+    (kept,) = [row for row in kept_values.rows(project, 'Record')
+               if row[:2] == ['project.replicate_shock', 'known_change']]
+    assert (kept[2], kept[5]) == ('0.001 m/s', 'Drop A')
+
+
 def test_each_is_offered_at_its_stage_for_a_shock_alone():
     at = {op: stage for stage, offered in env.STAGE_OPERATIONS.items() for op, kinds in offered
           if kinds == ('shock',) and op not in (                      # `ops_specify_issue`'s
@@ -880,16 +929,17 @@ def test_each_is_offered_at_its_stage_for_a_shock_alone():
     assert at == {
         'project.propose_shocks': 'screen',
         'project.propose_shocks_of_several': 'screen',
-        'project.set_shock': 'screen', 'project.detect_shocks': 'screen',
+        'project.set_shock': 'screen', 'project.remove_shock': 'screen',
+        'project.detect_shocks': 'screen',
         'project.set_number_of_shocks': 'margin_duration',
         'project.suggest_shock_settings': 'screen', 'project.screen_shocks': 'screen',
         'project.condition_shocks': 'screen', 'project.reduce_shocks': 'reduce',
         'project.limit_shocks': 'combine', 'project.shape_shock': 'shape',
         'project.margin_shock': 'margin_duration',
         'project.synthesize_shock_pulse': 'check_issue',
-        'project.replicate_shock': 'check_issue'}
+        'project.replicate_shock': 'combine'}
     assert set(at) - {'project.propose_shocks_of_several', 'project.set_number_of_shocks',
-                      'project.set_shock', 'project.detect_shocks'} == {
+                      'project.set_shock', 'project.remove_shock', 'project.detect_shocks'} == {
         op.id for op in SHOCK_OPERATIONS}
 
 

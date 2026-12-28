@@ -421,7 +421,7 @@ impl Service {
             laws,
             revision,
             devices,
-            by: self.sender(conn).await,
+            by: self.operator(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -433,7 +433,7 @@ impl Service {
             let ack = match ack {
                 Some(words) => Some(Signed {
                     words,
-                    by: self.sender(conn).await,
+                    by: self.operator(conn).await,
                 }),
                 None => None,
             };
@@ -535,7 +535,7 @@ impl Service {
                 if v.phase != "awaiting_review" {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Proceed { by, reply }, w).await?;
                 Ok(state())
             }
@@ -548,7 +548,7 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 let level = run.ask(|reply| Cmd::Level { target, by, reply }, w).await?;
                 Ok(json!({"level_db": num(config::round(level, 2))}))
             }
@@ -557,13 +557,13 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Mode { mode, by, reply }, w).await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
             }
             "mixed.hold" | "mixed.resume" => {
                 let on = method == "mixed.hold";
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 run.ask(|reply| Cmd::Hold { on, by, reply }, w).await?;
                 Ok(state())
             }
@@ -576,7 +576,7 @@ impl Service {
                 let on = params.get("on") == Some(&Value::Bool(true));
                 let by = {
                     let inner = self.inner.lock().await;
-                    inner.session.client_name(conn.id, &conn.peer)
+                    inner.session.operator_name(conn.id, &conn.peer)
                 };
                 let i = id.clone();
                 let got = run
@@ -601,7 +601,7 @@ impl Service {
                 let value = protocol::named_f64(params, "value")?.unwrap_or(0.0);
                 Self::mixed_adjust_check(&run.law.tones, &key, value)?;
                 let k = key.clone();
-                let by = self.sender(conn).await;
+                let by = self.operator(conn).await;
                 let got = run
                     .ask(
                         |reply| Cmd::Adjust {
@@ -658,7 +658,7 @@ impl Service {
             let Some(run) = inner.mixed.clone() else {
                 return view::state_json(None);
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if run.view().state.is_live() {
             stop_mixed(

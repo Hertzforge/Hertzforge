@@ -234,7 +234,7 @@ def outside_policy(project: Any, name: str, record: DerivationRecord
                 if row.measures['inputs_as_read'] != 1.0:
                     return None, (f'step {row.channel} cannot be judged: what it read has changed '
                                   'since')
-                if 'refused' in row.why:
+                if 'refused' not in row.measures:
                     return None, row.why['refused']
                 out += [_outside('notches', 'recipe', why) for why in row.data['why']]
     for step in steps:

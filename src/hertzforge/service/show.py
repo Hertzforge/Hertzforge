@@ -27,7 +27,7 @@ note says what was left out.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -66,9 +66,9 @@ def _is_data(obj: Any) -> bool:
 
 
 #: what a run record shows of its run, by the names its report reads (`report.run_records`)
-RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'operator'),
-             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'start'),
-             ('Levels', 'levels'), ('Outcome', 'outcome'), ('Against its tolerances', 'met'),
+RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'run_operator'),
+             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'run_start'),
+             ('Levels', 'run_level_times'), ('At full level', 'run_full_level'), ('Outcome', 'outcome'), ('Against its tolerances', 'run_judgment'),
              ('What the record lacked', 'missing'))
 
 #: how the window reads data, kept across selections: the stage or the flat plot, the
@@ -665,6 +665,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.report import Report
     from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import TestSetup
 
     if isinstance(obj, ElementShapeSet):
         return _element_table(name, obj, picks)
@@ -687,7 +688,58 @@ def _alone(project: Any, name: str, picks: list[int],
             for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
+    if isinstance(obj, TestSetup):
+        origin = obj.origin.get('standing') or {}
+        words = str(origin.get('words') or '') if isinstance(origin, Mapping) else ''
+        held = obj.describe()
+        return [v.reading(name, [
+            v.row('Title', obj.title or name, None, 'info'),
+            v.row('Holds', held[:1].upper() + held[1:], None, 'info'),
+            *([v.row('Where it stands', words, None, 'info')] if words else []),
+            *([v.row('Notes', obj.notes, None, 'info')] if obj.notes else []),
+            v.row('Opened in', 'the setup of its test, in Acquire & Control', None, 'info')])], []
+    from hertzforge.core.derivation import DerivationRecord
+    from hertzforge.core.environment import Environment
+
+    if isinstance(obj, Environment):
+        return _environment(name, obj), []
+    if isinstance(obj, DerivationRecord):
+        return _derivation(name, obj), []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
+
+
+def _environment(name: str, life: Any) -> list[dict]:
+    """A service life to look at: its events, what describes each, and what was issued. It is
+    changed in the Specify workspace."""
+    from hertzforge.core.ranges import lasting_whole
+
+    events = [[each['name'], each['kind'].replace('_', ' '), lasting_whole(each['duration_s']),
+               str(each['occurrences']), each['location'] or 'not stated',
+               ', '.join(source['object'] for source in each['sources']) or 'none yet']
+              for each in life.events]
+    issued = [[each['name'], each['event'], last['revision'], last['by'], last['specification']]
+              for each in life.specifications for last in [each['revisions'][-1]]]
+    views = [v.table(f'{name}: events of the life', (
+        'Event', 'Kind', 'Lasts each time', 'Times in the life', 'Where', 'Sources'), events)]
+    if issued:
+        views.append(v.table(f'{name}: specifications issued', (
+            'Specification', 'Event', 'Latest revision', 'Issued by', 'Object'), issued))
+    return [*views, v.reading(name, [v.row('Edited in', 'the Specify workspace', None, 'info')])]
+
+
+def _derivation(name: str, record: Any) -> list[dict]:
+    """A derivation to look at: what each step did, in order."""
+    from hertzforge.report.labels import title_of
+
+    steps = [[str(k + 1), title_of(step['operation']) or 'Recorded by hand',
+              ', '.join(each['name'] for each in step['produced']), step['note']]
+             for k, step in enumerate(record.steps)]
+    return [v.table(f'{name}: steps', ('Step', 'What was done', 'What it made', 'Note'), steps),
+            v.reading(name, [
+                v.row('Of', f'{record.environment}, event {record.event}', None, 'info'),
+                v.row('State', f'Issued, revision {record.revision}' if record.frozen
+                      else 'Not issued yet', None, 'info'),
+                v.row('Edited in', 'the Specify workspace', None, 'info')])]
 
 
 def _article_model(name: str, held: Any) -> dict:

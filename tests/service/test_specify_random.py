@@ -12,7 +12,7 @@ from hertzforge.core import field_limit as fl
 from hertzforge.core import profile_shape as ps
 from hertzforge.core.compliance import log_interpolate
 from hertzforge.core.data import HARDWARE, SIM, Psd, Specification, Srs
-from hertzforge.core.derivation import being_replayed, replay
+from hertzforge.core.derivation import being_replayed, open_findings, replay
 from hertzforge.core.environment import content_hash
 from hertzforge.core.mission import MARGINS
 from hertzforge.core.ranges import digits
@@ -833,6 +833,14 @@ def test_a_segment_steeper_than_wanted_is_a_finding_to_look_at(project, validate
     assert found['record_name'] == profile and 'Slope steeper than wanted' in words(views)
     assert any(each['name'] == "Steepest slope, this project's own"
                and each['sets'] == {'max_slope': 12.0} for each in last(p)['presets'])
+    # a tolerance leaves the slope as it was: it is said once, at the step that drew it
+    shaped = len(p['Record'].steps)
+    run(p, 'project.set_tolerance', specification=profile, alarm_db=3.0, abort_db=6.0,
+        derivation='Record')
+    life = p[p['Record'].environment]
+    (open_,) = [each for each in open_findings(p, p['Record'], life, life.event('Cruise'))
+                if each.kind == 'profile_slope']
+    assert open_.step == shaped - 1 and f'o step {shaped} again' in open_.action
     # it blocks nothing: what is left to accept is only that no event lists the peak
     with pytest.raises(ProtocolError) as refusal:
         run(p, 'project.issue_derivation', with_open=True, derivation='Record', specification=profile,

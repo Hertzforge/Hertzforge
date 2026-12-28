@@ -80,6 +80,8 @@ pub struct Expiry {
 pub struct Session {
     seat: Option<Seat>,
     leases: u64,
+    /// The operator the last setup applied from the seat names, and that seat's lease.
+    person: Option<(String, String)>,
     /// When the orphan clock runs out, if it is running.
     deadline: Option<Instant>,
     heartbeat: Duration,
@@ -95,6 +97,7 @@ impl Session {
         Session {
             seat: None,
             leases: 0,
+            person: None,
             deadline: None,
             heartbeat,
             timeout,
@@ -578,6 +581,28 @@ impl Session {
             _ => format!("an observer at {peer}"),
         }
     }
+
+    /// The operator a setup applied by `conn` names: who its run's log says is at the
+    /// controls from then on. None where the setup names nobody.
+    pub fn set_person(&mut self, conn: ConnId, operator: Option<&str>) {
+        if let Some(s) = self.seat.as_ref().filter(|s| s.conn == Some(conn)) {
+            self.person = operator.map(|p| (p.to_owned(), s.lease.clone()));
+        }
+    }
+
+    /// How a run's log and its end name a connection: [`Self::client_name`], after the
+    /// operator the setup names where the controller is a person's seat.
+    pub fn operator_name(&self, conn: ConnId, peer: &str) -> String {
+        let seat = self.client_name(conn, peer);
+        match (&self.seat, &self.person) {
+            (Some(s), Some((person, lease)))
+                if s.conn == Some(conn) && s.agent.is_none() && s.lease == *lease =>
+            {
+                format!("{person} at {seat}")
+            }
+            _ => seat,
+        }
+    }
 }
 
 /// Add the members of `extra` (an object, or null for none) to `obj`.
@@ -770,6 +795,28 @@ mod tests {
 
     fn agent() -> AgentClient {
         AgentClient::for_tests("Bench agent", Level::Run)
+    }
+
+    #[test]
+    fn a_run_names_the_operator_of_its_setup_at_the_seat_and_never_for_another() {
+        let mut s = session();
+        let t = Instant::now();
+        s.claim(1, Some("Shell"), None, "peer", t).unwrap();
+        assert_eq!(s.operator_name(1, "p"), "Shell (controller)");
+        s.set_person(2, Some("B. Person"));
+        assert_eq!(s.operator_name(1, "p"), "Shell (controller)");
+        s.set_person(1, Some("A. Person"));
+        assert_eq!(s.operator_name(1, "p"), "A. Person at Shell (controller)");
+        assert_eq!(s.client_name(1, "p"), "Shell (controller)");
+        assert_eq!(s.operator_name(2, "p"), "an observer at p");
+        s.hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap();
+        assert_eq!(s.operator_name(9, "p"), "Bench agent (agent)");
+        let mut s = session();
+        s.claim(1, Some("Shell"), None, "peer", t).unwrap();
+        s.set_person(1, Some("A. Person"));
+        s.set_person(1, None);
+        assert_eq!(s.operator_name(1, "p"), "Shell (controller)");
     }
 
     /// The person on 1 holds the seat and hands it to the agent on 9 at Run.

@@ -18,7 +18,7 @@ use common::*;
 use hertzforge_mimo_laws::{
     independent_levels_with, nearly_independent_reference_with, nonnegative_least_squares,
     squared_magnitudes, BuiltinMimoLaw, IndependentDrivesLaw, LevelSolve, NearlyIndependentLaw,
-    ParamVal, SolveOptions, NNLS_ITERATIONS_PER_UNKNOWN,
+    ParamVal, SolveOptions, WithFrfUpdate, NNLS_ITERATIONS_PER_UNKNOWN,
 };
 use hertzforge_sdm::law::{MimoControlLaw, MimoLoopInputs, MimoLoopOutputs, MimoSetup, Tolerances};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
@@ -94,6 +94,7 @@ fn seed_on(law: &mut dyn MimoControlLaw, setup: &MimoSetup, h: &MatrixStack) -> 
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     };
     law.seed(&inputs).expect("seed")
 }
@@ -598,6 +599,7 @@ fn hand_step(
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     };
     law.seed(&inputs(0)).expect("seed");
     let out = law.iterate(&inputs(1)).expect("step");
@@ -880,7 +882,8 @@ fn the_law_files_take_the_same_non_negative_steps_as_the_native_laws() {
             host_near,
         ),
     ] {
-        let mut ind = IndependentDrivesLaw::with_params(&s.setup, &ind_p).expect("law");
+        let mut ind =
+            <WithFrfUpdate<IndependentDrivesLaw>>::with_params(&s.setup, &ind_p).expect("law");
         let mut ind_file = wasm_law("hertzforge_law_mimo_independent", &s.setup, &ind_h);
         let (d, keys) = parity_by_key(&mut ind, &mut ind_file, &s, 10);
         println!("independent, {form}: drive {d:.2e}, {keys:?}");
@@ -888,7 +891,8 @@ fn the_law_files_take_the_same_non_negative_steps_as_the_native_laws() {
         for (k, w) in &keys {
             assert!(*w <= 1e-12, "independent {form} {k}: {w:e}");
         }
-        let mut near = NearlyIndependentLaw::with_params(&s.setup, &near_p).expect("law");
+        let mut near =
+            <WithFrfUpdate<NearlyIndependentLaw>>::with_params(&s.setup, &near_p).expect("law");
         let mut near_file = wasm_law("hertzforge_law_mimo_nearly_independent", &s.setup, &near_h);
         let (d, keys) = parity_by_key(&mut near, &mut near_file, &s, 10);
         println!("nearly_independent, {form}: drive {d:.2e}, {keys:?}");
@@ -906,7 +910,7 @@ fn the_law_files_take_the_same_non_negative_steps_as_the_native_laws() {
             assert!(*w <= bar, "nearly_independent {form} {k}: {w:e}");
         }
     }
-    let mut ind = IndependentDrivesLaw::with_params(&s.setup, &[]).expect("law");
+    let mut ind = <WithFrfUpdate<IndependentDrivesLaw>>::with_params(&s.setup, &[]).expect("law");
     let run = closed_loop(&mut ind, &s, 10);
     let held: f64 = (0..=10)
         .map(|l| run.per_line(l, "held_at_zero").iter().sum::<f64>())

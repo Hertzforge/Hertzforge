@@ -190,7 +190,7 @@ _PARAMS = re.compile('`(?:' + '|'.join(sorted(
 #: the package's classes, as a program names them: `ShockSpecification` for a shock spectrum
 CLASSES = sorted({
     node.name for path in Path(hertzforge.__file__).parent.rglob('*.py')
-    for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.ClassDef)
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(node, ast.ClassDef)
     and re.fullmatch(r'(?:[A-Z][a-z0-9]+){2,}', node.name)})
 _CLASS = re.compile(r'\b(?:' + '|'.join(CLASSES) + r')\b')
 
@@ -483,7 +483,7 @@ def test_no_sentence_of_specify_is_written_with_a_code_name():
     names = {param.name for op in OPERATIONS.values() for param in op.params}
     found = []
     for path in sorted(Path(server.__file__).parent.glob('ops_specify*.py')):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
                 if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
                 and isinstance(node.body[0], ast.Expr)}
@@ -499,7 +499,7 @@ def test_no_sentence_of_the_core_says_a_number_is_in_si():
     that says a unit without a number is not."""
     folder, found = Path(hertzforge.__file__).parent, []
     for path in sorted([*folder.glob('core/*.py'), *folder.glob('service/ops_specify*.py')]):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         if path.parent.name == 'core' and path.stem not in OF_SPECIFY:
             continue
         docs = {id(node.body[0].value) for node in ast.walk(tree)

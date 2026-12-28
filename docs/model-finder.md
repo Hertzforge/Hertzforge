@@ -301,7 +301,12 @@ A burst is a short average, so each of these is read with the scatter of the fra
   by more than a peak may.
 - A resonance that the averages are too few to fit, most often a low one inside its own dip, is still judged. The size of the
   response around it says how far a resonance of its known damping would have to move to explain what the prediction missed.
-  Where that is over the bound, and explains it far better than any shift within, the step is abrupt.
+  Where that is over the bound, and explains it far better than any shift within, the step is abrupt. Under two lines
+  wide at half power, or where the window alone could make such a shift, it is not: the step names the resonance, says that
+  whether it moved can not be judged at this frame, and gives the frame that can tell.
+- The window itself moves what is read of a narrow resonance. Two drives of different shape read one resonance at two
+  frequencies, up to about `8/3` of a line over its width in lines apart. That is part of the error stated for each
+  resonance, so no smaller change of its frequency or damping is told between levels.
 
 **A change during the burst.** A burst's average mixes what came before a change with what came after,
 and a change near the end hardly shows in it. So the parts of the burst are also held against each other. At

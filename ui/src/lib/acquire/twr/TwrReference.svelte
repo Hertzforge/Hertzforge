@@ -15,6 +15,7 @@
 	import NumberField from '../NumberField.svelte';
 	import TwrKinematics from './TwrKinematics.svelte';
 	import { DETRENDS } from './twrSetup';
+	import { atWaveform, waveformHome } from './waveformHome';
 	import type { TwrStore } from './twrStore.svelte';
 
 	interface Props {
@@ -30,6 +31,8 @@
 	const warns = (k: string) => W[k] ?? [];
 	const facts = $derived(d.facts && d.facts.sha256 === d.reference.sha256 ? d.facts : null);
 	const prepared = $derived(twr.prepared);
+	/** What the high-pass does to the waveform: from the check of the whole setup, which reads its notes too, else from the preview. */
+	const highpass = $derived((twr.check && twr.checkedKey === twr.key ? twr.check.derived?.highpass : undefined) ?? prepared?.derived.highpass);
 	const refViews = $derived(twr.imported && facts && twr.imported.facts.sha256 === facts.sha256 ? twr.imported.views : []);
 	const previewState = $derived(!d.reference.sha256 ? 'none' : prepared ? 'ok' : twr.previewBusy ? 'busy' : twr.previewError ? 'error' : 'busy');
 
@@ -107,7 +110,7 @@
 						<div class="wide"><dt>SHA-256</dt><dd class="mono sub">{shortHash(facts.sha256)}</dd></div>
 					</dl>
 				{:else if d.reference.sha256}
-					<p class="aq-small aq-muted">The stored reference <span class="mono">{shortHash(d.reference.sha256)}</span>{d.reference.path ? `, from ${d.reference.path}` : ''}.</p>
+					<p class="aq-small aq-muted">{#if d.reference.name}"{d.reference.name}", the{:else}The{/if} stored reference <span class="mono">{shortHash(d.reference.sha256)}</span>{d.reference.path ? `, from ${d.reference.path}` : ''}.</p>
 				{:else}
 					<p class="aq-small aq-muted">None yet. Read one above.</p>
 				{/if}
@@ -138,6 +141,7 @@
 				<NumberField id="tr-scale" label="Scale" step={0.1} bind:value={d.prep.scale} errors={errs('prep.scale')} disabled={locked} testid="twr-prep-scale" help="Multiplies the reference, for a unit correction. Usual: 1." />
 				<NumberField id="tr-taper" label="End taper, share of the reference" nullable="No taper" fallback={0.02} step={0.01} min={0} max={0.5} bind:value={d.prep.taper_frac} errors={errs('prep.taper_frac')} disabled={locked} testid="twr-prep-taper" help="A cosine taper at each end. Usual: 0.02." />
 			</div>
+			{#if highpass}<p class="help" role="status" data-testid="twr-prep-hp-said">{highpass.message}</p>{/if}
 		</section>
 
 		<section class="aq-panel" aria-labelledby="tr-rec" data-testid="twr-record">
@@ -175,7 +179,7 @@
 				<div class="wide" data-testid="twr-coverage"><dt>Reachable by the correction</dt><dd class="num">{n(c.fraction * 100)}% of the section's energy, {c.band_hz[0]} to {c.band_hz[1]} Hz above {c.ref_floor_db} dB under its peak; an error floor of {n(c.error_floor_pct, 3)}%</dd></div>
 			</dl>
 			<TwrKinematics kinematics={prepared.derived.kinematics} feasibility={prepared.derived.feasibility} unit={twr.unit} />
-			{#each prepared.views as v, i (i)}<div class="plot" data-testid="twr-preview-view-{i}"><ViewRenderer view={v} minHeight={150} lowLine={bothSides(v)} /></div>{/each}
+			{#each prepared.views.map((v) => atWaveform(v, waveformHome(g))) as v, i (i)}<div class="plot" data-testid="twr-preview-view-{i}"><ViewRenderer view={v} minHeight={150} lowLine={bothSides(v)} /></div>{/each}
 			<p class="aq-small aq-muted">Prepared by the control service from the stored reference: a computation, never a measurement. Identification can only lower the reachable share, by its coherence.</p>
 		{:else if previewState === 'error'}
 			<p class="aq-small warnline" role="status">{twr.previewError}</p>

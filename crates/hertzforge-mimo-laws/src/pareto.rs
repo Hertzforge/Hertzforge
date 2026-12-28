@@ -551,7 +551,7 @@ impl Lines {
         let (lines, nc, nd) = frf.dims();
         if reference.lines() != lines || reference.n() != nc {
             return Err(LawError(format!(
-                "the reference is {} lines by {}, the plant {lines} by {nc} by {nd}",
+                "the reference is {} lines by {}, the system {lines} by {nc} by {nd}",
                 reference.lines(),
                 reference.n()
             )));
@@ -760,7 +760,7 @@ pub(crate) fn target(
         HermitianStack::from_full(&full).map_err(|e| LawError(format!("the drive: {e}")))?
     };
     let inband = MatrixStack::from_vec(nb, nc, nd, lines.h.clone())
-        .map_err(|e| LawError(format!("the in-band plant: {e}")))?;
+        .map_err(|e| LawError(format!("the in-band system: {e}")))?;
     let predicted = linalg::response_from_drive(&inband, &drive)
         .map_err(|e| LawError(format!("the predicted response: {e}")))?;
     let per = HermitianStack::packed_len(nc);

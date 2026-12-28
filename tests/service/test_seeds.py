@@ -506,7 +506,8 @@ def _in_place(made, kept):
             shutil.copyfile(each, partial)
     named = {each.name for each in files}
     for old in kept.iterdir():
-        if old.name not in named and not old.name.endswith('.partial'):
+        # what another worker is writing with is its own
+        if old.name not in named and not old.name.endswith(('.partial', '.lock')):
             old.unlink(missing_ok=True)
 
 
@@ -564,7 +565,9 @@ def test_two_workers_writing_the_seeds_at_once_never_leave_one_missing(tmp_path)
     looked = 0
     while work.is_alive() or not looked:
         for name, held in whole.items():
-            assert (kept / name).read_bytes() == held
+            # Windows opens no file in the moment another process replaces it, so that refusal
+            # alone is asked again; a missing file or other bytes fail at once
+            assert atomic.once_free((kept / name).read_bytes) == held
         _in_place(made, kept)
         looked += 1
     work.join()
@@ -909,7 +912,9 @@ def test_mimo_mixed_the_run_was_accepted_with_the_source_floor_tones_and_bands(c
         assert np.allclose(held[source.response_dof[i], source.reference_dof[i]],
                            source.ordinate[i][band], rtol=sc.TOLERANCE)
     assert np.allclose(sines.tones[0].amplitude, tone.amplitude, rtol=sc.TOLERANCE)
-    assert sines.tones[0].duration() == pytest.approx(tone.duration())
+    # the tone plays to the end of the test, which lasts at full level as long as the tone is held
+    assert 'for_s' not in kept['parts'][1]['body']['schedule']
+    assert kept['full_level_duration_s'] == pytest.approx(tone.duration(), rel=1e-3)
     (got,), (want,) = floor.narrowbands, source.narrowbands
     assert (got.center, got.width) == (want.center, want.width)
     assert got.level == pytest.approx(want.level)

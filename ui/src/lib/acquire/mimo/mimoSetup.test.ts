@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
 import type { LawEntry, LawParam, MimoValidation } from '$lib/protocol/mimo';
+import { appliedParams, frfUpdateParams, lawWireParams } from '../law/lawForm';
 import { fromMimoSetup } from './mimoOpen';
 import {
 	ceilingNote,
@@ -37,7 +38,8 @@ import {
 	toWireSetup,
 	ensureDofBands,
 	type EffectiveSpace,
-	type MimoDraft
+	type MimoDraft,
+	channelReasons
 } from './mimoSetup';
 import { missingList, missingWords, summarize, type SummaryInputs } from './summary';
 
@@ -108,6 +110,10 @@ describe('roles', () => {
 		const e = channelErrors(rows, d);
 		expect(e['channel.6'][0]).toContain('reference row');
 		expect(e['drive.3.peak_v']).toEqual(['At least the rms ceiling and at most 10 V.']);
+		// under a ceiling already refused, a peak the output can make is no second error
+		d.drives['3'] = { ...d.drives['3'], ceiling_vrms: 20, peak_v: 6 };
+		const over = channelErrors(rows, d);
+		expect([over['drive.3.ceiling_vrms'], over['drive.3.peak_v']]).toEqual([['Above 0 and at most 10 V rms.'], undefined]);
 		expect(e['drive.4.abort_vrms']).toEqual(['Above the ceiling, or off.']);
 		expect(e['drive.4.shaker'][0]).toContain('JSON');
 		expect(e['limit.5.ceiling']).toEqual(['Above 0.']);
@@ -259,6 +265,16 @@ describe('the law form from its manifest', () => {
 		expect(v.notch).toBe(false);
 	});
 
+	it('leaves out the settings of the FRF update while the FRF is held', () => {
+		const updates = { key: 'frf_updates', label: 'Updates', help: '', kind: 'integer', unit: 'loops', min: 1, max: 100, step: 1, default: 30, applies_with: 'frf_update' } as LawParam;
+		const law = { ...LAW, params: [...LAW.params, updates] };
+		expect(appliedParams(law, false).map((p) => p.key)).toEqual(LAW.params.map((p) => p.key));
+		expect(appliedParams(law, true).map((p) => p.key)).toEqual([...LAW.params.map((p) => p.key), 'frf_updates']);
+		expect(frfUpdateParams(law).map((p) => p.key)).toEqual(['frf_updates']);
+		// Held or not, the setup carries them: the service knows which apply.
+		expect(lawWireParams(law, lawValues(law, {}, 1))).toHaveProperty('frf_updates', 30);
+	});
+
 	it('says what is out of the manifest range', () => {
 		expect(lawParamError(LAW.params[1], 1.5)).toBe('From 0 to 1.');
 		expect(lawParamError(LAW.params[2], 2.5)).toBe('Enter a whole number.');
@@ -322,6 +338,16 @@ describe('virtual limits', () => {
 });
 
 describe('the setup on the wire', () => {
+	it('opens a setup from before the laws averaged the FRF, without what is no longer a setting', () => {
+		const { rows, d } = bench();
+		const s = toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!;
+		const old = { ...s, law: { id: LAW.id, params: { convergence: 0.6, tf_update_blend: 1 } }, control: { ...s.control, frf: 'update', frf_blend: 0.5 } } as unknown as typeof s;
+		const again = toWireSetup(fromMimoSetup(old).draft, { rows, space: PHYSICAL, reference: s.reference, law: LAW })!;
+		expect(again.control!.frf).toBe('update');
+		expect(again.control).not.toHaveProperty('frf_blend');
+		expect(again.law!.params).toEqual({ convergence: 0.6 });
+	});
+
 	it('carries each role\'s settings, the space, and only the parameters the law declares', () => {
 		const { rows, d } = bench();
 		d.limits['5'] = { ceiling: 0.2, abort_margin_db: 4 };
@@ -434,6 +460,12 @@ describe('the setup summary', () => {
 		expect(s.find((x) => x.section === 'reference')?.state).toBe('Breakpoint tables: 2 by 2 on 491 lines');
 	});
 
+	it('does not call a reference complete while wrong channels keep it from being built', () => {
+		const x = inputs();
+		const wrong = { ...x, counts: { ...x.counts, channels: { errors: 12, warnings: 0 } } };
+		expect(summarize(wrong).find((s) => s.section === 'reference')?.missing).toEqual(['It is built once the channels are right.']);
+	});
+
 	it('says how a run identifies and what aborts it, on their own sections', () => {
 		const x = inputs();
 		const state = (id: string, more: object = {}) => summarize({ ...x, ...more }).find((s) => s.section === id)!.state;
@@ -481,6 +513,14 @@ describe('the setup summary', () => {
 		expect(s.map((x) => x.section)).toEqual(MIMO_SECTIONS.filter((x) => x.id !== 'record').map((x) => x.id));
 	});
 
+	it('says the first error of a section in its own words, and how many more there are', () => {
+		const x = inputs({});
+		const said = (count: object) => summarize({ ...x, counts: { ...x.counts, limits: { errors: 1, warnings: 0, ...count } } }).find((s) => s.section === 'limits')!.missing;
+		expect(said({ first: 'the abort is inside the alarm' })).toEqual(['The abort is inside the alarm.']);
+		expect(said({ errors: 3, first: 'Type a number.' })).toEqual(['Type a number. 2 more here.']);
+		expect(said({})).toEqual(['Fix the error here.']);
+	});
+
 	it('asks for the repair when the service refused lines it can repair', () => {
 		const refused = { ...structuredClone(built), ok: false, reference: null, psd: { ...built.psd, violations: 4, repair: { lines: 4, clamped: 4, max_change: 0.3, pairs: [] }, repair_accepted: false } };
 		const s = summarize(inputs({ ref: refused as never }));
@@ -518,3 +558,10 @@ describe("the run record's words", () => {
 	});
 });
 
+
+describe('errors in words', () => {
+	it('gives each reason once with its channels', () => {
+		const m = 'A drive ceiling is above 0 and at most 10 V rms.';
+		expect(channelReasons({ 'drive.14.ceiling_vrms': [m], 'drive.13.ceiling_vrms': [m], 'drive.13': ['shown on its row'], 'control.2.alarm_db': ['Wrong band.'] })).toEqual([`Channels 13, 14: ${m}`, 'Channel 2: Wrong band.']);
+	});
+});

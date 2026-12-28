@@ -6,7 +6,7 @@
 //! the station at once. When the run ends the service and the station are dropped
 //! (the hardware freed) before the end is published.
 
-use super::config::{LawFacts, WireMixed};
+use super::config::{round, LawFacts, WireMixed};
 use super::record::{self as mrec, PartPoint};
 use super::view::{self, End, IdentFacts, LiveChannel, MixedView, State, StationRef};
 use super::{model, refuse, wrong_state};
@@ -2083,21 +2083,41 @@ impl Actor {
                     .map(|s| (t_end - s).max(0.0));
                 match self.stop.clone() {
                     Some((outcome, _)) => self.end(outcome, "stopped", None, None, ramp),
-                    None => self.end(
-                        "completed",
-                        "stopped",
-                        None,
-                        Some(
-                            "Test complete: the schedule finished and every part ramped down \
-                             with the controlled stop."
-                                .into(),
-                        ),
-                        ramp,
-                    ),
+                    None => {
+                        let words = self.completed_words();
+                        self.end("completed", "stopped", None, Some(words), ramp)
+                    }
                 }
             }
             (_, other) => self.fault(&format!("the loop ended in state {}", other.name())),
         }
+    }
+
+    /// The words of a run that ended by itself: the run ends with its last tone or
+    /// narrowband, and one that ends before the levels are climbed never saw full level.
+    fn completed_words(&self) -> String {
+        const ENDED: &str = "ramped down with the controlled stop.";
+        let (at_full, asked) = (self.full_level_done_s, self.view.full_level_s);
+        if at_full > 0.0 && (asked <= 0.0 || at_full >= asked - 1.0) {
+            return format!("Test complete: the schedule finished and every part {ENDED}");
+        }
+        let full = if at_full > 0.0 {
+            format!(
+                "after {} s of the {} s at full level",
+                num(round(at_full, 1)),
+                num(asked)
+            )
+        } else {
+            let level = self.driving_level.or(self.view.level_db);
+            level.map_or("before full level".to_owned(), |l| {
+                format!("at {} dB, before full level", num(round(l, 1)))
+            })
+        };
+        format!(
+            "The run ended {full}: its last tone or narrowband came to its own end, and every \
+             part {ENDED} To run the whole time at full level, leave the end of a tone or \
+             narrowband empty."
+        )
     }
 
     /// End the run, release the service and the station, then say how it ended.

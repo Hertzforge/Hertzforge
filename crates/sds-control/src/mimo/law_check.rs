@@ -341,7 +341,7 @@ fn build(
 ) -> Result<MimoRandomService, String> {
     let grid = run.grid;
     let plant = &run.plant;
-    let (n_in, n_d) = plant.model.dims().ok_or("the plant has no size")?;
+    let (n_in, n_d) = plant.model.dims().ok_or("the system has no size")?;
     let h = plant
         .model
         .analytic_frf(grid.lines(), grid.df(), grid.fs_hz);
@@ -398,7 +398,7 @@ fn build(
 /// Walk the run from idle to engaged, overriding a failed gate or prediction.
 fn engage(svc: &mut MimoRandomService, m: &mut MimoCaseMeasure) -> Result<(), MimoError> {
     const ACK: &str =
-        "The law check runs on the simulator; the gate is the plant's, not the law's.";
+        "The law check runs on the simulator; the gate is the system's, not the law's.";
     svc.start()?;
     if svc.state() == MimoState::Feasibility {
         svc.override_with(ACK)?;

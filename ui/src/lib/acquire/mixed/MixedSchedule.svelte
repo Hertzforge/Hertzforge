@@ -28,7 +28,7 @@
 <div class="cols">
 	<div class="stack">
 		<ScheduleEditor acq={mixed.scheduleHost} />
-		<p class="aq-small aq-muted note">Every part moves by the same dB. The floor plays alone at the first level until it has equalized; the dwells and full level count from then, and stop on a hold.{#if dry && dry.test_s !== null} The ladder is {dry.test_s} s of parts time.{/if}</p>
+		<p class="aq-small aq-muted note">Every part moves by the same dB. The floor plays alone at the first level until it has equalized; the dwells and full level count from then, and stop on a hold.{#if dry && dry.test_s !== null}{' '}The ladder is {dry.test_s} s of parts time.{/if}</p>
 	</div>
 	<div class="stack">
 	<section class="aq-panel" aria-labelledby="ms-id" data-testid="mixed-identification">

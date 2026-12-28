@@ -58,6 +58,7 @@ from mcp.server.stdio import stdio_server
 
 from hertzforge.client import Client, ConnectionProblem, ServiceError
 from hertzforge.client.__main__ import plain
+from hertzforge.io.atomic import once_free
 
 from . import skills as skill_files
 from .tools import EVENTS_TOOL, MethodTool, analysis_tools, load, method_tools
@@ -130,8 +131,10 @@ class Transcript:
         self._file.flush()
         if self._file.tell() >= self.max_bytes:
             self._file.close()
-            os.replace(self.path, self.path.with_name(self.path.name + '.1'))
-            self._file = open(self.path, 'a', encoding='utf-8')  # noqa: SIM115 - kept
+            try:
+                once_free(os.replace, self.path, self.path.with_name(self.path.name + '.1'))
+            finally:                                   # refused, the next record still has a file
+                self._file = once_free(open, self.path, 'a', encoding='utf-8')
 
     def close(self) -> None:
         """Close the file."""
@@ -305,9 +308,14 @@ class Adapter:
         return {'events': events, 'next': self.seq, 'connected': self.client.connected}
 
 
+#: what an array's place in an answer says: a host shows text, and a long array is not that
+READ_VALUES = ('not sent here; for a spectrum in the project, op.run "project.table" with its name '
+               'as "object" lists them')
+
+
 def _text(value: Any, error: bool = False) -> types.CallToolResult:
     return types.CallToolResult(
-        content=[types.TextContent(type='text', text=json.dumps(plain(value),
+        content=[types.TextContent(type='text', text=json.dumps(plain(value, READ_VALUES),
                                                                 ensure_ascii=False))],
         is_error=error)
 

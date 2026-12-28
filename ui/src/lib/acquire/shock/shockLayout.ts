@@ -39,9 +39,10 @@ export const PAGE_QUANTITIES: Record<ShockPageKind, ShockQuantity[]> = {
 	pulse: ['pulse'],
 	srs: ['srs'],
 	kinematics: ['velocity', 'displacement'],
-	identification: ['identification', 'spectrum'],
+	// the spectra are a pulse's: before one has fired they are nothing, and took half the page from the coherence
+	identification: ['identification'],
 	pulses: ['readings'],
-	law: ['law', 'readings']
+	law: ['law', 'readings', 'spectrum']
 };
 
 /** The quantities drawn as time histories: the only plots that take a point count. */

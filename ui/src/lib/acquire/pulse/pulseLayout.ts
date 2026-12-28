@@ -47,6 +47,21 @@ export interface PulsePageSet<K extends string, Q extends string> {
 	channelQuantities?: readonly Q[];
 	/** The channels each page asks for on those quantities; every input when a page names none. */
 	channels?: Partial<Record<K, ChannelSelector>>;
+	/** The pages whose time plots start with a lane for each channel, where one plot of all of them hides the curves behind the limits. */
+	split?: readonly K[];
+	/** Pages an earlier first layout held, and the kinds that took their place. */
+	former?: readonly FormerPage<K, Q>[];
+}
+
+/** A page a screen used to open with. A kept layout still holding one as it came gets today's pages for it. */
+export interface FormerPage<K extends string, Q extends string> {
+	/** The name it was given, and the plots it held, in order. */
+	name: string;
+	quantities: readonly Q[];
+	/** The kinds that took its place, in order. */
+	now: readonly K[];
+	/** The former page that dates the layout, where this one alone could be the operator's own choice. */
+	with?: string;
 }
 
 /** Pulses laid over a page at once. */

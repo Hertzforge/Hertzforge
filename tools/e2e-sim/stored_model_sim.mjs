@@ -792,7 +792,7 @@ steps: try {
 	await fill(tid(a, 'model-level'), String(levels[1]));
 	await load(a, 'Step');
 	const report = await text(a, 'model-report');
-	check('the level asked for is the one that is read', report.includes(`Level 2 of 2, the nearest to ${levels[1]} dB`), report.match(/Level read.{0,40}/)?.[0]);
+	check('the level asked for is the one that is read', report.includes(`Level 1, the nearest to ${levels[1]} dB of the 2 stored`), report.match(/Level read.{0,40}/)?.[0]);
 	await startToCheck(a);
 	await tid(a, 'model-check-go').click();
 	await until(a, 'the run going on from the quieter level', goesOn, 180_000);

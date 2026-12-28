@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import ast
 import re
+import time
 from pathlib import Path
 
 import pytest
 
 import hertzforge
-from hertzforge.core.wording import agreeing, count_of, few_said, joined, unmarked
+from hertzforge.core.wording import agreeing, count_of, day_said, few_said, joined, unmarked
 
 ROOT = Path(hertzforge.__file__).parent
 
@@ -71,3 +72,36 @@ def test_one_name_left_is_named_and_not_counted():
     assert few_said(['a 1', 'b 2', 'c 3'], 1, '; ') == 'a 1; and 2 more'
     assert first_few(['1Z+', '2Z+', '3Z+', '4Z+']) == '1Z+, 2Z+, 3Z+, 4Z+'
     assert first_few(['1Z+', '2Z+', '3Z+', '4Z+', '5Z+']) == '5 channels: 1Z+, 2Z+, 3Z+ and 2 more'
+
+
+@pytest.fixture
+def evening_in_denver(monkeypatch):
+    """The computer's clock is Mountain time, where the UTC day turns at 17:00 in winter."""
+    if not hasattr(time, 'tzset'):
+        pytest.skip('the zone can only be set for a test where time.tzset exists')
+    monkeypatch.setenv('TZ', 'America/Denver')
+    time.tzset()
+    yield '2026-12-27T01:00:00+00:00'                    # 18:00 on the 26th
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_day_is_the_readers_when_the_utc_day_has_turned(evening_in_denver):
+    assert day_said(evening_in_denver) == '2026-12-26'
+    assert day_said('2026-12-26T18:00:00-07:00') == '2026-12-26'
+    assert day_said('last week') == 'last week'
+
+
+def test_the_label_of_an_issued_revision_and_its_table_have_the_readers_day(evening_in_denver):
+    from hertzforge.core.environment import Environment
+    from hertzforge.service.ops_environment import _when
+
+    life = Environment.__new__(Environment)
+    revision = {'revision': 'A', 'specification': 'Spec', 'record': 'Record',
+                'record_sha256': '0' * 64, 'specification_sha256': '0' * 64, 'at': evening_in_denver}
+    life.specifications = [{'name': 'Ascent', 'event': 'Ascent', 'revisions': [revision]}]
+    (issued,) = life.issues()
+    assert issued['label'] == 'Ascent, revision A, 2026-12-26, in force'
+    # what is stored, and what the shell reads, stays as it was
+    assert issued['at'] == evening_in_denver
+    assert _when(evening_in_denver).startswith('2026-12-26 18:00')

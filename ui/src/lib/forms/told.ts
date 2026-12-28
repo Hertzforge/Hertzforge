@@ -7,15 +7,18 @@ export interface Column {
 	label: string;
 	unit?: string;
 	optional?: boolean;
+	/** The words a value is one of, picked and not typed. */
+	choices?: string[];
 }
 
 type Told = ParamDescriptor & { required_when?: string; columns?: Column[]; picks?: string };
 
 /** The fields a refusal names, by the code names in its detail (`param`, or `params` for several), each with the words to stand under it: the sentence at the first, and the rest pointed to it. A field the form does not show is left out. */
-export function refusedFields(detail: Record<string, unknown> | undefined, params: ParamDescriptor[], words: string): Record<string, string> {
+export function refusedFields(detail: Record<string, unknown> | undefined, params: ParamDescriptor[], words: string, values: Record<string, unknown> = {}): Record<string, string> {
 	const named = [detail?.param, ...(Array.isArray(detail?.params) ? detail.params : [])];
 	const shown = params.filter((p) => named.includes(p.name)).sort((a, b) => named.indexOf(a.name) - named.indexOf(b.name));
-	return Object.fromEntries(shown.map((p, k) => [p.name, k ? `This and ${plainLabel(shown[0])} do not go together. The reason is under ${plainLabel(shown[0])}.` : words]));
+	const blank = (p: ParamDescriptor) => p.name in values && (values[p.name] === '' || values[p.name] === null || Number.isNaN(values[p.name]));
+	return Object.fromEntries(shown.map((p, k) => [p.name, k && blank(p) && blank(shown[0]) ? `This is blank too. The reason it is needed is under ${plainLabel(shown[0])}.` : k ? `This and ${plainLabel(shown[0])} do not go together. The reason is under ${plainLabel(shown[0])}.` : words]));
 }
 
 /** A refusal that names no field and says what "was asked for": it is at the field that holds that value, where only one does. */
@@ -144,3 +147,22 @@ export function writeShakers(rows: string[][]): string {
 		.map(([name, ...cells]) => `${clean(name)}: ${cells.flatMap((cell, i) => (clean(cell) ? [`${SHAKER_WORDS[i]} ${clean(cell)}`] : [])).join(', ')}`)
 		.join('\n');
 }
+
+/** What stopped a form, by the fields to put right; null for none. */
+export const putRight = (fields: ParamDescriptor[]): string | null => (fields.length ? `Nothing was run. Put right first: ${fields.map(plainLabel).join('; ')}.` : null);
+
+/** A long account as its first sentence and the rest, '' where it is short enough to stand whole. */
+export function opened(summary = ''): [first: string, more: string] {
+	const first = /^.{20,}?\.(?=\s+[A-Z])/.exec(summary)?.[0] ?? '';
+	return summary.length < 260 || !first ? [summary, ''] : [first, summary.slice(first.length).trim()];
+}
+
+/** The class of each tone as columns: where it is, and what it is said to be. */
+export const CLASS_COLUMNS: Column[] = [{ label: 'Frequency', unit: 'Hz' }, { label: 'Class', choices: ['sine', 'narrowband', 'not a tone', 'separate sines', 'undecided'] }];
+/** "142.3: sine; 310: narrowband" as rows; null for a text that is not of that form, which is then edited as text. */
+export function readClasses(text: string): string[][] | null {
+	const rows = text.split(/[;\n]/).filter((each) => each.trim()).map((each) => each.split(':').map((cell) => cell.trim()));
+	return rows.every((row) => row.length === 2 && ['', ...CLASS_COLUMNS[1].choices!].includes(row[1])) ? rows : null;
+}
+export const writeClasses = (rows: string[][]): string =>
+	rows.filter((row) => row.some((cell) => cell.trim())).map(([at, word]) => `${at.replace(/[:;\n]/g, ' ').trim()}: ${word}`).join('; ');

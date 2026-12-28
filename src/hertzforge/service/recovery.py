@@ -15,7 +15,11 @@ confirms it (`core.brought_in`). An agent is offered its own copies and no other
 
 A service that keeps a copy holds a lock beside its line, which the system lets go of when the
 process ends, however it ends. So a copy is another service's only while that one runs, whatever
-program has the number it had."""
+program has the number it had.
+
+A page closed and a page read again look the same to the service, so it holds the project for a
+moment for the page to take back. The copy is offered in that time too: whoever opens the
+application again a moment after closing it is not shown an empty project with no word of the work."""
 
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 from hertzforge.core.derivation import DerivationRecord
+from hertzforge.core.wording import when_said
 from hertzforge.io import atomic
 from hertzforge.io.atomic import Held, key_of
 
@@ -48,15 +53,20 @@ def _folder() -> str:
     return os.path.join(data_root(), RECOVERY)
 
 
+def _iso(when: float) -> str:
+    return datetime.fromtimestamp(when, UTC).isoformat()
+
+
 def at_words(when: float) -> str:
-    """A time as a person reads it: 2026-12-24 12:02 UTC."""
+    """A time as a page is sent it, which says it on its own clock: 2026-12-24 12:02 UTC."""
     return datetime.fromtimestamp(when, UTC).strftime('%Y-%m-%d %H:%M UTC')
 
 
 def write_copy(project: Any, path: str) -> None:
-    """The project written to `path` with nothing of it changed."""
-    with project.journal_as(None):                     # it is no act of whoever works on it
-        project.save_copy(path)
+    """The project written to `path` with nothing of it changed, and no line of its journal."""
+    # not inside `journal_as`, which is the project's and not this thread's: an operation on another
+    # thread would write no line either, and be taken for one that changed nothing
+    project.save_copy(path)
 
 
 def _lock_of(ident: str) -> str:
@@ -95,6 +105,9 @@ class Aside:
 
     #: the copies the connections of this process keep
     live: ClassVar[set[str]] = set()
+    #: those of `live` whose page went away or broke off: offered to any page, while the project is
+    #: still held for its own to take back (`server.Service.keep`)
+    left: ClassVar[set[str]] = set()
 
     def __init__(self) -> None:
         self.id: str = uuid.uuid4().hex
@@ -111,7 +124,7 @@ class Aside:
         part = f'{self._line()}.part'
         with open(part, 'w', encoding='utf-8') as out:
             json.dump(dict(line), out)
-        os.replace(part, self._line())
+        atomic.once_free(os.replace, part, self._line())
 
     def write(self, project: Any) -> None:
         """Write the copy as the project is now, for whoever works on it (`acting`). What the disk
@@ -151,6 +164,7 @@ class Aside:
     def let_go(self) -> None:
         """Leave the copy where it is for a later page to find."""
         Aside.live.discard(self.id)
+        Aside.left.discard(self.id)
         if self._lock is not None:
             atomic._let_go(_lock_of(self.id), self._lock)
             self._lock = None
@@ -167,7 +181,7 @@ def _gone(path: str) -> None:
 
 
 def _held() -> list[dict[str, Any]]:
-    """What each copy no running service keeps is of; for an agent, its own alone."""
+    """What each copy with no page on it is of; for an agent, its own alone."""
     out, asks = [], acting.agent()
     try:
         names = sorted(os.listdir(_folder()))
@@ -178,7 +192,7 @@ def _held() -> list[dict[str, Any]]:
             continue
         ident = name.removesuffix('.json')
         try:
-            with open(os.path.join(_folder(), name), encoding='utf-8') as held:
+            with atomic.once_free(open, os.path.join(_folder(), name), encoding='utf-8') as held:
                 line = json.load(held)
             copy, file = str(line['copy']), str(line['file'])
             when = os.path.getmtime(copy)
@@ -186,7 +200,9 @@ def _held() -> list[dict[str, Any]]:
             known = None if line.get('known') is None else Held(**line['known'])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if not copy.endswith(SUFFIX) or ident in Aside.live or _kept_by_another(ident):
+        if not copy.endswith(SUFFIX):
+            continue
+        if ident not in Aside.left and (ident in Aside.live or _kept_by_another(ident)):
             continue
         if asks is not None and agent != asks:
             continue
@@ -202,7 +218,7 @@ def _held() -> list[dict[str, Any]]:
 
 
 def _said(held: Mapping[str, Any]) -> str:
-    when = at_words(held['when'])
+    when = when_said(_iso(held['when']))
     last = f' The last step done in it is {held["last"]}.' if held['last'] else ''
     if held['agent'] is None:
         by = f' by {held["by"]}' if held['by'] else ''
@@ -215,7 +231,7 @@ def _said(held: Mapping[str, Any]) -> str:
         return said
     by = f' by {held["saved_by"]}' if held['saved_by'] else ''
     return (f'{said} {os.path.basename(held["file"])} was saved{by} after that, at '
-            f'{at_words(held["saved"])}. Restoring opens this copy as a project not saved yet, '
+            f'{when_said(_iso(held["saved"]))}. Restoring opens this copy as a project not saved yet, '
             'beside the file, and replaces nothing.')
 
 
@@ -243,6 +259,11 @@ def _one(params: Mapping[str, Any]) -> dict[str, Any]:
     raise not_found('that recovery copy is not there any more')
 
 
+def offered(params: Mapping[str, Any]) -> None:
+    """Refuse a copy that is not there, or that is not for whoever asks."""
+    _one(params)
+
+
 def restore(params: Mapping[str, Any]) -> tuple[Any, Aside]:
     """The project a copy holds, bound to the file it was saved in, with what it was not saved
     of; and the copy, which stays until it is saved. What an agent left is brought in by it. Where
@@ -256,7 +277,7 @@ def restore(params: Mapping[str, Any]) -> tuple[Any, Aside]:
         project = hz.Project.open(held['copy'])
     except Exception as error:
         raise refused(f'the recovery copy of {held["title"]} cannot be read '
-                      f'({at_words(held["when"])})') from error
+                      f'({when_said(_iso(held["when"]))})') from error
     project.file = (held['file'] or None) if held['saved'] is None else None
     project._known_files.clear()
     if project.file and held['known'] is not None:

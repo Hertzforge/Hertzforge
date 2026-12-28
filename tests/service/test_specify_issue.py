@@ -258,7 +258,10 @@ def checked(spec, **given):
 def test_each_kind_is_held_to_every_limit(kind, validate):
     reading, peaks = checked(KINDS[kind](), **BIG)
     wire_views([reading], validate)
-    assert reading['rows'][0]['value'] == 'Within every limit given'
+    assert reading['rows'][0]['value'] == (
+        'Within every limit given; the drive in volts was not checked')
+    unread = [row['value'] for row in reading['rows'] if row['label'] == 'Not checked']
+    assert 'The drive in volts' in unread[0] and len(unread) == (2 if kind == 'shock' else 1)
     assert [row['Quantity'] for row in peaks] == [
         'Peak acceleration', 'Peak velocity', 'Peak travel each way', 'Peak force']
     assert {row['Verdict'] for row in peaks} == {'Within'}
@@ -597,7 +600,8 @@ def planned(p):
 def test_the_plan_says_where_each_event_stands(kind, module):
     p = life_of(kind)
     assert planned(p)[0]['Event']['Status'] == 'Revision A in work in Record'
-    assert planned(p)[0]['Event']['Needs'] == 'derive it in Record'
+    made_by = {'replication': ' (Replication Reference, at Check and issue, makes it)'}
+    assert planned(p)[0]['Event']['Needs'] == 'derive it in Record' + made_by.get(kind, '')
     p.add('Spec', SOURCES[module][1]())
     p.append_step('Record', 'combine', 'any', {}, {}, ['Flight'], ['Spec'])
     assert planned(p)[0]['Event']['Needs'] == 'settle 1 finding in Record', 'no check was made'
@@ -612,6 +616,8 @@ def test_the_plan_says_where_each_event_stands(kind, module):
     run(p, 'project.issue_derivation', with_open=True, by='A. Person')
     row = planned(p)[0]['Event']
     assert (row['Status'], row['Needs']) == ('Spec issued as revision A', '')
+    # and the table that says so is not called what it will issue
+    assert run(p, 'project.plan_specifications')[0]['title'] == 'What Life issues'
 
 
 def test_a_superseded_revision_is_shown_as_such_and_said_in_a_seed():

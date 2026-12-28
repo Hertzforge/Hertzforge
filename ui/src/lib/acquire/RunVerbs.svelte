@@ -81,6 +81,8 @@
 	}
 
 	const shown = (id: ActionId) => a[id].visible && !omit.includes(id);
+	/** Some verb is drawn, so its reason may be said under it; a finished run's card has none and keeps no room. */
+	const speaks = $derived((Object.keys(a) as ActionId[]).some(shown));
 	/** The window's channel table: a restored one is said beside Arm, with Review and Apply. */
 	const tableState = acquireTable();
 </script>
@@ -188,7 +190,7 @@
 
 {#snippet why()}
 <!-- its place is kept while it says nothing: what is under or beside it must not come up under the pointer -->
-{#if hint || !compact}
+{#if hint || (!compact && speaks)}
 	<p class="hint" class:card-hint={layout === 'card'} class:inline={layout === 'bar'} data-testid="run-hint" aria-live="polite">
 		{#if hint}
 		<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /><circle cx="7" cy="4.1" r="0.9" fill="currentColor" /></svg>
@@ -255,6 +257,10 @@
 		display: flex;
 		gap: var(--sp-2);
 		margin-left: auto;
+	}
+
+	.ends:empty {
+		display: none;
 	}
 
 	.two {

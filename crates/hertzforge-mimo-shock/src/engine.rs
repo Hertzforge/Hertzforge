@@ -1616,7 +1616,7 @@ impl MimoShockEngine {
     /// `level_db`) and every limit (in its units) for `drives`, and whether any
     /// control's predicted kinematics are over their limits.
     fn predicted(&self, drives: &[f64], level_db: f64) -> Result<Predicted, String> {
-        let h = self.plant_all.as_ref().ok_or("no plant")?;
+        let h = self.plant_all.as_ref().ok_or("no system")?;
         let y = predict(h, drives, self.config.record_len)?;
         let nc = self.config.controls.len();
         let s = Self::scale(level_db);

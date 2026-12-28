@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 /// guide gives none.
 const DONE_WITHIN: Duration = Duration::from_secs(10);
 /// How long the module is asked to stop its output after the recording should have ended.
-/// The samples have long been silence by then.
+/// The samples have long been silence by then. Counted from the answer to a start that is
+/// still open, which has to be followed by a stop.
 const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// How often the sockets are looked at when none has anything.
 const POLL: Duration = Duration::from_micros(500);
@@ -230,8 +231,11 @@ impl Clock {
 /// says when the samples are due.
 fn silence(output: &Output, clock: &Clock) -> bool {
     output.abort();
-    let until = Instant::now() + STOP_WITHIN;
+    let mut until = Instant::now() + STOP_WITHIN;
     while !output.is_off() {
+        if output.is_starting() {
+            until = Instant::now() + STOP_WITHIN;
+        }
         if Instant::now() > until {
             return false;
         }

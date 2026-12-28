@@ -86,6 +86,7 @@ ACTIONS: dict[str, str] = {
     'scale': 'Play the record at a lower level.',
     'use_another_station': 'Run it on a station with more reach.',
     # a waveform for replication (`core.replication_condition`)
+    'widen_filters': 'Keep a wider band in the filters.',
     'put_at_rest': 'Put both ends at rest, with a taper long enough for it.',
     # a shock specification no several-shaker test holds (`io.shock_record`)
     'raise_lowest': 'Raise the lowest frequency of the specification.',
@@ -120,6 +121,7 @@ ACTIONS: dict[str, str] = {
     'none_there': 'Leave the cross terms there at none.',
     'accept_approximate': 'Keep the nearest independent drives\' cross terms.',
     'change_levels': 'Change the levels.',
+    'give_class': 'Give the tone its class.',
     'change_setup': 'Change the setup the drives act through.',
     'hold_cap': 'Hold the levels at the cap.',
     'accept_unchecked': 'Accept, by name, that nothing checks it.',
@@ -133,7 +135,8 @@ ACTIONS: dict[str, str] = {
     'leave_free': 'Leave the motion free.',
     'accept_by_name': 'Accept it by name.',
     'specify_resolved': 'Specify the motions that are resolved.',
-    'accept_side_file': 'Accept that nothing enforces the ceiling, by name.',
+    'accept_side_file': 'Accept, by name, that the ceiling is held only where the setup asks for '
+                        'it.',
     'use_random_module': 'Run it in the random module for several shakers.',
     'stop_model': 'Stop using the model there.',
     'map_first': 'Map each measured matrix to the control points, then derive the '
@@ -194,6 +197,9 @@ SEVERITY_OF: dict[str, str] = {
     'pseudo_velocity': 'note', 'timing_open': 'note',
     # a check before issue against one station (`core.specify_check`)
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
+    # what the filters and the taper did to a waveform, which a person asked for
+    'level_conditioned': 'look',
+    'waveform_outside_band': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
@@ -227,7 +233,7 @@ SEVERITY_OF: dict[str, str] = {
 #: not say what was read, so the record keeps the content of each beside it (`read_together`)
 OF_EVERY_RECORD = frozenset((
     'tolerance_interval_wanted', 'few_records', 'coherence_disagrees', 'tone_phase_assumed',
-    'tone_level_shared', 'tones_undecided', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
+    'tone_level_shared', 'tones_undecided', 'tones_assumed', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
     'levels_out_of_reach', 'low_level_unusable', 'cross_terms_repaired', 'pair_zeroed',
     'cap_held', 'cap_lifted', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
     'motions_poorly_resolved', 'motions_unresolved', 'limits_refused_by_controller',
@@ -320,11 +326,17 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # tones on a random floor, and a replication reference
     # (`service.ops_specify_tones`)
     'tones_undecided': ('Tones without a class', 'review', ('keep',), True),
+    'tones_assumed': ('Class of a tone assumed from its tests', 'keep', ('give_class',), False),
     'floor_unbalanced': ('Floor and tones do not add up', 'review',
                          ('keep',), True),
     'reference_scaled': ('Reference not at its measured level', 'review',
                          ('keep', 'choose_another_segment',
                           'use_another_station'), True),
+    'level_conditioned': ('Level changed by the conditioning', 'keep',
+                          ('widen_filters', 'choose_another_segment'), False),
+    # a seed for TWR (`io.seeds`)
+    'waveform_outside_band': ('Part of the waveform outside what TWR corrects', 'keep',
+                              ('high_pass',), False),
     'ends_not_at_rest': ('Waveform does not start and end at rest', 'review',
                          ('put_at_rest', 'accept_by_name'), True),
     # a shortened test
@@ -384,6 +396,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'order_not_documents': ('Margin and floor in the other order', 'reorder', ('keep',), False),
     # any operation that combines sources (`service.stated_terms`)
     'terms_not_applied': ('Weight or uncertainty not applied', 'review', ('keep',), True),
+    # an agent's step over what a person's own had lowered (`service.levels_lowered`)
+    'agent_raised': ('Levels a person lowered, raised by an agent', 'review', ('keep',), True),
+    'levels_not_compared': ('Levels not compared with those before', 'review', ('keep',), True),
     # a swept sine specification
     'sine_notched': ('Sine profile notched', 'keep', (), False),
     'sweeps_not_stated': ('Number of sweeps not stated', 'review', ('keep',), True),
@@ -433,7 +448,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'motions_poorly_resolved': ('Motions poorly resolved', 'leave_free',
                                 ('add_gauges', 'accept_by_name'), True),
     'motions_unresolved': ('Motions not resolved', 'specify_resolved', ('add_gauges',), False),
-    'limit_in_side_file': ('Limited motion nothing enforces', 'accept_side_file',
+    'limit_in_side_file': ('Limited motion held only if asked', 'accept_side_file',
                            ('leave_free',), True),
     'limits_refused_by_controller': ('Limited motions the controller will refuse', 'add_gauges',
                                      ('leave_free',), True),

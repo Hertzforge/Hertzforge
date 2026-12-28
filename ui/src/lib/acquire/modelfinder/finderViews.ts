@@ -110,21 +110,38 @@ export function frfView(f: FinderFrf, what: FrfShown, over: FrfOver = 'levels'):
 	return { view: { view: 'spectrum', title: `Frequency Response, ${FRF_SHOWN.find((s) => s.id === what)?.label}`, pane: over === 'levels' ? 'Frequency Response by Level' : 'Frequency Response by Survey', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: y[what], series }, styles };
 }
 
+// --- what each gauge is to see ------------------------------------------------------------
+
+/** The plan's control response by gauge and level: a row for each control, a column for each level. The surveys, all at one level, are one column. */
+export function controlTable(p: FinderPlan): { levels: string[]; rows: { channel: number; label: string; unit: string; rms: (number | null)[] }[] } {
+	const at = new Map<string, FinderPlan['rows'][number]>();
+	for (const r of p.rows) {
+		const level = r.level_db === null ? 'Surveys' : shortLevel(r.level_db);
+		if (r.control_rms.length && !at.has(level)) at.set(level, r);
+	}
+	const columns = [...at.values()];
+	return {
+		levels: [...at.keys()],
+		rows: p.gauges.filter((g) => g.role === 'control').map((g) => ({ channel: g.channel, label: g.label, unit: g.unit, rms: columns.map((r) => r.control_rms.find((c) => c.channel === g.channel)?.rms ?? null) }))
+	};
+}
+
 // --- what each level is expected to take ---------------------------------------------------
 
 export interface AheadRow {
 	level_db: number;
 	/** What became of it so far. */
-	now: 'played' | 'not_reached' | 'to_come' | 'not_played';
+	now: 'playing' | 'next' | 'played' | 'not_reached' | 'to_come' | 'not_played';
 	p: FinderPrediction;
 }
 
 /** The levels that have a prediction, in the plan's order; none before the second opening survey. */
-export function aheadRows(r: Pick<FinderRun, 'plan' | 'bursts' | 'state'>): AheadRow[] {
+export function aheadRows(r: Pick<FinderRun, 'plan' | 'bursts' | 'state'> & Partial<Pick<FinderRun, 'playing' | 'next'>>): AheadRow[] {
 	return r.plan.rows.flatMap((x) => {
 		if (!x.predicted || x.level_db === null) return [];
 		const tried = r.bursts.filter((b) => b.asked_db === x.level_db && b.outcome.what !== 'refused');
-		const now = tried.some((b) => b.outcome.what === 'completed') ? 'played' : tried.length ? 'not_reached' : r.state === 'finished' ? 'not_played' : 'to_come';
+		const at = r.state !== 'running' ? null : r.playing?.asked_db === x.level_db ? 'playing' : !r.playing && r.next?.asked_db === x.level_db ? 'next' : null;
+		const now = at ?? (tried.some((b) => b.outcome.what === 'completed') ? 'played' : tried.length ? 'not_reached' : r.state === 'finished' ? 'not_played' : 'to_come');
 		return [{ level_db: x.level_db, now, p: x.predicted }];
 	});
 }

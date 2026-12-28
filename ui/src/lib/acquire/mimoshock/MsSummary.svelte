@@ -6,7 +6,7 @@
 	 * each a click from its section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { MS_SECTIONS, type MsSection } from './msSetup';
 	import type { MimoShockStore } from './msStore.svelte';
 	import { VERDICT_WORDS } from './msWords';
@@ -20,6 +20,7 @@
 	const d = $derived(ms.setup);
 	const dry = $derived(ms.check && ms.checkedKey === ms.key ? ms.check.derived : null);
 	const todo = $derived(MS_SECTIONS.filter((s) => ms.counts[s.id].errors > 0));
+	const warned = $derived(MS_SECTIONS.some((s) => ms.counts[s.id].warnings > 0));
 	const levels = $derived(d.schedule.levels_db.filter(Number.isFinite));
 </script>
 
@@ -41,7 +42,7 @@
 			<div><dt>Grid</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz, {dry.grid.record_len} samples a pulse{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Time between pulses</dt><dd class="num">{formatNumber(dry.spacing_s, 3)} s</dd></div>
 			{#each dry.controls as c (c.channel)}
-				<div><dt>Control {ms.names.of(c.channel)}</dt><dd class="num">{formatNumber(c.peak, 4)} peak at full level</dd></div>
+				<div><dt>Control {ms.names.of(c.channel)}</dt><dd class="num">{formatNumber(c.peak, 4)} {ms.rows.find((r) => r.index === c.channel)?.units || 'g'} peak at full level</dd></div>
 			{/each}
 		</dl>
 	{:else if ms.checking}
@@ -57,9 +58,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(MS_SECTIONS.map((s) => ({ label: s.label, warnings: ms.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

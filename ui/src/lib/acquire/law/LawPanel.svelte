@@ -14,7 +14,7 @@
 	import type { LawEntry, LawParam } from '$lib/protocol/mimo';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import { CHECK_WORDS, lawParamDescriptor, lawParamError, liveParamLabels, sameNamed, shortHash, type LawErrors, type LawValue } from './lawForm';
+	import { appliedParams, CHECK_WORDS, lawParamDescriptor, lawParamError, liveParamLabels, sameNamed, shortHash, type LawErrors, type LawValue } from './lawForm';
 
 	interface Props {
 		/** The laws offered, in the catalog's order. */
@@ -52,9 +52,11 @@
 	let importPath = $state('');
 	let importOpen = $state(false);
 
-	const descriptors = $derived((law?.params ?? []).map(lawParamDescriptor).filter((p) => p !== null));
+	// The settings of the FRF's update are drawn beside the choice to update it, by the screen that has it.
+	const shown = $derived(appliedParams(law, false));
+	const descriptors = $derived(shown.map(lawParamDescriptor).filter((p) => p !== null));
 	const liveLabels = $derived(liveParamLabels(law, live));
-	const extras = $derived((law?.params ?? []).filter((p) => p.kind === 'per_channel' || p.kind === 'curve'));
+	const extras = $derived(shown.filter((p) => p.kind === 'per_channel' || p.kind === 'curve'));
 	const errs = (k: string) => errors[k] ?? [];
 	/** Imported files listed under the same name and version, told apart by their file hash. */
 	const twins = $derived(sameNamed(laws));
@@ -144,7 +146,7 @@
 			{#if notice}{@render notice(law)}{/if}
 		</div>
 
-		{#if law.params.length}
+		{#if shown.length}
 			<div class="aq-group params" data-testid="law-params">
 				<h3>Parameters</h3>
 				<ParamForm params={descriptors} values={values as ParamValues} showAllErrors layout="stack" disabled={locked} idPrefix="law" testidPrefix="law-param" />

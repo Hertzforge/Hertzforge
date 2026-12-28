@@ -102,6 +102,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'plan_instrumentation': 'Plan Instrumentation', 'export_state_space': 'Export Model',
     'create_sensors': 'Fit Sensors',
     'geometry_from_motion': 'Infer Geometry',
+    'orientations_from_motion': 'Infer Orientations',
     'rigid_body_check': 'Rigid Check',
     'project_onto_channels': 'Project Channels', 'projection_overlay': 'Animate Projection',
     'merge': 'Merge', 'report_features': 'Features', 'report_requirement': 'Requirement',
@@ -235,6 +236,7 @@ MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modu
     'import_text': ('signals',),
     # sensors placed by the rigid motion in a random, modal or system identification run
     'geometry_from_motion': ('signals', 'sysid', 'random', 'modal'),
+    'orientations_from_motion': ('signals', 'sysid', 'random', 'modal'),
     # a geometry checked against the rigid motion in the same runs
     'rigid_body_check': ('signals', 'sysid', 'random', 'modal'),
 }.items()}

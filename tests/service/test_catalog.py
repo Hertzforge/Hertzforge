@@ -46,6 +46,7 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.create_sensors', 'project.set_filter', 'project.set_truncation',
          'project.expand_modes',
          'project.compare_time_histories', 'project.geometry_from_motion',
+         'project.orientations_from_motion',
          'project.remove_internal_nodes', 'project.octave_bands',
          'project.compute_element_stress', 'project.compare_element_stresses',
          'project.combine_sources', 'project.shape_profile',
@@ -70,7 +71,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
     assert opening == ['project.compare_element_stresses', 'project.compare_time_histories',
                        'project.compute_element_stress', 'project.create_sensors',
                        'project.expand_modes', 'project.geometry_from_motion',
-                       'project.octave_bands', 'project.remove_internal_nodes']
+                       'project.octave_bands', 'project.orientations_from_motion',
+                       'project.remove_internal_nodes']
 
 
 def test_an_object_param_lists_no_options_of_its_own(catalog):
