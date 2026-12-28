@@ -9509,6 +9509,21 @@
         "min_level": 1
       },
       {
+        "id": "project.orientations_from_motion",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "low",
+          "high",
+          "known",
+          "records",
+          "more",
+          "more_records",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.merge",
         "workspace": "signals",
         "params": [
