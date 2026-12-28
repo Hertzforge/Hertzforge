@@ -58,7 +58,7 @@ not read the way it has them.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -156,6 +156,10 @@ WEAK_RIGID = 0.98
 #: positions expected to be further off than this part of the distance between the two
 #: farthest sensors are warned of
 POOR_POSITION = 0.02
+#: a known node further than this part of that distance from where the data puts its sensor is
+#: named, and the result is not relied on: a position typed wrong, or one left at 0, 0, 0, is
+#: this far off, and so is a layout the data places badly
+WRONG_POSITION = 0.10
 #: the numbers the weaker motions hold must be this many times the positions fitted to
 #: them, or a layout fits whatever they are
 WEAK_SPARE = 2.0
@@ -301,7 +305,9 @@ class Recovered:
     `unclear` says six motions did not stand clear and the sensors were
     placed on the six strongest anyway, with why; `weak_rigid` is then
     how much of the three weaker motions is rigid motion of the layout,
-    and `relied` whether the positions rest on that or are a guess.
+    and `relied` whether the positions rest on that or are a guess. It is
+    False as well where the data puts a sensor far from its position in
+    the known geometry (`hold`).
 
     `framed` says the sensors are in the frame of a known geometry, at
     its size: `place` moved them onto three of its nodes that are not in
@@ -2241,7 +2247,9 @@ def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
     in `frames` is compared with its direction there (`Recovered.off`),
     and one that reads further than `AGREES` from it is said, as `turn`
     says it. Where the positions are a guess the directions are one too,
-    and neither is compared.
+    and neither is compared. A sensor the data puts further than
+    `WRONG_POSITION` from its node is said, and the result is then not
+    relied on.
 
     With no sensor of three axes every axis may be reversed at once
     (`Recovered.sense_open`), and nothing in the data says so. The channels
@@ -2296,6 +2304,17 @@ def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
                             if out.relied and one.reads_along(axis) @ frame[axis] < 0.0)
             one = replace(one, frame=frame.copy(), reversed=flipped)
         kept.append(one)
+    if out.from_node:
+        span = _span([one for one in out.sensors if one.placed])[0]
+        far = {node: gap / span for node, gap in out.from_node.items()
+               if gap > WRONG_POSITION * span}
+        if far:
+            out = replace(out, relied=False, notes=(
+                *out.notes, 'the positions are not to be relied on: the data puts '
+                + ', '.join(f'sensor {node} {share:.0%}' for node, share in far.items())
+                + ' of the distance between the two farthest sensors from its position in the '
+                'known geometry. A position there is wrong, or the data does not place the '
+                'sensors well. Clear the coordinates of a node to have it placed from the data'))
     return replace(out, sensors=tuple(kept),
                    held=tuple(one.node for one in kept if one.node in points and one.placed))
 
@@ -2345,8 +2364,8 @@ def assemble(recovered: Recovered) -> Any:
     system of its own at the node, named ``Sensor <node>``, whose rows
     are the sensor's X, Y and Z. Its length unit is the recovered one,
     or none when no size was given. A sensor that was turned and not
-    placed is at the origin, measured along the axes the data gives it,
-    and its node is in the geometry's `unplaced`.
+    placed has blank coordinates (`Geometry.blank_xyz`) and is drawn at
+    the origin, measured along the axes the data gives it.
     """
     from .geometry import Geometry
 
@@ -2365,20 +2384,5 @@ def assemble(recovered: Recovered) -> Any:
         cs_name=['', *(f'Sensor {one.node}' for one in sensors)],
         cs_type=np.zeros(count + 1, dtype=np.int64),
         cs_matrix=cs_matrix, length_unit=recovered.length_unit)
-    made.unplaced = {one.node for one in sensors if not one.placed}
+    made.blank_xyz = {one.node: 'xyz' for one in sensors if not one.placed}
     return made
-
-
-def without_position(geometry: Any, nodes: Collection[int]) -> list[int]:
-    """Those of the sensors' `nodes` whose position `geometry` does not
-    know: the ones it says so of (`Geometry.unplaced`). A geometry that
-    says it of none, as one made before it was kept or read from another
-    format, may hold the sensors Infer Orientations left at the origin
-    all the same, so in that one two or more sensors at the origin are
-    without a position: two are not in one place. One there alone is."""
-    if geometry.unplaced:
-        return [node for node in nodes if node in geometry.unplaced]
-    at = {int(node) for node, xyz in zip(geometry.node_id, geometry.node_xyz, strict=True)
-          if not np.any(xyz)}
-    left = [node for node in nodes if node in at]
-    return left if len(left) > 1 else []

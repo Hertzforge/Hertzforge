@@ -248,9 +248,11 @@ the project's `data_index`, as every imported file is.
                                    family it was made for, 'quads'}, where
                                    an empty group is listed (only when
                                    there are any)
-            unplaced               JSON, the ids of the nodes with no known
-                                   position, whose node_xyz is only where
-                                   they are drawn (only when there are any)
+            blank_xyz              JSON, {node id: its blank coordinates,
+                                   letters of 'xyz'}: a node with one has
+                                   no known position, and node_xyz is only
+                                   where it is drawn (only when there are
+                                   any)
     dsets   node_id, node_xyz, node_def_cs, node_disp_cs, node_color,
             cs_id, cs_name, cs_type, cs_matrix,
             elem_id, elem_type, elem_color, elem_conn_flat / _offsets,

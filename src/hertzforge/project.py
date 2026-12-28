@@ -2856,18 +2856,18 @@ class Project(dict):
             points = {int(node): xyz
                       for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
             shared, axes = self._known_nodes(held, recovered)
-            unplaced = motion_geometry.without_position(held, [one.node for one in
-                                                               recovered.sensors])
+            unplaced = held.without_position([one.node for one in recovered.sensors])
             if unplaced:
-                said = _not_placed_in(self.name_of(known), unplaced)
+                said = _blank_in(self.name_of(known), unplaced)
                 if len(shared) < 2:
                     raise ValueError(f'{said}. That leaves fewer than two known positions, and two '
-                                     'give the size: use a geometry that holds the positions, or '
-                                     'the time histories alone')
+                                     'give the size: type the coordinates of two or more, or '
+                                     'use the time histories alone')
                 they = 'it is' if len(unplaced) == 1 else 'they are'
                 recovered = replace(recovered, notes=(
                     *recovered.notes, f'{said}, so {they} placed from the data'))
-            # the axes such a sensor has there were read from data, not measured
+            # such a sensor is turned from this data as well as placed from it: the axes Infer
+            # Orientations gave it were read from data too, not measured
             points = {node: xyz for node, xyz in points.items() if node not in unplaced}
             axes = _own_axes({node: rows for node, rows in axes.items() if node not in unplaced})
             placed = motion_geometry.place(recovered, span=span, known=points, frames=axes,
@@ -2887,14 +2887,11 @@ class Project(dict):
     def _known_nodes(held: Geometry, recovered: Any) -> tuple[dict[int, Any], dict[int, Any]]:
         """Where `held` has the nodes of the sensors in `recovered`, and
         the X, Y and Z it measures each in, as rows. One whose position
-        it does not know (`motion_geometry.without_position`) has its axes
-        alone."""
-        from .core.motion_geometry import without_position
-
+        it does not know (`Geometry.without_position`) has its axes alone."""
         nodes = {one.node for one in recovered.sensors}
         points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
                   if int(node) in nodes}
-        unplaced = without_position(held, nodes)
+        unplaced = held.without_position(nodes)
         # a node in a cylindrical or spherical system is measured along that system's
         # directions at the node (`Geometry.displacement_axes`), compared as any turned
         # system is
@@ -14088,10 +14085,10 @@ def _own_axes(axes: Mapping[int, Any]) -> dict[int, Any]:
             if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
 
 
-def _not_placed_in(name: str, nodes: Sequence[int]) -> str:
+def _blank_in(name: str, nodes: Sequence[int]) -> str:
     listed = ', '.join(str(node) for node in nodes[:6]) + (', ...' if len(nodes) > 6 else '')
     return (f'{len(nodes)} sensor{"s" * (len(nodes) != 1)} ({listed}) '
-            f'{"has" if len(nodes) == 1 else "have"} no known position in {name}')
+            f'{"has" if len(nodes) == 1 else "have"} blank coordinates in {name}')
 
 
 def _reads_rigid_motion(project, obj):

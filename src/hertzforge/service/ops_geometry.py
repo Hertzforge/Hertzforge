@@ -251,7 +251,9 @@ def entity_rows(geometry: Any, kind: str, indices: Any) -> list[list[str]]:
         # in each node's placement system, as the column beside them says, an angle in
         # degrees (Brandon, 2026-11-11)
         xyz = np.zeros((0, 3)) if not len(indices) else geometry.node_local_xyz(indices)
-        return [[str(int(geometry.node_id[k])), *(_number(c) for c in xyz[n]),
+        blank = [geometry.blank_xyz.get(int(geometry.node_id[k]), '') for k in indices]
+        return [[str(int(geometry.node_id[k])),
+                 *('' if 'xyz'[axis] in blank[n] else _number(c) for axis, c in enumerate(xyz[n])),
                  str(int(geometry.node_def_cs[k])), str(int(geometry.node_disp_cs[k]))]
                 for n, k in enumerate(indices)]
     if kind == 'coordinate_systems':
@@ -908,9 +910,8 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
             geometry.renumber_node(row, _whole(text, 0))
         elif field in ('x', 'y', 'z'):
             # in the node's placement system (Brandon, 2026-11-11)
-            local = geometry.node_local_xyz([row])[0]
-            local['xyz'.index(field)] = _finite(text)
-            geometry.set_node_local_xyz(row, local)
+            geometry.set_node_coordinate(row, 'xyz'.index(field),
+                                         _finite(text) if text.strip() else None)
         elif field == 'placement_cs':
             # the same numbers in the other system, so the node moves to them
             geometry.set_node_placement(row, _whole(text))
@@ -1009,7 +1010,7 @@ def _snapshot(geometry: Any) -> dict[str, Any]:
     held['group_name'] = list(geometry.group_name)
     held['group_properties'] = dict(geometry.group_properties)
     held['group_solids'] = dict(geometry.group_solids)
-    held['unplaced'] = set(geometry.unplaced)
+    held['blank_xyz'] = dict(geometry.blank_xyz)
     held['elem_conn'] = [np.array(c, copy=True) for c in geometry.elem_conn]
     return held
 

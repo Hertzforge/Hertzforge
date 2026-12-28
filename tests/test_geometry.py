@@ -314,7 +314,7 @@ def test_equality_reads_what_a_native_save_keeps(tmp_path):
     mates.add(geo, (group, group), nodes[:2], nodes[2:4], name='seam')
     geo.view = View(eye=(0, -1, 0))
     geo.sensor_choices = {'A1': {'node': nodes[0]}}
-    geo.unplaced = {nodes[1]}
+    geo.blank_xyz = {nodes[1]: 'xyz'}
     geo.mass_properties = MassProperties((0.0, 0.0, 0.1))
 
     changes = [lambda g: g.group_name.__setitem__(0, 'other'),
@@ -325,7 +325,7 @@ def test_equality_reads_what_a_native_save_keeps(tmp_path):
                lambda g: g.mates.clear(),
                lambda g: setattr(g, 'view', None),
                lambda g: g.sensor_choices.clear(),
-               lambda g: g.unplaced.clear(),
+               lambda g: g.blank_xyz.clear(),
                lambda g: setattr(g, 'mass_properties', None)]
     for change in changes:
         other = copy.deepcopy(geo)
@@ -337,60 +337,76 @@ def test_equality_reads_what_a_native_save_keeps(tmp_path):
     assert hertzforge.Geometry.load(path) == geo
 
 
-def _unplaced():
-    geo = hertzforge.Geometry(node_id=[1, 2, 3], node_xyz=[[0, 0, 0], [0, 0, 0], [1, 0, 0]],
+def _blanked():
+    geo = hertzforge.Geometry(node_id=[1, 2, 3], node_xyz=[[0, 0, 0], [0, 0, 0], [1, 2, 3]],
                               length_unit='m')
-    geo.unplaced = {1, 2}
+    geo.blank_xyz = {1: 'xyz', 2: 'xyz'}
     return geo
 
 
-def test_a_node_given_a_position_is_no_longer_without_one():
-    geo = _unplaced()
-    geo.set_node_local_xyz(0, [0, 0, 0])      # said to be at the origin, where it was drawn
-    assert geo.unplaced == {2}
+def test_a_node_has_a_position_once_none_of_its_coordinates_is_blank():
+    geo = _blanked()
+    geo.set_node_coordinate(0, 0, 0.0)
+    geo.set_node_coordinate(0, 2, 0.5)
+    assert geo.blank_xyz[1] == 'y' and geo.without_position() == [1, 2]
+    geo.set_node_coordinate(0, 1, 0.25)
+    assert geo.without_position() == [2]
+    assert geo.node_xyz[0].tolist() == [0.0, 0.25, 0.5]
     geo.nodes[1].xyz = [0.0, 0.1, 0.0]
-    assert geo.unplaced == set()
+    assert geo.without_position() == []
+    geo.set_node_coordinate(2, 1, None)
+    assert geo.without_position() == [3] and geo.node_xyz[2].tolist() == [1.0, 2.0, 3.0]
+    geo.set_node_local_xyz(2, [4, 5, 6])
+    assert geo.without_position() == []
 
 
-def test_which_nodes_have_no_position_follows_their_ids():
-    geo = _unplaced()
+def test_a_radius_cleared_leaves_the_angle_as_it_was():
+    geo = hertzforge.Geometry(node_id=[1], node_xyz=[[0, 0, 0]], length_unit='m')
+    geo.set_node_placement(0, geo.add_coordinate_system(cs_type=1))
+    geo.set_node_local_xyz(0, [2.0, 30.0, 1.0])
+    geo.set_node_coordinate(0, 0, None)
+    assert geo.blank_xyz == {1: 'x'}
+    geo.set_node_coordinate(0, 0, 3.0)
+    assert geo.without_position() == []
+    np.testing.assert_allclose(geo.node_local_xyz()[0], [3.0, 30.0, 1.0])
+
+
+def test_blank_coordinates_follow_the_ids_of_their_nodes():
+    geo = _blanked()
     geo.renumber_node(0, 9)
-    assert geo.unplaced == {2, 9}
+    assert geo.blank_xyz == {2: 'xyz', 9: 'xyz'}
     geo.delete_nodes([9])
-    assert geo.unplaced == {2}
+    assert geo.blank_xyz == {2: 'xyz'}
 
 
-def test_a_merge_and_a_copy_keep_which_nodes_have_no_position():
+def test_a_merge_and_a_copy_keep_blank_coordinates():
     import copy
 
     from hertzforge.core.merge import merge
 
     other = hertzforge.Geometry(node_id=[11, 12], node_xyz=[[0, 0, 0], [0, 1, 0]],
                                 length_unit='m')
-    assert merge([_unplaced(), other]).unplaced == {1, 2}
-    assert copy.deepcopy(_unplaced()).unplaced == {1, 2}
+    assert merge([_blanked(), other]).blank_xyz == {1: 'xyz', 2: 'xyz'}
+    assert copy.deepcopy(_blanked()).blank_xyz == {1: 'xyz', 2: 'xyz'}
 
 
-def test_a_node_merged_with_one_that_has_a_position_has_it():
-    geo = _unplaced()
-    geo.unplaced = {1}
-    geo.merge_coincident_nodes(1e-6)
-    assert geo.num_nodes == 2 and geo.unplaced == set()
-    both = _unplaced()
-    both.merge_coincident_nodes(1e-6)
-    assert both.num_nodes == 2 and both.unplaced == {int(both.node_id[0])}
+def test_nodes_with_blank_coordinates_are_not_merged_for_being_drawn_at_one_point():
+    geo = _blanked()
+    assert geo.coincident_nodes(1e-6) == {}
+    geo.blank_xyz.clear()
+    assert geo.coincident_nodes(1e-6) == {2: 1}
 
 
-def test_a_file_from_before_positions_were_marked_opens_with_none_missing(tmp_path):
+def test_a_file_with_no_blank_coordinates_kept_opens_with_none(tmp_path):
     import h5py
 
     path = str(tmp_path / 'older.hforge')
-    _unplaced().save(path)
-    assert hertzforge.Geometry.load(path).unplaced == {1, 2}
+    _blanked().save(path)
+    assert hertzforge.Geometry.load(path).blank_xyz == {1: 'xyz', 2: 'xyz'}
     with h5py.File(path, 'a') as f:
-        holder = next(g for g in f.values() if 'unplaced' in g.attrs)
-        del holder.attrs['unplaced']
-    assert hertzforge.Geometry.load(path).unplaced == set()
+        holder = next(g for g in f.values() if 'blank_xyz' in g.attrs)
+        del holder.attrs['blank_xyz']
+    assert hertzforge.Geometry.load(path).blank_xyz == {}
 
 
 def test_delete_coordinate_system_reassigns_its_nodes():

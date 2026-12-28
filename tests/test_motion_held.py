@@ -60,18 +60,18 @@ def _same_places(found, expected):
 
 @pytest.mark.parametrize('missing', [(110,), (50, 60, 70, 80, 90, 100, 110)])
 def test_sensors_infer_orientations_did_not_place_are_placed_from_the_data(layout, tests, missing):
-    """One such sensor alone, or seven, is at the origin in the geometry made. As the known
+    """One such sensor alone, or seven, has blank coordinates in the geometry made. As the known
     geometry it gives what the nodes that were known give, and a note names the others."""
     nodes = [node for node in layout.nodes if node not in missing]
     project, names, made = _oriented(layout, tests, nodes)
-    assert project[made].unplaced == set(missing)
+    assert project[made].without_position() == list(missing)
     known = project.motion_sensors(*names, known='Known')
     found = project.motion_sensors(*names, known=made)
     assert known.held == tuple(nodes)
     _same_places(found, known)
     (note,) = set(found.notes) - set(known.notes)
-    assert note.startswith('1 sensor (110) has no known position in' if len(missing) == 1
-                           else '7 sensors (50, 60, 70, 80, 90, 100, ...) have no known')
+    assert note.startswith('1 sensor (110) has blank coordinates in' if len(missing) == 1
+                           else '7 sensors (50, 60, 70, 80, 90, 100, ...) have blank')
     assert note.endswith('placed from the data')
 
 
@@ -86,25 +86,44 @@ def test_a_node_really_at_the_origin_is_known_beside_one_without_a_position(layo
     names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
     project.add('Known', _on_the_origin(layout, FOUR, 10))
     made = project.orientations_from_motion(*names, known='Known')
-    assert 10 not in project[made].unplaced and not project[made].node_xyz[0].any()
+    assert 10 not in project[made].blank_xyz and not project[made].node_xyz[0].any()
     found = project.motion_sensors(*names, known=made)
     assert found.held == FOUR and not found.sensor(10).position.any()
     _same_places(found, project.motion_sensors(*names, known='Known'))
-    # and alone, in a geometry that says nothing of positions
+    # and in a geometry with no blank coordinates
     alone = _found(layout, tests, 'placed', _on_the_origin(layout, FOUR, 10))
-    assert alone.held == FOUR and not any('no known position' in one for one in alone.notes)
+    assert alone.held == FOUR and not any('blank' in one for one in alone.notes)
 
 
-def test_a_geometry_that_does_not_say_has_two_at_the_origin_as_not_known(layout, tests):
-    project, names, made = _oriented(layout, tests, FOUR)
-    project[made].unplaced = set()
-    found = project.motion_sensors(*names, known=made)
-    assert found.held == FOUR and any('no known position' in one for one in found.notes)
+def test_a_node_whose_coordinate_is_cleared_is_placed_from_the_data(layout, tests):
+    """A known node 20 cm off, once cleared, is where the data puts it, as if not known."""
+    geometry = layout.geometry((*FOUR, 50))
+    geometry.node_xyz[4] = geometry.node_xyz[4] + [0.2, 0.0, 0.0]
+    wrong = _found(layout, tests, 'placed', geometry)
+    assert wrong.held == (*FOUR, 50) and not wrong.relied
+    geometry.set_node_coordinate(4, 1, None)
+    found = _found(layout, tests, 'placed', geometry)
+    assert found.relied
+    _same_places(found, _found(layout, tests, 'placed', layout.geometry(FOUR)))
+
+
+@pytest.mark.parametrize('kind', ['placed', 'table'])
+def test_a_known_node_far_from_where_the_data_puts_it_is_named_and_not_relied_on(
+        layout, tests, kind):
+    right = _found(layout, tests, kind, layout.geometry())
+    assert right.relied and not any('not to be relied on' in note for note in right.notes)
+    geometry = layout.geometry()
+    row = list(geometry.node_id).index(110)
+    geometry.node_xyz[row] = 0.0           # with coordinates, so known, and not there
+    found = _found(layout, tests, kind, geometry)
+    assert 110 in found.held and not found.relied
+    (note,) = [note for note in found.notes if 'not to be relied on' in note]
+    assert 'the data puts sensor 110 ' in note and 'sensor 10 ' not in note
 
 
 def test_orientations_with_no_positions_are_refused_as_the_known_geometry(layout, tests):
     project, names, made = _oriented(layout, tests, None)
-    with pytest.raises(ValueError, match=r'have no known position in Table 0 Orientations\. That '
+    with pytest.raises(ValueError, match=r'have blank coordinates in Table 0 Orientations\. That '
                                          r'leaves fewer than two known positions'):
         project.motion_sensors(*names, known=made)
 
@@ -112,7 +131,7 @@ def test_orientations_with_no_positions_are_refused_as_the_known_geometry(layout
 def test_a_sensor_with_no_position_has_none_in_the_orientations_made_on_it(layout, tests):
     project, names, made = _oriented(layout, tests, FOUR)
     again = project.orientations_from_motion(*names, known=made)
-    assert project[again].unplaced == project[made].unplaced != set()
+    assert project[again].blank_xyz == project[made].blank_xyz != {}
 
 
 @pytest.mark.parametrize('kind', ['placed', 'table'])

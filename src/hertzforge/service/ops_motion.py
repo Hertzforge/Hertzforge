@@ -290,9 +290,9 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
                   'pass' if recovered.misfit <= POOR_MISFIT else 'warn'),
             v.row('Positions', 'not in the data, which holds three translations and no rotation: '
                   + (f'{placed} of {len(recovered.sensors)} sensors are at their nodes in {known}'
-                     + (', and the others at the origin' if placed < len(recovered.sensors)
+                     + (', and the others have blank coordinates' if placed < len(recovered.sensors)
                         else '') if known else
-                     'every sensor is at the origin. A geometry that holds the nodes gives them'),
+                     'every sensor has blank coordinates. A geometry that holds the nodes gives them'),
                   None, 'info' if placed == len(recovered.sensors) else 'warn')]
     if recovered.agree is not None:
         agreeing, compared = recovered.agree

@@ -195,13 +195,21 @@ on a grid to be read. **Apply** makes a geometry of every sensor, named for the 
 does not, or where there is none. A sensor's directions do not depend on where it is, so they are as
 good at the origin as at its node.
 
-The geometry keeps which of its sensors have no known position, and Infer Geometry does not take the
-origin as their place. When it is the known geometry selected, those sensors are placed from the
-data and a note names them. When that leaves fewer than two known positions, it is refused. Typing a
-coordinate of such a sensor in the node table gives it a position. A sensor that is really at the
-origin is known there like any other. A geometry read from another format, or made before this was
-kept, does not say which sensors have no position: in one of those, two or more sensors at the
-origin are taken as having none, and one alone as being there.
+A sensor with no known position has blank coordinates in that geometry, and is only drawn at the
+origin. With such a geometry as the known one, Infer Geometry places the sensors that have a blank
+coordinate from the data, names them in a note, and takes every other sensor as known, one at the
+origin included. When fewer than two known positions are left, it is refused. To have any other node
+placed from the data, clear one of its coordinates in the node table: open the cell, empty it and
+press Return. The node is still drawn where it was, and its sensor's directions are read from the
+data too. To clear several cells, select them, press Return, empty the cell that opens and press
+Return again. The Delete key removes the selected nodes and does not clear their cells. Typing the
+blank ones gives the node a position again. Blank coordinates are kept in an `.hforge` file; other
+formats have no place for them, and hold where the node is drawn. Rigid Check leaves out the
+channels of a node with a blank coordinate, and Merge Nodes leaves such a node alone.
+
+A known position that is wrong shows in the reading. The layout is fitted without the known nodes,
+so where the data puts a sensor is a check of its node: a sensor more than 10 % of the distance
+between the two farthest from its node is named, and the result is said not to be relied on.
 
 One such test is one motion, and two tests are two. Both are refused with the singular values drawn,
 as is a test that turns the structure as much as it moves it, which Infer Geometry reads.

@@ -536,7 +536,7 @@ def test_orientations_with_no_geometry_are_drawn_on_a_grid_and_made_at_the_origi
     said = _rows(reading)
     assert said['Sensors'][0].startswith('11 turned, not placed: 5 of three axes')
     assert said['Positions'] == (('not in the data, which holds three translations and no '
-                                  'rotation: every sensor is at the origin. A geometry that '
+                                  'rotation: every sensor has blank coordinates. A geometry that '
                                   'holds the nodes gives them'), 'warn')
     assert said['Frame'][1] == 'warn' and said['Mirror image'] == ('settled', 'pass')
     assert said['Not created'] == ('Apply adds the geometry', 'info')
@@ -560,7 +560,7 @@ def test_orientations_take_the_known_nodes_and_leave_the_rest_at_the_origin(
     said = _rows(reading)
     assert said['Positions'] == (('not in the data, which holds three translations and no '
                                   'rotation: 5 of 11 sensors are at their nodes in Layout, and '
-                                  'the others at the origin'), 'warn')
+                                  'the others have blank coordinates'), 'warn')
     assert said['Frame'] == (('fitted to Layout: 12 of 12 channels read within 15 degrees of '
                               'their directions there'), 'pass')
     *_views, reading = run(table_project, TURNED, keep=True, known='Layout', **TABLE)
@@ -876,18 +876,28 @@ def test_the_forms_open_on_a_few_lines_and_the_guides_hold_the_rest():
     assert 'click or drag the arrow' in OP.summary
 
 
-def test_a_position_typed_for_a_sensor_that_had_none_is_known(table_project, monkeypatch):
+def test_the_node_table_shows_blank_coordinates_and_takes_them(table_project, monkeypatch):
     from hertzforge.service import ops_geometry
 
     made = table_project.orientations_from_motion('Table X', 'Table Y', 'Table Z', known='Layout')
     geometry = table_project[made]
-    first, second, *_others = (one for one in geometry.node_id.tolist() if one in geometry.unplaced)
-    without = set(geometry.unplaced)
-    edit = {'geometry': made, 'kind': 'nodes', 'entity': first, 'field': 'x', 'value': '0'}
+    first, *_others = geometry.without_position()
+    row = geometry.node_id.tolist().index(first)
+
+    def typed(column, value):
+        views = ops_geometry.set_entity_cell(table_project, {
+            'geometry': made, 'kind': 'nodes', 'row': row + 1, 'column': column, 'value': value})
+        return views[1]['rows'][row][1:4]
+
+    was = dict(geometry.blank_xyz)
     with monkeypatch.context() as refusing:
         refusing.setattr(geometry, 'validate', lambda: int('not valid'))
         with pytest.raises(Exception, match='is not a number'):
-            ops_geometry.set_entity(table_project, edit)
-    assert geometry.unplaced == without, 'an edit that is refused changes nothing'
-    ops_geometry.set_entity(table_project, edit)
-    assert geometry.unplaced == without - {first} and second in geometry.unplaced
+            typed('x', '0')
+    assert geometry.blank_xyz == was, 'an edit that is refused changes nothing'
+    assert typed('x', '0') == ['0', '', '']
+    assert first in geometry.without_position()
+    typed('y', '0.5')
+    assert typed('z', '0') == ['0', '0.5', '0'] and first not in geometry.without_position()
+    assert typed('y', ' ') == ['0', '', '0'] and first in geometry.without_position()
+    assert geometry.node_local_xyz([row])[0].tolist() == [0.0, 0.5, 0.0], 'drawn where it was'

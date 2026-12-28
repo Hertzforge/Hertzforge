@@ -150,7 +150,7 @@ class EntityRow:
             value = str(value)
         column[self._row] = value
         if attr == 'node_xyz':
-            geometry.unplaced.discard(int(geometry.node_id[self._row]))
+            geometry.blank_xyz.pop(int(geometry.node_id[self._row]), None)
 
     def __repr__(self) -> str:
         parts = []
