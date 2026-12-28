@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.6` and the analysis service `1.9`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `2.0`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -252,6 +252,10 @@ The analysis service's `1.9` added the view `scatter`, also among the `outputs` 
 catalog may declare, the optional member `element_map` of a `shape3d`, the operations
 `project.compute_element_stress`, `project.compare_element_stresses` and
 `project.orientations_from_motion`, and `find_note` in the state of a fit.
+The analysis service's `2.0` added the operation `project.align_layout` and took out of
+`project.geometry_from_motion` the params that moved to it: `known`, `model`, `slides`, `x`, `y`, `z`,
+`seen`, `handle` and `slide_by`. An `op.run` that names one of them is refused. Infer Geometry reads the
+signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1770,7 +1774,7 @@ operation's) or another of a shape set's views (`id` starting `show.`), and `sel
 `self.`). A row that cannot run has `ready` false and a `reason` to show, including one whose operation
 would refuse what the selection holds, as far as that can be told with nothing typed. A row may be listed `under` another, by that row's id: the setting or the reading it works from (Compute PSDs under Averaging, Resample under Resample View, the breakpoint acts under Edit Spec), and the shell draws it under that row, which opens and closes. A row is put under another only while that other can run. A row with `open` shows what is under it to start with. Rows that go together and have no action to sit under are under a row of kind `group`, which is not an action and only opens; it stands where the first of its rows stood. They are `group.calculus` (Integrate, Differentiate), and with nothing selected `group.auto_compute` (the six computations by kind of test), `group.index`, `group.reports` and `group.new`. The acts every object has on itself and its group (Export, Units, Group Role, Name Group, Basis, Unlink, Recompute, Duplicate, Rename) are under `group.object`, the last row. A row without `modules` is
 offered in every module. `roles` names the object params the form still asks, because the objects selected could
-play more than one part (Infer Geometry takes a geometry as the known one, the shape, or both); its drop-downs offer the
+play more than one part (Align Layout takes a geometry as the one that holds the nodes or as the model drawn behind); its drop-downs offer the
 selected objects and blank, nothing else. `part`, the part of a geometry picked in the tree
 as `project.show` takes it, offers the operations on that part alone, each carrying `"part": true`,
 and none of the geometry's own: the shapes to build from on the Solids row, Edit and Add Group on

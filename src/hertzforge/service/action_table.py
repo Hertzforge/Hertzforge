@@ -100,6 +100,7 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'orientations_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
+    'align_layout': (('geometry',), 'Infer Geometry did not make it'),
     'rigid_body_check': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'project_onto_basis': (('shape_set',), 'It needs a second shape set'),
@@ -319,9 +320,18 @@ NEEDS_NODES = frozenset(('project.merge_coincident_nodes', 'project.mate_surface
 #: about what two objects picked together mean, so it is no reason to hint at a kind to add
 _ANY = 8
 
-#: object params that one object picked could fill either of, which only the user can say: the
-#: form asks, listing the objects picked and no others
-ROLES = {'project.geometry_from_motion': ('known', 'model')}
+
+def _roles(project: Any, op: Operation, names: list[str]) -> list[str]:
+    """The object params that more than one of the objects picked could fill, which only the
+    user can say: the form asks, listing the objects picked and no others. Aligning two
+    layouts read from motion, either could be the one that moves, and with a third geometry
+    either of the others could be the one that holds the nodes."""
+    if op.id != 'project.align_layout':
+        return []
+    layouts = [name for name in names if project[name].inferred is not None]
+    return ([*(['layout'] if len(layouts) > 1 else []), 'known', *(['model'] if len(names) > 2 else [])]
+            if len(layouts) > 1 or len(names) > 2 else [])
+
 
 #: takes objects of one type whatever its params list (`core.merge`), so it is offered on any two of one
 _ONE_TYPE = frozenset(('project.merge',))
@@ -850,9 +860,8 @@ SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
                                'project.geometry_from_motion',
                                'project.orientations_from_motion', 'project.rename_dofs'})
 #: of those, the ones that read their histories together and take one geometry beside
-#: them, as the param named: the nodes already placed (`Project.motion_sensors`)
-GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known',
-                   'project.orientations_from_motion': 'known'}
+#: them, as the param named: the nodes already placed (`Project.motion_orientations`)
+GEOMETRY_BESIDE = {'project.orientations_from_motion': 'known'}
 #: operations on one set of spectra that also take several picked together as one set, all PSDs
 #: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
 SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
@@ -909,10 +918,7 @@ def _several_row(op: Operation, names: list[str], kinds: list[str],
         fill['records'] = picks_text(records.get(names[0], []))
         fill['more_records'] = '\n'.join(picks_text(records.get(name, [])) for name in names[1:])
     # the preview draws the first history's first record, as it does for one picked whole
-    roles = ROLES.get(op.id, ()) if stage else ()
-    return _op_row(op, fill=fill, omit=[key for key in [*fill, *({'record'} & params)]
-                                        if key not in roles],
-                   **({'roles': list(roles)} if roles else {}))
+    return _op_row(op, fill=fill, omit=[*fill, *({'record'} & params)])
 
 
 def _merge_row(project: Any, op: Operation, names: list[str],
@@ -1123,9 +1129,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         if where == 'family' and any(p.name == 'family' for p in op.params):
             fill['family'] = str(part['id'])
         more: dict[str, Any] = {'part': True} if homes or beside else {}
-        if op.id in ROLES and 'geometry' in kinds:
-            more['roles'] = list(ROLES[op.id])
-            unasked = [name for name in unasked if name not in ROLES[op.id]]
+        if roles := _roles(project, op, names):
+            more['roles'] = roles
+            unasked = [name for name in unasked if name not in roles]
         if op.id in GROUPS_BESIDE:
             more.update(_reads(project, op, fill, verbs.picked_ids(part) if beside else []))
         if unasked:

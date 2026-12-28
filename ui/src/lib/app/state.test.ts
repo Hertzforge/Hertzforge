@@ -643,11 +643,11 @@ describe('a form with a Preview button', () => {
 	it('asks which selected object plays a part, and lists no other', async () => {
 		const { app, a } = withMesh();
 		const known = { name: 'known', label: 'Known geometry', type: 'enum', default: '', options_from: 'objects:geometry' };
-		const infer = { ...meshSolids, id: 'project.geometry_from_motion', title: 'Infer Geometry', params: [known] } as unknown as OperationDescriptor;
-		app.catalog = { operations: [infer] } as never;
+		const align = { ...meshSolids, id: 'project.align_layout', title: 'Align Layout', params: [known] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [align] } as never;
 		app.project.summary = { ...summary, objects: ['G', 'H'].map((name) => ({ ...summary.objects[0], name, kind: 'geometry' })) } as never;
 		app.project.selection = { ...app.project.selection, objects: ['G'] };
-		const filled = { ...row(infer), fill: { known: 'G' }, roles: ['known'] } as ActionRow;
+		const filled = { ...row(align), fill: { known: 'G' }, roles: ['known'] } as ActionRow;
 		await a.perform(filled);
 		expect(a.formOpen).toBe(true);
 		expect(a.formParams[0].options?.map((o) => o.value)).toEqual(['', 'G']);

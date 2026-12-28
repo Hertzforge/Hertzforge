@@ -205,6 +205,7 @@ def _merge_geometry(objects):
     # one frame, so the first view any of them was given still fits
     merged.view = next((obj.view for obj in objects
                         if obj.view is not None), None)
+    merged.blank_xyz = {node: blank for obj in objects for node, blank in obj.blank_xyz.items()}
     return merged
 
 

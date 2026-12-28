@@ -4,6 +4,7 @@ placed from responses the package computes itself (`demo.sensor_motion`)."""
 import numpy as np
 import pytest
 
+from hertzforge.core import geometry_alignment as ga
 from hertzforge.core import motion_geometry as mg
 from hertzforge.demo import barc, sensor_motion
 
@@ -23,6 +24,15 @@ def _some_nodes(project):
     return project.add('Four Known', Geometry(node_id=list(KNOWN),
                                               node_xyz=[truth[node] for node in KNOWN],
                                               length_unit='in'))
+
+
+def _aligned(project, names, known):
+    """What the histories give, moved onto the known nodes as Align Layout moves it."""
+    found = project.motion_sensors(*names)
+    layout = mg.assemble(found)
+    move = ga.align(layout, project[known])
+    assert not move.image_open and move.used == KNOWN
+    return mg._moved(found, move.rotation, move.scale, move.shift, length_unit=move.length_unit)
 
 
 def _worst(project, recovered):
@@ -122,25 +132,26 @@ def test_one_random_test_places_every_sensor(random_test):
     known = _some_nodes(project)
     history = project['BARC Random']
     assert set(history.ordinate_dim) == {'acceleration'} and len(history.response_dof) == 28
-    found = project.motion_sensors('BARC Random', known=known)
+    found = _aligned(project, ['BARC Random'], known)
     assert [len(one.axes) for one in found.sensors] == [3] * 5 + [2] * 4 + [1] * 5
     low, high = found.motion.band
     # below the first elastic mode, 191 Hz
     modes = np.asarray(project['BARC Modes'].frequency)
     assert modes[modes > 1.0][0] == pytest.approx(191.2, abs=0.5)
     assert low < 20 and 60 < high < 150
-    assert not found.image_open and found.length_unit == 'in' and not found.notes
+    assert found.length_unit == 'in' and not found.notes
     assert _worst(project, found) < 0.25e-3 and _axes_off(project, found) < 0.25
     assert found.misfit < mg.GOOD_MISFIT
 
 
 def test_the_geometry_made_draws_the_data_where_the_sensors_are(random_test):
     project = random_test
-    made = project.geometry_from_motion('BARC Random', known=sensor_motion.TRUE, name='Found')
+    made = project.geometry_from_motion('BARC Random', name='Found')
+    project.align_layout(made, sensor_motion.TRUE)
     geometry, truth = project[made], project[sensor_motion.TRUE]
     assert geometry.node_id.tolist() == list(sensor_motion.SENSORS)
     rows = truth.node_index(geometry.node_id)
-    # every node is known here, the one-axis sensors' too, so each is slid to its place
+    # every node is known here, the one-axis sensors' too, so each is put at its place
     np.testing.assert_allclose(geometry.node_xyz, truth.node_xyz[rows], atol=0.25e-3)
     assert not geometry.missing_dofs(project['BARC Random'].response_dof)
     project.remove(made)
@@ -157,16 +168,16 @@ def test_single_axis_tests_place_the_sensors_only_together(axis_tests):
     names = list(sensor_motion.AXIS_TESTS)
     known = _some_nodes(project)
     for picked in ([names[0]], [names[1]], [names[0], names[2]]):
-        guess = project.motion_sensors(*picked, known=known)
+        guess = project.motion_sensors(*picked)
         assert guess.unclear.startswith('six rigid motions do not stand clear')
         assert not guess.relied
-    five = project.motion_sensors(*names[:2], known=known)
+    five = _aligned(project, names[:2], known)
     assert five.unclear.startswith('six rigid motions do not stand clear') and five.relied
     truth = _truth(project)
     off = {one.node: np.linalg.norm(one.position - truth[one.node]) for one in five.sensors
            if not one.slides}
     assert max(off.values()) < 0.25e-3 and five.position_error < 0.25e-3
-    found = project.motion_sensors(*names, known=known)
+    found = _aligned(project, names, known)
     assert _worst(project, found) < 0.25e-3 and _axes_off(project, found) < 0.25
 
 
