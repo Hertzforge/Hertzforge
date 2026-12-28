@@ -43,6 +43,44 @@ def _axes(geometry, node):
     return np.array([geometry.dof_direction(f'{node}{axis}+') for axis in 'XYZ'])
 
 
+def test_sensors_infer_orientations_left_at_the_origin_are_placed_from_the_data(layout, tests):
+    """The orientations of table tests set in a geometry of four nodes have the other sensors at
+    the origin. As the known geometry they give what the four nodes give alone, and a note."""
+    project = Project()
+    names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
+    project.add('Four', layout.geometry(FOUR))
+    made = project.orientations_from_motion(*names, known='Four')
+    left = [int(node) for node, xyz in zip(project[made].node_id, project[made].node_xyz,
+                                           strict=True) if not xyz.any()]
+    assert len(left) == len(layout.nodes) - 4
+    four = project.motion_sensors(*names, known='Four')
+    found = project.motion_sensors(*names, known=made)
+    assert found.held == four.held == FOUR
+    for one in four.sensors:
+        np.testing.assert_allclose(found.sensor(one.node).position, one.position, atol=1e-3)
+    (note,) = set(found.notes) - set(four.notes)
+    assert note.startswith(f'{len(left)} sensors (50, 60, ')
+    assert note.endswith('so they are placed from the data')
+
+
+def test_orientations_with_no_positions_are_refused_as_the_known_geometry(layout, tests):
+    project = Project()
+    names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
+    made = project.orientations_from_motion(*names)
+    with pytest.raises(ValueError, match=r'are at the origin in Table 0 Orientations, where Infer '
+                                         r'Orientations puts a sensor with no known position\. '
+                                         r'That leaves fewer than two known positions'):
+        project.motion_sensors(*names, known=made)
+
+
+def test_one_known_node_at_the_origin_is_there(layout, tests):
+    geometry = layout.geometry(FOUR)
+    geometry.node_xyz[:] = geometry.node_xyz - geometry.node_xyz[0]
+    found = _found(layout, tests, 'placed', geometry)
+    assert found.held == FOUR and not found.sensor(10).position.any()
+    assert not any('at the origin' in note for note in found.notes)
+
+
 @pytest.mark.parametrize('kind', ['placed', 'table'])
 def test_a_known_node_keeps_its_place_and_coordinate_system(layout, tests, kind):
     """The geometry has node 10 a centimeter from where the data puts it and measures node

@@ -25,6 +25,7 @@ import re
 import types
 import warnings
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import numpy as np
@@ -2855,6 +2856,18 @@ class Project(dict):
             points = {int(node): xyz
                       for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
             shared, axes = self._known_nodes(held, recovered)
+            unplaced = _left_at_the_origin(shared)
+            if unplaced:
+                said = _not_placed_in(self.name_of(known), unplaced)
+                if len(shared) - len(unplaced) < 2:
+                    raise ValueError(f'{said}. That leaves fewer than two known positions, and two '
+                                     'give the size: use a geometry that holds the positions, or '
+                                     'the time histories alone')
+                recovered = replace(recovered, notes=(
+                    *recovered.notes, f'{said}, so they are placed from the data'))
+                points, shared, axes = ({node: value for node, value in given.items()
+                                         if node not in unplaced}
+                                        for given in (points, shared, axes))
             axes = _own_axes(axes)
             placed = motion_geometry.place(recovered, span=span, known=points, frames=axes,
                                            mirror=mirror, length_unit=held.length_unit)
@@ -14066,6 +14079,21 @@ def _own_axes(axes: Mapping[int, Any]) -> dict[int, Any]:
     turned: it keeps the axes the data gives it."""
     return {node: rows for node, rows in axes.items()
             if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
+
+
+def _left_at_the_origin(points: Mapping[int, Any]) -> list[int]:
+    """The nodes of `points` at the origin, where there is more than one. Infer Orientations puts
+    a sensor there when it has no position for it, and two sensors are not in one place. One node
+    alone at the origin is taken to be there: nothing says it is not. Nodes together anywhere else
+    are sensors on one block, numbered apart."""
+    at = [node for node, xyz in points.items() if not np.any(np.asarray(xyz, dtype=float))]
+    return at if len(at) > 1 else []
+
+
+def _not_placed_in(name: str, nodes: Sequence[int]) -> str:
+    listed = ', '.join(str(node) for node in nodes[:6]) + (', ...' if len(nodes) > 6 else '')
+    return (f'{len(nodes)} sensors ({listed}) are at the origin in {name}, where Infer '
+            'Orientations puts a sensor with no known position')
 
 
 def _reads_rigid_motion(project, obj):

@@ -195,6 +195,10 @@ on a grid to be read. **Apply** makes a geometry of every sensor, named for the 
 does not, or where there is none. A sensor's directions do not depend on where it is, so they are as
 good at the origin as at its node.
 
+Infer Geometry does not take the origin as the place of those sensors. When the known geometry
+selected has two or more of the sensors at the origin, they are placed from the data and a note
+names them. When that leaves fewer than two known positions, the geometry is refused.
+
 One such test is one motion, and two tests are two. Both are refused with the singular values drawn,
 as is a test that turns the structure as much as it moves it, which Infer Geometry reads.
 
