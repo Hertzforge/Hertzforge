@@ -1435,7 +1435,11 @@ def test_a_response_near_singular_still_gives_any_levels(controls, drives):
 
 
 def test_the_least_drive_through_a_response_near_singular_is_the_closed_form():
-    frf, levels = _near_singular(2, 2), np.random.default_rng(8).uniform(0.1, 10.0, (60, 2))
+    """On ten copies apart in the last digit, as another processor's arithmetic would be: drives
+    that used up `LEVELS_MET_DB` for a tenth less power were the answer on some and not others."""
+    rng = np.random.default_rng(8)
+    frf, levels = np.tile(_near_singular(2, 2), (10, 1, 1)), rng.uniform(0.1, 10.0, (60, 2))
+    frf, levels = frf * (1 + 2e-16 * rng.standard_normal(frf.shape)), np.tile(levels, (10, 1))
     for unit in (1.0, 1e-4, 445.0):
         units = np.array([1.0, unit])
         c, drives, _error = rm.minimum_drive_coherency(levels, frf * units)

@@ -2206,11 +2206,13 @@ def _trace(drives: np.ndarray) -> np.ndarray:
     return np.real(np.einsum('kii->k', drives))
 
 
-def _least_response(g: np.ndarray, size: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _least_response(g: np.ndarray, size: np.ndarray
+                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The drive matrices of `minimum_drive_coherency`, lines x drives x
     drives, where the response over the root of each level, `g`, has full row
-    rank, and the response to them, lines x n x n with ones on the diagonal;
-    not a number at a line where the arithmetic gives out.
+    rank, the response to them, lines x n x n with ones on the diagonal, and
+    which lines are shown to have the least power to 1 %; not a number at a
+    line where the arithmetic gives out.
 
     Every response matrix R then has its drives, B R B^H with B the inverse of
     `g`, so R is what is solved for: the least trace(B^H B R) over the R with
@@ -2221,27 +2223,36 @@ def _least_response(g: np.ndarray, size: np.ndarray) -> tuple[np.ndarray, np.nda
 
     `size`, lines x drives, is each drive's own response. Where the units of the
     drives leave the least power too small a share of the cost's largest term
-    for the arithmetic, R is the least with the drives scaled by it. A least
-    power under the rounding of that term is not seen here: the drives give the
-    levels, and their power bounds the least, for a solve in the drives."""
+    for the arithmetic, R is the least with the drives scaled by it.
+
+    What shows a power to be the least is the dual: no drives that give the
+    levels take less than the sum of the multipliers, less the rounding of the
+    cost's largest term. A least power under that rounding is not seen here:
+    the drives give the levels, and their power bounds the least, for a solve
+    in the drives."""
     lines, n, r = g.shape
     # an inverse by elimination comes out the same in any unit of a drive
     back = np.linalg.inv(g) if n == r else np.linalg.pinv(g, rcond=1e-15)
     out = np.full((lines, n, n), np.nan, dtype=np.complex128)
     left = np.arange(lines)
     ones = np.broadcast_to(np.eye(n, dtype=np.complex128), (lines, n, n))
+    shown = np.zeros(lines, dtype=bool)
     for scaled in (back, size[:, :, None] * back):
         price = _adjoint(scaled) @ scaled
         price = price / np.real(np.einsum('kii->k', price))[:, None, None]
         for gap, tolerance in ((1e-7, 1e-6), (1e-5, 1e-4), (1e-3, 1e-2)):
             if left.size:
-                _held, found, good = _centered(ones[left], np.full((left.size, n), -1.0),
-                                               np.ones(left.size), np.zeros(left.size), gap,
-                                               tolerance, price=price[left])
-                out[left[good]] = found[good]
+                held, found, good = _centered(ones[left], np.full((left.size, n), -1.0),
+                                              np.ones(left.size), np.zeros(left.size), gap,
+                                              tolerance, price=price[left])
+                done = left[good]
+                out[done] = coherency(found[good])
+                if scaled is back:
+                    cost = np.real(np.einsum('kij,kji->k', price[done], out[done]))
+                    bound = held[good].sum(axis=1) - n ** 2 * np.finfo(float).eps
+                    shown[done] = bound > 0.99 * cost
                 left = left[~good]
-    out = coherency(out)
-    return back @ out @ _adjoint(back), out
+    return back @ out @ _adjoint(back), out, shown
 
 
 def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
@@ -2295,9 +2306,10 @@ def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
     the levels on the diagonal, A = (g g^H)^-1, by the same barrier. It has the
     levels by its form, and the units enter only through A. Elsewhere each
     drive is scaled by its own response, which the units do not change. Where
-    either gives the levels they can be given: the power it takes then sets the
-    size of the penalty and the least power is found in the drives' own units,
-    or, where the arithmetic gives out, the answer had stands.
+    either gives the levels they can be given. Unless the dual shows the power
+    that takes to be the least, it then sets the size of the penalty and the
+    least power is found in the drives' own units, or, where the arithmetic
+    gives out, the answer had stands.
     Whether the levels can be given so does not hang on the units. The
     coherence and phase still do, since the power that is made least adds the
     drives in their units.
@@ -2339,26 +2351,29 @@ def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
     if at.size:
         found = np.full((at.size, *drives.shape[1:]), np.nan, dtype=np.complex128)
         response = np.empty((at.size, *between.shape[1:]), dtype=np.complex128)
-        full = np.zeros(at.size, dtype=bool)
+        full, shown = np.zeros(at.size, dtype=bool), np.zeros(at.size, dtype=bool)
         if g.shape[1] <= g.shape[2]:
             # as many drives as controls and none alike: every set of levels can
             # be given, so the response is solved for and the drives follow
             values = np.linalg.svd(g[at] / size[at, None, :], compute_uv=False)
             full = values[:, -1] > 1e-12 * values[:, 0]
-            found[full], response[full] = _least_response(g[at[full]], size[at[full]])
+            found[full], response[full], shown[full] = _least_response(g[at[full]], size[at[full]])
             full &= ~missed(found, g[at])
+            shown &= full
         rest = at[~full]
         found[~full] = (_least_drives(g[rest] / size[rest, None, :])
                         / (size[rest, :, None] * size[rest, None, :]))
         met = ~missed(found, g[at])
-        # they can: the least power in the drives' own units is under what this takes
-        again = _trace(found[met])
-        least = _least_drives(g[at[met]], again)
-        # less by under 1 % is no better answer than the response's, whose
-        # levels are exact: it is what `LEVELS_MET_DB` leaves of them
-        better = (~missed(least, g[at[met]])
-                  & (~full[met] | (_trace(least) < 0.99 * again)))
-        taken = np.flatnonzero(met)[better]
+        # they can: the least power in the drives' own units is under what this
+        # takes. Not looked for where this is shown to be the least: drives of
+        # less power are then only ones that use up `LEVELS_MET_DB`, which can
+        # be worth a tenth of the power, and rounding decides which are found
+        unsure = np.flatnonzero(met & ~shown)
+        again = _trace(found[unsure])
+        least = _least_drives(g[at[unsure]], again)
+        better = (~missed(least, g[at[unsure]])
+                  & (~full[unsure] | (_trace(least) < 0.99 * again)))
+        taken = unsure[better]
         found[taken], full[taken] = least[better], False
         # they cannot: the nearest, from whichever solve has an answer
         keep = ~met & np.isfinite(drives[at]).all(axis=(1, 2))
