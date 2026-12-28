@@ -280,11 +280,23 @@ SPARSE_EIGENSOLVER = 'block'
 #: twelve, 6 ms for forty-eight), while the Krylov dimension it needs
 #: to converge grows only slowly with the width (120 vectors at 8, 144
 #: at 12, 176 at 16, 288 at 32, for 32 modes of the same model); the
-#: product is flat from 8 to 16 and twelve is taken. The width must
-#: cover the multiplicity of a repeated eigenvalue, the six rigid modes
-#: of a free-free model above all, and a model asked for fewer modes
-#: than this still gets a block this wide.
+#: product is flat from 8 to 16 and twelve is taken. A run finds no more
+#: copies of a repeated eigenvalue than its block is wide, but for what
+#: round-off adds: twelve covers the six rigid modes of a free-free
+#: model, and a model with more copies is run again wider
+#: (`nearest_modes`). A model asked for fewer modes than this still gets
+#: a block this wide.
 LANCZOS_BLOCK = 12
+#: eigenvalues are one group, for the check that a block was wide enough
+#: for its copies, when their distances from the shift are within this
+#: share of each other. Modes that differ by less than a run's residual
+#: act as copies in it, and a run may stop at its floor with 1e-4
+#: (a hundred times `LANCZOS_RESIDUAL`); ten times that takes in every
+#: such group, and a group taken in without need costs one more run.
+SAME_EIGENVALUE = 1e-3
+#: a mode this near the frequency limit, as a share of the eigenvalue, is
+#: on it: a factorization may count it on either side
+ON_THE_LIMIT = 1e-6
 #: the block Lanczos stops when every mode asked for has a residual of
 #: the shift-inverted operator, |A x - theta x|_M / theta, below this,
 #: or when a step no longer halves the worst once it is under a
@@ -1132,6 +1144,14 @@ def polish_modes(stiffness: Any, mass: Any, sigma: float, vectors: np.ndarray,
     return eigenvalues[order], vectors[:, order], residuals[order]
 
 
+def _largest_group(distances: np.ndarray) -> int:
+    """The most of these distances from the shift that lie within
+    `SAME_EIGENVALUE` of one another."""
+    distances = np.sort(np.abs(distances))
+    ends = np.searchsorted(distances, distances * (1.0 + SAME_EIGENVALUE), side='right')
+    return int((ends - np.arange(len(distances))).max())
+
+
 def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: int,
                   solve: Callable[[np.ndarray], np.ndarray] | None = None,
                   ticker: Any = None) -> tuple[np.ndarray, np.ndarray]:
@@ -1140,7 +1160,18 @@ def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: i
     (K - sigma M): by block Lanczos (`block_lanczos_modes`), and by
     ARPACK (`scipy.sparse.linalg.eigsh`) when the block basis does not
     converge, with a warning, so a model is not left unsolved. `solve`
-    is the shifted solve ARPACK applies, `factor.solve` when omitted."""
+    is the shifted solve ARPACK applies, `factor.solve` when omitted.
+
+    A block Lanczos run holds, of an eigenvalue repeated more times than
+    its block is wide, only as many copies as the width: the Krylov
+    space of a start of p vectors meets each eigenspace in p directions
+    at most. Round-off brings in more, not reliably all, and the run
+    converges without a sign of the rest, higher modes standing in
+    their place. So a run that found a group of equal eigenvalues
+    (within `SAME_EIGENVALUE`) as large as its block is run again with a
+    wider one, until the largest group is smaller than the block and is
+    therefore whole, or the block is as wide as the count, which no
+    group among the modes asked for exceeds."""
     import warnings
 
     from scipy.sparse.linalg import LinearOperator, eigsh
@@ -1154,10 +1185,15 @@ def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: i
     # the block method (2026-10-19), ARPACK behind it
     if SPARSE_EIGENSOLVER != 'block':
         return arpack()
+    width = LANCZOS_BLOCK
     try:
-        eigenvalues, vectors, _claimed = block_lanczos_modes(
-            factor, mass, sigma, count, ticker=ticker)
-        return eigenvalues, vectors
+        while True:
+            eigenvalues, vectors, _claimed = block_lanczos_modes(
+                factor, mass, sigma, count, width, ticker=ticker)
+            group = _largest_group(eigenvalues - sigma)
+            if group < width or width >= count:
+                return eigenvalues, vectors
+            width = min(int(count), max(2 * width, group + width))
     except NotConverged as why:
         warnings.warn(f'the block Lanczos did not converge ({why}); '
                       'solving by ARPACK instead', stacklevel=3)
@@ -1287,7 +1323,9 @@ def block_lanczos_modes(factor: Any, mass: Any, sigma: float, count: int,
     about 1 s. LOBPCG with the factor as a preconditioner on K was
     tried first and failed on the free-free rigid modes; shift-invert
     Lanczos has no such case, since the shift puts the rigid modes
-    nearest it and a block wider than six finds all six.
+    nearest it and a block wider than six finds all six. An eigenvalue
+    with more copies than `width` comes back short of them, which
+    `nearest_modes` watches for.
 
     Parameters
     ----------
@@ -3237,6 +3275,7 @@ class Model:
         limit = (None if maximum_frequency is None
                  else (2.0 * np.pi * float(maximum_frequency)) ** 2)
         wanted = int(num_modes) if num_modes is not None else 24
+        counted = 0
         if limit is not None and num_modes is None:
             # Every mode up to a frequency: counted first, from the
             # signs of one more factorization (`sparse_solve.count_below`),
@@ -3253,7 +3292,8 @@ class Model:
             if ticker is not None:
                 ticker.busy()
             try:
-                wanted = count_below(reduced_k, reduced_m, limit, held=factor.memory) + 2
+                counted = count_below(reduced_k, reduced_m, limit, held=factor.memory)
+                wanted = counted + 2
             except (RuntimeError, FactorTooLarge):
                 pass
         while True:
@@ -3288,6 +3328,15 @@ class Model:
             expected = predicted_count(eigenvalues[:wanted], limit)
             wanted = (2 * wanted if expected is None
                       else max(wanted + 1, math.ceil(SEARCH_MARGIN * expected)))
+        # the count holds the answer too, not only the search's size: a
+        # solve short of it has missed modes, and nothing else would say so
+        found = int(np.count_nonzero(eigenvalues <= limit * (1.0 + ON_THE_LIMIT))) \
+            if counted else 0
+        if found < counted:
+            import warnings
+            warnings.warn(f'the solve found {found} modes up to {float(maximum_frequency):g} Hz '
+                          f'and the factorization counts {counted}: some are missing',
+                          stacklevel=3)
         # Polish: block inverse iteration with the shifted factor, each
         # step followed by Rayleigh-Ritz, until the residuals say the
         # modes are converged (`polish_modes`). What is left of the
