@@ -14,7 +14,7 @@ from typing import Any
 
 from ..core.derivation import DerivationRecord, since_issue
 from ..core.environment import Environment
-from ..core.wording import when_said
+from ..core.wording import day_said
 from .identity import MARGINS, _css_string
 
 
@@ -53,7 +53,7 @@ def superseded_by(record: DerivationRecord, objects: Mapping[str, Any]) -> tuple
 
 def superseded_words(revision: str, at: str) -> str:
     """`superseded by revision C on 2026-12-25`: the day alone, in the time zone of the reader."""
-    return f'superseded by revision {revision}' + (f' on {when_said(at).split(" ")[0]}' if at else '')
+    return f'superseded by revision {revision}' + (f' on {day_said(at)}' if at else '')
 
 
 def since_words(changed: Sequence[str]) -> str:
@@ -223,6 +223,16 @@ _LONG = '''@page { @bottom-right { content: "Page " counter(page) " of " counter
 .block.text code, section code, .block.text h2, section h2 { overflow-wrap: anywhere; }
 .block.text td[style*="right"], section td[style*="right"] { white-space: nowrap; }
 '''
+
+
+def number_css(report: Any) -> str:
+    """The page number of a run's report on each printed page (its first block asks, `numbered`): one
+    of several pages, passed on, is not whole without it. Empty for a report that numbers its own."""
+    if standing_words(report) or not any(
+            block.get('numbered') for block in getattr(report, 'blocks', ())):
+        return ''
+    return ('\n@page { @bottom-right { content: "Page " counter(page) " of " counter(pages); '
+            'font-size: 8pt; color: #1f2328; } }\n')
 
 
 def margin_css(report: Any) -> str:

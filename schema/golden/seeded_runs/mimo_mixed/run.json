@@ -1,6 +1,6 @@
 {
   "test": "mimo_mixed",
-  "run_uid": "20261225-233957-b828dc0e",
+  "run_uid": "20261227-011114-ba4f30ef",
   "run_id": "mimo-mixed-0001",
   "title": "Shaker Floor, not issued",
   "operator": "A. Operator",
@@ -51,15 +51,15 @@
   },
   "build": {
     "version": "0.1.54",
-    "commit": "d37cfe397",
+    "commit": "ca773603e",
     "dirty": true
   },
   "armed": {
-    "unix": 1798241997.15613,
+    "unix": 1798333874.16777,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798241997.297931,
+    "unix": 1798333874.208396,
     "utc_offset_s": -25200,
     "station_frame": 0
   },
@@ -107,6 +107,10 @@
       "kind": "mimo_mixed_drive_spectra"
     },
     {
+      "name": "control_trace",
+      "kind": "mimo_mixed_control"
+    },
+    {
       "name": "tone_levels",
       "kind": "mimo_mixed_tones"
     },
@@ -117,10 +121,6 @@
     {
       "name": "drive_levels",
       "kind": "mimo_mixed_drives"
-    },
-    {
-      "name": "control_trace",
-      "kind": "mimo_mixed_control"
     }
   ],
   "complete": true

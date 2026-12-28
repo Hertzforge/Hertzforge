@@ -77,7 +77,7 @@
 	{#if last}
 		<dl class="nums" data-testid="srs-last-numbers">
 			<div><dt>Level</dt><dd class="num">{db(last.commanded_db)}</dd></div>
-			<div><dt>Drive</dt><dd class="num">{formatNumber(last.drive_vpk, 4)} V pk{#if last.limit_scale < 1}<span class="sub"> scaled to {formatNumber(last.limit_scale * 100, 3)}%</span>{/if}</dd></div>
+			<div><dt>Drive</dt><dd class="num">{formatNumber(last.drive_vpk, 4)} V pk{#if last.limit_scale < 1}<span class="sub">{` scaled to ${formatNumber(last.limit_scale * 100, 3)}%`}</span>{/if}</dd></div>
 			<div><dt>Bands outside the alarm</dt><dd class="num">{outsideAlarm(last) ?? '-'}</dd></div>
 			<div><dt>Outside the abort</dt><dd class="num">{last.abort_bands ?? '-'}</dd></div>
 			<div><dt>Peak</dt><dd class="num">{n(last.peak_g, 4, 'g')}</dd></div>

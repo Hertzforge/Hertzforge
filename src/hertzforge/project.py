@@ -124,8 +124,18 @@ def type_rank(obj: Any) -> int:
 def describe(obj: Any) -> str:
     """A few words on what an object holds: its size, not its name.
 
-    A count of zero is left out of the text.
+    A count of zero is left out of the text. An object whose size cannot be
+    read has none said, so one of an odd shape never costs the summary of all
+    the others.
     """
+    try:
+        return _size_of(obj)
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+        return ''
+
+
+def _size_of(obj: Any) -> str:
+    """What `describe` says of an object."""
     if isinstance(obj, Geometry):
         counts = [(obj.num_nodes, 'node'),
                   (len(obj.elem_conn), 'element')]
@@ -146,10 +156,11 @@ def describe(obj: Any) -> str:
                 f'{len(obj.response_dof)} channel'
                 f'{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, SineSweepSpecification):
-        lo = min(tone.frequency.min() for tone in obj.tones)
-        hi = max(tone.frequency.max() for tone in obj.tones)
+        at = [value for tone in obj.tones if len(tone.frequency)
+              for value in (tone.frequency.min(), tone.frequency.max())]
+        span = f'{min(at):.4g}-{max(at):.4g} Hz, ' if at else ''
         return (f'{len(obj.tones)} tone{"s" * (len(obj.tones) != 1)}, '
-                f'{lo:.4g}-{hi:.4g} Hz, {len(obj.response_dof)} control '
+                f'{span}{len(obj.response_dof)} control '
                 f'channel{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, TimeComparison):
         counts = [(len(obj.pairs), 'pair'), (len(obj.abscissa), 'sample')]
@@ -1360,7 +1371,7 @@ class Project(dict):
         ValueError
             For part of an issue. Nothing is removed.
         """
-        self._check_no_issue_parted(names)
+        self.check_no_issue_parted(names)
         origins_of.about_to_lose(self, names)
         # a file's entry goes with the last object read from it, unless
         # an object still here was derived from one of them: a PSD
@@ -1386,8 +1397,23 @@ class Project(dict):
         for pair in [pair for pair in self.projections if set(pair) & set(names)]:
             del self.projections[pair]
 
-    def _check_no_issue_parted(self, names: Collection[str]) -> None:
-        """Refuse to remove part of an issue and leave the rest."""
+    def check_no_issue_parted(self, names: Collection[str]) -> None:
+        """Refuse to remove part of an issue and leave the rest.
+
+        Parameters
+        ----------
+        names : collection of str
+            The objects that would be removed together.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            For part of an issue: the message names what else to remove.
+        """
         for life, held in self.items():
             if not isinstance(held, Environment):
                 continue
@@ -3922,7 +3948,8 @@ class Project(dict):
                     max_breakpoints: int | None = _FIELD_BREAKPOINTS,
                     band_rule: str = _FIELD_BAND_RULE,
                     progress: Any = None,
-                    weight: Any = None, adder_db: Any = None) -> Any:
+                    weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit over a set of measured PSDs or SRSs and
         the straight-line envelope over it (`core.field_limit.derive`),
         without adding anything to the project.
@@ -3944,6 +3971,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -3957,7 +3987,7 @@ class Project(dict):
             limit = self.source_limit(
                 sources, records, statistic=statistic, coverage=coverage,
                 confidence=confidence, k=k, sigma_db=sigma_db, band=band,
-                weight=weight, adder_db=adder_db)
+                weight=weight, adder_db=adder_db, to_ends=to_ends)
             return fl.fit_envelope(limit, max_overshoot_db, rms,
                                    max_breakpoints=max_breakpoints,
                                    band_rule=band_rule, progress=progress)
@@ -3968,7 +3998,7 @@ class Project(dict):
             band=None if band is None else tuple(band),
             max_overshoot_db=max_overshoot_db, rms=rms,
             max_breakpoints=max_breakpoints, band_rule=band_rule,
-            progress=progress)
+            to_ends=to_ends, progress=progress)
 
     def source_limit(self, sources: Any, records: Sequence[int] | None = None,
                      *, statistic: str = 'tolerance',
@@ -3976,7 +4006,8 @@ class Project(dict):
                      confidence: float = _FIELD_CONFIDENCE,
                      k: float | None = None, sigma_db: float | None = None,
                      band: tuple[float, float] | None = None,
-                     weight: Any = None, adder_db: Any = None) -> Any:
+                     weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit alone over records of several sources, each
         with a weight and an uncertainty of its own
         (`core.profile_shape.sourced_limit`), without adding anything to the
@@ -3991,6 +4022,8 @@ class Project(dict):
         adder_db : mapping of str to float, optional
             Decibels of uncertainty added to a source's records, zero or
             more; none for a source not named.
+        to_ends : bool, default False
+            As `field_limit` takes it.
 
         Returns
         -------
@@ -4012,7 +4045,8 @@ class Project(dict):
                           for _ in range(1 if isinstance(each, tuple)
                                          else each.num_records)]
         return sourced_limit(
-            fl.gather(members, records, band=None if band is None else tuple(band)),
+            fl.gather(members, records, band=None if band is None else tuple(band),
+                      to_ends=to_ends),
             statistic, sources=per_record, coverage=coverage,
             confidence=confidence, k=k, sigma_db=sigma_db,
             weight=dict(weight or {}), adder_db=dict(adder_db or {}))
@@ -4033,7 +4067,8 @@ class Project(dict):
                              dof: str | None = None,
                              name: str | None = None,
                              progress: Any = None,
-                             weight: Any = None, adder_db: Any = None) -> str:
+                             weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> str:
         """Write the specification a set of measured PSDs or SRSs gives
         (Derive Specification): the limit over the set, the
         straight-line envelope over the limit, and `margin_db` added,
@@ -4058,6 +4093,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -4076,6 +4114,8 @@ class Project(dict):
                                in dict(held).items()]
                          for key, held in (('weight', weight),
                                            ('adder_db', adder_db)) if held})
+        if to_ends:
+            settings['to_ends'] = True
         fit = self.field_limit(sources, records, progress=progress,
                                **settings)
         spec = fit.specification(margin_db=margin_db, dof=dof)
@@ -8688,11 +8728,13 @@ class Project(dict):
         suggestion logic makes every choice (a peak already confirmed is
         not offered again unless a different shape is found there, as
         for a repeated pair). On the screen the person stops the loop;
-        here it stops when no peak left in the residual holds a tenth of
-        the measurement at its line (`suggest(modes_only=True)`), since
-        the rest is what fitted modes left behind, or at `limit`, and the
-        plate demonstration's cap is a worked example of choosing it.
-        The first suggestion is always taken.
+        here it stops when no peak left in the residual is taken for a
+        mode (`suggest(modes_only=True)`), since the rest is noise, what
+        fitted modes left behind and the tails of modes outside the band,
+        or at `limit`, and the plate demonstration's cap is a worked
+        example of choosing it. With only a few records noise can look
+        like a mode, so give a `limit` there. The first suggestion is
+        always taken.
 
         On the screen the zoom does the job of `bounds`: what is on the
         plot is what gets searched. A script has no plot, so it gives
@@ -9818,7 +9860,7 @@ class Project(dict):
                      'softening_above': softening_above}
             other = [key for key, value in given.items() if value is not None]
             if other:
-                raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
+                raise ValueError(f'a structure from FRFs takes no {" or ".join(other)}: '
                                  'it plays the FRFs as they are')
             return frf_plant(
                 held, self[table_name], force_per_volt=force_per_volt, records=records,
@@ -9827,8 +9869,8 @@ class Project(dict):
         given = {'records': records, 'block_frames': block_frames}
         other = [key for key, value in given.items() if value is not None]
         if other:
-            raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
-                             'that is a setting of a plant from FRFs')
+            raise ValueError(f'a structure from modes takes no {" or ".join(other)}: '
+                             'that is a setting of a structure from FRFs')
         if softening is not None and specification is None:
             raise ValueError('the softening is set by how far each mode moves at a '
                              "specification's full level; give the specification")
@@ -9901,7 +9943,9 @@ class Project(dict):
         run : str, optional
             The run record of the run the report is of, in a project that
             holds several: it is bound by name to what that run recorded
-            and to nothing another run did. A run of MIMO Sine, MIMO TWR
+            and to nothing another run did. Without it, and with no
+            group the Basis, the report is of the most recent run of a
+            test the template reports, and lists the others. A run of MIMO Sine, MIMO TWR
             or MIMO Mixed, which have no template of their own yet, is
             reported from its own record, with or without `run`.
 
@@ -9917,10 +9961,12 @@ class Project(dict):
             Report,
             bound_to,
             names_its_run,
+            names_the_other_runs,
             only_the_run,
             own_record_template,
             run_with_no_template,
             the_run,
+            without_other_tests,
         )
 
         builders = TEMPLATE_BUILDERS
@@ -9930,17 +9976,22 @@ class Project(dict):
             raise ValueError('a revision is of one specification: name it')
         if template in builders:
             own = run_with_no_template(self, template, run, self.object_groups)
+            chosen = run is not None
             run = own or run or the_run(self, template, self.object_groups)
             objects, groups = (only_the_run(self, run, self.object_groups) if run else
-                               (self, self.object_groups))
+                               without_other_tests(self, template, self.object_groups))
             build = own_record_template if own else builders[template]
             report = build(objects, object_groups=groups, **(
                 {} if specification is None else {'specification': specification}),
                 **({'revision': revision} if revision else {}))
-            if not own:
-                from .service.reports import TEMPLATE_LABELS
+            from .service.reports import TEMPLATE_LABELS, runs
 
+            if not own:
                 names_its_run(report, template, dict(TEMPLATE_LABELS)[template], objects, groups)
+            if run and not chosen and not any(
+                    group['role'] == 'Basis' for group in self.object_groups):
+                names_the_other_runs(report, self, template, run, dict(TEMPLATE_LABELS)['run'],
+                                     {each['name']: each['label'] for each in runs(self)})
             if run:
                 bound_to(report, objects, groups or ())
             if template in ('specify', 'specify_sheet') and name == 'Report':
@@ -10190,13 +10241,16 @@ class Project(dict):
         """
         from .report import findings, flash
         from .report.features import enabled
+        from .report.persons import unsettled
         from .report.skeleton import check
 
         report = self._report(name)
         if flash.FEATURE in enabled(report):
-            return flash.check(report, self, self.object_groups)
-        return [str(owed) for owed in findings.check(
-            report, check(report, self, self.object_groups))]
+            owed = flash.check(report, self, self.object_groups)
+        else:
+            owed = [str(each) for each in findings.check(
+                report, check(report, self, self.object_groups))]
+        return [*owed, *unsettled(report, self)]
 
     def report_flash(self, name: str, *, condition: str | None = None,
                      next_steps: str | None = None,
@@ -13026,7 +13080,7 @@ class Project(dict):
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,
-                'tailoring': tailoring_of(self, record),
+                'tailoring': tailoring_of(self, record, specification),
                 'chain': chain_of(self, record, specification), 'at_station': at_station}
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
@@ -14806,8 +14860,8 @@ def _derived_again(project, params):
     recipe: what `refresh` does when the set's levels have moved."""
     settings = {key: params[key] for key in (
         'statistic', 'coverage', 'confidence', 'k', 'sigma_db', 'band',
-        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db')
-        if key in params}
+        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db',
+        'to_ends') if key in params}
     fit = project.field_limit(params['sources'], params.get('records'),
                               **settings)
     return fit.specification(margin_db=params.get('margin_db', 0.0),

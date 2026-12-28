@@ -365,7 +365,7 @@ impl Service {
             run
         };
         let ctx = self
-            .mimo_shock_arm_context(&run, self.sender(conn).await)
+            .mimo_shock_arm_context(&run, self.operator(conn).await)
             .await?;
         if start {
             run.jobs
@@ -400,7 +400,7 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
@@ -421,7 +421,7 @@ impl Service {
         if !(v.state == State::Running && v.phase == "waiting") {
             return Err(mrun::wrong_state(&v, "A fire"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Fire { by, reply }, wait_for(&run))
             .await?;
@@ -439,7 +439,7 @@ impl Service {
             let Some(run) = inner.mimo_shock.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));
@@ -894,7 +894,7 @@ fn sim_plan(
         MethodError::named(
             ErrorCode::Refused,
             "arm_refused",
-            "The simulator plays a shock plant of 4 controls by 4 drives or 6 by 3; choose one \
+            "The simulator plays a shock structure of 4 controls by 4 drives or 6 by 3; choose one \
              in the station's simulator models or size the run to one.",
         )
     })?;
@@ -902,7 +902,7 @@ fn sim_plan(
         MethodError::named(
             ErrorCode::Refused,
             "arm_refused",
-            format!("No plant \"{name}\"."),
+            format!("No structure \"{name}\"."),
         )
     })?;
     let (n_in, n_d) = plant.dims();
@@ -921,7 +921,7 @@ fn sim_plan(
             ErrorCode::Refused,
             "arm_refused",
             format!(
-                "The simulator's plant \"{name}\" has {n_in} inputs and {n_d} drives; the table \
+                "The simulator's structure \"{name}\" has {n_in} inputs and {n_d} drives; the table \
                  has {inputs} enabled inputs and {drives} drives. Enable that many rows."
             ),
         )

@@ -44,7 +44,7 @@ use crate::law;
 use crate::limits::{FeasibilityReport, LimitTrip};
 use crate::metrics::{ConvergenceHistory, ConvergenceRecord, ErrorMetrics};
 use crate::player::{PlayWatch, ReferencePlayer, TwrPathCapabilities};
-use crate::reference::ReferenceWaveform;
+use crate::reference::{HighpassEffect, ReferenceWaveform};
 use crate::schedule::{Section, TwrLadderState, TwrRunMode};
 use crate::sysid::SysIdResult;
 use crate::trip::{TripKind, TwrTrip};
@@ -177,6 +177,8 @@ struct Prepared {
     section_s: f64,
     /// The prepared (post-prep, pre-section) reference - report/UI surface.
     prepared_reference: ReferenceWaveform,
+    /// What the high-pass did to the reference; `None` where none is set.
+    highpass: Option<HighpassEffect>,
 }
 
 /// The TWR run service over any [`ReferencePlayer`].
@@ -257,10 +259,13 @@ impl<P: ReferencePlayer> TwrService<P> {
         if let Some(linear) = config.prep.detrend {
             r = r.detrend(linear);
         }
+        let mut highpass = None;
         if let Some(hp) = config.prep.highpass_hz {
-            r = r
-                .highpass(hp)
+            let (filtered, effect) = r
+                .highpass_measured(hp)
                 .map_err(|e| TwrError::Waveform(e.to_string()))?;
+            r = filtered;
+            highpass = Some(effect);
         }
         if (config.prep.scale - 1.0).abs() > 0.0 {
             r = r
@@ -331,6 +336,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 r_full,
                 section_s,
                 prepared_reference: r,
+                highpass,
             },
             feasibility,
             override_ack: None,
@@ -488,7 +494,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             )),
             TwrState::CoherenceHold => Err(TwrError::State(
                 "coherence hold: system identification did not meet the coherence floor, so \
-                 the plant is not known and nothing may be driven from it. Adjust the sysid \
+                 the system is not known and nothing may be driven from it. Adjust the sysid \
                  drive/duration/band and RESET - the level verbs do not release this hold"
                     .into(),
             )),
@@ -2305,6 +2311,21 @@ impl<P: ReferencePlayer> TwrService<P> {
             refused: run.stats.refused,
             worst_call_ms: run.stats.worst_call_s * 1e3,
         })
+    }
+
+    /// What the high-pass did to the reference this run plays. Read only. `None`
+    /// where none is set.
+    pub fn highpass_effect(&self) -> Option<HighpassEffect> {
+        self.prepared.highpass
+    }
+
+    /// The peak of the full-level drive the identification predicts, volts, at the
+    /// review hold: the number [`Service::proceed`] checks against the ceiling in
+    /// AUTO. Read only. `None` without a plant.
+    pub fn predicted_full_level_vpk(&self) -> Option<f64> {
+        let plant = self.closed.as_ref()?.plant.as_ref()?;
+        let full = plant.full_level_drive(&self.prepared.target_full).ok()?;
+        Some(peak_abs(&full))
     }
 
     /// The peak of the drive in force at the present level, volts: what the

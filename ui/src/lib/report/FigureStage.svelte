@@ -9,7 +9,7 @@
 	import { onMount, tick } from 'svelte';
 	import type { ReportPageBlock, View } from '$lib/protocol/types';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
-	import { limitLook } from '$lib/viz/runLook';
+	import { levelLook, limitLook } from '$lib/viz/runLook';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
 	export interface FigureSetup {
@@ -81,7 +81,7 @@
 {#snippet pane(view: View)}
 	{#if view.view === 'spectrum'}
 		<!-- a picture has no cursor to read out and no button to copy it with -->
-		{@const looked = limitLook(view)}
+		{@const looked = levelLook(limitLook(view))}
 		<SpectrumPane view={looked.view} styles={looked.styles} showTitle={false} minHeight={120} readout={false} copyButton={false} />
 	{:else}
 		<ViewRenderer {view} showTitle={false} minHeight={120} whole />

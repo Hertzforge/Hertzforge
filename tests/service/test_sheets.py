@@ -262,6 +262,15 @@ def test_edit_specification_writes_cross_terms_and_bands_in_place(project, valid
     views = run(project, 'project.edit_specification', specification='Sheet',
                 symmetric='off', warning='-2, 4')
     assert 'free' not in rows(views[2])['Bands']['value']
+    # two sizes, as a test's setup has them, are the same band as with its sign
+    for typed in ('-2, 5', '2, 5'):
+        run(project, 'project.edit_specification', specification='Sheet', abort=typed)
+        spec = project['Sheet']
+        level = np.real(spec.ordinate[0][0])
+        assert 10 * np.log10(spec.limits['abort_lower'][0][0] / level) == pytest.approx(-2.0)
+        assert 10 * np.log10(spec.limits['abort_upper'][0][0] / level) == pytest.approx(5.0)
+    with pytest.raises(ProtocolError, match='under the level'):
+        run(project, 'project.edit_specification', specification='Sheet', abort='-6, -3')
 
 
 def test_a_prediction_is_entered_and_replaced(project, validate):

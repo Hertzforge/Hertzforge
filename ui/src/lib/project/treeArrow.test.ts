@@ -20,6 +20,6 @@ describe("a tree row's open/close arrow", () => {
 describe('an object with something to check', () => {
 	it('says so in words beside its name, with what it is on the pointer', () => {
 		const source = readFileSync(resolve(__dirname, '..', 'project/ProjectTree.svelte'), 'utf-8');
-		expect(source).toMatch(/\{#if o\.issue\}<span class="mark"[^>]*title=\{o\.issue\.message\}>to check<\/span>/);
+		expect(source).toMatch(/\{#if o\.issue\}<span class="mark tag"[^>]*title=\{o\.issue\.message\}>to check<\/span>/);
 	});
 });

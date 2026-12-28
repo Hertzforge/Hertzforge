@@ -45,14 +45,15 @@ def into(project: Any, path: str, notes: list[str] | None = None, **options: Any
     reader said of it (`io.ImportNote`) goes in `notes` where one is given."""
     if notes is None:
         return marked(project, project.import_file(path, **options), path)
-    from hertzforge.io import ImportNote
+    from hertzforge.io.notes import ImportNote, Routine, RoutineNote
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         added = marked(project, project.import_file(path, **options), path)
     for each in caught:
         if issubclass(each.category, ImportNote):
-            notes.append(str(each.message))
+            routine = issubclass(each.category, RoutineNote)
+            notes.append((Routine if routine else str)(each.message))
         else:
             warnings.warn_explicit(each.message, each.category, each.filename, each.lineno)
     return added

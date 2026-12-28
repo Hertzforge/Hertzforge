@@ -6,6 +6,7 @@
 	 * operator reviews every row (channel, role, unit, sensitivity, range, polarity, abort limits)
 	 * and applies it. Shown in the channel table and beside every test's Arm.
 	 */
+	import { tick, untrack } from 'svelte';
 	import type { AcquireState } from './store.svelte';
 	import { counted } from '$lib/viz/format';
 	import { reviewRows, restoredWords, type ApplyRow } from './tableHome';
@@ -24,10 +25,27 @@
 	const applyWhy = $derived(
 		!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to apply the table.' : acq.locked ? 'The table is locked while a run is live.' : null
 	);
-	let reviewing = $state(false);
+	const reviewing = $derived(acq.reviewing);
+	let box = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (!box) return;
+		const shown = untrack(() => acq);
+		untrack(() => shown.reviewShown++);
+		return () => void shown.reviewShown--;
+	});
+	let asks = untrack(() => acq.reviewAsks);
+	$effect(() => {
+		if (acq.reviewAsks === asks) return;
+		asks = acq.reviewAsks;
+		void tick().then(() => box?.scrollIntoView({ block: 'nearest' }));
+	});
+	// the next table is reviewed from its start
+	$effect(() => {
+		if (!restored) acq.reviewing = false;
+	});
 
 	async function apply() {
-		if (await acq.applyRestored()) reviewing = false;
+		if (await acq.applyRestored()) acq.reviewing = false;
 	}
 </script>
 
@@ -68,7 +86,7 @@
 {/snippet}
 
 {#if restored}
-	<div class="aq-notice warn restored" class:compact role="status" data-testid={compact ? 'arm-table-restored' : 'table-restored'} data-source={restored.source}>
+	<div bind:this={box} class="aq-notice warn restored" class:compact role="status" data-testid={compact ? 'arm-table-restored' : 'table-restored'} data-source={restored.source}>
 		<div class="grow">
 			<p class="line">
 				<span class="mark" aria-hidden="true">
@@ -106,9 +124,9 @@
 		<div class="aq-actions">
 			{#if reviewing}
 				<button class="btn primary sm" data-testid="restored-apply" disabled={!!applyWhy || acq.busy !== null} title={applyWhy ?? 'Apply this table: runs may then arm on it.'} onclick={apply}>Apply This Table</button>
-				<button class="btn ghost sm" data-testid="restored-cancel" onclick={() => (reviewing = false)}>Cancel</button>
+				<button class="btn ghost sm" data-testid="restored-cancel" onclick={() => (acq.reviewing = false)}>Cancel</button>
 			{:else}
-				<button class="btn sm" data-testid="restored-review-open" onclick={() => (reviewing = true)}>Review and Apply</button>
+				<button class="btn sm" data-testid="restored-review-open" onclick={() => (acq.reviewing = true)}>Review and Apply</button>
 			{/if}
 		</div>
 	</div>

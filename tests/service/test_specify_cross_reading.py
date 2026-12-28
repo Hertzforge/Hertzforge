@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from hertzforge.core import reference_matrix as rm
+from hertzforge.core.data import Psd
 from hertzforge.service import ops_specify_mimo as mimo
 from hertzforge.service import ops_specify_tailor as tailor
 from hertzforge.service.descriptors import REQUIRED
@@ -54,3 +56,14 @@ def test_suggest_follows_the_reading(project):  # noqa: F811
     nothing = mimo.suggest_cross_terms(project, {'source': 'Levels'})
     assert nothing['suggested'] is None and nothing['value'] == ''
     assert 'low-level run' in nothing['reason']
+
+
+def test_a_reference_of_many_pairs_draws_the_map_its_operation_declares():
+    names = [f'{k}Z+' for k in range(1, 7)]       # 15 pairs, past the 12 drawn as curves alone
+    f = np.array([20.0, 200.0, 2000.0])
+    levels = [np.full(3, 100.0 if a == b else 50.0) for a in names for b in names]
+    spec = Psd(f, np.array(levels, dtype=complex), [a for a in names for _b in names],
+               [b for _a in names for b in names], ordinate_dim='acceleration**2/frequency')
+    kinds = [each['view'] for each in tailor._drawn('Six', spec, 'measured')]
+    assert kinds.count('heatmap') == 1
+    assert set(kinds) <= set(FILL.outputs)

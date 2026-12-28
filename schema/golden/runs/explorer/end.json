@@ -3,7 +3,7 @@
   "run_id": "explorer-0001",
   "end": {
     "outcome": "operator_stop",
-    "message": "Stopped by Shell (controller): the controlled stop ramped the drive to 0 V.",
+    "message": "Stopped by Operator at Shell (controller): the controlled stop ramped the drive to 0 V.",
     "at_s": 4.0,
     "at_hz": 200,
     "vpk": 0.1,
@@ -77,7 +77,7 @@
     "stop": "operator",
     "end": {
       "outcome": "operator_stop",
-      "message": "Stopped by Shell (controller): the controlled stop ramped the drive to 0 V.",
+      "message": "Stopped by Operator at Shell (controller): the controlled stop ramped the drive to 0 V.",
       "at_s": 4.0,
       "at_hz": 200,
       "vpk": 0.1,

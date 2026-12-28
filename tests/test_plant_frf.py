@@ -258,7 +258,7 @@ def _changed(index, value):
     (lambda: _joined(_frfs(pairs=PAIRS[::2]),
                      _frfs(pairs=PAIRS[1::2], units=('m/s^2', 'V'))), {'force_per_volt': None},
      'a force at 1X, a voltage at 4Y.*not both'),
-    (_frfs, {'force_per_volt': None}, 'per unit force, so the plant needs the force'),
+    (_frfs, {'force_per_volt': None}, 'per unit force, so the structure needs the force'),
     (_frfs, {'force_per_volt': (1.0, 2.0, 3.0)}, 'one for each of the 2 drives'),
     (lambda: _changed((2, 7), np.nan), {}, r'record 3 \(3X\+ / 1X\+\) is not finite at 224 Hz'),
     (lambda: _changed((1, 0), np.inf), {}, r'record 2 \(2X\+ / 4Y\+\) is not finite at 0 Hz'),
@@ -285,7 +285,7 @@ def test_frfs_the_plant_cannot_be_built_from_are_refused_by_their_cause(frf, set
 def test_the_tables_own_refusals_are_the_modal_plants():
     with pytest.raises(ValueError, match='no enabled Drive row'):
         _plant(table=_table(drives=()))
-    with pytest.raises(ValueError, match='channel 1 has no type, so the plant cannot tell '
+    with pytest.raises(ValueError, match='channel 1 has no type, so the structure cannot tell '
                                          'what it reads; set its type$'):
         _plant(table=_table(channel_type=['', 'acceleration', 'force', '', ''],
                             unit=['', 'm/s^2', 'lbf', 'V', 'V']))
@@ -420,10 +420,10 @@ def test_the_project_builds_either_plant_and_refuses_the_other_ones_settings():
     assert list(project) == ['Modes', 'Measured', 'Channels'], 'no plant is kept in the project'
     for setting in ({'modes': [1]}, {'maximum_frequency': 500.0}, {'rigid_frequency': 2.0},
                     {'band_hz': 900.0}):
-        with pytest.raises(ValueError, match=f'a plant from FRFs takes no {next(iter(setting))}'):
+        with pytest.raises(ValueError, match=f'a structure from FRFs takes no {next(iter(setting))}'):
             project.simulation_plant('Measured', 'Channels', force_per_volt=1.0, **setting)
     for setting in ({'records': [0]}, {'block_frames': 64}):
-        with pytest.raises(ValueError, match=f'a plant from modes takes no {next(iter(setting))}'):
+        with pytest.raises(ValueError, match=f'a structure from modes takes no {next(iter(setting))}'):
             project.simulation_plant('Modes', 'Channels', force_per_volt=1.0, **setting)
     with pytest.raises(TypeError, match="'Channels' is not a shape set or FRFs"):
         project.simulation_plant('Channels', 'Channels', force_per_volt=1.0)

@@ -769,6 +769,19 @@ function windowErrors(out: FieldErrors, w: WindowDraft, at: string) {
 	if (w.off_s !== null) need(out, at, w.off_s);
 }
 
+/** Each part whose alarm band is as wide as its abort band on a side, or wider: the run would abort there with no alarm before it. */
+export function localWarnings(d: Pick<MixedDraft, 'floor' | 'tones' | 'bands'>): FieldErrors {
+	const out: FieldErrors = {};
+	const look = (key: string, p: { alarm_db: BandDb; abort_db: BandDb }) => {
+		const sides = (['below', 'above'] as const).filter((_, i) => p.alarm_db[i] >= p.abort_db[i]);
+		if (sides.length) add(out, key, `The alarm is no narrower than the abort: ${sides.map((s) => `${p.abort_db[s === 'below' ? 0 : 1]} dB ${s}`).join(', ')}. The run would abort with no alarm before it. Type a narrower alarm.`);
+	};
+	look('profile.alarm_db', d.floor);
+	d.tones.forEach((t, i) => look(`tones.${i}.alarm_db`, t));
+	d.bands.forEach((b, i) => b.own_bands && look(`bands.${i}.alarm_db`, b));
+	return out;
+}
+
 /**
  * Fields that hold no number, an id that is not one, two parts of one id, a
  * follower with no part to follow, too many tones or bands, a drive ceiling or abort not given, a

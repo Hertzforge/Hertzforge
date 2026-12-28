@@ -119,6 +119,27 @@ def test_a_tab_file_with_no_header_takes_its_rising_first_column_as_time(tmp_pat
     assert any('names no unit: read as seconds, 5120 samples' in n for n in notes)
 
 
+def test_a_line_not_understood_as_the_names_is_named(tmp_path):
+    path, _ = _csv(tmp_path, header='foo;;bar"baz,,,')
+    history, notes = _read(path)
+    assert history.num_records == 2
+    (left,) = [n for n in notes if 'left out' in n]
+    assert 'line 1 was left out' in left and 'foo;;bar"baz,,' in left
+    assert 'a name for each of the 3 columns' in left and 'import the file again' in left
+    # a preamble over names that were read is no loss of them
+    path, _ = _csv(tmp_path, preamble='some words\n', name='named.csv')
+    _history, notes = _read(path)
+    assert not any('left out' in n for n in notes)
+
+
+def test_how_a_clean_time_column_was_read_is_routine(tmp_path):
+    path, _ = _csv(tmp_path, decimals=6)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        read_delimited(path)
+    assert caught and all(issubclass(w.category, hertzforge.io.notes.RoutineNote) for w in caught)
+
+
 def test_a_semicolon_file_with_a_decimal_comma(tmp_path):
     t, a, f = _signal(64)
     rows = [f'{ti:.9f};{ai:.6f};{fi:.6f}'.replace('.', ',')
@@ -556,3 +577,24 @@ def test_a_time_s_column_is_the_clock(tmp_path):
         warnings.simplefilter('ignore')
         history = read_delimited(str(path))
     assert history.sample_rate == pytest.approx(12800.0)
+
+
+@pytest.mark.parametrize('offset, first', [(0.0, 0.0), (-4.42e-13, 0.0), (-0.25, -0.25), (2e-6, 2e-6)])
+def test_a_first_time_off_zero_by_rounding_alone_is_zero(tmp_path, offset, first):
+    # times written to 9 places at 4096 samples per second, whose fitted start came out at -4e-13 s,
+    # and a start that is really offset, by as little as 0.8 % of a sample
+    t = offset + np.arange(20000) / 4096.0
+    path = _write(tmp_path, 'Time (s),Accel (g)\n' + ''.join(f'{x:.9f},{k % 7}\n' for k, x in enumerate(t)))
+    history, _notes = _read(path)
+    start = float(history.abscissa[0])
+    assert start == 0.0 if first == 0.0 else start == pytest.approx(first, abs=1e-9)
+    assert history.ordinate.shape[1] == 20000
+
+
+@pytest.mark.parametrize('offset, first', [(-1e-13, 0.0), (0.01, 0.01), (-1e-7, -1e-7)])
+def test_a_stored_clock_starts_at_zero_only_where_arithmetic_is_all_it_is_off(offset, first):
+    from hertzforge.io.channel_records import clock as even_clock
+
+    time = offset + np.arange(1000) / 4096.0
+    clock, _notes = even_clock(time, 'the clock', reach=1e-15)
+    assert float(clock[0]) == pytest.approx(first, abs=0.0 if first == 0.0 else 1e-12)

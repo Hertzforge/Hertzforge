@@ -387,6 +387,15 @@ export function mixedLevelStatus(s: MixedState | null, live: MixedLiveHead | nul
 	return { mark: 'control', text: phase === 'full_level' ? `Every part at full level, ${db(level)}` : `Every part at ${db(level)}`, tone: 'pass' };
 }
 
+/**
+ * The controller's own words that the parts came in before the floor had equalized, or null. Its
+ * log alone says so: the floor's row reads "Equalized" once it settles later.
+ */
+export function floorLateWords(log: readonly { kind: string; text: string }[]): string | null {
+	const said = log.find((e) => e.text.toLowerCase().includes('the floor did not equalize'))?.text;
+	return said ? `${said[0].toUpperCase()}${said.slice(1).replace(/\.$/, '')}.` : null;
+}
+
 /** One part's measured value against its target: "1.21 g against 1.19 g, +0.15 dB". */
 export function partErrorWords(row: Pick<MixedPartRow, 'measured' | 'target' | 'error_db' | 'unit'>): string | null {
 	if (row.measured === null || row.target === null) return null;

@@ -507,7 +507,9 @@ impl Service {
             }
             run
         };
-        let ctx = self.twr_arm_context(&run, self.sender(conn).await).await?;
+        let ctx = self
+            .twr_arm_context(&run, self.operator(conn).await)
+            .await?;
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -516,7 +518,7 @@ impl Service {
             let ack = match ack {
                 Some(words) => Some(Signed {
                     words,
-                    by: self.sender(conn).await,
+                    by: self.operator(conn).await,
                 }),
                 None => None,
             };
@@ -530,7 +532,7 @@ impl Service {
 
     pub(super) async fn twr_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
@@ -554,7 +556,7 @@ impl Service {
     pub(super) async fn twr_iterate(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "An iteration", false)?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Iterate { by, reply }, wait_for(&run))
             .await?;
@@ -564,7 +566,7 @@ impl Service {
     pub(super) async fn twr_play(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "Playback", false)?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs
             .ask(|reply| Cmd::Play { by, reply }, wait_for(&run))
             .await?;
@@ -596,7 +598,7 @@ impl Service {
         };
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "A level change", true)?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let level = run
             .jobs
             .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
@@ -616,7 +618,7 @@ impl Service {
         if !matches!(v.state, State::Running | State::Review) {
             return Err(trun::wrong_state(&v, "Freezing the law"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.jobs.send(Cmd::Freeze { frozen, by })?;
         Ok(json!({"frozen": frozen}))
     }
@@ -628,7 +630,7 @@ impl Service {
             let Some(run) = inner.twr.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));
@@ -657,7 +659,7 @@ impl Service {
         if v.state == State::Held {
             let by = {
                 let inner = self.inner.lock().await;
-                inner.session.client_name(conn.id, &conn.peer)
+                inner.session.operator_name(conn.id, &conn.peer)
             };
             run.shared.add_log(
                 "note",

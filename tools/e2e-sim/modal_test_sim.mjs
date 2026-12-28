@@ -330,6 +330,17 @@ async function keysOnScreen(a) {
 	});
 }
 
+/** The key written on each verb's button, and whether a person sees it there. */
+async function keysOnButtons(a) {
+	return a.evaluate(() => [['accept', 'Enter or A'], ['reject', 'Backspace or R'], ['undo', 'U'], ['previous', '←'], ['next', '→'], ['arm', 'Space']].map(([id, key]) => {
+		const el = document.querySelector(`[data-testid="mt-${id}"] .keys`);
+		if (!el) return { id, text: 'none', seen: false };
+		const r = el.getBoundingClientRect();
+		const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return { id, text: el.textContent.trim(), seen: el.textContent.trim() === key && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && !!at && el.contains(at) };
+	}));
+}
+
 /** Record every wording of the state line from now on, so a short state is not missed. */
 async function watchStateWords(a) {
 	await a.evaluate(() => {
@@ -590,8 +601,9 @@ async function impact(theme, full) {
 	check('every line of the Keys card is on screen at 1440 by 900', k900.lines.length >= 5 && k900.lines.every((l) => l.seen) && !k900.scrolled, k900.lines.map((l) => `${l.text}@${l.bottom}${l.seen ? '' : ' (cut)'}`).join('; '));
 	await a.setViewportSize({ width: 1280, height: 800 });
 	await a.waitForTimeout(400);
-	const k800 = await keysOnScreen(a);
-	check('every line of the Keys card is on screen at 1280 by 800', k800.lines.length >= 5 && k800.lines.every((l) => l.seen), k800.lines.map((l) => `${l.text}@${l.bottom}${l.seen ? '' : ' (cut)'}`).join('; '));
+	// In a short window the card gives its room to the points, and each key stands on its own button.
+	const k800 = await keysOnButtons(a);
+	check('every key is on its button, on screen, at 1280 by 800', k800.every((k) => k.seen), k800.map((k) => `${k.id} ${k.text}${k.seen ? '' : ' (not seen)'}`).join('; '));
 	const e800 = await endOnScreen(a);
 	check('End Test is on screen at 1280 by 800', e800.seen, e800.at);
 	await a.screenshot({ path: path.join(SHOTS, 'modal_test_keys_1280x800.png') });

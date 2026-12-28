@@ -121,8 +121,9 @@ from .channel_records import (
     renamed,
     rising,
     settle,
+    start_of,
 )
-from .notes import ImportNote
+from .notes import Routine, noted
 from .refusals import DamagedFile
 from .sniffing import text_head
 
@@ -791,8 +792,10 @@ def _line_within(values: np.ndarray, reach: np.ndarray, at: np.ndarray | None = 
     index = bounded if at is None else np.asarray(at)[bounded]
     # the margin is for the arithmetic: a value exactly half a unit away
     # is still what rounding can do, and a tie is common (1/5120 s ends in a
-    # 5 at the tenth place)
-    margin = reach[bounded] * (1.0 + 1e-9) + 8.0 * np.spacing(np.abs(values[bounded]))
+    # 5 at the tenth place). It is that of the largest value for them all: the line is worked out
+    # over every one, and a time beside zero, after a start before it, has next to none of its own
+    margin = reach[bounded] * (1.0 + 1e-9) + 8.0 * np.spacing(
+        np.abs(values[bounded]).max(initial=0.0))
     low, high = values[bounded] - margin, values[bounded] + margin
 
     def hull(heights: np.ndarray, sign: float) -> list[int]:
@@ -900,7 +903,7 @@ def _rows_not_there(time: np.ndarray, reach: np.ndarray, stated_rate: float | No
         raise ValueError(
             f'rows look to be missing, {digits(float(steps.max()))} s of them, and its times are '
             'too coarse to say how many; state the sample rate')
-    return replace(grid, sample_rate=1.0 / step, start=start)
+    return replace(grid, sample_rate=1.0 / step, start=start_of(start, step, float(time[0])))
 
 
 #: how many of a record's gaps its note places; the rest are counted
@@ -957,8 +960,8 @@ def _even_time(time: np.ndarray, rows: Sequence[tuple[int, str]],
                              f'{layout.columns[column]})') from None
         exact, refusal = False, error
     if exact:
-        return (float(time[0]),
-                float((time[-1] - time[0]) / (len(time) - 1)), 0.0, None)
+        step = float((time[-1] - time[0]) / (len(time) - 1))
+        return start_of(float(time[0]), step, float(time[0])), step, 0.0, None
     # the even step that fits every time best, not the one through the
     # first and last: those two are rounded like the rest, and over a
     # short record their rounding moved the rate by hundredths of a hertz
@@ -991,7 +994,7 @@ def _even_time(time: np.ndarray, rows: Sequence[tuple[int, str]],
     # above is not that line: on a step just over a whole unit it can sit
     # almost a unit from a time, with the rounding entirely honest
     if _line_within(time, printed / 2.0):
-        return start, step, float(off.max()), None
+        return start_of(start, step, float(time[0])), step, float(off.max()), None
     if missing and (grid := laid_out()) is not None:
         return grid.start, 1.0 / grid.sample_rate, 0.0, grid
     raise ValueError(
@@ -1152,7 +1155,18 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
     if len(values) < 2:
         raise ValueError(f'{name} holds {len(values)} data row'
                          f'{"s" * (len(values) != 1)}; a time history needs two')
-    notes = []
+    notes: list[str] = []
+    if not layout.names_line and (over := [
+            n for n in range(1, layout.data_line) if n not in (layout.units_line, layout.rate_line)
+            and not _blank(lines[n - 1], layout.delimiter)]):
+        text = lines[over[-1] - 1].strip()
+        count = len(layout.columns)
+        notes.append(
+            (f'line {over[0]} was' if len(over) == 1 else
+             f'{len(over)} lines above the data were') + ' left out, and the channels are named by '
+            f'their columns: line {over[-1]} holds {text[:60] + "…" if len(text) > 60 else text}, '
+            f'which is not a name for each of the {count} columns. Correct it and import the file '
+            'again to have the names')
     if short:
         notes.append(f'{len(short)} row{"s" * (len(short) != 1)} shorter than the '
                      f'header (the first on line {short[0]}): the cells missing '
@@ -1162,8 +1176,8 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
     if time_column is None:
         time_index = layout.time_column
         if time_index is not None and not layout.names_line:
-            notes.append('column 1 rises in an even step and the file names no '
-                         'columns: read as time')
+            notes.append('column 1 rises in an even step and no line of the file was read as the '
+                         'names of its columns: read as time')
     elif time_column is False:
         time_index = None
     elif time_column is True:
@@ -1185,6 +1199,8 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
     grid = None
     if time_index is not None:
         column = layout.columns[time_index]
+        # one with no name is "column 1", which is said once
+        clock = f'the time column {column}' if layout.names_line else column
         unit = time_unit or layout.units[time_index]
         if unit:
             if dimension_of(unit) != 'time':
@@ -1240,19 +1256,20 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
                 whole = plain_rate(rate, step * (count - 1), float(printed)) \
                     if np.isfinite(printed) else None
                 if whole is not None:
-                    notes.append(f'the time column {column} steps at {rate:.12g} samples per '
-                                 f'second as printed, which is {whole:g} to within the rounding '
-                                 'of its times: read as that')
+                    notes.append(Routine(
+                        f'{clock} steps at {whole:g} samples per second to within the rounding '
+                        'of its times: read as that'))
                     rate = whole
             if stated_rate is None and not unit:
-                notes.append(f'the time column {column} names no unit: read as '
+                notes.append(f'{clock} names no unit: read as '
                              f'seconds, {rate:.6g} samples per second')
             if rounding:
-                notes.append(f'the time column {column} was rounded when it was '
-                             f'written, and its times sit up to {rounding:.3g} s off '
-                             'an even step, within that rounding: read as an even '
-                             f'{rate:.6g} samples per second')
-                if uneven == 'missing' and gapped(time):
+                doubted = uneven == 'missing' and gapped(time)
+                notes.append((str if doubted else Routine)(
+                    f'{clock} was rounded when it was written, and its times sit up to '
+                    f'{rounding:.3g} s off an even step, within that rounding: read as an even '
+                    f'{rate:.6g} samples per second'))
+                if doubted:
                     steps = np.diff(time)
                     long_steps = int(np.sum(steps >= 1.5 * np.median(steps)))
                     notes.append(f'{long_steps:,} of the steps of {column} are longer than the '
@@ -1324,7 +1341,7 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
         comment=[f'column {k + 1} of {name}' for k in indices])
     notes += declare(history, labels, settled, name, None if grid is None else grid.gaps)
     for note in notes:
-        warnings.warn(ImportNote(f'{name}: {note}'), stacklevel=2)
+        warnings.warn(noted(name, note), stacklevel=2)
     return history
 
 

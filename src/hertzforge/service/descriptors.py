@@ -28,7 +28,7 @@ ParamType = Literal['number', 'integer', 'enum', 'boolean', 'string']
 #: Records, Export, the averaging settings) says `everywhere`.
 Workspace = Literal['acquire', 'simulate', 'signals', 'sysid', 'random', 'shock', 'transient',
                     'sine', 'modal', 'geometry', 'specify', 'report']
-ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table', 'bars']
+ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'heatmap', 'table', 'bars']
 
 #: marks a param with no default: the request must give it
 REQUIRED = object()
@@ -157,6 +157,10 @@ class Param:
     #: another name a request may send it under: a screen that settles a finding sends who and why
     #: by one pair of names, whichever operation settles it
     also: str = ''
+    #: a text that names a file or folder on the service's machine, or several: an agent may name
+    #: them only inside the data folder (`agent_paths`). Every such param says so, and no other is
+    #: held to it for its name. It changes nothing a client is sent
+    path: bool = False
 
     def __post_init__(self) -> None:
         source = self.options_from
@@ -214,9 +218,9 @@ class Param:
         param's default."""
         unit, label = self.unit, self.label
         if self.dimension is not None:
-            from hertzforge.units import DEFAULT_SYSTEM, SYSTEMS
+            from hertzforge.units import DEFAULT_SYSTEM, as_read
 
-            shown = SYSTEMS[system or DEFAULT_SYSTEM.name].label_text(self.dimension)
+            shown = as_read(system or DEFAULT_SYSTEM.name).label_text(self.dimension)
             unit = None if unit is None else shown
             label = label.replace('[m]', f'[{shown}]')
         out: dict[str, Any] = {'name': self.name, 'label': label, 'type': self.type}

@@ -11,6 +11,7 @@ import { MIMO_TWR_TOPICS, type MimoTwrData, type MimoTwrSubscribeResult } from '
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { FramePlot, ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
+import { atWaveform, waveformHome, type RecordGrid } from '../twr/waveformHome';
 import { channelPlotId, MTWR_SCREEN, mtwrSubscription, type MtwrChannels } from './mtwrLayout';
 
 export const MTWR_TEST_TYPE = 'mimo_twr';
@@ -35,10 +36,12 @@ export type RunChannels = () => MtwrChannels | null;
 
 export class MtwrViewsState extends PulseScreenState<MimoTwrData, MimoTwrSubscribeResult> {
 	private readonly currentRun: CurrentRun;
+	private readonly grid: () => RecordGrid | null;
 
-	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined, channels: RunChannels = () => null) {
+	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined, channels: RunChannels = () => null, grid: () => RecordGrid | null = () => null) {
 		super(control, { ...MTWR_HOOKS, feed: { method: 'mimo_twr.subscribe', topic: MIMO_TWR_TOPICS.data, params: (plots, rate) => mtwrSubscription(plots, rate, channels()) } }, opts, null);
 		this.currentRun = currentRun;
+		this.grid = grid;
 	}
 
 	/**
@@ -62,6 +65,8 @@ export class MtwrViewsState extends PulseScreenState<MimoTwrData, MimoTwrSubscri
 	}
 
 	override views(id: string): View[] {
-		return this.frame(id)?.views ?? [];
+		const home = waveformHome(this.grid());
+		const views = this.frame(id)?.views ?? [];
+		return home ? views.map((v) => atWaveform(v, home)) : views;
 	}
 }

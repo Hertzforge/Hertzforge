@@ -226,7 +226,7 @@ impl DaemonConfig {
             "sim" | "ni" | "dt9837" => {}
             other => {
                 return Err(ConfigError::Invalid(format!(
-                    "`station` must be \"sim\" (the HERTZFORGE-SIM physics plant), \"ni\" \
+                    "`station` must be \"sim\" (the HERTZFORGE-SIM simulated structure), \"ni\" \
                      (the NI-DAQmx station) or \"dt9837\" (the DT9837A station); got {other:?}."
                 )))
             }

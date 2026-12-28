@@ -85,6 +85,15 @@ async function impactLive(accept: 'auto' | 'manual' = 'auto', averages = 3) {
 }
 
 describe('the Modal Test store', () => {
+	it('says what the DOFs lack before Proceed is pressed', async () => {
+		const { modal } = await screen();
+		expect(modal.missing).toMatch(/a reference and another a response/);
+		dofs(modal, [[1, 1, 'Z+', 'reference']]);
+		expect(modal.missing).toMatch(/a channel a response/);
+		dofs(modal, [[3, 2, 'Z+', 'response']]);
+		expect(modal.missing).toBeNull();
+	});
+
 	it('modal test sets each DOF through the channel table and refuses a setup with no reference', async () => {
 		const { modal, acq } = await screen();
 		await modal.checkSetup();

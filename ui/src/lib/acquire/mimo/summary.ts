@@ -4,6 +4,7 @@
  * the stores hold.
  */
 
+import { asSentence } from '$lib/forms/told';
 import { counted } from '$lib/viz/format';
 import type { LawEntry, MimoReferenceResult, MimoValidation } from '$lib/protocol/mimo';
 import type { SetupStatus } from '../actions';
@@ -16,6 +17,13 @@ export interface SectionSummary {
 	missing: string[];
 	errors: number;
 	warnings: number;
+}
+
+/** What a section of the setup has against it, and its first error in words where that is known. */
+export interface Count {
+	errors: number;
+	warnings: number;
+	first?: string;
 }
 
 export interface SummaryInputs {
@@ -32,14 +40,17 @@ export interface SummaryInputs {
 	lawsLoaded: boolean;
 	/** The dry run for the setup as it stands, or null. */
 	check: MimoValidation | null;
-	counts: Record<MimoSection, { errors: number; warnings: number }>;
+	counts: Record<MimoSection, Count>;
+	/** Each section's errors in words, each once: where a count names no first error, the first of these is said. */
+	reasons?: Partial<Record<MimoSection, string[]>>;
 	setupStatus: SetupStatus;
 	/** A run chosen to start from a stored model, and whether the service holds the one entered; absent: it identifies. */
 	model?: { ready: boolean } | null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const fixWords = (n: number) => `Fix the ${n === 1 ? 'error' : `${n} errors`} here.`;
+/** The first error in its own words, which says more than where it is, and how many there are besides. */
+const fixWords = ({ errors: n, first: named }: Count, reasons: string[] = [], first = named ?? reasons[0]) => (first ? `${asSentence(first)}${n > 1 ? ` ${n - 1} more here.` : ''}` : `Fix the ${n === 1 ? 'error' : `${n} errors`} here.`);
 
 const METHOD_WORDS: Record<MimoDraft['reference']['method'], string> = {
 	import: 'Imported',
@@ -60,7 +71,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		if (!c.drives.length) missing.push('Give an output the Drive role.');
 		if (x.space.kind === 'virtual' && x.space.from === 'operator' && !d.space.dofs.length) missing.push('Name the degrees of freedom for virtual control.');
 		const n = x.counts.channels.errors;
-		if (n > 0) missing.push(fixWords(n));
+		if (n > 0) missing.push(fixWords(x.counts.channels, x.reasons?.channels));
 		const space = x.space.kind === 'physical' ? 'physical control' : `virtual control, ${plural(x.space.dofs.length, 'degree of freedom', 'degrees of freedom')}`;
 		out.push({
 			section: 'channels',
@@ -89,8 +100,10 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		else if (r && !r.ok && r.psd.violations > 0 && r.psd.repair && !r.psd.repair_accepted) missing.push('Accept the repair, or change the pairs that cannot hold.');
 		if (method === 'rigid' && !x.space.response) missing.push('Give the sensor geometry; the fit sets the six degrees of freedom.');
 		if (r?.ok && r.labels.length && r.labels.length !== x.labels.length) missing.push(`The reference has ${counted(r.labels.length, 'row')} and the test controls ${x.labels.length}; they must match.`);
+		// it is built on the channels: with those wrong it waits, and is not complete
+		if (!r && !x.refBusy && method !== 'import' && method !== 'field' && x.counts.channels.errors > 0) missing.push('It is built once the channels are right.');
 		const n = x.counts.reference.errors;
-		if (n > 0 && !missing.length) missing.push(fixWords(n));
+		if (n > 0 && !missing.length) missing.push(fixWords(x.counts.reference, x.reasons?.reference));
 		out.push({ section: 'reference', title: 'Reference', state, missing, errors: n, warnings: x.counts.reference.warnings });
 	}
 
@@ -99,7 +112,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		const missing: string[] = [];
 		if (x.model && !x.model.ready) missing.push('Load the stored model.');
 		const n = x.counts.identification.errors;
-		if (n > 0) missing.push(fixWords(n));
+		if (n > 0) missing.push(fixWords(x.counts.identification, x.reasons?.identification));
 		const i = d.identification;
 		out.push({
 			section: 'identification',
@@ -120,7 +133,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 			section: 'schedule',
 			title: 'Schedule',
 			state: `${plural(s.levels.length, 'level', 'levels')}, ${s.mode === 'auto' ? 'automatic' : 'manual'}; full level ${full ? `${full.db} dB` : '-'}${s.mode === 'auto' ? (s.full_level_s > 0 ? ` for ${s.full_level_s} s` : ', runs until stopped') : ''}`,
-			missing: n > 0 ? [fixWords(n)] : [],
+			missing: n > 0 ? [fixWords(x.counts.schedule, x.reasons?.schedule)] : [],
 			errors: n,
 			warnings: x.counts.schedule.warnings
 		});
@@ -134,7 +147,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		else if (!law) missing.push('Choose a control law.');
 		if (x.check?.law && !x.check.law.admitted) missing.push('The chosen law does not admit this test; choose another, or change its parameters.');
 		const n = x.counts.control.errors;
-		if (n > 0) missing.push(fixWords(n));
+		if (n > 0) missing.push(fixWords(x.counts.control, x.reasons?.control));
 		out.push({
 			section: 'control',
 			title: 'Control',
@@ -154,7 +167,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 			section: 'limits',
 			title: 'Limits',
 			state: `Aborts at ${c.lines_out_as === 'percent' ? `${c.max_lines_out_percent}% of ${what}` : plural(c.max_lines_out, what.slice(0, -1), what)} out${d.virtual_limits.length ? `; ${plural(d.virtual_limits.length, 'virtual limit', 'virtual limits')}` : ''}`,
-			missing: n > 0 ? [fixWords(n)] : [],
+			missing: n > 0 ? [fixWords(x.counts.limits, x.reasons?.limits)] : [],
 			errors: n,
 			warnings: x.counts.limits.warnings
 		});

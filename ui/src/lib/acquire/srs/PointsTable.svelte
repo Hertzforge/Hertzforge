@@ -59,13 +59,14 @@
 	<tbody>
 		{#each rows as row, i (i)}
 			<tr>
-				{#each columns as c (c.key)}
+				{#each columns as c, k (c.key)}
 					<td class="num">
 						<NumberField
 							id="{testid}-{i}-{c.key}"
 							label="Row {i + 1}, {c.label.toLowerCase()}"
 							compact
 							step={c.step}
+							digits={k ? 4 : undefined}
 							value={row[c.key] as unknown as number}
 							onchange={(v) => ((row as unknown as Record<string, number>)[c.key] = v ?? NaN)}
 							errors={errs(`${prefix}.${i}.${c.key}`)}

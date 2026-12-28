@@ -473,7 +473,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                    'name': 'Second'}),
     'edit_series_test': ('tailor', {'series': 'Series', 'test': 'Spec', 'axis': 'Z',
                                     'levels': '-12: 60, 0: 600'}),
-    'set_series_terms': ('tailor', {'series': 'Series', 'on_drifted': 'person'}),
+    'set_series_terms': ('tailor', {'series': 'Series', 'on_drifted': 'step'}),
     'sign_test_series': ('tailor', {'policy': 'Policy', 'series': 'Series',
                                     'phase': 'before_measuring', 'by': 'A. Person'}),
     'build_series_envelope': ('tailor', {'policy': 'Full', 'series': 'Series'}),

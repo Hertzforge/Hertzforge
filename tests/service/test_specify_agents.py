@@ -119,7 +119,8 @@ def test_every_operation_that_changes_a_project_records_who_chose():
                             'project.remove_environment_source',
                             'project.import_files',   # brings in files, and chooses nothing
                             # marks on the record itself, offered at Screen
-                            'project.detect_shocks', 'project.set_shock'}
+                            'project.detect_shocks', 'project.set_shock',
+                            'project.remove_shock'}
     edits = {op for op in SPECIFY if OPS[op].edits and agent_levels.OPERATIONS[op] is not None}
     inside = {op for op in SPECIFY if 'derivation' in {p.name for p in OPS[op].params}}
     assert edits - inside - keeps_it_itself - named_in_the_journal == SERIES - {
@@ -652,6 +653,19 @@ def test_a_re_run_keeps_what_a_person_decided_and_accepted(ranged, agent):
     assert ranged['Record'].steps[-1]['params']['full_scale'] == 0.0
 
 
+def test_an_agents_re_run_keeps_the_name_of_the_person_who_decided(ranged):
+    scr.act(ranged, 'spike', 'mask', by='A. Person', why='A connector was bumped')
+    for _twice in range(2):
+        again(ranged, 'helper')
+        step = ranged['Record'].steps[-1]
+        assert step['operation'] == scr.APPLY
+        assert 'Decided by A. Person: A connector was bumped.' in step['note']
+        assert 'Decided by helper' not in step['note']
+        assert 'agent helper, which screened the record again' in step['note']
+    again(ranged)
+    assert 'helper' not in ranged['Record'].steps[-1]['note']
+
+
 def test_an_agent_cannot_lose_a_persons_screen_with_its_copy(ranged):
     before = blocking(ranged)
     held = ranged['Flight Screened']
@@ -791,6 +805,9 @@ def judged(recipe, project=None, run=None, agent=None, **parameters):
     out = acting.running_as(agent, recipes.request, 'recipe.run', params, project)
     assert project is None or (hashes(project), list(project.journal)) == before
     assert recipes.request('recipe.verify', {'verdict': out}) == {'genuine': True}
+    # none fails without a reason
+    unsaid = [each for each in out['checks'] if each['result'] == 'fail' and not each.get('why')]
+    assert not unsaid and (out['verdict'] == 'pass' or out['reasons']), (unsaid, out['reasons'])
     return out
 
 
@@ -944,8 +961,16 @@ def test_a_tailored_revision_is_held_to_its_policy():
     assert said['verdict'] == 'pass', said['checks']
     assert any(each['criterion'] == 'notch_in_policy' for each in said['checks'])
     step = next(each for each in p[name].steps if each['operation'] == 'project.tailor_notches')
-    p[step['produced'][0]['name']].ordinate[:] *= 0.5
-    assert failed(judged('specify.tailored_in_policy', p, derivation=name)) == {'as_worked_out'}
+    made = step['produced'][0]['name']
+    p[made].ordinate[:] *= 0.5
+    said = judged('specify.tailored_in_policy', p, derivation=name)
+    assert failed(said) == {'as_worked_out'} and 'by no step' in ' '.join(said['reasons'])
+    p[made].ordinate[:] *= 2.0
+    tailor.run(p, 'project.set_breakpoint', specification=made, row=3, column='101Z+',
+               value='0.0001', derivation=name)
+    said = judged('specify.tailored_in_policy', p, derivation=name)
+    assert failed(said) == {'as_worked_out'}
+    assert f'by step {len(p[name].steps)} (' in ' '.join(said['reasons']), said['reasons']
 
 
 def test_a_revision_outside_its_policy_fails():

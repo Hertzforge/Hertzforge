@@ -6,7 +6,7 @@
 	 */
 	import type { SeriesStatus, SeriesStep } from '$lib/protocol/series';
 	import SeriesMark from './SeriesMark.svelte';
-	import { BY_WORDS, says, shortHashes, stepMark, STEP_STATE_WORDS, stepTitle, termValue } from './seriesWords';
+	import { BY_WORDS, says, shortHashes, stepMark, stepWord, stepTitle, termValue } from './seriesWords';
 
 	interface Props {
 		status: SeriesStatus;
@@ -28,7 +28,7 @@
 			<li class={mark} data-testid="series-step-{s.index}" data-step={s.step} data-state={mark} aria-current={status.step === s.index ? 'step' : undefined}>
 				<SeriesMark {mark} n={s.index + 1} />
 				<div class="what">
-					<p class="line"><span class="name">{stepTitle(s)}</span> <span class="state">{STEP_STATE_WORDS[mark]}</span></p>
+					<p class="line"><span class="name">{stepTitle(s)}</span> <span class="state">{stepWord(mark, status.state)}</span></p>
 					{#if s.detail && mark !== 'pending'}<p class="detail" title={says(s.detail)}>{shortHashes(says(s.detail))}</p>{/if}
 				</div>
 				<span class="by" title={BY_WORDS[s.by].title}>{BY_WORDS[s.by].word}</span>

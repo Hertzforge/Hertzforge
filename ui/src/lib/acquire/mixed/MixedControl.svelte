@@ -45,7 +45,7 @@
 	const FLOOR: Spec[] = [
 		{ key: 'control_dof', label: 'Control degrees of freedom', step: 10, min: 2, help: "Of the floor's estimate, on its clean lines. Higher is steadier and slower to adapt." },
 		{ key: 'damping', label: 'Correction damping', step: 1, min: 0, max: 10, help: '0 corrects fully every loop; 10 spreads a correction over about ten loops.' },
-		{ key: 'floor_settle_s', label: 'Floor alone for at most', unit: 's', step: 5, min: 0, max: 600, help: 'The floor plays alone at the first level until it has equalized; at this time the parts come in anyway, and the log says so.' }
+		{ key: 'floor_settle_s', label: 'Floor alone for at most', unit: 's', step: 5, min: 0, max: 600, help: 'The floor plays alone at the first level until it has equalized; at this time the parts come in anyway, and the run says so.' }
 	];
 	const RAMPS: Spec[] = [
 		{ key: 'part_ramp_s', label: 'Part ramp', unit: 's', step: 0.5, min: 0, max: 60, help: 'How long one part takes to come in or go out: its window, its end, or a switch during the run. Tones come in from their feed-forward amplitude.' },

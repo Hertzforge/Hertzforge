@@ -3,7 +3,7 @@
   "run_id": "modal-test-0001",
   "end": {
     "outcome": "ended",
-    "message": "the test was ended (by Shell (controller))",
+    "message": "the test was ended (by A. Operator at Shell (controller))",
     "emergency_stop": false,
     "at_s": 16.0
   },
@@ -173,7 +173,7 @@
     },
     "end": {
       "outcome": "ended",
-      "message": "the test was ended (by Shell (controller))",
+      "message": "the test was ended (by A. Operator at Shell (controller))",
       "emergency_stop": false,
       "at_s": 16.0
     }
@@ -184,7 +184,7 @@
     "outcome": "ended",
     "protection": null,
     "by": null,
-    "message": "the test was ended (by Shell (controller))",
+    "message": "the test was ended (by A. Operator at Shell (controller))",
     "duration_s": 16.0,
     "full_level_s": null,
     "all_within": null,

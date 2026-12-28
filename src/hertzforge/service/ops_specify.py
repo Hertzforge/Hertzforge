@@ -13,7 +13,7 @@ import numpy as np
 
 from hertzforge.core.band_cover import MEAN_SQUARE, STEPS
 from hertzforge.core.compliance import log_log_area
-from hertzforge.core.derivation import carried_sources, made_from
+from hertzforge.core.derivation import being_replayed, carried_sources, made_from
 from hertzforge.core.environment import content_hash
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import count_of, joined
@@ -26,11 +26,12 @@ from .ops_environment import INSIDE, step_of
 from .ops_project import MORE_RECORDS, RECORDS, chosen_records
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .stated_terms import below_zero
+from .step_facts import TO_ENDS
 from .waterfalls import axes
 from .whole_steps import all_whole
 
 #: the other sources, a name to a line, read with the first as one set
-MORE = Param('more', 'With', 'string', default='')
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='')
 SOURCE = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
 STATISTIC = Param('statistic', 'Limit', 'enum', default='tolerance', options=(
     Option('tolerance', 'Tolerance limit'), Option('distribution_free', 'Distribution-free'),
@@ -41,7 +42,7 @@ CONFIDENCE = Param('confidence', 'Confidence', 'number', default=0.5, min=0.5, m
                    step=0.05,
                    shown_with=('statistic', 'tolerance', 'distribution_free'))
 MARGIN = Param('margin_db', 'Margin', 'number', default=0.0, unit='dB', step=1.0)
-DOF = Param('dof', 'Written at DOF', 'string', default='',
+DOF = Param('dof', 'Written at DOF (blank: the source\'s)', 'string', default='',
             required_when='the records are of more than one channel')
 #: no default in a form: how many are enough is not known. A request without it takes the
 #: `Project` method's own, and what is made says so (`counted`)
@@ -53,7 +54,7 @@ BREAKPOINTS = Param('max_breakpoints', 'Breakpoints, at most', 'integer', defaul
 KEEP = Param('keep', 'Keep', 'boolean', default=True)
 K = Param('k', 'k', 'number', default=2.0, min=0.0, max=20.0, step=0.1,
           shown_with=('statistic', 'mean_k'))
-SIGMA = Param('sigma_db', 'Std. dev. stated', 'number', default=0.0, unit='dB', min=0.0,
+SIGMA = Param('sigma_db', 'Std. dev. stated (0: from the records)', 'number', default=0.0, unit='dB', min=0.0,
               max=30.0, step=0.5, required_when='a tolerance limit rests on one record',
               shown_with=('statistic', 'tolerance', 'mean_k'))
 OVERSHOOT = Param('max_overshoot_db', 'Overshoot', 'number', default=3.0, unit='dB',
@@ -88,9 +89,9 @@ BAND_RULE = Param('band_rule', 'Over a limit of bands, the profile holds', 'enum
         'chosen.'))))
 BAND_RULE_TITLE = {str(each.value): each.label for each in BAND_RULE.options}
 #: what a source counts for and what is added to it, 'Name: number' each; the event's when blank
-WEIGHTS = Param('weights', 'Weight per source', 'string', default='',
+WEIGHTS = Param('weights', 'Weight per source (blank: the event\'s)', 'string', default='',
                 structured='name_value')
-ADDERS = Param('adders', 'Uncertainty per source or class [dB]', 'string', default='',
+ADDERS = Param('adders', 'Uncertainty per source or class [dB] (blank: the event\'s)', 'string', default='',
                structured='name_value', reads=(
                    'a bare number is in dB; or type it, "Run 1: 3 dB"'))
 
@@ -422,6 +423,13 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     params, from_stated = stated_band.filled_in(project, params, names)
     full, ends = combining.filled_band(project, params, names)
     settings = {**limit_settings(params), **terms.settings(), 'band': full}
+    # the profile runs over the band stated, and not from the center of its first band to that of
+    # its last. A step recorded before that was so is done again as it was
+    replayed = being_replayed()
+    to_ends = full is not None and (replayed is None or any(entry.get(
+        TO_ENDS) for entry in replayed.record.steps[replayed.step].get('quality') or ()))
+    if to_ends:
+        settings['to_ends'] = True
     if looking:
         return _derived_looked_at(project, params, chosen, given, settings, dof, [
             *own, *terms.notes, *from_stated,
@@ -473,7 +481,9 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
                     limit, params['band_rule'], len(made.abscissa))]
                 step.quality.append({'record': names[0], 'area_added_db': over,
                                      'limit_area_read': read,
-                                     **({'band_rule': rule} if rule else {})})
+                                     **({'band_rule': rule} if rule else {}),
+                                     **({TO_ENDS: True} if to_ends and limit.fieldset.band_edges is not None
+                                        else {})})
             step.note = joined([*said, count_said])
         elif own:
             count_said = joined([*own, count_said])

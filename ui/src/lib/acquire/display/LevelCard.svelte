@@ -29,9 +29,11 @@
 	/** The check of the stored model plays: driven, and not at a level of the schedule. */
 	const checking = $derived(driving && modelRunNow(run?.phase)?.mark === 'identify');
 	const now = $derived(driving && !identifying ? (f?.level_db ?? null) : null);
-	const moving = $derived(ramping(f) && !identifying);
+	/** Stopping, the drive leaves the schedule: neither a level it heads for nor time left there. */
+	const stopping = $derived(run?.state === 'stopping');
+	const moving = $derived(ramping(f) && !identifying && !stopping);
 	const progress = $derived.by(() => {
-		if (!f || f.at_level_s === null || identifying) return null;
+		if (!f || f.at_level_s === null || identifying || stopping) return null;
 		const total = f.level_s;
 		const frac = total && total > 0 ? Math.min(1, Math.max(0, f.at_level_s / total)) : null;
 		return { at: f.at_level_s, total, left: f.remaining_at_level_s, frac };
@@ -43,6 +45,9 @@
 	const levels = $derived(run?.levels_db ?? []);
 	const commanded = $derived(identifying ? null : (run?.level_db ?? null));
 	function rung(l: number): 'done' | 'now' | 'next' {
+		// a finished run keeps the ticks of the levels it was held at
+		const end = run?.end;
+		if (end) return end.level_db !== null && l < end.level_db + (end.outcome === 'completed' ? 0.01 : -0.01) ? 'done' : 'next';
 		if (commanded === null) return 'next';
 		if (Math.abs(l - commanded) < 0.01) return 'now';
 		return l < commanded ? 'done' : 'next';
@@ -231,7 +236,7 @@
 	.rms div {
 		display: flex;
 		flex-direction: column;
-		padding: 5px 7px;
+		padding: 5px 6px;
 		background: var(--bg-2);
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-sm);
@@ -240,7 +245,8 @@
 	.rms dt {
 		font-size: var(--text-2xs);
 		font-weight: var(--weight-strong);
-		letter-spacing: 0.05em;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
 		text-transform: uppercase;
 		color: var(--text-3);
 	}

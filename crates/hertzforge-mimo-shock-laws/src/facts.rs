@@ -227,7 +227,7 @@ pub fn known_failures(b: BuiltinMimoShock) -> Vec<KnownFailure> {
                 add(
                     case,
                     &[Waveform, Srs],
-                    "uses no cross path of the plant, and every check plant is coupled",
+                    "uses no cross path of the system, and every check structure is coupled",
                 );
             }
         }

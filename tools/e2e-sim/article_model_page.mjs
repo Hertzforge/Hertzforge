@@ -255,6 +255,12 @@ try {
 	for (const [file, name, see] of [[bare, 'no_resonances', 'model-no-resonances'], [altered, 'refused', 'model-refused']]) {
 		await pick(file);
 		await act('Open');
+		if (name === 'no_resonances') {
+			// the imported model was never saved: the app asks in a box of its own before it goes
+			await waitFor('the question about the unsaved project', () => tid(page, 'ask').isVisible());
+			check('Open asks before it lets unsaved changes go', /has unsaved changes, and opening .* replaces it/.test(await text(page, 'ask-text')), await text(page, 'ask-text'));
+			await tid(page, 'ask-ok').click();
+		}
 		await waitFor(`the ${name} project`, async () => {
 			if (!(await tid(page, see).isVisible())) await tid(page, 'object-Example Bracket Model').click();
 			return tid(page, see).isVisible();

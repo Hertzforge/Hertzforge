@@ -125,3 +125,28 @@ def test_shape_values_in_each_form(fitted, validate):
     assert len(response['rows']) == 3
     (some,) = run(fitted, 'project.shape_values', shapes='Three', dofs=f'{dofs[0]}, 999X+')
     assert some['rows'][1][0] == '999X+ (not in the set)' and some['rows'][1][1] == ''
+
+
+def test_a_spectrums_table_lists_its_values(validate):
+    """How a client that gets no arrays reads one: bounded, with its peaks and units."""
+    import numpy as np
+
+    from hertzforge import Project
+    from hertzforge.core.data import Psd
+    from hertzforge.service.ops_tables import MOST_LINES
+
+    lines = np.arange(1.0, 801.0)
+    levels = np.ones((2, 800))
+    levels[0, 122], levels[1, 401] = 50.0, 7.0
+    project = Project('Test')
+    project.add('Short', Psd(lines[:3], levels[:, :3], ['1Z+', '2Z+'],
+                             ordinate_dim='acceleration**2/frequency'))
+    project.add('Long', Psd(lines, levels, ['1Z+', '2Z+'],
+                            ordinate_dim='acceleration**2/frequency'))
+    (short,) = run(project, 'project.table', object='Short')
+    wire_views([short], validate)
+    assert short['rows'] == [['1', '1', '1'], ['2', '1', '1'], ['3', '1', '1']]
+    assert short['columns'][0] == 'Frequency [Hz]' and short['columns'][1].startswith('1Z+ [')
+    (long,) = run(project, 'project.table', object='Long')
+    assert len(long['rows']) == MOST_LINES and '800' in long['title']
+    assert ['123', '50', '1'] in long['rows'] and ['402', '1', '7'] in long['rows']

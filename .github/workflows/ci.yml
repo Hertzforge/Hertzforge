@@ -13,9 +13,10 @@ name: tests
 # pull request that waited for them as well as the queue waited twice. A draft
 # pull request runs nothing until it is marked ready for review.
 #
-# The one required check is `ci-ok`, which fails when any job it needs failed
-# or was cancelled. A job left out (by the event, the draft rule or the
-# `tested` rule) counts as passing, as a skipped required check always has.
+# The one required check is `ci-ok`, which fails when any job it needs failed,
+# was cancelled or never got a runner. A job left out (by the event, the draft
+# rule or the `tested` rule) counts as passing, as a skipped required check
+# always has.
 on:
   push:
     branches: [main]
@@ -585,9 +586,12 @@ jobs:
           fi
 
   # The one required check. It passes when every job it needs passed or was
-  # left out, and fails when any failed or was cancelled, so the ruleset names
-  # this job alone and does not have to change when a job or a matrix entry
-  # does. `tested` is not here: when it fails, everything runs.
+  # left out, and fails on any other result, so the ruleset names this job
+  # alone and does not have to change when a job or a matrix entry does. The
+  # results that pass are named, not the ones that fail: a job no runner took
+  # is `abandoned`, neither failed nor cancelled, and changes reached main
+  # untested on macOS that way. `tested` is not here: when it fails,
+  # everything runs.
   ci-ok:
     if: always()
     needs: [package, analysis, shell, control, deny, tree, drive-path, branch]
@@ -599,8 +603,8 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          bad=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          bad=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result | IN("success", "skipped") | not) | "\(.key) (\(.value.result))"] | join(", ")')
           if [ -n "$bad" ]; then
-            echo "::error::Failed or cancelled: $bad"
+            echo "::error::Not passed: $bad"
             exit 1
           fi

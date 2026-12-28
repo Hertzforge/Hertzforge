@@ -469,6 +469,9 @@ def arrange(built: Sequence[dict[str, Any]],
                          # it says there is no interpretation
                          'attribute': (found.key == ATTRIBUTED and bool(text)
                                        and text != found.none)}}
+        if written := '; '.join(filter(None, dict.fromkeys(
+                built_text.get('written', '') for _index, _block, built_text in own))):
+            head['written'] = written
         if edit:
             head['index'] = own[0][0] if own else f'section:{found.key}'
         out.append(head)
