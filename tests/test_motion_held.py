@@ -43,42 +43,76 @@ def _axes(geometry, node):
     return np.array([geometry.dof_direction(f'{node}{axis}+') for axis in 'XYZ'])
 
 
-def test_sensors_infer_orientations_left_at_the_origin_are_placed_from_the_data(layout, tests):
-    """The orientations of table tests set in a geometry of four nodes have the other sensors at
-    the origin. As the known geometry they give what the four nodes give alone, and a note."""
+def _oriented(layout, tests, nodes):
+    """A project of the table tests, `nodes` as the geometry Known, and the name of the
+    orientations made on it, in which every other sensor has no position."""
     project = Project()
     names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
-    project.add('Four', layout.geometry(FOUR))
-    made = project.orientations_from_motion(*names, known='Four')
-    left = [int(node) for node, xyz in zip(project[made].node_id, project[made].node_xyz,
-                                           strict=True) if not xyz.any()]
-    assert len(left) == len(layout.nodes) - 4
-    four = project.motion_sensors(*names, known='Four')
-    found = project.motion_sensors(*names, known=made)
-    assert found.held == four.held == FOUR
-    for one in four.sensors:
+    known = project.add('Known', layout.geometry(nodes)) if nodes else None
+    return project, names, project.orientations_from_motion(*names, known=known)
+
+
+def _same_places(found, expected):
+    assert found.held == expected.held
+    for one in expected.sensors:
         np.testing.assert_allclose(found.sensor(one.node).position, one.position, atol=1e-3)
-    (note,) = set(found.notes) - set(four.notes)
-    assert note.startswith(f'{len(left)} sensors (50, 60, ')
-    assert note.endswith('so they are placed from the data')
+
+
+@pytest.mark.parametrize('missing', [(110,), (50, 60, 70, 80, 90, 100, 110)])
+def test_sensors_infer_orientations_did_not_place_are_placed_from_the_data(layout, tests, missing):
+    """One such sensor alone, or seven, is at the origin in the geometry made. As the known
+    geometry it gives what the nodes that were known give, and a note names the others."""
+    nodes = [node for node in layout.nodes if node not in missing]
+    project, names, made = _oriented(layout, tests, nodes)
+    assert project[made].unplaced == set(missing)
+    known = project.motion_sensors(*names, known='Known')
+    found = project.motion_sensors(*names, known=made)
+    assert known.held == tuple(nodes)
+    _same_places(found, known)
+    (note,) = set(found.notes) - set(known.notes)
+    assert note.startswith('1 sensor (110) has no known position in' if len(missing) == 1
+                           else '7 sensors (50, 60, 70, 80, 90, 100, ...) have no known')
+    assert note.endswith('placed from the data')
+
+
+def _on_the_origin(layout, nodes, node):
+    geometry = layout.geometry(nodes)
+    geometry.node_xyz[:] = geometry.node_xyz - layout.position[node]
+    return geometry
+
+
+def test_a_node_really_at_the_origin_is_known_beside_one_without_a_position(layout, tests):
+    project = Project()
+    names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
+    project.add('Known', _on_the_origin(layout, FOUR, 10))
+    made = project.orientations_from_motion(*names, known='Known')
+    assert 10 not in project[made].unplaced and not project[made].node_xyz[0].any()
+    found = project.motion_sensors(*names, known=made)
+    assert found.held == FOUR and not found.sensor(10).position.any()
+    _same_places(found, project.motion_sensors(*names, known='Known'))
+    # and alone, in a geometry that says nothing of positions
+    alone = _found(layout, tests, 'placed', _on_the_origin(layout, FOUR, 10))
+    assert alone.held == FOUR and not any('no known position' in one for one in alone.notes)
+
+
+def test_a_geometry_that_does_not_say_has_two_at_the_origin_as_not_known(layout, tests):
+    project, names, made = _oriented(layout, tests, FOUR)
+    project[made].unplaced = set()
+    found = project.motion_sensors(*names, known=made)
+    assert found.held == FOUR and any('no known position' in one for one in found.notes)
 
 
 def test_orientations_with_no_positions_are_refused_as_the_known_geometry(layout, tests):
-    project = Project()
-    names = [project.add(f'Table {k}', one) for k, one in enumerate(tests['table'])]
-    made = project.orientations_from_motion(*names)
-    with pytest.raises(ValueError, match=r'are at the origin in Table 0 Orientations, where Infer '
-                                         r'Orientations puts a sensor with no known position\. '
-                                         r'That leaves fewer than two known positions'):
+    project, names, made = _oriented(layout, tests, None)
+    with pytest.raises(ValueError, match=r'have no known position in Table 0 Orientations\. That '
+                                         r'leaves fewer than two known positions'):
         project.motion_sensors(*names, known=made)
 
 
-def test_one_known_node_at_the_origin_is_there(layout, tests):
-    geometry = layout.geometry(FOUR)
-    geometry.node_xyz[:] = geometry.node_xyz - geometry.node_xyz[0]
-    found = _found(layout, tests, 'placed', geometry)
-    assert found.held == FOUR and not found.sensor(10).position.any()
-    assert not any('at the origin' in note for note in found.notes)
+def test_a_sensor_with_no_position_has_none_in_the_orientations_made_on_it(layout, tests):
+    project, names, made = _oriented(layout, tests, FOUR)
+    again = project.orientations_from_motion(*names, known=made)
+    assert project[again].unplaced == project[made].unplaced != set()
 
 
 @pytest.mark.parametrize('kind', ['placed', 'table'])

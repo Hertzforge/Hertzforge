@@ -482,6 +482,13 @@ def save_geometry(geom: Geometry, group: h5py.Group) -> None:
         import json
 
         group.attrs['group_family'] = json.dumps({str(k): v for k, v in families.items()})
+    # the nodes with no known position; absent when every node has one, so a file from
+    # before it reads back the same
+    unplaced = getattr(geom, 'unplaced', None) or set()
+    if unplaced:
+        import json
+
+        group.attrs['unplaced'] = json.dumps(sorted(int(node) for node in unplaced))
     # what each element group is made of, one subgroup per element group that has it:
     # the material's numbers, and a thickness or a section — the model
     # a geometry can build of itself (2026-09-25) — or, for an element group of
@@ -673,6 +680,10 @@ def load_geometry(group: h5py.Group) -> Geometry:
 
         geometry.group_family = {int(k): str(v)
                                  for k, v in json.loads(group.attrs['group_family']).items()}
+    if 'unplaced' in group.attrs:
+        import json
+
+        geometry.unplaced = {int(node) for node in json.loads(group.attrs['unplaced'])}
     return geometry
 
 

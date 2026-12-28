@@ -195,9 +195,13 @@ on a grid to be read. **Apply** makes a geometry of every sensor, named for the 
 does not, or where there is none. A sensor's directions do not depend on where it is, so they are as
 good at the origin as at its node.
 
-Infer Geometry does not take the origin as the place of those sensors. When the known geometry
-selected has two or more of the sensors at the origin, they are placed from the data and a note
-names them. When that leaves fewer than two known positions, the geometry is refused.
+The geometry keeps which of its sensors have no known position, and Infer Geometry does not take the
+origin as their place. When it is the known geometry selected, those sensors are placed from the
+data and a note names them. When that leaves fewer than two known positions, it is refused. Typing a
+coordinate of such a sensor in the node table gives it a position. A sensor that is really at the
+origin is known there like any other. A geometry read from another format, or made before this was
+kept, does not say which sensors have no position: in one of those, two or more sensors at the
+origin are taken as having none, and one alone as being there.
 
 One such test is one motion, and two tests are two. Both are refused with the singular values drawn,
 as is a test that turns the structure as much as it moves it, which Infer Geometry reads.

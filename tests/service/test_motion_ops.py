@@ -874,3 +874,20 @@ def test_the_forms_open_on_a_few_lines_and_the_guides_hold_the_rest():
         assert op.summary.count('. ') <= 4, op.id
     assert 'Drag the band on the singular values' in OP.summary
     assert 'click or drag the arrow' in OP.summary
+
+
+def test_a_position_typed_for_a_sensor_that_had_none_is_known(table_project, monkeypatch):
+    from hertzforge.service import ops_geometry
+
+    made = table_project.orientations_from_motion('Table X', 'Table Y', 'Table Z', known='Layout')
+    geometry = table_project[made]
+    first, second, *_others = (one for one in geometry.node_id.tolist() if one in geometry.unplaced)
+    without = set(geometry.unplaced)
+    edit = {'geometry': made, 'kind': 'nodes', 'entity': first, 'field': 'x', 'value': '0'}
+    with monkeypatch.context() as refusing:
+        refusing.setattr(geometry, 'validate', lambda: int('not valid'))
+        with pytest.raises(Exception, match='is not a number'):
+            ops_geometry.set_entity(table_project, edit)
+    assert geometry.unplaced == without, 'an edit that is refused changes nothing'
+    ops_geometry.set_entity(table_project, edit)
+    assert geometry.unplaced == without - {first} and second in geometry.unplaced

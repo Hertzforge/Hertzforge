@@ -189,6 +189,7 @@ def surface(geometry: Geometry, keep: Iterable[int] = (),
     for name in ('mass_properties', 'view', 'solids', 'sensor_choices', 'group_solids',
                  'group_family'):
         setattr(out, name, deepcopy(getattr(geometry, name)))
+    out.unplaced = geometry.unplaced & set(out.node_id.tolist())
     # a mate joins faces of solids: it goes with them, and stays where none of its groups
     # was replaced
     out.mates = [deepcopy(m) for m in geometry.mates

@@ -58,7 +58,7 @@ not read the way it has them.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -2345,7 +2345,8 @@ def assemble(recovered: Recovered) -> Any:
     system of its own at the node, named ``Sensor <node>``, whose rows
     are the sensor's X, Y and Z. Its length unit is the recovered one,
     or none when no size was given. A sensor that was turned and not
-    placed is at the origin, measured along the axes the data gives it.
+    placed is at the origin, measured along the axes the data gives it,
+    and its node is in the geometry's `unplaced`.
     """
     from .geometry import Geometry
 
@@ -2356,7 +2357,7 @@ def assemble(recovered: Recovered) -> Any:
     cs_matrix[0, :3] = np.eye(3)
     cs_matrix[1:, :3] = np.array([one.frame for one in sensors])
     cs_matrix[1:, 3] = centers
-    return Geometry(
+    made = Geometry(
         node_id=[one.node for one in sensors], node_xyz=centers,
         node_def_cs=np.ones(count, dtype=np.int64),
         node_disp_cs=np.arange(2, count + 2),
@@ -2364,3 +2365,20 @@ def assemble(recovered: Recovered) -> Any:
         cs_name=['', *(f'Sensor {one.node}' for one in sensors)],
         cs_type=np.zeros(count + 1, dtype=np.int64),
         cs_matrix=cs_matrix, length_unit=recovered.length_unit)
+    made.unplaced = {one.node for one in sensors if not one.placed}
+    return made
+
+
+def without_position(geometry: Any, nodes: Collection[int]) -> list[int]:
+    """Those of the sensors' `nodes` whose position `geometry` does not
+    know: the ones it says so of (`Geometry.unplaced`). A geometry that
+    says it of none, as one made before it was kept or read from another
+    format, may hold the sensors Infer Orientations left at the origin
+    all the same, so in that one two or more sensors at the origin are
+    without a position: two are not in one place. One there alone is."""
+    if geometry.unplaced:
+        return [node for node in nodes if node in geometry.unplaced]
+    at = {int(node) for node, xyz in zip(geometry.node_id, geometry.node_xyz, strict=True)
+          if not np.any(xyz)}
+    left = [node for node in nodes if node in at]
+    return left if len(left) > 1 else []

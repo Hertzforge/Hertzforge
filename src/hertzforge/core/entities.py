@@ -149,6 +149,8 @@ class EntityRow:
         elif isinstance(column, list):
             value = str(value)
         column[self._row] = value
+        if attr == 'node_xyz':
+            geometry.unplaced.discard(int(geometry.node_id[self._row]))
 
     def __repr__(self) -> str:
         parts = []

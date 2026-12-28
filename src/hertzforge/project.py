@@ -2856,19 +2856,20 @@ class Project(dict):
             points = {int(node): xyz
                       for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
             shared, axes = self._known_nodes(held, recovered)
-            unplaced = _left_at_the_origin(shared)
+            unplaced = motion_geometry.without_position(held, [one.node for one in
+                                                               recovered.sensors])
             if unplaced:
                 said = _not_placed_in(self.name_of(known), unplaced)
-                if len(shared) - len(unplaced) < 2:
+                if len(shared) < 2:
                     raise ValueError(f'{said}. That leaves fewer than two known positions, and two '
                                      'give the size: use a geometry that holds the positions, or '
                                      'the time histories alone')
+                they = 'it is' if len(unplaced) == 1 else 'they are'
                 recovered = replace(recovered, notes=(
-                    *recovered.notes, f'{said}, so they are placed from the data'))
-                points, shared, axes = ({node: value for node, value in given.items()
-                                         if node not in unplaced}
-                                        for given in (points, shared, axes))
-            axes = _own_axes(axes)
+                    *recovered.notes, f'{said}, so {they} placed from the data'))
+            # the axes such a sensor has there were read from data, not measured
+            points = {node: xyz for node, xyz in points.items() if node not in unplaced}
+            axes = _own_axes({node: rows for node, rows in axes.items() if node not in unplaced})
             placed = motion_geometry.place(recovered, span=span, known=points, frames=axes,
                                            mirror=mirror, length_unit=held.length_unit)
             if placed.framed:
@@ -2885,15 +2886,21 @@ class Project(dict):
     @staticmethod
     def _known_nodes(held: Geometry, recovered: Any) -> tuple[dict[int, Any], dict[int, Any]]:
         """Where `held` has the nodes of the sensors in `recovered`, and
-        the X, Y and Z it measures each in, as rows."""
+        the X, Y and Z it measures each in, as rows. One whose position
+        it does not know (`motion_geometry.without_position`) has its axes
+        alone."""
+        from .core.motion_geometry import without_position
+
         nodes = {one.node for one in recovered.sensors}
         points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
                   if int(node) in nodes}
+        unplaced = without_position(held, nodes)
         # a node in a cylindrical or spherical system is measured along that system's
         # directions at the node (`Geometry.displacement_axes`), compared as any turned
         # system is
         directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
                       for node in points}
+        points = {node: xyz for node, xyz in points.items() if node not in unplaced}
         return points, {node: np.array(rows) for node, rows in directions.items()
                         if all(row is not None for row in rows)}
 
@@ -14081,19 +14088,10 @@ def _own_axes(axes: Mapping[int, Any]) -> dict[int, Any]:
             if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
 
 
-def _left_at_the_origin(points: Mapping[int, Any]) -> list[int]:
-    """The nodes of `points` at the origin, where there is more than one. Infer Orientations puts
-    a sensor there when it has no position for it, and two sensors are not in one place. One node
-    alone at the origin is taken to be there: nothing says it is not. Nodes together anywhere else
-    are sensors on one block, numbered apart."""
-    at = [node for node, xyz in points.items() if not np.any(np.asarray(xyz, dtype=float))]
-    return at if len(at) > 1 else []
-
-
 def _not_placed_in(name: str, nodes: Sequence[int]) -> str:
     listed = ', '.join(str(node) for node in nodes[:6]) + (', ...' if len(nodes) > 6 else '')
-    return (f'{len(nodes)} sensors ({listed}) are at the origin in {name}, where Infer '
-            'Orientations puts a sensor with no known position')
+    return (f'{len(nodes)} sensor{"s" * (len(nodes) != 1)} ({listed}) '
+            f'{"has" if len(nodes) == 1 else "have"} no known position in {name}')
 
 
 def _reads_rigid_motion(project, obj):

@@ -770,6 +770,9 @@ class Geometry:
             (`core.solids`).
         mates: Where element groups' surfaces are joined, by rigid links
             or springs made when a model is built (`core.mates`).
+        unplaced: The ids of the nodes whose position is not known, such
+            as a sensor Infer Orientations turned and did not place. Its
+            coordinates are then only where it is drawn.
     """
 
     # No tracelines (2026-09-30): one storage for one drawn idea.
@@ -902,6 +905,11 @@ class Geometry:
         #: element group holds before it holds anything, as an Exodus element block has an
         #: element type when it is empty. A group with elements is what they are
         self.group_family: dict[int, str] = {}
+        #: ids of the nodes that have no known position, whatever `node_xyz` holds for them:
+        #: Infer Orientations puts such a sensor at the origin. Kept through a move of the
+        #: whole geometry, and cleared for a node given a position (`set_node_local_xyz`, or
+        #: its row's `xyz`)
+        self.unplaced: set[int] = set()
         # one element group, one family (2026-09-30): a source that mixes them —
         # UNV 2412 and the sdynpy layout carry no element groups at all, so every
         # element arrives in one — is split on arrival rather than
@@ -1621,7 +1629,8 @@ class Geometry:
 
     def set_node_local_xyz(self, row: int, xyz: ArrayLike) -> None:
         """Place the node at `row` at `xyz`, given in the coordinate
-        system it is placed in (`node_local_xyz`).
+        system it is placed in (`node_local_xyz`). A node that was in
+        `unplaced` then has a position.
 
         Parameters
         ----------
@@ -1637,6 +1646,7 @@ class Geometry:
         self.node_xyz[int(row)] = to_global(
             [xyz], [self.node_def_cs[int(row)]], self.cs_id, self.cs_type,
             self.cs_matrix)[0]
+        self.unplaced.discard(int(self.node_id[int(row)]))
 
     def set_node_placement(self, rows: Ids, cs_id: int) -> None:
         """Place nodes in another coordinate system, keeping their
@@ -2143,6 +2153,8 @@ class Geometry:
         for conn in self.elem_conn:
             conn[conn == old] = node_id
         self._mates_follow(nodes={old: node_id})
+        if old in self.unplaced:
+            self.unplaced = self.unplaced - {old} | {node_id}
 
     def rename_group(self, group_id: int, name: str) -> None:
         """Give an element group a name.
@@ -2316,6 +2328,7 @@ class Geometry:
             setattr(self, name, getattr(self, name)[keep])
         self.node_xyz = self.node_xyz[keep]
         self._mates_follow(nodes={node: None for node in wanted})
+        self.unplaced -= wanted
         self.validate()
         return {'nodes': removed_nodes, 'elements': len(orphan_elements)}
 
@@ -2688,6 +2701,9 @@ class Geometry:
             setattr(self, name, getattr(self, name)[keep])
         self.node_xyz = self.node_xyz[keep]
         self._mates_follow(nodes=mapping)
+        # a node with a position gives it to the ones merged with it
+        placed = {into for gone, into in mapping.items() if gone not in self.unplaced}
+        self.unplaced -= set(mapping) | placed
         duplicates = self.merge_duplicate_elements(groups)
         self.validate()
         return {'merged': len(mapping), 'into': len(set(mapping.values())),
@@ -3258,7 +3274,7 @@ class Geometry:
         # that drops an element group's name or properties is not equal
         kept = all(getattr(self, f) == getattr(other, f) for f in (
             'group_name', 'group_properties', 'group_family', 'group_solids',
-            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties'))
+            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties', 'unplaced'))
         return (scalar and arrays and ragged and names and kept
                 and self.length_unit == other.length_unit
                 and self.from_deck == other.from_deck
