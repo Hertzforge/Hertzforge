@@ -7,6 +7,7 @@
 	 */
 	import { tick } from 'svelte';
 	import type { ProjectState } from '$lib/app/state.svelte';
+	import { refusal } from './FileBar.svelte';
 
 	interface Props {
 		project: ProjectState;
@@ -19,7 +20,7 @@
 	$effect.pre(() => {
 		if (q && q !== shown) {
 			shown = q;
-			typed = String(q.ask.value);
+			typed = String(q.typed ?? q.ask.value);
 		}
 	});
 	const value = $derived(/^\s*\d+\s*$/.test(typed) ? Number(typed) : null);
@@ -71,9 +72,11 @@
 				data-testid="import-question-value"
 				bind:value={typed}
 				use:focusAndSelect
-				aria-invalid={!usable}
+				aria-invalid={!usable || !!q.refused}
+				aria-describedby={q.refused ? 'import-question-refused' : undefined}
 			/>
 		</label>
+		{#if q.refused}<p class="why" role="alert" id="import-question-refused" data-testid="import-question-refused"><strong>Not imported.</strong> {refusal(q.refused)}</p>{/if}
 		{#if !usable}<p class="why" data-testid="import-question-why">A node is a positive whole number.</p>{/if}
 		<div class="row">
 			<button type="button" class="btn ghost sm" data-testid="import-question-cancel" onclick={() => answered(null)}>Cancel</button>

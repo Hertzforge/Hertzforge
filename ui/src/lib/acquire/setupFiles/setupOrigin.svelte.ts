@@ -9,7 +9,8 @@
  */
 
 import { sameKey } from '../setup';
-import { carried, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
+import { replacedOrigin } from './brought';
+import { carried, filledIn, marked, MODULE_TITLES, originWords, type SetupModule, type SetupOrigin } from './setupFile';
 
 function readStore(storage: Storage | null, key: string): string | null {
 	try {
@@ -44,8 +45,26 @@ export function keptOrigins(storage: Storage | null): Partial<Record<SetupModule
 	return out;
 }
 
+/** The drive limits every shaker test asks for and nothing else gives. */
+const ASKED = ['drive_vpk_ceiling', 'drive_vpk_abort'];
+
+/**
+ * `opened` with the drive limits `now` gives where it had none: what was asked for and is typed in
+ * is the setup finished, not the setup changed.
+ */
+export function withLimitsAsked(opened: string, now: string): string {
+	try {
+		const [was, is] = [JSON.parse(opened), JSON.parse(now)] as { limits?: Record<string, unknown> | null }[];
+		if (!was?.limits || !is?.limits) return opened;
+		for (const k of ASKED) if ((was.limits[k] ?? null) === null && k in is.limits) was.limits[k] = is.limits[k];
+		return JSON.stringify(was);
+	} catch {
+		return opened;
+	}
+}
+
 export class SetupOriginState {
-	origin = $state.raw<SetupOrigin>({ kind: 'typed' });
+	private held = $state.raw<SetupOrigin>({ kind: 'typed' });
 	/** The draft's setup, as a key, when it was opened; null for a typed setup. */
 	openedKey = $state<string | null>(null);
 
@@ -53,14 +72,16 @@ export class SetupOriginState {
 		/** The draft's setup as it stands, as a key (canonical JSON). */
 		private readonly currentKey: () => string,
 		private readonly storage: Storage | null = null,
-		private readonly storageKey = ''
+		private readonly storageKey = '',
+		/** What took the place of the reference the origin brought, in words; null while it is in use. */
+		private readonly replacedBy: () => string | null = () => null
 	) {
 		const raw = this.storageKey ? readStore(this.storage, this.storageKey) : null;
 		if (!raw) return;
 		try {
 			const saved = JSON.parse(raw) as { origin?: SetupOrigin; openedKey?: string | null };
 			if (saved.origin && typeof saved.origin.kind === 'string') {
-				this.origin = saved.origin;
+				this.held = saved.origin;
 				this.openedKey = typeof saved.openedKey === 'string' ? saved.openedKey : null;
 			}
 		} catch {
@@ -68,29 +89,48 @@ export class SetupOriginState {
 		}
 	}
 
-	/** The draft now holds a setup from `origin`, as `key` describes it. */
-	set(origin: SetupOrigin, key: string | null): void {
-		this.origin = origin;
-		this.openedKey = origin.kind === 'typed' ? null : key;
-		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.origin, openedKey: this.openedKey }));
+	/** Where the draft came from. Once another reference is in it, it is no longer the seed's. */
+	get origin(): SetupOrigin {
+		return replacedOrigin(this.held, this.replacedBy());
 	}
 
-	/** The operator changed the draft since it was opened. */
+	/** The draft now holds a setup from `origin`, as `key` describes it. */
+	set(origin: SetupOrigin, key: string | null): void {
+		this.held = origin;
+		this.openedKey = origin.kind === 'typed' ? null : key;
+		if (this.storageKey) writeStore(this.storage, this.storageKey, JSON.stringify({ origin: this.held, openedKey: this.openedKey }));
+	}
+
+	/** The operator changed the draft since it was opened, beyond typing the drive limits it asks for. Who runs it is not a change to the setup. */
 	get edited(): boolean {
-		return this.origin.kind !== 'typed' && this.openedKey !== null && !sameKey(this.currentKey(), this.openedKey);
+		if (this.origin.kind === 'typed' || this.openedKey === null) return false;
+		const [now, opened] = [unnamed(this.currentKey()), unnamed(this.openedKey)];
+		return !sameKey(now, opened) && !sameKey(now, withLimitsAsked(opened, now));
 	}
 
 	/** The origin as a saved setup records it: an edited draft is the operator's own, still marked by the specification it was seeded from and the controls the seed made. */
 	get recorded(): SetupOrigin {
-		return this.edited ? { kind: 'typed', ...carried(this.origin) } : this.origin;
+		return this.edited ? { kind: 'typed', ...carried(this.origin, true) } : this.origin;
 	}
 
 	get words(): string {
-		return originWords(this.origin, this.edited);
+		return originWords(this.origin, this.edited, this.edited && this.openedKey !== null ? filledIn(this.openedKey, this.currentKey()) : null);
 	}
 }
 
 const origins = new WeakMap<object, SetupOriginState>();
+
+/** A draft's key without who runs the test, and without how its specification stood when it was last asked. */
+function unnamed(key: string): string {
+	try {
+		const { operator: _, ...rest } = JSON.parse(key);
+		if (rest.config && typeof rest.config === 'object') delete rest.config.operator;
+		for (const c of [rest, rest.config]) if (typeof c?.notes === 'string') c.notes = marked(c.notes, undefined) || undefined;
+		return JSON.stringify(rest);
+	} catch {
+		return key;
+	}
+}
 
 /** The origin of the draft of the test whose store is `store`, made the first time it is asked. */
 export function originFor(store: object, make: () => SetupOriginState): SetupOriginState {

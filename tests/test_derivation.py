@@ -18,6 +18,7 @@ from hertzforge.core.derivation import (
     IDENTICAL,
     IN_PLACE,
     NOT_RUN,
+    SAID_ONLY,
     SCHEMA,
     UNCONFIRMED,
     WITHIN,
@@ -830,7 +831,9 @@ def test_what_clears_a_finding_of_each_kind_is_one_sentence(kind):
     assert said.endswith(', or accept it as it is') and one.accepts
     doing = said.removesuffix(', or accept it as it is')
     assert not AS_IT_IS.search(doing), said
-    assert doing.count('step 1 again') == 1
+    # but for one the step done again only says once more, which sends nobody back to it
+    assert doing.count('step 1 again') == (kind not in SAID_ONLY)
+    assert doing.startswith('Nothing to do') == (kind in SAID_ONLY)
     # one sentence in sentence case: no stop, and no capital but a name's
     assert said[0].isupper() and not re.search(r'[.()]', said)
     names = 'Update Model Checks|Sine Limit|Gaussian'

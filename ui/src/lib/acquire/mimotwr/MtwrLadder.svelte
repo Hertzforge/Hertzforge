@@ -85,7 +85,7 @@
 	}
 
 	.tf.wide {
-		min-width: 18rem;
+		grid-column: span 2;
 	}
 
 	.lbl {

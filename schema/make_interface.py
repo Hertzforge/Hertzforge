@@ -20,6 +20,8 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 PATH = HERE / 'interface.json'
 
+#: a row of the protocol description's request tables: the methods, and the params of each
+_ROW = re.compile(r'^\| ((?:`[a-z_.]+`(?:, )?)+) \| ((?:[^|\\]|\\.)*?) \|', re.MULTILINE)
 #: a string of a JSON text, or a number in it written with an exponent
 _STRING_OR_EXPONENT = re.compile(r'"(?:[^"\\]|\\.)*"|(-?)([0-9.]+)e([-+])([0-9]+)')
 
@@ -48,12 +50,45 @@ def specify_part() -> dict:
     }
 
 
+def _keys(written: str) -> list[str]:
+    """The names of an object written as the description writes one, `{"name","part"?}`: those
+    of its first level alone."""
+    depth, out = 0, []
+    for found in re.finditer(r'[{\[]|[}\]]|"(\w+)"', written):
+        if found[1] and depth == 1:
+            out.append(found[1])
+        elif not found[1]:
+            depth += 1 if found[0] in '{[' else -1
+    return out
+
+
+def methods_part() -> list[dict]:
+    """Each request method, with the level an agent client needs (null: a person's alone), what
+    `PROTOCOL.md` says of its params (`params`, null where no table has it) and their names
+    (`names`). One asked for a form's values takes the params of the operations the form is of."""
+    from hertzforge.service.agent_levels import METHODS
+    from hertzforge.service.server import OPERATIONS
+
+    said = {name: params.replace('\\|', '|')
+            for names, params in _ROW.findall((HERE / 'PROTOCOL.md').read_text(encoding='utf-8'))
+            for name in re.findall('`([^`]+)`', names)}
+    forms: dict[str, list[str]] = {}
+    for op in OPERATIONS:
+        for method in {param.suggest for param in op.params if param.suggest}:
+            forms.setdefault(method, []).extend(param.name for param in op.params)
+    return [{'name': name, 'min_level': level, 'params': said.get(name),
+             'names': list(dict.fromkeys(
+                 [key for written in re.findall('`({[^`]*})`', said.get(name, ''))
+                  for key in _keys(written)] + forms.get(name, [])))}
+            for name, level in sorted(METHODS.items())]
+
+
 def analysis_part() -> dict:
     """The `analysis` member, from the analysis service's operation registry, with the level
     an agent client needs for each operation and each request method (`agent_levels`; null: a
     person's alone), and the names in the data folder no agent client may name (`agent_kept`),
     which a Rust test holds the control service's own list to."""
-    from hertzforge.service.agent_levels import METHODS, NAMES
+    from hertzforge.service.agent_levels import NAMES
     from hertzforge.service.agent_levels import OPERATIONS as LEVELS
     from hertzforge.service.agent_paths import KEPT, RECOVERY_SUFFIX, SIMULATED
     from hertzforge.service.protocol import INTERFACE
@@ -71,8 +106,7 @@ def analysis_part() -> dict:
             for op in OPERATIONS
         ],
         'agent_levels': [{'level': level, 'name': name} for level, name in NAMES.items()],
-        'agent_methods': [{'name': name, 'min_level': level}
-                          for name, level in sorted(METHODS.items())],
+        'agent_methods': methods_part(),
         'agent_kept': {'names': [{'name': name, 'what': what} for name, what in KEPT.items()],
                        'simulated': SIMULATED, 'recovery_suffix': RECOVERY_SUFFIX},
         'specify': specify_part(),

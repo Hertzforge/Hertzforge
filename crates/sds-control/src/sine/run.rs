@@ -1258,14 +1258,7 @@ impl Actor {
     fn identification_figures(&self) -> Option<IdentFigures> {
         let svc = self.svc.as_ref()?;
         let frf = svc.frf()?;
-        let (lo, hi) = {
-            let b = self.plan.config.test.band();
-            if (b.1 - b.0).abs() < 1e-6 {
-                (b.0 * 0.5, b.0 * 2.0)
-            } else {
-                b
-            }
-        };
+        let (lo, hi) = drawn_band(self.plan.config.test.band(), self.view.grid.fs_hz);
         let idx: Vec<usize> = frf
             .freqs
             .iter()
@@ -1695,7 +1688,16 @@ impl Actor {
     }
 
     fn figures_of(&self, d: &SineDisplay, against_time: bool) -> Figures {
-        let v = |x: &[f32]| x.iter().map(|y| f64::from(*y)).collect::<Vec<f64>>();
+        // Against time the curves end where the shutdown ramp begins: the ramp is not the test.
+        let at_level = d.ramp_from_s.map_or(d.history_t_s.len(), |from| {
+            d.history_t_s.partition_point(|t| *t < from)
+        });
+        let v = |x: &[f32]| {
+            x.iter()
+                .take(at_level)
+                .map(|y| f64::from(*y))
+                .collect::<Vec<f64>>()
+        };
         let limit_of = |index: u32, x: &[f64]| -> Option<Vec<f64>> {
             let l = self
                 .plan
@@ -1716,7 +1718,7 @@ impl Actor {
         };
         let mut f = if against_time {
             let c = &d.history;
-            let x = d.history_t_s.clone();
+            let x = d.history_t_s[..at_level].to_vec();
             Figures {
                 against_time: true,
                 visited: vec![true; x.len()],
@@ -2494,9 +2496,13 @@ impl Actor {
         for e in events.iter().skip(self.forwarded) {
             let entry: Option<(&'static str, String)> = match &e.kind {
                 EventKind::StateChange { .. } => None,
-                EventKind::Feasibility { overall, .. } => {
-                    Some(("feasibility", format!("feasibility: {overall}")))
-                }
+                EventKind::Feasibility { overall, .. } => Some((
+                    "feasibility",
+                    format!(
+                        "feasibility: {}",
+                        hertzforge_shaker_db::verdict_words(overall)
+                    ),
+                )),
                 EventKind::OverrideAck { .. } => None,
                 EventKind::CoherenceGate {
                     band_coherence,
@@ -3024,6 +3030,15 @@ mod tests {
         _thread: std::thread::JoinHandle<()>,
     }
 
+    /// The folder of this process's runs, in the one every process of these tests shares.
+    fn data_root() -> PathBuf {
+        crate::temp_folder::removed_after(
+            std::env::temp_dir()
+                .join("sds-sine-run-tests")
+                .join(std::process::id().to_string()),
+        )
+    }
+
     fn rig(w: WireSine) -> Rig {
         let facts = crate::laws::builtin_sine_facts();
         let table = crate::table::Table::new().table;
@@ -3048,7 +3063,7 @@ mod tests {
             config: Arc::new(w),
             law: facts,
             sim_speed: 0.0,
-            capture_root: Some(std::env::temp_dir().join("sds-sine-run-tests")),
+            capture_root: Some(data_root()),
             timeout_s: 30.0,
             record: RecordOptions {
                 stream_buffer_s: 120.0,
@@ -3070,7 +3085,7 @@ mod tests {
             table: crate::table::Table::new().table,
             station: StationPlan::sim(16384.0),
             scanner: Arc::new(DriverScanner),
-            data_root: std::env::temp_dir().join("sds-sine-run-tests"),
+            data_root: data_root(),
             bind: "ws://127.0.0.1:0/".into(),
             law: Ok(Arc::new(
                 hertzforge_sine::law::servo_blend::ServoBlendFactory::new(
@@ -3497,6 +3512,7 @@ mod tests {
             sweep,
             history_t_s: vec![],
             history: SineCurves::default(),
+            ramp_from_s: None,
             identification: None,
         };
         let asked = std::cell::RefCell::new(Vec::new());
@@ -3558,5 +3574,31 @@ mod tests {
         let (facts, words) = trip_facts(&t, "g");
         assert!(!words.contains("step"), "{words}");
         assert!(facts.get("output_step_v").is_none());
+    }
+}
+
+/// The lines the identification is drawn over: the test's band (an octave either side
+/// of a dwell), where the burst drove it. Under the burst's band the gain and the
+/// coherence are read off its skirt and the controller does not use them.
+fn drawn_band(band: (f64, f64), fs_hz: f64) -> (f64, f64) {
+    let (lo, hi) = if (band.1 - band.0).abs() < 1e-6 {
+        (band.0 * 0.5, band.0 * 2.0)
+    } else {
+        band
+    };
+    let burst = hertzforge_sine::service::sysid_burst_band(band, fs_hz);
+    (lo.max(burst.0), hi.min(burst.1))
+}
+
+#[cfg(test)]
+mod drawn_band_tests {
+    use super::drawn_band;
+
+    #[test]
+    fn the_identification_is_drawn_only_where_the_burst_drove() {
+        let (lo, hi) = drawn_band((10.0, 2000.0), 16384.0);
+        assert!((lo - 16.384).abs() < 1e-9, "{lo}");
+        assert_eq!(hi, 2000.0);
+        assert_eq!(drawn_band((100.0, 2000.0), 16384.0), (100.0, 2000.0));
     }
 }

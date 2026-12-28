@@ -90,9 +90,14 @@
 		overflow-x: auto;
 	}
 
-	td.num,
-	th {
+	td.num {
 		white-space: nowrap;
+	}
+
+	/* the heads take two lines, so that the last column is not cut off */
+	th {
+		white-space: normal;
+		vertical-align: bottom;
 	}
 
 	caption {

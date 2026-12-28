@@ -461,6 +461,17 @@ fn link(f: &Figures) -> &'static str {
     }
 }
 
+/// `view` opened on the whole of the test's band, so a curve still growing in the first sweep is
+/// never drawn past the end of an axis set when it was short.
+fn on_band(f: &Figures, mut view: Value) -> Value {
+    if let (false, Some(a), Some(b)) = (f.against_time, f.x.first(), f.x.last()) {
+        if b > a {
+            view["x_home"] = json!([num(*a), num(*b)]);
+        }
+    }
+    view
+}
+
 /// The (x, y) pairs of `y` where the run has been and `y` is a number.
 fn reached(f: &Figures, y: &[f64]) -> (Vec<f64>, Vec<f64>) {
     f.x.iter()
@@ -510,13 +521,16 @@ pub fn drive_view(f: &Figures, arrays: &mut Arrays) -> Value {
     if let Some(c) = &f.cola {
         s.push(series("Reference output", Role::Other, reached(f, c)));
     }
-    views::spectrum(
-        arrays,
-        "Drive",
-        &x_axis(f),
-        &Axis::new("Drive", Some("V"), Scale::Log),
-        s,
-        Some(link(f)),
+    on_band(
+        f,
+        views::spectrum(
+            arrays,
+            "Drive",
+            &x_axis(f),
+            &Axis::new("Drive", Some("V"), Scale::Log),
+            s,
+            Some(link(f)),
+        ),
     )
 }
 
@@ -543,13 +557,16 @@ pub fn response_view(f: &Figures, c: &LiveChannel, arrays: &mut Arrays) -> Value
             s.push(series("Limit", Role::Limit, finite(f, l)));
         }
     }
-    views::spectrum(
-        arrays,
-        &channel_title(c),
-        &x_axis(f),
-        &Axis::new("Amplitude", Some(&c.unit), Scale::Log),
-        s,
-        Some(link(f)),
+    on_band(
+        f,
+        views::spectrum(
+            arrays,
+            &channel_title(c),
+            &x_axis(f),
+            &Axis::new("Amplitude", Some(&c.unit), Scale::Log),
+            s,
+            Some(link(f)),
+        ),
     )
 }
 
@@ -567,26 +584,32 @@ pub fn phase_view(f: &Figures, c: &LiveChannel, arrays: &mut Arrays) -> Value {
             )]
         })
         .unwrap_or_default();
-    views::spectrum(
-        arrays,
-        &channel_title(c),
-        &x_axis(f),
-        &Axis::new("Phase", Some("deg"), Scale::Linear),
-        s,
-        Some(link(f)),
+    on_band(
+        f,
+        views::spectrum(
+            arrays,
+            &channel_title(c),
+            &x_axis(f),
+            &Axis::new("Phase", Some("deg"), Scale::Linear),
+            s,
+            Some(link(f)),
+        ),
     )
 }
 
 /// **Distortion**: the control channel's THD, percent.
 pub fn thd_view(f: &Figures, arrays: &mut Arrays) -> Value {
     let pct: Vec<f64> = f.thd.iter().map(|x| x * 100.0).collect();
-    views::spectrum(
-        arrays,
-        "Distortion",
-        &x_axis(f),
-        &Axis::new("THD", Some("%"), Scale::Linear),
-        vec![series("THD", Role::Measured, reached(f, &pct))],
-        Some(link(f)),
+    on_band(
+        f,
+        views::spectrum(
+            arrays,
+            "Distortion",
+            &x_axis(f),
+            &Axis::new("THD", Some("%"), Scale::Linear),
+            vec![series("THD", Role::Measured, reached(f, &pct))],
+            Some(link(f)),
+        ),
     )
 }
 
@@ -907,6 +930,23 @@ mod tests {
             ..Figures::default()
         };
         assert_eq!(reached(&f, &f.measured), (vec![2.0], vec![0.5]));
+    }
+
+    #[test]
+    fn a_curve_still_growing_opens_on_the_whole_band() {
+        let mut f = Figures {
+            x: vec![10.0, 50.0, 500.0],
+            visited: vec![true, true, false],
+            drive: vec![0.1, 0.2, f64::NAN],
+            thd: vec![0.0; 3],
+            ..Figures::default()
+        };
+        let mut arrays = Arrays::default();
+        for v in [drive_view(&f, &mut arrays), thd_view(&f, &mut arrays)] {
+            assert_eq!(v["x_home"], json!([10, 500]));
+        }
+        f.against_time = true;
+        assert!(drive_view(&f, &mut arrays).get("x_home").is_none());
     }
 
     #[test]

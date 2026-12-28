@@ -325,8 +325,8 @@ impl BuiltinMimoLaw for LCurveTikhonovLaw {
                       on each line (Hansen 1992; Hansen and O'Leary 1993), applied to the \
                       reference's own spectral matrix or to the buzz-test reference. Designed \
                       once from the identification and held, or, with redesign on, designed \
-                      again every loop from the plant estimate, so with the FRF updated it \
-                      follows the plant. No error correction either way.",
+                      again every loop from the system estimate, so with the FRF updated it \
+                      follows the system. No error correction either way.",
             params: vec![
                 ParamDecl {
                     key: "cross_terms",
@@ -354,8 +354,8 @@ impl BuiltinMimoLaw for LCurveTikhonovLaw {
                 ParamDecl {
                     key: "redesign",
                     label: "Redesign every loop",
-                    help: "Design again every loop from the plant estimate. With the FRF \
-                           updated the drive follows the plant (closed loop); with it held each \
+                    help: "Design again every loop from the system estimate. With the FRF \
+                           updated the drive follows the system (closed loop); with it held each \
                            loop gives the same drive. Off: designed once and held.",
                     kind: ParamKindDecl::Toggle(false),
                 },

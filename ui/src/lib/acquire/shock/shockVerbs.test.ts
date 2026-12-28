@@ -189,6 +189,7 @@ describe('the pages and the pulses laid over them', () => {
 	});
 
 	it('the pages hold the quantities each kind drew', () => {
-		expect(PAGE_QUANTITIES.identification).toEqual(['identification', 'spectrum']);
+		expect(PAGE_QUANTITIES.identification).toEqual(['identification']);
+		expect(PAGE_QUANTITIES.law).toContain('spectrum');
 	});
 });

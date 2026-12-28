@@ -77,7 +77,9 @@ fn law_file(name: &str) -> PathBuf {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("sds-law-check-{tag}-{}", std::process::id()));
+    let d = support::temp_folder::removed_after(
+        std::env::temp_dir().join(format!("sds-law-check-{tag}-{}", std::process::id())),
+    );
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

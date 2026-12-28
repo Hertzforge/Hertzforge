@@ -500,13 +500,17 @@ def _scalogram(built: Mapping[str, Any], title: str) -> dict[str, Any]:
 
 
 def _stage(block: Mapping[str, Any], built: Mapping[str, Any], title: str,
-           objects: Mapping[str, Any], object_groups: Any = None) -> list[dict[str, Any]]:
+           objects: Mapping[str, Any], object_groups: Any = None,
+           units: Any = None) -> list[dict[str, Any]]:
     """A stage: a scalogram's sheet as it is, or else the waterfall the app
     draws for the block's source (the page's stage is in the stage's own
     coordinates, which cannot be read back as data), one view a page of
     it. The block's `select` picks the records, and a time history carries
     its averaging frames on the floor and the back wall, as the app's
-    averaging stage draws them, without the span that drags them."""
+    averaging stage draws them, without the span that drags them.
+
+    The waterfall is in SI. A block with `project_units` has it in `units`, those of
+    the figures beside it; one made before keeps the SI it was issued in."""
     if built.get('sheet'):
         return [_scalogram(built, title)]
     from ..core.data import TimeHistory
@@ -543,17 +547,22 @@ def _stage(block: Mapping[str, Any], built: Mapping[str, Any], title: str,
             view['regions'] = frames
         views.append(view)
         page += 1
+    if block.get('project_units') and units is not None:
+        from ..service.display_units import convert
+
+        return convert(views, units.name)
     return views
 
 
 def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None,
                 objects: Mapping[str, Any] | None = None,
                 length_unit: str = '', object_groups: Any = None,
-                first_form: bool = False) -> list[dict[str, Any]]:
+                first_form: bool = False, units: Any = None) -> list[dict[str, Any]]:
     """The views one built block draws as (none for text or an unbound
     slot). `block` and `objects` are the block as the report holds it and
     the project's objects, which only a stage needs; `length_unit` is the
-    unit a scene's coordinates are in; `first_form` is `_plot`'s."""
+    unit a scene's coordinates are in; `first_form` is `_plot`'s and `units`
+    the unit system of the page."""
     kind = built.get('kind')
     title = str(built.get('label') or '')
     if kind == 'plot':
@@ -578,7 +587,7 @@ def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None
         laid = _grid(built, title, first_form)
         return [] if laid is None else laid[0]
     elif kind == 'stage':
-        return _stage(block or {}, built, title, objects or {}, object_groups)
+        return _stage(block or {}, built, title, objects or {}, object_groups, units)
     else:
         made = None
     return [] if made is None else [made]
@@ -645,7 +654,7 @@ def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None
                     entry['panels'] = built['panels']
             else:
                 views = block_views(built, source_block, objects, length, object_groups,
-                                    first_form)
+                                    first_form, us)
             entry.update(kind='figure' if views else 'unbound', views=views)
             if built.get('short'):
                 entry['short'] = True
@@ -663,10 +672,10 @@ def page_style(report: Any, objects: Mapping[str, Any]) -> str:
     a derivation in it, what stands on every printed page
     (`standing.margin_css`). Empty otherwise."""
     from .features import enabled
-    from .standing import margin_css
+    from .standing import margin_css, number_css
 
     active = enabled(report)
-    css = ''
+    css = '' if 'report_identity' in active else number_css(report)
     if 'report_identity' in active:
         from .identity import page_css
 

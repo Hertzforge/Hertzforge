@@ -13,6 +13,7 @@
 	import { acquireTable } from '../store.svelte';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import Findings from '../Findings.svelte';
+	import { toFirstError } from '../firstError';
 	import Notices from '../Notices.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
 	import type { PulseScreenHost } from './pulseScreen';
@@ -32,6 +33,8 @@
 		setup: Snippet<[string]>;
 		/** The setup's summary, beside every section; it opens a section by its id. */
 		summary: Snippet<[(id: string) => void]>;
+		/** The setup file bar, across the whole section above it and the summary, where a seed waiting for an answer has room to be read. */
+		files?: Snippet;
 		/** The prediction, a step between Setup and Run; absent on a test with none. */
 		predict?: Snippet;
 		/** The run: its pages and its dock. */
@@ -51,10 +54,8 @@
 		/** Proceed to Run's title when it can run. */
 		proceedTitle?: string;
 		abortKeys: string;
-		/** Notices take room of their own over the page, for a screen that scrolls, and cover nothing. */
-		clearNotices?: boolean;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys, clearNotices = false }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, files, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -64,6 +65,7 @@
 	/** The window's channel table and seed bar. */
 	const station = acquireTable();
 	const step = $derived(host.step);
+	const stamp = $derived(`${station?.tableRevision ?? ''}${station?.restored ? 'r' : ''}#${host.key ?? ''}`);
 	/** The run holds for its stored model's check, which is then the next thing to press. */
 	const checking = $derived(host.run?.phase === 'model_check');
 	const section = $derived(host.section);
@@ -104,6 +106,12 @@
 	function open(id: string) {
 		host.step = 'setup';
 		host.section = id;
+	}
+
+	/** To a section and, where it has errors, to the first of them. */
+	function openAt(id: string) {
+		open(id);
+		if (tabs.find((t) => t.id === id)?.errors) void toFirstError(body);
 	}
 
 	const apply = $derived(host.actions.apply);
@@ -154,14 +162,14 @@
 
 <div class="acquire" data-testid={testid}>
 	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onpredict={predict ? () => (host.step = 'predict') : null} onrun={() => proceed()} runWhy={step === 'setup' ? runWhy : null} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
-	<!-- Notices float over the top of a run, so one never pushes the plots down; the setup makes room, so one never covers a tab. -->
-	<div class="notices" class:clear={clearNotices || step === 'setup'}><div class="stack"><Notices acq={host} /></div></div>
+	<!-- Notices take a row of their own, so one never covers a tab, a run's verb or a protective box. -->
+	<div class="notices"><Notices acq={host} {stamp} /></div>
 
 	{#if step === 'setup'}
 		<div class="tabrow">
 		<div class="tabs" role="tablist" aria-label="{name} setup sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
 			{#each tabs as t (t.id)}
-				<button role="tab" id="{ids}-tab-{t.id}" data-tab={t.id} data-testid="tab-{t.id}" aria-selected={section === t.id} aria-controls="{ids}-panel" tabindex={section === t.id ? 0 : -1} class:on={section === t.id} onclick={() => open(t.id)}>
+				<button role="tab" id="{ids}-tab-{t.id}" data-tab={t.id} data-testid="tab-{t.id}" aria-selected={section === t.id} aria-controls="{ids}-panel" tabindex={section === t.id ? 0 : -1} class:on={section === t.id} onclick={() => (section === t.id ? openAt(t.id) : open(t.id))}>
 					{t.label}
 					{#if t.errors > 0}
 						<span class="mark err" title="{t.errors} {t.errors === 1 ? 'error' : 'errors'}">
@@ -189,15 +197,14 @@
 		</div>
 
 		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
+			{#if files}<div class="files">{@render files()}</div>{/if}
 			<div class="withsum">
 				<div class="main">
 					<Findings items={general} testid="setup-findings" />
 					{@render setup(section)}
 				</div>
-				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
-				     two grid items the summary wrapped under the section, half a screen down (HMI
-				     review, 2026-12-12). -->
-				<div class="side">{@render summary(open)}</div>
+				<!-- One column, whatever the summary snippet renders: two grid items wrapped under the section. -->
+				<div class="side">{@render summary(openAt)}</div>
 			</div>
 		</div>
 
@@ -236,50 +243,25 @@
 		min-height: 0;
 	}
 
+	/* A long refusal scrolls within its row: the run keeps the height its verbs and boxes need. */
 	.notices {
-		position: relative;
-		height: 0;
-		z-index: 40;
-	}
-
-	.stack {
-		position: absolute;
-		top: var(--sp-2);
-		left: 50%;
-		transform: translateX(-50%);
-		width: min(640px, calc(100% - 32px));
+		flex: none;
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-2);
-		pointer-events: none;
-	}
-
-	.notices.clear {
-		height: auto;
-	}
-
-	.notices.clear .stack {
-		position: static;
+		box-sizing: border-box;
+		width: min(860px, calc(100% - 32px));
+		max-height: 30vh;
 		margin: 0 auto;
-		transform: none;
+		overflow-y: auto;
 	}
 
-	.notices.clear .stack:not(:empty) > :global(:first-child) {
+	.notices:not(:empty) > :global(:first-child) {
 		margin-top: var(--sp-2);
 	}
 
-	.stack > :global(*) {
-		pointer-events: auto;
-		box-shadow: var(--shadow-pop);
-	}
-
-	/* The tinted notices are translucent: lay them on the page colour so a plot never shows through. */
-	.stack > :global(.aq-notice.warn) {
-		background: linear-gradient(var(--amber-weak), var(--amber-weak)), var(--bg-2);
-	}
-
-	.stack > :global(.aq-notice.pass) {
-		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-2);
+	.notices > :global(*) {
+		flex: none;
 	}
 
 	.tabrow {
@@ -400,6 +382,10 @@
 		border-color: var(--line-2, var(--line-1));
 	}
 
+	.files {
+		margin-bottom: var(--sp-3);
+	}
+
 	.withsum {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 300px;
@@ -484,10 +470,6 @@
 			/* in one column its scroll is the section's, on whose edge a seed's buttons stand */
 			overflow: visible;
 			--foot: var(--sp-6);
-		}
-		/* a seed waiting for an answer comes first, or it would stand under the whole setup */
-		.side:has(:global(.pending)) {
-			order: -1;
 		}
 	}
 

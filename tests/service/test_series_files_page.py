@@ -34,14 +34,16 @@ def writers():
 
 
 EDIT = {'series': 'Series', 'test': 'Spec'}
+#: what each term of a new series is where nobody chose it
+STARTS = {param.name: param.default for each in ops.OPERATIONS
+          if each.id == 'project.new_test_series' for param in each.params if param.name in ts.TERMS}
 #: the request that writes each field somebody writes; one not here Specify works out
 WRITES = {
     ('series', 'title'): ('new_test_series', {'environment': 'Life', 'title': 'T'}),
     ('series', 'notes'): ('new_test_series', {'environment': 'Life', 'notes': 'N'}),
     **{('series', term): ('set_series_terms', {
         'series': 'Series', term: next(value for value in values if value != default)})
-       for (term, values), default in zip(ts.TERMS.items(), ('step', 'step', 'person'),
-                                          strict=True)},
+       for term, values in ts.TERMS.items() for default in [STARTS[term]]},
     ('series', 'tests'): ('add_series_test', {
         'series': 'Series', 'specification': 'Spec', 'name': 'Again'}),
     ('series', 'policy'): ('build_series_envelope', {'series': 'Series', 'policy': 'Policy'}),

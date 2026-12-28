@@ -142,6 +142,7 @@ FOR_THE_SHELL = {('Stages', 'Operations'), ('Stages', 'Opens on'),
                  ('Who chose each value', 'Value'), ('Who chose each value', 'Param'),
                  ('Sources each operation opens with', 'Operation'),
                  ('What bringing it up to date runs', 'Operation'),
+                 ('Values kept from earlier steps', 'Operation'),
                  ('What issuing asks', 'Param')}
 
 

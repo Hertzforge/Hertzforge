@@ -63,8 +63,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="explorer" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<ExplorerSummary {explorer} onopen={(s: ExplorerSection) => open(s)} />
 {/snippet}
 
@@ -81,6 +84,7 @@
 	sections={EXPLORER_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

@@ -54,6 +54,7 @@ mimo_mixed                Specification (cross terms, its     the reference matr
 from __future__ import annotations
 
 import copy
+import math
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -257,6 +258,23 @@ def standing_of(project: Any, name: str, issue: Mapping[str, Any] | None) -> dic
             'words': f'{at}, which {" and ".join(faults)}.'}
 
 
+def origin_now(project: Any, origin: Mapping[str, Any]) -> dict[str, Any]:
+    """A saved setup's `origin` with the `standing` of what it was seeded from as `project` holds
+    it now: one issued then may be superseded, or changed, today. An origin that names no such
+    object, or one the project no longer holds, is as it was saved."""
+    from ..core.environment import content_hash
+
+    out, name = dict(origin), origin.get('object')
+    if not out.get('standing') or not out.get('checksum') or name not in project:
+        return out
+    issue = issue_of(project, name)
+    now = standing_of(project, name, issue)
+    if content_hash(project[name]) != out['checksum'] and now['state'] in ('issued', 'not_issued'):
+        now = {'state': 'changed', 'words': f'{now["words"].rstrip(".").removesuffix(", as issued")}, '
+               'which was changed since this setup took it.'}
+    return {**out, 'standing': now}
+
+
 def called_at_issue(issue: Mapping[str, Any]) -> str:
     """An issued specification by the name it was given at issue and its revision: its object may be
     called something else, here or in the next project, and the setup is the same one."""
@@ -434,8 +452,83 @@ RUN_UP_DB = (-12, -6, 0)
 TIMED, FIRED = ('random', 'mixed', 'mimo_random'), ('srs', 'classical_shock', 'mimo_shock')
 #: the seconds a dwell holds each level below full: the control service's own
 PER_LEVEL_S = 10.0
+#: an SRS identification's block, in points: the module's own at the least, and at the most what its
+#: pulses fill; and the sample rate of its first draft, which a seed leaves
+SRS_BLOCK, SRS_RATE_HZ = (1024, 8192), 51200.0
+#: how far a number read from a record may move to be written in fewer digits, as a share of it
+PLAIN_WITHIN = 2e-4
 #: what a waveform test plays: the record, whose length is its time on test
 PLAYED = ('twr', 'mimo_twr', 'playback')
+
+
+def _plain(value: float) -> float:
+    """A number read from a record as a person types it: 2 for 2.000265, 410 for 409.995. It is the
+    one of the fewest digits, three or more, no further from the value than `PLAIN_WITHIN` of it."""
+    for figures in range(3, 8):
+        plain = float(f'{value:.{figures}g}')
+        if abs(plain - value) <= PLAIN_WITHIN * abs(value):
+            return plain
+    return float(f'{value:.7g}')
+
+
+def _pass_s(schedule: Mapping[str, Any]) -> float:
+    """How long one pass of a swept part takes, in seconds."""
+    lo, hi = schedule['band_hz']
+    rate = schedule['rate']
+    if 'oct_per_min' in rate:
+        return 60.0 * math.log2(hi / lo) / rate['oct_per_min']
+    return (hi - lo) / rate['hz_per_s']
+
+
+def _pass_beside(held: float, full: float) -> str:
+    """One pass of a sweep beside the time at full level, a time both are being said once."""
+    one, whole = f'{held:.4g} s', f'{full:g} s'
+    return (f'One pass takes {one}, as long as full level lasts' if one == whole
+            else f'One pass takes {one}, and full level lasts {whole}')
+
+
+def _tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
+                      ) -> tuple[list[str], list[dict[str, Any]]]:
+    """Have every tone of a Mixed Mode seed play to the end of the test, and fill the time at full
+    level where the specification states none: its longest tone's. The notes of it, and an entry
+    as `_fill_run` gives for a sweep full level may not see the whole of.
+
+    A tone's own end counts from its first sample, the levels before full among it: a tone ended by
+    the seconds its specification holds it for is over before the test has come to full level, and
+    a run whose tones have all ended is over."""
+    parts = next((each['value'] for each in sets if each['path'] == 'parts'), ())
+    asked: dict[str, float] = {}
+    swept: dict[str, float] = {}
+    for part in parts:
+        if part['kind'] != 'tone' or not (end := part['schedule'].pop('end', None)):
+            continue
+        name = part.get('name') or part['id']
+        if part['schedule']['kind'] == 'fixed':
+            asked[name] = float(end['seconds'])
+        else:
+            swept[name] = _pass_s(part['schedule'])
+            asked[name] = swept[name] * end.get('sweeps', 1)
+    if not asked:
+        return [], []
+    full = seconds or float(f'{max(asked.values()):.4g}')
+    out = []
+    if not seconds:
+        _put(sets, 'schedule.full_level_s', full)
+        out.append(f'the specification states no time on test: the time at full level is set to '
+                   f'{full:g} s, its longest tone\'s')
+    short = [f'{name} {held:.4g} s' for name, held in asked.items() if held < 0.999 * full]
+    if short:
+        out.append(f'every tone plays to the end of the test, {full:g} s at full level and the '
+                   f'levels before it; the specification holds {", ".join(short)}')
+    # it is moving from the first level on, so full level finds it part of the way along; two passes
+    # cross the whole band from anywhere in it
+    left = [{'label': f'Sweep of {name} at full level',
+             'lines': [_pass_beside(held, full)],
+             'why': ('It is part of the way along when full level starts, so full level may not see '
+                     'all of its band: make the levels before full last whole passes together, or '
+                     'full level two passes')}
+            for name, held in swept.items() if full < 1.999 * held]
+    return out, left
 
 
 def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict[str, Any]],
@@ -452,7 +545,7 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
     if module in TIMED:
         if stated['seconds']:
             _put(sets, 'schedule.full_level_s', stated['seconds'])
-        else:
+        elif not any(each['path'] == 'schedule.full_level_s' for each in sets):
             leave('Time at full level', silent, 'The draft keeps its own; set it there')
         leave('Levels before full and their times', silent, 'The draft keeps its own')
         parts = next((each['value'] for each in sets if each['path'] == 'parts'), ())
@@ -489,8 +582,11 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
             if shocks['directions'] == 'both':
                 leave('Direction', f'{count} shocks each way',
                       'The test fires one way: run it again with the pulse the other way up')
-    elif module == 'mimo_mixed' and stated['seconds']:
-        _put(sets, 'full_level_duration_s', stated['seconds'])
+    elif module == 'mimo_mixed':
+        if stated['seconds']:
+            _put(sets, 'full_level_duration_s', stated['seconds'])
+        elif not any(each['path'] == 'full_level_duration_s' for each in sets):
+            leave('Time at full level', silent, 'The draft keeps its own; set it there')
         leave('Levels before full and their times', silent, 'The draft keeps its own')
     elif module in ('sine', 'mimo_sine') and stated['sweep']:
         sweep = stated['sweep']
@@ -641,7 +737,7 @@ def offers(project: Any, module: str) -> list[dict[str, Any]]:
     `refused`; it is there so that a person who looks for it is told. What is
     issued is first, taken or not: it is what a person comes for. Its `issued` says which
     `revision` of which `specification` it is, `at` what time, what it is `superseded_by`, and
-    the `label` a list to choose from has."""
+    the `label` a list to choose from has. One that came with a run has the run, as `of_run`."""
     from ..core.environment import nothing_changes
 
     if module not in FILLS:
@@ -650,6 +746,20 @@ def offers(project: Any, module: str) -> list[dict[str, Any]]:
     # a recording of minutes is read whole for each hash, so each is read once for the listing
     with nothing_changes():
         return _offers(project, module)
+
+
+def kept_by_runs(project: Any) -> dict[str, str]:
+    """{object: the run} of each object that came in with a run's record, linked to it as a run
+    folder's objects are: a specification among them is the run's own copy of what it ran to."""
+    from ..core.run_record import RunRecord
+
+    out = {}
+    for group in project.object_groups:
+        held = [name for name in group['members'] if name in project]
+        runs = [project[name] for name in held if isinstance(project[name], RunRecord)]
+        if len(runs) == 1:
+            out.update(dict.fromkeys(held, str(runs[0].run_id or runs[0].title or runs[0].run_uid)))
+    return out
 
 
 def _offers(project: Any, module: str) -> list[dict[str, Any]]:
@@ -686,7 +796,10 @@ def _offers(project: Any, module: str) -> list[dict[str, Any]]:
         if entry['name'] in issued:
             entry['issued'] = {key: issued[entry['name']][key] for key in (
                 'specification', 'revision', 'at', 'superseded_by', 'label')}
-    names = issued_names(project)
+    names, kept = issued_names(project), kept_by_runs(project)
+    for entry in out:
+        if entry['name'] in kept and 'issued' not in entry:
+            entry['of_run'] = kept[entry['name']]
     # the revision in force before those it took the place of
     return sorted(out, key=lambda entry: (entry['name'] not in names, entry.get(
         'issued', {}).get('superseded_by') is not None))
@@ -735,7 +848,7 @@ LABELS = {
     'freq_hz': ('Frequency', 'Hz'), 'end': ('Ends after', ''),
     'f_lo_hz': ('Lowest frequency', 'Hz'), 'f_hi_hz': ('Highest frequency', 'Hz'), 'q': ('Q', ''),
     'per_octave': ('Lines per octave', ''), 'per_band': ('Bands of single lines', ''),
-    'shape': ('Shape', ''), 'amplitude_g': ('Amplitude', 'g'), 'duration_ms': ('Duration', 'ms'),
+    'shape': ('Shape', ''), 'amplitude_g': ('Peak', 'g'), 'duration_ms': ('Duration', 'ms'),
     'polarity': ('Polarity', ''), 'rise_frac': ('Rise, share of the pulse', ''),
     'fall_frac': ('Fall, share of the pulse', ''), 'fs_hz': ('Sample rate', 'Hz'),
     'n_pts': ('Frame', 'points'), 'exclusion_hz': ('Kept clear about a tone', 'Hz'),
@@ -748,7 +861,15 @@ LABELS = {
     'max_pulses_per_level': ('Most shocks at a level', ''),
     'full_level_s': ('Time at full level', 's'), 'full_level_pulses': ('Shocks at full level', ''),
     'full_level_duration_s': ('Time at full level', 's'), 'law': ('Control law', ''),
+    'nfft': ('Identification block', 'points'),
     'per_level': ('Each level before full', ''), 'full_level': ('At full level', '')}
+#: and of a waveform's own band and rate, by the whole path: TWR has two bands
+_TWR_LABELS = {'acquisition.fs_hz': ('Sample rate', 'Hz'),
+               'correction.band_hz': ('Correction band', ''),
+               'identification.band_hz': ('Identification band', ''),
+               'identification.duration_s': ('Identification lasts', 's'),
+               'identification.nfft': ('Identification block', 'samples'),
+               'prep.highpass_hz': ('High-pass filter', 'Hz')}
 #: the unit of a sine row's level, by its quantity on the wire
 _LEVEL_UNITS = {'accel_g': 'g', 'velocity_ips': 'in/s', 'disp_pp_in': 'in peak to peak'}
 
@@ -787,6 +908,8 @@ def _run_said(schedule: Mapping[str, Any]) -> str:
     if schedule['kind'] == 'fixed':
         held = schedule.get('end') or {'seconds': schedule.get('for_s')}
         said = f'at {hertz(schedule.get("freq_hz", schedule.get("hz")))}'
+        if 'hz' in schedule and schedule.get('for_s') is None:
+            said += ', for the whole test'
     else:
         rate = schedule['rate']
         held = schedule.get('end') or {}
@@ -795,7 +918,12 @@ def _run_said(schedule: Mapping[str, Any]) -> str:
         band = schedule.get('band_hz') or (schedule['lo_hz'], schedule['hi_hz'])
         down = ' downward' if schedule['direction'] == 'down' else ''
         said = f'{hertz(*band)}{down} at {value_said("rate", rate)[0]}'
+        if 'lo_hz' in schedule:
+            said += ', for the whole test'
     held = {key: value for key, value in held.items() if value is not None}
+    if not held and ('freq_hz' in schedule or 'band_hz' in schedule):
+        # a Mixed Mode part with no end of its own
+        return f'{said}, for the whole test'
     return f'{said}, for {_ends_said(held)}' if held else said
 
 
@@ -847,9 +975,13 @@ def _parts_shown(parts: Any, told: Mapping[str, str | None]) -> list[tuple[str, 
     for part in parts:
         body = part.get('body', part)
         if body['kind'] == 'floor':
-            out['Floor'] = [*(_row_said(row) for row in body.get('breakpoints') or ()),
-                            *(f'{each[0].upper()}{each[1:]}' for each in _bands_said(body))
+            # its bands are entries of their own: under the points they would be counted among them
+            out['Floor'] = [_row_said(row) for row in body.get('breakpoints') or ()
                             ] or ['The reference']
+            for key in ('alarm_db', 'abort_db'):
+                if body.get(key) is not None:
+                    out[f'Floor {LABELS[key][0].lower()}'] = [
+                        each.split(' ', 2)[2] for each in _bands_said({key: body[key]})]
             continue
         name = part.get('name')
         if name in told:
@@ -924,6 +1056,12 @@ def shown(part: Mapping[str, Any], project: Any = None) -> list[dict[str, Any]]:
         if keys[:2] == ['channels', 'controls']:
             label = f'{label}, {control(int(keys[2]))}'
         held = each['value']
+        if part['module'] == 'twr' and each['path'] in _TWR_LABELS:
+            label, unit = _TWR_LABELS[each['path']]
+            out.append({'path': each['path'], 'label': label, 'lines': (
+                ['The waveform\'s own'] if held is None and keys[-1] == 'fs_hz' else
+                [f'{held:g} {unit}'] if unit and held is not None else value_said(keys[-1], held))})
+            continue
         if keys == ['reference', 'columns']:
             out.append({'path': each['path'], 'label': 'What feeds each control', 'lines': [
                 f'Column {column["column"]} feeds channel {column["channel"]}' for column in held]})
@@ -1105,7 +1243,14 @@ def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
     _test(profile['test'], sets)
-    return [*profile['notes'], *_unheld(profile, findings)]
+    return [*profile['notes'], *_dwells(profile['test']), *_unheld(profile, findings)]
+
+
+def _dwells(test: Mapping[str, Any]) -> list[str]:
+    """Where a dwell's time at full level came from, which may not be the event's."""
+    if test['kind'] != 'dwell':
+        return []
+    return [f'The time at full level, {test["end"]["seconds"]:g} s, is how long the specified tone lasts.']
 
 
 def _test(test: Mapping[str, Any], sets) -> None:
@@ -1162,6 +1307,90 @@ def _mimo_twr(obj: Any, units: str, sets, imports, look: bool = False,
          'conditioning stay as they are')]
 
 
+#: TWR's own first draft and rules (`twr/config.rs`), which a seed's setup has to stand by: the
+#: rates it runs at, Hz, the identification's seconds and its least and longest block, its drift high-pass, Hz, and
+#: the error a play is judged by, percent
+TWR_RATES, TWR_IDENTIFIES_S, TWR_BLOCKS = (1000.0, 204_800.0), 4.0, (2048, 16384)
+TWR_DRIFT_HZ, TWR_GATE_PCT = 5.0, 10.0
+#: the share of a waveform's energy left out at each end of the band it is corrected in, and the
+#: margin past those ends: this project's own. Both ends together leave an error of 3.2 % at most
+TWR_LEFT_OUT, TWR_PAST = 5e-4, 1.1
+#: the highest frequency corrected, as a share of the rate; the service takes one under half
+TWR_HIGHEST = 0.49
+
+
+def _twr_rate(rate: float) -> float | None:
+    """The rate TWR is to run a waveform at: None for the waveform's own, and the first whole
+    multiple it takes for a slower one, which it resamples upward."""
+    low, high = TWR_RATES
+    if rate > high:
+        raise sc.ConversionRefused(
+            f'it is sampled at {hertz(rate)}, and TWR runs at {hertz(high)} at most. Make the '
+            'reference again at a lower controller\'s sample rate, in Replication Reference')
+    return None if rate >= low else rate * math.ceil(low / rate)
+
+
+def _twr_bands(obj: Any, record: int, rate: float, drifts: bool, sets, findings) -> list[str]:
+    """The band a waveform is identified and corrected in, from where its own energy is, with the
+    identification's block and the rate to go with it: set together, so that no one of them is
+    outside another. `rate` is the waveform's own and `drifts` whether the draft's own high-pass is
+    left as it stands: the band then starts no lower than TWR's usual one, and the filter itself
+    is never set here, since it would change the waveform that was issued."""
+    runs_at = _twr_rate(rate)
+    fs = runs_at or rate
+    x = np.real(np.asarray(obj.ordinate[record], dtype=float))
+    power = np.abs(np.fft.rfft(x - x.mean())) ** 2
+    lines = np.fft.rfftfreq(len(x), 1.0 / rate)
+    total = float(power.sum())
+    if not total > 0.0:
+        raise sc.ConversionRefused('its waveform holds nothing but zeros')
+    held = np.cumsum(power) / total
+    low = float(lines[np.searchsorted(held, TWR_LEFT_OUT)]) / TWR_PAST
+    high = float(lines[min(np.searchsorted(held, 1.0 - TWR_LEFT_OUT), len(lines) - 1)]) * TWR_PAST
+
+    def rounded(value: float, way: Any) -> float:
+        size = 10.0 ** (math.floor(math.log10(value)) - 1)
+        return float(f'{way(value / size) * size:.6g}')
+
+    top = float(f'{math.floor(TWR_HIGHEST * rate * 10.0) / 10.0:.6g}')
+    low = rounded(max(low, float(lines[1])), math.floor)
+    if drifts:
+        low = max(low, TWR_DRIFT_HZ)
+    band = [low, min(rounded(high, math.ceil), top)]
+    if not band[1] > band[0]:
+        raise sc.ConversionRefused(
+            f'its waveform is under the {hertz(TWR_DRIFT_HZ)} high-pass TWR takes drift out with, '
+            'so there is nothing to correct')
+    # enough lines under the lowest frequency to measure it, and blocks enough to average
+    most = min(TWR_BLOCKS[1], 2 ** int(math.log2(TWR_IDENTIFIES_S * fs / 4.0)))
+    block = min(max(TWR_BLOCKS[0], 2 ** math.ceil(math.log2(2.0 * fs / band[0]))), most)
+    for path, value in (('acquisition.fs_hz', runs_at), ('identification.band_hz', band),
+                        ('identification.duration_s', TWR_IDENTIFIES_S),
+                        ('identification.nfft', block), ('correction.band_hz', band)):
+        _put(sets, path, value)
+    inside = (lines >= band[0]) & (lines <= band[1])
+    left = max(0.0, 1.0 - float(power[inside].sum()) / total)
+    error = 100.0 * math.sqrt(left)
+    notes = [(f'the drive is identified and corrected from {band[0]:g} to {band[1]:g} Hz, where '
+              f'{100.0 * (1.0 - left):.4g} % of the waveform\'s energy is')]
+    if runs_at is not None:
+        notes.append(f'it runs at {hertz(runs_at)}, {round(runs_at / rate)} times the waveform\'s '
+                     f'own rate, since TWR runs at {hertz(TWR_RATES[0])} or more')
+    if drifts:
+        notes.append(f'TWR\'s own drift high-pass, {hertz(TWR_DRIFT_HZ)} unless the draft has '
+                     'another or none, is applied to this waveform: the setup says under Reference '
+                     'what it changes, and clearing it there plays the waveform without it')
+    if error > TWR_GATE_PCT:
+        notes.append(_open(findings, 'waveform_outside_band', [str(obj.response_dof[record])], (
+            f'{100.0 * left:.3g} % of the waveform\'s energy is outside {band[0]:g} to '
+            f'{band[1]:g} Hz, the widest band TWR corrects at {hertz(rate)}. That is an error of '
+            f'{error:.3g} % no play can take out, and the draft\'s gate is {TWR_GATE_PCT:g} %. Make '
+            'the reference again with a high-pass at '
+            f'{band[0]:g} Hz and a low-pass under {band[1]:g} Hz, in Replication Reference.'),
+            error_pct=float(f'{error:.3g}'), gate_pct=TWR_GATE_PCT, band_hz=band))
+    return notes
+
+
 def _playback(obj: Any, name: str, imports) -> list[str]:
     found = sc.playback_drives(obj, name)
     # the analysis service writes the drive file, once the draft takes the seed
@@ -1198,11 +1427,17 @@ def _mimo_shock(obj: Any, sets, findings, order: list[str] | None = None
               'polarity is positive'),
              (f'the control law is set to "{SPECTRUM_LAW}", the module\'s own for a response '
               'spectrum')]
-    rate, _enough = shock_record.rate_for({'bands_per_octave': 3, **found['target']['bands']})
+    bands = {'bands_per_octave': 3, **found['target']['bands']}
+    rate, _enough = shock_record.rate_for(bands)
     if rate is not None and rate != shock_record.DEFAULT_RATE:
         _put(sets, 'acquisition.fs_hz', rate)
         notes.append(f'the sample rate is set to {rate:g} Hz: at a higher one the module\'s longest '
                      f'record, {shock_record.LONGEST_RECORD} samples, does not hold the pulse')
+    usual = shock_record.usual_half_cycles(float(bands['bands_per_octave']))
+    if rate is not None and (took := shock_record.half_cycles(bands, rate)) < usual:
+        notes.append(f'the target pulses are made of wavelets of {took} half cycles and not the '
+                     f'{usual} usual for this band spacing: with {usual} they would run past the '
+                     'module\'s longest record at this rate')
     for each in (*timing_open(obj), *shock_record.too_long(obj)):
         findings.append(each.as_dict())
         notes.append(each.describe())
@@ -1253,7 +1488,7 @@ def _mimo_sine(obj: Any, sets, protective, findings, order: list[str] | None = N
         _put(sets, f'{at}.phase', control['phase'])
     _put(sets, 'phase_specified', True)
     _test(found['test'], sets)
-    notes = [_in_order(dofs), *found['notes'], *_unheld(found, findings)]
+    notes = [_in_order(dofs), *found['notes'], *_dwells(found['test']), *_unheld(found, findings)]
     told, name = phases_told(obj), obj.tones[0].name
     notes += _phases_measured(told, [name])
     if found['in_phase'] and not told.get(name):
@@ -1271,6 +1506,12 @@ def _srs(obj: Any, channel: str | None, sets, protective, findings) -> list[str]
     _put(sets, 'target', target['target'])
     for key, value in target['bands'].items():
         _put(sets, f'bands.{key}', value)
+    # a block has to reach the lowest band with a line under it, or the drive for the band is
+    # worked out from the lines above it
+    low, block = float(target['bands']['f_lo_hz']), SRS_BLOCK[0]
+    while block < SRS_BLOCK[1] and SRS_RATE_HZ / block > 0.51 * low:
+        block *= 2
+    _put(sets, 'identification.nfft', block)
     if target['limits']:
         # bands from the specification replace any per-band bands
         _put(sets, 'envelope.per_band', None)
@@ -1291,10 +1532,10 @@ def _pulse(obj: Any, record: int, sets) -> list[str]:
                                    'acceleration')
     pulse, off = sc.pulse_of_waveform(np.asarray(obj.abscissa), obj.ordinate[record])
     for key, value in sc.shock_pulse(pulse).items():
-        # a reading of a waveform, to seven digits: the fit's last bits differ
+        # a reading of a waveform, as a person types it: the fit's last bits differ
         # between platforms' math libraries, and a setup should not
         if isinstance(value, float):
-            value = float(f'{value:.7g}')
+            value = _plain(value)
         _put(sets, f'pulse.{key}', value)
     return [(f'read as a {pulse.describe("g", 1.0 / sc.G)}, within {100 * off:.2g}% of its '
             'peak at every sample')]
@@ -1303,6 +1544,11 @@ def _pulse(obj: Any, record: int, sets) -> list[str]:
 def _mixed(obj: Any, tones: Any, channel: str | None, sets, protective, findings) -> list[str]:
     found = sc.mixed_parts(obj, tones, channel)
     parts = copy.deepcopy(found['parts'])
+    for part in parts:
+        if part['kind'] == 'tone':
+            part['amplitude_g'] = _plain(part['amplitude_g'])
+            if part['schedule']['kind'] == 'fixed':
+                part['schedule']['freq_hz'] = _plain(part['schedule']['freq_hz'])
     for k, part in enumerate(parts):
         own = part.pop('abort_db', None)
         if own is not None:
@@ -1351,6 +1597,57 @@ def _mimo(obj: Any, name: str, sets, protective, findings, change=None,
             _guard(protective, f'channels.controls.{k}.abort_db', found['abort_db'][k],
                    f'The abort band of control {k + 1} ({dof}), dB below and above')
     return found['channels'], notes
+
+
+#: how long a swept tone of several shakers goes on past the time at full level, in seconds: its
+#: sweep has to be given an end, and the levels before full, which the draft keeps, are not known here
+LEVELS_BEFORE_S = 3600.0
+
+
+def _mimo_tones_to_the_end(sets: list[dict[str, Any]], seconds: float | None
+                           ) -> tuple[list[str], list[dict[str, Any]]]:
+    """Have every tone of a MIMO Mixed Mode seed play to the end of the test, and fill the time at
+    full level where the specification states none: its longest tone's. The notes of it, and what
+    of its sweeps full level may not see.
+
+    A tone's own end counts the levels before full, so one ended by the seconds its specification
+    holds it for is over before full level, which then runs without it. The run ends by its time at
+    full level, never by its tones."""
+    asked, swept = {}, {}
+    for part in next(each['value'] for each in sets if each['path'] == 'parts'):
+        body = part['body']
+        if body['kind'] != 'tone':
+            continue
+        plan = body['schedule']
+        if plan['kind'] == 'fixed':
+            asked[part['name']] = float(plan.pop('for_s'))
+        else:
+            lo, hi, rate = plan['lo_hz'], plan['hi_hz'], plan['rate']
+            asked[part['name']] = (60.0 * float(np.log2(hi / lo)) / rate
+                                   if plan['law'] == 'log_oct_per_min' else (hi - lo) / rate)
+            swept[part['name']] = plan
+    if not asked:
+        return [], []
+    full = seconds or float(f'{max(asked.values()):.4g}')
+    notes = []
+    if not seconds:
+        _put(sets, 'full_level_duration_s', full)
+        notes.append(f'the specification states no time on test: the time at full level is set to '
+                     f'{full:g} s, its longest tone\'s')
+    for plan in swept.values():
+        plan['target'] = {'kind': 'duration', 's': full + LEVELS_BEFORE_S}
+    short = [f'{name} {held:.4g} s' for name, held in asked.items() if held < 0.999 * full]
+    if short:
+        notes.append(f'every tone plays to the end of the test, {full:g} s at full level and the '
+                     f'levels before it; the specification holds {", ".join(short)}')
+    part_way = [{'label': f'Sweep of {name} at full level',
+                 'lines': [_pass_beside(asked[name], full)],
+                 'why': ('The tone sweeps back and forth from the first level on, so full level '
+                         'starts part of the way along a pass. To have the whole band at full '
+                         'level, make the levels before it last whole passes together, or full '
+                         'level two passes')}
+                for name in swept if full < 1.999 * asked[name]]
+    return notes, part_way
 
 
 def _mimo_mixed(obj: Any, tones: Any, name: str, sets, protective, findings, change=None,
@@ -1639,6 +1936,12 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
                                        'units': ref['units'], 'name': name}})
             notes = [(f'{count_of(ref["samples"], "sample")} of {ref["channel"]} at '
                       f'{ref["fs_hz"]:g} Hz, in {ref["units"]}'), *read]
+            if look:
+                _twr_rate(ref['fs_hz'])
+            else:
+                ran = _run_stated(project, name)
+                drifts = ran is None or 'high_pass' not in {kind for kind, _ in ran['prepared']}
+                notes += _twr_bands(obj, record, ref['fs_hz'], drifts, sets, findings)
         else:
             tones, own = _tones_to_seed(project, name, tones)
             other = None
@@ -1670,14 +1973,27 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
     # a run's title and document say so too, over what an earlier seed wrote, and the shell knows by
     # it that a seed wrote them
     called = f'{name}, not issued' if issue is None else at_revision(issue['name'], issue['revision'])
+    origin['standing'] = standing_of(project, name, issue)
+    title = called + {'superseded': ', superseded',
+                      'changed': ', changed since'}.get(origin['standing']['state'], '')
     if stated is None:
-        _put(sets, 'title', called)
-    left = _fill_run(module, called, stated, sets, protective) if stated is not None else [
+        _put(sets, 'title', title)
+    part_way: list[dict[str, Any]] = []
+    if module in ('mixed', 'mimo_mixed'):
+        to_the_end = _tones_to_the_end if module == 'mixed' else _mimo_tones_to_the_end
+        held, part_way = to_the_end(sets, (stated or {}).get('seconds'))
+        notes = [*notes, *held]
+    left = _fill_run(module, title, stated, sets, protective) if stated is not None else [
         {'label': 'How the test is run', 'lines': [
             ('No derivation made this object as it is now, so it states no levels, times, '
              'number of shocks or sweeps of its own')],
          'why': 'The draft keeps its own schedule, and a title you typed'}]
-    origin['standing'] = standing_of(project, name, issue)
+    left += part_way
+    if module in ('srs', 'classical_shock'):
+        left.append({'label': 'Drive in volts', 'lines': [
+            'Not known until the test article is identified'],
+            'why': ('The run says at its review how many volts full level needs, against your '
+                    'drive abort, before the first pulse')})
     # the run's record then names the revision the test was run to
     _put(sets, 'specification.document', called)
     if issue is not None:

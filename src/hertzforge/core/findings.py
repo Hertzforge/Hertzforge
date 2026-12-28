@@ -201,8 +201,12 @@ def clean_draft(value: Any) -> dict[str, Any] | None:
 #: the fields a finding holds, other than its number and kind
 FIELDS = ('run', 'channel', 'band', *PARTS, 'status', 'draft', 'acts')
 
-#: the fields whose writer is recorded: the fact, and what settles a finding
+#: the fields whose writer the page says: the fact, and what settles a finding
 SIGNED = ('fact', 'approval', 'status')
+
+#: the fields whose writer is recorded, each with what the report check calls it
+WRITTEN = {'run': 'Run', 'channel': 'Channel', 'band': 'Band', **{part: part.capitalize()
+           for part in PARTS}, 'status': 'Status'}
 
 
 def clean(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -252,18 +256,22 @@ def clean(entry: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def who_did(entry: Mapping[str, Any]) -> list[str]:
-    """Who last accepted, discarded or wrote what of a finding, a line each."""
+def who_did(entry: Mapping[str, Any], every: bool = False) -> list[str]:
+    """Who last accepted, discarded or wrote what of a finding, a line each: what the page
+    says (`SIGNED`), or with `every` each field somebody is on record for, as the check does."""
     out = []
     for held in acts.latest(entry.get('acts', ())):
         what = held['act']
+        if not every and what in WRITTEN and what not in SIGNED:
+            continue
         if what == 'accepted':
             out.append(acts.line('Drafted fact accepted', held, entry['fact']))
         elif what == 'discarded':
             out.append(acts.line('Drafted fact discarded', held))
         else:
             done = {'fact': 'Fact written', 'approval': f'{FOURTH[entry["kind"]]} written',
-                    'status': 'Status set'}.get(what, what.capitalize())
+                    'status': 'Status set'}.get(
+                        what, f'{WRITTEN[what]} written' if what in WRITTEN else what.capitalize())
             out.append(acts.line(done, held, entry.get(what)))
     return out
 

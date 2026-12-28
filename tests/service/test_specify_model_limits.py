@@ -7,6 +7,7 @@ import copy
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
 from hertzforge.core import article_model as am
 from hertzforge.core import tailoring as tl
@@ -131,3 +132,52 @@ def share_of(project):
 
     return pretest_share(project['Bracket'], project['Spec'],
                          project['Series'].tests[0]['levels'], 8.0, 10.0)
+
+
+def sheet(project, name):
+    """The rows of the one-page sheet of an issued revision, and the text of its derivation report."""
+    from hertzforge.report import derivation as told
+
+    held = told.content(project[name], environment=project['Life'], objects=project)
+    report = ' '.join(block['text'] for block in told.specification_blocks(
+        project, held['title']['specification']) if block.get('text'))
+    return dict(told.sheet_facts(held)), report
+
+
+@pytest.mark.parametrize('level, over', [(1.0, False), (10.0, True)])
+def test_the_printed_sheet_says_what_the_model_it_is_tailored_to_leaves_in_doubt(level, over):
+    project = issued(climbed('different', step='abrupt'))
+    (name, made, *_rest), _views = tailored(project)
+    record = project[name]
+    if over:
+        project[made].ordinate[:] *= 1000.0
+    from hertzforge.report import derivation_kinds as kinds
+
+    record.specification = record.specification or {'name': made}
+    said = kinds.known_differences(record, project, [], None)
+    page = kinds.differences_said({'known_differences': said})
+    assert "The model's closing check was not Current: Different at the End of the Run." in page
+    assert 'The response jumped between levels here.' in page
+    assert ('The specification is over the highest response measured, by ' in page) is over
+    assert ABRUPT in ' '.join(said) and ABRUPT not in page
+
+
+def test_a_sheet_is_silent_of_a_model_nothing_is_said_against():
+    project = issued()
+    (name, made, *_rest), _views = tailored(project)
+    accept_no_check(project)
+    run(project, 'project.issue_derivation', with_open=True, derivation=name, by='A. Person',
+        specification=made)
+    facts, _report = sheet(project, name)
+    assert 'Known differences' not in facts
+
+
+def test_the_issued_sheet_and_its_report_carry_them():
+    project = issued(climbed('different', step='abrupt'))
+    (name, made, *_rest), _views = tailored(project)
+    accept_no_check(project)
+    run(project, 'project.issue_derivation', with_open=True, derivation=name, by='A. Person',
+        specification=made)
+    facts, report = sheet(project, name)
+    assert "The model's closing check was not Current" in facts['Known differences']
+    assert ABRUPT in report.split('What This Does Not Cover')[1]

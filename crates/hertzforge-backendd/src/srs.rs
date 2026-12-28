@@ -519,7 +519,7 @@ impl SrsHost {
                 target: "hertzforge::backendd",
                 reason,
                 "SAFE-STOP reached an SRS run at the review HOLD: nothing is driving and the \
-                 plant is already parked, so the hold STANDS"
+                 station is already parked, so the hold STANDS"
             );
             return;
         }
@@ -1064,7 +1064,7 @@ fn srs_wire_state(
             hertzforge_protocol::RunState::Armed,
             format!(
                 "awaiting_review: system ID complete, mean in-band coherence {:.4}; nothing is \
-                 driving and the plant is parked. Send ProceedAfterReview to re-arm and \
+                 driving and the station is parked. Send ProceedAfterReview to re-arm and \
                  continue, or Stop to end the run.",
                 st.band_coherence
             ),

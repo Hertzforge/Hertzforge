@@ -192,7 +192,7 @@ pub(crate) fn check_setup(setup: &Setup) -> Result<usize, String> {
     let (l, r, c) = setup.plant.frf.dims();
     if (l, r, c) != (lines, setup.n_controls, setup.n_drives) {
         return Err(format!(
-            "the plant is {l} lines of {r} x {c}; this test needs {lines} lines of {} x {}",
+            "the system is {l} lines of {r} x {c}; this test needs {lines} lines of {} x {}",
             setup.n_controls, setup.n_drives
         ));
     }

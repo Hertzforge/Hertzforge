@@ -3,14 +3,17 @@ unit, a file imported twice, a source gone; and several files imported at once."
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
+from hertzforge.core import environment
 from hertzforge.core.data import Psd
 from hertzforge.core.derivation import open_findings
 from hertzforge.project import Project
 
-from .specify_requests import done, request
+from .specify_requests import done, request, state, words
 from .specify_states import F, flat
 
 
@@ -130,6 +133,11 @@ def test_a_source_that_is_gone_is_one_finding_with_both_ways_out():
         'source_missing']
     said = next(each for each in found if each.kind == 'source_missing').action
     assert 'Import it again' in said and 'remove the source' in said
+    table = request(project, 'open_findings', derivation='R').views[1]
+    (row,) = [dict(zip(table['columns'], each, strict=True)) for each in table['rows']
+              if 'S2 is not in the project' in each[2]]
+    assert [(each['operation'], each['params']) for each in json.loads(row['Opens'])] == [
+        ('project.remove_environment_source', {'environment': 'Life', 'event': 'E', 'name': 'S2'})]
     project.add('S2', held)
     assert not [each for each in open_findings(project, project['R'], project['Life'],
                                                project['Life'].event('E'))
@@ -151,3 +159,59 @@ def test_several_files_are_imported_and_named_for_their_files(tmp_path):
     assert request(project, 'import_files', paths=f'{folder}/Flight 1.csv\n{folder}/gone.csv'
                    ).kind != 'ok'
     assert set(project) == names
+
+
+def listed(project):
+    return project['Life'].event('E')['sources']
+
+
+def test_several_objects_added_at_once_are_as_added_singly(monkeypatch):
+    # a source keeps when it was added, to the second, and the two ways are compared whole
+    monkeypatch.setattr(environment, 'now', lambda: '2030-06-07T08:09:10+00:00')
+
+    def three():
+        return life(silent(1.0), silent(2.0), flat(3.0))
+
+    singly, at_once = three(), three()
+    for name in ('S1', 'S2'):
+        assert add(singly, name, data_unit='g^2/Hz', origin='measured').kind == 'ok'
+    answer = add(at_once, 'S1', more='S2', data_unit='g^2/Hz', origin='measured')
+    assert listed(at_once) == listed(singly)
+    assert state(at_once)[0] == state(singly)[0], 'the objects, their units and the event'
+    assert titled(answer, '2 sources added') is not None and 'S2' in words(answer)
+    # each is a source of its own: one is taken out and the other stays
+    done(at_once, 'remove_environment_source', environment='Life', event='E', name='S1')
+    assert [each['object'] for each in listed(at_once)] == ['S2']
+    # one of them that states its unit does not take the one typed for the others
+    mixed = three()
+    answer = add(mixed, 'S3', more='S1\nS2\nS3', data_unit='g^2/Hz')
+    assert answer.kind == 'ok', answer.said
+    assert [each['object'] for each in listed(mixed)] == ['S3', 'S1', 'S2']
+    assert [each.get('data_unit') for each in listed(mixed)] == [None, 'g', 'g']
+
+
+def test_where_one_of_several_is_refused_none_is_added_and_each_is_named():
+    project = life(flat(1.0), silent(2.0), flat(3.0), flat(4.0))
+    done(project, 'add_environment_source', environment='Life', event='E', source='S3',
+         source_class='field')
+    before = state(project)
+    answer = add(project, 'S1', more='S2\nS3\nS4\nGone\nLife')
+    assert answer.kind == 'refused' and state(project) == before
+    for each in ('no source was added', 'S2: S2 states no unit', "S3: 'S3' is already a source",
+                 "Gone: the project has no object 'Gone'", 'Life: Life is of a kind no event',
+                 'Nothing is wrong with S1, S4'):
+        assert each in answer.said, answer.said
+    # a unit written into the first is taken back with it
+    project = life(silent(1.0), flat(2.0))
+    add(project, 'S2')
+    before = state(project)
+    assert add(project, 'S1', more='S2', data_unit='g^2/Hz').kind == 'refused'
+    assert state(project) == before
+
+
+def test_one_object_is_added_as_ever():
+    project = life(flat(1.0), flat(2.0))
+    answer = add(project, 'S1')
+    assert [each.get('title') for each in answer.views if 'added' in str(each.get('title'))] == []
+    assert add(project, 'S2', more='S2').kind == 'ok'
+    assert [each['object'] for each in listed(project)] == ['S1', 'S2']

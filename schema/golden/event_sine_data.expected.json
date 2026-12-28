@@ -305,7 +305,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      }
     ]
    },
@@ -356,7 +360,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      },
      {
       "view": "spectrum",
@@ -425,7 +433,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      }
     ]
    },
@@ -476,7 +488,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      },
      {
       "view": "spectrum",
@@ -517,7 +533,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      }
     ]
    },
@@ -565,7 +585,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       500,
+       1250
+      ]
      }
     ]
    },

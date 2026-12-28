@@ -649,9 +649,9 @@ impl std::fmt::Display for StationBuildError {
             StationBuildError::NiDriverUnavailable(d) => write!(
                 f,
                 "the NI-DAQmx runtime is not available on this host, so no NI station can be \
-                 built: {d}. There is no fallback: a synthetic plant presented as an NI \
+                 built: {d}. There is no fallback: a simulated structure presented as an NI \
                  station would be indistinguishable from a measurement. Select the Hertzforge-Sim \
-                 station to run against the physics plant, or install the NI-DAQmx runtime."
+                 station to run against the simulated structure, or install the NI-DAQmx runtime."
             ),
             StationBuildError::NoNiDevices => write!(
                 f,
