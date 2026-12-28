@@ -263,6 +263,27 @@ describe('what the editor says first', () => {
 		expect(localErrors(d)['estimation.n_pts']).toEqual(['A power of two from 64.']);
 	});
 
+	it("aborts the floor on a percent of its lines or a count, and keeps an older draft's count", () => {
+		const d = filled();
+		const wire = () => toMmixConfig(d, null, { floor: null, tones: null }).protections!;
+		expect(wire()).toMatchObject({ envelope_abort_percent: 10, envelope_abort_lines: 10 });
+		expect('lines_out_as' in wire()).toBe(false);
+		d.protections.envelope_abort_lines = 25;
+		expect(wire().envelope_abort_lines).toBe(10);
+		for (const bad of [0, 101, NaN]) {
+			d.protections.envelope_abort_percent = bad;
+			expect(localErrors(d)['protections.envelope_abort_percent']).toBeTruthy();
+		}
+		d.protections.lines_out_as = 'count';
+		expect(localErrors(d)).toEqual({});
+		expect(wire().envelope_abort_lines).toBe(25);
+		expect('envelope_abort_percent' in wire()).toBe(false);
+
+		const older = mergeMmixSetup({ protections: { envelope_abort_lines: 10, divergence_loops: 7 } } as never).protections;
+		expect(older).toMatchObject({ lines_out_as: 'count', envelope_abort_lines: 10, divergence_loops: 7 });
+		expect(mergeMmixSetup({}).protections.lines_out_as).toBe('percent');
+	});
+
 	it('wants no controls or drives before anything is sent', () => {
 		const e = localErrors(defaultMmixSetup());
 		expect(e['channels.controls']).toBeDefined();
@@ -288,6 +309,17 @@ describe('a configuration read back into the draft', () => {
 		// a second time through changes nothing
 		const again = fromMmixConfig(back);
 		expect(toMmixConfig(again.draft, again.reference, { floor: null, tones: null })).toEqual(back);
+	});
+
+	it("reads the floor's lines out back as the setup gave them: a count, a percent, or the service's 10 % where it gives none", () => {
+		const read = (p: object | undefined) => {
+			const c = { ...toMmixConfig(filled(), null, { floor: null, tones: null }), protections: p } as unknown as MimoMixedConfig;
+			return toMmixConfig(fromMmixConfig(c).draft, null, { floor: null, tones: null }).protections!;
+		};
+		const rest = { divergence_loops: 5, divergence_floor_db: 3, overload_fraction: 0.9, settle_loops: 1 };
+		expect(read({ ...rest, envelope_abort_lines: 25 })).toEqual({ ...rest, envelope_abort_lines: 25 });
+		expect(read({ ...rest, envelope_abort_lines: 10, envelope_abort_percent: 4 })).toMatchObject({ envelope_abort_percent: 4 });
+		expect(read(undefined)).toMatchObject({ envelope_abort_percent: 10, envelope_abort_lines: 10 });
 	});
 
 	it('reads sweeps, followers, windows and raised bands back as they were', () => {

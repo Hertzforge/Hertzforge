@@ -229,7 +229,7 @@ _LISTS = {
         'left': """
             article backend.kind channels.article_mass_lb channels.drives.*.channel
             channels.drives.*.moving_mass_lb channels.drives.*.shaker control.frf
-            control.frf_blend control.level_ramp_s control.soft_start_db
+            control.level_ramp_s control.soft_start_db
             estimation.frames_per_loop estimation.memory_loops estimation.overlap
             estimation.window identification.frames law.id law.params operator record.streams
             schedule.levels.*.db schedule.levels.*.dwell_s schedule.mode
@@ -388,7 +388,8 @@ _LISTS = {
             limits.*.ceiling_psd limits.*.channel_index
             law.ceiling_rule.id protections.divergence_floor_db
             protections.divergence_loops protections.envelope_abort_lines
-            protections.overload_fraction protections.settle_loops shutdown_ramp_s
+            protections.envelope_abort_percent protections.overload_fraction
+            protections.settle_loops shutdown_ramp_s
         """,
     },
     'mimo_twr': {

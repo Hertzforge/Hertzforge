@@ -212,6 +212,48 @@ async fn a_mimo_random_run_leaves_a_complete_self_describing_folder() {
     );
 }
 
+/// With the FRF updated, each call's record holds the spectra the law was handed, so
+/// what it measured can be worked out again; held, the record has no such arrays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_updated_run_records_the_loops_spectra_with_the_law_calls() {
+    const OURS: [&str; 3] = ["loop_response", "loop_response_drive", "loop_drive"];
+    for update in [false, true] {
+        let addr = serve(Service::with_options(real(0.0))).await;
+        let mut c = Client::connect(addr).await;
+        let mut s = setup(2.5);
+        if update {
+            s["control"]["frf"] = json!("update");
+        }
+        let (end, folder) = run_to_end(&mut c, s).await;
+        assert_eq!(end["end"]["outcome"], "completed", "{end}");
+        wait_complete(&folder);
+        let head = read_json(&folder.join("results/law_calls.json"));
+        let names: Vec<&str> = head["arrays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        for a in OURS {
+            assert_eq!(names.contains(&a), update, "{a}: {names:?}");
+        }
+        let calls = read_lines(&folder.join("results/law_calls.jsonl"));
+        assert_eq!(
+            calls[0].get("loop_frames").is_some(),
+            update,
+            "{}",
+            calls[0]
+        );
+        if update {
+            assert!(calls[0]["loop_frames"].is_null(), "the seed: {}", calls[0]);
+            assert!(
+                calls.iter().filter(|c| c["loop_frames"].is_u64()).count() >= 2,
+                "{calls:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_data_folder_that_cannot_be_written_refuses_the_mimo_random_arm() {
     let mut o = real(0.0);

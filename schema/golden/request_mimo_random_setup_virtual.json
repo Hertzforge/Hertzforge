@@ -218,7 +218,6 @@
    },
    "control": {
     "frf": "update",
-    "frf_blend": 0.25,
     "level_ramp_s": 3,
     "shutdown_ramp_s": 3,
     "max_loops_out": 5,

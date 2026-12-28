@@ -10,6 +10,7 @@ mod common;
 use common::*;
 use hertzforge_law_host::{DiagnosticKind, Param, ParamValue};
 use hertzforge_mimo_laws::{BuiltinMimoLaw, DiagKind, ParamKindDecl, ParamVal, ZeroLaw};
+use hertzforge_sdm::law::{MimoControlLaw, MimoInput};
 
 const ZERO: &str = "hertzforge_law_mimo_zero";
 
@@ -177,7 +178,6 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
                 ("oct_order", ParamVal::Integer(3)),
                 ("kappa_rule", choice("knee")),
                 ("drive_reduction", num(0.3)),
-                ("use_tf_update", ParamVal::Toggle(true)),
                 ("cross_terms", choice("reference")),
             ],
             ("gain_correction_rate", 0.25, 0.2525),
@@ -238,7 +238,6 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
             vec![
                 ("cross_terms", choice("buzz")),
                 ("coherence_floor", num(0.3)),
-                ("redesign", ParamVal::Toggle(true)),
             ],
             ("coherence_floor", 0.3, 0.303),
         ),
@@ -282,14 +281,10 @@ fn every_built_in_law_agrees_native_and_as_a_law_file() {
                 let p = parity(native.as_mut(), &mut file, &s, 10);
                 println!("{law:?} {nc} x {nd} {label}: {p:?}");
                 assert!(p.drive_scale > 0.0, "{law:?}: nothing was driven");
-                assert!(
-                    p.drive <= PARITY,
-                    "{law:?} {nc} x {nd} {label}: drive {p:?}"
-                );
-                assert!(
-                    p.diagnostics <= PARITY,
-                    "{law:?} {nc} x {nd} {label}: {p:?}"
-                );
+                let direct = matches!(law, BuiltinMimo::BandAverage) && label == "defaults";
+                let bar = if direct { DIRECT_SOLVE_PARITY } else { PARITY };
+                assert!(p.drive <= bar, "{law:?} {nc} x {nd} {label}: drive {p:?}");
+                assert!(p.diagnostics <= bar, "{law:?} {nc} x {nd} {label}: {p:?}");
                 worst = worst.max(p.drive).max(p.diagnostics);
             }
         }
@@ -317,6 +312,64 @@ fn a_one_percent_change_of_each_laws_parameter_is_detected() {
         assert!(
             p.drive > 1e3 * PARITY,
             "{law:?}: a 1% change of {key} was not seen: {p:?}"
+        );
+    }
+}
+
+/// With the FRF updated during the run the law file is handed each loop's spectra by
+/// a call of its own, and must follow them as the native law does; a file that
+/// dropped them would hold the identification's FRF, 20 percent off here.
+#[test]
+fn every_law_file_follows_the_frf_updates_the_native_law_follows() {
+    for law in BuiltinMimo::ALL {
+        let mut s = run_for_parity(41, 6, 4);
+        s.frf = perturbed(&s.plant, 41, 0.2);
+        let given = [("frf_updates", ParamVal::Integer(3))];
+        let resolved = law.spec().resolve(&given).expect("valid");
+        let mut native = law.build(&s.setup, &resolved).expect("builds");
+        let mut held = law.build(&s.setup, &resolved).expect("builds");
+        let params: Vec<Param> = given.iter().map(|(k, v)| host_param(k, v)).collect();
+        let mut file = wasm_law(file_of(law), &s.setup, &params);
+        assert_eq!(native.needs(), file.needs(), "{law:?}");
+        assert!(file.needs().contains(&MimoInput::LoopSpectra), "{law:?}");
+        let needs = native.needs().to_vec();
+        let mut response = s.sysid_response.clone();
+        let mut last = s.sysid_drive.clone();
+        let (mut worst, mut moved) = (0.0f64, 0.0f64);
+        for l in 0..=6u64 {
+            let csd = cross(&s.plant, &last);
+            let inputs = s.inputs(&response, &last, &csd, l, &needs);
+            let mut without = inputs.clone();
+            without.loop_spectra = None;
+            let (a, b, c) = if l == 0 {
+                (
+                    native.seed(&inputs),
+                    file.seed(&inputs),
+                    held.seed(&without),
+                )
+            } else {
+                (
+                    native.iterate(&inputs),
+                    file.iterate(&inputs),
+                    held.iterate(&without),
+                )
+            };
+            let (a, b, c) = (a.expect("native"), b.expect("law file"), c.expect("held"));
+            for line in 0..s.setup.lines {
+                worst = worst.max(line_rel(&a.drive, &b.drive, line));
+                moved = moved.max(line_rel(&a.drive, &c.drive, line));
+            }
+            worst = worst.max(diag_rel(&a, &b));
+            last = a.drive;
+            response = s.respond(&last, l + 1);
+            let (y, x) = (s.sysid_response.clone(), s.sysid_drive.clone());
+            s.measure(&y, &x);
+        }
+        println!("{law:?}, updated: file {worst:.2e}, held {moved:.2e}");
+        assert!(worst <= PARITY, "{law:?}: {worst:e}");
+        assert!(
+            moved > 1e-3,
+            "{law:?} did not follow the updates: {moved:e}"
         );
     }
 }

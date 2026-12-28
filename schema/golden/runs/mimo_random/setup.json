@@ -455,7 +455,6 @@
     },
     "control": {
       "frf": "hold",
-      "frf_blend": 0.5,
       "level_ramp_s": 0,
       "shutdown_ramp_s": 0.5,
       "max_loops_out": 5,

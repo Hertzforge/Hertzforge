@@ -272,7 +272,7 @@ async fn every_drive_control_and_estimation_field_reaches_the_run() {
         d["shaker"] = shaker(&format!("Bench Shaker {k}"), 1.0e6);
     }
     s["channels"]["article_mass_lb"] = json!(24.0);
-    s["control"] = json!({"frf": "update", "frf_blend": 0.3, "level_ramp_s": 0,
+    s["control"] = json!({"frf": "update", "level_ramp_s": 0,
         "shutdown_ramp_s": 2, "max_loops_out": 5, "cap_up_db": 2.0, "cap_down_db": 4.5,
         "law_budget": 0.9, "law_misses": 7});
     s["estimation"]["window"] = json!("rectangular");
@@ -292,7 +292,7 @@ async fn every_drive_control_and_estimation_field_reaches_the_run() {
         assert_eq!(d["shaker"], format!("Bench Shaker {k}"), "{cfg}");
     }
     assert_eq!(cfg["article_mass_lb"], 24.0, "{cfg}");
-    assert_eq!(cfg["frf"], json!({"mode": "update", "blend": 0.3}), "{cfg}");
+    assert_eq!(cfg["frf"], json!({"mode": "update"}), "{cfg}");
     assert_eq!(cfg["caps"], json!({"up_db": 2.0, "down_db": 4.5}), "{cfg}");
     assert_eq!(cfg["law_budget"], 0.9, "{cfg}");
     assert_eq!(cfg["law_misses"], 7, "{cfg}");

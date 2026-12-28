@@ -299,7 +299,8 @@ export interface MimoMixedConfig {
 	identification?: MimoMixedIdentification;
 	gates?: { coherence_threshold: number; condition_threshold: number };
 	caps?: { up_db: number; down_db: number };
-	protections?: { envelope_abort_lines: number; divergence_loops: number; divergence_floor_db: number; overload_fraction: number; settle_loops: number };
+	/** The floor aborts on `envelope_abort_percent` of the lines judged on a control, or without it on `envelope_abort_lines` of them. */
+	protections?: { envelope_abort_lines: number; envelope_abort_percent?: number; divergence_loops: number; divergence_floor_db: number; overload_fraction: number; settle_loops: number };
 	schedule: MimoMixedLevelSchedule;
 	full_level_duration_s?: number;
 	/** A level change's ramp; default 0.5, at least two control ticks. */

@@ -20,6 +20,7 @@
 
 use crate::fit::{gradients, outer, response};
 use crate::linalg::hermitian_eig;
+use hertzforge_sdm::linalg::{gram_lower, solve_positive, TallQr};
 use hertzforge_sdm::C64;
 
 /// Columns `X` starts with: a band's drive is seldom of higher rank than this.
@@ -44,9 +45,10 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// One band's rows, each divided by its target level and scaled so equal, uncorrelated
 /// unit drives give a mean level of one.
 pub(crate) struct DirectBand {
-    /// The rows after `reduction`: Hermitian `n` by `n` matrices, one after another.
+    /// The rows, reduced where there is a `reduction`: Hermitian `n` by `n` matrices, one after another.
     rows: Vec<C64>,
-    reduction: Option<Reflectors>,
+    /// What turned them into as many as a drive has real parameters.
+    reduction: Option<TallQr>,
     /// The control channels and the cross-term pairs with a target in this band.
     pub(crate) levels: Vec<usize>,
     pairs: Vec<usize>,
@@ -56,64 +58,6 @@ pub(crate) struct DirectBand {
     load: Vec<f64>,
     /// The mean level equal, uncorrelated unit drives give, over the targets.
     pub(crate) size: f64,
-}
-
-/// Householder reflectors, `vectors` holding each column's below its row, that turn
-/// the rows into as many as a drive has real parameters.
-struct Reflectors {
-    vectors: Vec<f64>,
-    betas: Vec<f64>,
-    height: usize,
-}
-
-impl Reflectors {
-    /// Factors the matrix stored by columns, `height` long each, no fewer than there are
-    /// columns. Returns the reflectors and the upper triangle, by columns of `width`.
-    fn new(mut a: Vec<f64>, height: usize) -> (Self, Vec<f64>) {
-        let width = a.len() / height;
-        let mut betas = vec![0.0; width];
-        let mut r = vec![0.0; width * width];
-        for k in 0..width {
-            let (head, tail) = a.split_at_mut((k + 1) * height);
-            let v = &mut head[k * height + k..];
-            let norm = dot(v, v).sqrt();
-            r[k * width..k * width + k].copy_from_slice(&head[k * height..k * height + k]);
-            if norm == 0.0 {
-                continue;
-            }
-            let v = &mut head[k * height + k..];
-            let diagonal = if v[0] > 0.0 { -norm } else { norm };
-            r[k * width + k] = diagonal;
-            v[0] -= diagonal;
-            betas[k] = 2.0 / dot(v, v);
-            for column in tail.chunks_exact_mut(height) {
-                reflect(v, betas[k], &mut column[k..]);
-            }
-        }
-        let q = Reflectors {
-            vectors: a,
-            betas,
-            height,
-        };
-        (q, r)
-    }
-
-    /// `y` in the reduced rows.
-    fn apply(&self, mut y: Vec<f64>) -> Vec<f64> {
-        for (k, &beta) in self.betas.iter().enumerate() {
-            let v = &self.vectors[k * self.height + k..(k + 1) * self.height];
-            reflect(v, beta, &mut y[k..]);
-        }
-        y.truncate(self.betas.len());
-        y
-    }
-}
-
-fn reflect(v: &[f64], beta: f64, y: &mut [f64]) {
-    let s = beta * dot(v, y);
-    for (y, v) in y.iter_mut().zip(v) {
-        *y -= s * v;
-    }
 }
 
 /// A Hermitian matrix's `n * n` real coordinates in an orthonormal basis.
@@ -204,12 +148,12 @@ impl DirectBand {
                     by_column[k * height + r] = v;
                 }
             }
-            let (reflectors, r) = Reflectors::new(by_column, height);
+            let qr = TallQr::new(&by_column, height);
             rows = vec![C64::ZERO; n2 * n2];
             for (i, out) in rows.chunks_exact_mut(n2).enumerate() {
-                from_coordinates((0..n2).map(|k| r[k * n2 + i]), n, out);
+                from_coordinates((0..n2).map(|k| qr.r(i, k)), n, out);
             }
-            reduction = Some(reflectors);
+            reduction = Some(qr);
         }
         DirectBand {
             rows,
@@ -259,7 +203,7 @@ impl DirectBand {
                 .map(|(t, l)| t - load * l)
                 .collect();
             let y = match &self.reduction {
-                Some(q) => q.apply(y),
+                Some(q) => q.reduce(y),
                 None => y,
             };
             x = minimize(&self.rows, &y, price, n, x)?;
@@ -414,14 +358,8 @@ fn newton(
         }
         let s = drive_gradient(rows, &e, price, n);
         // Only the lower triangle is formed and read.
-        let mut squares = 0.0;
-        for a in 0..size {
-            let column = &j[a * height..(a + 1) * height];
-            for b in 0..=a {
-                hess[a * size + b] = 2.0 * dot(column, &j[b * height..(b + 1) * height]);
-            }
-            squares += hess[a * size + a];
-        }
+        gram_lower(&j, height, 2.0, &mut hess);
+        let squares: f64 = (0..size).map(|a| hess[a * size + a]).sum();
         for a in 0..n {
             for b in 0..n {
                 let v = s[a * n + b];
@@ -449,7 +387,7 @@ fn newton(
                 damped[a * size + a] += mu * scale;
             }
             let mut step = slope.clone();
-            if cholesky_solve(&mut damped, &mut step, size) {
+            if solve_positive(&damped, &mut step) {
                 let (re, im) = step.split_at(half);
                 let xn: Vec<C64> = x
                     .iter()
@@ -474,33 +412,6 @@ fn newton(
         }
     }
     Some(x)
-}
-
-/// Solves `a x = b` in place for a symmetric positive definite `a`, of which only the
-/// lower triangle is read. False where it is not positive definite.
-fn cholesky_solve(a: &mut [f64], b: &mut [f64], n: usize) -> bool {
-    for i in 0..n {
-        let (above, rest) = a.split_at_mut(i * n);
-        let row = &mut rest[..=i];
-        for k in 0..i {
-            let other = &above[k * n..=k * n + k];
-            row[k] = (row[k] - dot(&row[..k], &other[..k])) / other[k];
-        }
-        let pivot = row[i] - dot(&row[..i], &row[..i]);
-        if pivot.is_nan() || pivot <= 0.0 {
-            return false;
-        }
-        row[i] = pivot.sqrt();
-        b[i] = (b[i] - dot(&row[..i], &b[..i])) / row[i];
-    }
-    for i in (0..n).rev() {
-        b[i] /= a[i * n + i];
-        let x = b[i];
-        for (b, l) in b[..i].iter_mut().zip(&a[i * n..i * n + i]) {
-            *b -= x * l;
-        }
-    }
-    true
 }
 
 #[cfg(test)]

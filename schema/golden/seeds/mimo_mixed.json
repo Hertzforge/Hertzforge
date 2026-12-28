@@ -185,6 +185,7 @@
   },
   "protections": {
    "envelope_abort_lines": 10,
+   "envelope_abort_percent": 10.0,
    "divergence_loops": 5,
    "divergence_floor_db": 3.0,
    "overload_fraction": 0.9,
@@ -886,6 +887,7 @@
   },
   "protections": {
    "envelope_abort_lines": 10,
+   "envelope_abort_percent": 10.0,
    "divergence_loops": 5,
    "divergence_floor_db": 3.0,
    "overload_fraction": 0.9,
@@ -1595,6 +1597,7 @@
     "protections.divergence_floor_db",
     "protections.divergence_loops",
     "protections.envelope_abort_lines",
+    "protections.envelope_abort_percent",
     "protections.overload_fraction",
     "protections.settle_loops",
     "shutdown_ramp_s"

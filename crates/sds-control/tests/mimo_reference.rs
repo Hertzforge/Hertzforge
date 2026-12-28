@@ -179,7 +179,6 @@ fn the_setup_extensions_follow_the_schema() {
     setup["channels"]["drives"][0]["moving_mass_lb"] = json!(12.5);
     setup["channels"]["limits"] = json!([{"channel": 5, "ceiling": 0.2, "abort_margin_db": 3}]);
     setup["channels"]["article_mass_lb"] = json!(40);
-    setup["control"]["frf_blend"] = json!(0.5);
     setup["control"]["cap_up_db"] = json!(3.5);
     setup["control"]["cap_down_db"] = json!(6);
     setup["control"]["law_budget"] = json!(0.25);
