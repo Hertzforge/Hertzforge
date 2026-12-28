@@ -523,3 +523,77 @@ fn a_second_run_drives_again_on_the_same_recording() {
     b.close().unwrap();
     quiet_after(&e.output(), 0);
 }
+
+/// Start with 1 V written, and lose the input `after` the first start command is seen, or
+/// after the call if none is by then. What the start said.
+fn lose_the_input_while_starting(e: &Emulator, after: Duration) -> Result<(), HalError> {
+    let mut b = configured(e);
+    b.arm().unwrap();
+    while b.write_drive(&[1.0; BLOCK]).unwrap() > 0 {}
+    let said = std::thread::scope(|s| {
+        s.spawn(|| {
+            let until = Instant::now() + Duration::from_millis(100);
+            while !commands(e).iter().any(|c| c.ends_with("start")) && Instant::now() < until {
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            std::thread::sleep(after);
+            e.inject(Fault::DropStream(1));
+        });
+        b.start()
+    });
+    // As the engine does with a start that failed.
+    b.emergency_stop().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(e.output().last().copied().unwrap_or(0.0), 0.0, "still on");
+    said
+}
+
+/// The generator starts and stops the module carried out, in order.
+fn starts_and_stops(e: &Emulator) -> Vec<&'static str> {
+    let named = |c: &String| {
+        ["start", "stop"]
+            .into_iter()
+            .find(|n| c.ends_with(&format!("generator/{n}")))
+    };
+    e.obeyed().iter().filter_map(named).collect()
+}
+
+/// The start is refused and sent again until the module has read its samples, and the input
+/// can be lost in between. The stop that follows is the last word, and the run is told of
+/// the input rather than of the output.
+///
+/// RED-MUTATION: send a start whatever the phase (`Output::send_start`), or return the
+/// start's own error (`LanXiBackend::start`).
+#[test]
+fn an_input_lost_while_the_output_starts_leaves_it_stopped_and_is_named() {
+    let mut failed = 0;
+    for ms in [0, 2, 5, 10, 15] {
+        let e = emulator(|_| {});
+        let said = lose_the_input_while_starting(&e, Duration::from_millis(ms));
+        let told = starts_and_stops(&e);
+        assert_eq!(told.last(), Some(&"stop"), "{ms} ms: {told:?}");
+        if let Err(why) = said {
+            failed += 1;
+            assert!(matches!(why, HalError::Disconnected(_)), "{ms} ms: {why}");
+            assert!(why.to_string().contains("ai1"), "{ms} ms: {why}");
+        }
+    }
+    assert!(failed > 0, "no start was caught by the loss");
+}
+
+/// A stop can overtake a start that is on its way: the module is told to stop, and then
+/// starts. It is told again.
+///
+/// RED-MUTATION: count the first stop it takes, whatever start is open
+/// (`Output::stop_when_asked`).
+#[test]
+fn a_start_carried_out_after_the_stop_is_stopped_again() {
+    let e = emulator(|_| {});
+    e.inject(Fault::LateStart(Duration::from_millis(400)));
+    let why = lose_the_input_while_starting(&e, Duration::ZERO).unwrap_err();
+    assert!(why.to_string().contains("ai1"), "{why}");
+    let told = starts_and_stops(&e);
+    let start = told.iter().position(|c| *c == "start").expect("no start");
+    assert!(start > 0, "the stop did not come first: {told:?}");
+    assert_eq!(told.last(), Some(&"stop"), "{told:?}");
+}
