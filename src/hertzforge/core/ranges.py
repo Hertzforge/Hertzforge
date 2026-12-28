@@ -70,16 +70,16 @@ def as_shown(value: float, *own: float) -> float:
     return next((float(each) for each in own if digits(each) == digits(value)), float(value))
 
 
-def figures(value: float) -> str:
-    """A level to `FIGURES` significant figures, each of them written: *0.01350*, *0.1250*, *30.00*.
+def figures(value: float, count: int = FIGURES) -> str:
+    """A level to `count` significant figures, each of them written: *0.01350*, *0.1250*, *30.00*.
     A page a person signs shows how well a level is stated, which `digits` leaves out. One under
     0.0001 is in powers of ten, *9.859e-05*, so that none is longer than a sheet's column."""
     value = float(value)
     if value == 0.0 or not math.isfinite(value):
         return f'{value:g}'
-    held = f'{value:.{FIGURES - 1}e}'
+    held = f'{value:.{count - 1}e}'
     power = int(held.partition('e')[2])
-    return f'{float(held):.{max(FIGURES - 1 - power, 0)}f}' if -4 <= power < 8 else held
+    return f'{float(held):.{max(count - 1 - power, 0)}f}' if -4 <= power < 8 else held
 
 
 def hertz(low: float, high: float | None = None, outward: int = 0) -> str:

@@ -63,14 +63,15 @@ def unit(dimension: str) -> UnitOf:
     return UnitOf(held(0.0, dimension, 'unit'))
 
 
-def in_units(text: str, us: UnitSystem) -> str:
-    """A text with each quantity it holds in a unit system."""
+def in_units(text: str, us: UnitSystem, count: int = FIGURES) -> str:
+    """A text with each quantity it holds in a unit system, to `count` significant figures."""
     def said(found: re.Match[str]) -> str:
         value, dimension, part, full = found.groups()
         try:
             words = us.label_text(dimension)
             size = float(us.from_si(float(value), dimension))
-            number = figures(size) if full else f'{size:.{FIGURES}g}'
+            number = figures(size, count) if full else f'{size:.{FIGURES}g}' \
+                if count == FIGURES else f'{float(figures(size, count)):g}'
         except (KeyError, ValueError):          # no quantity: a text a person wrote
             return found.group(0)
         return {'value': number, 'unit': words}.get(part, f'{number} {words}'.strip())

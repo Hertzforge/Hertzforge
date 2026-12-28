@@ -272,6 +272,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.report_identity': 'report',
 	'project.report_prediction': 'drive_prediction',
 	'project.report_requirement': 'report',
+	'project.report_test_requirements': 'report',
 	'project.report_run_identity': 'report',
 	'project.report_runs': 'report',
 	'project.report_test_date': 'report',

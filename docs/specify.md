@@ -1575,6 +1575,23 @@ shows that the same steps give the same numbers. It does not show that the steps
 
 ### The Report and the One-Page Sheet
 
+A specification nobody has issued has a sheet too. It is headed *Not Issued* and says that no person has approved
+it for a test. It has the overall level, the tolerance, the statistic, the margin and the time on test as the steps
+recorded them, its plot between its limits, and a table of its breakpoints with their limits and the slope from each
+to the next. One that was changed after its derivation made it says that how it was made is not recorded for these
+levels. The sheet is worked out each time it is drawn, so it is always of the levels the project holds. Both of its
+pages give a number to three significant figures, and a spectral density in powers of ten, *1.97E-04*.
+
+**Test requirements.** A level alone does not say how to run a test. The page of test requirements has a line for
+the article and its mounting, the control points and method, the settings, the run sequence, what the shaker must
+provide and what the article has to do to pass. A report of one specification that is not issued has the page from
+the start. **Test Requirements** in the Report workspace, or `Project.report_test_requirements`, enters its lines,
+and adds the page to a report of an issued one. Each line says whether a person entered it or it was calculated. One
+nobody entered prints as NOT SPECIFIED, and the page counts them at its head. The force, the acceleration, the
+velocity and the displacement come from the specification: of a random test at 3 sigma, this project's own choice, and
+of any other its peaks. The force needs the moving mass, which is everything the shaker accelerates. A time on test
+is entered only where the derivation sets none.
+
 The Specification template in the Report workspace writes both from the record, so they say what was done.
 The report opens with every specification issued and where it stands, then a contents list. In a PDF the
 list has page numbers and links to each part. For each event it draws the way from the data to the line: the

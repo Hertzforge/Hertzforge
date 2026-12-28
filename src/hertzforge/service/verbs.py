@@ -106,6 +106,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'rigid_body_check': 'Rigid Check',
     'project_onto_channels': 'Project Channels', 'projection_overlay': 'Animate Projection',
     'merge': 'Merge', 'report_features': 'Features', 'report_requirement': 'Requirement',
+    'report_test_requirements': 'Test Requirements',
     'report_finding': 'Finding', 'draft_finding_fact': 'Draft Fact',
     'draft_finding_from_requirement': 'Draft Requirement',
     'draft_findings_from_run_log': 'Draft Findings', 'accept_finding': 'Accept Draft',

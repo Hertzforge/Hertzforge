@@ -9608,6 +9608,36 @@
         "min_level": 1
       },
       {
+        "id": "project.report_test_requirements",
+        "workspace": "report",
+        "params": [
+          "report",
+          "specification",
+          "article",
+          "mounting",
+          "axis",
+          "fixture",
+          "powered",
+          "control_points",
+          "control_method",
+          "response_points",
+          "response_limit",
+          "overall_tolerance",
+          "time_tolerance",
+          "line_spacing",
+          "averaging",
+          "peak_clipping",
+          "survey",
+          "step_up",
+          "functional_check",
+          "pass_criteria",
+          "moving_mass",
+          "time_on_test",
+          "replace"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.report_finding",
         "workspace": "report",
         "params": [

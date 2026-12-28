@@ -487,11 +487,16 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             exact, entry = built.pop('exact', False), built.pop('entry', 0)
             heads, sign = built.pop('heads', False), built.pop('sign', False)
             bare, by_agent = not built['text'], built.pop('written', '')
+            lab_page = built.pop('lab_page', '')
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
                 tables=skeleton or tables, beside=one_page.BESIDE if tight else '', exact=exact)
             if by_agent:
                 built['html'] += _written_by(by_agent)
+            if lab_page:
+                from .lab_pages import set_out
+
+                built['html'] = set_out(built['html'], lab_page)
             if tight:
                 size = one_page.CLOSE if tight == 'close' else one_page.TIGHT
                 built['html'] = (f'<div class="tight" style="white-space: normal; zoom: {size}">'
@@ -1014,9 +1019,18 @@ def _build_block(block, objects, us, object_groups=None):
             block['caption'], objects, us, object_groups)
     kind = block.get('kind')
     if kind == 'text':
+        if block.get('lab_page'):
+            from .lab_pages import text_of
+
+            # worked out here, so that it is of the levels drawn beside it
+            words = text_of(block, objects, us)
+            if not words:
+                return None
+        else:
+            words = resolve_references(block.get('text', ''), objects, us, object_groups)
         # markdown waits: figure references need every label assigned
-        return {'kind': 'text', 'text': resolve_references(
-            block.get('text', ''), objects, us, object_groups),
+        return {'kind': 'text', 'text': words, **(
+            {'lab_page': block['lab_page']} if block.get('lab_page') else {}),
             **{key: block[key] for key in ('tables', 'new_page', 'tight', 'exact', 'entry',
                                                'contents', 'heads', 'sign') if block.get(key)}}
     if kind == 'plot':

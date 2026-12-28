@@ -11314,6 +11314,59 @@ class Project(dict):
                    measured=measured_name, duration_run=duration_run,
                    caption=caption)
 
+    def report_test_requirements(self, name: str, specification: Any, *,
+                                 replace: bool = False, **entries: Any) -> int:
+        """Enter what a laboratory needs to run a specification, besides its
+        levels, in the report `name`, and return the block's index.
+
+        The page is headed Test Requirements and has a line for every entry.
+        One nobody made prints as NOT SPECIFIED, and the page counts them.
+        What follows from the specification is worked out each time the page
+        is drawn: the overall level, the time its derivation set, and the
+        force, acceleration, velocity and displacement asked of the shaker,
+        a random test's at 3 sigma.
+
+        Parameters
+        ----------
+        name : str
+            The report. The page is added after what it has of the
+            specification, or changed where it has the page.
+        specification : str or object
+            The specification, issued or not.
+        replace : bool, default False
+            Whether the entries given are all there are. Without it, one not
+            given stays as it is.
+        **entries
+            Words: `article`, `mounting`, `axis`, `fixture`, `powered`,
+            `control_points`, `control_method`, `response_points`,
+            `response_limit`, `overall_tolerance`, `time_tolerance`,
+            `line_spacing`, `averaging`, `peak_clipping`, `survey`,
+            `step_up`, `functional_check` and `pass_criteria`; an empty one
+            is taken out. Numbers: `moving_mass`, kg, everything the shaker
+            accelerates, and `time_on_test`, s, for a specification whose
+            derivation sets none; None is taken out.
+
+        Returns
+        -------
+        int
+            The index of the page's block in the report.
+
+        Raises
+        ------
+        ValueError
+            For an entry the page does not have, a number that is not above
+            zero, and a time beside another the derivation set.
+        TypeError
+            For an object that is no specification.
+        """
+        from .report.derivation import SPECIFICATIONS
+        from .report.lab_pages import put
+
+        report, held = self._report(name), self.name_of(specification)
+        if not isinstance(self[held], SPECIFICATIONS):
+            raise TypeError(f'{held!r} is not a specification')
+        return put(report, held, entries, self, replace)
+
     def index_file(self, path: str | os.PathLike, holds: str | None = None,
                    *, role: str = 'referenced', objects: Sequence[str] = (),
                    source: str = 'author',
@@ -14987,7 +15040,7 @@ _JOURNALED_VERBS = (
     'set_run_identity', 'report_runs', 'report_chronology',
     'accept_chronology',
     'report_finding', 'draft_finding_fact', 'report_flash',
-    'report_requirement', 'draft_finding_from_requirement',
+    'report_requirement', 'report_test_requirements', 'draft_finding_from_requirement',
     'draft_findings_from_run_log', 'accept_logged_finding',
     'export', 'export_state_space', 'save', 'duplicate',
 )
