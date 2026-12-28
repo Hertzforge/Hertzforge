@@ -1373,8 +1373,8 @@ def _label_notes(channels: Sequence[Channel], groups: Mapping[Any, list], poses:
     return short, notes, left_out
 
 
-# a fit is thousands of steps on matrices of a few sensors, which OpenBLAS shares among all its
-# threads: with twelve, one start for 14 sensors took 1.7 s against 0.03 s with one
+# a fit is thousands of steps on matrices of a few sensors. OpenBLAS shares each among all its
+# threads, which gains nothing on an idle machine and waits on every busy core of one at work
 @blas_threads(1)
 def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     """The sensors whose lines span the rigid motion `motion` found.

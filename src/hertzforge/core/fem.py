@@ -116,6 +116,7 @@ from typing import Any
 
 import numpy as np
 
+from .blas_pools import held
 from .data import direction_code
 from .geometry import ELEMENT_TYPES, Geometry
 from .progress import Ticker
@@ -1503,20 +1504,15 @@ def blas_threads(most: int = BLAS_MOST_THREADS) -> Iterator[int | None]:
     pool's threads mostly wait on one another, so fewer threads are
     faster and two full pools contend (`BLAS_CPUS_PER_THREAD`). The
     limit is undone on the way out, so the rest of the package keeps
-    every core. oneMKL's pool is left alone: it is PARDISO's, and the
+    every core; one that overlaps another is `blas_pools`' to settle. oneMKL's pool is left alone: it is PARDISO's, and the
     factorization is large work that every core shortens.
     """
-    from threadpoolctl import threadpool_limits
-
     if os.environ.get('OPENBLAS_NUM_THREADS'):
         yield None
         return
     threads = max(1, min(most,
                          (os.cpu_count() or 1) // BLAS_CPUS_PER_THREAD))
-    # a library's prefix outranks its API, and None leaves it be
-    # (2026-11-02): threadpoolctl counts oneMKL among the BLAS pools
-    with threadpool_limits(limits={'blas': threads, 'libmkl_rt': None,
-                                   'mkl_rt': None}):
+    with held(threads):
         yield threads
 
 
