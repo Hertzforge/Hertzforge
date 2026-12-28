@@ -23,7 +23,8 @@ import { newRow } from '$lib/acquire/table';
 import { readConfig } from '$lib/app/config';
 import { AppState } from '$lib/app/state.svelte';
 
-const read = (path: string) => readFileSync(fileURLToPath(new URL(`./acquire/${path}`, import.meta.url)), 'utf8');
+/** A screen's source, with the line ends a Windows checkout gives it taken back to one character. */
+const read = (path: string) => readFileSync(fileURLToPath(new URL(`./acquire/${path}`, import.meta.url)), 'utf8').replaceAll('\r\n', '\n');
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 /** The declarations of the first rule whose selector is `selector`. */
 const rule = (source: string, selector: string) => source.split(`\n\t${selector} {`)[1]?.split('}')[0] ?? '';
