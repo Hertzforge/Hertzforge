@@ -256,7 +256,15 @@ the project's `data_index`, as every imported file is.
                                    no known position, and node_xyz is only
                                    where it is drawn (only when there are
                                    any)
-    dsets   node_id, node_xyz, node_def_cs, node_disp_cs, node_color,
+    dsets   inferred               JSON text, what the signals gave of a
+                                   layout Infer Geometry made, before it
+                                   was aligned to anything: {sensors:
+                                   {node id: {axes, reversed, frame, xyz,
+                                   error, misfit}}, sized, image_open,
+                                   sense_open, clear, relied}, positions
+                                   and errors in the layout's own length
+                                   (only when Infer Geometry made it)
+            node_id, node_xyz, node_def_cs, node_disp_cs, node_color,
             cs_id, cs_name, cs_type, cs_matrix,
             elem_id, elem_type, elem_color, elem_conn_flat / _offsets,
             elem_group         the element group of each element

@@ -103,6 +103,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'create_sensors': 'Fit Sensors',
     'geometry_from_motion': 'Infer Geometry',
     'orientations_from_motion': 'Infer Orientations',
+    'align_layout': 'Align Layout',
     'rigid_body_check': 'Rigid Check',
     'project_onto_channels': 'Project Channels', 'projection_overlay': 'Animate Projection',
     'merge': 'Merge', 'report_features': 'Features', 'report_requirement': 'Requirement',

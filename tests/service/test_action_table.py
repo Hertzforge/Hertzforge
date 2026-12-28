@@ -132,22 +132,10 @@ def test_an_action_uses_every_object_picked(plate):
     both, and not Averaging, which reads the history alone."""
     both = table(plate, named(plate, 'geometry'), named(plate, 'time_history'))
     ready = [r['verb'] for r in both['rows'] if r['ready']]
-    assert {'Animate', 'Infer Geometry', 'Rigid Check'} <= set(ready)
+    assert {'Animate', 'Infer Orientations', 'Rigid Check'} <= set(ready)
     alone = verbs_in(table(plate, named(plate, 'time_history')))
-    for verb in ('Averaging', 'Compute PSDs', 'Filter', 'Integrate'):
+    for verb in ('Averaging', 'Compute PSDs', 'Filter', 'Integrate', 'Infer Geometry'):
         assert verb in alone and verb not in verbs_in(both), verb
-
-
-def test_a_geometry_that_could_be_either_of_two_roles_is_asked_about(plate, validate):
-    """Infer Geometry takes a geometry as the nodes already placed or as the model drawn
-    behind: only the person knows which, so the form asks, and asks nothing with none picked."""
-    history, geometry = named(plate, 'time_history'), named(plate, 'geometry')
-    alone = row(table(plate, history), 'Infer Geometry')
-    assert 'roles' not in alone and {'known', 'model'} <= set(alone['omit'])
-    assert alone['fill']['known'] == alone['fill']['model'] == ''
-    both = row(table(plate, history, geometry, validate=validate), 'Infer Geometry')
-    assert both['roles'] == ['known', 'model'] and not {'known', 'model'} & set(both['omit'])
-    assert (both['fill']['known'], both['fill']['model']) == (geometry, '')
 
 
 def test_no_row_names_an_object_that_is_not_picked(rich):

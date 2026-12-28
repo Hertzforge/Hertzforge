@@ -17,6 +17,7 @@ extra nodes and lines of the mesh; a sensor's body is a solid of its own
 
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any
 
@@ -1011,6 +1012,7 @@ def _snapshot(geometry: Any) -> dict[str, Any]:
     held['group_properties'] = dict(geometry.group_properties)
     held['group_solids'] = dict(geometry.group_solids)
     held['blank_xyz'] = dict(geometry.blank_xyz)
+    held['inferred'] = copy.deepcopy(geometry.inferred)
     held['elem_conn'] = [np.array(c, copy=True) for c in geometry.elem_conn]
     return held
 

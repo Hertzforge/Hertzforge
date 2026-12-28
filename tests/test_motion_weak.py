@@ -56,11 +56,17 @@ def test_rocking_in_step_with_the_drive_leaves_the_layout_a_guess(layout):
     found = mg.recover(tests, averagings=[FRAMES] * 3)
     assert found.unclear and not found.relied and found.weak_rigid < 0.9
     assert all(one.placed for one in found.sensors) and not found.turned_only
-    assert found.notes[-1].startswith('the positions and directions are a guess and not to be '
-                                      'relied on: the three weaker motions are ')
-    assert found.notes[-1].endswith('Infer Orientations reads the directions alone, and mistakes '
-                                    'in the DOFs, from tests that hardly turn the structure')
+    assert found.notes[-1].startswith('the positions are a guess and not to be relied on: the '
+                                      'three weaker motions are ')
     assert layout.apart(found)[1] > 0.1, 'the positions are not in this data'
+    # the directions are, and are given: those of the three translations, not of the guess
+    assert found.notes[-2].startswith('the directions are read from the three strongest motions '
+                                      'alone, which give them to about ')
+    assert layout.apart(found)[0] < 4.0 < layout.apart(mg.fit_weak(found.motion))[0]
+    alone = mg.fit_weak(found.motion)
+    assert alone.notes[-1].startswith('the positions and directions are a guess')
+    assert alone.notes[-1].endswith('Infer Orientations reads the directions alone, and mistakes '
+                                    'in the DOFs, from tests that hardly turn the structure')
     turned = mg.recover_orientations(tests, averagings=[FRAMES] * 3)
     assert turned.turned_only and not turned.unclear
     assert layout.apart(replace_positions(turned, found))[0] < 4.0

@@ -775,6 +775,10 @@ class Geometry:
             a blank one has no known position, as a sensor Infer
             Orientations turned and did not place; `node_xyz` is then only
             where it is drawn. Set by `set_node_coordinate`.
+        inferred: What the signals gave of a sensor layout, before anything
+            was known of its size or frame (`core.motion_geometry.assemble`),
+            or None for a geometry Infer Geometry did not make. Align
+            Layout reads it, so it can be done again.
     """
 
     # No tracelines (2026-09-30): one storage for one drawn idea.
@@ -910,6 +914,10 @@ class Geometry:
         #: {node id: its blank coordinates, letters of 'xyz'}. A mark beside the numbers and not
         #: a NaN among them, which would reach every drawing, extent and shape made of them
         self.blank_xyz: dict[int, str] = {}
+        #: the layout as the data gave it: 'sensors', {node id as text: its 'axes', 'reversed'
+        #: axes, 'frame', 'xyz' and 'error'}, whether it was given a size ('sized'), and what
+        #: the data left open. Its lengths are its own and follow no unit declared later
+        self.inferred: dict[str, Any] | None = None
         # one element group, one family (2026-09-30): a source that mixes them —
         # UNV 2412 and the sdynpy layout carry no element groups at all, so every
         # element arrives in one — is split on arrival rather than
@@ -2206,6 +2214,9 @@ class Geometry:
         self._mates_follow(nodes={old: node_id})
         if old in self.blank_xyz:
             self.blank_xyz[node_id] = self.blank_xyz.pop(old)
+        if self.inferred and str(old) in self.inferred['sensors']:
+            sensors = self.inferred['sensors']
+            sensors[str(node_id)] = sensors.pop(str(old))
 
     def rename_group(self, group_id: int, name: str) -> None:
         """Give an element group a name.
@@ -2380,6 +2391,9 @@ class Geometry:
         self.node_xyz = self.node_xyz[keep]
         self._mates_follow(nodes={node: None for node in wanted})
         self.blank_xyz = {n: b for n, b in self.blank_xyz.items() if n not in wanted}
+        if self.inferred:
+            self.inferred['sensors'] = {n: one for n, one in self.inferred['sensors'].items()
+                                        if int(n) not in wanted}
         self.validate()
         return {'nodes': removed_nodes, 'elements': len(orphan_elements)}
 
@@ -3325,7 +3339,8 @@ class Geometry:
         # that drops an element group's name or properties is not equal
         kept = all(getattr(self, f) == getattr(other, f) for f in (
             'group_name', 'group_properties', 'group_family', 'group_solids',
-            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties', 'blank_xyz'))
+            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties', 'blank_xyz',
+            'inferred'))
         return (scalar and arrays and ragged and names and kept
                 and self.length_unit == other.length_unit
                 and self.from_deck == other.from_deck

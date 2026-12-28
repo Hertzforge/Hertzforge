@@ -25,9 +25,10 @@ the sensors' axes kept and the rotations reversed, reads the same. With no
 sensor of three axes, a fourth: every axis reversed at once, with the whole
 motion reversed, reads the same, and only a sensor's X, Y and Z being
 right-handed says which it is. And where a sensor with one axis sits along that axis, since sliding it
-along its own line changes nothing it reads. `place` takes the size and
-the image from a geometry that already holds some of the nodes, or from
-a length, once the fit is done, and says what was left open.
+along its own line changes nothing it reads. So the layout comes out at a size and in
+a frame of its own. `place` gives it a size from a length. A geometry that
+holds some of the nodes has no part here: `core.geometry_alignment` moves the
+finished layout onto it, and reads no signal.
 
 All six rigid motions must be in the data to place the sensors well. One
 test that shakes along one axis rarely has them; several tests together
@@ -125,9 +126,6 @@ SAME_SIX = 1.0 / CLEAR
 NOT_TRANSLATIONS = 0.15
 #: a channel within this of its direction in a known geometry agrees with it, degrees
 AGREES = 15.0
-#: a known geometry's coordinate systems are taken as good to this, degrees, where the turn onto
-#: it is weighed between them and its nodes' positions
-MOUNTED = 2.0
 #: the pairs of one-axis sensors tried for the turn onto a known geometry, at most
 PAIRS = 60
 #: random starts tried, at most. One in three finds the layout of a few tri-axial sensors, one
@@ -156,10 +154,6 @@ WEAK_RIGID = 0.98
 #: positions expected to be further off than this part of the distance between the two
 #: farthest sensors are warned of
 POOR_POSITION = 0.02
-#: a known node further than this part of that distance from where the data puts its sensor is
-#: named, and the result is not relied on: a position typed wrong, or one left at 0, 0, 0, is
-#: this far off, and so is a layout the data places badly
-WRONG_POSITION = 0.10
 #: the numbers the weaker motions hold must be this many times the positions fitted to
 #: them, or a layout fits whatever they are
 WEAK_SPARE = 2.0
@@ -167,6 +161,9 @@ WEAK_SPARE = 2.0
 #: fitted twice
 WEAK_STARTS = 48
 LEAST_WEAK_STARTS = 12
+#: a sensor of a layout that is a guess is kept within this many times the median distance from
+#: the layout's middle: one that runs off sets the size of the whole and leaves the rest a point
+GUESS_REACH = 3.0
 #: what `turn` says of the sensors a known geometry does not hold
 _NO_PLACE = 'not in the known geometry, so turned and not placed'
 
@@ -305,14 +302,7 @@ class Recovered:
     `unclear` says six motions did not stand clear and the sensors were
     placed on the six strongest anyway, with why; `weak_rigid` is then
     how much of the three weaker motions is rigid motion of the layout,
-    and `relied` whether the positions rest on that or are a guess. It is
-    False as well where the data puts a sensor far from its position in
-    the known geometry (`hold`).
-
-    `framed` says the sensors are in the frame of a known geometry, at
-    its size: `place` moved them onto three of its nodes that are not in
-    a line, or `turn` put them at its nodes. Until then they are in a
-    frame of their own, and nothing else is in it with them."""
+    and `relied` whether the positions rest on that or are a guess."""
 
     sensors: tuple[Sensor, ...]
     motion: Motion
@@ -326,7 +316,6 @@ class Recovered:
     turned_only: bool = False
     off: Mapping[str, float] = field(default_factory=dict)
     agree: tuple[int, int] | None = None
-    framed: bool = False
     #: why six motions did not stand clear, when the sensors were placed on the six
     #: strongest anyway (`fit_weak`); '' when six stood clear, or three were read
     unclear: str = ''
@@ -334,18 +323,8 @@ class Recovered:
     #: and whether the positions rest on them or are not to be relied on
     weak_rigid: float | None = None
     relied: bool = True
-    #: how far each one-axis sensor was slid along its axis from where the fit put it
-    #: (`slide`), by node, in the positions' unit
-    slid: Mapping[int, float] = field(default_factory=dict)
-    #: the nodes of the sensors a known geometry holds, kept as it has them: at its node, and
-    #: measured in the coordinate system it measures that node in where that is cartesian
-    #: (`hold`)
-    held: tuple[int, ...] = ()
-    #: how far from its node the data puts each of those, by node, in the positions' unit
-    from_node: Mapping[int, float] = field(default_factory=dict)
-    #: whether every axis of every sensor reversed at once fits the data as well and nothing
-    #: chose between the two: there is no sensor of three axes and no known axes. Of
-    #: sensors that were turned and not placed, `image_open` says it
+    #: whether every axis of every sensor reversed at once fits the data as well: there is
+    #: no sensor of three axes. Of sensors that were turned and not placed, `image_open` says it
     sense_open: bool = False
     #: whether the sensors' `error` is read from fewer than twelve channels, so it may be
     #: several times too small
@@ -1440,7 +1419,7 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
 
 
 @blas_threads(1)
-def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
+def fit_weak(motion: Motion, seed: int = 0, turned: Recovered | None = None) -> Recovered:
     """The sensors placed on six motions that do not stand clear.
 
     The six strongest motions of the band are fitted as `fit_poses` fits
@@ -1461,7 +1440,9 @@ def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
     the structure does besides, bending or noise, and a layout fitted to
     that is a guess: `Recovered.relied` is False, and the directions are
     off as well, by up to tens of degrees, since they were fitted with the
-    positions. `recover_orientations` reads directions from such data. The
+    positions. `turned` is the same sensors read from the three
+    translations alone (`fit_directions`), whose directions are given where
+    they are the better (`_better_turned`). The
     same holds where the weaker motions hold fewer than `WEAK_SPARE`
     numbers a position fitted, since a layout then fits them whatever they
     are.
@@ -1513,6 +1494,12 @@ def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
                            poses[6 * k + 3:6 * k + 6].copy(), _share(left, weighted, members),
                            reversed=(2,) if key in left_handed else (), note=short.get(key, ''),
                            error=None if errors is None else float(errors[k])))
+    better = None if turned is None or left_out else _better_turned(made, turned, relied)
+    if turned is not None and better is not None:
+        made = better
+        said += turned.notes[len(turned.motion.notes):]
+        said.append('the directions are read from the three strongest motions alone, which give '
+                    f'them to about {max(np.degrees(turned.misfit), 0.01):.1g} degrees')
     if relied:
         said.append('the sensors are placed on the six strongest motions all the same. The '
                     f'three weaker ones are {weak_rigid:.1%} rigid motion of this layout, and '
@@ -1523,15 +1510,69 @@ def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
                'labeled wrong'
                if enough else 'there are too few channels to tell whether the three weaker '
                'motions are the body turning')
-        said.append(f'the positions and directions are a guess and not to be relied on: {why}. '
+        said.append(f'the positions are a guess and not to be relied on: {why}' if better else
+                    f'the positions and directions are a guess and not to be relied on: {why}. '
                     'Infer Orientations reads the directions alone, and mistakes in the DOFs, from '
                     'tests that hardly turn the structure')
     # why, in its first sentence: what follows it is said of a refusal, and this is not one
     unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
-    return _settled(Recovered(tuple(made), motion, misfit, len(tried),
-                              notes=(*motion.notes, *said), left_out=tuple(left_out),
-                              unclear=unclear, weak_rigid=weak_rigid, relied=relied,
-                              errors_rough=rough))
+    settled = _settled(Recovered(tuple(made), motion, misfit, len(tried),
+                                 notes=(*motion.notes, *said), left_out=tuple(left_out),
+                                 unclear=unclear, weak_rigid=weak_rigid, relied=relied,
+                                 errors_rough=rough))
+    return settled if relied else _settled(_kept_near(settled))
+
+
+def _kept_near(recovered: Recovered) -> Recovered:
+    """A guess with each sensor no further than `GUESS_REACH` times the
+    median distance from the layout's middle, in the direction it was."""
+    middle = np.median([one.position for one in recovered.sensors], axis=0)
+    away = [float(np.linalg.norm(one.position - middle)) for one in recovered.sensors]
+    reach = GUESS_REACH * float(np.median(away))
+    if not reach > 0.0:
+        return recovered
+    return replace(recovered, sensors=tuple(
+        replace(one, position=middle + (one.position - middle) * min(1.0, reach / far))
+        if far > 0.0 else one for one, far in zip(recovered.sensors, away, strict=True)))
+
+
+def _better_turned(sensors: Sequence[Sensor], turned: Recovered, relied: bool
+                   ) -> list[Sensor] | None:
+    """`sensors`, placed on motions that do not stand clear, with the
+    directions the three translations give the same sensors by themselves
+    (`fit_directions`), or None where their own are as good.
+
+    A layout fitted to motions that hardly turn the structure has its
+    directions fitted with its positions, and what is wrong with the
+    positions turns them, by a degree in a layout to be relied on and tens
+    of degrees in a guess. The translations alone give them to about the
+    misfit they leave. So where the two are further apart than that misfit,
+    the difference is the layout's error. Where they are nearer, the
+    structure turns enough for the layout's own directions to be as good.
+    Both are of every sensor at once, and no position changes."""
+    others = {one.node: one for one in turned.sensors}
+    if {one.node: one.axes for one in sensors} != {n: one.axes for n, one in others.items()}:
+        return None
+    pairs = [(others[one.node].reads_along(axis), one.reads_along(axis))
+             for one in sensors for axis in one.axes]
+    found, truth = (np.array(side) for side in zip(*pairs, strict=True))
+    rotation = min((_turn_onto(found, truth, proper)
+                    for proper in ((True, False) if turned.image_open else (True,))),
+                   key=lambda each: float(np.median(_angles(found @ each.T, truth))))
+    apart = float(np.median(_angles(found @ rotation.T, truth)))
+    if relied and apart <= np.degrees(turned.misfit):
+        return None
+    out = []
+    for one in sensors:
+        other = others[one.node]
+        frame = other.frame @ rotation.T
+        if np.linalg.det(frame) < 0.0:
+            # turned by a reflection, which only sensors of one and two axes are: an axis that
+            # is not measured the other way makes the frame right-handed again
+            frame[next(axis for axis in range(3) if axis not in one.axes)] *= -1.0
+        out.append(replace(one, frame=frame, reversed=other.reversed,
+                           note=other.note or one.note))
+    return out
 
 
 def _held(sensors: Sequence[Sensor]) -> list[Sensor]:
@@ -1551,97 +1592,16 @@ def _moved(recovered: Recovered, rotation: np.ndarray, scale: float, shift: np.n
     return replace(recovered, sensors=sensors, **changes)
 
 
-def _sense_reversed(recovered: Recovered) -> Recovered:
-    """Every channel reading the other way, with the positions as they are:
-    the other of the two that fit alike with no sensor of three axes."""
-    sensors = []
-    for one in recovered.sensors:
-        if one.slides:
-            axis = one.axes[0]
-            frame = _completed(axis, -one.frame[axis])
-        else:
-            # two axes reversed leave a right-handed frame, the third axis as it was
-            frame = one.frame.copy()
-            frame[list(one.axes)] *= -1.0
-        sensors.append(replace(one, frame=frame))
-    return replace(recovered, sensors=tuple(sensors))
+def _slid(recovered: Recovered, toward: np.ndarray) -> Recovered:
+    """Each sensor of one axis slid along it to the point nearest `toward`."""
+    return replace(recovered, sensors=tuple(
+        replace(one, position=slid_toward(one.position, one.frame[one.axes[0]], toward))
+        if one.slides else one for one in recovered.sensors))
 
 
-def _slid(recovered: Recovered, toward: Mapping[int, np.ndarray] | np.ndarray) -> Recovered:
-    """Each sensor of one axis slid along it to the point nearest
-    `toward`: one point for all, or a point per node."""
-    sensors = []
-    for one in recovered.sensors:
-        target = toward.get(one.node) if isinstance(toward, Mapping) else toward
-        if one.slides and target is not None:
-            along = one.frame[one.axes[0]]
-            one = replace(one, position=one.position + ((target - one.position) @ along) * along)
-        sensors.append(one)
-    return replace(recovered, sensors=tuple(sensors))
-
-
-def slide(recovered: Recovered, along: Mapping[int, float]) -> Recovered:
-    """One-axis sensors moved along their own axes.
-
-    Where a sensor of one axis sits along that axis is the one thing the
-    motion never gives: sliding it changes nothing it reads. `along` is
-    {node: distance}, in the positions' unit, along the direction the
-    sensor's channel reads, from where the sensor stands; the distances
-    add to any it was slid before (`Recovered.slid`).
-
-    Raises
-    ------
-    ValueError
-        If a node is not a sensor here, has more than one axis, whose
-        place the data gives, or has no position, or a distance is not a
-        finite number.
-    """
-    moved = {int(node): float(distance) for node, distance in along.items()}
-    known = {one.node: one for one in recovered.sensors}
-    for node, distance in moved.items():
-        one = known.get(node)
-        if one is None:
-            raise ValueError(f'node {node} is not one of the sensors')
-        if not one.slides:
-            raise ValueError(f'sensor {node} has {len(one.axes)} axes, and the data gives its '
-                             'place: only a sensor of one axis is slid along it')
-        if not one.placed:
-            raise ValueError(f'sensor {node} has no position to slide from')
-        if not np.isfinite(distance):
-            raise ValueError(f'the distance sensor {node} is slid by is not a number')
-    sensors = tuple(replace(one, position=one.position + moved[one.node]
-                            * one.reads_along(one.axes[0]))
-                    if one.node in moved else one for one in recovered.sensors)
-    slid = {**recovered.slid}
-    for node, distance in moved.items():
-        slid[node] = slid.get(node, 0.0) + distance
-    return replace(recovered, sensors=sensors, slid=slid)
-
-
-def nearest_slide(recovered: Recovered, point: Sequence[float]) -> tuple[int, float]:
-    """The one-axis sensor whose line passes nearest `point`, and how far
-    along its axis it is from there to the place on the line nearest the
-    point: what `slide` takes to put the sensor where it was pointed at.
-
-    Raises
-    ------
-    ValueError
-        If no sensor of one axis has a position.
-    """
-    where = np.asarray(point, dtype=float)
-    best: tuple[float, int, float] | None = None
-    for one in recovered.sensors:
-        if not (one.slides and one.placed):
-            continue
-        axis = one.reads_along(one.axes[0])
-        away = where - one.position
-        along = float(away @ axis)
-        off = float(np.linalg.norm(away - along * axis))
-        if best is None or off < best[0]:
-            best = (off, one.node, along)
-    if best is None:
-        raise ValueError('no sensor of one axis has a position to slide along its axis')
-    return best[1], best[2]
+def slid_toward(position: np.ndarray, along: np.ndarray, toward: np.ndarray) -> np.ndarray:
+    """The point nearest `toward` on the line through `position` along `along`."""
+    return position + ((toward - position) @ along) * along
 
 
 def _span(sensors: Sequence[Sensor]) -> tuple[float, tuple[int, int] | None]:
@@ -1676,128 +1636,31 @@ def _settled(recovered: Recovered) -> Recovered:
 
 
 def place(recovered: Recovered, *, span: float | None = None,
-          known: Mapping[int, Sequence[float]] | None = None,
-          frames: Mapping[int, np.ndarray] | None = None,
           length_unit: str | None = None, mirror: bool = False) -> Recovered:
-    """The sensors at their size, and in a known geometry's frame where
-    one is given.
-
-    `known` is {node: its position} for the nodes already placed. With
-    three of them that are not in a line among the sensors of two axes
-    or more, the sensors are turned, scaled and moved onto them, and a
-    sensor of one axis that is among them is slid along its axis to the
-    point nearest its node. With four that are not in a plane the mirror
-    image is settled too; with fewer it stays open, and `mirror` takes
-    the other one. Two known nodes give the size alone.
-
-    `frames` is {node: (3, 3)}, the X, Y and Z the known geometry measures
-    a node in, as rows, for the nodes that say how a sensor there is
-    turned. Six motions that stand clear place the sensors well, and the
-    positions alone give the turn. On motions that do not (`fit_weak`) the
-    positions can be a tenth of the layout off with the directions a
-    degree off, and the turn that brings the positions nearest is then
-    tens of degrees wrong. So with four known nodes that are not in a
-    plane the turn is fitted to both, the positions counted by their
-    expected error (`Sensor.error`) and the directions as good to
-    `MOUNTED`.
+    """The sensors at the size `span` gives, and as the other mirror image
+    with `mirror`.
 
     `span` is the distance between the two sensors farthest apart
-    (`Recovered.span_nodes`), for when no node is known.
+    (`Recovered.span_nodes`). The frame stays the layout's own: a geometry
+    that holds some of the nodes sets it afterwards, from the layout and
+    not from the signals (`core.geometry_alignment.align`).
 
     Raises
     ------
     ValueError
-        If both `span` and `known` are given, `span` is not positive, or
-        `known` shares fewer than two nodes with the sensors of two axes
-        or more, `mirror` is asked for when the known nodes settle the
-        image, or the sensors were turned and not placed, which `turn`
-        sets in a known geometry.
+        If `span` is not positive, or the sensors were turned and not
+        placed.
     """
     if recovered.turned_only:
         raise ValueError('the sensors were turned by three translations and not placed: there '
-                         'is no layout to size or to move onto known nodes')
+                         'is no layout to size')
     out = _moved(recovered, np.eye(3), -1.0, np.zeros(3)) if mirror else recovered
-    if span is not None and known is not None:
-        raise ValueError('the size comes from a known geometry or from a span, not both')
-    if span is not None:
-        if not span > 0:
-            raise ValueError(f'a span is a length above zero, not {span:g}')
-        now, _pair = _span(_held(out.sensors) or list(out.sensors))
-        return _moved(out, np.eye(3), span / now, np.zeros(3), length_unit=length_unit)
-    if known is None:
+    if span is None:
         return out
-    points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in known.items()}
-    shared = [one for one in _held(out.sensors) if one.node in points]
-    if len(shared) < 2:
-        raise ValueError(f'the known geometry shares {len(shared)} node'
-                         f'{"s" * (len(shared) != 1)} with the sensors of two axes or more; two '
-                         'give the size and three that are not in a line give the frame')
-    found = np.array([one.position for one in shared])
-    truth = np.array([points[one.node] for one in shared])
-    spread = np.linalg.svd(truth - truth.mean(axis=0), compute_uv=False)
-    in_line = len(shared) < 3 or spread[1] < 1e-6 * spread[0]
-    flat = in_line or spread[2] < 1e-6 * spread[0]
-    if mirror and not flat:
-        raise ValueError('the known nodes settle which mirror image it is; there is nothing '
-                         'for Mirror to choose')
-    if in_line:
-        scale = (np.linalg.norm(truth - truth.mean(axis=0))
-                 / np.linalg.norm(found - found.mean(axis=0)))
-        notes = (*out.notes, ('the known nodes are in a line: they give the size, and the frame '
-                 'is the first sensor\'s'))
-        return _moved(out, np.eye(3), float(scale), np.zeros(3), length_unit=length_unit,
-                      notes=notes)
-    along = None
-    if frames and out.unclear and out.relied and not out.sense_open and not flat:
-        along = _agreeing_directions(out, frames)
-    if along is None:
-        fits = [_onto(found, truth, sign) for sign in (1.0, -1.0)]
-    else:
-        error = float(np.median([one.error for one in shared]))
-        fits = [_onto(found, truth, sign, error, along) for sign in (1.0, -1.0)]
-    # known nodes in a plane fit both images alike, so they do not choose
-    pick = 0 if flat or fits[0][3] <= fits[1][3] else 1
-    rotation, scale, shift, _miss = fits[pick]
-    moved = _moved(out, rotation, scale, shift, length_unit=length_unit, image_open=flat,
-                   framed=True)
-    return _slid(moved, {node: xyz for node, xyz in points.items()})
-
-
-def _onto(found: np.ndarray, truth: np.ndarray, sign: float, error: float = 0.0,
-          along: tuple[np.ndarray, np.ndarray] | None = None
-          ) -> tuple[np.ndarray, float, np.ndarray, float]:
-    """The rotation, scale (of `sign`) and shift that take `found` onto
-    `truth` in least squares, and what is left. With `along`, unit vectors
-    and the ones they should be, the rotation brings those together as
-    well: each counted as good to `MOUNTED`, and each position to `error`,
-    in the unit of `found`."""
-    a = sign * (found - found.mean(axis=0))
-    b = truth - truth.mean(axis=0)
-    pull = b.T @ a
-    if along is not None:
-        # both in squares of a turn over how well it is known
-        pull = (pull * np.linalg.norm(a) / np.linalg.norm(b) / error ** 2
-                + along[1].T @ along[0] / np.radians(MOUNTED) ** 2)
-    u, _s, vt = np.linalg.svd(pull)
-    rotation = u @ np.diag([1.0, 1.0, np.linalg.det(u @ vt)]) @ vt
-    # an image the directions turn the wrong way round has no size: what is left is all of it
-    size = max(float(np.sum(b * (a @ rotation.T)) / np.sum(a * a)), 0.0)
-    left = float(np.linalg.norm(size * a @ rotation.T - b))
-    scale = sign * size
-    return rotation, scale, truth.mean(axis=0) - scale * rotation @ found.mean(axis=0), left
-
-
-def _agreeing_directions(recovered: Recovered, frames: Mapping[int, np.ndarray]
-                         ) -> tuple[np.ndarray, np.ndarray] | None:
-    """The directions of the channels at the nodes of `frames` and the
-    ones the geometry gives them, of those that agree under one turn of
-    them all (`_most_agree`), or None where they are not most of them."""
-    listed, found, truth = _compared(recovered, frames)
-    if len(listed) < 2 or np.linalg.svd(truth, compute_uv=False)[1] < 1e-6:
-        return None
-    agreeing, rotation, _proper = _most_agree(listed, found, truth, (True,))
-    near = _angles(found @ rotation.T, truth) <= AGREES
-    return (found[near], truth[near]) if 2 * agreeing >= len(listed) else None
+    if not span > 0:
+        raise ValueError(f'a span is a length above zero, not {span:g}')
+    now, _pair = _span(_held(out.sensors) or list(out.sensors))
+    return _moved(out, np.eye(3), span / now, np.zeros(3), length_unit=length_unit)
 
 
 # ---- sensors that are turned and not placed --------------------------------
@@ -2228,95 +2091,25 @@ def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
                      f'{" and others" * (len(apart) > 6)}: {_NO_PLACE}')
     return replace(recovered, sensors=tuple(sensors), notes=tuple(notes), off=off,
                    agree=(agreeing, len(listed)), image_open=image_open,
-                   length_unit=length_unit if points else None,
-                   framed=any(one.placed for one in sensors))
+                   length_unit=length_unit if points else None)
 
 
-def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
-         positions: Mapping[int, Sequence[float]]) -> Recovered:
-    """The sensors a known geometry holds given as it has them: each at
-    its node, and measured in the coordinate system it measures that node
-    in. The other sensors stay where the data put them.
-
-    `positions` is {node: xyz} for the nodes the geometry holds and
-    `frames` {node: (3, 3)} the X, Y and Z it measures each in, as rows,
-    for the nodes that say how a sensor there is turned; a sensor at
-    another keeps the axes the data gives it. Nothing is fitted here, so
-    what the geometry has wrong moves no other sensor. How far the data puts each held sensor
-    from its node is kept (`Recovered.from_node`), every channel of a node
-    in `frames` is compared with its direction there (`Recovered.off`),
-    and one that reads further than `AGREES` from it is said, as `turn`
-    says it. Where the positions are a guess the directions are one too,
-    and neither is compared. A sensor the data puts further than
-    `WRONG_POSITION` from its node is said, and the result is then not
-    relied on.
-
-    With no sensor of three axes every axis may be reversed at once
-    (`Recovered.sense_open`), and nothing in the data says so. The channels
-    compared here choose: the way round is taken in which more of them read
-    within `AGREES` of their directions in the geometry than read opposite.
-
-    Raises
-    ------
-    ValueError
-        If `recovered` was placed and is not in the known geometry's
-        frame, which `place` puts it in with three of its nodes that are
-        not in a line.
-    """
-    points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in positions.items()}
-    axes = {int(node): np.asarray(rows, dtype=float) for node, rows in frames.items()}
-    placed = not recovered.turned_only
-    if placed and not recovered.framed:
-        raise ValueError('the sensors are not in the known geometry\'s frame: `place` puts them '
-                         'there with three of its nodes that are not in a line')
-    out = recovered
-    if placed and out.relied:
-        listed, found, truth = _compared(out, axes)
-        angles = _angles(found, truth)
-        if out.sense_open and listed:
-            against = int(np.count_nonzero(angles >= 180.0 - AGREES))
-            along = int(np.count_nonzero(angles <= AGREES))
-            if against > along:
-                out, found = _sense_reversed(out), -found
-                angles = _angles(found, truth)
-                listed = [(channel, -reads) for channel, reads in listed]
-            out = replace(out, sense_open=against == along)
-        off, said, short = _disagreements(listed, angles, np.eye(3), axes)
-        sensors = [replace(one, note='; '.join(filter(None, [one.note,
-                                                             *short.get(one.node, [])])))
-                   for one in out.sensors]
-        out = replace(out, sensors=tuple(sensors), off=off,
-                      agree=(int(np.count_nonzero(angles <= AGREES)), len(listed))
-                      if listed else None,
-                      from_node={one.node: float(np.linalg.norm(one.position - points[one.node]))
-                                 for one in out.sensors if one.node in points},
-                      notes=(*out.notes, *said))
+def hold(recovered: Recovered, frames: Mapping[int, np.ndarray]) -> Recovered:
+    """Sensors that were turned and not placed (`turn`), each one at a node
+    of `frames` measured in the coordinate system a known geometry measures
+    that node in. `frames` is {node: (3, 3)}, its X, Y and Z as rows. A
+    sensor with no position, or at another node, keeps the axes the data
+    gives it."""
     kept = []
-    for one in out.sensors:
-        if one.node in points and placed:
-            # a sensor at its node is not placed by the data and has no error of its own
-            one = replace(one, position=points[one.node], error=None)
-        if one.node in axes and one.placed:
-            frame = axes[one.node]
+    for one in recovered.sensors:
+        if one.node in frames and one.placed:
+            frame = np.array(frames[one.node], dtype=float)
             # a channel still reads along the direction the data gave it, which is against
             # the geometry's axis where the two point apart
-            flipped = tuple(axis for axis in one.axes
-                            if out.relied and one.reads_along(axis) @ frame[axis] < 0.0)
-            one = replace(one, frame=frame.copy(), reversed=flipped)
+            flipped = tuple(axis for axis in one.axes if one.reads_along(axis) @ frame[axis] < 0.0)
+            one = replace(one, frame=frame, reversed=flipped)
         kept.append(one)
-    if out.from_node:
-        span = _span([one for one in out.sensors if one.placed])[0]
-        far = {node: gap / span for node, gap in out.from_node.items()
-               if gap > WRONG_POSITION * span}
-        if far:
-            out = replace(out, relied=False, notes=(
-                *out.notes, 'the positions are not to be relied on: the data puts '
-                + ', '.join(f'sensor {node} {share:.0%}' for node, share in far.items())
-                + ' of the distance between the two farthest sensors from its position in the '
-                'known geometry. A position there is wrong, or the data does not place the '
-                'sensors well. Clear the coordinates of a node to have it placed from the data'))
-    return replace(out, sensors=tuple(kept),
-                   held=tuple(one.node for one in kept if one.node in points and one.placed))
+    return replace(recovered, sensors=tuple(kept))
 
 
 def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
@@ -2326,10 +2119,17 @@ def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *
     time histories, placed and turned from their motion alone. Where six
     motions do not stand clear the sensors are placed on the six strongest
     all the same (`fit_weak`), and the result says so
-    (`Recovered.unclear`)."""
+    (`Recovered.unclear`). The three translations are then read by
+    themselves as well, which often gives the directions better."""
     motion = rigid_motion(histories, band, records=records, averagings=averagings,
                           turned=False)
-    return fit_weak(motion, seed) if motion.without_six else fit_poses(motion, seed)
+    if not motion.without_six:
+        return fit_poses(motion, seed)
+    try:
+        turned = recover_orientations(histories, band, records=records, averagings=averagings)
+    except NotClear:
+        turned = None
+    return fit_weak(motion, seed, turned)
 
 
 def recover_orientations(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
@@ -2365,7 +2165,9 @@ def assemble(recovered: Recovered) -> Any:
     are the sensor's X, Y and Z. Its length unit is the recovered one,
     or none when no size was given. A sensor that was turned and not
     placed has blank coordinates (`Geometry.blank_xyz`) and is drawn at
-    the origin, measured along the axes the data gives it.
+    the origin, measured along the axes the data gives it. A layout that was
+    placed is kept with the geometry as the data gave it
+    (`Geometry.inferred`), for `core.geometry_alignment.align`.
     """
     from .geometry import Geometry
 
@@ -2385,4 +2187,15 @@ def assemble(recovered: Recovered) -> Any:
         cs_type=np.zeros(count + 1, dtype=np.int64),
         cs_matrix=cs_matrix, length_unit=recovered.length_unit)
     made.blank_xyz = {one.node: 'xyz' for one in sensors if not one.placed}
+    if not recovered.turned_only:
+        made.inferred = {
+            'sensors': {str(one.node): {
+                'axes': ''.join('XYZ'[axis] for axis in one.axes),
+                'reversed': ''.join('XYZ'[axis] for axis in one.reversed),
+                'frame': one.frame.tolist(), 'xyz': one.position.tolist(),
+                'error': one.error if one.error is not None and np.isfinite(one.error) else None,
+                'misfit': one.misfit} for one in sensors},
+            'sized': recovered.length_unit is not None, 'image_open': recovered.image_open,
+            'sense_open': recovered.sense_open, 'clear': not recovered.unclear,
+            'relied': recovered.relied}
     return made

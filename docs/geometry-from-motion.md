@@ -3,12 +3,14 @@
 A test is sometimes left with its data and no record of where the accelerometers were or how they
 were turned, or with a geometry that holds only some of them. Two actions read this from the time
 histories, from the way the structure moves at low frequency, and make a geometry with a node and a
-coordinate system for each sensor.
+coordinate system for each sensor. A third sets that geometry at the size and in the frame of one
+that holds some of the nodes.
 
 | Action | Data it needs | What it gives |
 |---|---|---|
 | **Infer Geometry** | Tests that turn the structure as well as move it, such as a free structure driven by several shakers | Where each sensor is and how it is turned |
 | **Infer Orientations** | Tests that move the structure along three axes and hardly turn it, such as three tests on a vibration table | How each sensor is turned. The positions come from a geometry that holds the nodes, and a sensor in no geometry is put at the origin |
+| **Align Layout** | A geometry Infer Geometry made and one that holds some of its nodes. No time history | The layout at the right size, in the known geometry's frame, and the known nodes that do not agree with it |
 
 This guide is written for the test engineer doing that. It covers what the data must hold, the
 preview and its settings, reading several tests together, tests on a table, what the data cannot
@@ -34,8 +36,8 @@ The positions and turns of all the sensors are fitted to that together, from ran
 layouts. A start that ends in a close fit has found the layout; with few channels for the number of
 sensors a second must end in the same one. Where none does, the search goes on until at least 24
 have been tried and three have ended in the same best fit, or until 96 have been tried, and the
-reading says when they did not agree. No sensor's place is taken as known in the fit, and a geometry
-that holds some of the nodes has no part in it: it gives the finished layout its size and its frame.
+reading says when they did not agree. Infer Geometry takes no position as known: it reads the
+signals and nothing else. Find the layout first, then align it to what is known (see Align Layout).
 Thirty tri-axial sensors take a second or two.
 
 The channels of one node are taken as one sensor. A record at `12X+`, one at `12Y+` and one at
@@ -100,10 +102,8 @@ mirror image.
 | Setting | What it does |
 |---|---|
 | Band from, Band to | The band the rigid motion is read in, in Hz, each edge taken midway between two lines. Left at 0 and 0, the band is chosen |
-| Geometry holding some of the nodes | A geometry whose nodes, by number, are sensors already placed |
-| Span of the two farthest sensors | The distance between the two sensors the reading names, when no node is known |
+| Span of the two farthest sensors | The distance between the two sensors the reading names, which gives the layout its size |
 | The other mirror image | Takes the mirror image of the layout |
-| Model drawn behind the sensors | A geometry in the same coordinates as the known one, such as the finite element model, drawn behind the sensors |
 
 ### The band
 
@@ -164,10 +164,15 @@ a layout 0.6 m across, with rocking of its own at 0.3 % of the translation, the 
 and three axes were placed to 10 mm at the median. The six motions are read in the lowest bands the
 data moves in, where the bending is least.
 
-Where the weaker motions are less than that, they are mostly what the structure does besides:
+The directions do not need the rotation, so they are also read from the three strongest motions
+alone, as Infer Orientations reads them. Where the two readings differ by more than the three
+motions leave unexplained, the difference is the error of the layout, and the sensors are given the
+directions of the three motions. A note says so and how good they are. No position changes.
+
+Where the weaker motions are less than 98 % rigid, they are mostly what the structure does besides:
 bending in the band, or noise. A layout fitted to that is a guess, and the reading says that its
-positions and directions are not to be relied on: the directions were fitted with the positions, and
-can be tens of degrees off. Infer Orientations reads the directions of such a test alone. A DOF
+positions are not to be relied on. The directions are still those of the three strongest motions
+where those can be read, and the note says when they are a guess too. A DOF
 labeled wrong can also be why, and is not named where the rotation is this weak; Infer Orientations
 names it. The same is said when the weaker motions hold fewer than twice as many numbers as
 positions fitted to them, since a layout then fits them whatever they are; nine channels are too
@@ -196,20 +201,13 @@ does not, or where there is none. A sensor's directions do not depend on where i
 good at the origin as at its node.
 
 A sensor with no known position has blank coordinates in that geometry, and is only drawn at the
-origin. With such a geometry as the known one, Infer Geometry places the sensors that have a blank
-coordinate from the data, names them in a note, and takes every other sensor as known, one at the
-origin included. When fewer than two known positions are left, it is refused. To have any other node
-placed from the data, clear one of its coordinates in the node table: open the cell, empty it and
-press Return. The node is still drawn where it was, and its sensor's directions are read from the
-data too. To clear several cells, select them, press Return, empty the cell that opens and press
+origin. A node with a blank coordinate is not a known one to Align Layout, and one really at the
+origin is. To keep any other node from being taken as known, clear one of its coordinates in the node table: open the cell, empty it and
+press Return. The node is still drawn where it was. To clear several cells, select them, press Return, empty the cell that opens and press
 Return again. The Delete key removes the selected nodes and does not clear their cells. Typing the
 blank ones gives the node a position again. Blank coordinates are kept in an `.hforge` file; other
 formats have no place for them, and hold where the node is drawn. Rigid Check leaves out the
 channels of a node with a blank coordinate, and Merge Nodes leaves such a node alone.
-
-A known position that is wrong shows in the reading. The layout is fitted without the known nodes,
-so where the data puts a sensor is a check of its node: a sensor more than 10 % of the distance
-between the two farthest from its node is named, and the result is said not to be relied on.
 
 One such test is one motion, and two tests are two. Both are refused with the singular values drawn,
 as is a test that turns the structure as much as it moves it, which Infer Geometry reads.
@@ -304,76 +302,94 @@ the reading warns with a row, Direction of the axes. The positions are the same 
 only one tri-axial sensor its labels are what settles it: if one of its axes is reversed, or two
 are exchanged, every other sensor comes out reversed, the layout fits, and nothing is said.
 
-A geometry that holds some of the nodes settles these. The nodes are matched by number to the
-sensors with two or three axes.
+A geometry that holds some of the nodes settles these, with Align Layout.
 
-| Known nodes | What they give |
+## Align Layout
+
+Select the geometry Infer Geometry made and a geometry that holds some of its nodes, and run **Align
+Layout**. It moves the layout as a whole, by one turn, one shift and one size, to where the known
+nodes set it. It reads the two geometries and no time history, so the shape of the layout is what
+the data gave and does not depend on what was known. The nodes are matched by number, and a sensor
+of one axis has no part in the move, since its place along the axis is open.
+
+| Known nodes | What they settle |
 |---|---|
-| Two, or more in a line | The size |
-| Three not in a line | The size and the frame, and the sensors it holds are given as it has them |
+| Three not in a line | The size and the frame |
 | Four not in a plane | The mirror image as well |
-| Three not in a line, with one or more measured in its sensor's own coordinate system | The direction of the axes |
+| Two, measured in their sensors' own coordinate systems | The size and the frame |
+| Three not in a line, measured in their sensors' own coordinate systems | The size, the frame, the mirror image and the direction of the axes |
 
-With three known nodes that are not in a line, the whole layout is turned, scaled and moved onto
-them, the one move that brings them nearest. Where six motions do not stand clear the positions are uncertain
-and that move would turn the layout too far, so with four known nodes that are not in a plane the
-directions of the known coordinate systems set the turn along with the positions. Then every sensor the geometry holds is given at its node
-and in the coordinate system the geometry measures that node in. The other sensors stay where the
-one move put them. A row of the reading, Known nodes, says how far from its node the data puts the
-known sensor that is farthest off, and warns when that is over 2 % of the distance between the two
-farthest sensors: the node, or the label of its sensor, may be wrong. A node the geometry has wrong
-moves the frame of the whole layout a little, and moves none of the other sensors against each
-other.
+The known geometry is not taken to be right. The move is fitted to the known nodes that agree with
+each other, and a node that does not is named, is left out of the move, and has a line drawn from
+the sensor to it. **Known nodes agree within** says how close is agreement, as a part of the distance
+between the two farthest sensors. It is 2 % unless it is changed, or three times the error the data
+expects of the sensor where that is more.
 
-A node measured along the global axes keeps the axes the data gives it, since a geometry that gives
-positions alone measures every node that way and says nothing of how a sensor there is turned. A node
-measured in a cylindrical or spherical system is given that system's directions at the node: radial,
-tangential and axial in a cylinder. Channels are compared with those directions, and one that the
-geometry has turned the wrong way is said in the notes and in the Off column of the table, as Infer
-Orientations says it. The reading counts how many of the channels compared read within 15 degrees of
-their directions in the geometry. Where the layout is a guess nothing is compared.
+In twenty synthetic layouts 0.6 m across with four nodes measured to 2 mm, one of them 50 mm wrong,
+the wrong node was named every time and the sensors that were not known came out within 4 mm at the
+median. One move fitted to all four nodes put them more than 10 mm off.
 
-A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
-node, and with three known nodes not in a line is put at the node. When no node is known, type the span between the two sensors the reading names to give the
-size. Select the geometry with the time histories in the tree; the form then asks whether it is the known
-geometry, the shape, or both.
+The more nodes are known, the smaller the mistake that is found. Among four nodes one that is 20 mm
+wrong on such a layout is seldom found, and the other sensors are then several millimeters off.
+Among six, one 30 mm wrong is nearly always found.
 
-## Sliding a sensor of one axis
+A known sensor is where the data puts it when that is further from its known position than three
+times the error the data expects of it. Nearer than that the data does not tell the two apart, and
+the sensor is given at its known position. The table says which was done for each, and how far the
+data puts it from its known position. Its directions are the data's either way.
+
+Where the known geometry measures nodes in coordinate systems of their own, those turn the layout
+too, if at least half of the channels read within 15 degrees of them under one turn. In a layout
+whose six motions do not stand clear they set the turn alone, since the positions are then the less
+certain. A channel that reads further than 15 degrees from its known direction is named, with the
+axis it does read along, and keeps the direction the data gives. A node measured along the global
+axes says nothing of how its sensor is turned, since a geometry that gives positions alone measures
+every node that way. A node in a cylindrical or spherical system is compared with that system's
+directions at the node: radial, tangential and axial in a cylinder.
+
+A layout that is a guess cannot show that a known position is wrong. The known sensors are then given at
+their known positions, the others are no better than the guess, and the reading says so.
+
+A layout given a span keeps its size, and the reading says what size the known nodes would make it.
+
+**Apply** moves the layout in place, so it stays linked with its histories. What the data gave is
+kept with the geometry and in its `.hforge` file, and Align Layout always starts from that: it can be
+run again with another geometry, and the result is the same as if the first had not been used.
+
+### Sliding a sensor of one axis
 
 A sensor with one axis reads the same wherever it sits along that axis, so the data gives the line
-it is on and never its place on the line. The 3-D view draws that line through it. With its node
-in the known geometry it is put at the point of the line nearest that node.
+it is on and never its place on the line. The 3-D view draws that line through it. One that is a
+known node is put at the point of the line nearest that node.
 
-Otherwise, in the frame of a known geometry, click in the 3-D view where the sensor sits: on the
+For the others, click in the 3-D view where the sensor sits: on the
 surface of a model drawn behind the sensors, or beside it. The one-axis sensor whose line passes
 nearest the place slides along its axis to the point of the line nearest it. Its row in the table
-then says it was slid, the reading lists the sensors slid, and **Apply** makes the geometry with
+then says it was slid, the reading lists the sensors slid, and **Apply** moves the layout with
 them there. Click again to move it again. The sensor last clicked, or the first one-axis sensor
 before any click, also has an arrow along its axis: drag the arrow to slide the sensor by hand,
-which is the way to bring it onto a surface seen in the model. Without a known geometry the sensors
-are in a frame of their own, where a place means nothing, and there is no click or arrow.
+which is the way to bring it onto a surface seen in the model.
 
-From a script, `slides` gives the distance along each sensor's axis:
+### A model behind the sensors
+
+When there is a model of the structure in the known geometry's coordinates, select it as well. The form
+asks which geometry holds the nodes and which is the **Model drawn behind the sensors**. The
+preview draws it with the sensors, see-through, so each sensor can be seen against the surface it
+should sit on. The model is only drawn: it takes no part in the move, and nothing of it goes into
+the layout. It is refused when one of the model and the known geometry has a length unit and the
+other has none.
+
+### From a script
 
 ```python
-project.geometry_from_motion('Run 1', known='Some Nodes', slides={90: 0.05, 100: -0.02})
+aligned = project.geometry_alignment('Run 1 Sensors', 'Some Nodes')    # the reading; moves nothing
+print(aligned.used, aligned.left_out, aligned.gap, aligned.notes)
+project.align_layout('Run 1 Sensors', 'Some Nodes', slides={90: 0.05, 100: -0.02})
 ```
 
-## A model behind the sensors
+`slides` is how far each one-axis sensor goes along its axis.
 
-When there is a model of the structure, select it with the histories, name it as **Model drawn behind the sensors** and the
-preview draws it with the sensors, see-through, so each sensor can be seen against the surface it
-should sit on. The model is only drawn: it takes no part in the fit, and nothing of it goes into
-the geometry that Apply makes.
-
-The two can be drawn together only when the sensors are in the model's coordinates. That is so
-once a geometry holding three of the nodes, not in a line and in those coordinates, has set the
-sensors in its frame. With no such geometry, with a span, or with two known nodes
-that give the size alone, the sensors are in a frame of their own and the model is refused. It is
-refused as well when one of the model and the known geometry has a length unit and the other has
-none.
-
-## Apply
+## The geometry Infer Geometry makes
 
 **Apply** adds the geometry, named for the first history with "Sensors" added. Each sensor is one
 node, numbered as its DOFs name it, placed in the global system and measured in a coordinate system
@@ -388,7 +404,7 @@ import hertzforge
 project = hertzforge.Project.open('test.hforge')
 found = project.motion_sensors('Run 1', 'Run 2', 'Run 3')      # the reading; adds nothing
 print(found.motion.band, found.misfit, found.notes)
-made = project.geometry_from_motion('Run 1', 'Run 2', 'Run 3', known='Some Nodes')
+made = project.geometry_from_motion('Run 1', 'Run 2', 'Run 3')
 
 # three tests on a table: turned, not placed, and compared with the geometry's coordinate systems
 turned = project.motion_orientations('Table X', 'Table Y', 'Table Z', known='Layout')
@@ -409,11 +425,11 @@ their response to the forces in time, and the expansion to the sensors' axes), a
 from hertzforge.demo import sensor_motion
 
 project = sensor_motion.project()
-found = project.motion_sensors('BARC Random', known='BARC Sensors (true)')
-project.geometry_from_motion('BARC Random', known='BARC Sensors (true)', name='Found')
+found = project.geometry_from_motion('BARC Random', name='Found')
+project.align_layout(found, 'BARC Sensors (true)')
 ```
 
-With four of the tri-axial sensors known, the other sensors of two and three axes are placed within
+Aligned to four of the tri-axial sensors, the other sensors of two and three axes are placed within
 0.25 mm on a structure 0.2 m tall, the line of every one-axis sensor passes within 0.25 mm of its
 true place, and every measured axis is within 0.25 degrees of the true one.
 `sensor_motion.project(sensor_motion.AXIS_TESTS)` makes the three single-axis tests of Several
@@ -483,9 +499,10 @@ across the axis, since the place along it is not in the data. The reading gives 
 distance between the two sensors farthest apart, for a typical sensor and for the worst one, and
 warns when it is over 2 % for the typical one.
 
-It is the error of the sensors against each other. With a known geometry the frame has an error of its
-own, from the nodes it was set on, and a sensor far from them can be off by more: with four known nodes
-and weak rocking, up to about four times the error given. The row Known nodes says how well the nodes fit.
+It is the error of the sensors against each other. Once a layout is aligned its frame has an error of its
+own, from the known nodes it was set on, and a sensor far from them can be off by more: with four known nodes
+and weak rocking, up to about four times the error given. Align Layout says how far the known nodes are from
+where the data puts them.
 
 In synthetic layouts from 0.1 to 3 m across, with one, two and three axes and with six clear
 motions or weak rocking, the true error of a typical sensor was mostly within a factor of two of
