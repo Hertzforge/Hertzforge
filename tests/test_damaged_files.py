@@ -196,14 +196,18 @@ def test_a_reader_a_file_made_grow_is_not_kept_for_the_next_file(tmp_path, monke
     for path in (first, second):
         with h5py.File(path, 'w') as f:
             f['x'] = np.arange(8.0)
+    apart._walker.let_go()                               # not one an earlier file made grow
     apart.check(first)
     kept = apart._walker._worker
     assert kept is not None and 0 < kept.held <= apart._SPENT
     apart.check(second)
     assert apart._walker._worker is kept                 # a small file: the same process
-    monkeypatch.setattr(apart, '_SPENT', kept.held - 1)
     os.utime(first, (1, 1))                              # not the file that was checked
-    apart.check(first)
+    # the limit is put under this process for this file alone: another just started holds as much,
+    # to a few pages, and under the same limit would be let go as well
+    with monkeypatch.context() as patched:
+        patched.setattr(apart, '_SPENT', kept.held - 1)
+        apart.check(first)
     assert apart._walker._worker is None
     assert kept._process.poll() is not None              # and it is gone, not left running
     os.utime(second, (1, 1))

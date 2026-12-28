@@ -8,6 +8,8 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import PulseRunView from '$lib/acquire/pulse/PulseRunView.svelte';
 import PulseScreen from '$lib/acquire/pulse/PulseScreen.svelte';
+import MixedLevelCard from '$lib/acquire/mixed/MixedLevelCard.svelte';
+import SineLevelCard from '$lib/acquire/sine/SineLevelCard.svelte';
 import Dock from '$lib/acquire/screen/Dock.svelte';
 import { defaultDock } from '$lib/acquire/screen/layout';
 import PageTabs from '$lib/acquire/screen/PageTabs.svelte';
@@ -157,5 +159,26 @@ describe('a verb the Run card draws in its hold or end box', () => {
 		const ended = shown('finished', 'reset', 'The setup changed.');
 		expect(times(ended, 'The setup changed.')).toBe(1);
 		expect(tag(ended, 'reset-why')).not.toBeNull();
+	});
+});
+
+describe('the level cards once the run has ended', () => {
+	const text = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+	const end = { outcome: 'completed', message: 'Done.', at_s: 60, level_db: 0, trip: null };
+
+	it('count no time left at the level on Mixed Mode', () => {
+		const status = (over: object) => ({ run_id: 'm-1', state: 'running', phase: 'full_level', mode: 'auto', level_db: 0, at_level_s: 59.5, remaining_at_level_s: 0.5, parts_s: 59.5, ...over });
+		const card = (over: object) => text(render(MixedLevelCard, { props: { status: status(over), live: null, partName: () => '' } as never }).body);
+		expect(card({})).toContain('59.5 s, 0.5 s left');
+		expect(card({ state: 'finished', end })).toContain('59.5 s');
+		expect(card({ state: 'finished', end })).not.toContain('left');
+	});
+
+	it('point no arrow the way of a sweep that will not run on Sine, and space the level from the one it goes to', () => {
+		const status = (over: object) => ({ run_id: 's-1', state: 'running', phase: 'at_level', mode: 'auto', test: 'sweep', level_db: -6, frequency_hz: 500, direction: 'down', sweeps: { done: 1, of: 2 }, ...over });
+		const card = (over: object, live: object | null = null) => render(SineLevelCard, { props: { status: status(over), live } as never }).body;
+		expect(card({})).toContain('title="Sweeping down"');
+		expect(card({ state: 'finished', sweeps: { done: 2, of: 2 }, end })).not.toContain('title="Sweeping');
+		expect(text(card({}, { run_id: 's-1', level_db: -11.9, commanded_db: -6, channels: [] }))).toContain('-11.9 dB to -6.0 dB');
 	});
 });

@@ -6,7 +6,7 @@
 	 * is left to fix, each a click from its section, with all that holds Start.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import { clock, db } from '../words';
+	import { clock, db, nothingMissing } from '../words';
 	import MtwrStartWaits from './MtwrStartWaits.svelte';
 	import { MTWR_SECTIONS, shapeOf, SHAPE_WORDS, type MtwrSection } from './mtwrSetup';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
@@ -21,6 +21,7 @@
 	const set = $derived(mt.reference);
 	const dry = $derived(mt.check && mt.checkedKey === mt.key ? mt.check.derived : null);
 	const todo = $derived(MTWR_SECTIONS.filter((s) => mt.counts[s.id].errors > 0));
+	const warned = $derived(MTWR_SECTIONS.some((s) => mt.counts[s.id].warnings > 0));
 	const limits = $derived(d.inputs.filter((x) => x.role === 'limit').length);
 	const monitors = $derived(d.inputs.filter((x) => x.role === 'monitor').length);
 	const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -64,9 +65,9 @@
 				{/each}
 			</ul>
 		{:else if dry && !mt.startNeeds.length}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(MTWR_SECTIONS.map((s) => ({ label: s.label, warnings: mt.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

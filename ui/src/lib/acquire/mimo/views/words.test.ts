@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { MimoStatus } from '$lib/protocol/mimo';
 import { summaries } from '$lib/viz/heatmap';
-import { errorOfRows, mimoLevelStatus } from './words';
+import { errorOfRows, mimoLevelStatus, sizeClass, sizeDb } from './words';
 
 describe('the MIMO level card words', () => {
 	it('says an applied setup is ready to start, not that it is not applied', () => {
 		const s = (state: string) => ({ state, phase: 'idle' }) as unknown as MimoStatus;
 		expect(mimoLevelStatus(s('unconfigured')).text).toBe('Setup not applied');
 		expect(mimoLevelStatus(s('configured')).text).toBe('Set up, not started');
+	});
+});
+
+describe('an rms error', () => {
+	it('is a size: it is given no sign, and judged by the narrower side of each band', () => {
+		expect([sizeDb(6.87), sizeDb(null)]).toEqual(['6.87 dB', '-']);
+		const band = { alarm_db: [2, 3], abort_db: [4, 6] } as never;
+		expect([1, 2.5, 5].map((e) => sizeClass(e, band))).toEqual([0, 1, 2]);
 	});
 });
 

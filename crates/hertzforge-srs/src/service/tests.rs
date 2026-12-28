@@ -1195,3 +1195,65 @@ fn a_pulse_row_and_its_view_describe_the_pulse_as_played() {
     }
     assert!(s.pulse_view(1).is_none());
 }
+
+/// The first drive and its gain floor rest on lines that were identified. The burst here
+/// left one line out, and the response has something of its own there: that line's gain
+/// reads high with no coherence, and its peak set the floor over the true gain of the
+/// lowest bands, which were then seeded low.
+#[test]
+fn the_seed_and_its_floor_rest_on_the_lines_the_burst_identified() {
+    let spy = Arc::new(PlantSpy::default());
+    let mut cfg = mock_cfg();
+    let (lo, hi) = (cfg.f_lo_hz, cfg.f_hi_hz);
+    cfg.sysid.get_or_insert_with(Default::default).h_floor_frac = 0.05;
+    let mut s = mock_service(cfg, MockPlant::new(spy, 20_000.0, 20_000.0));
+    let nfft = 1024usize;
+    let df = s.fs_hz / nfft as f64;
+    // A gain that rises from 0.1 to 1 over the band; a drive on every line but five.
+    let gain = |f: f64| 0.1 * (f / lo).max(1.0).powf(1.0 / (hi / lo).log10());
+    let missing = ((lo * hi).sqrt() / df).round() as usize;
+    let mut rng = 1u64;
+    let mut noise = || {
+        rng = rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (rng >> 33) as f64 / (1u64 << 31) as f64 * std::f64::consts::TAU
+    };
+    let n = 16 * nfft;
+    let (mut drive, mut response) = (vec![0.0; n], vec![0.0; n]);
+    for k in 1..(1.2 * hi / df) as usize {
+        let left_out = k.abs_diff(missing) <= 2;
+        let (a, b) = if left_out { (1e-4, 0.0) } else { (1.0, 1.0) };
+        let f = k as f64 * df;
+        let phase = noise();
+        for i in 0..n {
+            let x = (std::f64::consts::TAU * f * i as f64 / s.fs_hz + phase).sin();
+            drive[i] += a * x;
+            response[i] += b * gain(f) * x;
+        }
+    }
+    // The response's own noise, a block at a time, on the line left out.
+    for block in response.chunks_mut(nfft / 2) {
+        let phase = noise();
+        for (i, y) in block.iter_mut().enumerate() {
+            *y += 0.2
+                * (std::f64::consts::TAU * missing as f64 * i as f64 / nfft as f64 + phase).sin();
+        }
+    }
+    let frf = s.estimate_frf(&drive, &response, nfft);
+    assert!(
+        frf.mag[missing] > 5.0 && frf.coherence[missing] < 0.5,
+        "the case: {} g/V at coherence {}",
+        frf.mag[missing],
+        frf.coherence[missing]
+    );
+    s.control_frf = Some(frf);
+    assert!(s.h_floor(0.05) < 0.06, "{}", s.h_floor(0.05));
+    let at = missing as f64 * df;
+    let got = s.component_gains(&[at]).unwrap()[0];
+    assert!(
+        (got / gain(at) - 1.0).abs() < 0.15,
+        "{got} for {}",
+        gain(at)
+    );
+}

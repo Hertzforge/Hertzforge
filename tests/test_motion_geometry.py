@@ -12,6 +12,7 @@ from hertzforge import Geometry, Project
 from hertzforge.core import motion_geometry as mg
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import TimeHistory
+from hertzforge.core.fem import blas_threads
 
 RATE = 1024.0
 SECONDS = 24.0
@@ -208,7 +209,7 @@ def test_mixed_sensors_are_placed_and_turned_under_the_default_window(layout, re
     assert placed.framed and not recovered.framed
     assert not mg.place(recovered, span=0.5).framed
     assert not mg.place(recovered, known=layout.known(FOUR[:2])).framed
-    assert recovered.misfit < 0.01 and recovered.starts == 1
+    assert recovered.misfit < 0.01 and recovered.starts >= 1
 
 
 def test_the_band_chosen_stops_below_the_bending(recovered):
@@ -278,11 +279,12 @@ def test_a_record_that_does_not_start_at_zero_reads_the_same(layout, history, re
                                np.array([one.position for one in recovered.sensors]), atol=1e-9)
 
 
-def test_three_triaxial_sensors_alone_are_placed_from_random_starts():
-    layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ'), seed=4)
+@pytest.mark.parametrize('seed', [4, 5, 11])
+def test_three_triaxial_sensors_alone_are_placed_from_random_starts(seed):
+    """In the last two layouts three starts end in one wrong layout before
+    any ends in the right one, so a few that agree must not end the search."""
+    layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ'), seed=seed)
     found = mg.recover([layout.history()], averagings=[FRAMES])
-    # nine channels give eighteen linear conditions, too few to start from
-    assert mg._linear_start(found.motion.basis, mg._sensors_of(found.motion.channels)) is None
     assert found.misfit < mg.GOOD_MISFIT and not found.notes
     # three nodes give the frame and the size, and leave the image open: the truth is one
     # of the two
@@ -411,17 +413,189 @@ def test_a_band_higher_up_with_six_clear_values_is_not_taken():
     clear = [10.0] * 6 + [1.0, 1.0]
     three = [10.0] * 3 + [1.0] * 5
     noise = [1.0] * 8
+    same = [np.eye(12)[:, :6]] * 9
     # the data starts to move in the second band with three motions; six higher up are
     # among the elastic modes
     with pytest.raises(ValueError, match=r'do not stand clear in 10\.08 to 12\.7 Hz: the sixth strongest motion is 1\.0 times'):
         mg._clear_band(edges, np.array([noise, three, three, three, three, three, clear, clear,
-                                        noise]), 1)
+                                        noise]), same, 1)
     # six within an octave of where it starts to move are the rigid ones
     band = mg._clear_band(edges, np.array([noise, three, clear, clear, clear, noise, clear, noise,
-                                           noise]), 1)
+                                           noise]), same, 1)
     assert band == pytest.approx((edges[2], edges[5]))
     with pytest.raises(ValueError, match='no motion stands clear of the noise'):
-        mg._clear_band(edges, np.array([noise] * 9), 1)
+        mg._clear_band(edges, np.array([noise] * 9), same, 1)
+
+
+def test_a_band_ends_where_bending_takes_the_place_of_a_rigid_motion():
+    """Six motions stand clear all the way, and from the sixth band one of
+    them is another: the count does not end the band there, and the
+    motions do."""
+    edges = np.arange(1.5, 41.5, 4.0)
+    clear = np.array([[10.0] * 6 + [1.0, 1.0]] * 9)
+    rigid = np.eye(12)[:, :6]
+
+    def tilted(sine):
+        other = rigid.copy()
+        other[:, 5] = np.sqrt(1.0 - sine ** 2) * rigid[:, 5] + sine * np.eye(12)[:, 6]
+        return other
+
+    within, past = tilted(0.9 * mg.SAME_SIX), tilted(1.1 * mg.SAME_SIX)
+    assert mg._clear_band(edges, clear, [rigid] * 9, 1) == (edges[0], edges[9])
+    assert mg._clear_band(edges, clear, [rigid] * 5 + [within] * 4, 1) == (edges[0], edges[9])
+    assert mg._clear_band(edges, clear, [rigid] * 5 + [past] * 4, 1) == (edges[0], edges[5])
+
+
+def test_the_band_does_not_run_up_to_the_first_mode(monkeypatch):
+    """A layout whose six strongest motions stand clear to 253.5 Hz, under
+    a mode at 310 Hz that has by then replaced one of them."""
+    layout = Layout(seed=42)
+    history = layout.history(seed=42, noise=1e-2)
+    found = mg.recover([history], averagings=[FRAMES])
+    assert found.motion.band[1] < 100.0 and layout.apart(found)[1] < 1e-3
+    monkeypatch.setattr(mg, 'SAME_SIX', 2.0)
+    by_count = mg.recover([history], averagings=[FRAMES])
+    assert by_count.motion.band[1] > 250.0 and layout.apart(by_count)[1] > 0.01
+
+
+# ---- every axis reversed at once -------------------------------------------
+
+
+FLAT = ('XY', 'YZ', 'XZ', 'XY', 'YZ', 'XZ', 'Z', 'X', 'Y')
+
+
+def _reads(layout, found):
+    """1 where the axes read as they are, -1 where every one is reversed, after the turn
+    that brings them nearest."""
+    pairs = [(one, axis) for one in found.sensors for axis in one.axes]
+    read = np.array([one.reads_along(axis) for one, axis in pairs])
+    true = np.array([layout.frame[one.node][axis] for one, axis in pairs])
+
+    def fits(sign):
+        return float(np.sum((sign * read @ mg._turn_onto(sign * read, true, True).T) * true))
+    return max((1, -1), key=fits)
+
+
+def test_with_no_sensor_of_three_axes_every_axis_reversed_fits_alike_and_is_said(recovered):
+    assert not recovered.sense_open, 'sensors of three axes are right-handed sets'
+    for seed in (0, 5):
+        flat = Layout(kinds=FLAT, seed=seed)
+        found = mg.recover([flat.history()], averagings=[FRAMES])
+        assert found.sense_open and mg.place(found, span=0.5).sense_open
+        # the other way round leaves as much of the motion unexplained
+        other = mg._sense_reversed(found)
+        assert _reads(flat, other) == -_reads(flat, found)
+        groups, basis = mg._sensors_of(found.motion.channels), found.motion.basis
+        left = [np.linalg.norm(mg._left_over(basis, groups, np.concatenate(
+            [np.concatenate([Rotation.from_matrix(one.frame.T).as_rotvec(), one.position])
+             for one in way.sensors]))) for way in (found, other)]
+        assert left[0] == pytest.approx(left[1], rel=1e-9)
+
+
+def test_the_axes_a_known_geometry_measures_in_settle_which_way_they_point():
+    flat = Layout(kinds=FLAT, seed=0)
+    history = flat.history()
+    # which way it comes out alone is set by the last digits: both are set right
+    alone = mg.place(mg.recover([history], averagings=[FRAMES]), known=flat.known(FOUR),
+                     length_unit='m')
+    for way in (alone, mg._sense_reversed(alone)):
+        found = mg.hold(way, {node: flat.frame[node] for node in FOUR}, flat.known(FOUR))
+        assert not found.sense_open and found.agree == (8, 8) and not found.notes
+        point, line, angle = flat.errors(found)
+        assert point < 1.5e-3 and line < 1.5e-3 and angle < 0.25
+    project = Project()
+    project.add('Run', history)
+    project.add('Held', flat.geometry(FOUR))
+    project.add('Places', Geometry(node_id=list(FOUR), length_unit='m',
+                                   node_xyz=[flat.position[node] for node in FOUR]))
+    assert not project.motion_sensors('Run', known='Held').sense_open
+    # positions alone say nothing of it
+    assert project.motion_sensors('Run', known='Places').sense_open
+
+
+def test_one_sensor_of_three_axes_labeled_wrong_reverses_the_others_unsaid():
+    """The one sensor that says which way the axes point says it wrong, and nothing in the
+    data differs: the guide says so."""
+    layout = Layout(kinds=('XYZ', *FLAT), seed=1)
+    found = mg.recover([_relabeled(layout.history(), {'10Z+': '10Z-'})], averagings=[FRAMES])
+    assert found.misfit < 0.002 and not found.notes and not found.sense_open
+    assert _reads(layout, found) == -1
+
+
+# ---- how far off the positions are expected to be --------------------------
+
+
+def _off_and_expected(layout, histories):
+    found = mg.recover(histories, averagings=[FRAMES] * len(histories))
+    if found.sense_open and _reads(layout, found) < 0:
+        found = mg._sense_reversed(found)
+    held = [one for one in found.sensors if not one.slides]
+    truth = np.array([layout.position[one.node] for one in held])
+    there = np.array([one.position for one in held])
+    size = (np.linalg.norm(truth - truth.mean(axis=0))
+            / np.linalg.norm(there - there.mean(axis=0)))
+    return found, layout.apart(found)[1], size * found.position_error
+
+
+@pytest.mark.parametrize('case', ['noise', 'more noise', 'two axes', 'rocking', 'weak rocking'])
+def test_the_error_expected_is_the_error_there_is_within_a_factor_of_four(case):
+    """From a tenth of a millimeter to tens of them, over layouts, noise,
+    sensors and what the positions rest on; the typical one within a factor of two."""
+    ratios = []
+    for seed in range(6):
+        layout = Layout(kinds=FLAT if case == 'two axes' else KINDS, seed=seed)
+        histories = ([layout.table_test(axis, seed=20 + 7 * seed, own=1.0,
+                                        rocking=0.03 if case == 'rocking' else 0.002)
+                      for axis in range(3)] if 'rocking' in case else
+                     [layout.history(seed=seed, noise=3e-2 if case == 'more noise' else 3e-3)])
+        found, off, expected = _off_and_expected(layout, histories)
+        assert found.relied and not found.errors_rough
+        ratios.append(off / expected)
+    assert max(ratios) < 4.0 and min(ratios) > 0.25, ratios
+    assert 0.5 < np.median(ratios) < 2.0, ratios
+
+
+def test_the_error_expected_is_in_the_unit_of_the_positions(recovered):
+    sized = mg.place(recovered, span=2.0, length_unit='m')
+    assert sized.position_error == pytest.approx(2.0 * recovered.position_error)
+    assert mg.place(sized, mirror=True).position_error == pytest.approx(sized.position_error)
+
+
+def test_a_guess_and_a_sensor_at_its_node_have_no_error_expected(layout, history):
+    guess = mg.recover(layout.table_tests(rocking=0.03), averagings=[FRAMES] * 3)
+    assert not guess.relied and guess.position_error is None
+    project = Project()
+    project.add('Run', history)
+    project.add('Held', layout.geometry(FOUR))
+    held = project.motion_sensors('Run', known='Held')
+    assert {one.node for one in held.sensors if one.error is None} == set(FOUR)
+    off = [np.linalg.norm(one.position - layout.position[one.node]) for one in held.sensors
+           if one.node not in FOUR and not one.slides]
+    assert held.position_error / 3 < np.median(off) < 3 * held.position_error
+
+
+def test_the_error_of_a_one_axis_sensor_is_the_same_wherever_the_fit_left_it_on_its_line(
+        recovered):
+    groups, basis = mg._sensors_of(recovered.motion.channels), recovered.motion.basis
+    poses = np.array([np.concatenate([Rotation.from_matrix(one.frame.T).as_rotvec(), one.position])
+                      for one in recovered.sensors])
+    errors, _rough = mg._expected_errors(basis, groups, poses)
+    for k, one in enumerate(recovered.sensors):
+        if one.slides:
+            poses[k, 3:] += 50.0 * one.frame[one.axes[0]]
+    np.testing.assert_allclose(mg._expected_errors(basis, groups, poses)[0], errors, rtol=1e-6)
+
+
+def test_few_channels_are_said_to_read_the_error_low():
+    few = Layout(kinds=('XYZ',) * 3, seed=2)
+    assert mg.recover([few.history()], averagings=[FRAMES]).errors_rough
+    # as many numbers as are fitted leave nothing to read the noise from
+    lines = mg._lines(np.arange(12.0), {10: [(0, 0, 1.0), (1, 1, 1.0), (2, 2, 1.0)],
+                                        20: [(3, 0, 1.0), (4, 1, 1.0), (5, 2, 1.0)]}, 6)
+    errors, rough = mg._expected_errors(np.linalg.qr(lines)[0], {
+        10: [(0, 0, 1.0), (1, 1, 1.0), (2, 2, 1.0)],
+        20: [(3, 0, 1.0), (4, 1, 1.0), (5, 2, 1.0)]}, np.arange(12.0))
+    assert rough and np.isinf(errors).all()
 
 
 def test_noise_alone_has_no_clear_motion():
@@ -562,6 +736,41 @@ def test_a_band_given_between_lines_reads_the_lines_it_holds(history):
 # ---- DOFs labeled wrong ---------------------------------------------------
 
 
+def _turned_by(layout, degrees):
+    """A free body moved at 1 to 4 Hz that turns by `degrees` RMS, with the centripetal
+    acceleration in full."""
+    rate, count, rng = 128.0, 60 * 128, np.random.default_rng(4)
+    freq = np.fft.rfftfreq(count, 1 / rate)
+    turn, move = (np.fft.rfft(rng.standard_normal((3, count)), axis=1)
+                  * ((freq >= 1.0) & (freq <= 4.0)) for _ in range(2))
+    level = np.sqrt(np.mean(np.sum(np.fft.irfft(turn, n=count, axis=1) ** 2, axis=0)))
+    turn *= np.radians(degrees) / level
+    rate_of_turn, turning, moving = (np.fft.irfft(one, n=count, axis=1) for one in (
+        turn * 2j * np.pi * freq, -turn * (2 * np.pi * freq) ** 2, move))
+    moving *= 2.0 / np.sqrt(np.mean(np.sum(moving ** 2, axis=0)))
+    rows = []
+    for node, kind in layout.kinds.items():
+        at = layout.position[node][:, None]
+        felt = (moving + np.cross(turning, at, axis=0)
+                + np.cross(rate_of_turn, np.cross(rate_of_turn, at, axis=0), axis=0))
+        rows += [layout.frame[node]['XYZ'.index(axis)] @ felt for axis in kind]
+    rows = np.array(rows) + 0.01 * rng.standard_normal((len(rows), count))
+    return TimeHistory(np.arange(count) / rate, rows, response_dof=layout.dofs,
+                       ordinate_dim='acceleration', ordinate_unit='m/s**2')
+
+
+def test_a_structure_that_turns_too_far_is_said():
+    """The fit leaves out the centripetal acceleration: small at 5 degrees, and at 10
+    larger than what a layout of rigid sensors explains."""
+    layout = Layout(kinds=('XYZ',) * 5, seed=2)
+    frames = Averaging(frame_length=512, overlap=0.5, window='hann', frames=29)
+    little = mg.recover([_turned_by(layout, 5.0)], averagings=[frames])
+    far = mg.recover([_turned_by(layout, 10.0)], averagings=[frames])
+    assert little.misfit < mg.POOR_MISFIT < far.misfit
+    assert not any('turn too far' in note for note in little.notes)
+    assert any('turn too far' in note for note in far.notes)
+
+
 def _relabeled(history, change):
     """`history` with the DOFs of `change` ({as it is: as it is labeled}) renamed."""
     return _with(history, response_dof=[change.get(dof, dof) for dof in history.response_dof])
@@ -694,60 +903,77 @@ def test_labels_that_leave_a_layout_that_fits_are_not_found(layout, history, cha
     assert _places_off(layout, found) < 2e-3
 
 
-def _sensors(three, two, one):
-    """Groups as `_sensors_of` gives them, for sensors of three, two and
-    one axis."""
-    out, row = {}, 0
-    for node, axes in enumerate([3] * three + [2] * two + [1] * one, start=1):
-        out[node] = [(row + axis, axis, 1.0) for axis in range(axes)]
-        row += axes
-    return out
-
-
-@pytest.mark.parametrize('three, two, one, settled', [
-    (3, 0, 0, False), (4, 0, 0, False), (5, 0, 0, True),      # 15, 18 and 20 of 18, 24 and 30
-    (3, 1, 0, False), (3, 1, 1, False), (3, 2, 0, True),      # 18, 19 and 20 of 21, 22 and 24
-    (4, 0, 1, False), (4, 0, 2, True), (4, 1, 0, True),
-    (2, 3, 0, True), (2, 2, 2, False), (0, 7, 0, True), (0, 6, 1, False),
-])
-def test_the_linear_start_counts_the_conditions_that_are_independent(three, two, one, settled):
-    """Sensors of three axes settle 6, 11, 15, 18 and 20 numbers for one to
-    five of them, one of two axes three more and one of one axis one more:
-    twenty are needed, and the count of conditions does not say whether
-    they are there."""
-    sensors = _sensors(three, two, one)
-    assert mg._settles(sensors) is settled
-    # on exact motion a start is given where they settle, and it is the layout
-    count = 3 * three + 2 * two + one
-    lines = mg._lines(np.random.default_rng(5).standard_normal(6 * len(sensors)), sensors, count)
-    basis = np.linalg.qr(lines)[0]
-    start = mg._linear_start(basis, sensors)
-    assert (start is not None) is settled
-    if settled:
-        poses = mg._poses_from(start, sensors)
-        assert np.linalg.norm(mg._left_over(basis, sensors, poses)) < 1e-6
-
-
-def test_sensors_short_of_independent_conditions_get_no_start_from_measured_motion():
-    """Three tri-axial sensors and one of two axes give twenty-one
-    conditions that settle eighteen numbers. On measured motion the three
-    that settle nothing are not zeros: they are singular values as small
-    as the noise, and a start taken from them is set by the last digits
-    of the data. There is none, and the fit from random starts is the
-    same from any basis of the motion."""
+def test_the_fit_is_the_same_from_any_basis_of_the_motion():
+    """The six motions are a subspace, given in a basis set by the last
+    digits of the data: three tri-axial sensors and one of two axes come
+    out alike whichever it is."""
     from dataclasses import replace
 
     from scipy.stats import special_ortho_group
 
     layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
     motion = mg.rigid_motion([layout.history()], averagings=[FRAMES])
-    sensors = mg._sensors_of(motion.channels)
-    singular = np.linalg.svd(mg._conditions(motion.basis, sensors)[0], compute_uv=False)
-    assert len(singular) == 21 and singular[-3] < 1e-3 * singular[0] < singular[-4]
-    assert mg._linear_start(motion.basis, sensors) is None
     misfits = [mg.fit_poses(replace(motion, basis=motion.basis @ special_ortho_group.rvs(
         mg.MOTIONS, random_state=seed))).misfit for seed in range(8)]
     assert max(misfits) < mg.GOOD_MISFIT, misfits
+
+
+@pytest.mark.parametrize('kinds', [('XYZ',) * 3, ('XYZ', *('XY', 'YZ', 'XZ') * 2), ('XY', 'YZ') * 4,
+                                   tuple('XYZ' * 6)])
+def test_the_sensors_are_fitted_together_from_random_starts(kinds):
+    """Few tri-axial sensors, one among sensors of two axes, none, and
+    sensors of one axis alone: exact motion of each is fitted to nothing,
+    from a start that knows nothing of any sensor, whatever the seed."""
+    sensors, basis = _random_layout([len(kind) for kind in kinds])
+    for seed in range(3):
+        with blas_threads(1):
+            _poses, misfit, starts, settled = mg._started(basis, sensors,
+                                                          np.random.default_rng(seed))
+        assert misfit < mg.GOOD_MISFIT and settled and 1 <= starts <= mg.STARTS
+
+
+def test_a_search_ends_when_its_starts_agree_and_says_when_they_do_not(monkeypatch):
+    """Starts that end in one misfit above `GOOD_MISFIT` three times have
+    found what there is, once enough were tried: a wrong minimum can come
+    up as often as the right one."""
+    ends = iter([0.30, 0.2004, 0.40, 0.2000, 0.2006, 0.1])
+    monkeypatch.setattr(mg, '_refine', lambda *given: (np.zeros(6), next(ends)))
+    _poses, misfit, starts, settled = mg._started(np.eye(6), {1: []}, np.random.default_rng(0),
+                                                   sure=False)
+    assert (misfit, starts, settled) == (0.2, 5, True)
+    ends = iter([0.2] * 10 + [0.1] * 30)
+    monkeypatch.setattr(mg, '_refine', lambda *given: (np.zeros(6), next(ends)))
+    _poses, misfit, starts, settled = mg._started(np.eye(6), {1: []}, np.random.default_rng(0))
+    assert (misfit, starts, settled) == (0.1, mg.LEAST_STARTS, True)
+    ends = iter([0.3, 0.2, 0.25])
+    monkeypatch.setattr(mg, '_refine', lambda *given: (np.zeros(6), next(ends)))
+    _poses, misfit, starts, settled = mg._started(np.eye(6), {1: []}, np.random.default_rng(0), 3)
+    assert (misfit, starts, settled) == (0.2, 3, False)
+
+
+def test_a_good_fit_is_found_twice_where_there_are_few_numbers_to_spare(monkeypatch):
+    """Sixteen channels in sensors of two axes hold 60 numbers and 41 are
+    fitted, so a wrong layout can leave under `GOOD_MISFIT`; five tri-axial
+    sensors hold 54 for 23."""
+    pairs = {k: [(2 * k, 0, 1.0), (2 * k + 1, 1, 1.0)] for k in range(8)}
+    triads = {k: [(3 * k + axis, axis, 1.0) for axis in range(3)] for k in range(5)}
+    for groups, count, best, starts in ((pairs, 16, 0.001, 4), (triads, 15, 0.008, 1)):
+        ends = iter([0.008, 0.3, 0.001, 0.001, 0.2])
+        monkeypatch.setattr(mg, '_refine', lambda *given, ends=ends: (np.zeros(6), next(ends)))
+        found = mg._started(np.eye(count)[:, :6], groups, np.random.default_rng(0))
+        assert found[1:] == (best, starts, True)
+
+
+def test_releasing_sensors_needs_numbers_to_spare():
+    """Channels released from their sensors fit whatever the data is once
+    there are as many numbers to fit as the motions hold. Four tri-axial
+    sensors hold 36: two released are 29 to fit and three 35."""
+    whole = {node: [(3 * node + axis, axis, 1.0) for axis in range(3)] for node in range(4)}
+    assert mg._to_spare(mg._released(whole, [0, 1]), 12)
+    assert not mg._to_spare(mg._released(whole, [0, 1, 2]), 12)
+    # and every channel alone is read from eighteen of them on
+    alone = {row: [(row, 0, 1.0)] for row in range(18)}
+    assert mg._to_spare(alone, 18) and not mg._to_spare({k: alone[k] for k in range(17)}, 17)
 
 
 @pytest.mark.parametrize('count', [3, 4])
@@ -778,12 +1004,18 @@ def _random_layout(kinds):
     return sensors, np.linalg.qr(lines + 2e-3 * rng.standard_normal(lines.shape))[0]
 
 
-def test_the_derivatives_of_a_fit_are_those_of_what_it_leaves():
-    """Against central differences of small turns and moves of each sensor."""
-    sensors, basis = _random_layout((3, 2, 1, 3))
-    poses = np.random.default_rng(5).standard_normal((4, 6))
+@pytest.mark.parametrize('kinds', [(3, 2, 1, 3), (3, 3, 3), (1,) * 12])
+def test_the_derivatives_of_a_fit_are_those_of_what_it_leaves(kinds):
+    """Against central differences of small turns and moves of each sensor.
+    The products a step is solved from are written without them, and are
+    theirs."""
+    sensors, basis = _random_layout(kinds)
+    poses = np.random.default_rng(5).standard_normal((len(kinds), 6))
     layout, size, small = mg._layout(sensors), 1.7, 1e-6
-    given = mg._spanned(basis, sensors, poses, layout, size)[1]()
+    left, derivatives = mg._spanned(basis, sensors, poses, layout, size)
+    given, (squares, pull) = derivatives().slopes(), derivatives().squares()
+    np.testing.assert_allclose(squares, given.T @ given, atol=1e-12 * squares.max())
+    np.testing.assert_allclose(pull, given.T @ left.ravel(), atol=1e-12 * squares.max())
     for column in range(poses.size):
         ends = []
         for way in (small, -small):
@@ -796,18 +1028,15 @@ def test_the_derivatives_of_a_fit_are_those_of_what_it_leaves():
         np.testing.assert_allclose(given[:, column], (ends[0] - ends[1]) / (2 * small), atol=1e-8)
 
 
-def test_too_few_sensors_to_look_into_a_poor_fit_say_only_that_it_is_poor():
-    """Three tri-axial sensors and one of two axes have no linear start, so
-    a poor fit of them is not looked into and a wrong label is not named:
-    the fit is said to be poor."""
+def test_a_wrong_label_is_named_among_few_sensors():
+    """Eleven channels are too few to fit each alone, and the sensor the
+    fit explains worst is released in its place."""
     layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
-    measured = layout.history()
-    assert mg.recover([measured], averagings=[FRAMES]).misfit < 0.01
-    found = mg.recover([_relabeled(measured, {'20X+': '20Y+', '20Y+': '20X+'})],
+    found = mg.recover([_relabeled(layout.history(), {'20X+': '20Y+', '20Y+': '20X+'})],
                        averagings=[FRAMES])
-    assert found.misfit > mg.POOR_MISFIT and not found.left_out
-    assert [note for note in found.notes if 'left-handed' in note] == []
-    assert any('not explained by rigid sensors' in note for note in found.notes)
+    assert found.misfit < mg.GOOD_MISFIT and not found.left_out
+    assert [(one.node, one.note) for one in found.sensors if one.note] == [
+        (20, 'left-handed as labeled')]
 
 
 # ---- the bands the singular values are read in ----------------------------
@@ -1029,7 +1258,8 @@ def test_what_is_not_a_history_or_a_geometry_is_refused(project):
 def test_it_is_offered_on_a_history_with_seven_translations_of_one_quantity(project, history):
     from hertzforge.service import projects
 
-    assert 'geometry_from_motion' in projects.verbs_of(project, 'Run')
+    assert {'geometry_from_motion', 'orientations_from_motion'} <= set(
+        projects.verbs_of(project, 'Run'))
     few = TimeHistory(history.abscissa, history.ordinate[:6],
                       response_dof=list(history.response_dof[:6]),
                       ordinate_dim='acceleration', ordinate_unit='m/s**2')
@@ -1052,7 +1282,7 @@ def on_table(layout):
 
 @pytest.fixture(scope='module')
 def turned(on_table):
-    return mg.recover(on_table, averagings=[FRAMES] * 3)
+    return mg.recover_orientations(on_table, averagings=[FRAMES] * 3)
 
 
 def test_three_table_tests_turn_the_sensors_and_place_none(layout, turned):
@@ -1081,8 +1311,21 @@ def test_one_table_test_and_two_are_placed_as_a_guess(layout, on_table):
         assert found.unclear.endswith('and 5 times is needed.')
         assert not found.relied and not found.turned_only
         assert all(one.placed for one in found.sensors)
-        assert any(note.startswith('the positions are a guess and not to be relied on')
+        assert any(note.startswith('the positions and directions are a guess and not to be '
+                                   'relied on')
                    for note in found.notes)
+        with pytest.raises(mg.NotClear, match='Nor do three translations stand clear of the '
+                                              'rest: tests that move the structure along three '
+                                              'axes are needed$'):
+            mg.recover_orientations(some, averagings=[FRAMES] * len(some))
+
+
+def test_a_test_that_turns_the_structure_is_read_by_the_other_action(layout, history):
+    """Six motions stand clear, so the directions are not in three alone."""
+    with pytest.raises(mg.NotClear, match=r'^Six rigid motions stand clear, .* Infer Geometry '
+                                          r'reads the directions of the sensors') as refusal:
+        mg.recover_orientations([history], averagings=[FRAMES])
+    assert refusal.value.count == 6 and refusal.value.band[0] < 20
 
 
 def test_a_test_that_turns_it_as_much_as_it_moves_it_is_not_read_as_translations(layout):
@@ -1094,7 +1337,7 @@ def test_a_test_that_turns_it_as_much_as_it_moves_it_is_not_read_as_translations
                                          r'picked with this one\. Three motions do stand clear, '
                                          r'but sensors that only translate leave \d+% of them '
                                          r'unexplained, so they are not the three translations$'):
-        mg.recover([one], averagings=[FRAMES])
+        mg.recover_orientations([one], averagings=[FRAMES])
 
 
 def test_rocking_in_step_with_the_table_tilts_the_axes_by_about_what_is_left_unexplained(layout):
@@ -1102,7 +1345,7 @@ def test_rocking_in_step_with_the_table_tilts_the_axes_by_about_what_is_left_une
     it: 3 % across the sensors tilts the axes by a degree or two and
     leaves about 2 % unexplained; 10 % is warned of with the tilt; 30 %
     is not three translations."""
-    some = mg.recover(layout.table_tests(rocking=0.03), averagings=[FRAMES] * 3)
+    some = mg.recover_orientations(layout.table_tests(rocking=0.03), averagings=[FRAMES] * 3)
     worst = max(mg.turn(some, frames=layout.frame).off.values())
     assert 0.01 < some.misfit < 0.03 and 0.5 < worst < 3.0 and not some.notes
     # every sensor is tilted its own way, and the frame is fitted to them all, not to the
@@ -1113,14 +1356,14 @@ def test_rocking_in_step_with_the_table_tilts_the_axes_by_about_what_is_left_une
                       for channel in told.motion.channels])
     further = Rotation.from_matrix(mg._turn_onto(reads, truth, True)).magnitude()
     assert np.degrees(further) < 0.01
-    more = mg.recover(layout.table_tests(rocking=0.10), averagings=[FRAMES] * 3)
+    more = mg.recover_orientations(layout.table_tests(rocking=0.10), averagings=[FRAMES] * 3)
     worst = max(mg.turn(more, frames=layout.frame).off.values())
     assert mg.POOR_MISFIT < more.misfit < 0.10 and 3.0 < worst < 9.0
     (note,) = more.notes
     assert note.startswith(f'{more.misfit:.0%} of the motion is not explained by sensors that '
                            'only translate') and 'by about 4 degrees' in note
     with pytest.raises(ValueError, match='leave 1[5-9]% of them unexplained'):
-        mg.recover(layout.table_tests(rocking=0.30), averagings=[FRAMES] * 3)
+        mg.recover_orientations(layout.table_tests(rocking=0.30), averagings=[FRAMES] * 3)
 
 
 def test_the_band_ends_where_the_three_motions_stop_being_the_same(layout, turned):
@@ -1155,7 +1398,7 @@ def test_the_run_of_translating_bands_starts_where_the_data_moves_and_ends_at_a_
 
 
 def test_a_band_that_is_given_is_read_as_three_motions_where_three_stand(layout, on_table):
-    found = mg.recover(on_table, (10.0, 40.0), averagings=[FRAMES] * 3)
+    found = mg.recover_orientations(on_table, (10.0, 40.0), averagings=[FRAMES] * 3)
     assert found.turned_only and found.motion.band == (9.5, 39.5)
     assert max(mg.turn(found, frames=layout.frame).off.values()) < 0.25
     # two tests do not hold three: the band is read as it was given, six motions at a guess
@@ -1166,7 +1409,7 @@ def test_a_band_that_is_given_is_read_as_three_motions_where_three_stand(layout,
 
 def test_a_left_handed_sensor_on_the_table_is_named_and_drawn_as_it_reads(layout, on_table):
     change = {'20X+': '20Y+', '20Y+': '20X+'}
-    found = mg.recover([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
+    found = mg.recover_orientations([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
     odd = found.sensor(20)
     assert odd.note == 'left-handed as labeled' and odd.reversed == (2,)
     assert [one.node for one in found.sensors if one.note] == [20]
@@ -1184,7 +1427,7 @@ def test_a_left_handed_sensor_on_the_table_is_named_and_drawn_as_it_reads(layout
 def test_two_sensors_of_opposite_hands_say_the_data_cannot_choose():
     pair = Layout(kinds=('XYZ', 'XYZ', 'XY', 'YZ', 'XZ', 'Z'), seed=4)
     tests = [_relabeled(one, {'20X+': '20Y+', '20Y+': '20X+'}) for one in pair.table_tests()]
-    found = mg.recover(tests, averagings=[FRAMES] * 3)
+    found = mg.recover_orientations(tests, averagings=[FRAMES] * 3)
     (note,) = found.notes
     assert note.startswith('sensor 20: its X, Y and Z are a left-handed set')
     assert note.endswith('As many sensors are of each hand, and the first is taken as '
@@ -1197,7 +1440,7 @@ def test_a_channel_that_is_not_square_to_its_node_is_left_out_and_the_rest_fit(l
     fit; it is found by releasing the worst sensor, left out and said,
     and the others come back as if nothing were wrong."""
     change = {'40Z+': '90Z+', '90Z+': '40Z+'}
-    found = mg.recover([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
+    found = mg.recover_orientations([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
     assert found.left_out == ('40Z+',) and found.misfit < 0.005
     odd = found.sensor(40)
     assert odd.axes == (0, 1) and odd.note == '40Z+ left out'
@@ -1213,7 +1456,7 @@ def test_a_channel_that_is_not_square_to_its_node_is_left_out_and_the_rest_fit(l
     assert max(angle for dof, angle in told.off.items() if dof != '90Z+') < 0.25
     # two channels of a two-axis sensor that are not square are not one sensor
     pair = {'70Y+': '100X+', '100X+': '70Y+'}
-    found = mg.recover([_relabeled(one, pair) for one in on_table], averagings=[FRAMES] * 3)
+    found = mg.recover_orientations([_relabeled(one, pair) for one in on_table], averagings=[FRAMES] * 3)
     assert set(found.left_out) == {'70Y+', '70Z+'} and found.misfit < 0.005
     assert 70 not in [one.node for one in found.sensors]
     (note,) = found.notes
@@ -1227,7 +1470,7 @@ def test_a_known_geometry_shows_the_mistakes_that_leave_a_sensor_that_fits(layou
     nothing is said until a geometry gives the directions they should
     read along."""
     change = {'30X+': '30Y+', '30Y+': '30Z+', '30Z+': '30X+', '90Z+': '90Z-'}
-    found = mg.recover([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
+    found = mg.recover_orientations([_relabeled(one, change) for one in on_table], averagings=[FRAMES] * 3)
     assert not found.notes and found.misfit < 0.002
     spun = Rotation.from_rotvec(np.radians(40.0) * layout.frame[50][2]).as_matrix()
     frames = {**layout.frame, 50: layout.frame[50] @ spun.T}
@@ -1271,15 +1514,24 @@ def test_positions_come_from_the_known_nodes_and_the_rest_have_none(layout, turn
     assert [one.node for one in told.sensors if one.placed] == list(some)
     assert all(np.array_equal(told.sensor(node).position, layout.position[node]) for node in some)
     assert told.notes[-1] == ('30, 40, 50, 70, 80, 100 and others: not in the known geometry, so '
-                              'turned and left without a place')
+                              'turned and not placed')
     # compared on the known nodes alone, and the others are in its frame all the same
     assert told.agree == (9, 9)
     for one in told.sensors:
         for axis in one.axes:
             assert np.degrees(np.arccos(one.frame[axis] @ layout.frame[one.node][axis])) < 0.25
+    # a geometry made of them has every sensor: at its node where that is known, else at the
+    # origin, and turned as the data has it wherever it is
     made = mg.assemble(told)
-    assert list(made.node_id) == list(some) and made.length_unit == 'm'
+    assert list(made.node_id) == layout.nodes and made.length_unit == 'm'
+    for node, xyz in zip(made.node_id, made.node_xyz, strict=True):
+        np.testing.assert_array_equal(xyz, layout.position[node] if node in some else np.zeros(3))
     assert np.allclose(made.dof_direction('60Y+'), told.sensor(60).frame[1])
+    assert np.allclose(made.dof_direction('50Z+'), told.sensor(50).frame[2])
+    alone = mg.assemble(turned)
+    assert list(alone.node_id) == layout.nodes and alone.length_unit is None
+    assert not alone.node_xyz.any() and np.allclose(alone.dof_direction('20X+'),
+                                                    turned.sensor(20).frame[0])
 
 
 def test_a_one_axis_sensor_keeps_the_other_axes_the_geometry_gives_it(layout, turned):
@@ -1293,7 +1545,7 @@ def test_a_one_axis_sensor_keeps_the_other_axes_the_geometry_gives_it(layout, tu
 
 def test_without_a_three_axis_sensor_the_image_is_open_until_a_geometry_settles_it():
     flat = Layout(kinds=('XY', 'YZ', 'XZ', 'XY', 'YZ', 'Z', 'X', 'Y'), seed=5)
-    found = mg.recover(flat.table_tests(), averagings=[FRAMES] * 3)
+    found = mg.recover_orientations(flat.table_tests(), averagings=[FRAMES] * 3)
     assert found.turned_only and found.image_open
     told = mg.turn(found, frames=flat.frame)
     assert not told.image_open and max(told.off.values()) < 0.25
@@ -1306,8 +1558,6 @@ def test_without_a_three_axis_sensor_the_image_is_open_until_a_geometry_settles_
 def test_turned_sensors_are_not_sized_moved_or_made_without_positions(layout, turned, recovered):
     with pytest.raises(ValueError, match='turned by three translations and not placed'):
         mg.place(turned, span=1.0)
-    with pytest.raises(ValueError, match='pick a geometry that holds the nodes'):
-        mg.assemble(turned)
     with pytest.raises(ValueError, match='gives the direction of 1 channel that are not '
                                          'parallel; two are needed'):
         mg.turn(turned, frames={90: layout.frame[90]})
@@ -1317,89 +1567,75 @@ def test_turned_sensors_are_not_sized_moved_or_made_without_positions(layout, tu
         mg.turn(recovered, frames=layout.frame)
 
 
-def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(layout, on_table):
+def _table_project(on_table, known):
     project = Project()
     names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
-    # with no geometry to place them, they are placed by the data all the same, as a guess
-    bare = project.motion_sensors(*names)
-    assert not bare.turned_only and all(one.placed for one in bare.sensors) and not bare.off
-    assert bare.unclear and not bare.relied
+    project.add('Layout', known)
+    return project, names
+
+
+def test_the_project_turns_table_tests_and_makes_a_geometry_of_every_sensor(layout, on_table):
+    """The five the geometry holds are at its nodes in its coordinate systems, and the six it
+    does not are at the origin, turned as the data has them in its frame."""
     some = (10, 20, 30, 60, 90)
-    project.add('Layout', layout.geometry(some))
-    told = project.motion_sensors(*names, known='Layout')
-    assert told.agree == (12, 12) and max(told.off.values()) < 0.25
-    # the five the geometry holds are at their nodes. The table does not turn the structure,
-    # so the six it does not hold are placed at a guess, and that is said
-    assert all(one.placed for one in told.sensors) and not told.turned_only and not told.relied
-    assert [one.node for one in told.as_turned.sensors if one.placed] == list(some)
-    assert all(np.array_equal(told.sensor(node).position, layout.position[node]) for node in some)
-    assert told.notes[-1].startswith('the position of every sensor the known geometry does not '
-                                     'hold is a guess and not to be relied on')
+    project, names = _table_project(on_table, layout.geometry(some))
     before = list(project)
-    with pytest.raises(ValueError, match='set at their nodes in the known geometry: there is '
-                                         'no layout for Mirror to reflect'):
-        project.motion_sensors(*names, known='Layout', mirror=True)
+    told = project.motion_orientations(*names, known='Layout')
+    assert told.agree == (12, 12) and max(told.off.values()) < 0.25 and told.held == some
+    assert [one.node for one in told.sensors if one.placed] == list(some)
     with pytest.raises(TypeError, match='Table X is not a geometry'):
-        project.motion_sensors(*names, known='Table X')
+        project.motion_orientations(*names, known='Table X')
     assert list(project) == before
-    made = project.geometry_from_motion(*names, known='Layout')
-    assert made == 'Table X Sensors' and list(project[made].node_id) == layout.nodes
-    held = [layout.nodes.index(node) for node in some]
-    assert np.allclose(project[made].node_xyz[held], [layout.position[node] for node in some])
+    made = project.orientations_from_motion(*names, known='Layout')
+    assert made == 'Table X Orientations' and list(project[made].node_id) == layout.nodes
+    assert project.journal[-1].startswith("project.orientations_from_motion('Table X', ")
+    assert project[made].length_unit == 'm'
+    for node, xyz in zip(project[made].node_id, project[made].node_xyz, strict=True):
+        np.testing.assert_allclose(xyz, layout.position[node] if node in some else np.zeros(3))
+    np.testing.assert_array_equal(project[made].dof_direction('60X+'), layout.frame[60][0])
     for dof in ('30Z+', '40X+', '110Y+'):
         node, axis = int(dof[:-2]), 'XYZ'.index(dof[-2])
         along = project[made].dof_direction(dof)
-        assert np.degrees(np.arccos(along @ layout.frame[node][axis])) < 0.25, dof
+        assert np.degrees(np.arccos(min(1.0, along @ layout.frame[node][axis]))) < 0.25, dof
 
 
-def test_a_geometry_of_two_nodes_turns_the_sensors_and_places_only_those(layout, on_table):
-    """Two nodes set no frame for the others to be placed in: they are turned, left without
-    a place and out of the geometry made, and the note says what is needed."""
-    project = Project()
-    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
-    project.add('Two', layout.geometry((10, 20)))
-    told = project.motion_sensors(*names, known='Two')
-    assert told.turned_only and [one.node for one in told.sensors if one.placed] == [10, 20]
-    assert told.notes[-1].startswith('every sensor the known geometry does not hold is left '
-                                     'without a place: it holds 2 of the sensors, and three')
-    made = project.geometry_from_motion(*names, known='Two')
-    assert list(project[made].node_id) == [10, 20]
+def test_with_no_geometry_every_sensor_is_made_at_the_origin(layout, on_table):
+    project, names = _table_project(on_table, layout.geometry())
+    made = project[project.orientations_from_motion(*names, name='Turned')]
+    assert list(made.node_id) == layout.nodes and not made.node_xyz.any()
+    told = project.motion_orientations(*names)
+    assert told.turned_only and not told.off and not any(one.placed for one in told.sensors)
+    # up to the one turn of them all that the data leaves open
+    reads = np.array([made.dof_direction(dof) for dof in layout.dofs])
+    truth = np.array([layout.frame[int(dof[:-2])]['XYZ'.index(dof[-2])] for dof in layout.dofs])
+    off = mg._angles(reads @ mg._turn_onto(reads, truth, True).T, truth)
+    assert off.max() < 0.25
 
 
-def test_where_the_six_motions_cannot_be_read_the_others_are_left_without_a_place(
-        layout, on_table, monkeypatch):
-    """The three translations are read in a band of their own. Where the six strongest
-    motions cannot be read in theirs, what the translations gave is kept and the reason is
-    said, in place of a refusal of all of it."""
-    project = Project()
-    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
-    project.add('Layout', layout.geometry((10, 20, 30, 40)))
-    read = mg.rigid_motion
-
-    def refuses_six(*given, turned=True, **more):
-        if not turned:
-            raise ValueError('80Z+ does not move in 1.5 to 17.5 Hz')
-        return read(*given, turned=turned, **more)
-
-    monkeypatch.setattr(mg, 'rigid_motion', refuses_six)
+def test_infer_geometry_does_not_change_what_it_fits_for_a_known_geometry(layout, on_table):
+    """Tests that do not turn the structure give a guess with a geometry
+    as without one, and it says which action reads the directions."""
+    project, names = _table_project(on_table, layout.geometry((10, 20, 30, 60, 90)))
+    bare = project.motion_sensors(*names)
     told = project.motion_sensors(*names, known='Layout')
-    assert told.turned_only and sum(one.placed for one in told.sensors) == 4
-    assert told.notes[-1] == ('the six strongest motions could not be read to place the sensors '
-                              'Layout does not hold: 80Z+ does not move in 1.5 to 17.5 Hz')
+    for found in (bare, told):
+        assert found.unclear and not found.relied and not found.turned_only and not found.off
+        assert all(one.placed for one in found.sensors)
+        assert found.motion.count == 6 and found.misfit == bare.misfit
+        assert 'Infer Orientations reads the directions alone' in found.notes[-1]
+    assert told.held == (10, 20, 30, 60, 90) and not told.from_node
 
 
 def test_a_node_in_a_cylindrical_system_is_compared_along_its_directions(layout, on_table):
     """Node 20 measured in a cylinder off to its side, at theta 90 there: its radial,
     tangential and axial directions are the sensor's, so its channels agree."""
-    project = Project()
-    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
     held = layout.geometry((10, 20, 30))
     frame = np.asarray(layout.frame[20])
     held.cs_type = np.array([0, 0, 1, 0])
     held.cs_matrix[2] = np.vstack([-frame[1], frame[0], frame[2],
                                    layout.position[20] - 0.1 * frame[0]])
-    project.add('Layout', held)
-    told = project.motion_sensors(*names, known='Layout')
+    project, names = _table_project(on_table, held)
+    told = project.motion_orientations(*names, known='Layout')
     assert told.agree == (9, 9) and {'20X+', '20Y+', '20Z+'} <= set(told.off)
     assert told.sensor(20).placed
 

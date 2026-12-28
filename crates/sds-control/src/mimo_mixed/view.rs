@@ -183,6 +183,9 @@ pub struct MimoMixedView {
     pub reference_rms: Vec<f64>,
     pub unit: String,
     pub status: Option<MimoMixedStatus>,
+    /// The last status before the drive was let down: what the parts read at level,
+    /// which their rows keep while the run stops and once it has ended.
+    pub at_level: Option<MimoMixedStatus>,
     /// Each drive's peak held over the last second.
     pub held_peak_v: Vec<f64>,
     pub identification: Option<IdentView>,
@@ -233,14 +236,25 @@ pub fn tone_scale(s: &MimoMixedStatus) -> f64 {
 
 fn part_rows(v: &MimoMixedView) -> Vec<Value> {
     let s = v.status.as_ref();
-    let lam = 10f64.powf(v.level_db.unwrap_or(0.0) / 20.0);
+    // The readings are those at level once the drive is let down: a finished run compared
+    // its target with the ramp's last frames. Whether a part plays is always the present.
+    let ramped = s.is_some_and(|s| {
+        s.state == hertzforge_mimo_mixed::service::MimoMixedState::Ended
+            || s.phase == hertzforge_mimo_mixed::service::MimoMixedPhase::Stopping
+    });
+    let read = if ramped { v.at_level.as_ref().or(s) } else { s };
+    let level_db = match (&v.at_level, ramped) {
+        (Some(held), true) => Some(held.level_db),
+        _ => v.level_db,
+    };
+    let lam = 10f64.powf(level_db.unwrap_or(0.0) / 20.0);
     v.parts
         .iter()
         .map(|f| {
             let controls: Vec<Value>;
             let (on, freq, limiting, scale) = match f.kind {
                 "floor" => {
-                    let err = s.map(|s| s.floor_error_db.clone()).unwrap_or_default();
+                    let err = read.map(|s| s.floor_error_db.clone()).unwrap_or_default();
                     controls = v
                         .controls
                         .iter()
@@ -261,16 +275,17 @@ fn part_rows(v: &MimoMixedView) -> Vec<Value> {
                 }
                 "tone" => {
                     let t = s.and_then(|s| s.tones.iter().find(|t| t.id == f.id));
+                    let at = read.and_then(|s| s.tones.iter().find(|t| t.id == f.id));
                     controls = v
                         .controls
                         .iter()
                         .enumerate()
                         .map(|(i, ch)| {
                             json!({"channel": ch,
-                                   "target": opt_num(t.and_then(|t| t.target.get(i)).map(|x| sig(*x, 4))),
-                                   "measured": opt_num(t.and_then(|t| t.measured.get(i)).map(|x| sig(*x, 4))),
-                                   "error_db": t.and_then(|t| t.error_db.get(i)).map_or(Value::Null, |e| finite(*e, 2)),
-                                   "alarm": t.and_then(|t| t.alarm.get(i)).copied().unwrap_or(false)})
+                                   "target": opt_num(at.and_then(|t| t.target.get(i)).map(|x| sig(*x, 4))),
+                                   "measured": opt_num(at.and_then(|t| t.measured.get(i)).map(|x| sig(*x, 4))),
+                                   "error_db": at.and_then(|t| t.error_db.get(i)).map_or(Value::Null, |e| finite(*e, 2)),
+                                   "alarm": at.and_then(|t| t.alarm.get(i)).copied().unwrap_or(false)})
                         })
                         .collect();
                     (
@@ -282,14 +297,15 @@ fn part_rows(v: &MimoMixedView) -> Vec<Value> {
                 }
                 _ => {
                     let b = s.and_then(|s| s.bands.iter().find(|b| b.id == f.id));
+                    let at = read.and_then(|s| s.bands.iter().find(|b| b.id == f.id));
                     controls = v
                         .controls
                         .iter()
                         .enumerate()
                         .map(|(i, ch)| {
                             json!({"channel": ch, "target": null, "measured": null,
-                                   "error_db": b.and_then(|b| b.error_db.get(i)).map_or(Value::Null, |e| finite(*e, 2)),
-                                   "alarm": b.and_then(|b| b.alarm.get(i)).copied().unwrap_or(false)})
+                                   "error_db": at.and_then(|b| b.error_db.get(i)).map_or(Value::Null, |e| finite(*e, 2)),
+                                   "alarm": at.and_then(|b| b.alarm.get(i)).copied().unwrap_or(false)})
                         })
                         .collect();
                     // A band folded into the floor keeps its level past the end; it plays
@@ -934,6 +950,7 @@ pub fn configured_view(
         reference_rms: derived.reference_rms.clone(),
         unit,
         status: None,
+        at_level: None,
         held_peak_v: vec![0.0; core.drives.len()],
         identification: None,
         prediction: None,

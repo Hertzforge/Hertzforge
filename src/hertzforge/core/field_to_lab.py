@@ -1527,18 +1527,18 @@ def preview_lab_tests(frequency: Any, plant: Any, target: Any, controls: Sequenc
     f = _axis(frequency)
     h = np.asarray(plant, dtype=np.complex128)
     if h.ndim != 3 or h.shape[0] != len(f) or not all(h.shape):
-        raise ValueError(f'the plant is {h.shape}, not (lines, gauges, drives) on '
+        raise ValueError(f'the structure is {h.shape}, not (lines, gauges, drives) on '
                          f'{count_of(len(f), "line")}')
     gauges = _names(gauges, h.shape[1], 'gauge')
     drives = _names(drives, h.shape[2], 'drive')
     bad = np.argwhere(~np.isfinite(h))
     if len(bad):
         line, row, column = bad[0]
-        raise ValueError(f'the plant is not a number at {gauges[row]} over {drives[column]}, '
+        raise ValueError(f'the structure is not a number at {gauges[row]} over {drives[column]}, '
                          f'{hertz(f[line])}')
     at = [int(c) for c in controls]
     if not at or len(set(at)) != len(at) or min(at) < 0 or max(at) >= len(gauges):
-        raise ValueError(f'the controls {at} are not different rows of a plant of '
+        raise ValueError(f'the controls {at} are not different rows of a structure of '
                          f'{count_of(len(gauges), "gauge")}')
     names = [gauges[c] for c in at]
     s = _matrix(f, target, names, 'the target')
@@ -1553,7 +1553,7 @@ def preview_lab_tests(frequency: Any, plant: Any, target: Any, controls: Sequenc
     if field is not None:
         wanted, _full = _autospectra(field, len(f), 'the field')
         if wanted.shape[1] != len(gauges):
-            raise ValueError(f'the field has {count_of(wanted.shape[1], "gauge")} and the plant '
+            raise ValueError(f'the field has {count_of(wanted.shape[1], "gauge")} and the structure '
                              f'{len(gauges)}')
         if others:
             pick = np.ix_(np.arange(len(f)), others, others)

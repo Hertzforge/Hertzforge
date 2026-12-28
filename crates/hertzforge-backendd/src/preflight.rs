@@ -80,7 +80,7 @@ impl Preflight {
             }
             Preflight::NoDriver(d) => format!(
                 "preflight: no NI-DAQmx runtime on this host ({d}). An NI station \
-                 cannot be served. There is no fallback: a software plant presented \
+                 cannot be served. There is no fallback: a simulated structure presented \
                  as an NI station would be indistinguishable from a measurement."
             ),
             Preflight::Reserved {

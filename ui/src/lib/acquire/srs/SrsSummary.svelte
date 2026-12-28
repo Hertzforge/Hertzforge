@@ -7,7 +7,7 @@
 	 */
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber, counted } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { ENGINES, runChannels, SRS_SECTIONS, type SrsSection } from './srsSetup';
 	import type { SrsStore } from './srsStore.svelte';
 
@@ -20,6 +20,7 @@
 	const d = $derived(srs.setup);
 	const dry = $derived(srs.check && srs.checkedKey === srs.key ? srs.check.derived : null);
 	const todo = $derived(SRS_SECTIONS.filter((s) => srs.counts[s.id].errors > 0));
+	const warned = $derived(SRS_SECTIONS.some((s) => srs.counts[s.id].warnings > 0));
 	const ch = $derived(runChannels(srs.rows));
 	const engine = $derived(ENGINES.find((e) => e.id === d.synthesis.engine)?.label ?? d.synthesis.engine);
 	const total = $derived(d.schedule.levels.reduce((n, l) => n + (Number.isFinite(l.pulses) ? l.pulses : 0), 0));
@@ -67,9 +68,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(SRS_SECTIONS.map((s) => ({ label: s.label, warnings: srs.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

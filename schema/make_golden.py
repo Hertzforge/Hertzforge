@@ -812,7 +812,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                 "lower-triangular factor of the reference from the measured error (Smallwood's "
                 'coupling-matrix correction), autospectra first in channel order, each factor '
                 'diagonal and each drive PSD held to a per-loop limit, the sources held to the '
-                "plant's rank. Every drive is positive semi-definite by construction.",
+                "system's rank. Every drive is positive semi-definite by construction.",
      'sha256': None,
      'check': {'status': 'built_in',
                'date': None,
@@ -822,7 +822,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                'message': 'Built in: cleared for hardware.'},
      'params': [{'key': 'regularization',
                  'label': 'Regularization',
-                 'help': 'How the inverse of the plant treats weak directions. Truncated drops '
+                 'help': 'How the inverse of the system treats weak directions. Truncated drops '
                          'singular values below the amount times the largest; Tikhonov damps every '
                          'one with the amount times the largest as the damping; none inverts every '
                          'singular value above the numerical floor.',
@@ -872,7 +872,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                  'default': 6},
                 {'key': 'rank_tolerance',
                  'label': 'Rank tolerance',
-                 'help': 'Singular values of the plant above this fraction of the largest count '
+                 'help': 'Singular values of the system above this fraction of the largest count '
                          'toward its rank. The reference factor keeps no more independent sources '
                          'than the rank.',
                  'kind': 'number',
@@ -886,21 +886,21 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                  'help': "How the least-squares inverse weighs each control's error when there are "
                          'more controls than drives: equally, or relative to its reference PSD so '
                          'a quiet control counts as much as a loud one. No effect on a square '
-                         'plant.',
+                         'system.',
                  'kind': 'choice',
                  'options': ['none', 'reference'],
                  'default': 'none'}],
      'diagnostics': [{'key': 'condition',
                       'label': 'Condition number',
                       'unit': '',
-                      'help': 'Largest over smallest singular value of the plant on each line '
+                      'help': 'Largest over smallest singular value of the system on each line '
                               '(weighted when the law weights). 0 out of band; 1e300 on a singular '
                               'line.',
                       'layout': 'per_line'},
                      {'key': 'kept',
                       'label': 'Singular values kept',
                       'unit': '',
-                      'help': 'How many singular values of the plant the inverse used on each '
+                      'help': 'How many singular values of the system the inverse used on each '
                               'line.',
                       'layout': 'per_line'},
                      {'key': 'correction_db',
@@ -1579,7 +1579,8 @@ def _mimo_data_build() -> tuple[dict, dict]:
             'x': freq, 'x_values': push('f64', [4], coh_lines),
             'values': push('f32', [2, 4], MIMO_DATA_HEAT),
             'value': {'label': 'Error', 'unit': 'dB'},
-            'row_bands': [{'alarm_db': [3, 3], 'abort_db': [6, 6]}] * 2}
+            'row_bands': [{'alarm_db': [3, 3], 'abort_db': [6, 6]}] * 2,
+            'lines_beyond': [[0, 0]] * 2}
     labels = ['Control X', 'Control Y']
     message = {
         'type': 'event', 'topic': 'mimo_random.data', 'seq': 120,
@@ -1910,7 +1911,7 @@ LAW_FD_CORRECT = {
     'id': 'fd_correct', 'world': 'shock_classical', 'builtin': True,
     'name': 'frequency-domain correction', 'version': '0.1.0',
     'author': 'Hertzforge contributors',
-    'summary': 'Starts from the inverse of the identified plant applied to the reference pulse, '
+    'summary': 'Starts from the inverse of the identified system applied to the reference pulse, '
                'then after each pulse corrects the drive spectrum by a fraction of the inverse '
                'times the error, on the bins the controller trusts. Each bin\'s growth is '
                'limited per pulse.',
@@ -1921,7 +1922,7 @@ LAW_FD_CORRECT = {
         {'key': 'beta', 'label': 'Correction gain',
          'help': "The fraction of each pulse's error corrected before the next pulse. 1 "
                  'corrects the whole error at once; smaller values settle more gently when the '
-                 'plant estimate is uncertain.',
+                 'system estimate is uncertain.',
          'kind': 'number', 'unit': '', 'min': 0.05, 'max': 1, 'step': 0.05, 'default': 0.5},
         {'key': 'max_db_per_pulse', 'label': 'Largest rise per pulse',
          'help': 'The most any one frequency of the drive may grow from one pulse to the next. '
@@ -1964,7 +1965,7 @@ SHOCK_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'shock-
                 calls=8, ms=1.1, vpk=0.4),
     _shock_case('one mode', 'one mode, 400 Hz, Q 10', 'pass_by', pulses=8, first=2, full=3,
                 full_passed=3, calls=9, ms=1.2, vpk=0.41),
-    _shock_case('station plant', 'two modes, 200 and 550 Hz, Q 2.5', 'pass_by', pulses=8,
+    _shock_case('station structure', 'two modes, 200 and 550 Hz, Q 2.5', 'pass_by', pulses=8,
                 first=2, full=3, full_passed=3, calls=9, ms=1.2, vpk=0.47),
     _shock_case('transport delay', 'one mode, 400 Hz, Q 10, behind 2 ms', 'pass_by', pulses=9,
                 first=3, full=3, full_passed=3, calls=10, ms=1.3, vpk=0.42),
@@ -2613,9 +2614,16 @@ def _sine_control_view(a: _Arr) -> dict:
                       a.series('Abort low', 'abort', SINE_F, SINE_ABORT_LO)], 'frequency')
 
 
+def _on_sine_band(view: dict) -> dict:
+    """A curve that grows as the sweep goes opens on the whole of the test's band."""
+    view['x_home'] = [int(SINE_F[0]), int(SINE_F[-1])]
+    return view
+
+
 def _sine_drive_view(a: _Arr) -> dict:
-    return _spectrum('Drive', _FREQ, _axis('Drive', 'V', 'log'),
-                     [a.series('Drive', 'drive', SINE_VISITED, SINE_DRIVE)], 'frequency')
+    return _on_sine_band(_spectrum(
+        'Drive', _FREQ, _axis('Drive', 'V', 'log'),
+        [a.series('Drive', 'drive', SINE_VISITED, SINE_DRIVE)], 'frequency'))
 
 
 SINE_RUN_READING = {'view': 'reading', 'title': 'Run', 'rows': [
@@ -2669,7 +2677,8 @@ def _sine_channel_view(a: _Arr, index: int, name: str, y_axis: dict, x: list, y:
     series = [a.series(f'Channel {index}', 'measured', x, y)]
     if limit is not None:
         series.append(a.series('Limit', 'limit', SINE_F, limit))
-    return _spectrum(f'Channel {index}: {name}', _FREQ, y_axis, series, 'frequency')
+    return _on_sine_band(
+        _spectrum(f'Channel {index}: {name}', _FREQ, y_axis, series, 'frequency'))
 
 
 def _sine_identification_views(a: _Arr) -> list:
@@ -2699,8 +2708,9 @@ def _sine_data_build() -> tuple[dict, dict]:
             _sine_channel_view(a, 1, 'Control', phase_y, SINE_VISITED, SINE_PHASE_1),
             _sine_channel_view(a, 3, 'Fixture', phase_y, SINE_VISITED, SINE_PHASE_3)]},
         {'id': 'thd', 'quantity': 'thd', 'channels': None, 'views': [
-            _spectrum('Distortion', _FREQ, _axis('THD', '%', 'linear'),
-                      [a.series('THD', 'measured', SINE_VISITED, SINE_THD)], 'frequency')]},
+            _on_sine_band(_spectrum(
+                'Distortion', _FREQ, _axis('THD', '%', 'linear'),
+                [a.series('THD', 'measured', SINE_VISITED, SINE_THD)], 'frequency'))]},
         {'id': 't1', 'quantity': 'time', 'channels': [1], 'views': [
             {'view': 'spectrum', 'title': 'Channel 1: Control', 'x': _TIME,
              'y': _axis('Amplitude', 'g', 'linear'),
@@ -2962,6 +2972,34 @@ TWR_GRID = {'fs_hz': 12800, 'record_len': 4096, 'df_hz': 3.125, 'record_s': 0.32
             'section_start': 512, 'section_len': 2048, 'actual': False}
 TWR_GRID_ACTUAL = dict(TWR_GRID, actual=True)
 
+def _twr_highpass(samples, corner_hz):
+    """What TWR's first-order high-pass does to the waveform, its mean taken out first."""
+    mean = math.fsum(samples) / len(samples)
+    before = [x - mean for x in samples]
+    k = math.tan(math.pi * corner_hz / TWR_FS)
+    after = [0.0]
+    for x, x_prev in itertools.pairwise(before):
+        after.append((x - x_prev) / (1 + k) + (1 - k) / (1 + k) * after[-1])
+
+    def pair(read, digits):
+        return [float(f'{read(w):.{digits}g}') for w in (before, after)]
+
+    def peak(w):
+        return max(map(abs, w))
+
+    def rms(w):
+        return math.sqrt(math.fsum(x * x for x in w) / len(w))
+
+    said = [f'{x:g} g' for x in pair(peak, 4) + pair(rms, 4)]
+    return {'corner_hz': corner_hz, 'peak': pair(peak, 6), 'rms': pair(rms, 6),
+            'already_hz': None,
+            'message': f"TWR's high-pass at {corner_hz} Hz is applied to the waveform before it is "
+                       f'played: its peak goes from {said[0]} to {said[1]} and its rms from '
+                       f'{said[2]} to {said[3]}. Clearing the drift high-pass, under Reference, '
+                       'plays the waveform as it was issued or imported, though TWR still removes '
+                       'its mean and tapers its ends.'}
+
+
 TWR_PREVIEW_DERIVED = {
     'grid': TWR_GRID,
     'section': {'peak': 0.254232, 'rms': 0.14249, 'duration_s': 0.16},
@@ -2973,6 +3011,7 @@ TWR_PREVIEW_DERIVED = {
                     'message': 'The section at full level is within its kinematic ceilings.',
                     'checks': [{'name': 'disp_pkpk_in', 'value': 0.000781673, 'limit': 1,
                                 'pass': True}]},
+    'highpass': _twr_highpass(TWR_R1, 5),
 }
 
 TWR_DERIVED = dict(TWR_PREVIEW_DERIVED)
@@ -5371,7 +5410,7 @@ LAW_TWR_CORRECT = {
     'id': 'twr_correct', 'world': 'twr', 'builtin': True,
     'name': 'frequency-domain correction', 'version': '0.1.0',
     'author': 'Hertzforge contributors',
-    'summary': 'Starts from the inverse of the identified plant applied to the reference record, '
+    'summary': 'Starts from the inverse of the identified system applied to the reference record, '
                'then after each correction play corrects the drive spectrum by a fraction of the '
                'inverse times the error, on the bins the controller trusts. Each bin\'s growth is '
                'limited per correction. When the controller clipped a play\'s drive, the '
@@ -5382,7 +5421,7 @@ LAW_TWR_CORRECT = {
     'params': [
         {'key': 'beta', 'label': 'Correction gain',
          'help': "The fraction of each play's error corrected before the next play. 1 corrects "
-                 'the whole error at once; smaller values settle more gently when the plant '
+                 'the whole error at once; smaller values settle more gently when the system '
                  'estimate is uncertain.',
          'kind': 'number', 'unit': '', 'min': 0.05, 'max': 1, 'step': 0.05, 'default': 0.5},
         {'key': 'max_db_per_iter', 'label': 'Largest rise per correction',
@@ -5425,7 +5464,7 @@ TWR_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'twr-chec
     _twr_case('one mode', 'one mode, 400 Hz, Q 10', 'every_rung', plays=9,
               rungs=[(-12, 3), (-9, 1), (-6, 1), (-3, 1), (0, 1)], full=4.5, lag=4, calls=3,
               ms=2.75, vpk=1.25, clamped=12, peak=3.5, bins=6),
-    _twr_case('station plant', 'two modes, 200 and 550 Hz, Q 2.5', 'every_rung', plays=8,
+    _twr_case('station structure', 'two modes, 200 and 550 Hz, Q 2.5', 'every_rung', plays=8,
               rungs=[(-12, 2), (-9, 1), (-6, 1), (-3, 1), (0, 1)], full=5.25, lag=4, calls=2,
               ms=2.5, vpk=2.5, peak=1.5, bins=4),
     _twr_case('transport delay', 'one mode, 400 Hz, Q 10, behind 2 ms', 'every_rung', plays=9,
@@ -7409,7 +7448,7 @@ MODAL_FINISHED = {
     'record': {'folder': '/home/operator/Hertzforge_Data/golden_roving_hammer',
                'streams': True, 'problem': None},
     'end': {'outcome': 'ended',
-            'message': 'the test was ended (by Shell (controller))',
+            'message': 'the test was ended (by A. Operator at Shell (controller))',
             'emergency_stop': False, 'at_s': 16.0},
 }
 
@@ -8477,7 +8516,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.7', 'working_s': 2.0}) + '\n')
+         'interface': '1.8', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

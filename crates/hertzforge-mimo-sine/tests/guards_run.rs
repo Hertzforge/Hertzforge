@@ -163,6 +163,15 @@ fn run_bad(mode: Mode, from: u64, tweak: impl FnOnce(&mut MimoSineSetup)) -> Run
     run(engaged(s, st, bad(mode, from), NOISE), 12.0)
 }
 
+/// The simulator's options with the law's deadline out of the way, for a guard that is not the
+/// deadline: a law call a busy machine delays would end the run on the law first.
+fn on_time() -> EngineOptions {
+    EngineOptions {
+        law_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
+        ..EngineOptions::new(StationClass::HertzforgeSim)
+    }
+}
+
 fn misses(r: &Run) -> Vec<&'static str> {
     r.ticks.iter().filter_map(|t| t.miss).collect()
 }
@@ -426,7 +435,7 @@ fn mimo_sine_a_control_outside_its_abort_band_ends_the_run_and_ramps_out() {
 fn mimo_sine_a_control_past_its_shakers_rating_ends_the_run() {
     let s = SineStructure::Linear4x4;
     let st = setup(s, dwell(96.0, 8.0), "matrix");
-    let mut opts = EngineOptions::new(StationClass::HertzforgeSim);
+    let mut opts = on_time();
     // 1 g at 96 Hz is 16.3 mm/s: rate the shaker under control 2 at 10.
     opts.ratings = vec![ShakerRating {
         control: 2,
@@ -542,7 +551,7 @@ fn mimo_sine_a_run_thread_failure_stops_the_station_at_once() {
         table(s),
         Box::new(b),
         law("matrix"),
-        EngineOptions::new(StationClass::HertzforgeSim),
+        on_time(),
     )
     .unwrap();
     svc.arm().unwrap();
@@ -571,7 +580,7 @@ fn mimo_sine_a_run_thread_failure_stops_the_station_at_once() {
         table(s),
         Box::new(b2),
         law("matrix"),
-        EngineOptions::new(StationClass::HertzforgeSim),
+        on_time(),
     )
     .unwrap();
     svc2.arm().unwrap();

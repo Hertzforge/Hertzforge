@@ -18,6 +18,8 @@
 	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
 	import type { Modifiers } from './selection';
 	import { tick } from 'svelte';
+	import { nameParts } from './names';
+	import { holdsSaid, nameSaid } from './runNames';
 	import { spans, ticks } from './brackets';
 	import { draggedElements, movesInto } from './elementDrag';
 	import { landsBefore, reordered, treeOrder } from './order';
@@ -51,10 +53,10 @@
 		const f = simulation.flags;
 		if (f.plant?.source === name) {
 			return f.plant.modes
-				? { what: 'plant', part: true, title: `${f.plant.modes.length} of its modes are the plant a simulation runs on` }
-				: { what: 'plant', part: false, title: 'The plant a simulation runs on, every mode' };
+				? { what: 'plant', part: true, title: `${f.plant.modes.length} of its modes are the structure a simulation runs on` }
+				: { what: 'plant', part: false, title: 'The structure a simulation runs on, every mode' };
 		}
-		if (f.table === name) return { what: 'table', part: false, title: 'The channel table a simulation runs on: the plant is driven at its Drive rows, or at its force references when it has none' };
+		if (f.table === name) return { what: 'table', part: false, title: 'The channel table a simulation runs on: the structure is driven at its Drive rows, or at its force references when it has none' };
 		if (f.specification === name) return { what: 'specification', part: false, title: 'The specification a simulation controls to' };
 		return null;
 	}
@@ -368,7 +370,8 @@
 	let newName = $state('');
 	function startRename(name: string) {
 		p.renaming = name;
-		newName = name;
+		// the field opens on the words the row shows; left as they are, the object keeps its name
+		newName = nameSaid(name);
 		p.renameError = null;
 	}
 	// a name typed over is applied when its field is left, by Enter or by a click elsewhere, as the
@@ -384,7 +387,7 @@
 			return;
 		}
 		p.renaming = null;
-		if (!name || !to || to === name) return;
+		if (!name || !to || to === name || to === nameSaid(name)) return;
 		if (await p.rename(name, to)) {
 			// the row is another once its object has another name
 			await tick();
@@ -446,7 +449,7 @@
 	}
 
 	/** The link brackets: each group's members as rows, and where those rows sit, measured after each render. */
-	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group))));
+	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))));
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
 	const striped = $derived(ticks(p.summary?.links, p.summary?.objects ?? []));
 	const groupAt = $derived(new Map(painted.map((s) => [s.rows[0], s])));
@@ -592,9 +595,6 @@
 						<line x1={x} y1={top} x2={x} y2={bottom} />
 						{#each ys as y, k (k)}<line x1={x} y1={y} x2={x + 4} y2={y} />{/each}
 					</g>
-					{#if span.name && bottom - top > 40}
-						<text x={x - 1} y={bottom - 4} transform="rotate(-90 {x - 1} {bottom - 4})" fill={span.color} font-size="8" textLength={Math.min(bottom - top - 8, span.name.length * 5)} lengthAdjust="spacingAndGlyphs">{span.name}</text>
-					{/if}
 				{/if}
 			{/each}
 			{#each striped as t (t.row)}
@@ -656,7 +656,7 @@
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
 		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
 			{#if o.opens}
-				<button class="twist" class:open aria-label={open ? `Close ${o.name}` : `Open ${o.name}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
+				<button class="twist" class:open aria-label={open ? `Close ${nameSaid(o.name)}` : `Open ${nameSaid(o.name)}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</button>
 			{:else}
@@ -666,7 +666,7 @@
 			{#if p.renaming === o.name}
 				<input
 					class="field mono rename"
-					aria-label="New name for {o.name}"
+					aria-label="New name for {nameSaid(o.name)}"
 					data-testid="rename-field"
 					bind:value={newName}
 					use:focusAndSelect
@@ -684,12 +684,13 @@
 					onblur={() => void commitRename()}
 				/>
 			{:else}
-				<!-- a long name takes a second line, and is cut at the end of it; the row in focus shows it whole -->
-				<span class="name">{o.name}</span>
+				<!-- a long name takes a second line, cut in the middle so its end is always read; the row in focus shows it whole -->
+				{@const long = nameParts(nameSaid(o.name))}
+				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name">{nameSaid(o.name)}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
-				{#if o.issue}<span class="mark" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
+				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
-				<span class="holds" title={o.holds}>{o.holds ? counted(o.holds) : o.kind.replace(/_/g, ' ')}</span>
+				<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
 			{/if}
 		</div>
@@ -832,7 +833,7 @@
 							<span class="num">{mode.frequency.toPrecision(5)} Hz</span>
 							<span class="num dim">{(mode.damping * 100).toFixed(2)} %</span>
 							{#if naming(o.name, 'mode', mode.index)}{@render subField(`mode ${mode.index}`, mode.description)}{:else if mode.description}<span class="dim desc" title={mode.description}>{mode.description}</span>{/if}
-							{#if simulation.flags.plant?.source === o.name && simulation.flags.plant.modes?.includes(mode.index - 1)}<span class="sim" data-testid="flag-mode-{mode.index}" title="A mode of the plant a simulation runs on"><Icon name="simulate" size={12} /></span>{/if}
+							{#if simulation.flags.plant?.source === o.name && simulation.flags.plant.modes?.includes(mode.index - 1)}<span class="sim" data-testid="flag-mode-{mode.index}" title="A mode of the structure a simulation runs on"><Icon name="simulate" size={12} /></span>{/if}
 						</div>
 					{/each}
 					{#if kids.residual}
@@ -1043,6 +1044,35 @@
 		line-clamp: 2;
 	}
 
+	.name.long {
+		display: block;
+		flex: 1 1 0;
+	}
+
+	.name.long .start {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.name.long .end {
+		display: block;
+		white-space: pre;
+	}
+
+	.row:focus-visible .name.long .start,
+	.row:focus-visible .name.long .end {
+		display: inline;
+		overflow: visible;
+		white-space: normal;
+	}
+
+	.name.long ~ .holds {
+		flex: none;
+		max-width: 88px;
+	}
+
 	.row:focus-visible .name {
 		-webkit-line-clamp: none;
 		line-clamp: none;
@@ -1069,7 +1099,8 @@
 		text-align: right;
 		/* a count cut short is another count: it takes a second line, and is never cut */
 		white-space: normal;
-		flex: 0 1 auto;
+		/* it gives way before the name does */
+		flex: 0 999 auto;
 		max-width: 50%;
 	}
 
@@ -1093,6 +1124,16 @@
 	/* a shape set only some of whose modes are flagged */
 	.sim.part {
 		opacity: 0.45;
+	}
+
+	/* a tag, so its words are not read as the end of the name beside them */
+	.mark.tag {
+		flex: none;
+		padding: 0 4px;
+		white-space: nowrap;
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm);
 	}
 
 	.mark.stale {

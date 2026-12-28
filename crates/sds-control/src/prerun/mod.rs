@@ -18,12 +18,14 @@
 //! [`random`] (lines the trust gate never corrects, drive headroom), [`sine`]
 //! (target jumps at profile breaks, drive headroom), [`shock`] (the
 //! identification's coverage of a classical pulse's energy and of an SRS's bands)
-//! and [`mixed`] (tone sums and differences on the floor's lines).
+//! [`mixed`] (tone sums and differences on the floor's lines) and [`twr`] (the least
+//! error a replication can reach against its gate, drive headroom, its own high-pass).
 
 pub mod mixed;
 pub mod random;
 pub mod shock;
 pub mod sine;
+pub mod twr;
 
 use crate::protocol::num;
 use serde_json::{json, Map, Value};
@@ -52,8 +54,8 @@ impl Severity {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
     /// The check's stable name on the wire (`uncorrected_lines`, `drive_headroom`,
-    /// `target_jump`, `pulse_coverage`, `band_coverage`, `tone_products`,
-    /// `none_apply`).
+    /// `target_jump`, `pulse_coverage`, `band_coverage`, `tone_products`, `error_floor`,
+    /// `reference_highpass`, `none_apply`).
     pub code: &'static str,
     pub severity: Severity,
     /// What it found, in words for the person at the review screen.

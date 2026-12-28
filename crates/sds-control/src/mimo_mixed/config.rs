@@ -800,6 +800,35 @@ pub fn check(
         }
     }
     for (k, d) in cfg.drives.iter().enumerate() {
+        // What the output can make: MIMO Sine's and MIMO Shock's limit.
+        let at_most = crate::mimo_sine::config::MAX_DRIVE_V;
+        for (key, what, unit, value) in [
+            ("ceiling_vrms", "rms ceiling", "V rms", Some(d.ceiling_vrms)),
+            ("peak_v", "peak ceiling", "V peak", Some(d.peak_v)),
+            ("abort_vrms", "rms abort", "V rms", d.abort_vrms),
+            ("abort_vpk", "peak abort", "V peak", d.abort_vpk),
+            (
+                "pretest_max_vrms",
+                "identification limit",
+                "V rms",
+                Some(d.pretest_max_vrms),
+            ),
+        ] {
+            if let Some(v) = value.filter(|v| *v > at_most) {
+                r.errors.push(Item::field(
+                    "out_of_range",
+                    format!("drives[{k}].{key}"),
+                    format!(
+                        "The {what} of drive channel {} is {} {unit}, over the {} V the output \
+                         can make; set it to {} V or less.",
+                        d.channel_index,
+                        num(v),
+                        num(at_most),
+                        num(at_most)
+                    ),
+                ));
+            }
+        }
         let ok = table
             .channels
             .iter()

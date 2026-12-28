@@ -56,7 +56,7 @@
 	});
 
 	const MODELS: { key: keyof SimModels; label: string; help: string; words: Record<string, string> }[] = [
-		{ key: 'shock_plant', label: 'MIMO Shock Plant', help: 'The simulated structure a MIMO Shock run is played on. Its inputs count the enabled control and monitor rows.', words: SHOCK_PLANT_WORDS },
+		{ key: 'shock_plant', label: 'MIMO Shock Structure', help: 'The simulated structure a MIMO Shock run is played on. Its inputs count the enabled control and monitor rows.', words: SHOCK_PLANT_WORDS },
 		{ key: 'sine_structure', label: 'MIMO Sine and MIMO Mixed Structure', help: 'The simulated structure a MIMO Sine or MIMO Mixed Mode run is played on. Its inputs count every enabled row that is not a drive.', words: SINE_STRUCTURE_WORDS },
 		{ key: 'twr_structure', label: 'MIMO TWR Structure', help: 'The simulated structure a MIMO TWR run is played on; a run on the simulator needs one. Its inputs count every response it gives: its controls, then its limit channels.', words: TWR_STRUCTURE_WORDS }
 	];
@@ -94,6 +94,12 @@
 		if (await acq.useStation()) leaving = false;
 	}
 
+	/** The choice taken from the question on the way out: it is used, and the person goes on where they were going. */
+	async function useAndLeave() {
+		await use();
+		if (!acq.stationDirty && !acq.experimentalAsk) tests.fromConfigure();
+	}
+
 	async function confirmExperimental() {
 		if (await acq.confirmExperimental()) leaving = false;
 	}
@@ -123,6 +129,7 @@
 			<span id="leave-words">The station chosen here is not in use yet.</span>
 			<button class="btn ghost sm" data-testid="configure-stay" onclick={() => (leaving = false)}>Stay</button>
 			<button class="btn sm" data-testid="configure-leave-confirm" onclick={back}>Put Back and Leave</button>
+			<button class="btn primary sm" data-testid="configure-use-leave" disabled={!!useWhy || !acq.draftComplete || acq.busy !== null} title={useWhy ?? undefined} onclick={useAndLeave}>Use This Station</button>
 		</div>
 	{/if}
 

@@ -80,6 +80,7 @@
 	attrs={{ 'data-state': status?.state ?? '', 'data-phase': status?.phase ?? '', 'data-pulses': status?.pulses.fired ?? 0 }}
 	{verbs}
 	feasibility={status?.feasibility ?? null}
+	lower="To lower it: stop this run and, in Setup, lower the target's levels under Target."
 	review="The identified gain and its coherence are drawn; nothing fires until you proceed."
 	{cards}
 	{channels}

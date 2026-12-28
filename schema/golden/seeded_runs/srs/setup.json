@@ -52,7 +52,7 @@
       "compute_s": 0
     },
     "identification": {
-      "nfft": 256,
+      "nfft": 1024,
       "review": false
     },
     "limits": {
@@ -219,7 +219,7 @@
       "level_db": -20,
       "max_vpk": null,
       "vpk_cap": 0.5,
-      "nfft": 256,
+      "nfft": 1024,
       "h_floor_frac": 0.05,
       "min_mean_coherence": 0.8,
       "review": false

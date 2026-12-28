@@ -1,4 +1,7 @@
 /** The projects opened or saved lately, newest first: what Open lists so a path need not be typed again. Kept with the app's other preferences. */
+
+import { projectName } from './names';
+
 export interface Recent {
 	path: string;
 	title: string;
@@ -40,7 +43,7 @@ function keep(list: Recent[], storage: Store | null): Recent[] {
 /** `path` put first, once. */
 export function rememberProject(path: string, title: string, storage: Store | null = store(), units?: string): Recent[] {
 	// a project nobody named is told by its file
-	const said = title && title !== 'Project' ? title : (path.split(/[\\/]/).pop() ?? path).replace(/\.[^.]+$/, '');
+	const said = projectName(title, path);
 	const before = recentProjects(storage).find((r) => r.path === path)?.units;
 	const kept = units ?? before;
 	return keep([{ path, title: said, ...(kept ? { units: kept } : {}) }, ...recentProjects(storage).filter((r) => r.path !== path)].slice(0, RECENT_KEPT), storage);

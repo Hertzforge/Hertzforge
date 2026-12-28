@@ -38,6 +38,7 @@ from typing import Any
 import numpy as np
 
 from . import sparse_solve
+from .blas_pools import held
 from .sparse_solve import MEMORY_SHARE, FactorTooLarge, _gigabytes
 
 #: the relative residual |K v - lambda M v| / |(K - sigma M) v| the
@@ -183,9 +184,7 @@ def _all_blas_threads() -> Iterator[None]:
     """Every core for BLAS while LOBPCG runs: its dense steps are products
     of blocks with the model's whole size, where `fem.blas_threads` holds
     the sparse solve to a quarter of the cores for small ones."""
-    from threadpoolctl import threadpool_limits
-
-    with threadpool_limits(limits=os.cpu_count() or 1, user_api='blas'):
+    with held(os.cpu_count() or 1):
         yield
 
 

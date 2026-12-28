@@ -1,6 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { along, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
+import { along, bandEdges, keptRange, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
 import { logRange } from './logTicks';
+
+describe('the y range of a plot with alarm and abort bands', () => {
+	const bands = [
+		{ kind: 'warning' as const, x: [10, 100, 1000], lower: [0.5, 0.5, 0.5], upper: [2, 2, 2] },
+		{ kind: 'over' as const, x: [10, 100, 1000], lower: [4, 4, 40], upper: null },
+		{ kind: 'under' as const, x: [10, 100, 1000], lower: null, upper: [0.25, 0.25, null] }
+	];
+	it('takes in the edges of its bands, so a limit the legend names is on the plot', () => {
+		expect(bandEdges(bands).flat().filter((v) => v !== null).sort((a, b) => (a as number) - (b as number))).toEqual([0.25, 0.25, 0.5, 0.5, 0.5, 2, 2, 2, 4, 4, 40]);
+		expect(bandEdges(undefined)).toEqual([]);
+	});
+	it('takes in only the part of them the plot opens on', () => {
+		expect(bandEdges(bands, [10, 100]).flat()).not.toContain(40);
+	});
+});
+
+describe('the x range a rebuilt plot opens on', () => {
+	const shown = { min: 1, max: 10 };
+	it("is the data's own while nobody has zoomed, whatever the plot before it showed", () => {
+		// an empty first frame, or an earlier report's figure of the same title
+		expect(keptRange({ shown, zoomedX: false, sameTitle: true, followX: false })).toBeNull();
+	});
+	it('is the one zoomed to by hand, on the same plot only', () => {
+		expect(keptRange({ shown, zoomedX: true, sameTitle: true, followX: false })).toEqual(shown);
+		expect(keptRange({ shown, zoomedX: true, sameTitle: false, followX: false })).toBeNull();
+		expect(keptRange({ shown, zoomedX: true, sameTitle: true, followX: true })).toBeNull();
+		expect(keptRange({ shown: { min: null, max: null }, zoomedX: true, sameTitle: true, followX: false })).toBeNull();
+	});
+});
 
 describe('niceTicks', () => {
 	it('steps by 1, 2 or 5 times a power of ten and writes the decimals the step needs', () => {

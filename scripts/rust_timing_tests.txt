@@ -887,3 +887,7 @@ sds-control  lib  model_finder::hardware_tests::a_ceiling_lowered_in_the_climb_h
 sds-control  lib  model_finder::hardware_tests::a_whole_climb_runs_on_the_selected_station_and_never_on_the_simulator
 sds-control  lib  model_finder::hardware_tests::the_delay_of_a_station_is_found_again_at_each_start
 sds-control  lib  model_finder::hardware_tests::a_stream_lost_as_the_climb_begins_is_no_change_in_the_article
+
+# The spacing of the loop's ticks on an emulated LAN-XI module, counted against real time: a
+# machine that wakes its threads late counts late ticks the pacing did not make
+hertzforge-hal-lanxi  test:output  a_module_that_sends_two_blocks_at_a_time_ticks_the_loop_evenly

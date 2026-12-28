@@ -1780,6 +1780,27 @@ impl WireSine {
         );
     }
 
+    /// Where the identification starts, Hz, and what that means in words, when the
+    /// band starts under it: the setup's warning and the pre-run checks' alike.
+    pub fn under_identification(&self) -> Option<(f64, String)> {
+        let (band, fs) = (self.test.band(), self.fs_hz());
+        if !(fs > 0.0 && band.0 > 0.0 && band.1 >= band.0) {
+            return None;
+        }
+        let from = hertzforge_sine::service::sysid_burst_band(band, fs).0;
+        (band.0 < from * 0.999).then(|| {
+            let at = num(round(from, 3));
+            let words = format!(
+                "The identification covers {at} Hz and up at this rate ({} Hz), so from {} to \
+                 {at} Hz the run starts with no identified gain and relies on the servo alone. \
+                 Lower the rate to identify lower, or start the band at {at} Hz.",
+                num(fs),
+                num(band.0),
+            );
+            (from, words)
+        })
+    }
+
     fn check_limits(
         &self,
         r: &mut Report,
@@ -1842,23 +1863,9 @@ impl WireSine {
         // that the run starts with no identified gain, on the servo alone, and a sweep
         // beginning there can leave the abort band before the servo arrives (the
         // simulator aborted at 11 Hz on 10 Hz to 10 kHz at 50 kHz, 2026-12-12).
-        let fs = self.fs_hz();
-        let id_floor = hertzforge_sine::service::sysid_burst_band(band, fs).0;
-        if band_ok && fs > 0.0 && band.0 < id_floor * 0.999 {
-            r.warnings.push(Item::field(
-                "under_identification",
-                "test.band_hz.0",
-                format!(
-                    "The identification covers {} Hz and up at this rate ({} Hz), so from {} to \
-                     {} Hz the run starts with no identified gain and relies on the servo \
-                     alone. Lower the rate to identify lower, or start the band at {} Hz.",
-                    num(round(id_floor, 3)),
-                    num(fs),
-                    num(band.0),
-                    num(round(id_floor, 3)),
-                    num(round(id_floor, 3))
-                ),
-            ));
+        if let Some((_, words)) = self.under_identification().filter(|_| band_ok) {
+            r.warnings
+                .push(Item::field("under_identification", "test.band_hz.0", words));
         }
         // An abort at the ceiling aborts the run the first time the drive is held there.
         if ceiling_ok && a == c {

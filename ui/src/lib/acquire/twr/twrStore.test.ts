@@ -185,6 +185,16 @@ describe('the TWR store', () => {
 		expect(twr.status?.end?.at_s).toBeGreaterThan(rows.at(-1)!.at_s);
 	});
 
+	it("keeps none of an earlier run's rows once another run starts", async () => {
+		const { twr } = await screen();
+		await ready(twr);
+		expect(await twr.apply()).toBe(true);
+		const row = { index: 40 } as never;
+		twr.plays = [row];
+		await twr.loadPlays('another-run');
+		expect(twr.plays.map((p) => p.index)).not.toContain(40);
+	});
+
 	it('on the manual ladder: Iterate, Play once the level has gated, the level moves, each refusal by name', async () => {
 		const { twr } = await screen();
 		await ready(twr, 0.09);

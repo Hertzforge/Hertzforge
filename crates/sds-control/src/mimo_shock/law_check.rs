@@ -314,7 +314,7 @@ fn run_once(
     limit: f64,
 ) -> Result<(CaseRun, MimoShockEngine), String> {
     if !PLANTS.contains(&spec.plant) {
-        return Err(format!("no simulator plant \"{}\"", spec.plant));
+        return Err(format!("no simulator structure \"{}\"", spec.plant));
     }
     let (n_in, nd) = plant(spec.plant).dims();
     let nl = usize::from(matches!(

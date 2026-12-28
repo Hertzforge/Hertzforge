@@ -109,6 +109,40 @@ def test_what_an_event_was_said_to_have_is_carried_from_step_to_step():
     assert p['Record'].steps[-1]['params']['known_change'] == '1Z+ 2'
 
 
+def test_a_replication_uses_the_velocity_change_its_form_shows():
+    """What the form says is kept is recorded and used, of the channels it reads."""
+    from hertzforge.service import kept_values
+
+    p = service()
+    run(p, 'screen_shocks', source='Drop A', per_octave='12', derivation='Record',
+        known_change='1Z+ 2, 2Z+ 3', full_scale=2000.0 * G)
+    shown = {row[1]: row[2] for row in kept_values.rows(p, 'Record')
+             if row[0] == 'project.replicate_shock'}
+    out = acting.with_preselected(('known_change',), lambda: run(
+        p, 'replicate_shock', source='Drop A', dofs='1Z+', known_change='', derivation='Record'))
+    step = p['Record'].steps[-1]
+    assert step['params']['known_change'] == shown['known_change'] == '1Z+ 2, 2Z+ 3'
+    assert step['params']['full_scale'] == pytest.approx(2000.0 * G)
+    assert step['chosen']['known_change']['by'] == 'person'
+    assert 'in step 1' in str(said(out, 'Kept from Before'))
+    # what a person sends stands, the blank included, and is kept for the next replication
+    run(p, 'replicate_shock', source='Drop A', known_change='', derivation='Record')
+    assert p['Record'].steps[-1]['params']['known_change'] == ''
+
+
+def test_a_velocity_change_carried_to_a_replication_answers_its_finding():
+    """The finding that blocked the issue: the velocity that does not come back."""
+    p = service()
+    alone = se.replicate(p['Drop A'], p['Drop A'].shocks[0], dofs=['1Z+'])
+    real = alone.velocity['1Z+'].end_velocity
+    run(p, 'screen_shocks', source='Drop A', per_octave='12', derivation='Record',
+        known_change=f'1Z+ {real!r}')
+    run(p, 'replicate_shock', source='Drop A', dofs='1Z+', derivation='Record')
+    told = se.replicate(p['Drop A'], p['Drop A'].shocks[0], dofs=['1Z+'], known_change=real)
+    kinds = [each['kind'] for each in p['Record'].steps[-1]['quality'][0]['findings']]
+    assert ('net_velocity' in kinds) == ('net_velocity' in [f.kind for f in told.findings])
+
+
 def test_a_person_clears_what_was_carried():
     p = service()
     run(p, 'screen_shocks', **GIVEN, known_change='1Z+ 2', full_scale=2000.0 * G)

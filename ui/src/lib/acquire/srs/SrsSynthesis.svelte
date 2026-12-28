@@ -70,7 +70,7 @@
 					<button type="button" role="radio" aria-checked={s.table} disabled={locked} onclick={() => (s.table = true)} data-testid="srs-components-table">From a table</button>
 				</div>
 				{#if !s.table}
-					<p class="aq-small aq-muted">The control service places one component at each band's centre and fits their sizes to the target.</p>
+					<p class="aq-small aq-muted">The control service places one component at each band's center and fits their sizes to the target.</p>
 				{:else}
 					<table class="aq-table comps" data-testid="srs-component-table">
 						<thead>

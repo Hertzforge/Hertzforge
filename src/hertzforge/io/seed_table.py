@@ -136,8 +136,8 @@ def filled(project: Any, controls: Sequence[str], units: str,
              if dimension_of(str(rows[k].get('units') or '')) in (asked, None) or asked is None]
 
     def said(places: Sequence[int]) -> str:
-        return ('channels ' if len(places) > 1 else 'channel ') + ' and '.join(
-            str(rows[k]['index']) for k in places)
+        *most, last = [str(rows[k]['index']) for k in places] or ['']
+        return f'channels {", ".join(most)} and {last}' if most else f'channel {last}'
 
     def one_of(dof: str) -> tuple[list[int], str | None, str]:
         """The inputs a control may be, how they match, and why not one of them where not one."""

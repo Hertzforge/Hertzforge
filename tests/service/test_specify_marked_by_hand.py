@@ -289,3 +289,111 @@ def test_the_report_says_the_record_was_changed_with_the_units_of_its_window(lis
     line = next(each for each in text.split('\n') if 'Step 2' in each and 'Mark Shock' in each)
     assert f'changed `{COPY}`' in line and ' made ' not in line, line
     assert '| Stop | 3.25 s |' in text
+
+
+def stage_rows(p, title):
+    views = asked.done(p, 'derivation_stages', derivation='Record').views
+    table = next(view for view in views if view.get('title') == title)
+    return [dict(zip(table['columns'], row, strict=False)) for row in table['rows']]
+
+
+@pytest.mark.parametrize('revision', ['', 'A'])
+def test_mark_shock_opens_on_the_first_shock_and_applied_untouched_moves_nothing(listed, revision):
+    """Also at an issued revision, whose records can still be marked."""
+    p = listed
+    mark(p, 0.012, start=0.002)
+    p['Record'].revision = revision
+    was = p['Short'].shocks
+    opens = {row['Param']: float(row['Value'])
+             for row in stage_rows(p, 'Values kept from earlier steps')
+             if row['Operation'] == 'project.set_shock' and row['Object'] == 'Short'}
+    views = asked.done(p, 'set_shock', history='Short', shock=int(opens['shock']),
+                       start=opens['start'], stop=opens['stop']).views
+    np.testing.assert_allclose([(each.start, each.stop) for each in p['Short'].shocks],
+                               [(each.start, each.stop) for each in was], atol=1e-9)
+    assert not [view for view in views if view.get('title') == 'Moved off what it marked']
+
+
+def test_a_shock_moved_off_what_it_marked_is_said(listed):
+    p = listed
+    mark(p, 0.012)
+    (was,) = p['Short'].shocks
+    views = mark(p, was.stop + 0.004, start=was.stop + 0.002).views
+    (row,) = next(view for view in views if view.get('title') == 'Moved off what it marked')['rows']
+    assert row['status'] == 'warn'
+
+
+def test_mark_shock_applied_as_it_opens_sends_no_times_and_moves_nothing(listed):
+    """The shell does not send what the form opened on, so what it shows is what is used."""
+    p = listed
+    mark(p, 0.012, start=0.002)
+    was = p['Short'].shocks
+    asked.done(p, 'set_shock', history='Short')
+    np.testing.assert_allclose([(each.start, each.stop) for each in p['Short'].shocks],
+                               [(each.start, each.stop) for each in was], atol=1e-9)
+
+
+def test_a_shock_nobody_named_is_not_moved_off_what_it_marks(listed):
+    p = listed
+    mark(p, 0.012)
+    was, steps = p['Short'].shocks, len(by_hand(p))
+    moved = asked.request(p, 'set_shock', history='Short', start=0.014, stop=0.016)
+    assert moved.kind == 'refused' and 'To mark another, give it number 2' in moved.said
+    assert p['Short'].shocks == was and len(by_hand(p)) == steps
+    untimed = asked.request(p, 'set_shock', history='Short', shock=2)
+    assert untimed.kind == 'refused'
+    assert 'state the start and the stop of shock 2' in untimed.said
+    mark(p, 0.016, shock=2, start=0.014)
+    assert len(p['Short'].shocks) == 2 and p['Short'].shocks[0] == was[0]
+
+
+def test_a_record_with_every_shock_unmarked_is_not_ticked_to_be_read(listed):
+    p = listed
+
+    def ticked():
+        return next(row['Sources'] for row in stage_rows(p, 'Sources each operation opens with')
+                    if row['Operation'] == 'project.screen_shocks').split('\n')
+
+    mark(p, 0.012)
+    before = ticked()
+    assert 'Short' in before
+    asked.done(p, 'remove_shock', history='Short', shock=1)
+    assert ticked() == [name for name in before if name != 'Short']
+
+
+def test_every_shock_marked_one_at_a_time_is_kept_where_an_issue_rests_on_the_record(
+        listed, monkeypatch):
+    p = listed
+    monkeypatch.setattr(marked_sources, 'resting', lambda _p: {'Short': 'Drop, revision A'})
+    spans = [(0.0, 0.004), (0.005, 0.008), (0.009, 0.012)]
+    for start, stop in spans:
+        mark(p, stop, shock=len(p['Short'].shocks or ()) + 1, start=start)
+    (step,) = by_hand(p)
+    assert '3 shocks' in step['note']
+    for _press in range(2):
+        asked.request(p, 'bring_up_to_date', derivation='Record')
+        assert [round(each.start, 6) for each in p['Short'].shocks] == [0.0, 0.005, 0.009]
+        assert '3 shocks' in by_hand(p)[0]['note']
+    life = p['Life']
+    assert not {'source_changed', 'input_changed', 'step_stale'} & {
+        each.kind for each in open_findings(p, p['Record'], life, life.event('Release'))}
+
+
+def test_a_mark_past_the_end_of_its_record_is_a_finding_that_names_it(listed):
+    p = listed
+    mark(p, 0.012)
+    short = p['Short']
+    keep = int(np.searchsorted(short.abscissa, 0.008))
+    p['Short'] = type(short)(short.abscissa[:keep], short.ordinate[:, :keep], short.response_dof)
+    life = p['Life']
+
+    def outside():
+        return [each for each in open_findings(p, p['Record'], life, life.event('Release'))
+                if each.kind == 'mark_outside']
+
+    (each,) = outside()
+    assert '0 to 0.012 s' in each.words and 'Short' in each.words
+    assert each.severity == 'blocks' and not each.accepts
+    assert asked.request(p, 'bring_up_to_date', derivation='Record').kind == 'refused'
+    mark(p, 0.006)
+    assert not outside()

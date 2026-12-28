@@ -867,3 +867,35 @@ fn a_linear_sweep_too_fast_to_track_is_refused() {
         "{errors:?}"
     );
 }
+
+/// Tones and narrowbands that all end by themselves end the run with the last of them:
+/// where that is before the ladder is climbed, or before the time at full level is up,
+/// the setup says how long at full level there will be.
+#[test]
+fn parts_that_all_end_before_full_level_are_warned_of() {
+    // 30 s at -12 dB, 30 s at -6 dB, 300 s at full level.
+    let ends_at = |s: f64| {
+        with(|c| {
+            for p in c["parts"].as_array_mut().unwrap() {
+                if p["kind"] != "floor" {
+                    p["window"] = json!({"on_s": 0, "off_s": s});
+                }
+            }
+        })
+    };
+    let said = |s: f64| -> Vec<String> {
+        let (errors, warnings) = report(&ends_at(s));
+        assert!(errors.is_empty(), "{errors:?}");
+        warnings
+            .iter()
+            .filter(|i| i["reason"] == "part_never_plays")
+            .map(|i| i["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let never = said(60.0);
+    assert_eq!(never.len(), 1, "{never:?}");
+    assert!(never[0].contains("never reach full level"), "{never:?}");
+    let short = said(100.0);
+    assert!(short[0].contains("40 s of its 300 s"), "{short:?}");
+    assert!(said(360.0).is_empty());
+}

@@ -396,8 +396,20 @@
 		gap: var(--sp-2);
 	}
 
+	/* many plots in one pane: each keeps a height it can be read at, and the pane scrolls */
+	.panes:not(.lanes):has(> :nth-child(3)) {
+		grid-auto-rows: minmax(min(190px, 100%), 1fr);
+		overflow-y: auto;
+	}
+
 	.panes.lanes {
 		gap: 2px;
+	}
+
+	/* and so do many lanes: four controls at 700 px high had no height left for a curve */
+	.panes.lanes:has(> :nth-child(3)) {
+		grid-auto-rows: minmax(min(210px, 100%), 1fr);
+		overflow-y: auto;
 	}
 
 	.pane {

@@ -203,6 +203,18 @@ export function growsWithRun(view: Pick<SpectrumView, 'x'>): boolean {
 	return view.x.unit === 's';
 }
 
+/** The level of a specification drawn with no measurement over it: it is what the plot is of. */
+export const SPEC_LEVEL: SeriesOverride = { width: 2, dash: [], dashName: 'solid', colorVar: '--text-1', z: 4 };
+
+/**
+ * A report's plot of a specification alone: its level is the darkest line there, and not the thin
+ * gray that keeps a run's reference under the measurement.
+ */
+export function levelLook<T extends { view: SpectrumView; styles: (SeriesOverride | undefined)[] }>(looked: T): T {
+	if (looked.view.series.some((s) => s.role !== 'reference' && s.role !== 'tolerance' && s.role !== 'abort')) return looked;
+	return { ...looked, styles: looked.styles.map((s) => (s === RUN_REFERENCE ? SPEC_LEVEL : s)) };
+}
+
 /** A person's looks laid over the run's: what they chose for a line wins. */
 export function overRunLook(run: (SeriesOverride | undefined)[], own: (SeriesOverride | undefined)[]): (SeriesOverride | undefined)[] {
 	return run.map((r, i) => (own[i] ? { ...r, ...own[i] } : r));

@@ -152,18 +152,23 @@ def test_each_pulse_is_judged_at_the_level_it_was_fired_at(projects, name):
     project = projects[name]
     record = project['Run Record']
     blocks, _text = _page(project)
-    bars = _of(blocks, 'SRS deviation')
     srs, held = project['pulse_srs'], record.arrays['pulse_srs']['reference']
     controls = srs.num_records // 2
-    assert len(bars['values']) == srs.num_records
-    # each pulse's own target as the controller kept it, at the level it was fired at
+    channels = next(b for b in blocks if 'hock response spectra' in b.get('caption', '')
+                    and b.get('channels'))['channels']
+    assert sum(len(channel['responses']) for channel in channels) == srs.num_records
+    # each pulse against its own target as the controller kept it, at the level it was fired at,
+    # is the raised pulse against the full-level target
     for k in range(srs.num_records):
         control, pulse = divmod(k, 2)
         target = np.asarray(held[pulse] if held.ndim == 2 else held[pulse][control], float)
-        got = np.real(srs.ordinate[k]) / 9.80665
-        error = 20.0 * np.log10(got / target)
-        assert abs(bars['values'][k]) == pytest.approx(np.sqrt(np.mean(error ** 2)), abs=0.05)
-    assert sum('at -6 dB' in label for label in bars['labels']) == controls
+        error = 20.0 * np.log10(np.real(srs.ordinate[k]) / 9.80665 / target)
+        channel = channels[control]
+        drawn = 20.0 * (np.array(channel['responses'][pulse]['y'], float)
+                        - np.array(channel['y'], float))
+        assert np.sqrt(np.mean(drawn ** 2)) == pytest.approx(np.sqrt(np.mean(error ** 2)), abs=0.05)
+    assert sum('at -6 dB' in each['label'] for channel in channels
+               for each in channel['responses']) == controls
 
 
 @pytest.mark.parametrize('name, levels', [
@@ -176,7 +181,7 @@ def test_the_levels_a_shock_run_climbed_are_listed(projects, name, levels):
 def test_a_mimo_shock_run_has_its_verdicts_and_its_ladder(projects):
     blocks, text = _page(projects['mimo_shock'])
     assert 'NOT YET WRITTEN' not in text.split('Each Control Against Its Target')[1].split(
-        'The Plant')[0]
+        'The Structure')[0]
     pulses = _of(blocks, 'Every pulse')
     assert [row[:3] for row in pulses['rows']] == [['1', '-6 dB', 'passed'], ['2', '0 dB', 'passed']]
     assert '1 pulse at -6 dB, 1 passed; 1 pulse at 0 dB, 1 passed' in text
@@ -191,15 +196,18 @@ def test_a_run_nobody_signed_names_who_had_control(projects):
     assert rec.field_value(record, 'ran_by') == 'First Shift, who had control'
 
 
-def test_a_run_report_made_before_says_what_it_said(tmp_path):
+def test_a_run_report_made_before_says_what_it_said(tmp_path, monkeypatch):
     """An issued report is written again only while its page hashes as it did. `reports_of_runs.json`
     holds the blocks each template made at commit 777b154b9 of each golden run, with that page's
     hash: a better reading of a run is another name or a flag of a block made since. The hash is
-    made again, by what is done here, when `identity.content_hash` is of something else; the blocks
-    never are."""
+    made again, by what is done here, when `identity.content_hash` is of something else or the
+    golden run itself says something else; the blocks never are."""
     from hertzforge.core.report import Report
     from hertzforge.report.identity import content_hash
 
+    # a project of that time holds its run as it was converted then, with the frames of its first
+    # seconds at full level; one converted now has them over all of it
+    monkeypatch.setattr(run_convert, '_held_at_level', lambda *_args, **_more: None)
     with open(os.path.join(os.path.dirname(__file__), 'data', 'reports_of_runs.json'),
               encoding='utf-8') as file:
         held = json.load(file)

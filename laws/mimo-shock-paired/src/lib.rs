@@ -86,7 +86,7 @@ impl ShockMimoLaw for Paired {
             .summary(
                 "Pairs each control with one drive and, after every pulse, scales that drive's \
                  spectrum by the smoothed ratio of wanted to measured magnitude at its control. \
-                 It uses no cross path of the plant, so on a coupled structure the pairs work \
+                 It uses no cross path of the system, so on a coupled structure the pairs work \
                  against each other.",
             )
             // Which tests the law will run: a classical waveform at every

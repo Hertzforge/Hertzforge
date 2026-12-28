@@ -87,10 +87,10 @@
 
 <div class="stack">
 	<div class="aq-seg" role="radiogroup" aria-label="How the floor's reference is made">
-		<button type="button" role="radio" aria-checked={r.method === 'breakpoints'} disabled={locked} onclick={() => (r.method = 'breakpoints')} data-testid="mmix-ref-breakpoints">Breakpoints</button>
-		<button type="button" role="radio" aria-checked={r.method === 'import'} disabled={locked} onclick={() => (r.method = 'import')} data-testid="mmix-ref-import">Import</button>
+		<button type="button" role="radio" aria-checked={r.method === 'breakpoints'} disabled={locked} onclick={() => mm.setMethod('breakpoints')} data-testid="mmix-ref-breakpoints">Breakpoints</button>
+		<button type="button" role="radio" aria-checked={r.method === 'import'} disabled={locked} onclick={() => mm.setMethod('import')} data-testid="mmix-ref-import">Import</button>
 		{#if r.method === 'opened' || mm.openedReference}
-			<button type="button" role="radio" aria-checked={r.method === 'opened'} disabled={locked} onclick={() => (r.method = 'opened')} data-testid="mmix-ref-opened">From the Setup</button>
+			<button type="button" role="radio" aria-checked={r.method === 'opened'} disabled={locked} onclick={() => mm.setMethod('opened')} data-testid="mmix-ref-opened">From the Setup</button>
 		{/if}
 	</div>
 

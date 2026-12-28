@@ -21,7 +21,7 @@ import { shownNumber } from '../shownNumber';
 import { valueWords, wordsOf } from './settingWords';
 import { withoutLimits } from '../table';
 import { applyRows } from '../tableHome';
-import { canonical, marked, type SetupModule, type SetupOrigin } from './setupFile';
+import { canonical, marked, type SeedStanding, type SetupModule, type SetupOrigin } from './setupFile';
 
 /** The modules a project object can seed, in the order a person meets them. */
 export const SEED_MODULES: readonly SetupModule[] = ['random', 'sine', 'srs', 'classical_shock', 'twr', 'mixed', 'mimo_random', 'mimo_sine', 'mimo_shock', 'mimo_mixed', 'mimo_twr', 'playback'];
@@ -47,6 +47,8 @@ export interface SeedOffer {
 	refused?: string;
 	/** The revision of an issued specification it is, by the name given at issue; the object may be called something else. */
 	issued?: { specification: string; revision: string; at: string; superseded_by: string | null; label: string };
+	/** The run that brought it, by its id: it is that run's own copy of what it ran to. */
+	of_run?: string;
 }
 
 export interface SeedSet {
@@ -178,7 +180,7 @@ export function applySets(config: Config, sets: readonly SeedSet[]): Config {
 const at = (config: unknown, path: string): unknown => path.split('.').reduce((from: unknown, key) => (from as Config | null | undefined)?.[key], config);
 
 /** The numbers of a protective value, in order. */
-function numbersOf(v: unknown): number[] | null {
+export function numbersOf(v: unknown): number[] | null {
 	if (typeof v === 'number') return [v];
 	if (Array.isArray(v) && v.every((x) => typeof x === 'number')) return v as number[];
 	// a pair for each control, one after the other
@@ -196,6 +198,13 @@ export function typedForm(v: unknown): string {
 export function typedHelp(v: unknown): string | null {
 	const n = numbersOf(v);
 	return n && n.length > 1 ? `Type the ${n.length} numbers in this order with commas between, as in ${typedForm(v)}` : null;
+}
+
+/** What is still to type, with the numbers counted as the boxes ask for them: a band is two. */
+export function typeFirst(protective: readonly { path: string; value: unknown }[], untyped: readonly string[]): string {
+	const left = protective.filter((p) => untyped.includes(p.path));
+	const n = left.reduce((sum, p) => sum + (numbersOf(p.value)?.length ?? 1), 0);
+	return `Type the ${left.length < protective.length ? 'other ' : ''}${n === 1 ? 'protective number' : counted(n, 'protective number')} above first`;
 }
 
 /** Whether `text` is the protective value `v`, typed as it is shown: the same numbers, in order. */
@@ -267,7 +276,7 @@ export function tableChanges(next: readonly ChannelRow[], now: readonly ChannelR
 		const to = said(r);
 		if (!before) return [`${named(r)}: a new row. Role ${to.role}, ${to['on or off']}, ${to.input === 'none' ? 'no input' : `input ${to.input}`}, sensitivity ${to.sensitivity}, unit ${to.unit}, range ${to.range}, polarity ${to.polarity}, ${to['measured-level abort'] === 'none' ? 'no measured-level abort' : `measured-level abort ${to['measured-level abort']}`}`];
 		const from = said(before);
-		const parts = Object.keys(to).filter((k) => from[k] !== to[k]).map((k) => `${k} ${from[k]} now, becomes ${to[k]}`);
+		const parts = Object.keys(to).filter((k) => from[k] !== to[k]).map((k) => k === 'on or off' ? `${from[k]} now, will be ${to[k]}` : `${k} ${from[k]} now, becomes ${to[k]}`);
 		const shown = ['index', 'enabled', 'description', 'role', 'physical', 'units', 'sensitivity_mv_per_eu', 'range_max', 'polarity', 'abort'];
 		const more = [...new Set([...Object.keys(before), ...Object.keys(r)])].filter((k) => !shown.includes(k) && canonical(before[k as keyof ChannelRow]) !== canonical(r[k as keyof ChannelRow]));
 		parts.push(...more.map((k) => `${wordsOf(k)} ${valueWords(before[k as keyof ChannelRow], k)} now, becomes ${valueWords(r[k as keyof ChannelRow], k)}`));
@@ -357,12 +366,13 @@ export function vetSeed(
 	return {
 		refused: null,
 		changes: all.map((each) => each.line),
-		said: said.map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
+		// how long the test lasts stands above the list (`time`) and is not said in it again
+		said: said.filter((each) => !TIME.test(each.path)).map(({ label, lines, path }) => ({ label, lines: assumed && path.endsWith('.phase') ? lines.map((line) => `${line}, assumed`) : lines })),
 		unsaid: unsaid.map((each) => each.line),
 		// what the draft had and the seed's own kind of test has no use for is among the changes, taken out
 		lost: held.filter((d) => d.from !== undefined && put.some((p) => of(p)(d))).map((d) => lostWords(d, merged)),
 		added: held.filter((d) => d.from === undefined).map((d) => `${pathWords(d.path, merged)}: ${valueWords(d.to, lastOf(d.path))}`),
-		heed: [...(ctx.needs?.(ours) ?? []), ...alarmWords(ours, put, ctx.module), ...preparedWords(ours, answer.prepared ?? []), ...notHeld(answer), ...(marks.length ? [`It rests on ${marks.join(' and ')}, not on measurements alone.`] : [])],
+		heed: [...(ctx.needs?.(ours) ?? []), ...alarmWords(ours, [...answer.sets, ...answer.protective].flatMap((s) => stated(s.path, s.value)), ctx.module), ...preparedWords(ours, answer.prepared ?? []), ...notHeld(answer), ...(marks.length ? [`It rests on ${marks.join(' and ')}, not on measurements alone.`] : [])],
 		time: timeOf(answer, ctx.config),
 		...keptOf(answer, ours, markOf(answer, base)),
 		now: Object.fromEntries(answer.protective.map((p) => [p.path, typedForm(at(ctx.config, p.path) ?? null)])),
@@ -447,15 +457,26 @@ export function namesLeft(answer: SeedAnswer): SeedAnswer {
 	return { ...answer, sets: answer.sets.filter((s) => s.path !== 'specification.document' && !(plain && s.path === 'title')) };
 }
 
+/** The line of a setup's notes the control service reads a waveform's own high-pass from: what TWR's changes is said beside it. */
+const HIGH_PASSED = /^The waveform ".*" was high-pass filtered at \S+ Hz by its derivation\.$/;
+function highpassed(notes: string, answer: SeedAnswer): string {
+	const done = answer.module === 'twr' ? (answer.prepared ?? []).find((each) => each.startsWith('high-pass filtered at ')) : undefined;
+	const own = notes.split('\n').filter((line) => !HIGH_PASSED.test(line.trim()));
+	if (!done) return own.join('\n');
+	return [...own.filter((line, i) => line || i < own.length - 1), `The waveform "${answer.origin.object}" was ${done} by its derivation.`].join('\n');
+}
+
 /** What a seed writes of where it came from, in place of an earlier seed's: what the specification is where it is not issued in the notes, and the title and document of the run. */
 export function markOf(answer: SeedAnswer, config: Config): SeedSet[] {
 	const was = String(config.notes ?? '');
-	const notes = marked(was, answer.origin.standing);
+	// that it is as issued is no change to list: it goes into the notes as they are sent (`headed`)
+	const { standing } = answer.origin;
+	const notes = highpassed(marked(was, standing?.state === 'issued' ? undefined : standing), answer);
 	return [...(notes === was ? [] : [{ path: 'notes', value: notes }]), ...titleOf(answer, config), ...documentOf(answer, config)];
 }
 
 /** How the name a seed gives a run ends: one so named was written by a seed, and gives way to the next. */
-const SEEDED = /, (revision \S+|not issued)$/;
+const SEEDED = /, (revision [^\s,]+(, (superseded|changed since))?|not issued)$/;
 
 /** What a run is named by its seed: the specification by the name given at issue and its revision, or the object, said not to be issued. */
 function calledBy({ origin: o }: SeedAnswer): string {
@@ -463,9 +484,12 @@ function calledBy({ origin: o }: SeedAnswer): string {
 	return typeof revision === 'string' ? `${o.issued?.specification ?? o.object}, revision ${revision}` : `${o.object}, not issued`;
 }
 
+/** What a title says after that of a specification no longer as issued, as it says of one not issued. */
+const STATE_SAID: Partial<Record<SeedStanding['state'], string>> = { superseded: ', superseded', changed: ', changed since' };
+
 /** The title in place of one an earlier seed wrote, where the seed sets none; one the operator typed stands, and one nobody typed follows the target. */
 function titleOf(answer: SeedAnswer, config: Config): SeedSet[] {
-	const title = calledBy(answer);
+	const title = `${calledBy(answer)}${STATE_SAID[answer.origin.standing?.state ?? 'issued'] ?? ''}`;
 	return typeof config.title !== 'string' || !SEEDED.test(config.title.trim()) || config.title === title || answer.sets.some((s) => s.path === 'title') ? [] : [{ path: 'title', value: title }];
 }
 
@@ -531,6 +555,9 @@ export function alarmAtAbort(config: unknown, put: readonly string[], whole: Con
 	return [{ part: said, band, given: from('alarm_db') && from('abort_db') }, ...under];
 }
 
+/** The members a seed gives a value to, those of each part in a list one by one: a list of parts with an alarm states no abort. */
+const stated = (path: string, value: unknown): string[] => (Array.isArray(value) && value.some(isObject) ? value.flatMap((v, i) => stated(`${path}.${i}`, v)) : isObject(value) ? Object.entries(value).flatMap(([k, v]) => stated(`${path}.${k}`, v)) : [path]);
+
 /** Said once for all the parts it is true of. */
 function alarmWords(config: Config, put: readonly string[], module: SetupModule): string[] {
 	const found = alarmAtAbort(config, put);
@@ -564,7 +591,7 @@ function preparedWords(config: Config, prepared: readonly string[]): string[] {
 }
 
 /** Where each module's alarm band is typed: its setup tab. */
-export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile & Schedule', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
+export const ALARM_AT: Partial<Record<SetupModule, string>> = { random: 'Profile', sine: 'Profile', srs: 'Envelope', twr: 'Limits', mixed: 'Tones & Bands', mimo_random: 'Reference', mimo_sine: 'References', mimo_shock: 'Targets', mimo_mixed: 'Parts', mimo_twr: 'Limits' };
 
 /** The members that say how long the test lasts at its level. */
 const TIME = /(^|\.)(full_level_s|full_level_duration_s|full_level_pulses|repeats)$|^test\.end$/;
@@ -652,5 +679,5 @@ export function offerLine(o: SeedOffer, anyIssued = false): { usable: boolean; t
 		return { usable: false, text: `${o.holds}. Cannot be used: ${o.refused.slice(again.length)}` };
 	}
 	const text = `${o.holds}; fills ${o.fills}${o.tones ? `, with the tones of "${o.tones}"` : ''}`;
-	return { usable: true, text: o.issued ? `${text}. Issued: ${o.issued.label}` : anyIssued ? `${text}. Not issued` : text };
+	return { usable: true, text: o.issued ? `${text}. Issued: ${o.issued.label}` : o.of_run ? `${text}. The copy run ${o.of_run} kept of what it ran to` : anyIssued ? `${text}. Not issued` : text };
 }
