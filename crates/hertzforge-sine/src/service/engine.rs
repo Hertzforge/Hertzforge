@@ -3053,6 +3053,7 @@ impl SineProcessStep {
                     .unwrap_or(nan2)
             };
             log.write(&DisplayRow {
+                ramp: self.ramping_down,
                 t_s,
                 freq_hz: f_meas,
                 level_db: self.ladder.level_db(),

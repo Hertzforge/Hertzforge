@@ -311,9 +311,12 @@ pub fn file_reference_on_frame(
         return Err(format!(
             "the reference file has {} lines of {} Hz and the setup's grid has {lines} lines of \
              {df} Hz; build the reference on the setup's grid (sample rate {fs_hz} Hz, {n_pts} \
-             points)",
+             points), or set the setup's grid to the reference's: its sample rate over its \
+             points must be {} Hz, with at least {} points",
             r.lines(),
             r.df_hz,
+            r.df_hz,
+            2 * r.lines().saturating_sub(1),
         ));
     }
     if r.n() != controlled {
@@ -577,9 +580,7 @@ pub fn config_of(
     }
     cfg.law = law;
     cfg.frf_mode = if setup.control.frf_update {
-        FrfMode::Update {
-            blend: setup.control.frf_blend,
-        }
+        FrfMode::Update
     } else {
         FrfMode::Hold
     };
@@ -696,7 +697,7 @@ pub fn sim_sizes_words() -> String {
 /// Why the simulator cannot play a table of `inputs` by `drives`, naming the sizes it plays.
 pub fn sim_size_words(inputs: usize, drives: usize) -> String {
     format!(
-        "The simulator plays a standard plant of {} (inputs by drives), and this table has \
+        "The simulator plays a standard structure of {} (inputs by drives), and this table has \
          {inputs} inputs and {drives} drives; enable that many rows to run on the simulator.",
         sim_sizes_words()
     )
@@ -3300,11 +3301,12 @@ impl Actor {
         let kept = svc.take_kept();
         for c in &kept.law_calls {
             let with = *k.with_csd.get_or_insert(c.response_drive_csd.is_some());
+            let spectra = self.setup.control.frf_update && !svc.model_held();
             let law = c
                 .seed
                 .then(|| json!({"id": svc.law_choice().id, "values": law_values(svc)}));
             let ((name, d, arrays), line) =
-                mrec::law_call_result(k.law_seq, c, k.band, k.df, &names, with, law);
+                mrec::law_call_result(k.law_seq, c, k.band, k.df, &names, (with, spectra), law);
             k.law_seq += 1;
             k.record.put_result(&name, d, arrays, Some(line));
         }
@@ -4338,8 +4340,11 @@ impl Actor {
         // While the stop ramp runs, the readouts and plots keep the last loop at level: a
         // finished run shows what it ran, not the ramp's last frame (HMI pass, 2026-12-14: a
         // run held within 0.2 dB at full level ended reading +1.08 dB and drives at a third of
-        // their level). The report already takes the last judged loop.
-        let held = (phase == "ramping_down" || svc.state() == MimoState::Stopped)
+        // their level). The report already takes the last judged loop. An abort plays no ramp, so
+        // the loop it was judged on is the last one at level, and is shown.
+        let ramped = svc.state() != MimoState::Aborted || p.status.phase == "ramping_down";
+        let held = ramped
+            && (phase == "ramping_down" || svc.state() == MimoState::Stopped)
             && matches!(
                 p.status.phase,
                 "engaged" | "full_level" | "ramping_down" | "check_burst"
@@ -5034,6 +5039,8 @@ mod tests {
             e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 2 Hz"),
             "{e}"
         );
+        // Both ways to make them agree, the setup's grid as well as the file.
+        assert!(e.contains("1 Hz, with at least 3200 points"), "{e}");
         // The grid's spacing, with lines past the top of the grid: 1 Hz lines to 1600 Hz
         // for a run whose grid ends at 1024 Hz.
         let e = file_reference_on_frame(r.clone(), 2048.0, 2048, 24).unwrap_err();

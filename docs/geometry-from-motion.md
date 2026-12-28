@@ -1,13 +1,18 @@
 # Sensor positions from the data
 
-A test is sometimes left with its data and no record of where the accelerometers were, or with a
-geometry that holds only some of them. Infer Geometry places the sensors from the time histories
-themselves. It finds where each sensor is and how it is turned from the way the structure moves at
-low frequency, and makes a geometry with a node and a coordinate system for each sensor.
+A test is sometimes left with its data and no record of where the accelerometers were or how they
+were turned, or with a geometry that holds only some of them. Two actions read this from the time
+histories, from the way the structure moves at low frequency, and make a geometry with a node and a
+coordinate system for each sensor.
+
+| Action | Data it needs | What it gives |
+|---|---|---|
+| **Infer Geometry** | Tests that turn the structure as well as move it, such as a free structure driven by several shakers | Where each sensor is and how it is turned |
+| **Infer Orientations** | Tests that move the structure along three axes and hardly turn it, such as three tests on a vibration table | How each sensor is turned. The positions come from a geometry that holds the nodes, and a sensor in no geometry is put at the origin |
 
 This guide is written for the test engineer doing that. It covers what the data must hold, the
-preview and its settings, reading several tests together, tests on a table that only translates,
-what the data cannot give, and an example on the BARC whose answer is known.
+preview and its settings, reading several tests together, tests on a table, what the data cannot
+give, and an example on the BARC whose answer is known.
 
 ## How it works
 
@@ -25,6 +30,14 @@ unknown mix of the six motions. The mix is found from what must hold for every s
 vector, the axes of one sensor are at right angles, and the axes of one sensor pass through one
 point.
 
+The positions and turns of all the sensors are fitted to that together, from random starting
+layouts. A start that ends in a close fit has found the layout; with few channels for the number of
+sensors a second must end in the same one. Where none does, the search goes on until at least 24
+have been tried and three have ended in the same best fit, or until 96 have been tried, and the
+reading says when they did not agree. No sensor's place is taken as known in the fit, and a geometry
+that holds some of the nodes has no part in it: it gives the finished layout its size and its frame.
+Thirty tri-axial sensors take a second or two.
+
 The channels of one node are taken as one sensor. A record at `12X+`, one at `12Y+` and one at
 `12Z+` are a tri-axial sensor at node 12, and the directions are the sensor's own axes, not the
 global ones.
@@ -35,12 +48,17 @@ global ones.
   one quantity. Forces and other quantities in the same history are left out, as are rotations and
   records with no node; the preview says what was left out.
 - At least seven channels of translation. Three tri-axial sensors are the least that can be placed.
-- All six rigid motions, to place the sensors well. A free structure driven by several shakers
+- All six rigid motions, for Infer Geometry to place the sensors well. A free structure driven by several shakers
   that push different ways has them. A test that shakes along one axis usually does not; several
   such tests can be read together (see Several tests). Where six motions do not stand clear the
   sensors are placed all the same, and the reading says how far to rely on it (see Where six
-  motions do not stand clear).
+  motions do not stand clear). Infer Orientations needs the three translations and no rotation.
 - A band below the first elastic mode in which the structure is excited.
+- Small rotations, a few degrees at most, for Infer Geometry. The fit leaves out the centripetal
+  acceleration, which grows with the square of the turning rate. On simulated tests of a 0.6 m
+  structure moved at 1 to 4 Hz, rotations of 5 degrees RMS left the positions within 3 mm.
+  Rotations of 8 degrees or more gave a wrong layout, and the reading said that about a third of
+  the motion was not explained.
 
 A channel that does not move in the band is refused by name, and so is a record that holds a sample
 that is not a number. Pick the records without it and run again.
@@ -73,8 +91,9 @@ taken midway between two lines, and the reading says so: with lines 1 Hz apart, 
 at those points. When the histories have lines at different spacings, the points are those of the
 history whose lines are farthest apart, the same lines the bands of the plot are made of.
 
-The table lists each sensor: its node, the axes it measures, its position, the percentage of its
-motion that is not explained, and a note where it has one axis or its DOFs look wrong. The reading beside it gives the band, the number of lines in it,
+The table lists each sensor: its node, the axes it measures, its position, how far that position is
+expected to be off (see How far off the positions are), the percentage of its motion that is not
+explained, and a note where it has one axis or its DOFs look wrong. The reading beside it gives the band, the number of lines in it,
 the motion not explained over all channels, and what was and was not settled about the size and the
 mirror image.
 
@@ -92,6 +111,12 @@ When no band is set, it is chosen on those singular values: the lowest run of ba
 sixth is at least five times the seventh. The run has to start within three bands of
 the lowest one in which anything stands clear of the noise. A band higher up in which six motions happen to
 stand clear among the elastic modes is not taken.
+
+The run also ends where the six motions stop being the ones it started with. Near a mode the
+bending can grow past the weakest rigid motion and take its place, with six still standing clear, so
+the count alone could let the band run up close to the first elastic mode. A band ends the run when
+a direction of its six is more than 0.2, as a sine, outside the six of the first band, which is
+about what noise at a fifth of a motion does to it.
 
 Type the band's ends to set it, and press **Preview** to draw the result again. A band that is given
 is read as it is. It is checked at its low end, and the reading says so if six motions do not stand
@@ -113,13 +138,14 @@ together in the tree and run **Infer Geometry**. Every history must hold the sam
 co-spectra are summed, so each test adds the rigid motions it excited.
 
 A set of three single-axis tests, one along each axis, is the common case. On the free BARC of the
-example below each such test alone, and two together, are placed only as a guess, which the reading
-says. The three together place the sensors as accurately as one test with every drive running.
+example below each such test alone is placed only as a guess, which the reading says. The tests along
+X and Y together hold five of the six motions, and place the sensors of two and three axes. The three
+together place the sensors as accurately as one test with every drive running.
 
 Three single-axis tests place the sensors only if the rotations are in the data as well as the
 translations. A free structure driven off its center of mass rotates. A structure on a slip table
 that only translates gives three motions, and no number of such tests gives six. Those three
-still say how every sensor is turned.
+still say how every sensor is turned, which Infer Orientations reads.
 
 ## Where six motions do not stand clear
 
@@ -139,9 +165,11 @@ and three axes were placed to 10 mm at the median. The six motions are read in t
 data moves in, where the bending is least.
 
 Where the weaker motions are less than that, they are mostly what the structure does besides:
-bending in the band, or noise. A layout fitted to that is a guess. The reading says the positions
-are not to be relied on, and the directions are the ones the three strongest motions give as
-translations. The same is said when the weaker motions hold fewer than twice as many numbers as
+bending in the band, or noise. A layout fitted to that is a guess, and the reading says that its
+positions and directions are not to be relied on: the directions were fitted with the positions, and
+can be tens of degrees off. Infer Orientations reads the directions of such a test alone. A DOF
+labeled wrong can also be why, and is not named where the rotation is this weak; Infer Orientations
+names it. The same is said when the weaker motions hold fewer than twice as many numbers as
 positions fitted to them, since a layout then fits them whatever they are; nine channels are too
 few to tell.
 
@@ -151,20 +179,24 @@ whole layout, whatever is fitted to it. Rotation that is not in step with the tr
 places the sensors. Rigid Check scores any geometry, this one included, against the data
 ([`rigid-body-check.md`](rigid-body-check.md)).
 
-## Tests on a table
+## Infer Orientations
 
 A table that moves the structure along one axis gives every channel the same motion, scaled by how
 far the channel's direction is from that axis. Where the sensor sits makes no difference. Three
 such tests, one along each axis, hold the three translations and no rotation. A channel then reads
 d . a0(t) and nothing of r, so the data says how each sensor is turned and not where it is.
 
-With a geometry that holds the nodes, Infer Geometry reads the data this way when six motions do
-not stand clear and three do. Where the geometry holds every sensor, the preview says the sensors
-are turned and not placed. Its table gives the direction each channel reads along in place of a
-position, and the 3-D view draws each sensor's arrows at its node. Where it holds only some of
-them, the others are placed as well (see The sensors the geometry does not hold). With no such
-geometry the sensors are placed on the six strongest motions as above, their directions the same
-ones. One such test is one motion, and two tests are two; both are placed as a guess.
+Pick the histories of the three tests together and run **Infer Orientations**. Its table gives the
+direction each channel reads along in place of a position. The 3-D view draws each sensor's arrows
+at its node in the geometry selected with the histories, and a sensor that geometry does not hold at
+the origin. With no geometry selected every sensor would be at the origin, so the view sets them out
+on a grid to be read. **Apply** makes a geometry of every sensor, named for the first history with
+"Orientations" added: at its node where the geometry selected holds it, and at the origin where it
+does not, or where there is none. A sensor's directions do not depend on where it is, so they are as
+good at the origin as at its node.
+
+One such test is one motion, and two tests are two. Both are refused with the singular values drawn,
+as is a test that turns the structure as much as it moves it, which Infer Geometry reads.
 
 The band is the lowest run of bands in which the third strongest motion is at least five times the
 fourth. Tests with one drive each hold three motions at every frequency, the bending
@@ -183,7 +215,7 @@ nothing else given the axes of the first tri-axial sensor are taken as the globa
 image of all the directions reads the same too. It is settled by taking the tri-axial sensors as
 right-handed sets, and stays open when there is none.
 
-### With a geometry that holds the nodes
+### Against a geometry that holds the nodes
 
 A geometry that holds some of the nodes gives what the data does not. The sensors at its nodes are
 drawn at their positions there. The directions are set in its frame: of all the turns, the one is
@@ -207,46 +239,10 @@ When fewer than half of the channels agree under any one turn, the reading says 
 is not to be relied on. A geometry whose nodes are all measured in the global system, with sensors
 that are in fact turned every way, reads like this.
 
-**Apply** then makes a geometry of the sensors, those the known geometry holds each at its node's
-position and in the coordinate system the geometry measures that node in where that system is
-turned from the global axes, and the others with the axes the data gives. A channel that reads more than 15 degrees from its direction in the
-geometry is said, and the geometry made keeps the known coordinate system all the same. The span and the other mirror image have nothing to act on
-here, since the geometry gives the layout, and are refused. Without a geometry that holds the
-nodes, Apply makes the geometry of the sensors as the data placed them.
-
-### The sensors the geometry does not hold
-
-A geometry that holds some of the sensors, such as the few whose places were measured, leaves the
-others to be found. Three translations do not place them. What does is the rotation the tests have
-under their translations, which is in the motions below the three strongest. So the six strongest
-motions are read as they are with no geometry, in the lowest bands the data moves in, and the
-sensors are fitted to them with the known ones kept at their nodes. The known nodes give the frame
-and the size, and the fit looks only for where the other sensors are. A known sensor is fitted
-with the axes the three translations gave it, and is then given the coordinate system the
-geometry measures its node in.
-
-This takes three known nodes that are not in a line. With fewer, the others are turned and left
-without a place, the reading says what is needed, and Apply makes a geometry of the known nodes
-alone.
-
-The reading says what the positions found rest on, as it does without a geometry. Where the layout
-gives at least 98 % of the three weaker motions back as rigid motion, they are the body turning,
-and the positions rest on them. In the synthetic case above, three table tests with rocking of
-their own at 0.3 % of the translation, with four of the tri-axial sensors known, the other sensors
-of two and three axes were placed within 30 mm in the known geometry's frame, and every axis was
-within 0.2 degrees.
-
-Where the weaker motions are less than that, the positions of the other sensors are a guess. The
-reading and the table say so, each such sensor is put where it fits best no further along any
-axis than twice the spread of the known nodes from their middle, and its axes are the ones the
-three translations gave, which do not depend on where it is. A table that only translates, or that rocks only in step with its
-drive, is such a case: the positions are not in that data, and a geometry made from it has the
-right coordinate systems at places that are still to be measured.
-
-The table has a row for every sensor, with its position, how far its channels read from the
-geometry's directions where it holds the node, and whether it is at its node, placed from the
-data, or a guess. The reading has the band the directions were read in beside the band the
-positions were.
+The sensors it holds are given its coordinate system at the node where that system is turned from the
+global axes, and the others the axes the data gives. A channel that reads more than 15 degrees from
+its direction in the geometry is said, and the geometry made keeps the known coordinate system all
+the same.
 
 ### A table that rocks
 
@@ -255,16 +251,18 @@ rotation is not a fourth motion: it is read as part of the translation, and it t
 read. The tilt is about the rotation's share of the motion across the sensors. Rocking that adds
 3 % to the motion 0.3 m from the middle tilts the axes by one or two degrees, and leaves about 2 %
 of the motion unexplained. The reading gives the motion not explained and the tilt that goes with
-it. Above 5 % it warns. Above 15 % the three motions are not taken as translations, and the
-sensors are placed on the six strongest motions instead, which is also what happens to one free
-test that shakes along one axis and turns the structure about the other two.
+it. Above 5 % it warns. Above 15 % the three motions are not taken as translations and the reading
+is refused, as it is for one free test that shakes along one axis and turns the structure about the
+other two.
 
 Rocking that is not in step with the translation is a motion of its own. When it stands clear on
-all three axes, the six motions are there and the sensors are placed as well.
+all three axes, the six motions are there and Infer Geometry places the sensors as well. When it is
+weaker than that, Infer Geometry can still place them (see Where six motions do not stand clear).
 
 ## What the data cannot give
 
-Three things are left open whatever the data, and the reading says which were settled.
+Three things are left open whatever the data, and a fourth where no sensor has three axes. The
+reading says which were settled.
 
 The size. Every position scaled up, with the rotations scaled down by the same factor, gives the
 same data. With nothing else given, the geometry has no length unit and the two sensors farthest
@@ -277,30 +275,44 @@ The place of a one-axis sensor along its axis. Sliding it along the line it meas
 nothing it reads. It is placed on that line at the point nearest the middle of the other sensors,
 and the table says it may be anywhere along the axis.
 
+The direction of the axes, with no tri-axial sensor. Every axis of every sensor reversed at once,
+with the whole motion reversed, gives the same data. A tri-axial sensor settles it, since its X, Y
+and Z are a right-handed set. With none, the layout comes out one way or the other by chance, and
+the reading warns with a row, Direction of the axes. The positions are the same either way. With
+only one tri-axial sensor its labels are what settles it: if one of its axes is reversed, or two
+are exchanged, every other sensor comes out reversed, the layout fits, and nothing is said.
+
 A geometry that holds some of the nodes settles these. The nodes are matched by number to the
 sensors with two or three axes.
 
 | Known nodes | What they give |
 |---|---|
 | Two, or more in a line | The size |
-| Three not in a line | The size and the frame, and the sensors it holds stay as it has them |
+| Three not in a line | The size and the frame, and the sensors it holds are given as it has them |
 | Four not in a plane | The mirror image as well |
+| Three not in a line, with one or more measured in its sensor's own coordinate system | The direction of the axes |
 
-With three known nodes that are not in a line, the sensors are first turned and moved onto them,
-the one move that brings them nearest. Then every sensor the geometry holds is put at its node and
-given the coordinate system the geometry measures that node in, and the other sensors are fitted
-to the motion again with those fixed, so they are placed against the known nodes where the
-geometry has them. A node measured along the global axes keeps the axes the data gives it, since a
-geometry that gives positions alone measures every node that way and says nothing of how a sensor
-there is turned. A node measured in a cylindrical or spherical system is held to that system's
-directions at the node: radial, tangential and axial in a cylinder. To hold a sensor's
-axes, measure its node in a coordinate system of its own. The held sensors are fitted with the directions the data gives their channels,
-so a channel that the geometry has turned the wrong way does not move the other sensors; it is
-said in the notes and in the Off column of the table, as for tests on a table, and the reading
-counts how many of the held channels read within 15 degrees of their directions in the geometry.
+With three known nodes that are not in a line, the whole layout is turned, scaled and moved onto
+them, the one move that brings them nearest. Where six motions do not stand clear the positions are uncertain
+and that move would turn the layout too far, so with four known nodes that are not in a plane the
+directions of the known coordinate systems set the turn along with the positions. Then every sensor the geometry holds is given at its node
+and in the coordinate system the geometry measures that node in. The other sensors stay where the
+one move put them. A row of the reading, Known nodes, says how far from its node the data puts the
+known sensor that is farthest off, and warns when that is over 2 % of the distance between the two
+farthest sensors: the node, or the label of its sensor, may be wrong. A node the geometry has wrong
+moves the frame of the whole layout a little, and moves none of the other sensors against each
+other.
+
+A node measured along the global axes keeps the axes the data gives it, since a geometry that gives
+positions alone measures every node that way and says nothing of how a sensor there is turned. A node
+measured in a cylindrical or spherical system is given that system's directions at the node: radial,
+tangential and axial in a cylinder. Channels are compared with those directions, and one that the
+geometry has turned the wrong way is said in the notes and in the Off column of the table, as Infer
+Orientations says it. The reading counts how many of the channels compared read within 15 degrees of
+their directions in the geometry. Where the layout is a guess nothing is compared.
 
 A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
-node, or put at the node where the sensors were turned by three translations. When no node is known, type the span between the two sensors the reading names to give the
+node, and with three known nodes not in a line is put at the node. When no node is known, type the span between the two sensors the reading names to give the
 size. Select the geometry with the time histories in the tree; the form then asks whether it is the known
 geometry, the shape, or both.
 
@@ -333,9 +345,8 @@ should sit on. The model is only drawn: it takes no part in the fit, and nothing
 the geometry that Apply makes.
 
 The two can be drawn together only when the sensors are in the model's coordinates. That is so
-once a geometry holding some of the nodes, in those coordinates, has set the sensors in its frame:
-three known nodes that are not in a line for sensors placed by six motions, or the geometry that
-holds the nodes for tests on a table. With no such geometry, with a span, or with two known nodes
+once a geometry holding three of the nodes, not in a line and in those coordinates, has set the
+sensors in its frame. With no such geometry, with a span, or with two known nodes
 that give the size alone, the sensors are in a frame of their own and the model is refused. It is
 refused as well when one of the model and the known geometry has a length unit and the other has
 none.
@@ -358,18 +369,19 @@ print(found.motion.band, found.misfit, found.notes)
 made = project.geometry_from_motion('Run 1', 'Run 2', 'Run 3', known='Some Nodes')
 
 # three tests on a table: turned, not placed, and compared with the geometry's coordinate systems
-turned = project.motion_sensors('Table X', 'Table Y', 'Table Z', known='Layout')
-print(turned.turned_only, turned.agree, turned.off['12Z+'], turned.notes)
+turned = project.motion_orientations('Table X', 'Table Y', 'Table Z', known='Layout')
+print(turned.agree, turned.off['12Z+'], turned.notes)
+made = project.orientations_from_motion('Table X', 'Table Y', 'Table Z', known='Layout')
 ```
 
 ## An example with a known answer
 
-`hertzforge.demo.sensor_motion` puts fourteen accelerometers on the BARC of plates: five tri-axial,
-four with two axes and five with one, each turned its own way on its surface and three tipped off
-it. The BARC hangs free and is driven by random forces at the four bottom corners of its box. The
-responses are computed with the package's own tools (the modes, their response to the forces in
-time, and the expansion to the sensors' axes), and white noise of 0.0001 g/√Hz is added. Its first
-elastic mode is at 194 Hz.
+`hertzforge.demo.sensor_motion` puts fourteen accelerometers on the BARC of bricks: five tri-axial,
+four with two axes and five with one, each flat on an outer face with its Z+ along the outward
+normal and turned its own way about it. The BARC hangs free and is driven by random forces at the
+four bottom corners of its box. The responses are computed with the package's own tools (the modes,
+their response to the forces in time, and the expansion to the sensors' axes), and white noise of
+0.0001 g/√Hz is added. Its first elastic mode is at 191 Hz.
 
 ```python
 from hertzforge.demo import sensor_motion
@@ -388,13 +400,14 @@ tests instead.
 ## Mistakes in the DOFs
 
 A DOF labeled wrong makes a layout that no rigid sensors fit. When the first fit leaves more than
-5 % of the motion unexplained, it is looked into: the sensor that fits worst is released, each of
-its channels fitted on its own with nothing assumed from its node, and then the next worst, up to
-three. When the other sensors then fit, leaving under 1 % unexplained, the released channels' own
-lines say what is wrong, and the sensors that were labeled right are placed as if nothing were
-wrong. A fit that leaves more says nothing reliable about the released channels. When releasing up
-to three sensors does not make the rest fit, it is done again with each release also fitted from a
-few random starts, and a random start is kept only when it fits.
+5 % of the motion unexplained, it is looked into. With 18 channels or more, a layout is fitted in
+which every channel is a sensor of its own and nothing is assumed from its node. The lines it finds
+say which nodes hold channels that are not the axes of one right-handed sensor, and those sensors
+are released into their channels. With fewer channels, or where that does not settle it, the sensor
+that fits worst is released, and then the next worst, up to three. When the other sensors then fit,
+leaving under 1 % unexplained, the released channels' own lines say what is wrong, and the sensors
+that were labeled right are placed as if nothing were wrong. A fit that leaves more says nothing
+reliable about the released channels.
 
 | Mistake | What is said |
 |---|---|
@@ -424,13 +437,11 @@ Some mistakes leave a layout that fits as well as the right one, and are not fou
 - the two axes of a two-axis sensor exchanged;
 - the polarity of a one-axis sensor.
 
-Each is the same sensor turned another way. A geometry that holds the node does not show these
-when the sensors are placed by six motions, since only its position is compared. Tests that hold
-the three translations alone are compared with the coordinate systems of such a geometry, and do
-show them (see Tests on a table).
+Each is the same sensor turned another way. A geometry that measures the node in its sensor's own
+coordinate system shows them, with either action.
 
-Releasing a sensor needs twenty independent conditions left among the others (see Reading the
-result), which five tri-axial sensors give once one of them is released. With fewer the mistake is
+A released channel has four numbers to fit where a sensor has six, so releasing needs data to spare.
+Three tri-axial sensors do not have it, and four have it for two of them. With fewer the mistake is
 not named, and the reading says only that the motion is not explained by rigid sensors.
 
 ## Reading the result
@@ -438,12 +449,40 @@ not named, and the reading says only that the motion is not explained by rigid s
 The motion not explained is what is left of the six measured directions after the best layout of
 rigid sensors is fitted to them. It is a fraction of a percent on the example. When it stays above
 5 % after the DOFs were looked into, the reading warns. The cause is then something other than a
-label: a sensor on a part that moves on its own in the band, or a band that reaches into the
-bending.
+label: a sensor on a part that moves on its own in the band, a band that reaches into the bending,
+or a structure that turned more than a few degrees.
 
-A direct solution needs twenty independent conditions among the sensors. Tri-axial sensors give 6,
-11, 15, 18 and 20 for one to five of them, a sensor of two axes three more and a sensor of one axis
-one more. A set with fewer (four tri-axial sensors alone, or three and one of two axes) is fitted
-from random starting layouts instead. When those starts do not reach a close fit, the reading says
-the layout may not be the right one. Sets with no tri-axial sensor at all are the hardest to place,
-and more sensors with two or three axes settle it.
+### How far off the positions are
+
+The reading has a row, Position error, and the table a column, Expected error. Both come from the
+fit: what it leaves unexplained is taken as noise on every channel, and the error is how far noise
+of that size moves each sensor. It is one standard error. For a one-axis sensor it is the error
+across the axis, since the place along it is not in the data. The reading gives it as a part of the
+distance between the two sensors farthest apart, for a typical sensor and for the worst one, and
+warns when it is over 2 % for the typical one.
+
+It is the error of the sensors against each other. With a known geometry the frame has an error of its
+own, from the nodes it was set on, and a sensor far from them can be off by more: with four known nodes
+and weak rocking, up to about four times the error given. The row Known nodes says how well the nodes fit.
+
+In synthetic layouts from 0.1 to 3 m across, with one, two and three axes and with six clear
+motions or weak rocking, the true error of a typical sensor was mostly within a factor of two of
+the expected one, from 0.1 mm to more than 100 mm. The estimate has three limits:
+
+- It counts what looks like noise. A sensor with a wrong gain, or a known node that is not where the
+  geometry has it, adds an error it may not show.
+- With fewer than twelve channels, such as three tri-axial sensors, too little is left over to read
+  the noise from. The true error is then about three times the expected one, sometimes more, and
+  the reading says so.
+- Positions that are a guess have none, and neither has a sensor kept at its node in a known
+  geometry.
+
+Positions that rest on weak rocking can have a large expected error. That the weaker motions are the
+body turning says the positions are in the data, and the expected error says how well.
+
+### Sensors that are hard to place
+
+Sets with no tri-axial sensor, or one alone, are the hardest to place: about one start in twenty finds
+the layout of one tri-axial sensor and six of two axes, where one in three finds that of three tri-axial
+sensors. When the starts neither reach a close fit nor agree, the reading says the layout may not be
+the right one. More sensors with two or three axes settle it.

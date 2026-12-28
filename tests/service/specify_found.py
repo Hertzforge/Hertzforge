@@ -16,7 +16,8 @@ from hertzforge.core.specify_findings import SpecifyFinding
 #: seed that records no step
 READ_AGAIN = frozenset((
     'cannot_be_screened', 'not_listed', 'peak_force', 'target_missed', 'notched',
-    'not_synthesized', 'phase_open', 'limit_not_held', 'coherence_open', 'alarm_at_abort'))
+    'not_synthesized', 'phase_open', 'limit_not_held', 'coherence_open', 'alarm_at_abort',
+    'waveform_outside_band'))
 
 
 def _in_an_operation() -> bool:

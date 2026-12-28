@@ -366,7 +366,7 @@ fn main() {
     let (choice, law_factory) = factory(&setup["law"], dir, n_c);
     cfg.law = choice;
     cfg.frf_mode = if setup["update_frf"].as_bool().unwrap_or(false) {
-        FrfMode::Update { blend: 1.0 }
+        FrfMode::Update
     } else {
         FrfMode::Hold
     };

@@ -1,7 +1,7 @@
 """Tables of a project's objects, and matching two shape sets' modes.
 
 A shape set, a channel table and a set of matched
-modes each read as a table when expanded (`core.tables.table_of`), a shape
+modes each read as a table when expanded (`core.tables.table_of`), a spectrum by its values, a shape
 set's values at a choice of DOFs (`core.tables.shape_values`), and the pairs picked on a
 MAC between two shape sets are kept as a Matched Modes
 object (`Project.match_modes`). Each is an operation here, its table a
@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from hertzforge.core.matches import LOWEST_MAC
 
 from . import views as v
@@ -21,7 +23,10 @@ from .ops_project import chosen_records
 from .protocol import core_refusals, refused
 
 TABLED = Param('object', 'Object', 'enum',
-               options_from='objects:shape_set|channel_table|matched_modes')
+               options_from='objects:shape_set|channel_table|matched_modes|psd|srs|specification|'
+                            'shock_specification')
+#: the most lines of a spectrum a table lists, and the most of its channels
+MOST_LINES, MOST_CHANNELS = 200, 12
 SHAPES = Param('shapes', 'Shape set', 'enum', options_from='objects:shape_set')
 FIRST = Param('first', 'Basis', 'enum', options_from='objects:shape_set')
 SECOND = Param('second', 'Compared', 'enum', options_from='objects:shape_set')
@@ -42,10 +47,44 @@ MODE_COLUMN = Param('column', 'Column', 'string', default='description')
 DESCRIPTION = Param('value', 'Description', 'string', default='')
 
 
+def _spectrum_table(name: str, data: Any) -> dict:
+    """The values of a spectrum: a row per line, a column per channel (the autospectra alone of a
+    matrix). One of more than `MOST_LINES` lines lists, of each of as many groups of its lines,
+    the line where a channel is highest in it, which even steps would miss; the title says so."""
+    from hertzforge.core.data import Psd, autospectrum
+
+    from .waterfalls import unit_text
+
+    held = np.asarray(data.ordinate)
+    own = [k for k in range(held.shape[0]) if not isinstance(data, Psd) or autospectrum(data, k)]
+    shown = own[:MOST_CHANNELS]
+    lines, levels = np.asarray(data.abscissa, dtype=float), np.abs(held[shown])
+    kept, title = np.arange(lines.size), f'{name}, its values'
+    if lines.size > MOST_LINES:
+        # each channel against its own highest level, so a quiet one's peak counts as much
+        top = np.nanmax(np.where(np.isfinite(levels), levels, 0.0), axis=1, keepdims=True)
+        height = np.nan_to_num(levels / np.where(top > 0, top, 1.0)).max(axis=0)
+        kept = np.array([part[np.argmax(height[part])]
+                         for part in np.array_split(kept, MOST_LINES)])
+        title = (f'{name}, the highest line in each of {MOST_LINES} groups of its '
+                 f'{lines.size} lines')
+    if len(own) > len(shown):
+        title += f'; the first {len(shown)} of {len(own)} channels'
+    units = [unit_text(str(data.ordinate_dim[k])) for k in shown]
+    return v.table(title, ['Frequency [Hz]', *(
+        str(data.response_dof[k]) + (f' [{unit}]' if unit else '')
+        for k, unit in zip(shown, units, strict=True))], [
+            [f'{lines[k]:.7g}', *(f'{level:.5g}' if np.isfinite(level) else ''
+                                  for level in levels[:, k])] for k in kept])
+
+
 def _table(project: Any, name: str) -> dict:
+    from hertzforge.core.data import Psd, Srs
     from hertzforge.core.tables import table_of
 
     obj = project[name]
+    if isinstance(obj, (Psd, Srs)):
+        return _spectrum_table(name, obj)
     geometry = project.geometry_for(name) if hasattr(project, 'geometry_for') else None
     found = table_of(obj, geometry=None if geometry is None else geometry[1],
                      objects=dict(project.items()))
@@ -81,8 +120,8 @@ def describe_mode(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def view_table(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.table`: an object's table: a shape set's modes, a channel table's columns (with each
-    channel's direction on the geometry linked with it), or matched
-    modes beside both sets' parameters."""
+    channel's direction on the geometry linked with it), matched
+    modes beside both sets' parameters, or a spectrum's values by frequency."""
     return [_table(project, params['object'])]
 
 
@@ -189,8 +228,9 @@ def shape_values(project: Any, params: dict[str, Any]) -> list[dict]:
 OPERATIONS = (
     Operation(
         id='project.table', title='View Table', workspace='signals', everywhere=True,
-        summary='An object\'s table: a shape set\'s modes, a channel table\'s columns, or '
-                'matched modes beside both sets\' parameters.',
+        summary='An object\'s table: a shape set\'s modes, a channel table\'s columns, '
+                'matched modes beside both sets\' parameters, or a spectrum\'s values by '
+                'frequency.',
         params=(TABLED,), outputs=('table',), run=view_table),
     Operation(
         id='project.describe_mode', title='Describe Mode', workspace='modal',

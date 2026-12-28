@@ -28,17 +28,39 @@ DONE = {'project.tailor_controls': 'its control set chosen',
         'project.tailor_notches': 'notched to the article',
         'project.tailor_feasibility': 'held to the station',
         'project.tailor_response': 'its response predicted'}
+#: the steps of those that change the levels, or what they are levels at, to suit the article
+CHANGES = ('project.tailor_controls', 'project.tailor_reference', 'project.tailor_levels',
+           'project.tailor_notches')
+#: the steps that make a specification of levels someone types
+TYPED = ('project.create_specification', 'project.reference_from_levels')
+#: the steps by which a person moves the levels of one there is
+MOVED = tuple(f'project.{name}' for name in (
+    'edit_specification', 'set_breakpoint', 'add_breakpoint', 'remove_breakpoint',
+    'scale_specification', 'set_band_edge'))
 #: every key of what `tailoring_of` gives, in order
 KEYS = ('article', 'done', 'policies', 'series', 'inside', 'outside', 'says')
 
 
-def tailoring_of(objects: Mapping[str, Any] | None, record: DerivationRecord
-                 ) -> dict[str, Any] | None:
+def tailoring_of(objects: Mapping[str, Any] | None, record: DerivationRecord,
+                 specification: str = '') -> dict[str, Any] | None:
     """`KEYS` of a derivation; None for one tailored to no article. An issued record gives what
     was kept at its issue. `inside` is whether everything was inside the policy, and None where no
-    policy that stood was named, which `says` then says."""
+    policy that stood was named, which `says` then says. `specification` is the one to be issued,
+    the last a step made where it is left out."""
     if record.issued is not None and 'tailoring' in record.issued:
-        return record.issued['tailoring']
+        kept = record.issued['tailoring']
+        # one issued before this was read from the steps says it was tailored whatever was done
+        article = (kept or {}).get('article')
+        before = f'Tailored to {_article_said(article)}' if article else ''
+        if article and kept.get('done') and kept['says'].startswith(before):
+            done = _done_to(record, (record.specification or {}).get('name', ''), article)
+            rest = kept['says'].removeprefix(before)
+            if not done.startswith(before):
+                return {**kept, 'says': done + rest.replace(' under ', '; held to ', 1)}
+            if done.removeprefix(before) not in rest:
+                under, mark, stands = rest.partition(';')
+                return {**kept, 'says': f'{before}{under}{done.removeprefix(before)}{mark}{stands}'}
+        return kept
     objects = objects or {}
     steps = record.steps
     at = next((k for k in reversed(range(len(steps))) if steps[k]['operation'] == ATTACH), None)
@@ -70,7 +92,49 @@ def tailoring_of(objects: Mapping[str, Any] | None, record: DerivationRecord
                       for k in sorted(last.values())],
              'policies': list(policies.values()), 'series': _series(objects, record),
              'inside': None if unruled or not last else not outside, 'outside': outside}
-    return {**given, 'says': _says(given, unruled)}
+    return {**given, 'says': _says(given, unruled, _done_to(record, specification, article))}
+
+
+def _article_said(article: Mapping[str, Any]) -> str:
+    return str(article.get('design') or article['object'])
+
+
+def _led_to(record: DerivationRecord, specification: str) -> list[int]:
+    """The steps a specification came from, in order, back to the one that made it of nothing it
+    had: a step that types its levels anew leaves out what the ones before it did."""
+    steps = record.steps
+    called = {old for old, new in record.aliases.items() if new == specification} | {specification}
+    if not any(entry['name'] in called for step in steps for entry in step['produced']):
+        called = {next((entry['name'] for step in reversed(steps) for entry in step['produced']
+                        if step['operation'] != 'project.tailor_response'), '')}
+    out = []
+    for k in reversed(range(len(steps))):
+        made = {entry['name'] for entry in steps[k]['produced']}
+        if made & called:
+            out.append(k)
+            called = (called - made) | {read['name'] for read in steps[k]['reads']}
+    return out[::-1]
+
+
+def _done_to(record: DerivationRecord, specification: str, article: Mapping[str, Any]) -> str:
+    """What was done for the article to the specification itself: tailored to it by a step,
+    tailored by hand, typed, or nothing."""
+    steps, called = record.steps, _article_said(article)
+    attached = max(k for k, step in enumerate(steps) if step['operation'] == ATTACH)
+    led = _led_to(record, specification)
+    fitted = [k for k in led if steps[k]['operation'] in CHANGES]
+    after = max([attached, *fitted])
+    moved = [k + 1 for k in led if k > after and (
+        steps[k]['operation'] in MOVED or steps[k].get('by_hand'))]
+    at = f'step{"s" * (len(moved) != 1)} {", ".join(map(str, moved))}'
+    typed = next((k for k in led if steps[k]['operation'] in TYPED), None)
+    if fitted:
+        return f'Tailored to {called}' + (f', then changed by hand in {at}' if moved else '')
+    if moved and (typed is None or typed < attached):
+        return f'Tailored by hand in {at}, with {called} attached'
+    if typed is not None:
+        return f'Typed in step {typed + 1}, not tailored to {called}'
+    return f'Not tailored: no step changed the level for {called}'
 
 
 def _policy(objects: Mapping[str, Any], record: DerivationRecord, read: Mapping[str, Any]
@@ -113,14 +177,17 @@ def _series(objects: Mapping[str, Any], record: DerivationRecord) -> list[dict[s
             and any(test['event'] == record.event for test in each.tests)]
 
 
-def _says(given: Mapping[str, Any], unruled: list[str]) -> str:
-    """One sentence for a sheet."""
+def _says(given: Mapping[str, Any], unruled: list[str], done: str = '') -> str:
+    """One sentence for a sheet. `done` is what was done for the article (`_done_to`)."""
     article, policies, outside = given['article'], given['policies'], given['outside']
-    said = f'Tailored to {article["design"] or article["object"]}'
+    tailored = f'Tailored to {_article_said(article)}'
+    said = done or tailored
     standing = [each for each in policies if not each['not_standing']]
     if standing:
-        said += ' under ' + ' and '.join(
-            f'{each["name"]}, signed by {each["signed_by"]}' for each in standing)
+        # what was changed after comes after the policy it was tailored under
+        said, by_hand, where = said.partition(', then changed by hand')
+        said += (' under ' if said.startswith(tailored) else '; held to ') + ' and '.join(
+            f'{each["name"]}, signed by {each["signed_by"]}' for each in standing) + by_hand + where
     # said beside the names, wherever the tailoring is: what a policy that lets one person sign says
     said += ''.join(f'; both signatures of {each["name"]} are by the same person'
                     for each in given['series'] if len(each['signed']) == len(PHASES)

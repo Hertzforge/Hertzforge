@@ -1249,7 +1249,7 @@ def test_each_motion_is_what_the_person_marked(table):
     assert held == {'RX': {'rms': pytest.approx(np.sqrt(0.5 * 5.0 * F.size) * G, rel=1e-6)}}
     limited = [e for e in found(last(table)) if e.kind == 'limit_in_side_file']
     assert [e.channel_name for e in limited] == ['RX'] and limited[0].person_only
-    assert 'side file' in limited[0].effect and 'is not enforced' in limited[0].effect
+    assert 'side file' in limited[0].effect and 'only when the setup asks' in limited[0].effect
     reader = next(e for e in found(last(table)) if e.kind == 'transformation_reader')
     assert 'Only the random module' in reader.effect
     op = next(op for op in mimo.OPERATIONS if op.id == TABLE)
@@ -1315,7 +1315,7 @@ def test_the_folder_reads_back_with_its_matrix_and_transformation(table, tmp_pat
     held = back.response_transformation
     assert np.allclose(held.matrix, want.reference.transform.matrix, rtol=1e-12)
     assert tuple(held.row_labels) == ('X', 'Y', 'Z') and tuple(held.col_labels) == tuple(TWELVE)
-    assert any('is not enforced' in str(row) for row in views[0]['rows'])
+    assert any('only when the setup asks' in str(row) for row in views[0]['rows'])
     # and only once, and only while everything is as it was recorded
     with pytest.raises(ProtocolError, match='not empty'):
         run(table, WRITE, derivation='Record', specification=added, folder=str(folder))

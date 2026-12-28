@@ -282,6 +282,20 @@ def test_an_agents_notch_waits_for_a_person():
     assert set(p) == before
 
 
+def test_an_agent_raises_no_level_of_a_sweep_a_person_notched():
+    p = service()
+    profile, _ = to_profile(p)
+    notched, _ = made_by(p, 'notch_sine', source=profile, how='hand', center_hz=100.0,
+                         width_hz=20.0, depth_db=6.0, why='Agreed', derivation='Record')
+    before = set(p)
+    with pytest.raises(ProtocolError, match='for a person to loosen') as no:
+        run(p, 'margin_sine', agent='Helper', source=notched, margin_db=3.0, derivation='Record')
+    assert no.value.reason == 'person_only' and set(p) == before
+    # what leaves the notch as deep goes, and a person may raise it
+    made_by(p, 'sweep_sine', agent='Helper', source=notched, rate='2 oct/min', derivation='Record')
+    made_by(p, 'margin_sine', source=notched, margin_db=3.0, derivation='Record')
+
+
 def test_a_margin_on_a_notch_that_holds_a_response_says_it_no_longer_does():
     p = service()
     profile, _ = to_profile(p)
@@ -418,6 +432,31 @@ def test_several_controls_are_refused_with_what_to_do():
 
 
 # ---- answers carried from an earlier step ------------------------------------------------------
+
+
+def test_a_profile_with_no_control_named_is_written_at_the_location_of_the_event():
+    def swept_at(location):
+        p = Project('Sine')
+        p.add('Report', document())
+        p['Report'].response_dof = ['']
+        run(p, 'new_environment', name='Life')
+        run(p, 'add_environment_event', event='Rotor', kind='sine', duration_s=60.0,
+            location=location)
+        run(p, 'add_environment_source', event='Rotor', source='Report', source_class='table')
+        run(p, 'start_derivation', event='Rotor', name='Record')
+        limit, _ = made_by(p, 'limit_sines', source='Report', statistic='envelope',
+                           derivation='Record')
+        profile, _ = made_by(p, 'shape_sine', limit=limit, derivation='Record')
+        made, _ = made_by(p, 'sweep_sine', source=profile, rate='2 oct/min', derivation='Record')
+        return p, made
+
+    p, made = swept_at('12z+')
+    assert list(p[made].response_dof) == ['12Z+']
+    assert last(p)['params']['dof'] == '12Z+' and last(p)['chosen']['dof'] == {'by': 'default'}
+    # a location in words is no DOF, and the field is needed
+    with pytest.raises(ProtocolError, match='names no control point') as error:
+        swept_at('Forward deck')
+    assert error.value.detail['param'] == 'dof'
 
 
 def test_a_sweep_done_again_keeps_what_the_step_before_was_told():

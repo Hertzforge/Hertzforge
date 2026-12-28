@@ -330,10 +330,11 @@ pub fn start_outside(
     let dof = cfg.estimation.frames_per_loop as f64 * dof_per_frame();
     let mut out = Vec::new();
     for i in 0..n {
-        let (mut count, mut worst) = (0.0f64, (0.0f64, 0usize));
+        let (mut count, mut judged, mut worst) = (0.0f64, 0usize, (0.0f64, 0usize));
         for l in lines.clone() {
             let (v, r) = (got.get(l, i, i).re, g.get(l, i, i).re);
             let (hi, lo) = (tol.abort_upper[l * n + i], tol.abort_lower[l * n + i]);
+            judged += usize::from(!(hi.is_nan() && lo.is_nan()));
             if !(v > 0.0 && r > 0.0) {
                 continue;
             }
@@ -350,7 +351,7 @@ pub fn start_outside(
             }
         }
         let count = count.round() as usize;
-        if count >= cfg.protections.envelope_abort_lines.max(1) {
+        if count >= cfg.protections.envelope_abort_count(judged).max(1) {
             out.push(StartOutside {
                 control: i,
                 lines: count,

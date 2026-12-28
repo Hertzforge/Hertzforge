@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 
 #: the formats this reads, as the control service writes them
 RECORD_FORMAT = 'hertzforge-series-record/1'
@@ -465,7 +466,7 @@ def build(series: dict[str, Any]) -> Report:
                 ('Tests', ', '.join(tests)),
                 # The control service asks a policy for its writer, not its basis or its date.
                 ('Policy', ', '.join(str(part) for part in (
-                    policy.get('basis'), f'by {policy["by"]}', policy.get('at')) if part)),
+                    policy.get('basis'), f'by {policy["by"]}', when_said(policy.get('at') or '')) if part)),
                 ('Digest', series['digest']),
                 ('Loaded', _time(series['opened'])), ('Last saved', _time(series['saved'])),
                 *(('Taken up again', f'{_who(r["by"])}, {_time(r["at_unix"])}')

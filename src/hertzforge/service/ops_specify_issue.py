@@ -15,7 +15,7 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
-from hertzforge.core.data import Specification
+from hertzforge.core.data import ShockSpecification, Specification
 from hertzforge.core.derivation import (
     PEAKS_OVER,
     DerivationRecord,
@@ -65,7 +65,6 @@ from .ops_environment import (
 from .ops_sine_shock import STROKE_RATINGS
 from .ops_specify_screen import actions_open, effects_open
 from .protocol import core_refusals, of_param, refused, refusing
-from .stale_together import together
 from .station_limits import (
     DRIVE_LIMIT,
     RUNS,
@@ -166,7 +165,12 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
     the step in its place, and neither counts nor blocks."""
     name = params['derivation']
     record: DerivationRecord = project[name]
-    from .ops_specify_redo import accepting  # it reads the screens' operations
+    from .ops_specify_redo import (  # it reads these
+        accepting,
+        adds_source,
+        listed_findings,
+        removals,
+    )
 
     life = project.get(record.aliases.get(record.environment, record.environment))
     life = life if isinstance(life, Environment) else None
@@ -176,7 +180,7 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
     if of and of not in project:
         raise refused(f'{of} is not in the project')
     all_open = open_findings(project, record, life, event, of or None)
-    found, held_as_one = together(all_open)
+    found, held_as_one = listed_findings(project, record, all_open)
     blocks = sum(1 for each in found if each.severity == 'blocks')
     answers, effects = actions_open(project, record), effects_open(project, record)
     history = [[STAGE_LABELS[each.stage], each.finding,
@@ -191,8 +195,11 @@ def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
              'Yes' if accepts else 'No', '' if each.step is None else str(each.step + 1),
              *answers.get(each.finding, ('', '', '')), alike.get(each.finding, ''), each.id,
              each.words, ', '.join(str(k + 1) for k in each.steps), why_not,
-             json.dumps(offers) if (offers := offers_of(name, each, held_as_one)) else '',
-             json.dumps(opens) if (opens := opens_of(name, record, each)) else '',
+             json.dumps(offers) if (offers := offers_of(name, each, held_as_one)
+                                   + removals(project, name, record, all_open, each)) else '',
+             json.dumps(opens) if (opens := opens_of(
+                 name, record, each, '' if event is None else event['kind'])
+                                  + adds_source(project, record, each)) else '',
              json.dumps(field) if (field := field_of(record, each)) else '']
             for each in found
             for accepts, why_not in [accepting(project, record, all_open, each)]]
@@ -376,8 +383,17 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
     found.sort(key=lambda each: (each.kind == 'cannot_check', each.kind != 'peak_drive'))
     over = any(each.kind != 'cannot_check' for each in found)
     missing = any(each.kind == 'cannot_check' for each in found)
+    # a peak within every limit is no word on the drive, which stops more tests than any of them
+    unread = [] if at_drives else [
+        ('The drive in volts: it takes an FRF measured on the test article. Without one, the '
+         'test\'s own identification says the volts before the first level')]
+    if isinstance(spec, ShockSpecification):
+        unread.append('Whether the pulses of an SRS test reach this spectrum: the SRS setup says '
+                      'so, band by band, when it takes the seed')
     verdict = ('Over a limit, or short of the target' if over else
-               'Not all of it could be checked' if missing else 'Within every limit given')
+               'Not all of it could be checked' if missing else
+               'Within every limit given; the drive in volts was not checked' if unread else
+               'Within every limit given')
     def row(channel: str, title: str, measure: str, value: Any, limit: Any, within: Any,
             rms: Any, peak: Any, written: Any) -> list[str]:
         return [channel, title, 'Cannot check' if value is None else written(value),
@@ -419,6 +435,7 @@ def check_feasibility(project: Any, params: Resolved) -> list[dict]:
                 *([v.row('Drive over the limit', f'{first}. No shaker given can play it', None,
                          'fail')] if first else []),
                 v.row('Verdict', verdict, None, 'fail' if over else 'warn' if missing else 'pass'),
+                *(v.row('Not checked', each, None, 'info') for each in unread),
                 *_finding_rows([each for each in found if not first or each.kind != 'peak_drive']),
                 *v.notes(said)]),
             v.table(f'What {name} asks of the station',

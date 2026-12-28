@@ -40,6 +40,8 @@
 	const lines = $derived(typed.split('\n').map((l) => l.trim()).filter(Boolean));
 
 	function close() {
+		// what was refused was said here, and is not said again once the box is put away
+		if (tried && p.asking) p.error = null;
 		p.asking = null;
 	}
 

@@ -64,7 +64,7 @@ pub use check::{
     TWR_CHECK_VERSION, TWR_MIMO_CHECK_VERSION,
 };
 pub use choice::{ChoiceError, LawChoice};
-pub use hertzforge_mimo_laws::BuiltinMimo;
+pub use hertzforge_mimo_laws::{BuiltinMimo, FRF_UPDATES, FRF_UPDATE_PARAMS};
 pub use mimo::{
     builtin_mimo_manifest, default_mimo_choice, BuiltinMimoFactory, LawBudgets, MimoLawFactory,
     WasmMimoLawFactory, DEFAULT_MIMO_LAW_ID,

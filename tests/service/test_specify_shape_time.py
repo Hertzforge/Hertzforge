@@ -19,6 +19,7 @@ from hertzforge.core.data import Psd
 from hertzforge.core.progress import BUSY, Cancelled
 from hertzforge.service import frames, op_progress
 from hertzforge.service.ops_specify_random import suggest_breakpoints
+from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import Service, start
 
 from .conftest import next_response
@@ -258,3 +259,15 @@ def test_the_service_counts_the_advice_and_cancels_it(validate, tmp_path):
     assert 'it was cancelled; the project is as it was' in answer['error']['message']
     assert idle['result'] == {'op': None}
     assert after['id'] == 5 and ('result' in after or 'cancelled' not in str(after['error']))
+
+
+def test_a_refusal_at_the_most_overshoot_does_not_advise_more():
+    """The limit falls 180 dB in an octave. At the most a form allows, more is no way out."""
+    f = np.geomspace(100.0, 200.0, 40)
+    p = Project('Time')
+    p.add('Limit', Psd(f, (10.0 ** (-18.0 * np.log2(f / 100.0)))[None], ['1Z+'], ['1Z+'],
+                       ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz'))
+    with pytest.raises(ProtocolError) as error:
+        run(p, SHAPE, limit='Limit', shape='plateau', slopes='-3, 0, 3', max_breakpoints=4,
+            max_overshoot_db=3.0)
+    assert 'within 40 dB' in str(error.value) and 'more overshoot' not in str(error.value)

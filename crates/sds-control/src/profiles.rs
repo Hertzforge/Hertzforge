@@ -108,7 +108,7 @@ pub fn all() -> Vec<Profile> {
             id: "ramp_plateau",
             title: "Ramp and Plateau, 20 to 2000 Hz",
             summary: "+3 dB/oct from 20 to 80 Hz, flat 0.04 g²/Hz to 350 Hz, -3 dB/oct to 2000 Hz \
-                      (about 6.1 g rms), on the two-mode demo plant.",
+                      (about 6.1 g rms), on the two-mode demo structure.",
             breakpoints: table(
                 "ramp_plateau",
                 &[
@@ -127,7 +127,7 @@ pub fn all() -> Vec<Profile> {
             id: "narrowband_peak",
             title: "Broadband With a Narrowband Peak",
             summary: "Flat 0.005 g²/Hz from 20 to 2000 Hz with a 10 dB narrowband plateau at \
-                      480 to 520 Hz, on the two-mode demo plant.",
+                      480 to 520 Hz, on the two-mode demo structure.",
             breakpoints: table(
                 "narrowband_peak",
                 &[
@@ -147,7 +147,7 @@ pub fn all() -> Vec<Profile> {
         Profile {
             id: "flat_fixture_mode",
             title: "Flat 20 to 2000 Hz With a Fixture Mode",
-            summary: "Flat 0.01 g²/Hz from 20 to 2000 Hz on a plant with a third, less damped \
+            summary: "Flat 0.01 g²/Hz from 20 to 2000 Hz on a structure with a third, less damped \
                       fixture mode at 800 Hz (Q 5) beside the two demo modes.",
             breakpoints: table(
                 "flat_fixture_mode",

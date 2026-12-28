@@ -114,6 +114,49 @@ fn mimo_mixed_floor_envelope_names_the_floor_and_ramps_to_zero() {
     assert_aborted_to_zero(&svc, &e);
 }
 
+/// Requirement: the floor's envelope ends the run on the percent of the judged
+/// lines the setup gives, or on its count. With abort lines 0.05 dB about the
+/// reference the estimate's own scatter puts most lines outside, so the count
+/// alone decides: every line out is never reached, 10 lines and 10 % are.
+///
+/// Mutation: compare against `envelope_abort_lines` in `judge_floor`; the run at
+/// 100 % then ends on 10 lines.
+#[test]
+fn mimo_mixed_floor_envelope_counts_a_percent_of_the_lines_judged() {
+    let run = |percent: Option<f64>| {
+        let s = SineStructure::Linear4x4;
+        let mut cfg = two_tone_config(5.0);
+        if let MimoPartBody::Floor(f) = &mut cfg.parts[0].body {
+            f.alarm_db = hertzforge_mimo_mixed::config::PerControl::All((0.02, 0.02));
+            f.abort_db = hertzforge_mimo_mixed::config::PerControl::All((0.05, 0.05));
+        }
+        cfg.soft_start_relax_db = 0.0;
+        cfg.protections.envelope_abort_percent = percent;
+        let mut svc = service(s, cfg);
+        engage(&mut svc);
+        run_out(&mut svc, 80.0);
+        ended(&svc)
+    };
+    assert_ne!(run(Some(100.0)).name, "floor_envelope");
+    assert_eq!(run(None).name, "floor_envelope");
+    let e = run(Some(10.0));
+    assert_eq!(e.name, "floor_envelope");
+    let n: Vec<usize> = e
+        .words
+        .split_whitespace()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    // "... on control <i> was outside its abort lines on <out> of <judged> clean lines"
+    let [_, out, judged] = n[..] else {
+        panic!("{}", e.words)
+    };
+    assert!(
+        judged > 100 && out * 10 >= judged && out <= judged,
+        "{}",
+        e.words
+    );
+}
+
 /// Requirement: a floor given 0.5 s to equalize ends the run
 /// `floor_not_equalized`, naming the floor, with the drive at zero.
 #[test]

@@ -9,13 +9,15 @@
 		testid: string;
 		/** The key that turns one into the other, where the plot has one. */
 		key?: string | null;
+		/** What the hover calls what is scaled, where one choice is made for more than one axis. */
+		hover?: string;
 	}
-	let { label, log, onpick, testid, key = null }: Props = $props();
-	const axis = $derived(label.toLowerCase());
+	let { label, log, onpick, testid, key = null, hover }: Props = $props();
+	const axis = $derived(hover ?? `${label.toLowerCase()} axis`);
 </script>
 
 <div class="aq-seg sm" role="radiogroup" aria-label="{label} scale">
 	<span class="lbl">{label}</span>
-	<button type="button" role="radio" aria-checked={!log} data-testid="{testid}-linear" title="Linear {axis} axis{key ? ` (${key})` : ''}" onclick={() => onpick(false)}>Lin</button>
-	<button type="button" role="radio" aria-checked={log} data-testid="{testid}-log" title="Log {axis} axis{key ? ` (${key})` : ''}" onclick={() => onpick(true)}>Log</button>
+	<button type="button" role="radio" aria-checked={!log} data-testid="{testid}-linear" title="Linear {axis}{key ? ` (${key})` : ''}" onclick={() => onpick(false)}>Lin</button>
+	<button type="button" role="radio" aria-checked={log} data-testid="{testid}-log" title="Log {axis}{key ? ` (${key})` : ''}" onclick={() => onpick(true)}>Log</button>
 </div>

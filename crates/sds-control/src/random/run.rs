@@ -1795,6 +1795,7 @@ impl Actor {
                 .final_composite_psd
                 .as_ref()
                 .map(|c| Arc::new(band(&c.psd)));
+            self.view.control_psd_level_db = Some(st.current_level_db);
             self.view.drive_psd = rep.final_drive_psd.as_ref().map(|d| Arc::new(band(&d.psd)));
             self.view.drive_rms_v = rep.final_drive_psd.as_ref().map(|d| {
                 (d.psd.iter().filter(|p| **p > 0.0).sum::<f64>() * d.df_hz)
@@ -2428,7 +2429,10 @@ impl Actor {
                 EventKind::StateChange { .. } => None,
                 EventKind::Feasibility { overall, .. } => Some((
                     "feasibility",
-                    format!("feasibility: {overall}"),
+                    format!(
+                        "feasibility: {}",
+                        hertzforge_shaker_db::verdict_words(overall)
+                    ),
                     Some(json!({"verdict": overall.to_string()})),
                 )),
                 EventKind::OverrideAck { .. } => None,

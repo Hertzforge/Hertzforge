@@ -1152,7 +1152,6 @@
     "channels.drives.*.moving_mass_lb",
     "channels.drives.*.shaker",
     "control.frf",
-    "control.frf_blend",
     "control.level_ramp_s",
     "control.soft_start_db",
     "estimation.frames_per_loop",

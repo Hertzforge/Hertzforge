@@ -248,7 +248,7 @@ def test_a_twr_law_entry_and_its_check(validate):
     report = _text('response_laws_check_twr')['result']['report']
     assert report['tool_version'] == 'twr-check 1' and not report['recorded']
     assert [c['name'] for c in report['cases']] == [
-        'flat', 'one mode', 'station plant', 'transport delay', 'deep queue',
+        'flat', 'one mode', 'station structure', 'transport delay', 'deep queue',
         'identification error', 'measurement noise', 'anti-resonance']
     for case in report['cases']:
         validate(case, 'twrLawCheckCase')

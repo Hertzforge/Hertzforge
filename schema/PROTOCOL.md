@@ -120,8 +120,9 @@ file can have; `detail.path` gives it escaped), and `path_outside_data_root`. Th
 folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
 the data folder once every link along it is followed, a dangling one included. The analysis
 service's requests name their paths in many members, so it looks at every text at any depth:
-`path`, `folder`, `pair_path`, `paths`, `out`, `target`, `search` and `runs` are paths whenever
-they hold text (one per line or separated by semicolons), and any other text is taken for a
+`path`, `folder`, `pair_path`, `paths`, `out`, `search` and `runs` are paths whenever
+they hold text (one per line or separated by semicolons), a param of an operation is one where the
+operation declares it a path, whatever it is called, and any other text is taken for a
 path when it starts with `/`, `\`, `~`, `./`, `../` or a drive letter, or names something that
 exists from the service's working folder. `detail` is `{"method","param","path","params"}`.
 A person's requests are not checked.
@@ -178,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.5` and the analysis service `1.7`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `1.9`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -186,8 +187,9 @@ the agent listener to the analysis service, each beside what `1.0` had. The anal
 service's `1.2` added the `mimo_random.model.*` methods and event. Its `2.0` changed them:
 `mimo_random.model.acknowledge`, and a load with `untouched`, need `operator`; `acknowledged.by` is
 the name the person typed, where it was the seat's, which `acknowledged.seat` now has; and a `path`
-that is not a full path is refused. Beside that it added the `random.model.*`, `mixed.model.*` and
-`twr.model.*` methods and events. Its `2.1` added the `model_finder.*` methods and events ("Model
+that is not a full path is refused. It also took `frf_blend` out of the MIMO Random setup's `control`:
+the law averages the FRF, with settings of its own. Beside that it added the `random.model.*`,
+`mixed.model.*` and `twr.model.*` methods and events. Its `2.1` added the `model_finder.*` methods and events ("Model
 Finder"), and `test` in an open hold. No release had `1.2`: after `v0.1.54`, which had `1.1`, comes `2.0`. Its
 `2.2` added the `series.*` methods, `run.judge` and the `series.changed` event, and changed nothing
 that was there. The methods are `series.build`, `series.load`, `series.sign`, `series.decline`,
@@ -233,6 +235,23 @@ such bands is `not_judged_burst` where a resonance is in one, too many are or th
 resonances, unless it reads `changed` (`docs/article-model.md`).
 The analysis service's `1.7` adds `from_ceiling_db` to each abrupt level of the `climb` of
 `article_model.read`.
+The analysis service's `1.8` added the optional param `more` to `project.octave_bands`, which bands
+several spectra in one step, and to `project.add_environment_source`, which adds several objects in one;
+the optional member `reference_name` of a saved setup, in `project.save_setup` and
+`project.open_setup`; `edited`, and the `object` and `checksum` it was seeded from, in a saved setup's
+`origin`; and `heatmap` among the `outputs` an operation of the catalog may declare. The control
+service's `2.6` added `lines_beyond` to MIMO Random's error map; `low_err_db` and `low_band_hz` to the
+`srs` of a control's row in MIMO Shock's verdict; the check `error_floor` of a TWR hold and the warning
+`error_floor_over_gate` of a TWR setup; `highpass` in the `derived` of a TWR setup and the check
+`reference_highpass` of its hold, what the module's own high-pass does to the waveform; and the check `drive_headroom` for Classical Shock, SRS and TWR, with
+`level_db` and `abort` for the first two. Each is optional or left out where it says nothing, and
+a client written for an earlier number is unaffected by any of them. One reading did change: since `1.8`
+a bare number typed for a mass, where the inch or the foot system is shown, is read in pounds, where it
+was read in slinches or slugs. A mass sent with its unit is read as before.
+The analysis service's `1.9` added the view `scatter`, also among the `outputs` an operation of the
+catalog may declare, the optional member `element_map` of a `shape3d`, the operations
+`project.compute_element_stress`, `project.compare_element_stresses` and
+`project.orientations_from_motion`, and `find_note` in the state of a fit.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -391,7 +410,7 @@ pass band has a high edge to drag and no low one). A region with `figures` has a
 sent rounded to that many significant figures, then held inside `within`. A region with
 `"grid":{"origin","step"}` has a dragged edge stop only at `origin + k*step`, k = 0, 1, ..., as it
 is dragged and as it is sent: the points midway between spectral lines, for a band read on whole
-lines (Infer Geometry's band). An edge goes to the grid point just below the first line at or above
+lines (the band of Infer Geometry and Infer Orientations). An edge goes to the grid point just below the first line at or above
 it, the lines lying midway between grid points, and a span is at least one step wide. A span of another
 operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
 by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
@@ -644,6 +663,27 @@ smallest principal stress. Von Mises and the principal stresses are not linear i
 coordinates, so they are never summed mode by mode. `schema/golden/stress_scalars.json` holds the
 numbers the shell's formulas and the service's (`core.stress_scalars`) are both tested against.
 
+A `shape3d` may instead color elements by one value each that does not move (`element_map`), such as
+an rms stress, or the ratio of one stress to another:
+
+```
+"element_map":{"label":"RMS von Mises stress, 20 to 2000 Hz","unit":"MPa",
+          "elements":3,                            E, the elements colored
+          "triangles":{"$array":.. u32 [T,3]},     their outside faces, rows of `nodes`
+          "owner":{"$array":.. u32 [T]},           the element each face belongs to, 0 .. E-1
+          "values":{"$array":.. f32 [E]},          each element's value, in `unit`
+          "max":180.0,                             the top of the color scale, which starts at 0
+          "stated":true,                           optional: `max` was stated, not found
+          "tolerance_db":3.0,                      optional: `values` are a ratio in dB, and this
+                                                   much up or down is agreement
+          "scores":["RMS error 4.0 dB, mean +2.1 dB"]}
+                                                   optional: lines written over the legend
+```
+
+With `tolerance_db` the scale is flat steps as wide as the tolerance, to six of them each way: gray
+within it, red above, blue below. A value that is not a number is an element that was not judged,
+and it keeps the model's own gray. The colors take no light, so each one is a color of the legend.
+
 `max` holds one value for a motion and one per mode for `modes`. Von Mises and Tresca run from 0
 to `max`, a scalar that can be negative from −`max` to `max` with zero in the middle of the
 colormap, and a value past it is drawn at the end of the scale. It is the largest value over the
@@ -770,12 +810,14 @@ sets on two geometries, the cell of the largest MAC, so both sets are seen movin
  "x_values":{"$array":.. f64 [C]},          the frequency of each column
  "values":{"$array":.. f32 [R,C]},          row r, column c
  "value":{"label":"Error","unit":"dB"},
- "row_bands":[{"alarm_db":[3,3],"abort_db":[6,6]}, ...]}         one per row
+ "row_bands":[{"alarm_db":[3,3],"abort_db":[6,6]}, ...],         one per row
+ "lines_beyond":[[41,12], ...]}             per row, the lines past its alarm band and past its abort band
 ```
 
 The color breaks are each row's own alarm and abort bands. The scale is lightness-ordered so the
 bands read without hue, and hovering a cell reads its row, frequency and value. The service sends
-one column per pixel of the plot, each the line nearest the column's center.
+one column per pixel of the plot, each the line nearest the column's center; `lines_beyond` (MIMO
+Random's error map) is counted on every line, so it does not follow the width of the plot.
 
 A heatmap with no `row_bands` holds values from 0 to 1, a coherence map from the analysis service
 (`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, with `edges`
@@ -831,6 +873,25 @@ the fail color with its state written beside the row, and the ground past each t
 shaded. A row with no number keeps its name and its note. Bars grow from `baseline` (0 unless
 given), which is a kurtosis's Gaussian 3 rather than a zero no record sits at. Rows are named down
 the side and the chart is as tall as its rows, so sixty channels stay legible.
+
+**`scatter`** (a point a thing, one quantity read two ways, such as each element's stress in a test against its stress in the field)
+
+```
+{"view":"scatter","title":"...",
+ "x":{"label":"Field RMS stress","unit":"Pa","scale":"log"},
+ "y":{"label":"Test RMS stress","unit":"Pa","scale":"log"},
+ "x_values":{"$array":.. f64 [N]},"y_values":{"$array":.. f64 [N]},
+ "point":"Element","ids":{"$array":.. u32 [N]},              what one point is, and which
+ "reads":{"label":"Test over field","unit":"dB","values":{"$array":.. f32 [N]}},
+ "lines":[{"label":"Test equals field","factors":[1],"dashed":false},
+          {"label":"±3 dB","factors":[0.708,1.413],"dashed":true}]}
+```
+
+Both axes hold the same quantity, so they carry the same unit and the same scale, and the shell
+draws them over one range, on a square, with one Lin/Log choice for the two. Each of `lines` is
+drawn through the origin at every factor of x it names. `reads` is a third value the shell says
+at the point under the pointer, not finite where that point has none. On a log axis a point at
+zero has no place: the shell leaves it out and says how many it left out.
 
 **`image`** (a photo of the test)
 
@@ -1078,11 +1139,11 @@ projects downloaded from hertzforge.com and opened like any other file.
 |---|---|---|
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?,"derivation"?,"preselected"?,"ask_replace"?}` | `{"views":[view...],"project"}`; `preselected` lists the params sent whose values the form filled in and nobody touched, which a derivation records as the program's choice and not the person's (an agent's request is its own choice whatever it lists); `derivation` is `{"built_for","open"}`, the derivation a form was filled in for and the one on screen, and an operation whose form is of another one is refused; with `ask_replace` true, an operation that would do a step of the derivation again and take its place changes nothing and is refused with the reason `replaces_step` and the question as its message (`detail` is `{"step","operation","title","reads"}`): ask it, and send the request again without `ask_replace` for yes |
-| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept. The project of a connection that broke off is kept for 10 minutes, and of a page that went away (close code 1001: a reload, or a closed tab) for 1 minute; a page keeps its session across a reload |
+| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept. The project of a connection that broke off is kept for 10 minutes, and of a page that went away (close code 1001: a reload, or a closed tab) for 1 minute; a page keeps its session across a reload. Its recovery copy is offered to every other page meanwhile (`project.recovery`), and one that takes it or discards it ends the wait |
 | `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project","notes"?,"recovery"?}`, `recovery` the copies of work on that file not saved, as `project.recovery` gives them |
-| `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
+| `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, from the moment it did, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
 | `project.recover` | `{"id","action"}` | `{"project"}`: `restore` opens the copy, modified and bound to the file it is of, and what a person did in an agent's copy waits to be confirmed; `discard` removes it |
 | `project.station` | `{"name"}` | `{"name"}`: who is at the station, recorded with every choice and act until it is said again; '' for not named. A person's connection only |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?`, `"full_scale"?`, `"replaces"?` | `{"added":[name...],"project","ask"?,"notes"?}` |
@@ -1094,7 +1155,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.rename` | `{"name","to","index"?,"group"?,"solid"?,"mate"?,"mode"?}` | `{"project"}` |
 | `project.retitle` | `{"title"}` | `{"project"}`: the project's own name; its file keeps its name until saved elsewhere |
 | `project.remove` | `{"names"}` | `{"project"}` |
-| `project.rests_on` | `{"names"}` | `{"rests":[{"name","on":[words...]}],"said"}`: what in the project rests on objects about to be deleted (an environment's events, derivation steps, issued specifications, objects made from them), to ask before `project.remove`; empty when nothing does. It changes nothing |
+| `project.rests_on` | `{"names"}` | `{"rests":[{"name","on":[words...]}],"said"}`: what in the project rests on objects about to be deleted (an environment's events, derivation steps, issued specifications, objects made from them), to ask before `project.remove`; empty when nothing does. Refused, in the words `project.remove` refuses with, where the names are part of an issue and the rest of it stays. It changes nothing |
 | `project.delete_parts` | `{"parts":{name:[index,...]}}` | `{"project"}` |
 | `project.activate` | `{"geometry"}` | `{"project"}` |
 | `project.duplicate` | `{"names"}` | `{"project"}` |
@@ -1121,7 +1182,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |
 | `project.define_units` | `{"name","units":[{"side","key","unit"}]}` | `{"converted":[record...],"project"}` |
-| `project.setups` | `{}` | `{"setups":[...],"runs":[...]}`: what a test's screen can open (Test Setups below) |
+| `project.setups` | `{"origin"?}` | `{"setups":[...],"runs":[...],"origin"?}`: what a test's screen can open; with the `origin` of a setup on a screen, only what that is now (Test Setups below) |
 | `project.save_setup` | `{"name","setup","replace"?}` | `{"name","project"}` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
@@ -1255,8 +1316,12 @@ their values, that ask for it (empty where the choice is another operation). The
 `typed`, `setup` (with the saved setup's `name`), `run` (with `run_uid`, `run_id` and the
 record's `name`) or `seed` (with the analysis object's name as `object`, its SHA-256 as
 `checksum`, and what it filled as `fills`). An `origin` of any kind may carry `standing`
-(`{"state","words"}`, what the specification it was seeded from is) and `made_controls` (the
-channels a seed's channel table made controls). `project.setups` lists the saved setups (`name`,
+(`{"state","words"}`, what the specification it was seeded from is; `project.setups` and
+`project.open_setup` answer what it is now, `project.setups` that of any `origin` it is given, from the `object` and `checksum` kept beside it),
+`edited` (true when the setup was changed after the seed was taken) and `made_controls` (the
+channels a seed's channel table made controls). A setup may also carry `reference_name`, a string:
+what the stored reference its `config` gives by SHA-256 is called, left out where it is not known
+(TWR writes it). `project.setups` lists the saved setups (`name`,
 `module`, `title`, `protocol`, `origin`, `holds`) and the project's run records (`name`,
 `module`, `title`, `run_uid`, `run_id`, `outcome`, `source`, `has_config`, `holds`), and answers
 empty lists while no project is open. `project.save_setup` adds one under `name`; a name the
@@ -1464,10 +1529,12 @@ is another, else null; and
 what time, and `void`, why in words, on one that no longer holds. The entry of an object that was issued carries `issued`, one for each revision it is
 of: `environment`, `event`, `specification` (the name its revisions are listed by), `revision`,
 `derivation`, `superseded_by`, `at`, when it was issued, and `label`, all of it as a list to choose
-from says it ("Ascent, revision B, 2026-12-25, in force"). Each issued revision has an object of its
+from says it ("Ascent, revision B, 2026-12-25, in force", or "changed since issue" in place of "in
+force"). Each issued revision has an object of its
 own, one issued unchanged too. An object's name need not say its revision, since a person may rename
 it; what a screen says of a revision is read here. The offers of `project.seeds` and the `origin` of
-`project.seed` name a revision by the same members. The project's own summary carries `saved_by`,
+`project.seed` name a revision by the same members; an offer that came with a run has the run's id as
+`of_run`. The project's own summary carries `saved_by`,
 `{"agent","at","steps"}`, where an agent was the last to save its file at this station: the agent,
 when, and which steps are its own, in words.
 An article model's entry carries `refresh_of`, the hash of the model that was measured, when it is a
@@ -2027,7 +2094,9 @@ does not cover are kept when it publishes, and a new mode cannot be confirmed wh
 A suggestion is made at once, so the pending mode already has a
 frequency and damping. `fit.find` moves the pending mode to the most prominent peak left in the
 residual CMIF between `low` and `high` in Hz, the frequencies on screen (the whole range when left
-out): the zoom is the search band. `fit.move` puts the cursor at `frequency`, within the measured
+out), that is a mode: a mode fitted there explains at least 0.4 of the residual over its half-power
+width. The zoom is the search band. When none of the peaks tried is a mode it goes to the most
+prominent all the same, and the state's `find_note` says so. `fit.move` puts the cursor at `frequency`, within the measured
 range, and searches the damping there; `fit.damping` holds the damping at a fraction of critical
 (0.0001 to 0.5, as `fit.edit` takes it) until the next suggestion.
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
@@ -2068,7 +2137,9 @@ reference was scaled by every record after all (that reference no longer gives i
 also measured as responses, and is empty when fewer than two are. `negative_drive` lists the drive
 points the mode's residue is negative at, which a mode cannot have (near a node, in noise, or a
 reversed sensor), empty when none is. `drive_points` is a sentence for the drive points negative at
-most modes, whose force gauge or accelerometer looks reversed, empty when none is. `mpc` is the modal phase collinearity of the complex
+most modes, whose force gauge or accelerometer looks reversed, empty when none is. `find_note` is a
+sentence saying the peak `fit.find` went to does not look like a mode, or `""` when it does, or
+once the cursor, the indicator or the confirmed modes have changed. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its
@@ -2215,7 +2286,19 @@ true, which says what nobody is on record for, is left out as well.
 
 Accepting or discarding a drafted finding (`project.accept_finding`), accepting the chronology
 (`project.accept_chronology`) and writing a finding's fact, approval, disposition or status
-(`project.report_finding`) are open to an agent at Plan, and the service records who did each: the
+(`project.report_finding`) are open to an agent at Plan in a report that draws on no derivation. In a
+report that draws on a derivation, its record or anything it rests on, these are a person's alone, and
+so are removing a finding and changing the names authorized (`project.report_identity`): the refusal's
+reason is `person_only`. So is a request after which a report draws on no more of a derivation it drew
+on. What an agent wrote of these before the report drew on a derivation stays, and the page,
+`project.report_check` and the refusal to issue say that no person did it. An opinion an agent sends
+with `project.report_flash` is kept as the agent's, whatever name it gives. In any report, a request
+of an agent's that changes or takes out what a person is on record for writing, or sends a list
+without it, is refused with the reason `person_only`; so is one that changes or takes out what nobody
+is on record for, and one that deletes a report that holds either or that a person is on record for
+editing, or that turns off a feature (`project.report_features`) an entry of either is shown under.
+Where a person turns one off, `project.report_check` says who did, and so does the page of a report
+that draws on a derivation, until it is on again. The service records who did each: the
 agent by its installed client's name and the level it worked at, or a person, and the time. No
 param says it. A request on the loopback listener is kept as a person's, and since any program on this
 computer may connect there, the words say only "at the station, not named". It is kept in the report, saved with the project, and written in the journal's line.
@@ -2226,7 +2309,11 @@ person's. The same is kept, and said on the page, for a finding removed, each pe
 the report (`project.report_identity`), an amendment (`project.amend_report`) and each part typed on a
 flash report (`project.report_flash`). An edit by `report.operate` is kept with the report and written
 in the journal as a comment, since no verb replays it; `project.report_check` says who last made each,
-a block by its number at the time, and the page does not.
+a block by its number at the time. Who last wrote a block's text or caption is kept with the block, and
+the page of a report that draws on a derivation says it of an agent's. Words of an agent's in section 9
+that say more than that there were none keep such a report from being issued until a person writes them.
+The check also says who last wrote each part of a finding; the page says it of the fact, the approval
+or disposition, and the status.
 
 A finding or the chronology of an issued report may still be accepted, discarded, changed or removed.
 The act is recorded in the project, and its answer has a reading "Issued report" that says so: the report
@@ -2630,8 +2717,8 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded`, `record_too_long` |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
 | Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `under_identification`, `tracking_lag`; `units_column_ignored` from the import |
-| Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end) |
-| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `clip_above_ceiling` |
+| Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end; or, at the last one's `schedule.end`, tones and narrowbands that all end before the schedule does, so that full level is cut short or never reached) |
+| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `error_floor_over_gate`, `clip_above_ceiling` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
 | Recorder | `out_of_range`, `not_power_of_two`, `row_not_recorded`, `frf_same_row`, `no_input_channel` | `drive_channel_present` |
 
@@ -3180,7 +3267,8 @@ that was edited is refused `record_altered`.
 - `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
-  `stopped` or `left_out`; `detail` what it came to, in words.
+  `stopped` or `left_out` (of a series that has ended, `stopped` is the step it ended at and `left_out`
+  each after it that was not run); `detail` what it came to, in words.
 - `same_person`, the words that both signatures are by one person, or null. Where the policy's
   `two_people` is not `not_required`, a second signature under the first one's name is refused
   `same_person`; capitals and spaces do not tell two names apart.
@@ -3233,7 +3321,9 @@ answers `{"path"}`, what `series.load` takes. A folder that is there is never wr
 checked whole before a file is written: a member that is not known, a setup the station cannot read or
 whose checks warn, which would stop the series,
 an article model that is not the one named, or anything `series.load` would refuse is `bad_plan`, with
-all of it in `problems`. It signs, loads and plays nothing.
+all of it in `problems`. It signs, loads and plays nothing. A plan whose `name` is empty is never built,
+and is answered with everything else that would keep it from being built: a screen asks so before it says
+that a plan is ready.
 
 **The list.** `series.list` answers `{"prepared", "saved", "models", "data_folder"}`, the latest 50 of each and
 the path of the service's data folder. A `path` in it, and in the answer of `series.build`, is relative to
@@ -4367,7 +4457,8 @@ line per pulse fired) and `law` (the law's calls that were not used). The log st
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
-name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+name and its role, "Bench agent (controller)"; in a run whose setup names its `operator`, a person in
+control after that name, "A. Person at Shell (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
 control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
 limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a
@@ -4405,13 +4496,15 @@ identification is done.
 | Code | Module | Finds | `values` |
 | --- | --- | --- | --- |
 | `uncorrected_lines` | Random | Control lines whose identified gain is under the trust gate's gain floor (`control.trust_h_floor_frac` of the band's peak gain): the controller seeds such a line as if its gain were the floor and never corrects it, so it runs under its reference for the whole run. A warning when there is any | `control_lines`, `lines`, `bands_hz` (`[lo, hi]` ranges), `shortfall_db` (`least`, `worst`: how far under the reference those lines run), `no_gain_lines`, `gain_floor_frac`, `coherence_held_lines` (held for low coherence only, which the loop may release; counted, not warned), `trust_coherence` |
-| `drive_headroom` | Random, Sine, Mixed Mode | The drive the identification predicts at full level (Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain; Mixed Mode: the peak of the summed drive, the random part's rms (the floor, and each narrowband where its motion needs the most) at the crest factor plus each tone's peak where its motion needs the most, on the lines the identification is trusted on) against the drive ceiling. A warning over it, and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null). Mixed Mode warns apart when the prediction reaches the drive abort, since a commanded peak there ends the run | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz`; Mixed Mode adds `random_vrms`, `tones_vpk`, `crest_factor` and `abort` |
+| `drive_headroom` | Random, Sine, Mixed Mode, Classical Shock, SRS, TWR | The drive the identification predicts at full level (Classical Shock and SRS: the largest pulse of the schedule, volts peak, with a warning over the drive abort, where the run would stop before its first pulse; Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain; Mixed Mode: the peak of the summed drive, the random part's rms (the floor, and each narrowband where its motion needs the most) at the crest factor plus each tone's peak where its motion needs the most, on the lines the identification is trusted on; TWR: the peak of the drive its core works out from the reference and the identification) against the drive ceiling. A warning over it (a TWR run on an automatic schedule then ends at proceed before it plays anything, and one stepped by hand is refused the move to full level), and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null). Mixed Mode warns apart when the prediction reaches the drive abort, since a commanded peak there ends the run | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz`, and `identified_from_hz`, with a warning, when the band starts under what the identification covers (configure's `under_identification`); Mixed Mode adds `random_vrms`, `tones_vpk`, `crest_factor` and `abort`; Classical Shock and SRS add `level_db` and `abort` |
 | `target_jump` | Sine | Every move between two control ticks where the profile's target changes by more than 1 dB (a step across a table break, a sweep across a steep row): the controller scales the drive by the targets' ratio and re-opens the settle window, so what arrives first is off the new target by the plant's own change in gain, which the identification predicts. A sweep is read whole, however long, at the run's realized tick (`tick_frames / fs_hz`): its ticks follow the sweep's law in closed form, and the moves that can change the target by more than 1 dB are those beside a profile row, a band edge or the start. A warning when that arrival is over the alarm band's upper side, or when the identification does not cover the move | `jump_threshold_db`, `jumps` (each `from_hz`, `to_hz`, `target_change_db`, `arrival_db`, null when it cannot be predicted, `alarm_db`) |
 | `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). The classical law does not drive those lines at all (its first drive and every correction touch only the trusted lines), so the pulse is missing that energy. A warning when the run holds, or when 5% or more of the energy is on lines it does not trust; the message names the lines that hold the most of it, or the span it is spread over when no line stands out | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
 | `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the value the identification's mean coherence must reach for the run to go on (the service has no trust value line by line, so that hold is read band by band). The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `mean_coherence_hold` |
 | `tone_products` | Mixed Mode | Every harmonic (`2f`) of a tone that stands still, and every sum, difference and third-order product (`2a - b`) of two that stand still and play together, whose line (line `k` at `k df`) lies inside the floor's band and outside every span left out of its average. Distortion puts energy there that the floor law sees as floor; where it is over the floor's reference the law cannot take it out. Each is taken at an assumed level under the tone it comes from (the weaker of two): 20 dB for a harmonic, sum or difference, 30 dB for a third-order product. A warning when one at that level would put its line past the floor's alarm band (its upper side); otherwise information | `products` (each `hz`, `line_hz`, `of_hz` (the tones; for a third-order product the first is the one doubled), `kind` `harmonic`, `sum`, `difference` or `third_order`, `tone_over_floor_db`: how far the tone stands over the floor's reference on that line, rms against rms, `product_over_floor_db`: the product at its assumed level against the reference, `past_alarm`), `assumed_db` (`second_order`, `third_order`), `alarm_db`, `moving_pairs` (pairs with a sweeping tone, counted, not checked), `line_spacing_hz` |
 | `drive_resolution` | Sine | Each rung of the schedule whose drive, at the identified gain, would be under one step of the drive output somewhere in the band (the lowest drive the rung needs: the target over the identified gain on the lines the controller trusts). The output cannot make it there: a sweep reaching it stops on the abort band and a move down to the rung is refused. A warning when any rung is; reported only then, and never on a station that reports no step (the simulator) | `step`, `levels_db`, `predicted` and `at_hz` (the highest such rung's drive and where), `unit` (`V pk`) |
-| `none_apply` | TWR; classical and SRS shock with no identification to read | No check applies: a replication's drive is predicted only once the law is seeded, and a pulse run without a closed loop has no identification to check against | `{}` |
+| `error_floor` | TWR | The least rms error the run can reach, `100 sqrt(1 - coverage)`, where `coverage` is the share of the reference's energy on the lines it corrects (the correction band, the reference floor and the identification's coherence), against the gate. A warning when it is over the gate: no play can pass | `error_floor_pct`, `gate_pct`, `coverage`, `band_hz` |
+| `reference_highpass` | TWR | What `prep.highpass_hz` does to the reference: its peak and its rms either side of the filter, from the run's own preparation. The error of a play is taken against the filtered waveform, so it does not show this. A warning when either changes by 5 % or more; information otherwise, and where no high-pass is set | `corner_hz` (null where none is set), `peak` and `rms` (each `[before, after]` in the reference's unit, or null), `already_hz` (the corner the setup's notes say the waveform's own derivation filtered it at, or null) |
+| `none_apply` | Classical and SRS shock with no identification to read; TWR when its identification did not pass | No check applies: a pulse run without a closed loop has no identification to check against | `{}` |
 
 These `checks` are not TWR's `derived.feasibility.checks`, which configure returns: that list is the
 section's kinematic ceilings (`name`, `value`, `limit`, `pass`), known before anything drives; the
@@ -4710,7 +4803,7 @@ the most, `{"mode","f_before_hz","f_after_hz","shift_percent"}`, and null otherw
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
 | `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64 to 1,048,576), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
-| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
+| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (the law is given each loop's own spectra at full level and measures the FRF from them, by its own settings; refused `law_holds_frf` for a law whose `needs` does not list `loop_spectra`, with the warning `frf_updates_too_few` when the law's `frf_updates` loops are fewer than 5 frames per drive); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
 | `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}`, `{"kind":"dt9837"}` or `{"kind":"lanxi"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
@@ -4816,8 +4909,8 @@ alarm, faults or prediction.
 
 `labels` and `drive_labels` name what the indexes count: the controlled quantities (control
 channels, or degrees of freedom under virtual control) and the drives. `control_error_db` is
-each controlled quantity's rms over the band against the reference's, in dB (empty before the
-first loop). `gates` is null until identification has measured them. `caps` is each drive's
+each controlled quantity's rms over the band of its lines' errors in dB, a size with no sign (empty
+before the first loop). `gates` is null until identification has measured them. `caps` is each drive's
 cap factor this loop (1 when the core did not hold it down). While the stop ramp runs, and
 once the run has ended, `control_error_db`, `drive_rms_v`, `caps` and `alarm` keep the last loop
 at level, and the display quantities keep that loop's spectra: a stopped run shows what it ran,
@@ -5485,7 +5578,7 @@ SRS shock has no trains and no gunfire bursts: every pulse is a synthesized puls
 | `target` | (required) | The target SRS, g: `{"kind":"flat","accel_g"}` (every band the same, above 0, at most 1000000), or `{"kind":"breakpoints","points":[[frequency_hz, accel_g], ...]}`, at least two points, frequencies strictly ascending, both above 0, joined by straight lines on log-log axes and covering the band grid from `f_lo_hz` to its top centre (`srs.target.import` reads such a table from a file) |
 | `bands` | (required: `f_lo_hz`, `f_hi_hz`) | The band grid every spectrum is on: centres from `f_lo_hz` up to the first centre at or above `f_hi_hz`, that top centre below half the rate; `bands_per_octave` centres an octave (default 3; a whole number from 1 to 24), and the quality factor `q` every SRS is computed at (default 10, above 0.5, at most 100) |
 | `synthesis.engine` | `wavsyn` | `wavsyn`: odd-half-cycle wavelets, at rest at both ends by construction. `seds`: damped sines with the compensating terms that bring the composite to rest |
-| `synthesis.components` | null: one per band | The component table to start from: `{"engine","rows":[...]}` (`srs.table.import` reads one from a file), 1 to 512 rows. A `wavsyn` row is `{"freq_hz","amplitude_g","half_cycles","delay_s"}` (`half_cycles` odd, at least 3; `delay_s` default 0); a `seds` row is `{"freq_hz","amplitude_g","zeta","delay_s","polarity"}` (`zeta` above 0, `polarity` `positive` (the default) or `negative`). Its `engine` is `synthesis.engine` |
+| `synthesis.components` | null: one per band, a wavelet of 5 half cycles at 3 bands an octave or fewer and more of them on a finer grid (9 at 6, 13 at 12, 17 at 24), so a component is no wider than the bands ask | The component table to start from: `{"engine","rows":[...]}` (`srs.table.import` reads one from a file), 1 to 512 rows. A `wavsyn` row is `{"freq_hz","amplitude_g","half_cycles","delay_s"}` (`half_cycles` odd, at least 3; `delay_s` default 0); a `seds` row is `{"freq_hz","amplitude_g","zeta","delay_s","polarity"}` (`zeta` above 0, `polarity` `positive` (the default) or `negative`). Its `engine` is `synthesis.engine` |
 | `synthesis.max_iters`, `tol_db`, `max_gain_db_per_iter` | 50, 1.5, 3 | The offline synthesis that fits the table to the target before any station: at most `max_iters` passes (1 to 1000), done when every band is within `tol_db` (above 0, at most 20), each pass moving a component at most `max_gain_db_per_iter` (above 0, at most 20). It does not set the run's law |
 | `envelope` | ±3 dB alarm; abort 9 dB under, 6 dB over | The tolerance on every band, judged against the target at the level fired: `alarm_db` and `abort_db` as `[under, over]`, the dB a band may sit under and over the target (each above 0, at most 60, the abort at least as wide as the alarm on each side), or `per_band`, one `{"alarm_db","abort_db"}` per band in place of both. A band outside the abort band aborts the run (`envelope`); outside the alarm band it alarms |
 | `acquisition.fs_hz` | 51200 | The rate requested of the station, 1000 to 204800 Hz; the run reports the rate it ran at |
@@ -5496,7 +5589,7 @@ SRS shock has no trains and no gunfire bursts: every pulse is a synthesized puls
 | `identification.excitation` | `shaped` | `shaped`: the synthesized pulse, which puts the identification's energy where the test drives. `standard_pulse`: a short broadband pulse |
 | `identification.level_db` | -20 | The burst's level under the full-level synthesis, dB (below 0, at least -60) |
 | `identification.max_vpk` | null: a tenth of the drive ceiling | The burst's peak in volts is at most this (above 0, at most the drive ceiling); a burst over it is scaled down to it |
-| `identification.nfft` | 1024 | The block the gain is estimated in (a power of two, 64 to 65536) |
+| `identification.nfft` | 1024 | The block the gain is estimated in (a power of two, 64 to 65536): its lines are the station rate over it apart. A `shaped` burst is averaged over windowed blocks; `standard_pulse` is read whole, one pulse at a time, each pulse and the ring-out after it with no window over them, and averaged over at least 8 pulses |
 | `identification.h_floor_frac` | 0.05 | The identified gain is floored at this fraction of its in-band peak before the seed divides by it (above 0, at most 1) |
 | `identification.min_mean_coherence` | 0.8 | A mean in-band coherence under it holds the run (`held`), 0 to below 1 |
 | `identification.review` | true | Hold for the operator after identification (`review`) |
@@ -5574,7 +5667,7 @@ lengths before anything is synthesized, so a grid far under a hertz is refused a
 input to measure one from), `no_control_channel`, `no_drive_channel`, `extra_drive_channels` (more
 than one enabled drive row, as in Classical Shock), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `synthesis_not_converged`
-(the offline fit did not reach `tol_db`; the run's law refines from there).
+(the offline fit did not reach `tol_db`: how many bands are out, the worst of them, and that the run may stop without converging).
 
 ### Running an SRS Shock Test
 
@@ -5870,7 +5963,11 @@ target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
 figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
 whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
-would hold the run `unreachable_target`; the message says why and what to change).
+would hold the run `unreachable_target`; the message says why and what to change);
+`record_too_long` at `target` (an SRS target with no table of its own, whose wavelets of the half
+cycles usual for the band spacing would run past the record: the run takes the most that fit, down
+to 5, each starting a whole number of cycles after the one above it, and the message says how many.
+Where not even 5 fit it is the error, and the message names what would).
 
 ### Running a MIMO Shock Test
 
@@ -6037,7 +6134,8 @@ played, one trace each, `Drive` *n*). Every per-channel view carries `channel`, 
   rms duration against the target's, reported (a stated tolerance of 1 dB and 10% gives a
   warning, never a failure); `velocity_ips` and `displacement_pk_pk_in` through the pure
   integrator; `predicted_peak_ratio` the prediction before the fire; `srs` for an `srs` target
-  `{"worst_err_db","worst_band_hz","bands","passed_bands"}`, else null.
+  `{"worst_err_db","worst_band_hz","bands","passed_bands"}`, else null; `low_err_db` and `low_band_hz`,
+  when sent, are the band lowest against the target, where `worst_err_db` is one over it.
 - `over_test_db` is the worst over every control; `global_srs_error_db` the energy-weighted SRS
   error over every control (MIL-STD-810H Method 527.2 Annex C; the joint verdict with `verdict`
   `global`, else shown only; null for a `waveform` target); `arrival_spread_s` the latest control
@@ -6591,7 +6689,8 @@ and `time`, and `points` only for `time`. In `sine.data` each plot is
 for `response`, `phase` and `time` and null for the rest. Plots against frequency are on the run's sweep grid (256 log-spaced
 points across the band the station adopted, with its exact ends) in a sweep or a step test,
 and hold the latest tick at each point, a measured series carrying only the points the run
-has reached; in a dwell or a resonance search they are against time, the station time of the
+has reached, with `x_home` the grid's ends where no other line spans it (`drive`, `response`,
+`phase`, `thd`); in a dwell or a resonance search they are against time, the station time of the
 last 60 s, at most 1200 points.
 
 | `quantity` | Views | What they show |
@@ -7256,10 +7355,14 @@ report, and a configuration that cannot be read at all `config_unreadable`, as i
 controller does not read (a misspelt `peak_V` in a drive), located by its path (`drives[0].peak_V`)
 rather than taken for its default; a null member is the default and is taken.
 
-Two members of the controller's configuration are worth naming. Each drive's `abort_vpk` is the
+Three members of the controller's configuration are worth naming. Each drive's `abort_vpk` is the
 peak at which the run aborts `drive_vpk`; absent, it is the drive's peak ceiling (`peak_v`) plus
 1 dB, and it must be above that ceiling. `level_ramp_s` (default 0.5) is the ramp of a level
-change.
+change. `protections.envelope_abort_percent` (above 0, at most 100) is the percent of the lines
+judged on a control that, outside the floor's abort lines in one loop, end the run
+`floor_envelope`, rounded up and at least 1. A configuration without `protections` takes 10; one
+whose `protections` leave the percent out aborts on `envelope_abort_lines`, a count, which beside a
+percent is 10 or refused.
 
 ### Running a MIMO Mixed Mode Test
 
@@ -8395,6 +8498,8 @@ parameter for a wrong shape (`reference.sha256` that is not 64 lowercase hexadec
 - `feasibility`: the kinematics against the ceilings set (`pass`, `exceeded`, or
   `not_evaluated` when none is), each check named by its ceiling's field (`peak_accel`,
   `peak_velocity_ips`, `disp_pkpk_in`).
+- `highpass` (optional; since `2.6`): what `prep.highpass_hz` does to the reference, as the check
+  `reference_highpass` gives it ("Pre-Run Checks"), with `message`, a sentence for a person.
 - `views`: **Section** (the prepared record on the grid, time), **Spectrum** (`abs(R)` on the
   record grid from 0 to half the rate, with the reference floor across the correction band),
   **Velocity** and **Displacement** (time), each min/max-decimated to 1024 points.
@@ -8507,7 +8612,9 @@ reference's energy than `correction.min_band_energy`, so the run would end at id
 `highpass_above_band`, `identification_too_short` (fewer than two blocks), `levels_empty`,
 `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`,
 `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings
-`reference_resampled`, `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
+`reference_resampled`, `error_floor_over_gate` (the energy the correction band leaves out is an
+error over `schedule.gate_pct`, so no play can pass; the message says which end of the band costs
+the most and the energy past each), `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
 never acts).
 
 ### TWR Stored Models
@@ -11256,7 +11363,8 @@ folder.
 - `params` are what a form is built from: `kind` `number`, `integer` or `per_channel` (one value
   per control channel) with `unit`, `min`, `max`, `step` and `default`; `toggle` with a boolean
   `default`; `choice` with `options`; `curve` (`[frequency, value]` points) with `unit`, `min`,
-  `max`. Nothing in a screen is specific to a law.
+  `max`. Nothing in a screen is specific to a law. A parameter with `applies_with` `frf_update`
+  acts only while the FRF is updated during the run (`control.frf` `update`).
 - `diagnostics` are the numbers a law reports each loop; for a MIMO law `layout` is `scalar`,
   `per_line`, `per_control_line` or `per_drive_line` (null for a single-output law).
 - `shapes` and `needs` (the optional inputs the law reads) are null for a single-output law and

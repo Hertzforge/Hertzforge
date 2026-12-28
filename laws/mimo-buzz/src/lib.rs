@@ -5,6 +5,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::BuzzMatchedLaw;
+use hertzforge_mimo_laws::{BuzzMatchedLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<BuzzMatchedLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<BuzzMatchedLaw>>, loop_spectra);

@@ -141,7 +141,7 @@ pub fn case_station(case: TwrCheckCase) -> Result<StationSpec, String> {
             block_frames,
         } => {
             if lines.is_empty() || df_hz.is_nan() || df_hz <= 0.0 {
-                return Err("its FRF plant has no lines".into());
+                return Err("its FRF structure has no lines".into());
             }
             let mut stack = MatrixStack::zeros(lines.len(), 1, 1);
             for (k, &(re, im)) in lines.iter().enumerate() {

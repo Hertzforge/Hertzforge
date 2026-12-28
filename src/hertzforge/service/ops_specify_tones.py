@@ -56,7 +56,7 @@ from . import acting, display_units, made_names, projects, typed_units
 from . import views as v
 from .descriptors import Operation, Option, Param, Resolved
 from .folded import folded
-from .ops_environment import INSIDE, step_of
+from .ops_environment import INSIDE, step_of, who_chose
 from .ops_project import MORE_RECORDS, RECORDS, _curve, chosen_records
 from .ops_specify import MORE, not_channels, read_alike, typed_dof, unlisted, written_elsewhere
 from .ops_specify_random import stated_for_many
@@ -79,7 +79,20 @@ NOT_A_TONE, PARTS = 'not a tone', 'separate sines'
 UNDECIDED = 'undecided'
 CLASSES = {'sine': SINE, 'narrowband': NARROWBAND, 'narrow band': NARROWBAND,
            NOT_A_TONE: NOT_A_TONE, PARTS: PARTS}
+AS_CLASS = {SINE: 'a sine', NARROWBAND: 'a narrow band of random'}
 WORDS = {SINE: 'sine', NARROWBAND: 'narrowband', UNRESOLVED: PARTS}
+
+#: the narrowest band of random looked out for, Hz, and the looks at it (the record's length times
+#: its width) up to which it can read as a sine; how many times the floor's rms a tone's is, in a
+#: band this wide centered on it, Hz, under which its class is not to be relied on; and the
+#: coarsest line spacing that is read at. From simulated records; this project's own
+LEAST_BAND_HZ, ONE_LOOK, LOW_LEVEL, LEVEL_BAND_HZ, LEVEL_LINES_HZ = 0.1, 1.0, 2.5, 4.0, 1.05
+#: what an assumed class is, and how a person takes the tone otherwise
+SUGGESTED = ('Nobody chose this: it is the software\'s suggestion. To take a tone otherwise, give '
+             'its class in Find Tones, or in Lift Tones if it was lifted already.')
+#: in the first entry of a step's quality: that a tone left without a class was given the one all
+#: its tests agree on. A step recorded before that was so is done again as it was
+AGREED = 'takes_agreed_class'
 
 #: how near the floor comes to the true one, as its tests measured it
 ACCURACY = ('The floor under the tones is an estimate: within about 1 dB in the mean for most '
@@ -105,14 +118,15 @@ MARK_WIDTH = 1.01
 SOURCE = Param('source', 'Record', 'enum', options_from='objects:time_history')
 BAND = Param('band', 'Band read, Hz ("20-2000")', 'string', default='',
              suggest='project.suggest_tone_band')
-LEAVE_OUT = Param('leave_out', 'Leave out, s ("2-2.5; 8-9")', 'string', default='')
+LEAVE_OUT = Param('leave_out', 'Leave out, s ("2-2.5; 8-9"; blank: nothing)', 'string', default='')
 CLASS_LIST = Param('classes', 'Classes ("142.3: sine; 310: narrowband")', 'string', default='',
                    suggest='project.suggest_tone_classes', reads=(
-                       'a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband"'),
-                   required_when='a tone found has no class yet')
+                       'a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". '
+                       'A class is one of sine, narrowband, not a tone and separate sines'),
+                   required_when='the tests of a tone found do not agree')
 FINDER = (
     SOURCE, RECORDS, MORE, MORE_RECORDS,
-    Param('resolution', 'Line spacing (0, the record\'s own, or one its length allows)', 'number', default=0.0, unit='Hz',
+    Param('resolution', 'Line spacing (0: the record\'s own, or one its length allows)', 'number', default=0.0, unit='Hz',
           min=0.0, step=0.5),
     Param('rise_db', 'Over the floor', 'number', default=RISE_DB, unit='dB', min=1.0, max=40.0,
           step=1.0),
@@ -126,7 +140,7 @@ FINDER = (
           shown_with=('statistic', 'tolerance')),
     Param('confidence', 'Confidence', 'number', default=0.5, min=0.5, max=0.999, step=0.05,
           shown_with=('statistic', 'tolerance')),
-    Param('sigma_db', 'Std. dev. stated', 'number', default=0.0, unit='dB', min=0.0, max=30.0,
+    Param('sigma_db', 'Std. dev. stated (0: from the records)', 'number', default=0.0, unit='dB', min=0.0, max=30.0,
           step=0.5, shown_with=('statistic', 'tolerance'),
           required_when='a tolerance limit rests on one record'),
     Param('follow', 'Follow each tone through its record', 'boolean', default=False,
@@ -255,13 +269,15 @@ class Read:
 @dataclass
 class Worked:
     """The records read, every candidate matched over them with its letter and class, and the
-    tones after the classes were applied."""
+    tones after the classes were applied. `assumed` are the candidates whose class is the one
+    their tests agree on and nobody chose."""
 
     reads: list[Read]
     candidates: list[MatchedTone]
     raw: list[ToneFinding]
     classes: list[str]
     tones: list[MatchedTone]
+    assumed: list[int] = field(default_factory=list)
 
     @property
     def letters(self) -> list[str]:
@@ -342,7 +358,8 @@ def _reads(project: Any, params: Mapping[str, Any]) -> list[Read]:
 
 def _decided(candidates: Sequence[MatchedTone], entries: Sequence[tuple[float, str]],
              tolerance: float) -> list[str]:
-    """The class of each candidate, from the entries by the nearest frequency."""
+    """The class of each candidate, from the entries by the nearest frequency; '' where no entry
+    says."""
     classes = [''] * len(candidates)
     for frequency, word in entries:
         near = [k for k, each in enumerate(candidates)
@@ -356,7 +373,7 @@ def _decided(candidates: Sequence[MatchedTone], entries: Sequence[tuple[float, s
             raise refused(f'two classes are given for the tone at {candidates[k].frequency:.6g} '
                           'Hz')
         classes[k] = word
-    return [each or UNDECIDED for each in classes]
+    return classes
 
 
 def _listed(candidates: Sequence[MatchedTone]) -> str:
@@ -425,9 +442,10 @@ def _statistic(params: Mapping[str, Any]) -> str | Callable[[np.ndarray], float]
                           sigma_db=params['sigma_db'] or None)
 
 
-def _work(project: Any, params: Mapping[str, Any]) -> Worked:
+def _work(project: Any, params: Mapping[str, Any], by: str = 'person') -> Worked:
     """Tones found in every record, matched over them, given the classes the params state and
-    read again as those."""
+    read again as those. One they leave out is given the class all its tests agree on. `by` is
+    who chose the classes (`who_chose`)."""
     from hertzforge.core.tones import find_tones, match_tones
 
     band, entries = _band(params['band']), class_entries(params['classes'])
@@ -440,7 +458,12 @@ def _work(project: Any, params: Mapping[str, Any]) -> Worked:
                                                 rise_db=params['rise_db'], band=band))
         raw = [finding for read in reads for finding in read.findings]
         candidates = match_tones(raw, tolerance=share)
-        classes = _decided(candidates, entries, share)
+        classes, assumed = _decided(candidates, entries, share), []
+        for k, stated in enumerate(classes):
+            agreed = _agreed(raw, candidates[k]) if _takes_agreed() else ''
+            classes[k] = stated or agreed or UNDECIDED
+            if agreed and (not stated or (by == 'default' and stated == agreed)):
+                assumed.append(k)
         given: list[dict[int, str]] = [{} for _ in raw]
         for each, word in zip(candidates, classes, strict=True):
             for r, i in each.members:
@@ -456,7 +479,20 @@ def _work(project: Any, params: Mapping[str, Any]) -> Worked:
         tones = match_tones([finding for read in reads for finding in read.findings],
                             statistic=_statistic(params), tolerance=share,
                             tracked=params['tracked'])
-    return Worked(reads, candidates, raw, classes, tones)
+    return Worked(reads, candidates, raw, classes, tones, assumed)
+
+
+def _takes_agreed() -> bool:
+    replayed = being_replayed()
+    return replayed is None or any(
+        entry.get(AGREED) for entry in replayed.record.steps[replayed.step].get('quality') or ())
+
+
+def _agreed(raw: Sequence[ToneFinding], candidate: MatchedTone) -> str:
+    """The class every test says in every record the candidate is in; '' where one does not."""
+    read = [raw[r].tones[i].evidence for r, i in candidate.members]
+    said = {each.suggestion for each in read}
+    return said.pop() if len(said) == 1 and all(each.agree for each in read) else ''
 
 
 def _suggested(worked: Worked, k: int) -> str:
@@ -491,6 +527,9 @@ def _candidate_table(worked: Worked) -> dict[str, Any]:
         best = _best(worked, k)
         # its own notes, not that it is still to be confirmed, which the class column says
         notes = [note for note in each.notes if 'still to be confirmed' not in note]
+        if k in worked.assumed:
+            notes.insert(0, 'class assumed: every test agrees, and nobody chose it')
+        notes += _cautions(worked, k)
         rows.append([letter, f'{each.frequency:.6g}', _suggested(worked, k), worked.classes[k],
                      best.evidence.describe(), f'{best.candidate.rise_db:.3g}',
                      f'{each.amplitude:.8g}', f'{best.width:.4g}',
@@ -585,8 +624,9 @@ def _undecided(worked: Worked, name: str) -> list[SpecifyFinding]:
     waits = worked.undecided
     if not waits:
         return []
-    said = [f'{hertz(worked.candidates[k].frequency)} ({_suggested(worked, k)} suggested)'
-            for k in waits[:MOST_NAMED]]
+    said = [f'{hertz(worked.candidates[k].frequency)} (' + (
+        'the tests do not decide' if (word := _suggested(worked, k)) == UNDECIDED
+        else f'{word} suggested') + ')' for k in waits[:MOST_NAMED]]
     more = len(waits) - len(said)
     spans_hz = [_marks_of(worked, k) for k in waits]
     return [SpecifyFinding.of(
@@ -597,6 +637,74 @@ def _undecided(worked: Worked, name: str) -> list[SpecifyFinding]:
                  'frequencies': [worked.candidates[k].frequency for k in waits]},
         facts={'suggested': [sorted({worked.raw[r].tones[i].suggestion
                               for r, i in worked.candidates[k].members}) for k in waits]})]
+
+
+def _cautions(worked: Worked, k: int) -> list[str]:
+    """Why the class the tests give a candidate is weak evidence, a sentence each; none where it
+    is not."""
+    out, seconds = [], [read.kept.abscissa.size / read.kept.sample_rate
+                        for read in worked.reads for _each in read.findings]
+    longest = max(seconds[r] for r, _i in worked.candidates[k].members)
+    # a hair over, for a length that is a whole number of samples
+    if _suggested(worked, k) == SINE and longest * LEAST_BAND_HZ <= ONE_LOOK * (1.0 + 1e-6):
+        out.append(f'This is weak evidence of a sine: the longest record of it lasts '
+                   f'{lasting(longest)}, one short look at a narrow band of random '
+                   f'{LEAST_BAND_HZ:g} Hz wide, which can pass for a sine in so short a record. '
+                   'A longer record would firm it up.')
+    level = _over_the_floor(worked, k)
+    if _suggested(worked, k) in (SINE, NARROWBAND) and level is not None and level < LOW_LEVEL:
+        out.append(f'Its rms is {level:.2g} times that of the floor in the {LEVEL_BAND_HZ:g} Hz '
+                   f'around it, and under {LOW_LEVEL:g} times the class the tests give is not '
+                   'reliable. Look at the evidence.')
+    return out
+
+
+def _over_the_floor(worked: Worked, k: int) -> float | None:
+    """A candidate's rms over the floor's in `LEVEL_BAND_HZ` centered on it, where it stands
+    highest; None where the spectrum does not give it: lines too coarse, a band past what was
+    read, or another candidate in it."""
+    r, i = max(worked.candidates[k].members,
+               key=lambda at: worked.raw[at[0]].tones[at[1]].candidate.rise_db)
+    finding = worked.raw[r]
+    center, spacing = finding.tones[i].frequency, finding.tones[i].candidate.spacing
+    low, high = center - LEVEL_BAND_HZ / 2.0, center + LEVEL_BAND_HZ / 2.0
+    f = np.asarray(finding.psd.abscissa, dtype=float)
+    if spacing > LEVEL_LINES_HZ or low < f[0] or high > f[-1] or any(
+            each.candidate.low < high and each.candidate.high > low
+            for j, each in enumerate(finding.tones) if j != i):
+        return None
+    # each line stands for one spacing about it, and counts by what of that is in the band
+    within = np.clip(np.minimum(f + spacing / 2.0, high) - np.maximum(f - spacing / 2.0, low),
+                     0.0, None)
+    held = within > 0.0
+    under = float(np.sum(finding.floor[held] * within[held]))
+    whole = float(np.sum(np.real(finding.psd.ordinate[0, held]) * within[held]))
+    if not (np.isfinite(under) and under > 0.0):          # the floor is read in the usable band
+        return None
+    return float(np.sqrt(max(whole - under, 0.0) / under))
+
+
+def _assumed(worked: Worked, name: str) -> list[SpecifyFinding]:
+    """The finding that a class is the software's own suggestion, with the tests it rests on."""
+    if not worked.assumed:
+        return []
+    said, facts = [], []
+    for k in worked.assumed:
+        each, weak = worked.candidates[k], _cautions(worked, k)
+        tests = ', '.join(f'{t.name} {t.value:.3g}' for t in _best(worked, k).evidence.tests)
+        taken = (f'{hertz(each.frequency)} is taken as {AS_CLASS[worked.classes[k]]}: all its '
+                 f'tests say so in every record it is in ({tests} where it stands highest)')
+        said.append(joined((taken, *weak)))
+        facts.append([worked.classes[k], len(weak)])
+    more = len(said) - MOST_NAMED
+    return [SpecifyFinding.of(
+        'tones_assumed', record_name=name,
+        bands=tuple(_marks_of(worked, k) for k in worked.assumed),
+        effect=joined((*said[:MOST_NAMED], f'{more} more are taken alike.' if more > 0 else '',
+                       SUGGESTED)),
+        details={'count': len(worked.assumed),
+                 'frequencies': [worked.candidates[k].frequency for k in worked.assumed]},
+        facts={'assumed': facts})]
 
 
 def _marks_of(worked: Worked, k: int) -> tuple[float, float]:
@@ -641,12 +749,15 @@ def _quality(worked: Worked) -> list[dict[str, Any]]:
          'level_taken_as': t.statistic, 'present': t.present, 'records': t.records,
          **dict(zip(('followed', 'not_followed'), _followed_in(worked, t), strict=True)),
          'level_followed_as': t.tracked} for t in worked.tones]
+    if _takes_agreed():
+        out[0][AGREED] = True
     apart = disagreeing(worked)
     out[0]['candidates'] = [
         {'mark': letter, 'frequency_hz': each.frequency, 'suggested': _suggested(worked, k),
          'class': worked.classes[k], 'evidence': _best(worked, k).evidence.describe(),
          'present': each.present, 'records': each.records,
-         'tests_disagree': each.frequency in apart}
+         'tests_disagree': each.frequency in apart,
+         **({'assumed': True} if k in worked.assumed else {})}
         for k, (letter, each) in enumerate(zip(worked.letters, worked.candidates, strict=True))]
     return out
 
@@ -684,7 +795,15 @@ def _tones_first(worked: Worked, rows: Sequence[Mapping[str, Any]]) -> list[dict
                              + (' at most' if each.get('at_most') else '') for each in row['at'])
         else:
             said = f'{scale * row["level"]:.4g} {unit}'
-        out.append(v.row(f'{hertz(row["frequency_hz"])}, {row["class"]}',
+        said_of = row['class']
+        if said_of == UNDECIDED:
+            # what the tests say is no class until it is given, and is said beside that
+            suggested = {_suggested(worked, k) for k, each in enumerate(worked.candidates)
+                         if each.frequency == row['frequency_hz']} - {UNDECIDED}
+            said_of = f'{suggested.pop()} suggested, no class given' if suggested else said_of
+        elif any(worked.candidates[k].frequency == row['frequency_hz'] for k in worked.assumed):
+            said_of += ', assumed from its tests'
+        out.append(v.row(f'{hertz(row["frequency_hz"])}, {said_of}',
                          f'{said}, in {row["present"]} of {count_of(row["records"], "record")}',
                          None, 'info'))
     return [v.reading('Tones', out)]
@@ -743,16 +862,18 @@ def find_event_tones(project: Any, params: dict[str, Any]) -> list[dict]:
     derivation the step holds the evidence and the class each was given."""
     with step_of(project, 'project.find_tones', params, 'reduce',
                  _names(project, params)) as step:
-        worked = _work(project, params)
+        worked = _work(project, params, who_chose(params, 'classes'))
         names = _reads_of(worked)
-        findings = [*_undecided(worked, names['source'][0]), *_stated_for_many(worked, params),
+        findings = [*_undecided(worked, names['source'][0]),
+                    *_assumed(worked, names['source'][0]), *_stated_for_many(worked, params),
                     *_little_left(project, worked)]
         step.quality += _quality(worked)
         step.quality[0]['findings'] = [each.as_dict() for each in findings]
         step.presets.append(_preset(params))
         tones = sum(each in (SINE, NARROWBAND, PARTS) for each in worked.classes)
         step.note = joined((
-            f'{count_of(len(worked.candidates), "candidate")}.',
+            f'{count_of(len(worked.candidates), "candidate")}.' if worked.candidates else
+            'No tone found: nothing stands over the floor.',
             '' if not tones else 'The tones stay in the spectrum until Lift Tones takes them off.',
             read_alike(project, params['derivation'], names['source'] + names['more'])))
     shown, left = _drawn(worked)
@@ -989,7 +1110,7 @@ def lift_event_tones(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.lift_tones`: the tones given a class are taken off each record's spectrum. The
     floors go on to be combined and shaped as any random spectra; the sines are a sine
     specification and the narrow bands lie on a floor of their own, both held for the mixed
-    specification. A candidate without a class is refused."""
+    specification. A candidate whose tests disagree is refused without a class."""
     from hertzforge.core.data import HARDWARE
     from hertzforge.core.tones import (
         at_each_control,
@@ -1005,9 +1126,10 @@ def lift_event_tones(project: Any, params: dict[str, Any]) -> list[dict]:
     with step_of(project, 'project.lift_tones', params, 'combine',
                  _names(project, params)) as step:
         step.chosen = chosen
-        worked = _work(project, params)
+        worked = _work(project, params, chosen['classes']['by'] if 'classes' in chosen
+                       else who_chose(params, 'classes'))
         if worked.undecided:
-            raise refused('a person says what each tone is before it is taken off: give a class '
+            raise refused('a person says what a tone is where its tests disagree: give a class '
                           'for ' + _listed([worked.candidates[k] for k in worked.undecided]),
                           detail=of_param('classes'))
         waiting = [t for t in worked.tones if t.kind is None]
@@ -1038,7 +1160,8 @@ def lift_event_tones(project: Any, params: dict[str, Any]) -> list[dict]:
                                   each.floor)
                                  for k, (finding, each) in enumerate(zip(read.findings, lifted,
                                                                          strict=True))]
-            many = [*_stated_for_many(worked, params), *_little_left(project, worked)]
+            many = [*_assumed(worked, names['source'][0]), *_stated_for_many(worked, params),
+                    *_little_left(project, worked)]
             quality[0]['findings'] += [each.as_dict() for each in many]
             findings += many
             sines = [t for t in worked.tones if t.kind == SINE]
@@ -1275,6 +1398,34 @@ def _toleranced(tones: Any, decibels: float) -> Any:
                   **{**tone.limits, 'warning_lower': tone.amplitude / up,
                      'warning_upper': tone.amplitude * up}) for tone in tones.tones],
         tones.response_dof, tones.ordinate_dim, tones.ordinate_unit, tones.comment)
+
+
+def with_bands(tones: Any, alarm: float, abort: float) -> Any:
+    """The sines with an alarm and an abort on each, in decibels either way about its amplitude."""
+    from hertzforge.core.sine import SineSweepSpecification, SineTone
+
+    def limits(tone: Any) -> dict[str, Any]:
+        out = dict(tone.limits)
+        for band, decibels in (('warning', alarm), ('abort', abort)):
+            up = db_ratio(decibels, 20.0, 'a tolerance')
+            out |= {f'{band}_lower': tone.amplitude / up, f'{band}_upper': tone.amplitude * up}
+        return out
+
+    return SineSweepSpecification(
+        [SineTone(tone.name, tone.start_time, tone.frequency, tone.amplitude, tone.segment_type,
+                  tone.segment_rate, tone.phase, **limits(tone)) for tone in tones.tones],
+        tones.response_dof, tones.ordinate_dim, tones.ordinate_unit, tones.comment)
+
+
+def tones_banded(project: Any, floor: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """What a step that states the bands of a floor with its tones says of its levels, for its
+    sheet (`_levels`), with the bands its tones have now."""
+    from hertzforge.core.mixed_mode import MixedSpecification
+    from hertzforge.io.seeds import sines_of
+
+    sines = params['sines'] if 'sines' in params else sines_of(project, floor)
+    held = _levels(project, params, MixedSpecification(project[floor], project[sines]))
+    return {**held, 'sine_tolerance_db': {'alarm': params['alarm_db'], 'abort': params['abort_db']}}
 
 
 def _tolerance_of(tones: Any) -> list[float] | None:
@@ -1679,6 +1830,8 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.replication_condition import (
         condition,
         ends_findings,
+        level_changes,
+        level_findings,
         peak_check,
         unrested,
         valid_segments,
@@ -1751,15 +1904,17 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             checked = peak_check(ready.history, **{
                 quantity: params[f'most_{quantity}'] or None for quantity in _PEAKS})
             made = ready.specification()
+        kept = _span_of(chosen, ready.history)
+        changes = level_changes(made.response_dof, chosen.ordinate[:, kept], ready.history.ordinate)
         findings = [*left, *(replace(each, record_name=name) for each in checked.findings),
-                    *ends_findings(made, name)]
+                    *level_findings(changes, name, scale), *ends_findings(made, name)]
         if scale != 1.0:
             findings.insert(0, SpecifyFinding.of(
                 'reference_scaled', record_name=name, measured=scale, facts={'why': reason},
                 measure='times the measured level', limit=1.0,
                 effect=f'The article sees {20.0 * np.log10(scale):+.2f} dB of what was measured. '
                        f'The reason stated: {reason}.'))
-        before, after = _kurtosis(np.real(chosen.ordinate[:, _span_of(chosen, ready.history)])), \
+        before, after = _kurtosis(np.real(chosen.ordinate[:, kept])), \
             _kurtosis(np.real(ready.history.ordinate))
         span = float(ready.history.abscissa[-1] - ready.history.abscissa[0])
         whole = float(chosen.abscissa[-1] - chosen.abscissa[0])
@@ -1785,7 +1940,8 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             **({'repairs': [{'kind': 'return_to_rest', 'method': next(
                 each.settings['method'] for each in ready.steps if each.name == 'at_rest')}]}
                if params['at_rest'] else {}),
-            'peaks': checked.peaks, 'kurtosis': {'measured': before, 'reference': after},
+            'level_kept': changes, 'peaks': checked.peaks,
+            'kurtosis': {'measured': before, 'reference': after},
             'findings': [each.as_dict() for each in findings]})
         step.produced += _added(project, 'project.replication_reference', params,
                                 [(made_names.after(name, 'Reference'), made)], lambda added: [[name, *added]])
@@ -1799,6 +1955,11 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                           'Not given, so not judged', None, 'info') if each['limit'] is None else
                     v.row(f'Limit on {each["quantity"]}, {each["channel"]}',
                           float(each['limit']), _PEAKS[each['quantity']], 'info'))
+    for each in changes:
+        rows += [v.row(f'{what} about the mean, {each["channel"]}, {said}',
+                       each[f'{what.lower()}_{when}'], _PEAKS['acceleration'], 'info')
+                 for what in ('Peak', 'Rms')
+                 for when, said in (('before', 'as measured'), ('after', 'in the reference'))]
     for k, (was, now) in enumerate(zip(before, after, strict=True)):
         rows.append(v.row(f'Kurtosis, {made.response_dof[k]}, 3 for Gaussian',
                           f'{was:.4g} as measured, {now:.4g} in the reference', None, 'info'))
@@ -1906,15 +2067,17 @@ def suggest_classes(project: Any, given: Mapping[str, Any]) -> dict[str, Any]:
                     'reason': 'As given to the last Find Tones of these records.'}
     worked = _work(project, {**params, 'classes': ''})
     if not worked.candidates:
-        return {'value': '', 'reason': 'Nothing stands over the floor in these records.'}
+        return {'value': '', 'reason': 'No tone found: nothing stands over the floor in these '
+                                       'records.'}
     parts, reasons, open_ = [], [], []
     for k, (letter, each) in enumerate(zip(worked.letters, worked.candidates, strict=True)):
         word = _suggested(worked, k)
         parts.append(f'{each.frequency:.6g}: {word}')
         if word == UNDECIDED:
             open_.append(hertz(each.frequency))
-        reasons.append(f'{letter}, {hertz(each.frequency)}: '
-                       f'{_best(worked, k).evidence.describe()}')
+        reasons.append(joined((f'{letter}, {hertz(each.frequency)}: '
+                               + _best(worked, k).evidence.describe(),
+                               *_cautions(worked, k))).rstrip('.'))
     said = ('The rules give every tone a class' if not open_ else
             f'The rules do not decide {", ".join(open_)}: a person gives '
             f'{"it its class" if len(open_) == 1 else "each its class"}')
@@ -2025,17 +2188,20 @@ OPERATIONS = all_whole((
                 'tells a sine from a narrow band of random: its width, its kurtosis and how its '
                 'level spreads. The same tone is matched over the records. Past a filter\'s '
                 'roll-off nothing is judged; a structure that rolls off like a filter needs its '
-                'band stated. Give each a class: sine, narrowband, not a tone or separate sines. '
+                'band stated. A tone left without a class is given the one all its tests agree on, '
+                'as an assumption the step states. Give the others, or any to be taken otherwise, '
+                'a class: sine, narrowband, not a tone or separate sines. '
                 'A specification is not issued while one is undecided.',
         params=(*FINDER, INSIDE), outputs=('spectrum', 'table', 'reading'),
         run=find_event_tones, previews=True),
     Operation(
         id='project.lift_tones', title='Lift Tones', workspace='specify',
-        summary='Take the tones a person gave a class off each record\'s spectrum. The floors '
+        summary='Take the tones off each record\'s spectrum, each by its class: the one given, or '
+                'the one all its tests agree on. The floors '
                 'left are combined and shaped as any random spectra; the sines and narrow bands '
                 'are kept for the mixed specification. Name several controls in Written at DOF, '
                 f'separated by commas, to write the tones at each, at its own level there. {IN_PHASE} {ACCURACY}',
-        params=(*FINDER, Param('dof', 'Written at DOF', 'string', default='', offers='source.dofs'),
+        params=(*FINDER, Param('dof', 'Written at DOF (blank: the source\'s)', 'string', default='', offers='source.dofs'),
                 Param('level_at', 'Level at each control', 'enum', default=OWN_LEVEL, options=(
                     Option(OWN_LEVEL, 'Its own, over the records there'),
                     Option(ONE_LEVEL, 'One at every control, over all the records'))), INSIDE),
@@ -2055,13 +2221,13 @@ OPERATIONS = all_whole((
                       step=10.0),
                 Param('sweep', 'Sweep', 'enum', default='linear',
                       options=(Option('linear', 'Linear'), Option('log', 'Logarithmic'))),
-                Param('sweep_seconds', 'One pass (0, the test time)', 'number', default=0.0,
+                Param('sweep_seconds', 'One pass (0: the test time)', 'number', default=0.0,
                       unit='s', min=0.0, step=10.0),
                 Param('fixed_hz', 'Fixed when it moves no more than', 'number', default=FIXED_HZ,
                       unit='Hz', min=0.0, step=0.5),
                 Param('exclusion', 'Left out of the floor beside a tone', 'number',
                       default=EXCLUSION, unit='Hz', min=0.0, step=0.5),
-                Param('tolerance_db', 'Tolerance on each sine, either way (0, none stated)',
+                Param('tolerance_db', 'Tolerance on each sine, either way (0: none stated)',
                       'number', default=0.0, unit='dB', min=0.0, max=20.0, step=0.5), INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=mixed_specification, previews=True),
     Operation(
@@ -2084,27 +2250,27 @@ OPERATIONS = all_whole((
                 'is not Gaussian, and this does. A scale needs a reason and a person\'s '
                 'acceptance. A gap is refused, never closed up. The peaks say whether a shaker '
                 'can follow it.',
-        params=(SOURCE, RECORDS, Param('trim', 'Part kept, s ("2-9.5")', 'string', default=''),
+        params=(SOURCE, RECORDS, Param('trim', 'Part kept, s ("2-9.5"; blank: all)', 'string', default=''),
                 LEAVE_OUT, Param('remove_mean', 'Remove the mean', 'boolean', default=False),
-                Param('taper_s', 'Taper at each end (0, what rest needs)', 'number', default=0.0, unit='s', min=0.0,
+                Param('taper_s', 'Taper at each end (0: what rest needs)', 'number', default=0.0, unit='s', min=0.0,
                       step=0.1, suggest='project.suggest_taper'),
-                Param('high_pass', 'High-pass (0, none)', 'number', default=0.0, unit='Hz',
+                Param('high_pass', 'High-pass (0: none)', 'number', default=0.0, unit='Hz',
                       min=0.0, step=1.0),
-                Param('low_pass', 'Low-pass (0, none)', 'number', default=0.0, unit='Hz',
+                Param('low_pass', 'Low-pass (0: none)', 'number', default=0.0, unit='Hz',
                       min=0.0, step=100.0),
                 Param('filter_order', 'Filter order', 'integer', default=4, min=1, max=12,
                       step=1),
-                Param('sample_rate', 'Controller\'s sample rate (0, the record\'s)', 'number',
+                Param('sample_rate', 'Controller\'s sample rate (0: the record\'s)', 'number',
                       default=0.0, unit='Hz', min=0.0, step=1024.0),
                 Param('at_rest', 'Put both ends at rest', 'boolean', default=True),
                 Param('scale', 'Scale', 'number', default=1.0, min=0.001, max=1000.0, step=0.1),
                 Param('scale_reason', 'Reason for a scale', 'string', default='',
                       required_when='the scale is not 1'),
-                Param('most_acceleration', 'Station\'s acceleration (0, not judged)', 'number',
+                Param('most_acceleration', 'Station\'s acceleration (0: not judged)', 'number',
                       default=0.0, min=0.0, unit='m/s²', quantity='acceleration'),
-                Param('most_velocity', 'Station\'s velocity (0, not judged)', 'number',
+                Param('most_velocity', 'Station\'s velocity (0: not judged)', 'number',
                       default=0.0, min=0.0, unit='m/s', quantity='velocity'),
-                Param('most_displacement', 'Station\'s displacement, one way (0, not judged)',
+                Param('most_displacement', 'Station\'s displacement, one way (0: not judged)',
                       'number', default=0.0, min=0.0, unit='m', quantity='length'), INSIDE),
         outputs=('spectrum', 'reading'), run=replication_reference, previews=True),
 ))

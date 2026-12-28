@@ -35,6 +35,7 @@ from hertzforge.core.report import is_banded
 from hertzforge.core.shown_name import shown_name
 from hertzforge.core.specify_findings import SpecifyFinding, first_few, with_unit
 from hertzforge.core.test_series import TestSeries
+from hertzforge.io import apart
 from hertzforge.io.refusals import own_words, refusal
 from hertzforge.project import describe
 
@@ -159,7 +160,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
     issues = compatibility_issues(project)
     run_folders = _run_folders(project)
     issued = [{'environment': name, **each} for name, life in project.items()
-              if isinstance(life, Environment) for each in life.issues()]
+              if isinstance(life, Environment) for each in life.issues(project)]
     made_in: dict[str, list[str]] = {}
     for name, record in project.items():
         if isinstance(record, DerivationRecord):
@@ -248,6 +249,17 @@ def summary(state: OpenProject) -> dict[str, Any]:
     return out
 
 
+def accepted_as_read(record: DerivationRecord) -> list[str]:
+    """Each acceptance of a derivation as it is read, in SI, where the name the finding is accepted
+    by leaves out a unit."""
+    shown = {found.name: found.shown for step in record.steps for entry in step.get('quality', ())
+             for held in entry.get('findings') or ()
+             for found in [SpecifyFinding.from_dict(
+                 {**held, 'record_name': held.get('record_name') or entry['record']})]}
+    return [str(shown.get(each['finding']) or with_unit(each['finding']))
+            for each in record.acceptances]
+
+
 def _accepted(record: DerivationRecord, project: Any) -> list[dict[str, Any]]:
     """What people accepted in a derivation, each that no longer holds with `void`, why."""
     life = project.get(record.aliases.get(record.environment, record.environment))
@@ -255,16 +267,11 @@ def _accepted(record: DerivationRecord, project: Any) -> list[dict[str, Any]]:
     event = None if life is None else next(
         (each for each in life.events if each['name'] == record.event), None)
     void = void_acceptances(record, project, life, event)
-    # as each is read, where the name it is accepted by leaves out a unit
-    shown = {found.name: found.shown for step in record.steps for entry in step.get('quality', ())
-             for held in entry.get('findings') or ()
-             for found in [SpecifyFinding.from_dict(
-                 {**held, 'record_name': held.get('record_name') or entry['record']})]}
     out = []
-    for each in record.acceptances:
+    for each, as_read in zip(record.acceptances, accepted_as_read(record), strict=True):
         said = {key: each.get(key, '') for key in ('finding', 'by', 'text', 'at')}
-        if (as_read := shown.get(each['finding']) or with_unit(each['finding'])) != each['finding']:
-            said['shown'] = str(as_read)
+        if as_read != each['finding']:
+            said['shown'] = as_read
         why = next((one['why'] for one in void if one == {**each, 'why': one['why']}), None)
         out.append(said if why is None else {**said, 'void': f'No longer holds: {why}'})
     return out
@@ -443,6 +450,7 @@ def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
 PHOTO_FORMATS = ('.png', '.jpg', '.jpeg')
 
 
+@apart.one_try()
 def import_file(state: OpenProject | None, params: Mapping[str, Any],
                 progress: Callable[[int, int], None] | None = None,
                 received: bool = False, notes: list[str] | None = None
@@ -559,9 +567,22 @@ def _as_named(error: ProtocolError, path: str, received: bool) -> ProtocolError:
     return error
 
 
+def first_to_look_at(notes: Iterable[str]) -> tuple[list[str], list[str]]:
+    """What an import says that a person has to look at, and what is only how the file was read."""
+    from hertzforge.io.notes import Routine
+
+    notes = list(notes)
+    return ([each for each in notes if not isinstance(each, Routine)],
+            [each for each in notes if isinstance(each, Routine)])
+
+
 def again_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of a file brought in before: the same file, by its checksum, or one
     that holds the same data as an object the project has."""
+    from hertzforge.core.environment import holds_data
+    from hertzforge.core.run_record import RunRecord
+    from hertzforge.io.seeds import kept_by_runs
+
     from .ops_specify_names import twin_of
 
     added, out, said = list(added), [], set()
@@ -586,9 +607,17 @@ def again_notes(project: Any, added: Iterable[str]) -> list[str]:
             out.append(f'{entry["name"]}: the same file, byte for byte, as the one {before[0]} '
                        'came from')
             said.update(mine)
+    # two runs of one setup are two runs, whatever a simulator repeats in the second: what came in
+    # with a run's record is not a file brought in twice
+    of_runs = {name for group in project.object_groups for name in group['members']
+               if any(isinstance(project.get(each), RunRecord) for each in group['members'])}
+    runs = kept_by_runs(project)
     out += [f'{name} holds exactly what {twin} holds: the same data may have been brought in twice'
-            for name in added if name not in said and (twin := twin_of(project, name))
-            and twin not in added]
+            for name in added if name not in said and name not in of_runs
+            and holds_data(project[name])
+            and (twin := twin_of(project, name))
+            and twin not in added
+            and (name not in runs or runs.get(twin, runs[name]) == runs[name])]
     return out
 
 
@@ -607,11 +636,17 @@ def unit_notes(project: Any, added: Iterable[str], said: Iterable[str] = ()) -> 
 def origin_notes(project: Any, added: Iterable[str]) -> list[str]:
     """What an import says of the data it added whose file states no origin, measured or
     simulated."""
+    from hertzforge.core.data import Specification
     from hertzforge.core.environment import holds_data
+    from hertzforge.core.run_record import RunRecord
 
+    added = list(added)
+    # a run's record and what the run was held to are neither measured nor simulated
+    of_a_run = any(isinstance(project[name], RunRecord) for name in added)
     brought = [f'{name}: {said}' for name in added if (said := says(project[name]))]
     silent = [name for name in added
               if holds_data(project[name]) and hasattr(project[name], 'source')
+              and not (of_a_run and isinstance(project[name], (RunRecord, Specification)))
               and not project[name].source]
     return [*brought, *[(f'{", ".join(silent)}: origin not stated: state it when adding it as a source '
              'of a service life')] * bool(silent)]
@@ -1123,10 +1158,12 @@ def a_persons_to_remove(project: Any, names: Iterable[str], doing: str = 'removi
     for name in names:
         if isinstance(project.get(name), DerivationRecord):
             raise refused(f'{name} is a derivation record, and removing one is a person\'s act; '
-                          f'agent "{agent}" may not', 'person_only')
+                          f'agent "{agent}" may not. Tell the person: why it is to go, and that '
+                          'they remove it in the project', 'person_only')
         if name in issued:
             raise refused(f'{issued[name]}, rests on {name}, so {doing} it is a person\'s act; '
-                          f'agent "{agent}" may not', 'person_only')
+                          f'agent "{agent}" may not. Tell the person: why you would, and that they '
+                          'do it in the project', 'person_only')
 
 
 def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
@@ -1601,17 +1638,26 @@ def activate(state: OpenProject | None, params: Mapping[str, Any]) -> None:
 def setups(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.setups`: what a test's screen can open, the project's
     saved setups and its runs' records, each with the module it is for.
-    With no project open both lists are empty: there is nothing to open."""
+    With no project open both lists are empty: there is nothing to open. With `origin`, that of a
+    draft on a screen, the same origin as the project holds it now comes too: a specification may
+    be superseded or changed while a setup made from it is open."""
     from hertzforge.core.run_record import RunRecord
     from hertzforge.core.test_setup import TestSetup
+    from hertzforge.io.seeds import origin_now
 
+    origin = params.get('origin')
+    if origin is not None and not isinstance(origin, Mapping):
+        raise bad_request('project.setups "origin" is the origin of a setup')
     if state is None:
-        return {'setups': [], 'runs': []}
+        return {'setups': [], 'runs': [], **({} if origin is None else {'origin': dict(origin)})}
+    if origin is not None:
+        # asked of one draft at every change of the project: the lists are not wanted then
+        return {'setups': [], 'runs': [], 'origin': origin_now(state.project, origin)}
     saved, runs = [], []
     for name, obj in state.project.items():
         if isinstance(obj, TestSetup):
             saved.append({'name': name, 'module': obj.module, 'title': obj.title,
-                          'protocol': obj.protocol, 'origin': dict(obj.origin),
+                          'protocol': obj.protocol, 'origin': origin_now(state.project, obj.origin),
                           'holds': obj.describe()})
         elif isinstance(obj, RunRecord):
             runs.append({'name': name, 'module': obj.test, 'title': obj.title,
@@ -1663,7 +1709,9 @@ def open_setup(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str
         raise not_found(f'the project has no object named {name!r}')
     obj = state.project[name]
     if isinstance(obj, TestSetup):
-        return obj.as_dict()
+        from hertzforge.io.seeds import origin_now
+
+        return {**obj.as_dict(), 'origin': origin_now(state.project, obj.origin)}
     if isinstance(obj, RunRecord):
         try:
             return TestSetup.from_run(obj, name).as_dict()

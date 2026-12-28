@@ -36,24 +36,23 @@ SCORED_FRAMES = 117
 LEVELS = (-12, -9, -6, -3, 0)
 STEP_S = 30.0
 HOLD_S = 90.0
-BA = {}
+BA = {'cross_terms': 'off'}
 R70 = BA | {'drive_reduction': 0.70}
 CROSS = BA | {'cross_terms': 'reference'}
-TFU = {'use_tf_update': True}
 #: law name: (the built-in law's id, parameters, update the FRF during control)
 LAWS = {
     # The plain pseudoinverse, open loop, as Rattlesnake's is.
     'pinv': ('pinv_open', {'regularization': 'none'}, False),
     'ba_knee': ('band_average', BA, False),
-    'ba_knee_tfu': ('band_average', BA | TFU, True),
+    'ba_knee_tfu': ('band_average', BA, True),
     'ba_r65': ('band_average', BA | {'drive_reduction': 0.65}, False),
     'ba_r70_nogc': ('band_average', R70 | {'gain_correction': False}, False),
     'ba_r70': ('band_average', R70, False),
-    'ba_r70_tfu': ('band_average', R70 | TFU, True),
-    'ba_r70_tfu_coh': ('band_average', R70 | TFU | {'min_coherence': 0.8}, True),
-    'ba_r70_tfu_hold': ('band_average', R70 | TFU | {'hold_capped_bands': True}, True),
+    'ba_r70_tfu': ('band_average', R70, True),
+    'ba_r70_tfu_coh': ('band_average', R70 | {'min_coherence': 0.8}, True),
+    'ba_r70_tfu_hold': ('band_average', R70 | {'hold_capped_bands': True}, True),
     'ba_cross': ('band_average', CROSS, False),
-    'ba_cross_tfu': ('band_average', CROSS | TFU, True),
+    'ba_cross_tfu': ('band_average', CROSS, True),
     # The other built-in laws at their defaults, for comparison.
     'pinv_closed': ('pinv_closed', {}, False),
     'pinv_open': ('pinv_open', {}, False),

@@ -561,7 +561,7 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
         hooks: &mut dyn ShotHooks,
     ) -> Result<FiredResponses, PlantError> {
         if !self.opened {
-            return Err(PlantError::Failed("plant not open (arm first)".into()));
+            return Err(PlantError::Failed("station not open (arm first)".into()));
         }
         // COLD TASK, per shot. Re-arm if the previous fire's stop parked
         // the task; the very first fire after `ensure_open` is already armed.

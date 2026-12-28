@@ -30,7 +30,7 @@ import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 export interface TwrDraft {
 	title: string;
 	/** The stored reference by its SHA-256 (empty until one is imported), and the file it came from. */
-	reference: { sha256: string; path: string | null };
+	reference: { sha256: string; path: string | null; /** The name a saved setup kept for it, where the import's facts are not at hand. Not sent. */ name?: string };
 	/** What the import said of the chosen reference, to show it. Not sent. */
 	facts: TwrReferenceFacts | null;
 	prep: {
@@ -161,6 +161,9 @@ export function defaultTwrSetup(): TwrDraft {
 
 const pair = (v: unknown, base: [number, number]): [number, number] => (Array.isArray(v) && v.length === 2 ? [Number(v[0]), Number(v[1])] : [base[0], base[1]]);
 
+/** What the draft's reference is called: as its import said, or as a saved setup kept it; '' when neither is known. */
+export const twrReferenceName = (d: TwrDraft): string => (d.facts && d.facts.sha256 === d.reference.sha256 ? d.facts.name : (d.reference.name ?? ''));
+
 /** A draft read back from storage, every section filled from the defaults where it is missing. */
 export function mergeTwrSetup(saved: Partial<TwrDraft> | null): TwrDraft {
 	const base = defaultTwrSetup();
@@ -238,7 +241,7 @@ export function toTwrConfig(d: TwrDraft, law: LawEntry | null): TwrConfig {
  * a reload). Fields the configuration leaves out take the wire's defaults; a correction band left
  * out is the identification's band, as the service takes it.
  */
-export function fromTwrConfig(c: TwrConfig, facts: TwrReferenceFacts | null = null): TwrDraft {
+export function fromTwrConfig(c: TwrConfig, facts: TwrReferenceFacts | null = null, held: TwrDraft['reference'] | null = null): TwrDraft {
 	const base = defaultTwrSetup();
 	const id = { ...base.identification, ...(c.identification ?? {}) };
 	id.band_hz = pair(c.identification?.band_hz, base.identification.band_hz);
@@ -247,7 +250,7 @@ export function fromTwrConfig(c: TwrConfig, facts: TwrReferenceFacts | null = nu
 	void _law;
 	return {
 		title: c.title ?? '',
-		reference: { sha256: c.reference.sha256, path: c.reference.path ?? null },
+		reference: { sha256: c.reference.sha256, path: c.reference.path ?? null, ...(held?.name && held.sha256 === c.reference.sha256 ? { name: held.name } : {}) },
 		facts: facts && facts.sha256 === c.reference.sha256 ? facts : null,
 		prep: { ...base.prep, ...(c.prep ?? {}) },
 		section: c.section ? { whole: false, start: c.section.start, len: c.section.len } : { ...base.section },
@@ -342,7 +345,8 @@ const BY_REASON: Record<string, string> = {
 /**
  * The editor's key for a service finding. A field path loses its `config.` head and its brackets
  * (`schedule.levels_db[2]` is `schedule.levels_db.2`); the reference's two fields are the reference
- * the setup chose (`reference`); a band's edges are its band; the law's path is the law panel's
+ * the setup chose (`reference`); a band over the grid is its high edge, and any other finding the
+ * band; the law's path is the law panel's
  * (`control.law.params.beta` is `law.params.beta`). A finding about the channel table's control or
  * drive row is the station's.
  */
@@ -353,7 +357,7 @@ export function twrItemKey(item: Pick<ReportItem, 'field' | 'channel'> & { reaso
 		if (/^reference(\.|$)/.test(path)) return 'reference';
 		if (/^section(\.|$)/.test(path) && !/^section\.(start|len)$/.test(path)) return 'section';
 		const band = /^(identification|correction)\.band_hz(\.\d+)?$/.exec(path);
-		if (band) return `${band[1]}.band_hz`;
+		if (band) return `${band[1]}.band_hz${item.reason === 'band_above_grid' ? '.1' : (band[2] ?? '')}`;
 		if (path.startsWith('control.law')) return path.replace(/^control\.law(\.id)?/, (_, id) => (id ? 'law.id' : 'law')).replace(/^law$/, 'law.id');
 		return path;
 	}

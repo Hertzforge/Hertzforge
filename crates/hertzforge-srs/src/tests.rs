@@ -132,6 +132,40 @@ mod gate_i_wavelet_selfnull {
             "lower-freq components are delayed later"
         );
     }
+
+    /// Five half-cycles at close spacing: end to end, neighbors oppose each other and the
+    /// fit never settles; whole cycles apart it does, in a shorter record.
+    #[test]
+    fn shortened_wavelets_reach_a_spectrum_at_close_spacing() {
+        for (fraction, fs) in [
+            (OctaveFraction::Sixth, 5120.0),
+            (OctaveFraction::Twelfth, 5120.0),
+        ] {
+            let bands = hertzforge_dsp::srs::octave_freqs(20.0, 400.0, fraction);
+            let target: Vec<f64> = bands
+                .iter()
+                .map(|f| 139.0 * (f / 85.0).min(1.0).powi(2))
+                .collect();
+            let fit = |t: WaveletTable| {
+                let e = SynthesisEngine::Wavsyn(t);
+                let n = e.record_samples(fs);
+                let r = synthesize_to_target(&target, &bands, fs, e, SynthesisOpts::default());
+                assert_eq!(r.waveform.len(), n);
+                (r.converged, n)
+            };
+            let short = WaveletTable::shortened_over_band(20.0, 400.0, fraction, 5).unwrap();
+            let mut end_to_end = short.clone();
+            let mut at = 0.0;
+            for c in end_to_end.components.iter_mut().rev() {
+                c.delay_s = at;
+                at += c.support_s();
+            }
+            let (settled, n) = fit(short);
+            let (opposed, longer) = fit(end_to_end);
+            assert!(settled && !opposed, "{fraction:?}: {settled} {opposed}");
+            assert!(n < longer, "{fraction:?}: {n} {longer}");
+        }
+    }
 }
 
 // ===========================================================================

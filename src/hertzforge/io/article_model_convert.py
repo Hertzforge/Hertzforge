@@ -527,7 +527,7 @@ def read_plant_file(path: str | os.PathLike) -> SimulatedStructure:
         return _structure(said, hashlib.sha256(data).hexdigest(),
                           os.path.splitext(os.path.basename(os.fspath(path)))[0])
     except (KeyError, TypeError) as error:
-        raise ValueError(f'{path} is not a plant file: {error!r}') from None
+        raise ValueError(f'{path} is not a structure file: {error!r}') from None
 
 
 def _keys(value: Any, known: Sequence[str], what: str) -> dict[str, Any]:
@@ -551,16 +551,16 @@ def _structure(said: dict[str, Any], sha256: str, stem: str) -> SimulatedStructu
     kind = said.get('kind')
     own = {'modal': ('modes', 'feedthrough', 'residual', 'discretization', 'softening'),
            'frf': ('frf',)}
-    _need(kind in own, f'a structure of kind "{kind}" is not one a plant file has')
+    _need(kind in own, f'a structure of kind "{kind}" is not one a structure file has')
     said = _keys(said, ('kind', 'name', 'outputs', 'drives', 'transport_delay_samples',
-                        'noise_rms', 'noise_seed', *own[kind]), 'the plant file')
+                        'noise_rms', 'noise_seed', *own[kind]), 'the structure file')
     rows = {}
     for part in ('outputs', 'drives'):
         rows[part] = [_keys(row, ('dof', 'quantity', 'unit'), f'a row of "{part}"')
                       for row in said.get(part) or ()]
         _need(rows[part] and all(_text(row.get('dof')) and _text(row.get('unit'))
                                  for row in rows[part]),
-              f'the plant file needs "{part}", each with a "dof" and a "unit"')
+              f'the structure file needs "{part}", each with a "dof" and a "unit"')
     size = (len(rows['outputs']), len(rows['drives']))
     delay, noise = said.get('transport_delay_samples', 0), said.get('noise_rms', 1e-4)
     _need(float(delay).is_integer() and delay >= 0,
@@ -590,7 +590,7 @@ def _structure(said: dict[str, Any], sha256: str, stem: str) -> SimulatedStructu
         f_hz, q = (float(_finite(mode[key], what)) for key in ('f_hz', 'q'))
         _need(f_hz > 0 and q > 0, f'{what} needs a frequency and a Q above zero')
         modes.append(_Mode(f_hz, q, drive, output, answer == 'acceleration'))
-    _need(modes, 'a modal plant file needs "modes", at least one')
+    _need(modes, 'a modal structure file needs "modes", at least one')
     residual = _finite(said.get('residual') or np.zeros(size[0] * size[1]), '"residual"')
     _need(residual.size == size[0] * size[1], f'"residual" has {residual.size} values, not '
                                               f'{size[0] * size[1]}')

@@ -618,3 +618,76 @@ async fn mimo_shock_a_target_the_band_cannot_pass_is_warned_at_configure() {
         .await;
     assert_eq!(fails(&r), ["target.pulses[0]"], "{r}");
 }
+
+/// Four spectra a twelfth of an octave apart from `lo` to 403.2 Hz: +12 dB an octave to
+/// 85 Hz, then flat, as a specification derived from field shocks has them.
+fn close_bands(lo: f64, fs_hz: f64, record_len: Value) -> Value {
+    let mut cfg = config("auto");
+    let controls: Vec<Value> = [139.0, 124.2, 162.1, 144.0]
+        .iter()
+        .map(|a| {
+            json!({"target": {"kind": "breakpoints",
+                              "points": [[lo, a * (lo / 85.0).powi(2)], [85, a], [500, a]]}})
+        })
+        .collect();
+    cfg["target"] = json!({"kind": "srs", "tolerance_db": [-1.5, 3],
+        "bands": {"f_lo_hz": lo, "f_hi_hz": 403.17473596636137, "bands_per_octave": 12, "q": 10},
+        "controls": controls});
+    cfg["acquisition"] = json!({"fs_hz": fs_hz, "record_len": record_len, "band_hz": [2, 1000]});
+    cfg["control"] = json!({"law": {"id": "shape"}});
+    cfg
+}
+
+/// A specification at a twelfth of an octave from 20 Hz fits the longest record only with
+/// wavelets shorter than the default: they are taken, and the check says so. Where none
+/// fits, the refusal names changes that each clear it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_shock_close_bands_take_the_wavelets_the_record_holds() {
+    let addr = serve(svc()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut check = async |cfg: Value| {
+        c.ok(
+            "mimo_shock.configure",
+            json!({"config": cfg, "dry_run": true}),
+        )
+        .await
+    };
+    let message = |a: &Value, list: &str| -> String {
+        a[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["message"].as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for len in [Value::Null, json!(16384)] {
+        let a = check(close_bands(20.0, 5120.0, len)).await;
+        assert_eq!(a["errors"], json!([]), "{a}");
+        assert_eq!(a["derived"]["grid"]["record_len"], 16384, "{a}");
+        let said = message(&a, "warnings");
+        assert!(
+            said.contains("wavelets of 5 half-cycles, not the 13 usual"),
+            "{said}"
+        );
+    }
+    let a = check(close_bands(20.0, 12800.0, Value::Null)).await;
+    let said = message(&a, "errors");
+    assert!(
+        said.contains("the longest record, of 16384 samples"),
+        "{said}"
+    );
+    let number = |after: &str| -> f64 {
+        let at = said.find(after).expect(after) + after.len();
+        said[at..].split(' ').next().unwrap().parse().unwrap()
+    };
+    let (rate, lowest) = (number("sample rate to "), number("lowest band to "));
+    let a = check(close_bands(20.0, rate, Value::Null)).await;
+    assert_eq!(a["errors"], json!([]), "{a}");
+    let a = check(close_bands(lowest, 12800.0, Value::Null)).await;
+    assert_eq!(a["errors"], json!([]), "{a}");
+    let a = check(close_bands(20.0, 5120.0, json!(4096))).await;
+    let said = message(&a, "errors");
+    assert!(said.contains("ake a record of 16384 samples"), "{said}");
+}

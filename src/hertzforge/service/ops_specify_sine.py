@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core import persons_notches as pn
 from hertzforge.core import sine_environment as sn
 from hertzforge.core import sine_profile as sp
 from hertzforge.core import sweep_reach as reach
@@ -72,8 +73,8 @@ from .whole_steps import all_whole
 
 SOURCE = Param('source', 'Amplitude against frequency', 'enum',
                options_from='objects:sine_level|sine_level_set|sine_sweep_specification')
-MORE = Param('more', 'With', 'string', default='', multiline=True)
-AMPLITUDE = Param('amplitude', 'A table that does not say is', 'enum', default='stated', options=(
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='', multiline=True)
+AMPLITUDE = Param('amplitude', 'Amplitudes of a table that does not say', 'enum', default='stated', options=(
     Option('stated', 'Not known: say so and stop'), Option('peak', 'Peak'),
     Option('rms', 'RMS'), Option('peak to peak', 'Peak to peak')))
 LOW = Param('band_low', 'Limit from (0: the band every source covers)', 'number', default=0.0,
@@ -501,7 +502,7 @@ def shape_sine(project: Any, params: Resolved) -> list[dict]:
         mean = float(np.trapezoid(over, np.log(f)) / np.log(f[-1] / f[0]))
         short = made.band[0] > under.band[0] * (1 + 1e-6) or \
             made.band[1] < under.band[1] * (1 - 1e-6)
-        base = re.sub(r' Sine Limit(?= \(\d+\)$|$)', '', name)
+        base = re.sub(r'(?<=\bSine) Limit(?= \(\d+\)$|$)', '', name)
         added = _kept(project, step, name, after(base, 'Sine Profile'), made,
                       dofs, 'shape_sine', f'shaped over {name}')
         step.quality = [{'record': name, **_keys(made),
@@ -683,7 +684,8 @@ def notch_sine(project: Any, params: Resolved) -> list[dict]:
                                                  'Notched'), made, dofs, 'notch_sine',
                       f'{name}, notched: {params["why"].strip()}',
                       **({} if by_hand else {'function': params['function']}))
-        step.quality = [{'record': name, **_keys(made)}]
+        step.quality = [{'record': name, **_keys(made), pn.KEPT: pn.levels_kept(
+            project[added], [(each['low_hz'], each['high_hz']) for each in new])}]
         put_findings(step, name, [found, *unjudged])
         step.note = ' '.join([f'Notched: {params["why"].strip()}.',
                               *filter(None, [taken.note()])])
@@ -820,6 +822,21 @@ def _held(name: str, band: tuple[float, float], rate: float, law: str, percent: 
         keys, rows
 
 
+def _event_location(project: Any, derivation: str) -> str:
+    """The location the event of a derivation states, where it is a DOF; '' otherwise."""
+    from hertzforge.core.validate import dofs
+
+    record = project.get(derivation or '')
+    life = None if record is None else project.get(
+        record.aliases.get(record.environment, record.environment))
+    event = None if life is None else next(
+        (each for each in life.events if each['name'] == record.event), None)
+    try:
+        return '' if not event or not event['location'] else dofs([event['location']])[0]
+    except ValueError:
+        return ''
+
+
 def sweep_sine(project: Any, params: Resolved) -> list[dict]:
     """`project.sweep_sine`: a profile with its sweep and its tolerances, as the specification a
     sine test is seeded from. The time on test follows from the rate and the count."""
@@ -834,6 +851,13 @@ def sweep_sine(project: Any, params: Resolved) -> list[dict]:
     if alarm and abort and alarm > abort:
         raise refused(f'the alarm, {alarm:g} dB, is wider than the abort, {abort:g} dB')
     dof = typed_dof(params, name)
+    if not dof and not all(_profile_of(project, name)[1]) and (
+            dof := _event_location(project, params['derivation'])):
+        # recorded as the step used it, so that a replay writes it there whatever the event says then
+        params = Resolved({**params, 'dof': dof}, params.given - {'dof'})
+        at_event = f'Written at {dof}, the location of the event: {name} names no control point'
+    else:
+        at_event = ''
     with step_of(project, 'project.sweep_sine', params, 'margin_duration',
                  {'source': [name]}) as step:
         step.chosen = taken.chosen
@@ -885,6 +909,7 @@ def sweep_sine(project: Any, params: Resolved) -> list[dict]:
                     'info' if value else 'warn') for word, value in (('Alarm', alarm),
                                                                      ('Abort', abort))),
             *held_rows, *reach_rows, *_peak_rows(profile),
+            *([v.row('Written at', at_event, None, 'info')] if at_event else []),
             *v.notes([each.describe() for each in found if each.severity != 'note'], 'warn'),
             *v.notes([each.effect for each in built if each.severity == 'note'])]
     lines = [_positive('Profile', 'reference', profile.frequency, profile.level)]

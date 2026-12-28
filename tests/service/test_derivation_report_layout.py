@@ -15,9 +15,14 @@ from hertzforge.core.data import TransientSpecification
 from hertzforge.core.derivation import CHECKS, DerivationRecord
 from hertzforge.core.environment import Environment
 from hertzforge.core.report import Report
+from hertzforge.core.specify_check import cannot
+from hertzforge.core.specify_findings import SpecifyFinding
 from hertzforge.record import RecordError, find_chrome
 from hertzforge.report import derivation as told
+from hertzforge.report import derivation_kinds as kinds
 from hertzforge.report import labels
+from hertzforge.report.shown import in_units
+from hertzforge.units import DEFAULT_SYSTEM
 
 from .test_specify_report_print import revised  # noqa: F401
 
@@ -109,6 +114,74 @@ def test_the_verdict_a_check_records_in_words_is_all_that_is_said():
     assert said['Can be run'] == words and 'Realizable' not in said
     text = '\n'.join(b['text'] for b in told.derivation_blocks(p) if b['kind'] == 'text')
     assert 'realizable: No' not in text
+
+
+def test_the_sheet_of_a_waveform_says_what_check_feasibility_held_it_to():
+    """It said it was not checked against a station beside the step that held three limits to it."""
+    wave = TransientSpecification(np.arange(200) * 0.01, np.sin(np.arange(200) * 0.1)[None],
+                                  response_dof=['1Z+'], ordinate_dim='acceleration',
+                                  ordinate_unit='m/s**2')
+    unread = [cannot('force', 'Peak force: no moving mass was given').as_dict()]
+    limits = {'acceleration': 980.665, 'velocity': 1.778, 'stroke': 0.0508, 'force': 0.0}
+
+    def said(limits, findings):
+        p = with_steps(wave, ('any.wave', {'taper_s': 0.0}),
+                       (CHECKS[0], {'notes': ['As found'], 'findings': findings}),
+                       kind='replication', given=limits)
+        return in_units(rows_of(p)['Station check'], DEFAULT_SYSTEM)
+
+    held = said(limits, unread)
+    assert held == ('at Check Feasibility (step 2): within acceleration 100 g, velocity '
+                    '70 in/s and stroke 2 in; not checked: force')
+    over = SpecifyFinding.of('peak_velocity', measured=2.0, limit=1.778, unit='m/s').as_dict()
+    step = {'step': 2, 'operation': CHECKS[0], 'params': limits}
+    assert in_units(kinds._held_to_station({'stages': {'check_issue': [step]}, 'quality': [
+        {'step': 2, 'findings': [over, *unread]}]}), DEFAULT_SYSTEM) == (
+        'at Check Feasibility (step 2): **over** velocity 70 in/s; within acceleration 100 g '
+        'and stroke 2 in; not checked: force')
+    none = dict.fromkeys(limits, 0.0)
+    assert said(none, unread) == ('at Check Feasibility (step 2): no limit of a station was '
+                                  'given, so nothing was held to one')
+
+
+ATTACHED = ('project.attach_article_model', ['Spec', 'Bracket'], [])
+TYPED = ('project.create_specification', [], ['Spec'])
+NOTCHED = ('project.tailor_notches', ['Spec'], ['Spec'])
+MOVED = ('project.set_breakpoint', ['Spec'], ['Spec'])
+HELD = ('project.tailor_feasibility', ['Spec'], [])
+
+
+@pytest.mark.parametrize('steps, words', [
+    ([ATTACHED, NOTCHED, HELD], 'Tailored to Bracket;'),
+    ([ATTACHED, NOTCHED, MOVED], 'Tailored to Bracket, then changed by hand in step 4;'),
+    # typed anew after it was notched: nothing of the notching is left in it
+    ([ATTACHED, NOTCHED, TYPED, HELD], 'Typed in step 4, not tailored to Bracket;'),
+    ([TYPED, ATTACHED, HELD], 'Typed in step 2, not tailored to Bracket;'),
+    ([ATTACHED, MOVED, HELD], 'Tailored by hand in step 3, with Bracket attached;'),
+    ([ATTACHED, HELD], 'Not tailored: no step changed the level for Bracket;')])
+def test_the_sheet_says_what_was_done_for_the_article(steps, words):
+    """One typed in place of a notched one was said to be tailored to the article."""
+    p = Project('Tailored')
+    p.add('Flight', flight())
+    life = Environment('Life')
+    life.add_event('Event', kind='random', duration_s=10.0)
+    life.add_source('Event', 'Flight', p['Flight'], 'field')
+    p.add('Life', life)
+    p.add('Spec', random())
+    p.add('Bracket', random())
+    p.add('Record', DerivationRecord('Life', 'Event'))
+    p.append_step('Record', 'combine', 'any.combine', {}, {}, ['Flight'], ['Spec'])
+    for operation, reads, made in steps:
+        p.append_step('Record', 'check_issue', operation, {}, {}, reads, made, quality=[
+            {'record': 'Bracket', 'model_hash': 'none'}] if operation == ATTACHED[0] else ())
+    accept_no_check(p)
+    p.issue_derivation('Record', 'A. Person', specification='Spec')
+    assert rows_of(p)['Tailored'].startswith(words)
+    # and of one issued when its record said that of whatever was done
+    kept = p['Record'].issued['tailoring']
+    if kept['done']:
+        kept['says'] = 'Tailored to Bracket; no policy that stood held all of it: no policy was named'
+        assert rows_of(p)['Tailored'].startswith(words)
 
 
 @pytest.mark.parametrize('held, words', [

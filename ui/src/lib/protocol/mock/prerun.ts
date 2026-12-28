@@ -4,6 +4,7 @@
  * (the messages are the controller's own sentences for these values), and the run log's line for
  * them. The numbers are believable, not computed.
  */
+import type { TwrHighpassFacts } from '../twr';
 import type { FeasibilityVerdict, PreRunCheck } from '../types';
 
 /** The module a mock run belongs to. */
@@ -36,6 +37,15 @@ function headroom(predicted: number, ceiling: number, unit: string, atHz?: numbe
 		}
 	};
 }
+
+/** What the controller says of TWR's usual high-pass on a waveform with nothing under it. */
+export const MOCK_HIGHPASS: TwrHighpassFacts = {
+	corner_hz: 5,
+	peak: [0.2, 0.2],
+	rms: [0.058, 0.058],
+	already_hz: null,
+	message: "TWR's high-pass at 5 Hz is applied to the waveform before it is played and changes neither its peak, 0.2 g, nor its rms, 0.058 g, by as much as 0.5 %. Clearing the drift high-pass, under Reference, plays the waveform as it was issued or imported, though TWR still removes its mean and tapers its ends."
+};
 
 /** A module's checks on a smooth simulated plant: what a mock run shows at its review hold. */
 export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
@@ -138,10 +148,16 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 		case 'twr':
 			return [
 				{
-					code: 'none_apply',
+					code: 'error_floor',
 					severity: 'info',
-					message: 'No pre-run check applies to time waveform replication.',
-					values: {}
+					message: "The run corrects 99.9 % of the reference's energy, so the error can go down to 3.2 %, under the gate of 10.0 %.",
+					values: { error_floor_pct: 3.16, gate_pct: 10, coverage: 0.999, band_hz: [20, 2000] }
+				},
+				{
+					code: 'reference_highpass',
+					severity: 'info',
+					message: MOCK_HIGHPASS.message,
+					values: { corner_hz: 5, peak: [0.2, 0.2], rms: [0.058, 0.058], already_hz: null }
 				}
 			];
 	}

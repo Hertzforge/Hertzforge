@@ -11,7 +11,7 @@
 	 */
 	import { tick } from 'svelte';
 	import {
-		bandAverage, bandOf, cellValues, COHERENCE_RANGE, columnsFrom, curvesFit, frequencyTicks, largeView, levelScales, levelText, levelTicks, matrixLayout, ONE_CURVE, PHASE_RANGE, place, quantityAt, shortName, step, stepOf, STEPS, wrapped, type SpecMatrix, columnsSaid } from './specMatrix';
+		bandAverage, bandOf, cellValues, COHERENCE_RANGE, columnsFrom, curvesFit, frequencyTicks, largeView, levelScales, levelText, levelTicks, matrixLayout, ONE_CURVE, PHASE_COHERENCE, PHASE_RANGE, place, quantityAt, shortName, step, stepOf, STEPS, wrapped, type SpecMatrix, columnsSaid } from './specMatrix';
 	import { formatTick } from './format';
 	import SpectrumPane from './SpectrumPane.svelte';
 
@@ -112,7 +112,7 @@
 			{#each views as view, i (i)}
 				<div class="pane" class:half={pair}><SpectrumPane {view} legend="off" styles={view.series.map(() => ONE_CURVE)} yFixed={pair ? (i ? PHASE_RANGE : COHERENCE_RANGE) : null} minHeight={pair ? 220 : 300} /></div>
 			{/each}
-			{#if pair}<p class="caption">Where the phase is positive, {names[low]} leads {names[high]}. The curve breaks where the phase passes 180° and comes in again at the other edge.</p>{/if}
+			{#if pair}<p class="caption">Where the phase is positive, {names[low]} leads {names[high]}. The curve breaks where the phase passes 180° and comes in again at the other edge. It is not drawn where the coherence is under {PHASE_COHERENCE}: there it is noise.</p>{/if}
 		</div>
 	{:else if width}
 		{#if fits}
@@ -224,9 +224,9 @@
 		</div>
 		<p class="caption" data-testid="matrix-caption">
 			{#if lay.curves}
-				Diagonal: each channel's level{scales.length > 1 ? ', each unit on a scale of its own, as listed above' : `${matrix.units[0] ? `, in ${matrix.units[0]}` : ''}, all on one scale`}. Above it: the coherence of the row's and the column's channels, 0 to 1. Below it: their phase, −180° to 180°.
+				Diagonal: each channel's level{scales.length > 1 ? ', each unit on a scale of its own, as listed above' : `${matrix.units[0] ? `, in ${matrix.units[0]}` : ''}, all on one scale`}. Above it: the coherence of the row's and the column's channels, 0 to 1. Below it: their phase, −180° to 180°, where the coherence is {PHASE_COHERENCE} or more.
 			{:else}
-				Above the diagonal: each pair's coherence averaged over {bandWords}. On it and below it: sketches of each channel's level{scales.length > 1 ? ' on the scale of its unit' : ''} and each pair's phase, without axes. Open a cell to read it.
+				Above the diagonal: each pair's coherence averaged over {bandWords}. On it and below it: sketches of each channel's level{scales.length > 1 ? ' on the scale of its unit' : ''} and each pair's phase where the coherence is {PHASE_COHERENCE} or more, without axes. Open a cell to read it.
 			{/if}
 			The matrix holds conj(X<sub>row</sub>) X<sub>column</sub>, so where the phase is positive the column's channel leads the row's.
 			{#if lay.curves}A triangle marks where a phase passes 180° and comes in again at the other edge. Press a cell to open it large.{/if}

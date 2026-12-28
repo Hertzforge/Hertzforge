@@ -116,6 +116,14 @@ def test_a_bad_file_is_named_and_the_good_ones_come_in(gapped, tmp_path):
     assert '1 of 2 files imported' == out[0]['title']
 
 
+def test_how_a_clean_file_was_read_is_not_a_thing_to_look_at(tmp_path):
+    clean = tmp_path / 'clean.csv'
+    clean.write_text('Time (s),A (g)\n' + ''.join(
+        f'{k / 4096:.8f},{(k * 37) % 11}\n' for k in range(400)))
+    out = run(Project('Trial'), 'project.import_files', paths=str(clean))
+    assert [each['title'] for each in out] == ['1 file imported', 'How the files were read']
+
+
 def test_with_no_file_that_reads_nothing_is_said_to_be_imported(tmp_path):
     bad = tmp_path / 'broken.csv'
     bad.write_text('Time (s),A (g)\n0,1\n1,2\n0.5,3\n0.7,4\n')

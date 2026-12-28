@@ -11,7 +11,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { db } from '../words';
-	import { errorSaid, FAIL_WORDS, marginWords, MS_LAW_MISS_WORDS, otherWarnings, scaledCrossingWords, signedDb, spreadWarning, stepNoteWords, type SrsTolerance } from './msWords';
+	import { errorSaid, FAIL_WORDS, marginWords, failedWords, MS_LAW_MISS_WORDS, otherWarnings, scaledCrossingWords, signedDb, spreadWarning, stepNoteWords, type SrsTolerance } from './msWords';
 
 	interface Props {
 		row: MimoShockPulseRow | null;
@@ -44,7 +44,8 @@
 			{#if !latest && onlatest}<button class="btn ghost sm" onclick={onlatest}>Show the Latest</button>{/if}
 		</div>
 		<dl class="nums">
-			<div><dt>Worst over-test</dt><dd class="num">{signedDb(row.over_test_db)}</dd></div>
+			{#if failedWords(row, tolerance)}<div><dt>Failed</dt><dd data-testid="ms-detail-failed">{failedWords(row, tolerance)}</dd></div>{/if}
+			<div><dt>Largest over-test</dt><dd class="num">{signedDb(row.over_test_db)}</dd></div>
 			{#if row.global_srs_error_db !== null}<div><dt>Global SRS error</dt><dd class="num" data-testid="ms-global-error">{formatNumber(row.global_srs_error_db, 3)} dB</dd></div>{/if}
 			<div><dt>Arrival spread</dt><dd class="num">{formatNumber(row.arrival_spread_s * 1000, 3)} ms</dd></div>
 			<div><dt>Law</dt><dd>{row.law.used ? `${formatNumber(row.law.call_ms, 3)} ms` : `not used: ${row.law.miss ? MS_LAW_MISS_WORDS[row.law.miss] : 'missed'}; the last drives played again`}</dd></div>

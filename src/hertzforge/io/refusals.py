@@ -41,6 +41,12 @@ class DamagedFile(ValueError):
     """A file that does not hold what a file of its kind holds."""
 
 
+class UncheckedFile(DamagedFile):
+    """A file refused because the check made before it is read (`apart`) did
+    not finish. It is refused wherever a damaged file is, but nothing is
+    known of the file: the next try checks it again."""
+
+
 def own_words(error: BaseException) -> bool:
     """Whether this package raised `error` itself, by a `raise` in its own
     source, so its text was written for a person. An exception out of a

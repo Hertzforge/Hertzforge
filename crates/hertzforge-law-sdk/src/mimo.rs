@@ -31,6 +31,10 @@
 //! export_mimo_law!(Hold);
 //! ```
 //!
+//! A law that averages the FRF from each loop's own spectra is exported with
+//! `export_mimo_law!(MyLaw, loop_spectra)` and finds them in
+//! [`MimoLoopInputs::loop_spectra`].
+//!
 //! # Conventions
 //!
 //! A spectral density matrix is `G = lim (1/T) E[X X^H]` per line, so a
@@ -46,12 +50,13 @@ use crate::__bindings::hertzforge::control_law::types::{
 };
 use crate::__mimo_bindings::exports::hertzforge::control_law::random_mimo_law as wit_law;
 use crate::__mimo_bindings::hertzforge::control_law::mimo_types as wit_types;
+use crate::__mimo_spectra_bindings::exports::hertzforge::control_law::random_mimo_spectra as wit_spectra;
 use crate::{Param, Params};
 use core::cell::RefCell;
 
 pub use hertzforge_sdm::law::{
-    DiagnosticData, DiagnosticValue, LawError, MimoControlLaw, MimoInput, MimoLoopInputs,
-    MimoLoopOutputs, MimoSetup, MimoShape, Tolerances,
+    DiagnosticData, DiagnosticValue, LawError, LoopSpectra, MimoControlLaw, MimoInput,
+    MimoLoopInputs, MimoLoopOutputs, MimoSetup, MimoShape, Tolerances,
 };
 pub use hertzforge_sdm::{Complex, HermitianStack, MatrixStack, ShapeError, C64};
 
@@ -191,9 +196,11 @@ impl MimoManifestBuilder {
     }
 
     /// The optional inputs the law reads (added to any already given).
+    /// [`MimoInput::LoopSpectra`] is not one the manifest lists: exporting the law
+    /// with `export_mimo_law!(Law, loop_spectra)` declares it, and here it is passed
+    /// over.
     pub fn needs(mut self, needs: &[MimoInput]) -> Self {
-        for n in needs {
-            let w = input_to_wit(*n);
+        for w in needs.iter().filter_map(|n| input_to_wit(*n)) {
             if !self.needs.contains(&w) {
                 self.needs.push(w);
             }
@@ -234,15 +241,17 @@ pub fn shape_from_wit(s: wit::MimoShape) -> MimoShape {
     }
 }
 
-/// An optional input in the interface's terms.
-pub fn input_to_wit(i: MimoInput) -> wit::MimoInput {
-    match i {
+/// An optional input in the interface's terms: `None` for
+/// [`MimoInput::LoopSpectra`], which has an interface of its own and no case here.
+pub fn input_to_wit(i: MimoInput) -> Option<wit::MimoInput> {
+    Some(match i {
         MimoInput::LastDrive => wit::MimoInput::LastDrive,
         MimoInput::ResponseDriveCsd => wit::MimoInput::ResponseDriveCsd,
         MimoInput::SysidResponse => wit::MimoInput::SysidResponse,
         MimoInput::SysidDrive => wit::MimoInput::SysidDrive,
         MimoInput::SysidNoise => wit::MimoInput::SysidNoise,
-    }
+        MimoInput::LoopSpectra => return None,
+    })
 }
 
 /// An optional input from the interface's terms.
@@ -403,6 +412,9 @@ pub struct OwnedInputs {
     pub sysid_drive: Option<HermitianStack>,
     /// The identification noise floor, when declared.
     pub sysid_noise: Option<HermitianStack>,
+    /// The loop's own spectra, when the law takes them and the FRF is being updated.
+    /// They come by their own call, not in the interface's inputs.
+    pub loop_spectra: Option<LoopSpectra>,
 }
 
 impl OwnedInputs {
@@ -424,6 +436,7 @@ impl OwnedInputs {
             sysid_response: i.sysid_response.map(hermitian_from_wit).transpose()?,
             sysid_drive: i.sysid_drive.map(hermitian_from_wit).transpose()?,
             sysid_noise: i.sysid_noise.map(hermitian_from_wit).transpose()?,
+            loop_spectra: None,
         })
     }
 
@@ -444,12 +457,14 @@ impl OwnedInputs {
             sysid_response: self.sysid_response.as_ref(),
             sysid_drive: self.sysid_drive.as_ref(),
             sysid_noise: self.sysid_noise.as_ref(),
+            loop_spectra: self.loop_spectra.as_ref(),
         }
     }
 }
 
 /// One loop's inputs packed for the interface. Every optional input present
-/// in `i` is passed; a host passes only the declared ones.
+/// in `i` is passed, but the loop's spectra, which have their own call
+/// ([`spectra_to_wit`]); a host passes only the declared ones.
 pub fn inputs_to_wit(i: &MimoLoopInputs<'_>) -> wit::MimoInputs {
     wit::MimoInputs {
         reference: hermitian_to_wit(i.reference),
@@ -466,6 +481,26 @@ pub fn inputs_to_wit(i: &MimoLoopInputs<'_>) -> wit::MimoInputs {
         sysid_response: i.sysid_response.map(hermitian_to_wit),
         sysid_drive: i.sysid_drive.map(hermitian_to_wit),
         sysid_noise: i.sysid_noise.map(hermitian_to_wit),
+    }
+}
+
+/// One loop's spectra unpacked from the interface.
+pub fn spectra_from_wit(s: wit_spectra::LoopSpectra) -> Result<LoopSpectra, String> {
+    Ok(LoopSpectra {
+        response: hermitian_from_wit(s.response)?,
+        response_drive: matrix_from_wit(s.response_drive)?,
+        drive: hermitian_from_wit(s.drive)?,
+        frames: s.frames as usize,
+    })
+}
+
+/// One loop's spectra packed for the interface.
+pub fn spectra_to_wit(s: &LoopSpectra) -> wit_spectra::LoopSpectra {
+    wit_spectra::LoopSpectra {
+        response: hermitian_to_wit(&s.response),
+        response_drive: matrix_to_wit(&s.response_drive),
+        drive: hermitian_to_wit(&s.drive),
+        frames: s.frames as u32,
     }
 }
 
@@ -525,13 +560,29 @@ pub struct MimoLawResource<L: RandomMimoLaw> {
 
 const REENTERED: &str = "the law was called while a call was in flight";
 
+thread_local! {
+    /// The loop's spectra, from the call that brings them to the `iterate` right after.
+    static MEASURED: RefCell<Option<LoopSpectra>> = const { RefCell::new(None) };
+}
+
+/// The `measured` export: keep the spectra for the next `iterate`.
+#[doc(hidden)]
+pub fn __measured(s: wit_spectra::LoopSpectra) -> Result<(), String> {
+    let s = spectra_from_wit(s)?;
+    MEASURED.with(|m| *m.borrow_mut() = Some(s));
+    Ok(())
+}
+
 impl<L: RandomMimoLaw> MimoLawResource<L> {
     fn call(
         &self,
         inputs: wit::MimoInputs,
         f: impl FnOnce(&mut L, &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, String>,
     ) -> Result<wit::MimoOutputs, String> {
-        let owned = OwnedInputs::from_wit(inputs)?;
+        // Taken, so a loop that brought none is not given the last one's.
+        let spectra = MEASURED.with(|m| m.borrow_mut().take());
+        let mut owned = OwnedInputs::from_wit(inputs)?;
+        owned.loop_spectra = spectra;
         let mut law = self
             .law
             .try_borrow_mut()
@@ -576,6 +627,13 @@ mod tests {
         m.set(1, 2, 1, c(1.0, 2.0));
         let back = matrix_from_wit(matrix_to_wit(&m)).unwrap();
         assert_eq!(back, m);
+        let s = LoopSpectra {
+            response: h.clone(),
+            response_drive: m.clone(),
+            drive: HermitianStack::zeros(2, 2),
+            frames: 8,
+        };
+        assert_eq!(spectra_from_wit(spectra_to_wit(&s)).unwrap(), s);
         let short = wit::HermitianStack {
             lines: 2,
             n: 3,
@@ -617,7 +675,8 @@ mod tests {
             MimoInput::SysidDrive,
             MimoInput::SysidNoise,
         ] {
-            assert_eq!(input_from_wit(input_to_wit(i)), i);
+            assert_eq!(input_from_wit(input_to_wit(i).unwrap()), i);
         }
+        assert_eq!(input_to_wit(MimoInput::LoopSpectra), None);
     }
 }

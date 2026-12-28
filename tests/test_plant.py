@@ -288,11 +288,11 @@ def _only_drives():
     (lambda: _table(direction=['X+', '', 'X+', 'X-', 'Y+']), 'channel 2 has no node or direction'),
     (lambda: _table(channel_type=['length', 'acceleration', 'force', '', ''],
                     unit=['mm', 'm/s^2', 'lbf', 'V', 'V']),
-     'channel 1 is a length; a plant from modes reads accelerations'),
+     'channel 1 is a length; a structure from modes reads accelerations'),
     (lambda: _table(channel_type=['', 'acceleration', 'force', '', ''],
                     unit=['', 'm/s^2', 'lbf', 'V', 'V']), 'channel 1 has no type'),
     (lambda: _table(channel_type=['acceleration', 'acceleration', 'force', 'voltage', ''],
-                    drives=(5,)), 'channel 4 is a voltage; a plant from modes reads'),
+                    drives=(5,)), 'channel 4 is a voltage; a structure from modes reads'),
     (lambda: _table(node=[2, 3, 1, 1, 1], direction=['X+', 'X-', 'X+', 'X-', 'X+']),
      'channel 5 is a second drive at 1X'),
     (lambda: _table(node=[2, 2, 1, 1, 4], direction=['X+', 'X+', 'X+', 'X-', 'Y+']),
@@ -653,7 +653,7 @@ def test_a_mode_the_drives_do_not_reach_does_not_soften():
     ({'softening': float('nan')}, 'above 0 and below 1'),
     ({'band_hz': None}, 'fitted over a band; give the band'),
     ({'specification': None}, "a specification's full level; give the specification"),
-    ({'softening_above': 900.0}, 'no mode of the plant can soften: none above 900 Hz'),
+    ({'softening_above': 900.0}, 'no mode of the structure can soften: none above 900 Hz'),
 ])
 def test_a_softening_that_cannot_be_set_is_refused(settings, message):
     with pytest.raises(ValueError, match=message):

@@ -401,7 +401,8 @@ impl JointedStep {
                 if !(band_hz.is_finite() && band_hz > 0.0 && band_hz < 0.5 * fs_hz) {
                     return Err(format!(
                         "the equalized step's band {band_hz} Hz is not between 0 and the \
-                         Nyquist frequency of {fs_hz} Hz"
+                         Nyquist frequency of {} Hz",
+                        0.5 * fs_hz
                     ));
                 }
                 if !(1..=16).contains(&half_taps) {
@@ -678,13 +679,13 @@ impl JointedPlant {
     pub fn validate(&self, fs_hz: f64) -> Result<(), String> {
         if self.n_inputs == 0 || self.n_drives == 0 {
             return Err(format!(
-                "a jointed plant needs at least one output and one drive, got {} x {}",
+                "a jointed structure needs at least one output and one drive, got {} x {}",
                 self.n_inputs, self.n_drives
             ));
         }
         if !(self.residual.is_empty() || self.residual.len() == self.n_inputs * self.n_drives) {
             return Err(format!(
-                "the residual holds {} values; a {} x {} plant needs {} or none",
+                "the residual holds {} values; a {} x {} structure needs {} or none",
                 self.residual.len(),
                 self.n_inputs,
                 self.n_drives,
@@ -692,12 +693,12 @@ impl JointedPlant {
             ));
         }
         if !self.feedthrough.is_finite() || self.residual.iter().any(|v| !v.is_finite()) {
-            return Err("a jointed plant's feedthrough or residual is not finite".into());
+            return Err("a jointed structure's feedthrough or residual is not finite".into());
         }
         for (k, m) in self.modes.iter().enumerate() {
             if m.input_shape.len() != self.n_drives || m.output_shape.len() != self.n_inputs {
                 return Err(format!(
-                    "mode {k} has shapes {} (drives) and {} (outputs); the plant is {} x {}",
+                    "mode {k} has shapes {} (drives) and {} (outputs); the structure is {} x {}",
                     m.input_shape.len(),
                     m.output_shape.len(),
                     self.n_inputs,
@@ -706,8 +707,9 @@ impl JointedPlant {
             }
             if !(m.f_hz.is_finite() && m.f_hz > 0.0 && m.f_hz < 0.5 * fs_hz) {
                 return Err(format!(
-                    "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {fs_hz} Hz",
-                    m.f_hz
+                    "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {} Hz",
+                    m.f_hz,
+                    0.5 * fs_hz
                 ));
             }
             if !(m.zeta.is_finite() && m.zeta > 0.0 && m.zeta < MAX_DAMPING) {
@@ -914,7 +916,7 @@ impl JointedPlant {
         self.validate(fs_hz)?;
         if drives.len() != self.n_drives {
             return Err(format!(
-                "{} drive records for a plant with {} drives",
+                "{} drive records for a structure with {} drives",
                 drives.len(),
                 self.n_drives
             ));
@@ -959,7 +961,10 @@ impl JointedPlant {
             return Err(format!("a target of {n} samples is not a power of two"));
         }
         if output >= self.n_inputs {
-            return Err(format!("output {output} of a plant with {}", self.n_inputs));
+            return Err(format!(
+                "output {output} of a structure with {}",
+                self.n_inputs
+            ));
         }
         let lines = n / 2 + 1;
         let df = fs_hz / n as f64;

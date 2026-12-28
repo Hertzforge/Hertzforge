@@ -8,8 +8,8 @@ import { formatNumber } from '$lib/viz/format';
 const OWN_COVERAGE = new Set(['tolerance', 'distribution_free']);
 
 /** Whether a field stands for something with what is picked: a coverage beside "P99/90" is that choice's own. */
-export function belongs(p: ParamDescriptor, values: ParamValues): boolean {
-	if (!shownNow(p, values)) return false;
+export function belongs(p: ParamDescriptor, values: ParamValues, params: ParamDescriptor[] = []): boolean {
+	if (!shownNow(p, values, params)) return false;
 	if (p.shown_when_given && !String(values[p.shown_when_given] ?? '').trim()) return false;
 	const motion = motionOf(p);
 	if (motion && `state_${motion}` in values) return levelAsked(motion, values);
@@ -82,6 +82,9 @@ export function momentSaid(at: string): string {
 	return `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())} ${name ? `${name} (${offset})` : offset}`;
 }
 
+/** The label of an issued revision ("Ascent, revision B, 2026-12-26, in force"), its day said as the moment on the clock on the wall. */
+export const localLabel = (issued: { at: string; label: string }): string => (issued.at ? issued.label.replace(/, \d{4}-\d\d-\d\d(?=, (?:in force|superseded by [^,]+)$)/, () => `, ${momentSaid(issued.at)}`) : issued.label);
+
 /** A text with each moment in it, which a service writes in UTC, as the clock on the wall said it. */
 export const clockSaid = (text: string): string =>
 	typeof text !== 'string' ? text : text.replace(/\b\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)| \d\d:\d\d(?::\d\d)? UTC)/g, (at) => {
@@ -145,8 +148,8 @@ export function plainly(view: View): View {
 function plain(view: View): View {
 	if (view.view === 'reading') return { ...view, rows: together(view.rows.map((row) => (typeof row.value === 'number' && row.unit && !Number.isInteger(row.value) ? { ...row, value: Number(row.value.toPrecision(4)) } : row))) };
 	if (view.view === 'waterfall' && view.records.length === 1 && !view.stations && !view.y && !view.zones?.length) {
-		const { title, pane, x, z, x_values, z_values, records } = view;
-		return { view: 'spectrum', title, ...(pane ? { pane } : {}), x, y: z, series: [{ name: records[0], role: 'measured', x: x_values, y: z_values }] };
+		const { title, pane, x, z, x_values, z_values, records, regions } = view;
+		return { view: 'spectrum', title, ...(pane ? { pane } : {}), x, y: z, series: [{ name: records[0], role: 'measured', x: x_values, y: z_values }], ...(regions ? { regions } : {}) };
 	}
 	if (view.view !== 'table') return view;
 	const total = view.columns.indexOf('Total [s]');

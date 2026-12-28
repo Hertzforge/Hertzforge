@@ -20,6 +20,7 @@
 	import MixedInputsCard from './MixedInputsCard.svelte';
 	import MixedPartsCard from './MixedPartsCard.svelte';
 	import MixedRunVerbs from './MixedRunVerbs.svelte';
+	import { floorLateWords } from './mixedWords';
 	import type { MixedStore } from './mixedStore.svelte';
 	import type { MixedViewsState } from './mixedViews.svelte';
 
@@ -89,7 +90,7 @@
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
-		<MixedLevelCard {status} live={mixed.model.playing || mixed.model.holding ? null : live} partName={(id) => mixed.partName(id)} {compact} />
+		<MixedLevelCard {status} live={mixed.model.playing || mixed.model.holding ? null : live} partName={(id) => mixed.partName(id)} floorLate={floorLateWords(mixed.log)} {compact} />
 	{:else if kind === 'parts'}
 		<MixedPartsCard {mixed} {compact} />
 	{:else if kind === 'law'}

@@ -42,7 +42,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 import type { AcquireState } from '../store.svelte';
@@ -53,6 +53,7 @@ import {
 	freeId,
 	fromMixedConfig,
 	localErrors,
+	localWarnings,
 	MIXED_SECTIONS,
 	toneLawStart,
 	mergeMixedSetup,
@@ -140,7 +141,7 @@ export class MixedStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<MixedDraft>(defaultMixedSetup());
-	section = $state<MixedSection>('floor');
+	section = $state<MixedSection>('station');
 	step = $state<'setup' | 'run'>('setup');
 
 	// ---- from the service ------------------------------------------------------------------
@@ -156,7 +157,7 @@ export class MixedStore {
 	toneCatalog = $state.raw<LawEntry[] | null>(null);
 	lawProblems = $state.raw<{ file: string; reason: string }[]>([]);
 	log = $state.raw<MixedLogEntry[]>([]);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 	/** A run started from a stored model: what is entered, what the service said, and its verbs. */
 	readonly model: StoredModel;
 	/** The last `mixed.part` refusal, against the part it concerns. */
@@ -345,7 +346,7 @@ export class MixedStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mixedByKey(this.setup, actionable(this.check.warnings)) : {};
+		return mergeErrors(localWarnings(this.setup), this.check && this.checkedKey === this.key ? mixedByKey(this.setup, actionable(this.check.warnings)) : {});
 	}
 
 	/** The two law panels' findings. */
@@ -372,9 +373,7 @@ export class MixedStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	get pending(): string | null {
@@ -491,7 +490,7 @@ export class MixedStore {
 			// Once the run has ended, the last level in force, never the stop ramp's tail.
 			level_db: levelReadout(s.level_db, null, s.end).level,
 			at_level_s: s.at_level_s,
-			remaining_at_level_s: s.remaining_at_level_s,
+			remaining_at_level_s: s.end ? null : s.remaining_at_level_s,
 			end: s.end as unknown as RunHead['end'],
 			record: s.record ?? null,
 			model: s.model ?? null
@@ -808,11 +807,14 @@ export class MixedStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	async apply(): Promise<boolean> {
+		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) await this.acq.standNow('mixed');
 		return this.actions.apply.enabled && this.send();
 	}
 

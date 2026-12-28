@@ -109,6 +109,23 @@ def test_a_reference_point_typed_with_its_unit_is_that_point(walk):
     assert bare[1].startswith('X 0.1 in (0.00254 m), Y -0.05 in')
 
 
+def test_what_was_accepted_is_read_in_the_units_on_show(walk):
+    """An acceptance is kept by a name in SI, and read in the display's unit beside the finding."""
+    def held(rows):
+        shock.shift(rows)
+    walk.open(shock.service(a=shock.record(1.0, change=held)))
+    walk.look('screen_shocks', source='Drop A', per_octave='12', low=25.0, high=2000.0,
+              derivation='Record')
+    stages = tables(walk.look('derivation_stages', derivation='Record'))
+    asked = next(row for row in stages['Waiting for a person'] if 'm/s' not in row['Shown']
+                 and ' in/s' in row['Shown'])
+    walk.look('accept_derivation_finding', derivation='Record', finding=asked['Id'], by='A. Person',
+              text='Looked at')
+    (read,) = tables(walk.look('derivation_stages', derivation='Record'))['What is accepted']
+    assert ' in/s' in read['As it is read'] and 'm/s' not in read['As it is read']
+    assert read['As it is read'].split(':')[0] == asked['Shown'].split(':')[0]
+
+
 # ---- every param says its unit -----------------------------------------------------------------
 
 #: a number or a text that is no physical quantity, by its name: a count, a ratio, an exponent, a
@@ -217,7 +234,36 @@ def test_a_source_and_a_margin_take_dB_as_they_are_typed(walk):
         walk.look('add_environment_source', environment='Life', event='Cruise', source='Model',
                   uncertainty_db='1 Hz')
     views = walk.look('combine_sources', source='Model', sigma_db='3 dB', derivation='Record')
+    # "Keep" is the button that applies the form, and no field of it
+    assert 'Keep' not in understood(walk.look('combine_sources', source='Model', sigma_db='3 dB',
+                                              keep=False, derivation='Record'))
     assert '1 dB of uncertainty added to Model' in str(views)
+
+
+def test_a_mass_is_said_back_in_pounds_where_the_system_has_slinches():
+    from hertzforge.service.typed_units import in_words
+
+    # 40 lb x 0.45359237 kg/lb = 18.14 kg
+    assert in_words(40 * 0.45359237, 'mass', 'in-slinch-lbf-s (g)') == '40 lb (18.14 kg)'
+    assert in_words(2.0, 'mass', 'm-kg-N-s') == '2 kg'
+
+
+def test_a_mass_is_typed_and_shown_in_pounds_under_the_inch_system(walk):
+    walk.open(station())
+    walk.client.call('units.system', {'name': 'in-slinch-lbf-s (g)'})
+    # by hand: 40 lb x 0.45359237 kg/lb = 18.1437 kg, typed bare or with its unit
+    for typed in (40, '40 lb', '18.143695 kg'):
+        views = walk.look('check_feasibility', specification='Spec', force='600 lbf', moving_mass=typed)
+        assert understood(views)['Moving mass'] == '40 lb (18.14 kg)'
+    held = walk.client.call('units.system', {})['quantities']['mass']
+    assert (held['unit'], held['to_si']) == ('lb', pytest.approx(0.45359237))
+
+
+@pytest.mark.parametrize('name', display_units.systems())
+def test_no_quantity_a_form_asks_for_is_in_slinches_or_slugs(name):
+    asked = {param.dimension for op in OPERATIONS for param in op.params if param.dimension}
+    held = display_units.quantities_of(name, asked)
+    assert not [each for each in held.values() if re.search('slinch|slug', each['unit'])]
 
 
 def test_the_bands_of_a_policy_take_their_units():
@@ -264,7 +310,7 @@ def test_the_status_says_the_display_units(walk):
     held = walk.client.call('project.derivation_status', asked)['units']
     assert held == {'system': display_units.START, 'bare_numbers_in': {
         'acceleration': 'g', 'velocity': 'in/s', 'length': 'in', 'force': 'lbf',
-        'mass': 'slinch'}}
+        'mass': 'lb'}}
     walk.client.call('units.system', {'name': 'm-kg-N-s'})
     held = walk.client.call('project.derivation_status', asked)['units']
     assert held['bare_numbers_in']['acceleration'] == 'm/s²'

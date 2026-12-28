@@ -54,6 +54,7 @@ from .core.data_index import digest as digest_file
 from .core.data_index import now as _index_now
 from .core.derivation import ROLES, DerivationRecord, about_to_edit, carried_sources
 from .core.element_shapes import ElementShapeSet
+from .core.element_stress import TOLERANCE_DB, ElementStress, StressComparison
 from .core.environment import (
     EXPANDED,
     PREDICTED,
@@ -110,7 +111,8 @@ ObjectGroup = dict[str, Any]
 # record, where an FRF and a coherence need a reference as well.
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
-              _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
+              _CoherenceBase, ShapeSet, ElementShapeSet, ElementStress, StressComparison,
+              MatchedModes, Predictions,
               RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
               ArticleModel, TailoringPolicy, TestSeries, Report)
 
@@ -124,8 +126,18 @@ def type_rank(obj: Any) -> int:
 def describe(obj: Any) -> str:
     """A few words on what an object holds: its size, not its name.
 
-    A count of zero is left out of the text.
+    A count of zero is left out of the text. An object whose size cannot be
+    read has none said, so one of an odd shape never costs the summary of all
+    the others.
     """
+    try:
+        return _size_of(obj)
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+        return ''
+
+
+def _size_of(obj: Any) -> str:
+    """What `describe` says of an object."""
     if isinstance(obj, Geometry):
         counts = [(obj.num_nodes, 'node'),
                   (len(obj.elem_conn), 'element')]
@@ -141,15 +153,18 @@ def describe(obj: Any) -> str:
     elif isinstance(obj, ElementShapeSet):
         counts = [(obj.num_shapes, 'mode'), (len(obj.elements), 'element'),
                   (obj.num_points, 'stress point')]
+    elif isinstance(obj, (ElementStress, StressComparison)):
+        return obj.describe()
     elif isinstance(obj, SineLevelSet):
         return (f'{len(obj.levels)} tone{"s" * (len(obj.levels) != 1)}, '
                 f'{len(obj.response_dof)} channel'
                 f'{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, SineSweepSpecification):
-        lo = min(tone.frequency.min() for tone in obj.tones)
-        hi = max(tone.frequency.max() for tone in obj.tones)
+        at = [value for tone in obj.tones if len(tone.frequency)
+              for value in (tone.frequency.min(), tone.frequency.max())]
+        span = f'{min(at):.4g}-{max(at):.4g} Hz, ' if at else ''
         return (f'{len(obj.tones)} tone{"s" * (len(obj.tones) != 1)}, '
-                f'{lo:.4g}-{hi:.4g} Hz, {len(obj.response_dof)} control '
+                f'{span}{len(obj.response_dof)} control '
                 f'channel{"s" * (len(obj.response_dof) != 1)}')
     elif isinstance(obj, TimeComparison):
         counts = [(len(obj.pairs), 'pair'), (len(obj.abscissa), 'sample')]
@@ -336,7 +351,8 @@ _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'limit_sines': ('sources',), 'notch_sine': ('function',),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
-    'element_shapes': ('geometry',)}
+    'element_shapes': ('geometry',), 'compute_element_stress': ('response',),
+    'compare_element_stresses': ('field',)}
 
 
 def _renamed(value: Any, mapping: Mapping[str, str]) -> Any:
@@ -414,6 +430,8 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('coherence', 'coherences', _CoherenceBase),
     ('shapes', 'shape_sets', ShapeSet),
     ('element_shapes', 'element_shape_sets', ElementShapeSet),
+    ('element_stress', 'element_stresses', ElementStress),
+    ('stress_comparison', 'stress_comparisons', StressComparison),
     ('matches', 'match_sets', MatchedModes),
     ('predictions', 'prediction_sets', Predictions),
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
@@ -503,6 +521,10 @@ class Selection:
         shape_sets: list[ShapeSet]
         element_shapes: ElementShapeSet
         element_shape_sets: list[ElementShapeSet]
+        element_stress: ElementStress
+        element_stresses: list[ElementStress]
+        stress_comparison: StressComparison
+        stress_comparisons: list[StressComparison]
         matches: MatchedModes
         match_sets: list[MatchedModes]
         predictions: Predictions
@@ -696,6 +718,10 @@ class Project(dict):
         shape_sets: list[ShapeSet]
         element_shapes: ElementShapeSet
         element_shape_sets: list[ElementShapeSet]
+        element_stress: ElementStress
+        element_stresses: list[ElementStress]
+        stress_comparison: StressComparison
+        stress_comparisons: list[StressComparison]
         matches: MatchedModes
         match_sets: list[MatchedModes]
         predictions: Predictions
@@ -1360,7 +1386,7 @@ class Project(dict):
         ValueError
             For part of an issue. Nothing is removed.
         """
-        self._check_no_issue_parted(names)
+        self.check_no_issue_parted(names)
         origins_of.about_to_lose(self, names)
         # a file's entry goes with the last object read from it, unless
         # an object still here was derived from one of them: a PSD
@@ -1386,8 +1412,23 @@ class Project(dict):
         for pair in [pair for pair in self.projections if set(pair) & set(names)]:
             del self.projections[pair]
 
-    def _check_no_issue_parted(self, names: Collection[str]) -> None:
-        """Refuse to remove part of an issue and leave the rest."""
+    def check_no_issue_parted(self, names: Collection[str]) -> None:
+        """Refuse to remove part of an issue and leave the rest.
+
+        Parameters
+        ----------
+        names : collection of str
+            The objects that would be removed together.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            For part of an issue: the message names what else to remove.
+        """
         for life, held in self.items():
             if not isinstance(held, Environment):
                 continue
@@ -2374,7 +2415,7 @@ class Project(dict):
                 seen.add(step)
                 entry = self.provenance[step]
                 shapes = entry.get('params', {}).get('shapes')
-                if entry.get('verb') == 'transform' and shapes:
+                if entry.get('verb') in ('transform', 'compute_modal_responses') and shapes:
                     named.add(shapes)
                     break
                 step = entry.get('source')
@@ -2769,35 +2810,34 @@ class Project(dict):
         `known` or `span` gives the size; `known` gives the frame as well
         with three shared nodes not in a line, the image with four not in
         a plane, and a one-axis sensor's place when it holds its node.
-        With three not in a line, every sensor `known` holds is kept as it
-        has it: at its node, and measured in the coordinate system it
-        measures that node in where that is cartesian and turned from the
-        global axes, and the other sensors are placed against those
-        (`core.motion_geometry.hold`, `Recovered.held`). A node measured
+        With no sensor of three axes, every axis reversed at once fits as
+        well (`Recovered.sense_open`), and `known` settles it with three
+        nodes not in a line where it measures one or more in a coordinate
+        system of its sensor's own. How far each position is expected to
+        be off is in `Sensor.error`, and for a typical sensor in
+        `Recovered.position_error`.
+
+        The positions and turns of all the sensors are fitted together,
+        and `known` has no part in that fit: the layout found is scaled,
+        turned and moved onto its nodes afterwards. With three not in a
+        line, every sensor `known` holds is then given as it has it: at
+        its node, and measured in the coordinate system it measures that
+        node in where that is cartesian and turned from the global axes
+        (`core.motion_geometry.hold`, `Recovered.held`). How far the data
+        puts it from there is in `Recovered.from_node`. A node measured
         along the global axes, as in a geometry that gives positions
-        alone, keeps the axes the data gives it. A channel that reads further than 15 degrees
-        from its direction in `known` is said, and does not move the
-        others.
+        alone, keeps the axes the data gives it. A channel that reads
+        further than 15 degrees from its direction in `known` is said.
+        What `known` has wrong at one node moves the whole layout a little,
+        and no sensor it does not hold against another.
 
         Where six motions do not stand clear the sensors are placed on
         the six strongest all the same, and the result says so
         (`Recovered.unclear`): the directions rest on the strong motions
         and the positions on the weak, and `Recovered.relied` says
-        whether those are the structure turning or the positions are a
-        guess.
-
-        With `known`, where three motions stand clear and six do not, as
-        in tests on a table that only translates, the sensors are turned
-        by the three translations (`Recovered.turned_only`): `known`
-        gives the positions of the nodes it holds and the frame, fitted
-        to the coordinate systems it measures those nodes in, and each
-        channel is given how far it reads from its direction there
-        (`Recovered.off`). `span` and `mirror` are then refused, since
-        `known` gives the layout. The sensors `known` does not hold are
-        placed on the six strongest motions with its nodes held
-        (`core.motion_geometry.place_others`), and `Recovered.relied`
-        says whether their positions rest on rotation in the data or are
-        a guess; that takes three of its nodes that are not in a line.
+        whether those are the structure turning or the layout is a guess.
+        `motion_orientations` reads the directions alone from tests that
+        hardly turn the structure.
 
         Parameters
         ----------
@@ -2806,15 +2846,15 @@ class Project(dict):
         band : tuple of (float, float), optional
             The band the rigid motion is read in, Hz. When omitted, the
             lowest run of bands in which six motions stand clear of the
-            seventh, or failing that three, or failing that the lowest
+            seventh and stay the same six, or failing that the lowest
             the data moves in.
         records : mapping, optional
             The records to read of a history, {name: indices from zero};
             every record of a history it does not name.
         known : str or object, optional
             A geometry that already holds some of the sensors' nodes, by
-            number, which keep its positions and coordinate systems. Its
-            length unit is the result's.
+            number, which are given its positions and coordinate systems.
+            Its length unit is the result's.
         span : float, optional
             The distance between the two sensors of two axes or more that
             are farthest apart, in meters, for when no node is known.
@@ -2844,77 +2884,113 @@ class Project(dict):
             `span` and `mirror` cannot be used as given; the message says
             which.
         """
-        import dataclasses
-
         from .core import motion_geometry
 
         _names, histories, picked, frames = self._motion_inputs(sources, records)
+        held = self._known_geometry(known)
+        recovered = motion_geometry.recover(histories, band, records=picked, averagings=frames)
+        if held is None:
+            placed = motion_geometry.place(recovered, span=span, mirror=mirror,
+                                           length_unit='m' if span is not None else None)
+        else:
+            points = {int(node): xyz
+                      for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
+            shared, axes = self._known_nodes(held, recovered)
+            axes = _own_axes(axes)
+            placed = motion_geometry.place(recovered, span=span, known=points, frames=axes,
+                                           mirror=mirror, length_unit=held.length_unit)
+            if placed.framed:
+                placed = motion_geometry.hold(placed, axes, shared)
+        return motion_geometry.slide(placed, slides) if slides else placed
+
+    def _known_geometry(self, known: Any) -> Geometry | None:
+        """The geometry `known` names, or None for none."""
         held = None if known is None else self[self.name_of(known)]
         if held is not None and not isinstance(held, Geometry):
             raise TypeError(f'{self.name_of(known)} is not a geometry')
-        try:
-            recovered = motion_geometry.recover(histories, band, records=picked,
-                                                averagings=frames, turned=held is not None)
-        except motion_geometry.NotClear:
-            # three motions that are not the translations, or directions the channels do
-            # not settle: the sensors are placed on the six strongest all the same
-            recovered = motion_geometry.recover(histories, band, records=picked,
-                                                averagings=frames, turned=False)
-        def slid(found: Any) -> Any:
-            return motion_geometry.slide(found, slides) if slides else found
+        return held
 
-        if held is not None:
-            nodes = {one.node for one in recovered.sensors}
-            points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
-                      if int(node) in nodes}
-            # a node in a cylindrical or spherical system is measured along that system's
-            # directions at the node (`Geometry.displacement_axes`), held and compared as any
-            # turned system is
-            directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
-                          for node in points}
-            axes = {node: np.array(rows) for node, rows in directions.items()
-                    if all(row is not None for row in rows)}
-            # a node measured along the global axes, as in a geometry that gives positions
-            # alone, says where it is and not how a sensor there is turned: it keeps the axes
-            # the data gives it, and only a node in a system turned from those keeps the
-            # geometry's
-            own = {node: rows for node, rows in axes.items()
-                   if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
+    @staticmethod
+    def _known_nodes(held: Geometry, recovered: Any) -> tuple[dict[int, Any], dict[int, Any]]:
+        """Where `held` has the nodes of the sensors in `recovered`, and
+        the X, Y and Z it measures each in, as rows."""
+        nodes = {one.node for one in recovered.sensors}
+        points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
+                  if int(node) in nodes}
+        # a node in a cylindrical or spherical system is measured along that system's
+        # directions at the node (`Geometry.displacement_axes`), compared as any turned
+        # system is
+        directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
+                      for node in points}
+        return points, {node: np.array(rows) for node, rows in directions.items()
+                        if all(row is not None for row in rows)}
 
-        if recovered.turned_only:
-            if span is not None or mirror:
-                raise ValueError('the data holds three translations and no rotation, so the '
-                                 'sensors are turned and set at their nodes in the known '
-                                 'geometry: there is no layout for '
-                                 + ('a span to size' if span is not None else 'Mirror to reflect'))
-            if held is None:
-                return slid(recovered)
-            set_there = motion_geometry.turn(recovered, positions=points, frames=axes,
-                                             length_unit=held.length_unit)
-            if all(one.placed for one in set_there.sensors):
-                return slid(motion_geometry.hold(set_there, own, points))
-            # the sensors the geometry does not hold: placed on what rotation the data has
-            # under its three translations, the geometry's nodes held
-            try:
-                six = motion_geometry.rigid_motion(histories, band, records=picked,
-                                                   averagings=frames, turned=False)
-            except ValueError as error:
-                why = ('the six strongest motions could not be read to place the sensors '
-                       f'{self.name_of(known)} does not hold: {error}')
-                set_there = dataclasses.replace(set_there, notes=(*set_there.notes, why))
-                return slid(motion_geometry.hold(set_there, own, points))
-            return slid(motion_geometry.hold(motion_geometry.place_others(set_there, six),
-                                             own, points))
+    def motion_orientations(self, *sources: Any, band: tuple[float, float] | None = None,
+                            records: Mapping[str, Sequence[int]] | None = None,
+                            known: Any = None) -> Any:
+        """How the sensors of one or several time histories are turned,
+        read from tests that move the structure along three axes and
+        hardly turn it, as on a vibration table
+        (`core.motion_geometry.recover_orientations`). Nothing is added to
+        the project.
+
+        A structure that only translates moves the same everywhere, so
+        each channel reads the part of that motion along its own
+        direction: the data says how each sensor is turned and nothing of
+        where it is. The translations must be along three axes, in one
+        test or in several of the same sensors read together.
+
+        The directions are known up to one turn of them all, and with no
+        sensor of three axes up to their mirror image. `known` settles
+        both: the frame is fitted to the coordinate systems it measures
+        its nodes in, each channel is given how far it reads from its
+        direction there (`Recovered.off`), one further off than 15 degrees
+        is said, and the sensors it holds are put at its nodes and
+        measured in its coordinate systems.
+
+        Parameters
+        ----------
+        *sources : str or object
+            One or more time histories holding the same channels.
+        band : tuple of (float, float), optional
+            The band the motion is read in, Hz. When omitted, the lowest
+            run of bands in which three motions stand clear of the fourth
+            and stay the same three.
+        records : mapping, optional
+            The records to read of a history, {name: indices from zero};
+            every record of a history it does not name.
+        known : str or object, optional
+            A geometry that holds the sensors' nodes, by number.
+
+        Returns
+        -------
+        Recovered
+            The sensors (`core.motion_geometry.Recovered`), turned and not
+            placed: one has a position only where `known` gives it.
+
+        Raises
+        ------
+        TypeError
+            If a source is not a time history or `known` is not a
+            geometry.
+        ValueError
+            If the histories hold different channels, fewer than seven
+            read a translation, a channel does not move, `known` gives the
+            directions of too few channels, or three translations do not
+            stand clear by themselves (`core.motion_geometry.NotClear`).
+        """
+        from .core import motion_geometry
+
+        _names, histories, picked, frames = self._motion_inputs(sources, records)
+        held = self._known_geometry(known)
+        recovered = motion_geometry.recover_orientations(histories, band, records=picked,
+                                                         averagings=frames)
         if held is None:
-            return slid(motion_geometry.place(recovered, span=span, mirror=mirror,
-                                              length_unit='m' if span is not None else None))
-        everywhere = {int(node): xyz
-                      for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
-        placed = motion_geometry.place(recovered, span=span, known=everywhere, mirror=mirror,
-                                       length_unit=held.length_unit)
-        # with three known nodes not in a line the sensors are in the geometry's frame, and
-        # the ones it holds are kept where it has them, turned as it measures them
-        return slid(motion_geometry.hold(placed, own, points) if placed.framed else placed)
+            return recovered
+        points, axes = self._known_nodes(held, recovered)
+        return motion_geometry.hold(
+            motion_geometry.turn(recovered, positions=points, frames=axes,
+                                 length_unit=held.length_unit), _own_axes(axes), points)
 
     def geometry_from_motion(self, *sources: Any, band: tuple[float, float] | None = None,
                              records: Mapping[str, Sequence[int]] | None = None,
@@ -2933,17 +3009,11 @@ class Project(dict):
         unit and its two farthest sensors are one apart. It is not made
         again when the histories change: call this again.
 
-        Sensors that were turned and not placed (three translations in
-        the data and no rotation) are made into a geometry only with
-        `known`, which gives the positions of the nodes it holds. A
-        sensor `known` holds is at its node there, in the coordinate
-        system it measures that node in where that is cartesian and
-        turned from the global axes, as with
-        sensors the data placed; every other sensor has the coordinate
-        system the data gives it. A sensor `known` does not hold is in the geometry where the data placed
-        it with those nodes held, which `motion_sensors` says is a guess
-        where the data hardly turns the structure; with fewer than three
-        known nodes that are not in a line it is left out.
+        A sensor `known` holds is at its node there, in the coordinate
+        system it measures that node in where that is cartesian and turned
+        from the global axes, and every other sensor is where the data
+        puts it, which `motion_sensors` says is a guess where the data
+        hardly turns the structure.
 
         Parameters
         ----------
@@ -2975,18 +3045,66 @@ class Project(dict):
         Raises
         ------
         TypeError, ValueError
-            As `motion_sensors` raises them, and a ValueError when the
-            sensors were turned and not placed and no geometry gives
-            their positions.
+            As `motion_sensors` raises them.
         """
-        from .core import motion_geometry
-
         names = list(dict.fromkeys(self.name_of(each) for each in sources))
         recovered = self.motion_sensors(*sources, band=band, records=records, known=known,
                                         span=span, mirror=mirror, slides=slides)
-        added = self.add(name or f'{names[0]} Sensors', motion_geometry.assemble(recovered))
+        return self._add_sensors(name or f'{names[0]} Sensors', names, recovered)
+
+    def orientations_from_motion(self, *sources: Any,
+                                 band: tuple[float, float] | None = None,
+                                 records: Mapping[str, Sequence[int]] | None = None,
+                                 known: Any = None,
+                                 name: str | None = None) -> str:
+        """Make a geometry of the sensors turned as tests that hardly turn
+        the structure read them (Infer Orientations;
+        `motion_orientations` reads them).
+
+        Each sensor `known` holds is one node, at its position there, in
+        the coordinate system `known` measures it in where that is
+        cartesian and turned from the global axes, and else in one of its
+        own along the axes the data gives it. The data says nothing of
+        where a sensor is, so one `known` does not hold is at the origin,
+        and with no `known` they all are. The geometry is linked with the
+        histories where their group has no geometry yet.
+
+        Parameters
+        ----------
+        *sources : str or object
+            One or more time histories holding the same channels.
+        band : tuple of (float, float), optional
+            The band the motion is read in, Hz; chosen when omitted.
+        records : mapping, optional
+            The records to read of a history, {name: indices from zero}.
+        known : str or object, optional
+            A geometry that holds the sensors' nodes, or some of them.
+        name : str, optional
+            What to call the geometry; the first history's name with
+            " Orientations" when omitted.
+
+        Returns
+        -------
+        str
+            The name the geometry was added under, unique within the
+            project. A name already taken gets a numbered suffix.
+
+        Raises
+        ------
+        TypeError, ValueError
+            As `motion_orientations` raises them.
+        """
+        names = list(dict.fromkeys(self.name_of(each) for each in sources))
+        recovered = self.motion_orientations(*sources, band=band, records=records, known=known)
+        return self._add_sensors(name or f'{names[0]} Orientations', names, recovered)
+
+    def _add_sensors(self, name: str, histories: Sequence[str], recovered: Any) -> str:
+        """The sensors of `recovered` added as a geometry, linked with `histories`."""
+        from .core import motion_geometry
+
+        added = self.add(name, motion_geometry.assemble(recovered))
         try:
-            self.link(*names, added)
+            self.link(*histories, added)
         except ValueError:
             # histories whose group already has a geometry keep it; the new one stands alone
             pass
@@ -3845,7 +3963,8 @@ class Project(dict):
                     max_breakpoints: int | None = _FIELD_BREAKPOINTS,
                     band_rule: str = _FIELD_BAND_RULE,
                     progress: Any = None,
-                    weight: Any = None, adder_db: Any = None) -> Any:
+                    weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit over a set of measured PSDs or SRSs and
         the straight-line envelope over it (`core.field_limit.derive`),
         without adding anything to the project.
@@ -3867,6 +3986,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -3880,7 +4002,7 @@ class Project(dict):
             limit = self.source_limit(
                 sources, records, statistic=statistic, coverage=coverage,
                 confidence=confidence, k=k, sigma_db=sigma_db, band=band,
-                weight=weight, adder_db=adder_db)
+                weight=weight, adder_db=adder_db, to_ends=to_ends)
             return fl.fit_envelope(limit, max_overshoot_db, rms,
                                    max_breakpoints=max_breakpoints,
                                    band_rule=band_rule, progress=progress)
@@ -3891,7 +4013,7 @@ class Project(dict):
             band=None if band is None else tuple(band),
             max_overshoot_db=max_overshoot_db, rms=rms,
             max_breakpoints=max_breakpoints, band_rule=band_rule,
-            progress=progress)
+            to_ends=to_ends, progress=progress)
 
     def source_limit(self, sources: Any, records: Sequence[int] | None = None,
                      *, statistic: str = 'tolerance',
@@ -3899,7 +4021,8 @@ class Project(dict):
                      confidence: float = _FIELD_CONFIDENCE,
                      k: float | None = None, sigma_db: float | None = None,
                      band: tuple[float, float] | None = None,
-                     weight: Any = None, adder_db: Any = None) -> Any:
+                     weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> Any:
         """The statistical limit alone over records of several sources, each
         with a weight and an uncertainty of its own
         (`core.profile_shape.sourced_limit`), without adding anything to the
@@ -3914,6 +4037,8 @@ class Project(dict):
         adder_db : mapping of str to float, optional
             Decibels of uncertainty added to a source's records, zero or
             more; none for a source not named.
+        to_ends : bool, default False
+            As `field_limit` takes it.
 
         Returns
         -------
@@ -3935,7 +4060,8 @@ class Project(dict):
                           for _ in range(1 if isinstance(each, tuple)
                                          else each.num_records)]
         return sourced_limit(
-            fl.gather(members, records, band=None if band is None else tuple(band)),
+            fl.gather(members, records, band=None if band is None else tuple(band),
+                      to_ends=to_ends),
             statistic, sources=per_record, coverage=coverage,
             confidence=confidence, k=k, sigma_db=sigma_db,
             weight=dict(weight or {}), adder_db=dict(adder_db or {}))
@@ -3956,7 +4082,8 @@ class Project(dict):
                              dof: str | None = None,
                              name: str | None = None,
                              progress: Any = None,
-                             weight: Any = None, adder_db: Any = None) -> str:
+                             weight: Any = None, adder_db: Any = None,
+                    to_ends: bool = False) -> str:
         """Write the specification a set of measured PSDs or SRSs gives
         (Derive Specification): the limit over the set, the
         straight-line envelope over the limit, and `margin_db` added,
@@ -3981,6 +4108,9 @@ class Project(dict):
             Called with ``(done, total)``.
         weight, adder_db : mapping of str to float, optional
             By source, as `source_limit` takes them.
+        to_ends : bool, default False
+            Run a limit over banded PSDs to the ends of `band`
+            (`core.field_limit.gather`).
 
         Returns
         -------
@@ -3999,6 +4129,8 @@ class Project(dict):
                                in dict(held).items()]
                          for key, held in (('weight', weight),
                                            ('adder_db', adder_db)) if held})
+        if to_ends:
+            settings['to_ends'] = True
         fit = self.field_limit(sources, records, progress=progress,
                                **settings)
         spec = fit.specification(margin_db=margin_db, dof=dof)
@@ -6684,6 +6816,234 @@ class Project(dict):
                             name or f'{source} Strain/Stress',
                             recipe=('element_shapes', params))
 
+    def modes_of_elements(self, shapes: Any) -> tuple[str | None, list[int]] | None:
+        """The shape set an element shape set was read from, and which of its modes each of the
+        element shape set's is.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set, by name or as the object itself.
+
+        Returns
+        -------
+        tuple of (str or None, list of int), or None
+            The shape set's name, None when it is gone or its modes are no longer the ones read,
+            and each mode's index in it, from zero. None when nothing says what the set was read
+            from.
+
+        Raises
+        ------
+        TypeError
+            If `shapes` is not an element shape set.
+        """
+        name = self.name_of(shapes)
+        held = self[name]
+        if not isinstance(held, ElementShapeSet):
+            raise TypeError(f'{name!r} is not an element shape set')
+        record = self.provenance.get(name) or {}
+        if record.get('verb') != 'element_shapes':
+            return None
+        chosen = (record.get('params') or {}).get('modes')
+        picks = [int(k) for k in chosen] if chosen is not None else list(range(held.num_shapes))
+        if len(picks) != held.num_shapes:
+            return None
+        source = record.get('source')
+        modal = self.get(source)
+        if (not isinstance(modal, ShapeSet) or max(picks, default=-1) >= modal.num_shapes
+                or not np.allclose(modal.frequency[picks], held.frequency)):
+            source = None
+        return source, picks
+
+    def read_element_stress(self, shapes: Any, response: Any, *,
+                            band: Sequence[float] | None = None) -> ElementStress:
+        """Read each element's rms von Mises stress under a random response, without adding it
+        to the project: what `compute_element_stress` adds, with its refusals.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set (`element_shapes`), by name or as the object itself.
+        response : str or object
+            The CPSD of the forces or of the modal displacements, by name or as the object itself.
+        band : sequence of float, optional
+            The band to sum over, (low, high) in Hz; every line when omitted.
+
+        Returns
+        -------
+        ElementStress
+            Each element's rms stress, in Pa.
+        """
+        from .core.element_stress import stress_of
+
+        name, density_name = self.name_of(shapes), self.name_of(response)
+        held, density = self[name], self[density_name]
+        found = self.modes_of_elements(name)
+        if not isinstance(density, Psd):
+            raise TypeError(f'{density_name!r} is not a CPSD')
+        if density.reference_dof is None:
+            raise ValueError(f'{density_name} holds autospectra alone, and stress needs how the '
+                             'forces or the modes move together: compute a CPSD')
+        if found is None:
+            raise ValueError(f'nothing says which modes {name} was read from: read the strain and '
+                             'stress again from its shape set')
+        source, modes = found
+        basis = self.modal_basis(density_name)
+        if basis is not None and basis != source:
+            raise ValueError(f'{density_name} holds responses of the modes of {basis}, and {name} '
+                             f'was read from {source or "a shape set that is gone"}: use the '
+                             'CPSD of the forces, or responses of the modes it was read from')
+        modal, said = (None, '') if source is None else self._modes_at_forces(source, density_name)
+        made = stress_of(held, modes, density, modal,
+                         None if band is None else (float(band[0]), float(band[1])),
+                         comment=f'{name} under {density_name}{said}')
+        self._carry_label(made, [name, density_name])
+        return made
+
+    def _modes_at_forces(self, shapes: str, density: str) -> tuple[ShapeSet, str]:
+        """The shape set `shapes` at the DOFs `density` has forces at, and how they were matched.
+        Forces on another geometry than the set's are matched by place (`project_shapes`): two
+        geometries number their nodes apart, and node 201 of a test is not node 201 of its
+        model."""
+        from .core.correlate import project_shapes
+        from .core.element_stress import drives_of
+
+        modal, dofs = self[shapes], drives_of(self[density])
+        homes = [self.geometry_for(each) for each in (shapes, density)]
+        if not dofs or not any(homes):
+            return modal, ''
+        for each, home in zip((shapes, density), homes, strict=True):
+            if home is None:
+                raise ValueError(f'{each} has no geometry; link one to it, so the forces can be '
+                                 'placed on the model')
+        (_model, on), (theirs, at) = homes
+        if on is at:
+            return modal, ''
+        target = ShapeSet([], [], dofs, np.zeros((0, len(dofs))))
+        placed, report = project_shapes(modal, on, target, at)
+        if report['dropped']:
+            raise ValueError(f'{shapes} has no node near {", ".join(report["dropped"][:6])} of '
+                             f'{theirs}, where {density} has forces')
+        if report['worst'] < 1e-9:
+            return placed, f', its forces placed by {theirs}'
+        unit = ' m' if at.units_defined else ''
+        return placed, (f', its forces placed by {theirs} at the nearest nodes, up to '
+                        f'{report["worst"]:.2g}{unit} away')
+
+    def compute_element_stress(self, shapes: Any, response: Any, *,
+                               band: Sequence[float] | None = None,
+                               name: str | None = None) -> str:
+        """Compute each element's rms von Mises stress under a random response (RMS Stress), as
+        a new object beside the element shape set.
+
+        The modal displacements' covariance is their CPSD summed over the band, and an element's
+        mean-square stress follows from it and the element's modal stresses, averaged over the
+        element's volume (`core.element_stress`). The response is a CPSD of forces at DOFs of the
+        shape set the strain was read from, or of its modal displacements
+        (`compute_modal_responses` with ``quantity='displacement'``). Modes at 0 Hz strain nothing
+        and are left out. Forces on another geometry than the shape set's, such as a test's,
+        act at the model's nodes nearest theirs.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The element shape set (`element_shapes`), by name or as the object itself.
+        response : str or object
+            The CPSD, with every cross term, by name or as the object itself.
+        band : sequence of float, optional
+            The band to sum over, (low, high) in Hz; every line when omitted.
+        name : str, optional
+            What to call the result. Defaults to the response's name followed by 'RMS Stress'.
+
+        Returns
+        -------
+        str
+            The name the result was added under, unique within the project.
+
+        Raises
+        ------
+        TypeError
+            If `shapes` is not an element shape set or `response` not a PSD.
+        ValueError
+            When the response is not a CPSD of forces or modal displacements, lacks a cross term,
+            holds a value that is not a number, belongs to another shape set, has a force where
+            the model has no node, or has no line in the band.
+        """
+        source, density = self.name_of(shapes), self.name_of(response)
+        params: dict[str, Any] = {'response': density}
+        if band is not None:
+            params['band'] = [float(band[0]), float(band[1])]
+        return self._derive(source, self.read_element_stress(source, density, band=band),
+                            name or f'{density} RMS Stress',
+                            recipe=('compute_element_stress', params))
+
+    def read_stress_comparison(self, test: Any, field: Any, *,
+                               tolerance_db: float = TOLERANCE_DB) -> StressComparison:
+        """Compare two element stresses without adding the comparison to the project: what
+        `compare_element_stresses` adds, with its refusals.
+
+        Parameters
+        ----------
+        test, field : str or object
+            The stress judged and the one it is judged against, by name or as the objects
+            themselves.
+        tolerance_db : float, default 3
+            The ratio, up or down, that counts as agreement.
+
+        Returns
+        -------
+        StressComparison
+            The ratio on each element both hold, and its scores.
+        """
+        from .core.element_stress import compare
+
+        names = [self.name_of(test), self.name_of(field)]
+        for each in names:
+            if not isinstance(self[each], ElementStress):
+                raise TypeError(f'{each!r} is not an element stress')
+        made = compare(self[names[0]], self[names[1]], tolerance_db)
+        self._carry_label(made, names)
+        return made
+
+    def compare_element_stresses(self, test: Any, field: Any, *,
+                                 tolerance_db: float = TOLERANCE_DB,
+                                 name: str | None = None) -> str:
+        """Compare two element stresses as a ratio in dB on each element, test over field
+        (Compare Stress), as a new object beside the test's.
+
+        The two may be read on two models that hold one component: an element of one is matched
+        to the other's by its place and volume, not by its number. The RMS error, the mean and
+        the share within the tolerance are weighted by the elements' volumes
+        (`core.element_stress.compare`).
+
+        Parameters
+        ----------
+        test, field : str or object
+            The stress judged and the one it is judged against, by name or as the objects
+            themselves.
+        tolerance_db : float, default 3
+            The ratio, up or down, that counts as agreement.
+        name : str, optional
+            What to call the result. Defaults to the two names, 'A over B'.
+
+        Returns
+        -------
+        str
+            The name the result was added under, unique within the project.
+
+        Raises
+        ------
+        TypeError
+            If either is not an element stress.
+        ValueError
+            When the two share no element, or the tolerance is not above 0 dB.
+        """
+        first, second = self.name_of(test), self.name_of(field)
+        made = self.read_stress_comparison(first, second, tolerance_db=tolerance_db)
+        return self._derive(first, made, name or f'{first} over {second}',
+                            recipe=('compare_element_stresses',
+                                    {'field': second, 'tolerance_db': float(tolerance_db)}))
+
     def merge_coincident_nodes(self, source: Any,
                                tolerance: float | None = None,
                                groups: Sequence[int] | None = None,
@@ -8611,11 +8971,13 @@ class Project(dict):
         suggestion logic makes every choice (a peak already confirmed is
         not offered again unless a different shape is found there, as
         for a repeated pair). On the screen the person stops the loop;
-        here it stops when no peak left in the residual holds a tenth of
-        the measurement at its line (`suggest(modes_only=True)`), since
-        the rest is what fitted modes left behind, or at `limit`, and the
-        plate demonstration's cap is a worked example of choosing it.
-        The first suggestion is always taken.
+        here it stops when no peak left in the residual is taken for a
+        mode (`suggest(modes_only=True)`), since the rest is noise, what
+        fitted modes left behind and the tails of modes outside the band,
+        or at `limit`, and the plate demonstration's cap is a worked
+        example of choosing it. With only a few records noise can look
+        like a mode, so give a `limit` there. The first suggestion is
+        always taken.
 
         On the screen the zoom does the job of `bounds`: what is on the
         plot is what gets searched. A script has no plot, so it gives
@@ -9741,7 +10103,7 @@ class Project(dict):
                      'softening_above': softening_above}
             other = [key for key, value in given.items() if value is not None]
             if other:
-                raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
+                raise ValueError(f'a structure from FRFs takes no {" or ".join(other)}: '
                                  'it plays the FRFs as they are')
             return frf_plant(
                 held, self[table_name], force_per_volt=force_per_volt, records=records,
@@ -9750,8 +10112,8 @@ class Project(dict):
         given = {'records': records, 'block_frames': block_frames}
         other = [key for key, value in given.items() if value is not None]
         if other:
-            raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
-                             'that is a setting of a plant from FRFs')
+            raise ValueError(f'a structure from modes takes no {" or ".join(other)}: '
+                             'that is a setting of a structure from FRFs')
         if softening is not None and specification is None:
             raise ValueError('the softening is set by how far each mode moves at a '
                              "specification's full level; give the specification")
@@ -9824,7 +10186,9 @@ class Project(dict):
         run : str, optional
             The run record of the run the report is of, in a project that
             holds several: it is bound by name to what that run recorded
-            and to nothing another run did. A run of MIMO Sine, MIMO TWR
+            and to nothing another run did. Without it, and with no
+            group the Basis, the report is of the most recent run of a
+            test the template reports, and lists the others. A run of MIMO Sine, MIMO TWR
             or MIMO Mixed, which have no template of their own yet, is
             reported from its own record, with or without `run`.
 
@@ -9840,10 +10204,12 @@ class Project(dict):
             Report,
             bound_to,
             names_its_run,
+            names_the_other_runs,
             only_the_run,
             own_record_template,
             run_with_no_template,
             the_run,
+            without_other_tests,
         )
 
         builders = TEMPLATE_BUILDERS
@@ -9853,17 +10219,22 @@ class Project(dict):
             raise ValueError('a revision is of one specification: name it')
         if template in builders:
             own = run_with_no_template(self, template, run, self.object_groups)
+            chosen = run is not None
             run = own or run or the_run(self, template, self.object_groups)
             objects, groups = (only_the_run(self, run, self.object_groups) if run else
-                               (self, self.object_groups))
+                               without_other_tests(self, template, self.object_groups))
             build = own_record_template if own else builders[template]
             report = build(objects, object_groups=groups, **(
                 {} if specification is None else {'specification': specification}),
                 **({'revision': revision} if revision else {}))
-            if not own:
-                from .service.reports import TEMPLATE_LABELS
+            from .service.reports import TEMPLATE_LABELS, runs
 
+            if not own:
                 names_its_run(report, template, dict(TEMPLATE_LABELS)[template], objects, groups)
+            if run and not chosen and not any(
+                    group['role'] == 'Basis' for group in self.object_groups):
+                names_the_other_runs(report, self, template, run, dict(TEMPLATE_LABELS)['run'],
+                                     {each['name']: each['label'] for each in runs(self)})
             if run:
                 bound_to(report, objects, groups or ())
             if template in ('specify', 'specify_sheet') and name == 'Report':
@@ -10113,13 +10484,16 @@ class Project(dict):
         """
         from .report import findings, flash
         from .report.features import enabled
+        from .report.persons import unsettled
         from .report.skeleton import check
 
         report = self._report(name)
         if flash.FEATURE in enabled(report):
-            return flash.check(report, self, self.object_groups)
-        return [str(owed) for owed in findings.check(
-            report, check(report, self, self.object_groups))]
+            owed = flash.check(report, self, self.object_groups)
+        else:
+            owed = [str(each) for each in findings.check(
+                report, check(report, self, self.object_groups))]
+        return [*owed, *unsettled(report, self)]
 
     def report_flash(self, name: str, *, condition: str | None = None,
                      next_steps: str | None = None,
@@ -12949,7 +13323,7 @@ class Project(dict):
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,
-                'tailoring': tailoring_of(self, record),
+                'tailoring': tailoring_of(self, record, specification),
                 'chain': chain_of(self, record, specification), 'at_station': at_station}
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
@@ -13173,7 +13547,10 @@ class Project(dict):
         'synthesize_modal_frfs': 'model',
         # the modes and the model they were solved on: a moved node, a
         # new material or a mated surface changes the strain
-        'element_shapes': 'elements'}
+        'element_shapes': 'elements',
+        # the stress shapes, the density, and the modes that answer forces
+        'compute_element_stress': 'stress',
+        'compare_element_stresses': 'stresses'}
 
     #: the fingerprints that hold settings only: a verb reading one reads
     #: the record's values as well, and those are compared on their own
@@ -13257,6 +13634,15 @@ class Project(dict):
             return ('sources', digest.hexdigest())
         if reads == 'elements':
             return ('elements', _elements_digest(obj, self.get((params or {}).get('geometry'))))
+        if reads == 'stress':
+            digest = _stress_digest(self, source, (params or {}).get('response'))
+            return None if digest is None else ('content', digest)
+        if reads == 'stresses':
+            field = self.get((params or {}).get('field'))
+            if not isinstance(obj, ElementStress) or not isinstance(field, ElementStress):
+                return None
+            return ('content', _array_digest(each for held in (obj, field) for each in
+                                             (held.rms, held.volume, held.xyz)))
         if reads == 'model':
             import hashlib
 
@@ -13983,6 +14369,14 @@ def _is_time(project, obj):
     return isinstance(obj, TimeHistory)
 
 
+def _own_axes(axes: Mapping[int, Any]) -> dict[int, Any]:
+    """Those of `axes` that say how a sensor is turned. A node measured along the global axes,
+    as in a geometry that gives positions alone, says where it is and not how a sensor there is
+    turned: it keeps the axes the data gives it."""
+    return {node: rows for node, rows in axes.items()
+            if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
+
+
 def _reads_rigid_motion(project, obj):
     """A time history with more translations of one quantity than a rigid
     body has motions (`core.motion_geometry`): fewer cannot tell the six
@@ -14180,6 +14574,8 @@ _VERB_APPLIES: tuple = (
     # modes solved on a model of solids, read as strain and stress element
     # by element (2026-11-22, for the benchmark's stress table)
     ('element_shapes', lambda p, o: _on_solids(p, o)),
+    ('compute_element_stress', lambda p, o: _strains_by_mode(p, o)),
+    ('compare_element_stresses', lambda p, o: isinstance(o, ElementStress)),
     # a geometry is a model once its element groups say what they are made of
     ('solve_modes', lambda p, o: (isinstance(o, Geometry)
                                   and bool(o.group_properties))),
@@ -14191,6 +14587,7 @@ _VERB_APPLIES: tuple = (
     ('create_sensors', _has_measured_points),
     # sensors placed by the rigid motion they measured (Brandon, 2026-11-24)
     ('geometry_from_motion', _reads_rigid_motion),
+    ('orientations_from_motion', _reads_rigid_motion),
     # coincident nodes matter to connectivity, so a geometry of elements;
     # a sensor layout of bare nodes has none to tie
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)
@@ -14501,6 +14898,9 @@ _SELECTION_APPLIES: tuple = (
     # a shape set at a channel table's channels, for Rattlesnake's
     # state-space hardware (Brandon, 2026-10-31)
     ('export_state_space', lambda p, o: _set_and_table(o)),
+    ('compute_element_stress', lambda p, o: _stresses(p, o)),
+    ('compare_element_stresses', lambda p, o: (len(o) == 2 and all(
+        isinstance(x, ElementStress) for x in o))),
     ('merge', _mergeable),
 )
 
@@ -14555,8 +14955,9 @@ _JOURNALED_VERBS = (
     'filter_histories', 'rescale_histories', 'integrate',
     'differentiate', 'fit_modes', 'generate_rigid_body_modes', 'solve_modes',
     'generate_signal', 'compute_modal_responses', 'synthesize_modal_frfs',
-    'element_shapes', 'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
-    'geometry_from_motion',
+    'element_shapes', 'compute_element_stress', 'compare_element_stresses',
+    'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
+    'geometry_from_motion', 'orientations_from_motion',
     'merge_coincident_nodes', 'align_meshes', 'remove_internal_nodes', 'new_geometry',
     'new_channel_table', 'add_channels', 'delete_channels',
     'add_solid_block', 'add_solid_cylinder', 'add_solid_cone',
@@ -14699,6 +15100,10 @@ _RECOMPUTE = {
     'compute_modal_responses': lambda p, s, k: _answered(p, s, k),
     'synthesize_modal_frfs': lambda p, s, k: _synthesized(p, s, k),
     'element_shapes': lambda p, s, k: _read_in_elements(p, s, k),
+    'compute_element_stress': lambda p, s, k: p.read_element_stress(
+        s, k['response'], band=k.get('band')),
+    'compare_element_stresses': lambda p, s, k: p.read_stress_comparison(
+        s, k['field'], tolerance_db=k.get('tolerance_db', TOLERANCE_DB)),
     'author_specification': lambda p, s, k: _authored(p, s, k),
     'derive_specification': lambda p, s, k: _derived_again(p, k),
     'compare_time_histories': lambda p, s, k: _compared_again(p, k),
@@ -14720,8 +15125,8 @@ def _derived_again(project, params):
     recipe: what `refresh` does when the set's levels have moved."""
     settings = {key: params[key] for key in (
         'statistic', 'coverage', 'confidence', 'k', 'sigma_db', 'band',
-        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db')
-        if key in params}
+        'max_overshoot_db', 'rms', 'max_breakpoints', 'band_rule', 'weight', 'adder_db',
+        'to_ends') if key in params}
     fit = project.field_limit(params['sources'], params.get('records'),
                               **settings)
     return fit.specification(margin_db=params.get('margin_db', 0.0),
@@ -14981,6 +15386,64 @@ def _read_in_elements(project, source, params):
         raise ValueError(f'{source!r} was read on the geometry {geometry!r}, which is gone')
     return element_shapes(project[geometry], shapes, groups=params.get('groups'),
                           modes=params.get('modes'), comment=source)
+
+
+def _array_digest(arrays) -> str:
+    import hashlib
+
+    digest = hashlib.blake2b(digest_size=16)
+    for array in arrays:
+        digest.update(np.ascontiguousarray(array).tobytes())
+    return digest.hexdigest()
+
+
+#: how many stress points an element shape set is told apart by. Every mode's strain at them, with
+#: every point's weight and elasticity, changes with the modes, the mesh and the materials; the
+#: whole of a set is up to 1 GB, and what is out of date is asked after every edit
+_STRAIN_ROWS = 512
+
+
+def _stress_digest(project, source, response) -> str | None:
+    """The digest of what an element stress is read from: the strain shapes, the density, and
+    the frequencies, damping and modal masses of the shape set forces are answered through."""
+    shapes, density = project.get(source), project.get(response)
+    if not isinstance(shapes, ElementShapeSet) or not isinstance(density, Psd):
+        return None
+    step = max(shapes.num_points // _STRAIN_ROWS, 1)
+    arrays = [np.frombuffer(_values_digest(density).encode(), np.uint8), shapes.frequency,
+              shapes.weight, shapes.strain[:, ::step]]
+    arrays += [each for each in (shapes.lame, shapes.shear) if each is not None]
+    found = project.modes_of_elements(source)
+    if found is not None and found[0] is not None:
+        modes = project[found[0]]
+        arrays += [modes.frequency, modes.damping, modes.modal_mass]
+        homes = [project.geometry_for(each) for each in (found[0], response)]
+        if None not in homes and homes[0][1] is not homes[1][1]:
+            # the forces are placed on the model by where both geometries' nodes are
+            arrays += [geometry.node_xyz for _name, geometry in homes]
+    return _array_digest(arrays)
+
+
+def _strains_by_mode(project, obj) -> bool:
+    """Whether `obj` is an element shape set whose modes are known by the shape set's numbers."""
+    return (isinstance(obj, ElementShapeSet)
+            and project.modes_of_elements(obj) is not None)
+
+
+def _stresses(project, objects) -> bool:
+    """Whether a pair is an element shape set and a CPSD of forces or modal responses."""
+    from .core.data import channel_quantities
+    from .core.validate import modal_coordinate
+
+    if len(objects) != 2:
+        return False
+    shapes = next((x for x in objects if _strains_by_mode(project, x)), None)
+    density = next((x for x in objects if isinstance(x, Psd)), None)
+    if shapes is None or density is None or density.reference_dof is None:
+        return False
+    return any(modal_coordinate(density.response_dof[i]) is not None
+               or channel_quantities(density.known_dim(i))[0] in ('force', 'modal_force')
+               for i in range(density.num_records))
 
 
 def _on_solids(project, obj) -> bool:

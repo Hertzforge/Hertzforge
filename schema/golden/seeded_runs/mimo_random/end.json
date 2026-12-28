@@ -1,13 +1,13 @@
 {
-  "run_uid": "20261225-233957-da7fad1e",
+  "run_uid": "20261226-211719-caffa37c",
   "end": {
     "outcome": "completed",
     "message": "The run completed its time at full level and stopped.",
-    "at_s": 0.289294875,
+    "at_s": 0.237868125,
     "level_db": null,
     "trip": null
   },
-  "at_unix": 1798241997.441183,
+  "at_unix": 1798319840.08797,
   "summary": {
     "loops": 3,
     "law_calls": 3,

@@ -1,8 +1,10 @@
 """Whether a several-shaker shock test can hold a shock specification in one record.
 
-MIMO Shock plays a target spectrum as one record: a wavelet of `HALF_CYCLES` half cycles for each
-of its bands, one after another from the highest to the lowest, a lead before them and four periods
-of the lowest after. They are to end within three quarters of the record, and a record is at most
+MIMO Shock plays a target spectrum as one record: a wavelet for each of its bands, one after another
+from the highest to the lowest, a lead before them and four periods of the lowest after. The
+wavelets are of the half cycles usual for the bands' spacing (`usual_half_cycles`) where the record
+holds them, and of the most it does hold where it does not (`half_cycles`), `HALF_CYCLES` at the
+fewest. They are to end within three quarters of the record, and a record is at most
 `LONGEST_RECORD` samples, so a low frequency is held at a low sample rate or not at all. The numbers
 here are the control service's own (`crates/hertzforge-mimo-shock`, `crates/hertzforge-srs`)."""
 
@@ -20,7 +22,7 @@ from ..core.specify_findings import SpecifyFinding
 
 #: the longest record the module takes, in samples, and the share the target ends within
 LONGEST_RECORD, SHARE_PLAYED = 16_384, 0.75
-#: the half cycles of a wavelet, the periods of the lowest that follow them, and the lead, s
+#: the fewest half cycles of a wavelet, the periods of the lowest that follow them, and the lead, s
 HALF_CYCLES, TAIL_PERIODS, LEAD_S = 5, 4.0, 0.05
 #: the sample rate a draft of the module opens with, and those tried below it, Hz
 DEFAULT_RATE = 51_200.0
@@ -48,6 +50,25 @@ def seconds(at: np.ndarray) -> float:
 def holds(at: np.ndarray, rate: float) -> bool:
     """Whether the module's longest record holds the target at a sample rate."""
     return round(LEAD_S * rate) + math.ceil(seconds(at) * rate) <= SHARE_PLAYED * LONGEST_RECORD
+
+
+def usual_half_cycles(per_octave: float) -> int:
+    """The half cycles the module gives a wavelet at a spacing of the bands: 5 at a third of an
+    octave or wider, and 4 more for each halving of it, to 21."""
+    return min(HALF_CYCLES + 4 * max(math.ceil(math.log2(per_octave / 3.0) - 1e-9), 0), 21)
+
+
+def half_cycles(bands: Mapping[str, Any], rate: float) -> int:
+    """The half cycles the module takes at a sample rate, for a target its longest record holds:
+    the usual, or the most that fit with each wavelet a whole number of cycles after the one above
+    it."""
+    at, usual = centres(bands), usual_half_cycles(float(bands['bands_per_octave']))
+    room = SHARE_PLAYED * LONGEST_RECORD - round(LEAD_S * rate)
+    tail = TAIL_PERIODS / at[0]
+    if math.ceil((np.sum(usual / (2.0 * at)) + tail) * rate) <= room:
+        return usual
+    return next((half for half in range(usual, HALF_CYCLES, -2) if math.ceil(
+        (np.sum((half - 1) / (2.0 * at)) + 0.5 / at[0] + tail) * rate) <= room), HALF_CYCLES)
 
 
 def rate_for(bands: Mapping[str, Any]) -> tuple[float | None, bool]:
@@ -95,4 +116,5 @@ def too_long(spec: Any, name: str = '') -> list[SpecifyFinding]:
                f'{lasting(longest)}.{way}')]
 
 
-__all__ = ['LONGEST_RECORD', 'RATES', 'centres', 'holds', 'rate_for', 'seconds', 'too_long']
+__all__ = ['LONGEST_RECORD', 'RATES', 'centres', 'half_cycles', 'holds', 'rate_for', 'seconds',
+           'too_long', 'usual_half_cycles']

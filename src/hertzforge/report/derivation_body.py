@@ -13,7 +13,7 @@ from typing import Any
 
 from ..core.derivation import CHECKS, STAGES
 from ..core.ranges import hertz, low_to_high
-from ..core.specify_findings import SEVERITIES
+from ..core.specify_findings import SEVERITIES, SpecifyFinding
 from ..core.wording import RIGID_MISFIT, count_of, unmarked
 from ..units import SI, UnitError, dimension_of, plain_unit
 from . import labels, shown
@@ -67,7 +67,7 @@ _WORDS = {
 _ELSEWHERE = frozenset((
     'step', 'operation', 'record', 'channels', 'share_used', 'share_valid', 'frames',
     'frames_unmasked', 'equivalent_frames', 'repairs', 'bands_not_valid', 'notes', 'findings',
-    'applied', 'carried', 'made', 'minimum_workmanship', 'records_read', 'class', 'signature',
+    'applied', 'levels_moved', 'notch_levels', 'carried', 'made', 'minimum_workmanship', 'records_read', 'class', 'signature',
     'digest', 'averaging_from', 'breakpoints', 'segments', 'mixed_levels', 'margin', 'realizable',
     'events_counted', 'one_record_stated_db', 'of_seconds', 'part_kept_s', 'filters', 'taper_s',
     'estimator', 'limit_over', 'ceilings', 'sha256', 'window_used', 'marks_before', 'marks', 'rigid',
@@ -76,7 +76,7 @@ _ELSEWHERE = frozenset((
     'level_db', 'source', 'service_duration_unit', 'area_added_db', 'limit_area_read',
     'band_rule', 'damage_added_db', 'damage_b', 'damage_q', 'damage_read_from', 'reads_as', 'steady_tests',
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
-    'sum_excess', 'left_out_check', 'peaks_over_s'))
+    'sum_excess', 'left_out_check', 'peaks_over_s', 'to_ends', 'takes_agreed_class', 'level_kept'))
 #: of an event a step counted, what its note does not say
 _OF_EVENT = ('kurtosis', 'kurtosis_from')
 #: the readings of a row that are in the unit the row says
@@ -346,6 +346,9 @@ def repair_said(repair: Any) -> str:
         skew = given['skew_seconds']
         said = (f'{channel} moved {_apart_by(skew)} {"earlier" if skew >= 0 else "later"} to line '
                 'up with the others')
+    elif kind == 'taper' and repair.get('seconds'):
+        return (f'{channel} tapered over {_apart_by(repair["seconds"])} at each end'
+                + (f', {count_of(count, "sample")} in all' if count else '') + _change_said(repair))
     elif kind in _REPAIRED:
         said = _REPAIRED[kind].format(channel)
         if kind == 'high_pass' and given.get('corner'):
@@ -844,6 +847,19 @@ def setting_said(operation: str | None, name: str, value: Any) -> tuple[str, str
     return label, f'{said} {unit}' if unit and numbers else said
 
 
+def _numbered(held: Mapping[str, Any], step: int, typed: str) -> str:
+    """The findings a setting names by their numbers, each with what it is of: '1: spikes'. The
+    numbers are those of what the step says it settled."""
+    found = [each for entry in held['quality'] if entry['step'] == step
+             for each in entry.get('findings') or ()]
+    numbers = [each for each in re.split(r'[\s,]+', typed) if each]
+    if not all(each.isdigit() and 1 <= int(each) <= len(found) for each in numbers):
+        return typed
+    named = {each: SpecifyFinding.from_dict({'record_name': '', **found[int(each) - 1]}).title
+             for each in numbers}
+    return '; '.join(f'{each}: {_lower(title)}' for each, title in named.items())
+
+
 def settings_text(held: Mapping[str, Any], replaced: Mapping[int, str], who: Any, read: Any,
                   operation: Any, when: Any) -> str:
     """Every setting that was read, a row each under its step, with who set it. What a person
@@ -886,15 +902,18 @@ def settings_text(held: Mapping[str, Any], replaced: Mapping[int, str], who: Any
             asked = labels.param_of(step['operation'], name)
             if asked is not None and asked.unasked(held['title']['kind'], value):
                 continue
-            if _blank(value):
-                blank += 1
+            if _blank(value) or name == 'quiet_from_s' and not used.get('quiet_to_s'):
+                blank += 1      # a stretch that ends at 0 is none, which its end says
                 continue
             each = chosen[step['step'], name]
             # a record is picked from those there are, and nothing gives it as a usual value
             by = who(each) if each['by'] != 'default' else (
                 'offered by the app' if value in step['read'] else 'default')
             preset = presets.get((step['step'], name))
-            lines.append((*setting_said(step['operation'], name, value),
+            of, said = setting_said(step['operation'], name, value)
+            if name == 'findings':
+                said = _numbered(held, step['step'], said)
+            lines.append((of, said,
                           by, f'from {preset}' if preset else ''))
         add(f'Step {step["step"]}, {operation(step["operation"])}', lines)
     if not rows:

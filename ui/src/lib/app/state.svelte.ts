@@ -5,6 +5,7 @@
  */
 
 import { TestFrom } from '$lib/acquire/setupFiles/testFrom.svelte';
+import { standNow } from '$lib/acquire/setupFiles/setupFilesOf';
 import type { SetupModule } from '$lib/acquire/setupFiles/setupFile';
 import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
@@ -86,18 +87,20 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
-import { asSentence, refusedFields } from '$lib/forms/told';
+import { asSentence, putRight, refusedFields } from '$lib/forms/told';
 import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
+import { tell } from '$lib/shell/ask.svelte';
+import { addressOf, isMove, placeAt, type Place } from './places';
 import { readConfig, type ShellConfig } from './config';
 import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
 import { SpecifyState } from './specify.svelte';
-import { asksCount, COUNT_WORDS, withBlanks } from './specifyForm';
+import { asksCount, COUNT_WORDS, needed, withBlanks } from './specifyForm';
 import { keepSpecifyShown, specifyShown } from './specifySetting';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
@@ -136,6 +139,8 @@ class AnalyzeState {
 	/** Why each suggested value is what it is, by operation and field, held with the value it was given for. */
 	private suggested = $state.raw<Record<string, Record<string, { value: unknown; reason: string }>>>({});
 	triedRun = $state(false);
+	/** How many times Apply or Preview was stopped by a field: each brings the first of them into view. */
+	stops = $state(0);
 	running = $state(false);
 	/** How far the running operation has got (`op.progress`): a total of -1 is a stage that cannot count itself. */
 	opProgress = $state<{ done: number; total: number } | null>(null);
@@ -296,7 +301,7 @@ class AnalyzeState {
 		const row = this.formRow;
 		const values = this.currentValues;
 		return withFieldWords(this.params, row?.fields, values)
-			.filter((p) => shownNow(p, values))
+			.filter((p) => shownNow(p, values, this.params))
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
 			.map((p) => (row?.roles?.includes(p.name) ? this.amongPicked(p) : p))
@@ -336,7 +341,7 @@ class AnalyzeState {
 	/** What the service refused of the form as it stands, at the fields it named. */
 	get refusals(): Record<string, string> {
 		const last = this.refusedRun;
-		return last && this.runError === last.words && last.of === this.asRun() ? refusedFields(last.detail, this.formParams, asSentence(last.words)) : {};
+		return last && this.runError === last.words && last.of === this.asRun() ? refusedFields(last.detail, this.formParams, asSentence(last.words), this.currentValues) : {};
 	}
 
 	get errors(): Record<string, string> {
@@ -345,9 +350,27 @@ class AnalyzeState {
 		return { ...this.problems, ...validateAll(this.paramsOf(op), this.currentValues) };
 	}
 
-	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	/** What the form cannot be sent without and does not hold yet, in words. */
 	get waiting(): string | null {
-		return waitsFor(this.formParams, this.currentValues);
+		return waitsFor(this.formParams, this.currentValues, this.required);
+	}
+
+	/** The fields the form cannot run without, marked by a word before it is tried. */
+	get required(): string[] {
+		return this.formParams.filter(needed).map((p) => p.name);
+	}
+
+	/** Why the last press ran nothing, by the fields to put right, for the words beside the buttons; null where it ran. */
+	get stopped(): string | null {
+		if (!this.triedRun || this.running) return null;
+		const wrong = this.errors;
+		return putRight(this.formParams.filter((p) => p.name in wrong));
+	}
+
+	/** The fields the service refused, by their labels: what is wrong with each is under it. Null where the refusal names none. */
+	get refusedAt(): string | null {
+		const at = this.refusals;
+		return putRight(this.formParams.filter((p) => p.name in at));
 	}
 
 	/** What was pressed last was Apply, and not Preview, which takes a count left blank. */
@@ -1267,7 +1290,10 @@ class AnalyzeState {
 		if (preview && !op.commits) return;
 		this.triedRun = true;
 		this.keeping = !preview;
-		if (Object.keys(this.errors).length) return;
+		if (Object.keys(this.errors).length) {
+			this.stops++;
+			return;
+		}
 		const params = this.sent(op, this.currentValues);
 		if (op.commits) params[op.commits] = !preview;
 		this.running = true;
@@ -1318,6 +1344,7 @@ class AnalyzeState {
 		} catch (err) {
 			this.runError = message(err);
 			this.refusedRun = { of: this.asRun(), words: this.runError, detail: err instanceof RequestError ? err.detail : undefined };
+			if (this.refusedAt) this.stops++;
 			again = err instanceof RequestError && (err.reason as string) === 'replaces_step' && (await askFirst(err.message, 'Run It Again'));
 		} finally {
 			this.running = false;
@@ -2232,7 +2259,7 @@ export class ProjectState {
 	/** The path a browser is asking for in the top bar, and what it is for. */
 	asking = $state<'open' | 'import' | 'save' | null>(null);
 	/** What an import asks before it reads a file (`project.import`'s `ask`), and the file it is about; the project panel shows it. */
-	question = $state.raw<{ ask: ImportQuestion; file: string } | null>(null);
+	question = $state.raw<{ ask: ImportQuestion; file: string; refused?: string; typed?: number | string } | null>(null);
 	/** What the service said of the files brought in, a sentence each. */
 	importNotes = $state.raw<string[]>([]);
 	/** The objects the last import brought in, by name. */
@@ -2486,7 +2513,7 @@ export class ProjectState {
 				added = res.project.objects.map((o) => o.name);
 			} else {
 				const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
-				this.noted(res);
+				this.noted(res, true);
 				this.apply(res.project);
 				added = res.added;
 			}
@@ -2506,37 +2533,47 @@ export class ProjectState {
 	/**
 	 * `project.import`, answering what it asks first: the question is shown, and the import sent again
 	 * with the number typed. Cancelled, the file is skipped and true is returned, so the files after it
-	 * still come in; false only for a refusal, which is shown.
+	 * still come in; false only for a refusal, which is shown. An answer that is refused is asked for
+	 * again, with what was typed and why.
 	 */
 	private async imported(doing: string, file: string, params: Record<string, unknown>): Promise<boolean> {
 		const before = new Set(this.summary?.objects.map((each) => each.name) ?? []);
 		let res = await this.send<ImportAnswer>(doing, 'project.import', params);
-		while (res?.ask) {
-			const answer = await this.ask(res.ask, file);
+		let asked = res?.ask;
+		while (asked) {
+			const { param } = asked;
+			const refused = res ? undefined : (this.error ?? undefined);
+			this.error = null;
+			const answer = await this.ask(asked, file, refused, res ? undefined : (params[param] as number | string));
 			if (answer === null) return true;
-			params = { ...params, [res.ask.param]: answer };
+			params = { ...params, [param]: answer };
 			res = await this.send<ImportAnswer>(doing, 'project.import', params);
+			if (res) asked = res.ask;
+			// words are read by the service, which refuses those it cannot use: 50 with no unit
+			else if (this.refusal?.code !== 'refused' || (asked.kind !== 'text' && this.refusal.detail?.param !== param)) asked = undefined;
 		}
 		if (res) {
-			this.noted(res);
+			this.noted(res, true);
 			const came = (this.summary?.objects ?? []).filter((each) => !before.has(each.name)).map((each) => each.name);
 			if (came.length) this.cameIn = came;
 		}
 		return res !== null;
 	}
 
-	/** Keep what an import says of its file, under what those before it said. */
-	noted(res: { notes?: string[] }): void {
-		if (res.notes?.length) this.importNotes = [...this.importNotes.filter((note) => !res.notes!.includes(note)), ...res.notes];
+	/** Keep what is said of a file; what an import says goes `over` what those before it said. */
+	noted(res: { notes?: string[] }, over = false): void {
+		if (!res.notes?.length) return;
+		const before = this.importNotes.filter((note) => !res.notes!.includes(note));
+		this.importNotes = over ? [...res.notes, ...before] : [...before, ...res.notes];
 	}
 
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
-	private ask(ask: ImportQuestion, file: string): Promise<number | string | null> {
+	private ask(ask: ImportQuestion, file: string, refused?: string, typed?: number | string): Promise<number | string | null> {
 		this.answered?.(null);
 		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
 		// the path typed has been taken; its box would cover the question
 		this.asking = null;
-		this.question = { ask, file };
+		this.question = { ask, file, refused, typed };
 		return new Promise((resolve) => (this.answered = resolve));
 	}
 
@@ -2598,6 +2635,8 @@ export class ProjectState {
 
 	/** Let a copy go for good. */
 	async discardRecovery(id: string): Promise<void> {
+		const copy = this.recovery.find((each) => each.id === id);
+		if (copy && !(await askFirst(`The copy of ${copy.title} holds work that was not saved. Discarding it cannot be undone.`, 'Discard', 'Discard the Copy?'))) return;
 		try {
 			await this.app.analysis.request('project.recover', { id, action: 'discard' });
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
@@ -3036,16 +3075,29 @@ export class ProjectState {
 		}
 		if (Object.keys(parts).length) return this.deleteParts(parts);
 		if (!names.length || !(await this.mayDelete(names))) return false;
-		return this.remove(names);
+		return this.said('Not Deleted', await this.remove(names));
 	}
 
-	/** Whether to delete `names`: asked, with what rests on them, when anything does. */
+	/** Whether an act was done; one that was refused says why in the app's box, for the tree's own line may be scrolled away. */
+	private said(title: string, done: boolean): boolean {
+		if (!done && this.error && tell(title, this.error)) this.error = null;
+		return done;
+	}
+
+	/**
+	 * Whether to delete `names`: asked, with what rests on them, when anything does. What the service
+	 * would refuse is said in place of the question, before anyone has said yes to it.
+	 */
 	private async mayDelete(names: string[], what?: string): Promise<boolean> {
 		let rests = restsInSummary(this.summary, names);
 		let unsure = false;
 		try {
 			rests = saidToRest(await this.app.analysis.request<RestsOn>('project.rests_on', { names }));
-		} catch {
+		} catch (err) {
+			if (what === undefined && err instanceof RequestError && err.code === 'refused') {
+				this.error = message(err);
+				return this.said('Cannot Be Deleted', false);
+			}
 			// a service that cannot say: what the summary holds, and a question where there is a derivation
 			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
 		}
@@ -3057,7 +3109,7 @@ export class ProjectState {
 	async deleteParts(parts: Record<string, number[]>): Promise<boolean> {
 		const what = Object.entries(parts).map(([name, picks]) => `${picks.length} of ${name}`).join(', ');
 		if (!(await this.mayDelete(Object.keys(parts), what))) return false;
-		const ok = await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false);
+		const ok = this.said('Not Deleted', await this.call(`Deleting ${what}`, 'project.delete_parts', { parts }, false));
 		if (ok) {
 			const records = { ...this.selection.records };
 			for (const name of Object.keys(parts)) {
@@ -3444,6 +3496,7 @@ export class AppState {
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.testFrom = new TestFrom(this);
+		this.acquire.standNow = (module) => standNow(this, module);
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),
@@ -3498,7 +3551,7 @@ export class AppState {
 			const chs = (this.mimoTwr.served?.config ?? this.mimoTwr.wire).channels;
 			const of = (role: string) => chs.filter((c) => c.role === role).map((c) => c.channel);
 			return chs.length ? { controls: of('control'), drives: of('drive'), limits: of('limit') } : null;
-		});
+		}, () => this.mimoTwr.status?.grid ?? null);
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,
@@ -3528,7 +3581,7 @@ export class AppState {
 			setupTitle: () => this.twr.status?.title ?? (config.popout ? null : this.twr.setup.title),
 			showing: () => twrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'twr' && this.twr.step === 'run'),
 			page: twrPopout ? config.page : null
-		});
+		}, () => this.twr.status?.grid ?? null);
 		const explorerPopout = config.popout && config.popoutTest === 'explorer';
 		this.explorerViews = new ExplorerViewsState(this.control, {
 			setupTitle: () => this.explorer.status?.title ?? (config.popout ? null : this.explorer.setup.title),
@@ -3700,18 +3753,16 @@ export class AppState {
 	}
 
 	start(): void {
-		// #analyze and #model are addresses the analysis had; any of its earlier ids opens it (`go`)
-		const named = (hash: string) => {
-			const h = hash.replace(/^#\/?/, '');
-			return h === 'analyze' ? 'signals' : h === 'model' ? 'geometry' : h;
-		};
-		const fromHash = named(location.hash);
-		if (isWorkspace(fromHash)) this.go(fromHash);
+		const from = placeAt(location.hash);
+		if (from) this.go(from.workspace);
 		window.addEventListener('hashchange', () => {
-			const h = named(location.hash);
-			if (isWorkspace(h)) this.go(h);
+			const to = placeAt(location.hash);
+			if (to) this.goTo(to);
+			// a screen that cannot be shown now is not left standing in the address
+			this.address(false);
 		});
 
+		let addressed = false;
 		$effect.root(() => {
 			// Fetch the catalog whenever the analysis service (re)connects.
 			$effect(() => {
@@ -3778,9 +3829,8 @@ export class AppState {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modelFinder, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				const ws = this.workspace;
-				// in place of the address there: the router keeps the history's own state, and warns of one written past it
-				if (location.hash !== `#${ws}`) location.replace(`#${ws}`);
+				this.address(addressed);
+				addressed = true;
 			});
 		});
 
@@ -3841,6 +3891,22 @@ export class AppState {
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
 		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();
+	}
+
+	/** The address of the screen on show, put in the browser's: as a new step of its history where the person moved (`moved`). */
+	private address(moved: boolean): void {
+		const to = addressOf({ workspace: this.workspace, screen: this.tests.screen, stage: this.specify.stage });
+		if (location.hash === `#${to}`) return;
+		// the address alone: the router keeps the history's own state, and warns of one written past it
+		if (moved && !this.config.embed && isMove(location.hash, to)) location.hash = to;
+		else location.replace(`#${to}`);
+	}
+
+	/** The place an address names, as Back and Forward ask for it. */
+	private goTo(place: Place): void {
+		this.go(place.workspace);
+		if (place.workspace === 'acquire' && place.screen && place.screen !== this.tests.screen) this.tests.go(place.screen);
+		if (this.workspace === 'specify' && place.stage !== undefined && place.stage !== this.specify.stage && place.stage < this.specify.stages.length) this.specify.pickStage(place.stage);
 	}
 
 	/** Go to the setup step of a test whose screen may stand on its last run. */

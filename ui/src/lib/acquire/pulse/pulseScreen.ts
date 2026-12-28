@@ -14,7 +14,7 @@ import type { NoticesHost, RunBarHost, RunHead, ScreenStep, SetupStatus } from '
 import { lastLayoutKey, layoutKey } from '../display/layout';
 import { newPlotSpec, type LineFamily, type PlotType } from '../plots/types';
 import { tiling } from '../screen/grid';
-import { cleanName, DEFAULT_ASPECT, DEFAULT_RATE, defaultDock, RATES } from '../screen/layout';
+import { cleanName, DEFAULT_ASPECT, DEFAULT_RATE, defaultDock, MAX_PAGES, RATES, savedPlot } from '../screen/layout';
 import type { PlotPanel, ScreenHooks } from '../screen/screen.svelte';
 import { GRID_COLS, GRID_ROWS, type CardKind, type Panel, type ScreenLayout, type ScreenPage } from '../screen/types';
 import { pulseLayoutFromSaved, type PulsePageSet } from './pulseLayout';
@@ -30,6 +30,8 @@ export interface PulseScreenHost extends RunBarHost, NoticesHost {
 	/** Findings by the editor's key; `setup` is the setup as a whole. */
 	readonly fieldErrors: Record<string, string[]>;
 	readonly fieldWarnings: Record<string, string[]>;
+	/** The setup as text: a refusal of another setup is taken down. */
+	readonly key?: string;
 }
 
 /** How a quantity is offered as a plot type. */
@@ -38,6 +40,8 @@ export interface QuantityWords {
 	help: string;
 	group: PlotType['group'];
 	families?: LineFamily[];
+	/** What the plot does not show by itself, said under it on every page (`PlotType.note`). */
+	note?: string;
 	/** What a plot on every channel is titled for its channels (`PlotType.allWords`). */
 	allWords?: string;
 }
@@ -62,6 +66,7 @@ export function pulsePlotTypes<K extends string, Q extends string>(spec: PulseSc
 		const channels = spec.pages.channelQuantities?.includes(id) ?? false;
 		const t: PlotType = { id, words: w.words, help: w.help, group: w.group, channels, time: spec.pages.timeQuantities.includes(id) };
 		if (w.families) t.families = [...w.families];
+		if (w.note) t.note = w.note;
 		if (channels && spec.selectors) t.selectors = [...spec.selectors];
 		if (channels && w.allWords) t.allWords = w.allWords;
 		return t;
@@ -98,7 +103,9 @@ export function pulseScreenLayout<K extends string, Q extends string>(
 			const type = types.find((t) => t.id === q);
 			if (!type) continue;
 			const channels: ChannelSelector = (type.channels && spec.pages.channels?.[p.kind]) || 'all';
-			panels.push({ id: `pl-${++n}`, kind: 'plot', at: { x: 0, y: 0, w: 1, h: 1 }, plot: newPlotSpec(type, channels) });
+			const plot = newPlotSpec(type, channels);
+			if (type.time && spec.pages.split?.includes(p.kind)) plot.display.lanes = 'split';
+			panels.push({ id: `pl-${++n}`, kind: 'plot', at: { x: 0, y: 0, w: 1, h: 1 }, plot });
 		}
 		return tiled(`pg-${i + 1}`, cleanName(p.name) || spec.pages.words[p.kind], panels, aspect);
 	});
@@ -123,6 +130,45 @@ export function defaultPulseScreen<K extends string, Q extends string>(spec: Pul
 export function pulseFromSaved<K extends string, Q extends string>(spec: PulseScreenSpec<K, Q>, types: PlotType[], text: string | null, aspect = DEFAULT_ASPECT): ScreenLayout | null {
 	const v1 = pulseLayoutFromSaved(spec.pages, text);
 	return v1 ? pulseScreenLayout(spec, types, v1.pages, v1.rate, aspect) : null;
+}
+
+/** Whether a kept page is as its screen first drew it: these plots, none of them changed, tiled evenly. */
+function asItCame(page: ScreenPage, name: string, quantities: readonly string[], types: PlotType[]): boolean {
+	if (page.name !== name || page.panels.length !== quantities.length) return false;
+	const plots = page.panels.every((p, i) => {
+		const type = types.find((t) => t.id === quantities[i]);
+		return p.kind === 'plot' && !!type && savedPlot(p.plot) === savedPlot(newPlotSpec(type));
+	});
+	if (!plots) return false;
+	const at = JSON.stringify(page.panels.map((p) => [p.at.x, p.at.y, p.at.w, p.at.h]));
+	return TILED_FOR.some((a) => JSON.stringify(tiling(quantities.length, page.cols, page.rows, a).map((c) => [c.x, c.y, c.w, c.h])) === at);
+}
+
+/** The page areas a kept page may have been tiled for, width over height. */
+const TILED_FOR = Array.from({ length: 36 }, (_, i) => 0.5 + i * 0.1);
+
+/**
+ * A kept layout with each page the screen no longer opens with replaced by the pages that took its
+ * place. A page the operator changed is the operator's, and stays; so does every other page.
+ */
+export function renewPages<K extends string, Q extends string>(spec: PulseScreenSpec<K, Q>, types: PlotType[], layout: ScreenLayout, aspect = DEFAULT_ASPECT): ScreenLayout {
+	const former = spec.pages.former ?? [];
+	const held = former.filter((f) => layout.pages.some((p) => asItCame(p, f.name, f.quantities, types)));
+	const due = held.filter((f) => !f.with || held.some((h) => h.name === f.with));
+	if (!due.length) return layout;
+	let serial = layout.serial;
+	const pages = layout.pages.flatMap((page) => {
+		const f = due.find((x) => asItCame(page, x.name, x.quantities, types));
+		if (!f) return [page];
+		const fresh = pulseScreenLayout(spec, types, f.now.map((kind) => ({ name: spec.pages.words[kind], kind })), layout.rate, aspect);
+		return fresh.pages.map((p, i) => ({
+			...p,
+			// the last of them keeps the page's id, so a window open on it stays on it
+			id: i === fresh.pages.length - 1 ? page.id : `pg-${++serial}`,
+			panels: p.panels.map((x) => ({ ...x, id: `pl-${++serial}` }))
+		}));
+	});
+	return pages.length > MAX_PAGES ? layout : { ...layout, pages, serial };
 }
 
 /**
@@ -157,6 +203,7 @@ export function pulseHooks<K extends string, Q extends string>(spec: PulseScreen
 		types,
 		cards: spec.cards,
 		defaultLayout: (aspect) => defaultPulseScreen(spec, types, aspect),
+		renew: (layout, aspect) => renewPages(spec, types, layout, aspect),
 		legacy: {
 			key: (title) => layoutKey(testType, title),
 			last: lastLayoutKey(testType),

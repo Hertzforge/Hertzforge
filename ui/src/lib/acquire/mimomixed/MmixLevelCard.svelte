@@ -25,7 +25,7 @@
 		<div><dt>Schedule</dt><dd data-testid="mmix-mode">{s?.mode === 'manual' ? 'Manual' : s?.mode === 'auto' ? 'Automatic' : '-'}</dd></div>
 		<div><dt>Run time</dt><dd class="num" data-testid="mmix-t">{s?.t_s === null || s?.t_s === undefined ? '-' : clock(s.t_s)}</dd></div>
 		{#if s?.at_level_s !== null && s?.at_level_s !== undefined}
-			<div><dt>At this level</dt><dd class="num" data-testid="mmix-at-level">{clock(s.at_level_s)}{#if s.remaining_at_level_s !== null && s.remaining_at_level_s !== undefined}<span class="sub">, {clock(s.remaining_at_level_s)} left</span>{/if}</dd></div>
+			<div><dt>At this level</dt><dd class="num" data-testid="mmix-at-level">{clock(s.at_level_s)}{#if !s.end && s.remaining_at_level_s !== null && s.remaining_at_level_s !== undefined}<span class="sub">, {clock(s.remaining_at_level_s)} left</span>{/if}</dd></div>
 		{/if}
 		<div><dt>Floor</dt><dd data-testid="mmix-floor-state">{s?.floor_equalized ? 'Equalized' : s?.phase === 'floor_only' ? 'Equalizing alone' : '-'}{worst !== null ? `, worst error ${errDb(worst)}` : ''}</dd></div>
 		{#if floor}

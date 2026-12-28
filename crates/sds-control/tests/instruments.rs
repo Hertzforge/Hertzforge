@@ -947,11 +947,7 @@ async fn a_malformed_wait_for_is_refused_at_validation_by_name() {
 /// analysis service out of reach).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn both_sequence_providers_stay_set_whichever_is_set_first() {
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let closed = support::nobody();
     for binary_order in [true, false] {
         let opts = options(
             no_driver(),

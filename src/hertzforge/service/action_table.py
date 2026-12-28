@@ -33,6 +33,8 @@ JOINT: dict[tuple[str, str], tuple[str, ...]] = {
     ('channel_table', 'geometry'): ('Arrows',),
     ('geometry', 'time_history'): ('Animate',),
     ('geometry', 'psd'): ('Animate',),
+    ('element_stress', 'geometry'): ('Map',),
+    ('geometry', 'stress_comparison'): ('Map',),
     ('geometry', 'specification'): ('Animate',),
     ('frf', 'geometry'): ('Animate',),
     ('shape_set', 'shape_set'): ('MAC',),
@@ -51,6 +53,9 @@ STACKED = frozenset(('time_history', 'frf', 'coherence', 'multiple_coherence', '
 
 #: objects with nothing of their own to draw (`show._alone`'s last answers)
 NO_VIEW = frozenset(('report', 'run_log_extract', 'predictions'))
+
+#: objects drawn as one value on each element of their model
+STRESSES = ('element_stress', 'stress_comparison')
 
 _HISTORY = ('time_history',)
 _RECORDS = ('time_history', 'spectrum', 'frf', 'psd', 'coherence', 'multiple_coherence', 'srs',
@@ -93,12 +98,17 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'remove_internal_nodes': (('geometry',), 'It has no solid elements'),
     'geometry_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
+    'orientations_from_motion': (
+        _HISTORY, 'It needs seven channels of translation with their units declared'),
     'rigid_body_check': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'project_onto_basis': (('shape_set',), 'It needs a second shape set'),
     'expand_modes': (('shape_set',), "It needs a model's shape set to expand through"),
     'synthesize_modal_frfs': (('shape_set',), 'It needs real modes'),
     'element_shapes': (('shape_set',), 'It needs real modes on a model with a group of solids'),
+    'compute_element_stress': (('element_shape_set',),
+                               'Nothing says which modes it was read from: read it again'),
+    'compare_element_stresses': (('element_stress',), ''),
     'shape_profile': (
         ('psd',), 'It is not one limit; take one over its records with Combine Sources'),
     'shape_shock': (('srs',), 'It was not made by Shock Limit'),
@@ -202,6 +212,9 @@ WHOLE = {
     'project.add_matches': 'it is sent the squares picked on the MAC, named by their modes',
     'project.place': 'it moves the object itself',
     'project.set_role': 'it gives the object itself a role',
+    'project.compute_element_stress': 'every mode and every cross term of the density moves '
+                                      'each element',
+    'project.compare_element_stresses': 'its elements are not picked in the tree',
     'project.merge': 'it joins whole objects into one',
     'project.convert_to_specification': 'it changes the object itself into a specification',
     'project.convert_to_psd': 'it changes the object itself into a PSD',
@@ -450,7 +463,8 @@ WHEN: dict[str, tuple[str, Callable[[Any, str], str]]] = {
 #: why the core (`Project.selection_verbs`) turns down a pair, where the verb's own reason
 #: in `VERB_WHEN` does not cover it
 PAIR_WHY = {'project.compute_modal_responses': 'It needs a force channel and real shapes',
-            'project.export_state_space': 'It needs real shapes with a mass unit and a drive point'}
+            'project.export_state_space': 'It needs real shapes with a mass unit and a drive point',
+            'project.compute_element_stress': 'It needs a CPSD of forces or modal displacements'}
 
 
 def _will_not_take(project: Any, op: Operation, fill: dict[str, str]) -> str:
@@ -465,6 +479,10 @@ def _will_not_take(project: Any, op: Operation, fill: dict[str, str]) -> str:
     names = fill.values()
     if op.id in ('project.set_projection', 'project.projection_overlay'):
         return _pair_why(project, fill['first'], fill['second'])
+    if op.id == 'project.compare_element_stresses' and fill.get('geometry'):
+        from .ops_element_stress import not_its_model
+
+        return not_its_model(project, [fill['test'], fill['field']], fill['geometry'])
     if op.id in _ONE_TYPE:
         said = mergeable([project[n] for n in names]) if len(fill) > 1 else None
         return said[0].upper() + said[1:] if said else ''
@@ -523,7 +541,8 @@ def defaults(project: Any, kinds: list[str], names: list[str],
         return ['Stack'] if show._together(project, names, records, show.PREFS) else []
     if len(kinds) == 1:
         kind = kinds[0]
-        if kind in ('shape_set', 'element_shape_set', 'channel_table', 'matched_modes'):
+        if kind in ('shape_set', 'element_shape_set', 'channel_table', 'matched_modes',
+                    'element_stress'):
             return ['Table']
         # a time comparison's Scores row is its form (`project.set_time_comparison_window`),
         # which draws the same reading
@@ -543,6 +562,8 @@ def defaults(project: Any, kinds: list[str], names: list[str],
             return ['MAC'] if show._mac_stages(project, sets, stages) is not None else []
         return ['Animate'] if (len(sets) == len(stages) == 1
                                and stage_for(project, sets[0], names)) else []
+    if len(stages) == 1 and len(kinds) == 2 and any(kind in STRESSES for kind in kinds):
+        return [] if show._stress_apart(project, names) else ['Map']
     if len(sets) == 2 and len(kinds) == 2:
         return [] if apart(project, *sets) else ['MAC']
     if 'matched_modes' in of:
@@ -597,7 +618,8 @@ NESTS: dict[str, tuple[str, ...]] = {
     'project.set_averaging': ('project.detect_averaging', 'project.compute_psds',
                               'project.compute_cpsds', 'project.compute_frfs',
                               'project.compute_multiple_coherence', 'project.compute_spectra',
-                              'project.geometry_from_motion'),
+                              'project.geometry_from_motion',
+                              'project.orientations_from_motion'),
     'project.resample_reading': ('project.resample',),
     # the labels copied from one object's channels pasted onto another's: under the rename
     # of one DOF, which it does for many at once
@@ -825,10 +847,12 @@ def _sets_row(project: Any, op: Operation, names: list[str],
 #: previewed, and Apply makes a copy of each with the same settings, into a group of their own
 #: (`Project.filter_histories`, `Project.rescale_histories`)
 SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
-                               'project.geometry_from_motion', 'project.rename_dofs'})
+                               'project.geometry_from_motion',
+                               'project.orientations_from_motion', 'project.rename_dofs'})
 #: of those, the ones that read their histories together and take one geometry beside
 #: them, as the param named: the nodes already placed (`Project.motion_sensors`)
-GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
+GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known',
+                   'project.orientations_from_motion': 'known'}
 #: operations on one set of spectra that also take several picked together as one set, all PSDs
 #: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
 SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
@@ -1595,6 +1619,7 @@ def _why_not(op: Operation, kinds: list[str]) -> str:
 #: a kind of object, and a kind it does more with that no param of an action names
 #: (`selection.READS`, and the views on a geometry)
 _BESIDE = {'shape_set': ('geometry', 'channel_table'), 'element_shape_set': ('geometry',),
+           'element_stress': ('geometry',), 'stress_comparison': ('geometry',),
            'matched_modes': ('geometry',), 'time_comparison': ('geometry',),
            'channel_table': ('geometry',), 'time_history': ('channel_table',)}
 
@@ -1623,7 +1648,10 @@ def _more(project: Any, kinds: list[str], names: list[str]) -> list[str]:
                 or len(joined) == 2 and tuple(sorted(joined)) in JOINT
                 or any(op.id not in verbs.PARTS and op.id not in verbs.UNOFFERED
                        and op.id not in _ONE_TYPE and not _takes_anything(op)
-                       and _kinds_fit(op, joined) for op in offered)):
+                       and (_kinds_fit(op, joined) or kind != 'geometry' and op.id in READS
+                            # a geometry it reads through another object is no param of its own
+                            and _kinds_fit(op, [one for one in joined if one != 'geometry']))
+                       for op in offered)):
             found.append(kind)
     return found
 

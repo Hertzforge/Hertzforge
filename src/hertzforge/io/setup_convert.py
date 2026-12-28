@@ -1711,7 +1711,8 @@ def specifications_from_mimo_mixed(reference: Mapping[str, Any], parts: Sequence
     """A MIMO Mixed Mode reference and its parts as the floor's
     `Specification`, its fixed narrowbands with it, and the tones'
     `SineSweepSpecification` (None without tones): the inverse of
-    `mimo_mixed_parts` for one tone a part at a constant level."""
+    `mimo_mixed_parts` for one tone a part at a constant level. A tone at one
+    frequency with no end of its own is given a second."""
     from ..core.mixed_mode import Narrowband
     from ..core.sine import LINEAR, LOG, SineSweepSpecification, SineTone
 
@@ -1735,7 +1736,7 @@ def specifications_from_mimo_mixed(reference: Mapping[str, Any], parts: Sequence
         plan, level = body['schedule'], G * np.array([row['g_pk'] for row in each(
             body['amplitude'], isinstance(body['amplitude'], Mapping))])
         if plan['kind'] == 'fixed':
-            held = SineTone.dwell(part['name'], plan['hz'], level, plan['for_s'])
+            held = SineTone.dwell(part['name'], plan['hz'], level, plan.get('for_s', 1.0))
             span, law, rate = held.frequency, held.segment_type, held.segment_rate
         else:
             span = [plan['lo_hz'], plan['hi_hz']]

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { namesApart } from './segments';
-	import { niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
+	import { bandEdges, keptRange, niceTicks, oneX, openingFoot, rangedColumns, snappedRange } from './axes';
 	import LinLog from './LinLog.svelte';
 	import CopyImage from './CopyImage.svelte';
 	import { copyCanvas, plotBackground } from './copyImage';
@@ -228,6 +228,8 @@
 	let structureKey = '';
 	/** The title of the plot last built, whose x range a rebuild of the same plot keeps. */
 	let keptTitle: string | null = null;
+	/** The x range shown is one zoomed to on this pane, which a rebuild keeps. */
+	let zoomedX = false;
 	let yRange: [number, number] | null = null;
 	let resizeObs: ResizeObserver | null = null;
 	let unsubscribeCursor: (() => void) | null = null;
@@ -362,14 +364,14 @@
 		const within = home && xs ? shownCols(cols).map((col) => Array.from(col, (value, i) => (xs[i] >= home[0] && xs[i] <= home[1] ? value : null))) : shownCols(cols);
 		// a decimated series drawn with its smallest values (a band or a second line) is ranged on them too
 		const lows = envelope || lowLine ? view.series.filter((sr, i) => sr.y_min && styled[i]?.kept !== false && sr.autoscale !== false).map((sr) => sr.y_min as ArrayLike<number>) : [];
-		const ext = finiteExtent([...within, ...lows], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
+		const ext = finiteExtent([...within, ...lows, ...bandEdges(view.bands, home)], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
 		// worked out aside and set once: read back here, it would run this effect again
 		let opens: number | null = null;
 		if (logY && !live && !showsAll) {
 			// (a `limit` is computed from the records and falls away with them)
 			const whole = (i: number) => ['reference', 'tolerance', 'abort'].includes(view.series[i]?.role ?? '');
 			const at = view.series.map((_, i) => i).filter((i) => styled[i]?.kept !== false && view.series[i].autoscale !== false);
-			opens = openingFoot(within.filter((_, k) => !whole(at[k])), within.filter((_, k) => whole(at[k])));
+			opens = openingFoot(within.filter((_, k) => !whole(at[k])), [...within.filter((_, k) => whole(at[k])), ...bandEdges(view.bands, home)]);
 			if (opens !== null) ext[0] = opens;
 		}
 		foot = opens;
@@ -449,12 +451,11 @@
 	function build() {
 		// the same plot rebuilt for a new series (a fit's synthesis arriving) keeps the x range the
 		// person zoomed to: the view belongs to them
-		const kept = !followX && plot && plot.scales.x.min != null && plot.scales.x.max != null && keptTitle === view.title
-			? { min: plot.scales.x.min, max: plot.scales.x.max }
-			: null;
+		const kept = keptRange({ shown: plot?.scales.x ?? null, zoomedX, sameTitle: keptTitle === view.title, followX });
 		if (keptTitle !== view.title) {
 			// another plot: what was zoomed by hand on the last one is not this one's
 			zoomed = false;
+			zoomedX = false;
 			showsAll = false;
 			yZoom = null;
 		}
@@ -729,6 +730,7 @@
 	function applyZoom(change: ZoomChange) {
 		if (onZoom) return onZoom(change);
 		if (!plot) return;
+		if (change.x !== undefined) zoomedX = change.x !== null;
 		if (change.x) plot.setScale('x', { min: change.x[0], max: change.x[1] });
 		else if (change.x === null) {
 			// View All goes back to the range the plot opened on: a requirement's own band when it names one
@@ -1020,7 +1022,7 @@
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		const at = { x: (v: number) => u.valToPos(v, 'x', true), y: (v: number) => u.valToPos(v, 'y', true) };
-		drawLows(ctx, styled, at, { band: envelope, logX, logY, width: devicePixelRatio || 1, color: (s) => s.color ?? cssVar(s.colorVar) });
+		drawLows(ctx, styled, at, { band: envelope, logX, logY, width: (s) => s.style.width * (devicePixelRatio || 1), color: (s) => s.color ?? cssVar(s.colorVar) });
 		ctx.restore();
 	}
 
@@ -1901,18 +1903,20 @@
 	const ownFirst = $derived(named ? [...apartEntries.filter((e) => !isSource(e)), ...apartEntries.filter(isSource)] : apartEntries);
 	const listed = $derived(named && !listAll && ownFirst.length > LISTED ? ownFirst.slice(0, Math.max(FEW, ownFirst.filter((e) => !isSource(e)).length)) : ownFirst);
 	/**
-	 * A legend inside the plot with more entries than this folds to one line until opened: MIMO
+	 * A legend of a run's plot, or one inside a plot, with more entries than this folds to one line until opened: MIMO
 	 * Mixed's 24 entries covered the plot (HMI pass, 2026-12-14). Opened, it scrolls within the plot.
 	 */
 	const LEGEND_FOLD = 8;
 	let legendOpen = $state(false);
 	const legendFolds = $derived(legendEntries.length > LEGEND_FOLD);
+	/** A legend under a plot at rest that may have more rows than its box shows: it says how many it holds, and lists them all when asked. */
+	const capped = $derived(!live && !named && legendFolds);
 	const limitKeys = $derived(limitKey(styled));
 
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
 
-	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout) || !!view.groups?.length);
+	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout && !live) || !!view.groups?.length);
 
 	/** A note being dragged: where it is, as fractions of the plot area. */
 	let dragNote = $state<{ id: string; fx: number; fy: number } | null>(null);
@@ -1960,8 +1964,9 @@
 	</svg>
 {/snippet}
 
-{#snippet limitsNamed()}
-	{#each limitKeys as k, i (i)}
+{#snippet limitsNamed(listed = false)}
+	<!-- `listed`: limits that share a look have a line of their own beside this -->
+	{#each listed ? limitKeys.filter((k) => !k.entry.crowd) : limitKeys as k, i (i)}
 		<li>{@render swatch(k.entry)}<span class="name">{k.words}</span> <span class="style">{k.entry.styleWords}</span></li>
 	{/each}
 {/snippet}
@@ -1979,7 +1984,7 @@
 		{#if showTitle}
 			<h3 class="title">{view.title}</h3>
 		{/if}
-		{#if legend === 'outside' && readout}
+		{#if legend === 'outside' && readout && !live}
 		<div class="xread num" aria-live="off" class:active={xReadout !== null} class:linked={xReadout !== null && !cursorIsLocal}>
 			{#if view.link}
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
@@ -2101,11 +2106,20 @@
 			<span class="which" aria-live="off">{#if namedEntry}<b>{namedEntry.series.name}</b>{heldCurve !== null ? ', held' : ''}{:else}Or point at one; a click holds it.{/if}</span>
 		</div>
 	{/if}
-	<ul class="legend" aria-label="Legend">
+	{@const folds = live && legendFolds}
+	<ul class="legend" class:open={folds && legendOpen} class:whole={capped && listAll} aria-label="Legend" data-testid="spectrum-legend">
+		{#if live && readout}<li class="xline num" class:linked={xReadout !== null && !cursorIsLocal}>{view.x.label} <span class="xval">{xReadout ?? '-'}</span> {view.x.unit ?? ''}</li>{/if}
+		{#if folds}
+			<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
+			{#if !legendOpen}{@render limitsNamed(true)}{/if}
+		{/if}
+		{#if capped}
+			<li class="count">{legendEntries.length} curves <button class="btn ghost sm" aria-expanded={listAll} data-testid="spectrum-legend-all" onclick={() => (listAll = !listAll)}>{listAll ? 'List Fewer' : 'List All'}</button></li>
+		{/if}
 		{#each crowds as { what, all }, i (i)}
 			<li>{@render swatch(all[0])}<span class="name">{all.length} curves: {what}</span> <span class="style">{all[0].styleWords}</span></li>
 		{/each}
-		{#each listed as e (e.index)}
+		{#each folds && !legendOpen ? [] : listed as e (e.index)}
 			<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
 				{#if onlegend}
 					<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
@@ -2240,6 +2254,37 @@
 		padding: var(--sp-2) var(--sp-1) 0;
 		list-style: none;
 		font-size: var(--text-xs);
+	}
+
+	/* a run's plots are small and many: two rows, and the rest scrolls */
+	.live .legend {
+		gap: 0 var(--sp-3);
+		max-height: 42px;
+		/* a row of it where several plots share a pane: the plot under the pointer keeps its height */
+		flex: 0 1 auto;
+		min-height: 18px;
+		padding: 2px var(--sp-2) 3px;
+		font-size: var(--text-2xs);
+	}
+
+	.live .legend.open {
+		max-height: 50%;
+	}
+
+	.live .legend .xline {
+		color: var(--text-2);
+	}
+
+	.legend .fold {
+		font-weight: var(--weight-strong);
+	}
+
+	.legend.whole {
+		max-height: none;
+	}
+
+	.legend .count {
+		flex: 0 0 100%;
 	}
 
 	/* named: nothing is cut or scrolled out of sight, and the plot keeps its height */

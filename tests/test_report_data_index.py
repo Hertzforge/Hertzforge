@@ -28,6 +28,7 @@ from hertzforge.core import data_index as di
 from hertzforge.core import run_log_model as model
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.project import Project, holds
 from hertzforge.report import data_index as rdi
 from hertzforge.report import features as rf
@@ -723,7 +724,7 @@ def test_what_the_check_found_is_in_capitals_and_counted(tmp_path):
     assert said.endswith(': 1 of 4 files match the checksum indexed; 1 '
                          'changed; 1 not found; 1 indexed since, not '
                          'checked.')
-    assert said.startswith('Checked 20') and ' UTC: ' in said
+    assert said.startswith(f'Checked {when_said(max(e.checked for e in project.data_index if e.status))}: ')
 
 
 def test_an_attachment_is_printed_whole(tmp_path):

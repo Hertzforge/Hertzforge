@@ -88,7 +88,7 @@ class Simulation {
 		if (!now || this.names(flags).every((n) => now[n] === undefined || now[n] === this.taken?.[n])) return;
 		// what was built is let go before the count moves: the plant is built again, and a setup
 		// is seeded only once the table is applied again
-		this.say({ busy: 'Building the plant' });
+		this.say({ busy: 'Building the structure' });
 		this.stamp++;
 		await this.apply(app, flags);
 	}
@@ -102,7 +102,7 @@ class Simulation {
 		const acq = app.acquire;
 		const was = this.last;
 		if (!flags.plant || !flags.table) {
-			this.say({ problem: flags.plant || flags.table ? `Flag a ${flags.plant ? 'channel table' : 'shape set'} too: the plant is the shape set at the channel table's rows.` : null });
+			this.say({ problem: flags.plant || flags.table ? `Flag a ${flags.plant ? 'channel table' : 'shape set'} too: the simulated structure is the shape set at the channel table's rows.` : null });
 			return;
 		}
 		for (let i = 0; i < 100 && !(acq.connected && acq.stations); i++) await sleep(100);
@@ -111,7 +111,7 @@ class Simulation {
 			return;
 		}
 		if (acq.locked) {
-			this.say({ ...this.report, busy: null, problem: 'A run is live: the plant and the channel table change when it has ended.' });
+			this.say({ ...this.report, busy: null, problem: 'A run is live: the structure and the channel table change when it has ended.' });
 			return;
 		}
 		if (!acq.isController) {
@@ -131,7 +131,7 @@ class Simulation {
 			this.say({ ...this.report, busy: null, problem: null });
 			return;
 		}
-		this.say({ busy: 'Building the plant' });
+		this.say({ busy: 'Building the structure' });
 		// read before the plant is built: a change made while it builds is then seen as one
 		const taking = await acq.projectChecksums(this.names(flags));
 		const file = await acq.usePlant(
@@ -145,7 +145,7 @@ class Simulation {
 			flags.speed
 		);
 		if (!file) {
-			this.say({ problem: acq.refusal?.message ?? 'The plant was not built.' });
+			this.say({ problem: acq.refusal?.message ?? 'The structure was not built.' });
 			return;
 		}
 		const plant = `${file.name}: ${file.summary}`;

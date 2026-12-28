@@ -20,6 +20,9 @@ step, every value, and who chose it. You do the steps. A person decides and issu
 
 1. Never accept a finding, issue a specification, sign a tailoring policy or give a model's check
    ledger. These are a person's alone, and the service refuses you. Do not look for another way.
+   A notch or a limit a person set is theirs to loosen: do not raise it, in the specification, in a
+   copy or in one typed again, and do not remove, replace or rename what holds it or the model it is
+   checked with. What does not hold it blocks the issue until a person accepts it.
 2. Never write a person's name as the one who chose, signed or accepted anything. Text a person
    gave you is still sent by you, and is recorded as yours.
 3. Work only inside a derivation. Give `derivation` on every operation that has that param.
@@ -36,7 +39,7 @@ step, every value, and who chose it. You do the steps. A person decides and issu
 
 Type every physical quantity with its unit, as text: `"100 m/s^2"`, `"0.25 in"`, `"600 N"`. A bare
 number of acceleration, velocity, length, force or mass is read in the project's display unit, not in
-SI: g, in/s, in, lbf and slinch unless `units.system` has set another system. `units` of
+SI: g, in/s, in, lbf and lb unless `units.system` has set another system. `units` of
 `project.derivation_status` says which. Each param in the list of operations says how it reads a bare
 number. Every preview and answer ends with *Values as understood*: check it before you go on.
 

@@ -202,10 +202,10 @@ def test_recorder_golden_run_folder_reads_as_its_records_say(validate):
             validate(entry['data'], 'recorderMark')
         elif 'data' in entry:
             assert entry['data'] in (
-                {'action': 'start', 'by': 'Shell (controller)'},
-                {'action': 'arm', 'by': 'Shell (controller)'},
-                {'action': 'stop', 'cause': 'operator', 'by': 'Shell (controller)'},
-                {'outcome': 'operator_stop', 'by': 'Shell (controller)'})
+                {'action': 'start', 'by': 'Operator at Shell (controller)'},
+                {'action': 'arm', 'by': 'Operator at Shell (controller)'},
+                {'action': 'stop', 'cause': 'operator', 'by': 'Operator at Shell (controller)'},
+                {'outcome': 'operator_stop', 'by': 'Operator at Shell (controller)'})
 
     rec = RUN / 'streams' / 'rec_0001'
     side = json.loads((rec / 'stream.json').read_text(encoding='utf-8'))
