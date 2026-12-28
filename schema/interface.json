@@ -7809,7 +7809,7 @@
     ]
   },
   "analysis": {
-    "interface": "1.8",
+    "interface": "1.9",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -8624,6 +8624,30 @@
           "source",
           "groups",
           "modes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compute_element_stress",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "response",
+          "low",
+          "high",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compare_element_stresses",
+        "workspace": "modal",
+        "params": [
+          "test",
+          "field",
+          "geometry",
+          "tolerance",
+          "keep"
         ],
         "min_level": 1
       },
