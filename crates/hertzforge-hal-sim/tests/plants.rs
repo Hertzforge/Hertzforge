@@ -483,7 +483,7 @@ fn configure_sizes_the_plant_to_the_table_and_refuses_a_mismatch() {
         .unwrap_err();
     match err {
         HalError::Config(m) => assert!(
-            m.contains("modal plant is 4 measurement inputs by 4 drives")
+            m.contains("modal structure is 4 measurement inputs by 4 drives")
                 && m.contains("3 measurement inputs"),
             "{m}"
         ),

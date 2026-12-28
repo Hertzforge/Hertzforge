@@ -15,6 +15,7 @@ import {
 	freeId,
 	fromMixedConfig,
 	localErrors,
+	localWarnings,
 	mergeMixedSetup,
 	mixedByKey,
 	mixedItemKey,
@@ -47,6 +48,20 @@ function sorted(v: unknown): unknown {
 	if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])]));
 	return v;
 }
+
+describe('an alarm band no narrower than its abort band', () => {
+	it('is marked on each part that has one, as the seed that brought it said, and not on one that is narrower', () => {
+		const d = defaultMixedSetup();
+		d.tones = [newTone('t1', 1), newTone('t2', 2)];
+		expect(localWarnings(d)).toEqual({});
+		d.tones[1].alarm_db = [3, 3];
+		d.tones[1].abort_db = [3, 6];
+		const found = localWarnings(d);
+		expect(Object.keys(found)).toEqual(['tones.1.alarm_db']);
+		expect(found['tones.1.alarm_db'][0]).toContain('3 dB below');
+		expect(mixedSectionOf('tones.1.alarm_db')).toBe('parts');
+	});
+});
 
 describe('the draft and the wire', () => {
 	it("reads PROTOCOL's combined configuration and writes every part back as it came", () => {

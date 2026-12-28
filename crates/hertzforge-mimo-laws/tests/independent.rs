@@ -708,6 +708,7 @@ fn hand_step(
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     };
     law.seed(&inputs(0)).expect("seed");
     let out = law.iterate(&inputs(1)).expect("step");
@@ -828,6 +829,7 @@ fn hand_step_two_lines(last: [[f64; 2]; 2]) -> (Vec<[f64; 2]>, f64) {
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     };
     law.seed(&inputs(0)).expect("seed");
     let out = law.iterate(&inputs(1)).expect("step");

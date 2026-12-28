@@ -32,7 +32,7 @@ import { holdForLimits, type ActionId, type ActionState, type RunHead, type Setu
 import { lawParamErrors, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
 import type { AcquireState } from '../store.svelte';
@@ -58,6 +58,7 @@ import { actionable } from '../table';
 import { mmixBarActions, mmixIsLive, mmixModuleVerbs, mmixPartToggle, mmixPrimary, type MmixVerbContext, type MmixVerbId } from './mmixVerbs';
 import { MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, MMIX_STATE_WORDS, mmixRefusalFacts } from './mmixWords';
 import { headed } from '../setupFiles/setupFile';
+import { broughtBy, endBrought, originNow, replacedWords, takeBrought } from '../setupFiles/brought';
 import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_mixed.setup.v1';
@@ -161,7 +162,7 @@ export class MimoMixedStore {
 	toneLaws = $state.raw<LawEntry[] | null>(null);
 	lawProblems = $state.raw<{ file: string; reason: string }[]>([]);
 	log = $state.raw<LogEntry[]>([]);
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
@@ -294,6 +295,7 @@ export class MimoMixedStore {
 	 */
 	openSetup(draft: MmixDraft, reference: MimoReference | null, controls?: string[]): void {
 		this.setup = draft;
+		if (reference) this.setup.reference.brought = broughtBy(draft);
 		this.openedReference = reference;
 		this.openedFor = controls ?? this.tie;
 		this.readingReference = false;
@@ -312,7 +314,24 @@ export class MimoMixedStore {
 		this.openedReference = reference;
 	}
 
-	readonly wire = $derived.by((): MimoMixedConfig => headed(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }), this.acq.origins.mimo_mixed));
+	/** What took the place of the reference the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { method, importPath, brought } = this.setup.reference;
+		return brought && method !== 'opened' ? replacedWords(method === 'import' ? importPath : null) : null;
+	}
+
+	/** Choose how the floor's reference is made. */
+	setMethod(m: MmixDraft['reference']['method']): void {
+		if (this.locked) return;
+		const { method, brought } = this.setup.reference;
+		if (brought && method !== m) {
+			if (m === 'opened') takeBrought(this.setup, brought, '');
+			else if (method === 'opened') endBrought(this.setup, brought, '');
+		}
+		this.setup.reference.method = m;
+	}
+
+	readonly wire = $derived.by((): MimoMixedConfig => headed(toMmixConfig(this.setup, this.reference, { floor: this.floorLaw, tones: this.toneLaw }), originNow(this.acq.origins.mimo_mixed, this.replacedBy)));
 	/**
 	 * The simulator's structure the station names (Configure), null on NI or when it is sized to the
 	 * table. The service plays it and checks it at configure and arm, so it is part of what is applied.
@@ -379,9 +398,7 @@ export class MimoMixedStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	get pending(): string | null {
@@ -491,7 +508,7 @@ export class MimoMixedStore {
 			levels_db: s.levels_db,
 			level_db: s.level_db,
 			at_level_s: s.at_level_s,
-			remaining_at_level_s: s.remaining_at_level_s,
+			remaining_at_level_s: s.end ? null : s.remaining_at_level_s,
 			end: s.end ? ({ outcome: s.end.outcome, message: s.end.message, at_s: s.end.at_s, level_db: s.end.level_db, trip: null } as unknown as RunHead['end']) : null,
 			record: s.record ?? null
 		};
@@ -810,13 +827,18 @@ export class MimoMixedStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the run uses its rows. */
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_mixed');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -839,7 +861,6 @@ export class MimoMixedStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

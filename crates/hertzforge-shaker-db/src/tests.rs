@@ -459,3 +459,16 @@ fn a_shared_article_splits_its_mass_across_the_shakers() {
         Verdict::NotEvaluated
     );
 }
+
+/// Every verdict printed into an event has its words.
+#[test]
+fn a_printed_verdict_reads_as_words() {
+    for (verdict, words) in [
+        (Verdict::Pass, "pass"),
+        (Verdict::Advisory, "advisory"),
+        (Verdict::Exceeded, "exceeded"),
+        (Verdict::NotEvaluated, "not evaluated"),
+    ] {
+        assert_eq!(verdict_words(&verdict.to_string()), words);
+    }
+}

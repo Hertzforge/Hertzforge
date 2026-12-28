@@ -195,12 +195,14 @@ def _object_arg(text: str, what: str) -> dict[str, Any]:
 
 
 def plain(value: Any, arrays: str = 'summary') -> Any:
-    """`value` as JSON can write it: a numpy array as `{"dtype","shape"}` (`summary`) or its
-    values as lists (`full`), a numpy number as a Python one, a non-finite float as null."""
+    """`value` as JSON can write it: a numpy array as `{"dtype","shape"}` (`summary`), with
+    `arrays` itself beside them where it says how to read the values, or its values as lists
+    (`full`), a numpy number as a Python one, a non-finite float as null."""
     if isinstance(value, np.ndarray):
         if arrays == 'full':
             return plain(value.tolist(), arrays)
-        return {'$array': {'dtype': str(value.dtype), 'shape': list(value.shape)}}
+        return {'$array': {'dtype': str(value.dtype), 'shape': list(value.shape),
+                           **({} if arrays == 'summary' else {'values': arrays})}}
     if isinstance(value, np.generic):
         return plain(value.item(), arrays)
     if isinstance(value, float) and not np.isfinite(value):

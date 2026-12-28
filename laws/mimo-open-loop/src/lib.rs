@@ -5,6 +5,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::OpenLoopLaw;
+use hertzforge_mimo_laws::{OpenLoopLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<OpenLoopLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<OpenLoopLaw>>, loop_spectra);

@@ -7,6 +7,7 @@
 	 * it); and what is left to fix, each a click from its section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
+	import { nothingMissing } from '../words';
 	import { RECORDER_SECTIONS, recorderRows, type RecorderSection } from './recorderSetup';
 	import type { RecorderStore } from './recorderStore.svelte';
 	import { bytesWords, delayWords, spanWords } from './recorderWords';
@@ -20,6 +21,7 @@
 	const d = $derived(recorder.setup);
 	const t = $derived(recorder.setup.trigger);
 	const dry = $derived(recorder.check && recorder.checkedKey === recorder.key ? recorder.check.derived : null);
+	const warned = $derived(RECORDER_SECTIONS.some((s) => recorder.counts[s.id].warnings > 0));
 	const todo = $derived(RECORDER_SECTIONS.filter((s) => recorder.counts[s.id].errors > 0));
 	const ch = $derived(recorderRows(recorder.rows));
 	const n = (v: number, sig = 4) => formatNumber(v, sig);
@@ -65,7 +67,7 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+			<p class="aq-small" class:ok={!warned}>{nothingMissing(RECORDER_SECTIONS.map((s) => ({ label: s.label, warnings: recorder.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
 </aside>

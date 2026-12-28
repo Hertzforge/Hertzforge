@@ -1,36 +1,36 @@
-# The Plant File, Laid Out
+# The Structure File, Laid Out
 
-The simulator plays standard plants of its own: a resonator bank for the single-drive tests, and
+The simulator plays standard structures of its own: a resonator bank for the single-drive tests, and
 named or sized structures for the multiple-drive ones. The Model Finder plays the same ones. None of
 them changes with level. A study of a real test article needs that article instead: its modes, or its measured frequency response functions (FRFs), at the test's
-own drives and gauges. A **plant file** carries one such plant to the control service. This page
+own drives and gauges. A **structure file** carries one such structure to the control service. This page
 is its layout.
 
-A plant file is given with the station: `station.select` with
+A structure file is given with the station: `station.select` with
 `{"kind": "sim", "simulator": {"plant": {"path", "sha256"}}}`, where `path` is the file's full
 path on the computer that runs the test and `sha256` is the SHA-256 of its bytes. The service
-reads the file then, refuses one whose bytes are not the ones named, and holds the plant until
+reads the file then, refuses one whose bytes are not the ones named, and holds the structure until
 the simulator is selected again.
 
-Random, MIMO Random and Model Finder play a plant from a file. Every other test type refuses to arm while the
-simulator holds one, with the plant's name.
+Random, MIMO Random and Model Finder play a structure from a file. Every other test type refuses to arm while the
+simulator holds one, with the structure's name.
 
 ## The File
 
 One JSON object, UTF-8. A key the reader does not know is refused by name, so a misspelled key is
 not read as a default.
 
-Every plant has these keys:
+Every structure has these keys:
 
 | Key | Value |
 |---|---|
 | `kind` | `"modal"` or `"frf"` |
-| `name` | The plant's name, as a run's record states it. The file's name without its extension when left out |
-| `outputs` | The plant's outputs, one row each (below). At least one |
-| `drives` | The plant's drives, one row each. At least one |
+| `name` | The structure's name, as a run's record states it. The file's name without its extension when left out |
+| `outputs` | The structure's outputs, one row each (below). At least one |
+| `drives` | The structure's drives, one row each. At least one |
 | `transport_delay_samples` | A delay common to every path, in whole samples. 0 when left out |
 | `noise_rms` | The standard deviation of the white noise added to every output, in the outputs' units. 0.0001 when left out |
-| `noise_seed` | The noise's seed, a whole number. The standard plants' seed when left out |
+| `noise_seed` | The noise's seed, a whole number. The standard structures' seed when left out |
 
 ### Rows
 
@@ -45,10 +45,10 @@ A row is `{"dof", "quantity", "unit"}`:
 Two outputs may sit at one degree of freedom when they read different quantities. A drive is its
 place alone, so two drives at one degree of freedom are refused.
 
-The simulator reads a plant's outputs in the units the rows name, as they are. It does not apply
+The simulator reads a structure's outputs in the units the rows name, as they are. It does not apply
 a channel table's sensitivities.
 
-### A Modal Plant
+### A Modal Structure
 
 ```
 {"kind": "modal", "name": "Bracket",
@@ -68,7 +68,7 @@ a channel table's sensitivities.
 | `response` | `"acceleration"`: `s^2 / (s^2 + s w / Q + w^2)`, flat at one above the mode. `"bandpass"` (when left out): a peak of `Q` at the mode that falls on both sides |
 | `feedthrough` | Added to every element of the FRF matrix. 0.001 when left out |
 | `residual` | A matrix that does not change with frequency, added to the FRF: outputs by drives, row by row. None when left out |
-| `discretization` | How a mode is made a filter at the sample rate. `{"kind": "biquad"}` (when left out) is the cheapest and bends the frequency axis toward half the sample rate. `{"kind": "fitted", "band_hz", "taps", "delay"}` keeps the mode's exact poles and fits `taps` coefficients (9 when left out) behind `delay` samples (4) on the lines from 0 to `band_hz`; every path is delayed `delay` samples. A fitted plant may hold a mode at or above half the sample rate: it has no poles at that rate and is played from its fitted coefficients alone, as what it adds across the band. The fit is close with the band within about 0.4 of the sample rate. The plain filter refuses such a mode |
+| `discretization` | How a mode is made a filter at the sample rate. `{"kind": "biquad"}` (when left out) is the cheapest and bends the frequency axis toward half the sample rate. `{"kind": "fitted", "band_hz", "taps", "delay"}` keeps the mode's exact poles and fits `taps` coefficients (9 when left out) behind `delay` samples (4) on the lines from 0 to `band_hz`; every path is delayed `delay` samples. A fitted structure may hold a mode at or above half the sample rate: it has no poles at that rate and is played from its fitted coefficients alone, as what it adds across the band. The fit is close with the band within about 0.4 of the sample rate. The plain filter refuses such a mode |
 | `softening` | Modes whose natural frequency falls as they respond, when given. It needs the fitted discretization |
 
 The FRF from drive `j` to output `i` is the sum over the modes of
@@ -81,9 +81,9 @@ modal displacement rms for each. After every `read_samples` samples (4096 when l
 softening mode's natural frequency becomes `f0 (1 - fraction r^2 / (1 + r^2))`, where `r` is its
 running rms modal displacement over its reference, smoothed from read to read with the weight
 `smoothing` on the newest read (0.2 when left out). `log` names a CSV file each read's time and
-frequencies are appended to; a relative path is taken beside the plant file.
+frequencies are appended to; a relative path is taken beside the structure file.
 
-### An FRF Plant
+### An FRF Structure
 
 ```
 {"kind": "frf", "name": "Measured",
@@ -94,15 +94,15 @@ frequencies are appended to; a relative path is taken beside the plant file.
 
 `frf.re` and `frf.im` hold the FRF matrix in the outputs' units per volt: line `k` is at
 `k * df_hz` from 0 Hz, and each line is outputs by drives, row by row. There are at least two
-lines. The plant plays the matrix by convolution in blocks of `block_frames` samples (a power of
+lines. The structure plays the matrix by convolution in blocks of `block_frames` samples (a power of
 two, 256 when left out), which is also the latency it adds. Above the matrix's last line the
 response is zero.
 
-## The Plant on a Channel Table
+## The Structure on a Channel Table
 
-A test plays the plant on the rows of its channel table. Each enabled row is found on the plant
-by its node and direction: a row with the Drive role among the plant's drives, and every other
-row among its outputs. The plant is played in the table's order, so a table may hold the plant's
+A test plays the structure on the rows of its channel table. Each enabled row is found on the structure
+by its node and direction: a row with the Drive role among the structure's drives, and every other
+row among its outputs. The structure is played in the table's order, so a table may hold the structure's
 rows in any order, and may leave rows out. An output left out is not read. A drive left out is
 not driven.
 
@@ -110,27 +110,27 @@ A row is refused, by its number (the first three such rows are said, and the res
 when:
 
 - it has no node or no direction;
-- the plant has no output (or drive) at its place;
-- the plant has two outputs at its place and the row's type does not say which it reads;
-- its type is not the quantity of the plant's output there;
-- its unit is not the plant row's unit;
+- the structure has no output (or drive) at its place;
+- the structure has two outputs at its place and the row's type does not say which it reads;
+- its type is not the quantity of the structure's output there;
+- its unit is not the structure row's unit;
 - it is a second Drive row at one place.
 
 MIMO Random says so when its setup is checked, Random when it is configured, and both again when
-the run arms; Model Finder when the run arms. A plant that cannot be played at the run's sample rate (a mode at or above half the
+the run arms; Model Finder when the run arms. A structure that cannot be played at the run's sample rate (a mode at or above half the
 rate, for one) is refused the same way, with the reason.
 
 ## The Record
 
-A run on a plant from a file is a simulated run: its source is `SIM`. Its `run.json` names the
-plant under `sim`: `model` is `plant_file`, `plant` holds the file's `name`, `kind` and `sha256`,
+A run on a structure from a file is a simulated run: its source is `SIM`. Its `run.json` names the
+structure under `sim`: `model` is `plant_file`, `plant` holds the file's `name`, `kind` and `sha256`,
 and `parameters` holds the sample rate, the noise, the transport delay, the inputs and outputs
 played, and the number of modes and softening modes (or the FRF's lines and line spacing).
 
-## A Plant from a Project
+## A Structure from a Project
 
-A project writes a plant file from its own objects: a shape set or a set of FRFs, and the
-test's channel table. A shape set makes a modal plant:
+A project writes a structure file from its own objects: a shape set or a set of FRFs, and the
+test's channel table. A shape set makes a modal structure:
 
 ```python
 plant = project.simulation_plant('Modes', 'Channel Table', force_per_volt=100.0,
@@ -139,10 +139,10 @@ plant = project.simulation_plant('Modes', 'Channel Table', force_per_volt=100.0,
 checksum = plant.write('plant.json')
 ```
 
-The table's enabled Drive rows are the plant's drives, in volts, and every other enabled row is
+The table's enabled Drive rows are the structure's drives, in volts, and every other enabled row is
 an output, in the row's own unit: an acceleration at its node and direction, or the force of the
 drive at its node and direction. The rows are written as the control service is sent them, so
-the table the plant was made from is a table the plant can be played on. A displacement or
+the table the structure was made from is a table the structure can be played on. A displacement or
 velocity row is refused: a mode of the file has one response for every output, and the project
 writes the acceleration's.
 
@@ -158,11 +158,11 @@ fitted, since it still adds to the response below it, and refused otherwise.
 
 `plant.frf(frequencies)` is the structure's FRF matrix, each output's unit per volt. With the
 run's sample rate, `plant.frf(frequencies, sample_rate)` is the response the simulator plays at
-that rate: the plain filter's own response, or the fitted plant's response behind its delay, up
+that rate: the plain filter's own response, or the fitted structure's response behind its delay, up
 to the top of its band. `plant.summary()` says how many modes were moved up, left out, and kept
 at or above half the sample rate.
 
-A set of FRFs makes an FRF plant file the same way:
+A set of FRFs makes an FRF structure file the same way:
 
 ```python
 plant = project.simulation_plant('FRFs', 'Channel Table', force_per_volt=100.0,
@@ -192,10 +192,10 @@ plant = project.simulation_plant('Modes', 'Channel Table', specification='Specif
 ```
 
 `softening` writes the file's `softening` block: the modes fall in frequency as they respond, by
-the fraction given at most. Without it the plant is linear. It needs the fitted band and a
+the fraction given at most. Without it the structure is linear. It needs the fitted band and a
 specification, since each mode's `reference_rms` is how far the mode moves at the
-specification's full level. That is worked out on the linear plant, from the drives the
-specification asks for with the directions the plant hardly responds in left out: those under a
+specification's full level. That is worked out on the linear structure, from the drives the
+specification asks for with the directions the structure hardly responds in left out: those under a
 tenth of a line's strongest, which a control law holds back too. At full level a mode is then down
 about half of `softening`, more or less as the law in use drives it, and 20 dB below full level it
 is within a hundredth of `softening` of its own frequency.
@@ -209,10 +209,10 @@ its resonance and does not soften. Nor does one the drives do not reach.
 
 In Simulate, **Softening Modes** under the flags does the same. It is off until it is turned on,
 and asks for the largest drop in percent and the frequency the modes that soften are above. A
-test's screen then says Softening plant beside Simulator. Turning it on or off keeps the setup on
-the test's screen, so the same setup can be run on both plants.
+test's screen then says Softening structure beside Simulator. Turning it on or off keeps the setup on
+the test's screen, so the same setup can be run on both structures.
 
 In the analysis service, the operations `project.simulation_plant` (from a shape set) and
-`project.simulation_plant_frf` (from FRFs) preview the plant, and the request
+`project.simulation_plant_frf` (from FRFs) preview the structure, and the request
 `project.plant_file` writes its file and answers the path and the checksum to select the station
 with (`schema/PROTOCOL.md`, "A plant for the simulator").

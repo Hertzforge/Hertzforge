@@ -94,6 +94,17 @@ pub struct ReferenceWaveform {
     pub source: ImportSource,
 }
 
+/// What a high-pass did to a waveform: its peak and its rms either side of the
+/// filter, in the waveform's unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HighpassEffect {
+    pub corner_hz: f64,
+    pub peak_before: f64,
+    pub peak_after: f64,
+    pub rms_before: f64,
+    pub rms_after: f64,
+}
+
 /// Max allowed deviation of any time-column step from the median step, as a
 /// fraction of the median step, before the import is rejected as non-uniform.
 const TIME_UNIFORMITY_TOL: f64 = 0.01;
@@ -431,6 +442,24 @@ impl ReferenceWaveform {
             y_prev = y;
         }
         Ok(w)
+    }
+
+    /// [`highpass`](Self::highpass) at `fc_hz`, with what it did to this waveform.
+    pub fn highpass_measured(&self, fc_hz: f64) -> Result<(Self, HighpassEffect), WaveformError> {
+        let after = self.highpass(fc_hz)?;
+        let peak = |w: &Self| w.samples.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let rms = |w: &Self| {
+            let n = w.samples.len().max(1) as f64;
+            (w.samples.iter().map(|v| v * v).sum::<f64>() / n).sqrt()
+        };
+        let effect = HighpassEffect {
+            corner_hz: fc_hz,
+            peak_before: peak(self),
+            peak_after: peak(&after),
+            rms_before: rms(self),
+            rms_after: rms(&after),
+        };
+        Ok((after, effect))
     }
 
     /// Cosine (Tukey-style) taper: half-cosine ramps over `frac` of the record

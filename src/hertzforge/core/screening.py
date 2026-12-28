@@ -141,7 +141,7 @@ from .time_mask import (
     runs_of,
 )
 from .time_statistics import RAIL_MARGIN
-from .wording import agreeing
+from .wording import Needs, agreeing
 from .wording import counted as count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -1498,15 +1498,16 @@ def _framed(history: TimeHistory, mask: TimeMask | None,
             cuts.setdefault(history.channel_key(i), []).append((i, starts))
     for entry in held.values():
         if not entry['frames']:
-            raise ValueError(
+            raise Needs(
                 (f'no frame of {count_of(n, "sample")} is whole in every channel at once'
                  if together and len(wanted) > 1 else
                  f'no frame of {count_of(n, "sample")} is whole in {entry["label"]}')
-                + f': the longest valid stretch is {entry["longest"]}'
+                + f': the longest valid stretch is {count_of(entry["longest"], "sample")}, '
+                  f'{entry["longest"] / mask.sample_rate:.4g} s; a frame no longer than that fits in it'
                 + (f'.{said}' if (said := short_gaps(mask, [
                     k for k, i in enumerate(wanted)
                     if together or history.channel_key(i) == history.channel_key(
-                        entry['records'][0])], averaging, 0)[1].rstrip('.')) else ''))
+                        entry['records'][0])], averaging, 0)[1].rstrip('.')) else ''), 'frame_s')
     each = replace(averaging, frames=1, start=0.0)
     return cuts, each, list(held.values())
 

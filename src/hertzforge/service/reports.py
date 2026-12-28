@@ -63,9 +63,9 @@ MODULE_TEMPLATES = {'modal': 'modal', 'random': 'random', 'shock': 'shock',
                     'geometry': 'model', 'specify': 'specify', 'signals': 'signals',
                     'simulate': 'random'}
 
-#: the modules whose report is not a test's (a model, a specification,
-#: signals): a project holding a run record keeps their own template
-NOT_A_TEST = ('geometry', 'specify', 'signals')
+#: the modules whose report is not a test's (a model, a specification): a project
+#: holding a run record keeps their own template. Signals is not one: a run opens there
+NOT_A_TEST = ('geometry', 'specify')
 
 THEMES = ('light', 'dark')
 
@@ -125,17 +125,18 @@ def templates(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
 
 def runs(project: Any) -> list[dict[str, str]]:
     """The runs the project holds, by run record, each with its test, its title and the name of
-    its group (the run's folder)."""
+    its group (the run's folder): the most recent last, which is the one offered until another
+    is chosen."""
     from hertzforge.core.run_record import RunRecord
-    from hertzforge.report.run_records import field_value
+    from hertzforge.report.run_records import field_value, newest_first
 
+    held = {name: obj for name, obj in project.items() if isinstance(obj, RunRecord)}
     out = []
-    for name, obj in project.items():
-        if isinstance(obj, RunRecord):
-            group = next((each['name'] for each in project.object_groups if name in each['members']), name)
-            title = str(obj.manifest.get('title') or '').strip()
-            out.append({'name': name, 'label': ', '.join(dict.fromkeys(
-                filter(None, (field_value(obj, 'test_type'), title, group))))})
+    for name in reversed(newest_first(held)):
+        group = next((each['name'] for each in project.object_groups if name in each['members']), name)
+        title = str(held[name].manifest.get('title') or '').strip()
+        out.append({'name': name, 'label': ', '.join(dict.fromkeys(
+            filter(None, (field_value(held[name], 'test_type'), title, group))))})
     return out
 
 
@@ -144,7 +145,8 @@ def generate(project: Any, params: Mapping[str, Any]) -> str:
     the project's objects (`Project.generate_report`); its name. `specification`
     names the one a Specification report is of, every issued one when it is not given, or a
     Specification sheet, the only issued one when it is not. `revision` is the letter of the
-    revision of it wanted. A Specification report or sheet given no name is called what it is."""
+    revision of it wanted. A Specification report or sheet given no name is called what it is, and the report of a
+    `run` is called by that run."""
     template = params.get('template', 'modal')
     if template not in TEMPLATES:
         raise bad_request(f'report.generate "template" is one of {", ".join(TEMPLATES)}')
@@ -162,6 +164,10 @@ def generate(project: Any, params: Mapping[str, Any]) -> str:
         raise bad_request('report.generate "run" is the name of a run record, for the "run" template')
     if template == 'run':
         template = run_template(project, run)
+        if run is not None and name.strip() == 'Report':
+            # several runs' reports are told apart by the run each is of
+            name = 'Report of ' + next((each['name'] for each in project.object_groups
+                                        if run in each['members']), run)
     with core_refusals():
         return project.generate_report(template, name=name.strip(),
                                        specification=specification or None,
@@ -459,7 +465,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         from hertzforge.report.standing import marked
         from hertzforge.report.viewer import viewer_html
 
-        before = mark_issued(report, status)
+        before = mark_issued(report, status, project)
         try:
             page = viewer_html(report, project, units, object_groups=project.object_groups,
                                theme='light')
@@ -469,7 +475,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         shown = marked(report, project)
         if shown is not report:
             # the record is of the report as it is; what is handed on says how it stands
-            before = mark_issued(shown, status)
+            before = mark_issued(shown, status, project)
             try:
                 page = viewer_html(shown, project, units, object_groups=project.object_groups,
                                    theme='light')
@@ -497,6 +503,6 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         beside = points_file.files(report, project, path)
         written = points_file.write(beside)
     status, page = _PENDING.pop(id(report))
-    mark_issued(report, status)
+    mark_issued(report, status, project)
     return {'entry': record_issue(report, page, pdf, os.path.basename(path)),
             **({'files': written} if written else {})}

@@ -572,7 +572,10 @@ async fn a_stop_ramps_and_an_abort_zeroes() {
             .map(|l| serde_json::from_str::<Value>(l).unwrap())
             .rfind(|e| e["kind"] == "outcome")
             .expect("the outcome is logged");
-        assert_eq!(end_entry["data"]["by"], "Shell (controller)", "{end_entry}");
+        assert_eq!(
+            end_entry["data"]["by"], "A. Operator at Shell (controller)",
+            "{end_entry}"
+        );
         // No text words the sender of the stop or the abort as the operator.
         let entries: Vec<Value> = log
             .lines()

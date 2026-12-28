@@ -26,3 +26,12 @@ describe('what is hidden stays with what holds it', () => {
 		expect(body).toContain('position: relative');
 	});
 });
+
+describe('notices', () => {
+	it.each(['./RandomScreen.svelte', './pulse/PulseScreen.svelte'])('take a row of their own in %s, never over a run\'s verbs and boxes', (file) => {
+		const row = rule(at(file), '.notices');
+		expect(row).toContain('flex: none');
+		expect(row).not.toMatch(/height: 0|position: (absolute|relative|fixed)|z-index/);
+		expect(at(file)).toMatch(/<div class="notices"><Notices /);
+	});
+});

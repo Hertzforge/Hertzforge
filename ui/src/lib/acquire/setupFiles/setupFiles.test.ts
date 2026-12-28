@@ -21,6 +21,7 @@ import { SineStore } from '../sine/sineStore.svelte';
 import { MixedStore } from '../mixed/mixedStore.svelte';
 import { ShockStore } from '../shock/shockStore.svelte';
 import { SrsStore } from '../srs/srsStore.svelte';
+import { twrReferenceName } from '../twr/twrSetup';
 import { TwrStore } from '../twr/twrStore.svelte';
 import { ExplorerStore } from '../explorer/explorerStore.svelte';
 import { RecorderStore } from '../recorder/recorderStore.svelte';
@@ -179,10 +180,10 @@ describe('the shared setup bar on every test', () => {
 			expect(saved.table.rows).toEqual(acq.server!.channels);
 			expect(files.originWords).toBe(`Setup from the saved setup "${module} saved"`);
 
-			// the operator changes the draft; the origin then reads as edited
+			// the operator changes the draft; the origin says what, a title being of the run record
 			host.fill({ ...typed!, title: 'Changed here' });
 			expect(files.origin.edited, module).toBe(true);
-			expect(files.originWords).toBe(`Setup edited here, after opening the saved setup "${module} saved"`);
+			expect(files.originWords).toBe(`Setup from the saved setup "${module} saved". The run record was filled in here.`);
 			expect(files.origin.recorded).toEqual({ kind: 'typed' });
 
 			expect(await files.openSaved(`${module} saved`), module).toBe(true);
@@ -192,6 +193,33 @@ describe('the shared setup bar on every test', () => {
 			acq.rows = rows;
 		}
 		expect(onlyChecks(asked)).toEqual([]);
+	});
+
+	it('keeps what a TWR reference is called through save and reopen, and names none for a setup that kept none', async () => {
+		const { app, analysis, bar } = await shell();
+		const files = bar('twr');
+		const text = Array.from({ length: 512 }, (_, i) => `${i / 2048},${Math.sin(i / 5)}`).join('\n');
+		expect(await app.twr.importReference({ text }, { name: 'Truck Ride', units: 'g' })).toBe(true);
+		files.saveName = 'Ride';
+		expect(await files.save()).toBe(true);
+		expect(analysis.setups.get('Ride')!.reference_name).toBe('Truck Ride');
+		expect(JSON.stringify(analysis.setups.get('Ride')!.config)).not.toContain('Truck Ride');
+
+		// a new shell: nothing but the file knows the name
+		app.twr.setup = { ...app.twr.setup, reference: { sha256: '', path: null }, facts: null };
+		expect((await files.openSaved('Ride')) || files.confirm()).toBe(true);
+		expect(app.twr.setup.facts).toBeNull();
+		expect(twrReferenceName(app.twr.setup)).toBe('Truck Ride');
+		// saved again before anything is read, it still has the name; another reference does not take it
+		files.saveName = 'Again';
+		await files.save();
+		expect(analysis.setups.get('Again')!.reference_name).toBe('Truck Ride');
+
+		const old = structuredClone(analysis.setups.get('Ride')!);
+		delete old.reference_name;
+		analysis.setups.set('Old', old);
+		expect((await files.openSaved('Old')) || files.confirm()).toBe(true);
+		expect(twrReferenceName(app.twr.setup)).toBe('');
 	});
 
 	it('opens the setup of each golden run only after naming every difference the draft cannot hold', async () => {
@@ -302,6 +330,23 @@ function barOver(host: SetupHost, analysis = new FakeAnalysis()) {
 }
 
 describe('the setup bar on its own', () => {
+	it('says how the specification of an open seeded setup stands once another revision is issued', async () => {
+		const origin = { kind: 'seed' as const, object: 'Ascent Revision A', checksum: 'ab', standing: { state: 'issued' as const, words: 'Setup seeded from "Ascent", revision A, as issued.' } };
+		const later = { state: 'superseded', words: 'Setup seeded from "Ascent", revision A, which is superseded by revision B.' };
+		const kept: unknown[] = [];
+		const { files, analysis } = barOver(stub({ keepOrigin: (o: unknown) => void kept.push(o) }));
+		files.origin.set(origin, files.host.key());
+		const asked: unknown[] = [];
+		analysis.request = (async (method: string, params: unknown) => (asked.push([method, params]), { setups: [], runs: [], origin: { ...origin, standing: later } })) as never;
+		await files.restand();
+		expect(asked).toEqual([['project.setups', { origin }]]);
+		expect(files.origin.origin.standing).toEqual(later);
+		expect(files.origin.edited).toBe(false);
+		expect(files.originWords).toBe(later.words);
+		await files.restand();
+		expect(kept).toHaveLength(1);
+	});
+
 	it('shows the service words while the opened setup is as opened, and none once edited', async () => {
 		let words = ['The profile needs at least two breakpoints.'];
 		const host = stub({ findings: () => words });
@@ -389,6 +434,23 @@ describe('the origin the Arm verb shows', () => {
 		expect(originWords({ kind: 'seed', object: 'Spec 1', checksum: 'ab', fills: 'profile', standing }, true)).toBe(`${standing.words} Edited here since.`);
 	});
 
+	it('does not call a setup edited when only its run record or its limits were typed', () => {
+		const opened = { profile: [1], operator: '', control: { max_sigma: 3, drive_ceiling_vrms: null } };
+		let now: object = { ...opened, operator: 'A. Person', article: 'Bracket' };
+		const o = new SetupOriginState(() => JSON.stringify(now));
+		o.set({ kind: 'setup', name: 'Qualification' }, JSON.stringify(opened));
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The run record was filled in here.');
+		now = { ...opened, control: { max_sigma: 3, drive_ceiling_vrms: 2 } };
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The limits were filled in here.');
+		now = { ...opened, article: 'Bracket', control: { max_sigma: 3, drive_ceiling_vrms: 2 } };
+		expect(o.words).toBe('Setup from the saved setup "Qualification". The limits and the run record were filled in here.');
+		now = { ...opened, operator: 'A. Person' };
+		expect(o.edited).toBe(false);
+		expect(o.words).toBe('Setup from the saved setup "Qualification"');
+		now = { ...opened, operator: 'A. Person', profile: [2] };
+		expect(o.words).toBe('Setup edited here, after opening the saved setup "Qualification"');
+	});
+
 	it('says in the one sentence what a reference that was not measured is from', () => {
 		const origin = { kind: 'seed', object: 'Levels Reference (2)', checksum: 'ab', issued: { specification: 'Legacy Levels', revision: 'B' }, standing: { state: 'issued', words: 'Setup seeded from "Legacy Levels", revision B, as issued.' }, reference_from: 'The reference was made from levels, not from a measured spectral matrix; its cross terms: one coherence, 0.3.' } as const;
 		const said = 'Setup seeded from "Legacy Levels", revision B, as issued; the reference was made from levels, not from a measured spectral matrix; its cross terms: one coherence, 0.3.';
@@ -422,7 +484,7 @@ describe('a saved setup in the list', () => {
 	it('says what the specification it was seeded from is, before it is opened', () => {
 		const words = 'Setup seeded from "A", a specification that is not issued.';
 		const entry = { name: 'Kept', module: 'mimo_shock' as const, title: '', protocol: 'sds/1', holds: 'mimo_shock setup, typed' };
-		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'mimo_shock')).toBe(`mimo_shock setup, typed. ${words}`);
+		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'mimo_shock')).toBe(`MIMO Shock setup. ${words}`);
 		expect(savedWords({ ...entry, origin: { kind: 'typed', standing: { state: 'not_issued', words } } }, 'random')).toBe(`for MIMO Shock. ${words}`);
 		expect(savedWords({ ...entry, origin: { kind: 'typed' } }, 'mimo_shock')).toBe('mimo_shock setup, typed');
 	});

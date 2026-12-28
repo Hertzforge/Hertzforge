@@ -17,7 +17,7 @@
 	import TableFileMenu from '$lib/tables/TableFileMenu.svelte';
 	import { pathName, type FileResult } from '$lib/tables/tableFiles';
 	import { rolesFor, type RowEdit } from '../table';
-	import { assignRole, ceilingNote, MIMO_ROLES, roleOf, UNIT_CHOICES, type MimoRole } from './mimoSetup';
+	import { assignRole, ceilingNote, channelReasons, MIMO_ROLES, roleOf, UNIT_CHOICES, type MimoRole } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -164,6 +164,7 @@
 	{/if}
 
 	<Findings items={at('channels').map((message) => ({ level: 'error' as const, message }))} testid="mimo-channels-findings" />
+	<Findings items={channelReasons(E).map((message) => ({ level: 'error' as const, message }))} testid="mimo-channel-reasons" />
 
 	{#if sel.rows.length >= 2}
 		<div class="strip" role="status" data-testid="mimo-selection">

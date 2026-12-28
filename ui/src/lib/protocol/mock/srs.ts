@@ -81,7 +81,7 @@ const SRS_RATIO: LawEntry = {
 	params: [{ key: 'max_db_per_pulse', label: 'Largest change per pulse', help: 'The most any component may move from one pulse to the next.', kind: 'number', unit: 'dB', min: 0.5, max: 5, step: 0.5, default: 3 }],
 	diagnostics: [
 		{ key: 'worst_band_error_db', label: 'Worst band error', unit: 'dB', help: 'The band furthest from the target on the last pulse.', layout: null },
-		{ key: 'worst_band_hz', label: 'Worst band', unit: 'Hz', help: "That band's centre.", layout: null },
+		{ key: 'worst_band_hz', label: 'Worst band', unit: 'Hz', help: "That band's center.", layout: null },
 		{ key: 'clamped_components', label: 'Components held back', unit: '', help: 'Components whose move was held to the largest change per pulse.', layout: null }
 	],
 	shapes: null,
@@ -570,7 +570,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		}
 		if (errors.length) return { errors, warnings, derived: null, views: [], synth: null };
 		const synth = synthesize(config.target, config.bands, config.synthesis, alarm, abort);
-		if (!synth.derived.synthesis.converged) warnings.push(item('synthesis_not_converged', `The offline synthesis did not reach ${syn.tol_db ?? 1.5} dB in every band; the run's law refines from there.`, 'config.synthesis.tol_db'));
+		if (!synth.derived.synthesis.converged) warnings.push(item('synthesis_not_converged', `The offline synthesis did not reach ${syn.tol_db ?? 1.5} dB in every band; the run may stop without converging.`, 'config.synthesis.tol_db'));
 		const spacing = Math.max(config.spacing?.cooling_s ?? 1, config.spacing?.settling_s ?? 0.5, config.spacing?.compute_s ?? 0.25);
 		const len = Math.ceil((synth.wave.duration_s + ring) * fs);
 		const derived: SrsDerived = {

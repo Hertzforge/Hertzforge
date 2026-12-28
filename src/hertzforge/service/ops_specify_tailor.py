@@ -23,7 +23,9 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core import article_model as am
+from hertzforge.core import persons_notches as pn
 from hertzforge.core import series_envelope as se
+from hertzforge.core import sine_environment as sn
 from hertzforge.core import tailoring as tl
 from hertzforge.core import tailoring_classes as tc
 from hertzforge.core import test_series as ts
@@ -41,12 +43,13 @@ from hertzforge.core.derivation import (
     open_findings,
     run_through,
     since_said,
+    time_on_test,
 )
 from hertzforge.core.drive_prediction import DURATION
 from hertzforge.core.environment import PREDICTED, content_hash, nothing_changes
 from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.ranges import digits, hertz, lasting, low_to_high
-from hertzforge.core.reference_matrix import CROSS_READING
+from hertzforge.core.reference_matrix import CROSS_NONE, CROSS_READING, ReferenceMatrix
 from hertzforge.core.series_setup import MODULES
 from hertzforge.core.specify_check import compared_as, from_drives
 from hertzforge.core.tailored import tailoring_of
@@ -74,7 +77,7 @@ from .ops_environment import (
     param_label,
     step_of,
 )
-from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate
+from .ops_specify_mimo import _estimate_rows, _of_core, drive_estimate, matrix_views
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .series_hold import life_of, not_held, person_takes_out, unsigned_first
 from .station_limits import lasts_otherwise
@@ -91,6 +94,8 @@ LEVELS = 'project.tailor_levels'
 #: what maps a field to the control points (`ops_specify_mimo`)
 MAPPING = 'project.expand_field'
 #: the steps of a tailoring, in order
+#: a swept sine profile's own notch (`ops_specify_sine`)
+SINE_NOTCH = 'project.notch_sine'
 STEPS = (ATTACH, NOTCHES, FEASIBILITY, RESPONSE)
 #: the ones a person or an agent takes beside them, between the model and the notches
 BESIDE = (CONTROLS, REFERENCE, LEVELS)
@@ -368,14 +373,15 @@ def _agent_stands(project: Any, params: Mapping[str, Any], op_id: str) -> None:
         raise refused(f'agent "{agent}" does not tailor under a policy whose signature does not '
                       f'stand: {of_policy}. A person '
                       f'{"confirms it with Confirm Import" if waits(_policy_of(project, params)) else "signs it"}'
-                      ', or tailors the specification',
+                      ', or tailors the specification. Tell the person: which policy waits, and '
+                      'that they do one of these',
                       'person_only')
     if of_series and _is_change(project, op_id, params):
         raise refused(f'agent "{agent}" does not tailor for an event, or attach a measured model '
                       'to it, while the first signature of a series that tests it does not stand. '
                       f'{"; ".join(of_series)}. A person signs the series before measuring '
                       '(Sign Test Series, project.sign_test_series), or tailors the specification '
-                      'itself',
+                      'itself. Tell the person: which series waits, and that they do one of these',
                       'person_only')
 
     def base_of(name: str) -> str:
@@ -391,11 +397,13 @@ def _agent_stands(project: Any, params: Mapping[str, Any], op_id: str) -> None:
                       + '; '.join(f'{name} was signed with {_policy_called(project, sha256)}'
                                   for name, sha256 in signed)
                       + f', and this names {params["policy"]}. A person signs the '
-                      'series with another policy, or tailors the specification', 'person_only')
+                      'series with another policy, or tailors the specification. Tell the person: which '
+                      'policy you would tailor under and why, and that they do one of these',
+                      'person_only')
     if why and change:
         raise refused(f'agent "{agent}" does not tailor this: {why}. A person signs a series that '
                       'tests it before measuring (Sign Test Series, project.sign_test_series), or '
-                      'tailors it',
+                      'tailors it. Tell the person: what is not signed, and that they do one of these',
                       'person_only')
 
 
@@ -554,7 +562,8 @@ def _attached(project: Any, params: Mapping[str, Any], op_id: str, any_level: bo
     made = {entry['name'] for step in steps[_first_attach(steps):]
             for entry in step['produced']}
     if params['specification'] != base and params['specification'] not in made:
-        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}',
+        raise refused(f'{params["specification"]} is not what {name} derived, which is {base}. '
+                      f'Pick {base}, or open the derivation that made the other',
                       detail=of_param('specification'))
     waiting = _waiting(record, tl.model_findings(model, params['article_model'], project[base],
                                                  level))
@@ -659,16 +668,21 @@ def _allowed(project: Any, params: Mapping[str, Any], of: str,
     if policy is None:
         if agent is not None and asked:
             raise refused(f'agent "{agent}" tailors only inside a tailoring policy a person '
-                          'signed; name one', 'person_only', of_param('policy'))
+                          'signed; name one. Tell the person: the bounds you propose where there '
+                          'is none, and that they sign them with Sign Tailoring Policy',
+                          'person_only', of_param('policy'))
         return []
     if policy.state(of) == 'not_allowed' and asked:
         raise refused(f'{params["policy"]}, which {policy.by} signed, does not allow '
-                      f'{title.lower()}', 'person_only')
+                      f'{title.lower()}. Tell the person: what you would do and why, and that '
+                      'another policy they sign with Sign Tailoring Policy may allow it', 'person_only')
     said = outside(policy)
     if said and agent is not None and asked:
         raise refused(f'outside {params["policy"]}, which a person signed: {"; ".join(said)}. A '
                       f'person may tailor it so; agent "{agent}" may not'
-                      + ''.join(f'. {each[0].upper()}{each[1:]}' for each in why), 'person_only')
+                      + ''.join(f'. {each[0].upper()}{each[1:]}' for each in why)
+                      + '. Tell the person: what you would do outside it and why, and that they '
+                      'tailor it so or sign another policy', 'person_only')
     return said
 
 
@@ -689,27 +703,29 @@ def _outside(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch
                        _limits_not_used(project, params)) \
         if notches or acting.agent() is not None else []
     agent = acting.agent()
-    if agent is not None and being_replayed() is None:
-        undone = _undone(project, params, notches)
-        if undone:
-            raise refused(f'{undone}. That is for a person to loosen; agent "{agent}" may add to it '
-                          'or deepen it inside the policy', 'person_only')
+    if agent is not None and being_replayed() is None \
+            and (undone := _undone(project, params, notches)):
+        raise _a_persons_to_loosen(undone, agent)
     return outside
+
+
+def _a_persons_to_loosen(undone: str, agent: str) -> ProtocolError:
+    """The refusal of what would take from a notch or a limit a person set, whatever operation
+    was to do it. `undone` says what of it, and at what frequency or gauge."""
+    return refused(f'{undone}. That is for a person to loosen; agent "{agent}" may add to it or '
+                   'deepen it inside the policy. Tell the person: what you want loosened and why, '
+                   f'and that they do it with {_op_title(NOTCHES)} or on the specification',
+                   'person_only')
 
 
 def _persons_notching(project: Any, name: str) -> tuple[DerivationRecord, Mapping[str, Any]] | None:
     """The last notching of the event a derivation is for that a person did, approved or issued,
     in any derivation of it, with the record it is in."""
     mine = project[name]
-    life = mine.aliases.get(mine.environment, mine.environment)
-    found = [(step['at'], k, j, record, step)
-             for k, record in enumerate(project.values()) if isinstance(record, DerivationRecord)
-             and record.aliases.get(record.environment, record.environment) == life
-             and record.event_now(record.event) == mine.event_now(mine.event)
-             for j, step in enumerate(record.steps) if step['operation'] == NOTCHES
-             and (record.frozen or any(who['by'] == 'person' or who.get('approved_by')
-                                       for who in step['chosen'].values()))]
-    return max(found, key=lambda each: each[:3])[3:] if found else None
+    found = [each for each in pn.notchings(project, operations=(NOTCHES,))
+             if life_of(each.record) == life_of(mine)
+             and each.record.event_now(each.record.event) == mine.event_now(mine.event)]
+    return (found[-1].record, found[-1].step) if found else None
 
 
 def _undone(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch]) -> str:
@@ -725,11 +741,10 @@ def _undone(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch]
     for gauge, value in theirs.items():
         if gauge not in mine or mine[gauge] > value * (1.0 + tl.ROUNDING):
             return f'a person set the limit {digits(value)} at {gauge}'
-    was, made = (next((project.get(record.aliases.get(entry['name'], entry['name']))
-                       for entry in step[key] if entry.get('param', 'specification')
-                       == 'specification'), None) for key in ('reads', 'produced'))
-    if not isinstance(was, Psd) or not isinstance(made, Psd):
-        return ''
+    was, made = _notched_from(project, record, step)
+    if was is None or made is None:
+        # with either gone, how deep theirs is cannot be read, so nothing says this is as deep
+        return 'a person notched the specification, and what they notched is not in the project'
     spec = project[params['specification']]
     out = tl.notched(spec, notches)
     lines = np.unique(np.concatenate([each.abscissa for each in (was, made, spec, out)]))
@@ -742,6 +757,131 @@ def _undone(project: Any, params: Mapping[str, Any], notches: Sequence[tl.Notch]
     at = int(np.argmax(short))
     return ('' if short[at] <= tl.SAME_DB else
             f'a person lowered the specification at {hertz(lines[at])} by {short[at]:.2f} dB more')
+
+
+def _notched_from(project: Any, record: DerivationRecord, step: Mapping[str, Any]
+                  ) -> tuple[Psd | None, Psd | None]:
+    """The specification a notching read and the one it made, each as it is now; None for one the
+    project does not have."""
+    held = (next((project.get(record.aliases.get(entry['name'], entry['name']))
+                  for entry in step[key] if entry.get('param', 'specification')
+                  == 'specification'), None) for key in ('reads', 'produced'))
+    was, made = (each if isinstance(each, Psd) else None for each in held)
+    return was, made
+
+
+def keeps_notches(project: Any, op_id: str, names: Sequence[str]
+                  ) -> Callable[[Sequence[str]], None]:
+    """Asked before a step that reads the objects `names`: what to call with the names of what it
+    made, which refuses an agent a specification that takes from a notch or a limit a person set.
+
+    Any operation a derivation records is asked (`ops_environment.step_of`), since a level a
+    person lowered can be raised by typing it, by a margin or by a fit as well as by a notch. The
+    steps of a tailoring ask for themselves (`_outside`), with the notches they are about to make.
+    What a person set and has since loosened is held to where they left it. A copy is held as what
+    it is a copy of, whatever its channels are called."""
+    agent = acting.agent()
+    if agent is None or being_replayed() is not None or op_id in (*STEPS, *BESIDE):
+        return lambda _made: None
+    held, lineage, theirs = [], None, pn.notchings(project)
+    for name in dict.fromkeys(names):
+        if not theirs or not isinstance(of := project.get(name), (Psd, *pn.SINES)):
+            continue
+        lineage = lineage or pn.Lineage(project)
+        comes_of = lineage.of(content_hash(of), name)[0]
+        for each in reversed(theirs):
+            if each.made in comes_of and each.step['operation'] == (
+                    NOTCHES if isinstance(of, Psd) else SINE_NOTCH):
+                # as it stands now: an edit in place writes over it
+                held.append((each, copy.deepcopy(of)))
+
+    def made(products: Sequence[str]) -> None:
+        for notching, before in held:
+            for name in products:
+                out = project.get(name)
+                if isinstance(before, Psd):
+                    undone = _raised(project, notching, before, out) \
+                        if isinstance(out, Psd) else ''
+                else:
+                    undone = _sine_raised(notching.step, before, out) \
+                        if isinstance(out, pn.SINES) else ''
+                if undone:
+                    raise _a_persons_to_loosen(undone, agent)
+    return made
+
+
+def _sine_raised(step: Mapping[str, Any], before: Any, out: Any) -> str:
+    """What a swept sine level `out`, made from `before`, takes from a notch of a person's, in
+    words. The step that notched it says over which bands."""
+    try:
+        was, now = (sn.curves_of(each, 'It') for each in (before, out))
+    except ValueError as error:
+        return f'a person notched the profile, and what this makes cannot be held to it: {error}'
+    lines = np.unique(np.concatenate([each.frequency for each in (*was, *now)]))
+    lines = lines[np.any([(lines >= notch['low_hz']) & (lines <= notch['high_hz'])
+                          for entry in step['quality'] for notch in entry.get('notches', ())],
+                         axis=0)]
+    low, high = (pick(end(each.frequency) for each in (*was, *now))
+                 for pick, end in ((max, np.min), (min, np.max)))
+    lines = lines[(lines >= low) & (lines <= high)]
+    if not len(lines):
+        return ''
+    then, after_ = (np.max([sn.between(lines, each.frequency, each.level) for each in curves],
+                           axis=0) for curves in (was, now))
+    up = 20.0 * np.log10(after_ / then)
+    at = int(np.argmax(up))
+    return ('' if up[at] <= tl.SAME_DB else
+            f'a person notched the profile at {hertz(lines[at])}, and this raises it there '
+            f'by {up[at]:.2f} dB')
+
+
+def _raised(project: Any, notching: pn.Notching, before: Psd, out: Psd) -> str:
+    """What `out`, made from `before`, takes from a notching of a person's, in words: a gauge
+    taken further over a limit they set, or a level raised where they lowered it, or anywhere
+    while their limit cannot be checked."""
+    record, step, limits = notching.record, notching.step, notching.limits
+    if limits:
+        model, called = pn.model_of(project, notching)
+        why = f'the model {called} it was set with is not in the project as it was'
+        now = None
+        if model is not None:
+            try:
+                then, now = (pn.over_limits(model, step, each) for each in (before, out))
+            except ValueError as error:
+                why = f'the model {called} gives no response to compare, since {error}'
+        if now is None:
+            if pn.may_raise(before, out):
+                said = ' and '.join(f'{digits(value)} at {gauge}' for gauge, value in limits.items())
+                return (f'a person set the limit {said}, which cannot be checked, since {why}, '
+                        'and this raises a level')
+        else:
+            for gauge, value in limits.items():
+                if now[gauge] > max(then[gauge], 1.0) * 10.0 ** (tl.SAME_DB / 10.0):
+                    return (f'a person set the limit {digits(value)} at {gauge}, and this takes the '
+                            f'response there {10.0 * np.log10(now[gauge]):.2f} dB over it')
+    was, theirs = _notched_from(project, record, step)
+    lines = np.unique(np.concatenate([each.abscissa for each in (was, theirs, before, out)
+                                      if each is not None]))
+    raised = tl.depth_ratio(out, before, lines)
+    if not len(raised):
+        return 'a person notched the specification, and this has none of its channels to compare'
+    # where they lowered it, by what they made or by what it is now; everywhere, where what they
+    # notched is gone and nothing says where that was
+    lowered = np.ones(len(lines), dtype=bool) if was is None else np.zeros(len(lines), dtype=bool)
+    least = 10.0 ** (tl.SAME_DB / 10.0)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        for each in (theirs, before) if was is not None else ():
+            ratio = np.empty((0,)) if each is None else tl.depth_ratio(was, each, lines)
+            if len(ratio):
+                lowered |= np.any(ratio > least, axis=0)
+        for band in pn.kept(project, notching) or ():
+            lowered |= (lines > band['low_hz']) & (lines < band['high_hz'])
+        up = 10.0 * np.log10(np.max(np.where(np.isfinite(raised), raised, 1.0), axis=0))
+    up = np.where(lowered, up, 0.0)
+    at = int(np.argmax(up))
+    return ('' if up[at] <= tl.SAME_DB else
+            f'a person lowered the specification at {hertz(lines[at])}, and this raises it there '
+            f'by {up[at]:.2f} dB')
 
 
 # ---- the model ------------------------------------------------------------------------------
@@ -896,7 +1036,8 @@ def attach_article_model(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['derivation'] and not project[params['derivation']].frozen:
         base = _base(project, params['derivation'])
         if spec != base:
-            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}',
+            raise refused(f'{spec} is not what {params["derivation"]} derived, which is {base}. '
+                          f'Pick {base}, or open the derivation that made the other',
                           detail=of_param('specification'))
     with _step(project, ATTACH, params, {'article_model': [name], 'specification': [spec]}) as step, \
             core_refusals():
@@ -968,6 +1109,8 @@ def tailor_notches(project: Any, params: dict[str, Any]) -> list[dict]:
         if channels:
             step.quality.append({'record': name if copied else params['policy'],
                                  'limit_channels': channels, **copied})
+        step.quality.append({'record': name, pn.KEPT: pn.levels_kept(
+            out, [(each.start, each.stop) for each in notches])})
         why = ([each.describe() for each in notches] or
                ['no gauge is over its limit at a resonance, so nothing was lowered'] if limits
                else ['no gauge has a spectral limit, so no notch was looked for'])
@@ -1115,7 +1258,28 @@ def _from_derived(project: Any, params: Mapping[str, Any]) -> None:
     name = params['derivation']
     if name and not project[name].frozen and params['specification'] != (
             base := _base(project, name)):
-        raise refused(f'this is done to what {name} derived, {base}')
+        raise refused(f'this is done to what {name} derived before it was tailored, {base}, and '
+                      f'not to {params["specification"]}. To do it to that, start another '
+                      'derivation of the event and make it there before the model is attached',
+                      detail=of_param('specification'))
+
+
+def _drawn(name: str, spec: Psd, cross: str) -> list[dict]:
+    """The levels of a reference, and the coherence and phase of its pairs as `cross` gave them."""
+    names, held = tc.controls_of(spec), {}
+    for row in range(spec.num_records):
+        held[str(spec.response_dof[row]), str(spec.reference_dof[row])] = row
+    values = np.asarray(spec.ordinate, dtype=complex)
+    zero = np.zeros(values.shape[1], dtype=complex)
+    matrix = np.array([[values[held[a, b]] if (a, b) in held else zero for b in names]
+                       for a in names]).transpose(2, 0, 1)
+    units = ['g' if str(spec.ordinate_dim[held[each, each]]) == 'acceleration**2/frequency' else ''
+             for each in names]
+    scale = np.array([si_factor(unit) if unit else 1.0 for unit in units])
+    return matrix_views(name, ReferenceMatrix(
+        np.asarray(spec.abscissa, dtype=float), matrix / scale[:, None] / scale[None, :],
+        tuple(names), tuple(units), 'levels', CROSS_NONE if cross == 'none' else tc.CROSS[cross],
+        {}))
 
 
 def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1158,7 +1322,7 @@ def tailor_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     return [v.reading('Reference', [v.row('Made', added, None, 'info'),
                                     _policy_row(project, params, outside), *v.notes([step.note]),
                                     *_estimate_rows(estimate), *_said(findings),
-                                    *v.notes(notes)])]
+                                    *v.notes(notes)]), *_drawn(added, out, params['cross'])]
 
 
 def tailor_levels(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1575,7 +1739,9 @@ def _series_views(project: Any, name: str) -> list[dict]:
                      at_revision(spec['object'], spec['revision']), test['axis'],
                      ', '.join(f'{each["db"]:g} dB {lasting(each["duration_s"])}'
                                for each in test['levels']),
-                     digits(test['required_s']), ', '.join(test['controls']), test['control_law'],
+                     digits(test['required_s']),
+                     '' if (stated := _stated_s(project, test)) is None else digits(stated),
+                     ', '.join(test['controls']), test['control_law'],
                      '' if model is None else f'{model["name"]}, level {model["level"]}',
                      '; '.join(test['pass_conditions']), label_words(test['source']),
                      '; '.join(series.missing(test['name'])),
@@ -1589,11 +1755,13 @@ def _series_views(project: Any, name: str) -> list[dict]:
             or 'None', '; '.join(unresolved(test['recipes']))] for test in series.tests]
     signed = [_signature_row(project, series, phase, what) for phase, what in PHASES.items()]
     policy = project.get(series.policy['name']) if series.policy else None
-    apart = policy.not_standing if isinstance(policy, TailoringPolicy) else ''
+    apart = '; '.join(each for each in (
+        policy.not_standing if isinstance(policy, TailoringPolicy) else '',
+        series.policy_apart(project)) if each)
     return [*_tailored_tests(project, series), *_models_rest_on(project, series),
             v.table(f'{name}, for {series.environment}', (
         'Order', 'Test', 'Event', 'Specification', 'Axis or configuration', 'Levels, in order',
-        'Event lasts [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
+        'Event lasts [s]', 'Specification\'s time on test [s]', 'Controls', 'Control law', 'Article model', 'Pass conditions', 'Values',
         'Not said yet', 'Since added', 'Tailored setup', 'Note'), rows),
         v.table('How Each Test Is Run', ('Test', 'Module', 'Setup before tailoring', 'Start', 'Recipes',
                                          'Recipes not as named'), run),
@@ -1611,7 +1779,7 @@ def _series_views(project: Any, name: str) -> list[dict]:
             *_signers_rows(policy, series),
             v.row('Envelope', 'Built' if series.envelope else 'None', None, 'info'), *signed,
             *_brought_rows(series)]),
-        *_times_apart(series),
+        *_times_apart(project, series),
         *([] if not series.chosen else [v.table('Who Chose', ('When', 'Change', 'Test', 'Chosen'), [
             [when_said(each['at']), _op_title(each['operation']), each['test'],
              ', '.join(f'{param_label(each["operation"], key)} ({_who(by)})'
@@ -1661,13 +1829,22 @@ def _models_rest_on(project: Any, series: TestSeries) -> list[dict]:
     return [v.reading('Before Relying on the Article Models', rows)] if rows else []
 
 
-def _times_apart(series: TestSeries) -> list[dict]:
-    """A remark for each test much shorter at its full level than the event it stands for."""
+def _stated_s(project: Any, test: Mapping[str, Any]) -> float | None:
+    """The seconds on test a test's specification was derived for; None where nothing states it."""
+    record = project.get(test['derivation']['name'])
+    return time_on_test(record, test['specification']['object']) \
+        if isinstance(record, DerivationRecord) else None
+
+
+def _times_apart(project: Any, series: TestSeries) -> list[dict]:
+    """A remark for each test much shorter at its full level than the event it stands for, unless
+    that is the time its specification was derived for."""
     out = []
     for test in series.tests:
         full = max((each['db'] for each in test['levels']), default=None)
         ran = sum(each['duration_s'] for each in test['levels'] if each['db'] == full)
-        if ran and test['required_s'] > FAR_LONGER * ran:
+        if ran and test['required_s'] > FAR_LONGER * ran \
+                and ran < 0.999 * (_stated_s(project, test) or np.inf):
             out.append(f'{test["name"]}: {test["event"]} lasts {lasting(test["required_s"])}, and '
                        f'the '
                        f'test runs {lasting(ran)} at its highest level, '
@@ -1812,7 +1989,10 @@ def new_test_series(project: Any, params: Resolved) -> list[dict]:
         _who_chose(series, 'project.new_test_series', params)
         added = project.add(project._unique(
             params['name'].strip() or after(name, 'Test Series')), series)
-    return _series_views(project, added)
+    held = [test['name'] for test in project[added].tests]
+    return [*_series_views(project, added), v.reading('What Was Put In', v.notes(
+        [f'{count_of(len(held), "test")}, one for each specification issued from {name}: ' +
+         ', '.join(held)]))]
 
 
 def add_series_test(project: Any, params: Resolved) -> list[dict]:
@@ -1820,12 +2000,19 @@ def add_series_test(project: Any, params: Resolved) -> list[dict]:
     name = params['series']
     said = _said_of_test(params)
     _measured(project, params)
+    before = list(project[name].tests)
     with core_refusals():
         added = project[name].add(project, params['specification'], params['name'],
                                   params['article_model'], _level(params), params['module'],
                                   **said)
     _who_chose(project[name], 'project.add_series_test', params, added)
-    return _series_views(project, name)
+    of = project[name].test(added)['specification']['name']
+    twice = [test['name'] for test in before if test['specification']['name'] == of]
+    note = f'{added} was put in' + (
+        f', and {of} was in the series already, as {", ".join(twice)}: it is run once more. '
+        'Remove one if it is to run once' if twice else '')
+    said = v.notes([note], 'warn' if twice else 'info')
+    return [*_series_views(project, name), v.reading('What Was Put In', said)]
 
 
 def _to_clear(typed: str, change: Mapping[str, Any]) -> list[str]:
@@ -2063,11 +2250,14 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                         'b' if params['b'] is None else 'q')
         else:
             b, q, whose = params['b'], params['q'], 'as given'
-        levels = test['levels'] or [{'db': 0.0, 'duration_s': test['required_s']}]
+        stated = _stated_s(project, test)
+        levels = test['levels'] or [{'db': 0.0, 'duration_s': stated or test['required_s']}]
         rows, notes = se.pretest_share(project[model_name], spec, levels, b, q)
     if not test['levels']:
-        notes.append('the test names no level yet, so it is taken at 0 dB for as long as the '
-                     'event lasts')
+        notes.append('the test names no level yet, so it is taken at 0 dB for '
+                     + (f'{lasting(stated)}, the time on test its specification was derived for'
+                        if stated else f'{lasting(test["required_s"])}, as long as the event lasts '
+                        'in all: its specification states no time on test'))
     return [v.table('Pretest Exposure', ('Control', 'Level', 'Time [s]', 'Share of the test\'s damage'),
                     [row for each in rows for row in (
                         *([each['dof'], str(level['level']) if level['what'] == 'level' else
@@ -2086,6 +2276,12 @@ def pretest_exposure(project: Any, params: dict[str, Any]) -> list[dict]:
                       'whether it counts', None, 'info'), *v.notes(notes)])]
 
 
+#: what a person who writes a series to a file has to know before taking it to a test
+NOT_LOADED = ('the Test Series board does not load this file yet: it is a record of the series, and '
+              'Read Test Series reads it back into a project. To run the tests, build the series '
+              'on the board from the setups saved for them')
+
+
 def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.write_test_series`: a series as a file."""
     path = params['path'].strip()
@@ -2095,7 +2291,8 @@ def write_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
         path += '.json'
     with core_refusals():
         written = ts.write(project[params['series']], path, project)
-    return [v.reading('Test Series File', [v.row('Written', written, None, 'info')])]
+    return [v.reading('Test Series File', [v.row('Written', written, None, 'info'),
+                                           *v.notes([NOT_LOADED], 'info')])]
 
 
 def read_test_series(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -2121,14 +2318,14 @@ OPERATIONS = all_whole((
         summary='Read a measured model of a test article from its folder, and the ledger of its '
                 'checks from a file when there is one. A model with no check on its own setup is '
                 'not taken as current.',
-        params=(Param('path', 'Model folder', 'string'),
-                Param('ledger_path', 'Check ledger', 'string', default=''), NAME),
+        params=(Param('path', 'Model folder', 'string', path=True),
+                Param('ledger_path', 'Check ledger', 'string', default='', path=True), NAME),
         outputs=('reading', 'table'), run=import_article_model),
     Operation(
         id='project.set_model_ledger', title='Update Model Checks', workspace='specify',
         summary='Take a longer check ledger for an article model, and list the derivations that '
                 'rest on another check. What was measured does not change.',
-        params=(MODEL, Param('path', 'Check ledger', 'string')),
+        params=(MODEL, Param('path', 'Check ledger', 'string', path=True)),
         outputs=('reading', 'table'), run=set_model_ledger, edits=True),
     Operation(
         id='project.new_tailoring_policy', title='Sign Tailoring Policy', workspace='specify',
@@ -2192,7 +2389,7 @@ OPERATIONS = all_whole((
                     Option('minimum_drive', 'Least drive that gives the levels'),
                     Option('none', 'None: zero coherence'))),
                 CONTROL_SET, POLICY, NAME, INSIDE),
-        outputs=('reading',), run=tailor_reference, previews=True),
+        outputs=('reading', 'spectrum', 'heatmap'), run=tailor_reference, previews=True),
     Operation(
         id=LEVELS, title='Match Field Response', workspace='specify',
         summary='Run the derivation again with its field data taken to the control through the '
@@ -2229,7 +2426,7 @@ OPERATIONS = all_whole((
         params=(Param('environment', 'Environment', 'enum', options_from='objects:environment'),
                 NAME, Param('title', 'Title', 'string', default=''),
                 Param('notes', 'Notes', 'string', default=''),
-                *_terms({'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'})),
+                *_terms({'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'})),
         outputs=('table', 'reading'), run=new_test_series),
     Operation(
         id='project.add_series_test', title='Add Test to Series', workspace='specify',
@@ -2312,12 +2509,13 @@ OPERATIONS = all_whole((
     Operation(
         id='project.write_test_series', title='Write Test Series', workspace='specify',
         summary='Write a series, with its policy\'s name, envelope and signatures and '
-                'each test\'s setup whole, as a JSON file.',
-        params=(SERIES, Param('path', 'File', 'string')), outputs=('reading',),
+                'each test\'s setup whole, as a JSON file. The Test Series board does not load '
+                'this file yet: build the series there from the saved setups of its tests.',
+        params=(SERIES, Param('path', 'File', 'string', path=True)), outputs=('reading',),
         run=write_test_series),
     Operation(
         id='project.read_test_series', title='Read Test Series', workspace='specify',
-        summary='Read a series from its file.', params=(Param('path', 'File', 'string'), NAME),
+        summary='Read a series from its file.', params=(Param('path', 'File', 'string', path=True), NAME),
         outputs=('table', 'reading'), run=read_test_series),
     Operation(
         id='project.remove_series_test', title='Remove Test of Series', workspace='specify',

@@ -54,7 +54,7 @@ each part it covers, so a part changed later is found by comparing.
 | `chosen` | Every change made to the series: `operation`, `test`, `at` and, in `chosen`, who chose each value (below) | Specify | |
 
 `policy`, `envelope`, `signatures`, `earlier_signatures` and `chosen` are absent when there is none. Make Test
-Series fills the terms with `step`, `step` and `person`, and records each one nobody changed as a default. A file
+Series fills each of the terms with `person`, and records each one nobody changed as a default. A file
 without a term reads as `person`, for each of the three: silence never lets a runner go on by itself.
 
 What the table gives to an agent, an agent writes at the level *Plan* or above. A change that would leave

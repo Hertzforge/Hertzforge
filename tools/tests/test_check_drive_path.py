@@ -581,6 +581,66 @@ def test_main_reads_a_pull_request_event_and_exits_by_its_findings(repo, tmp_pat
                     root=repo) == 0
 
 
+def _merged_as_github_does(root: pathlib.Path, where: pathlib.Path, base: str) -> pathlib.Path:
+    """Check out the merge of `pr` onto main as it is now, the commit GitHub
+    makes for a pull request, and write its event with `base` as the base
+    commit."""
+    head = _git(root, 'rev-parse', 'pr').strip()
+    _git(root, 'checkout', '-q', '--detach', 'main')
+    _git(root, 'merge', '-q', '--no-ff', '-m', 'the merge', 'pr')
+    event = where / 'event.json'
+    event.write_text(json.dumps({'pull_request': {
+        'base': {'sha': base}, 'head': {'sha': head}, 'title': 'A', 'body': None}}),
+        encoding='utf-8')
+    return event
+
+
+@pytest.mark.parametrize('takes_main_in', [False, True])
+@pytest.mark.parametrize('mine, code', [('crates/b/src/mine.rs', 0), ('crates/a/src/mine.rs', 1)])
+def test_an_event_whose_base_is_behind_main_counts_only_the_pull_requests_own_changes(
+        repo, tmp_path_factory, capsys, mine, code, takes_main_in):
+    """GitHub can leave the event's base at the main of the day the pull
+    request was opened, while the merge it checks out is made onto the
+    current one."""
+    opened_on = _git(repo, 'rev-parse', 'main').strip()
+    _commit(repo, {mine: '// the pull request\n'})
+    _git(repo, 'checkout', '-q', 'main')
+    _commit(repo, {'crates/a/src/theirs.rs': '// merged since\n'})
+    if takes_main_in:
+        _git(repo, 'checkout', '-q', 'pr')
+        _git(repo, 'merge', '-q', '--no-ff', '-m', 'take main in', 'main')
+        # main moves on again, so the merge below is not the branch's own
+        _git(repo, 'checkout', '-q', 'main')
+        _commit(repo, {'crates/a/src/later.rs': '// merged later\n'})
+    event = _merged_as_github_does(repo, tmp_path_factory.mktemp('event'), opened_on)
+    assert cdp.main(['--event', str(event)], root=repo) == code
+    out = capsys.readouterr().out
+    assert 'theirs.rs' not in out and 'later.rs' not in out
+    if code:
+        assert f'touches drive-path paths: {mine}\n' in out
+    else:
+        assert 'touches no drive-path path' in out
+
+
+def test_an_event_on_a_branch_that_took_main_in_is_not_compared_with_its_own_last_commit(
+        repo, tmp_path_factory, capsys):
+    """With the pull request's head checked out and not GitHub's merge of it,
+    a merge of main into the branch is the head, and its first parent is the
+    branch itself: comparing with that would hide the pull request's change."""
+    opened_on = _git(repo, 'rev-parse', 'main').strip()
+    _commit(repo, {'crates/a/src/mine.rs': '// the pull request\n'})
+    _git(repo, 'checkout', '-q', 'main')
+    _commit(repo, {'crates/b/src/theirs.rs': '// merged since\n'})
+    _git(repo, 'checkout', '-q', 'pr')
+    _git(repo, 'merge', '-q', '--no-ff', '-m', 'take main in', 'main')
+    event = tmp_path_factory.mktemp('event') / 'event.json'
+    event.write_text(json.dumps({'pull_request': {
+        'base': {'sha': opened_on}, 'head': {'sha': _git(repo, 'rev-parse', 'HEAD').strip()},
+        'title': 'A', 'body': None}}), encoding='utf-8')
+    assert cdp.main(['--event', str(event)], root=repo) == 1
+    assert 'touches drive-path paths: crates/a/src/mine.rs\n' in capsys.readouterr().out
+
+
 def test_main_on_an_event_that_is_not_a_pull_request_checks_the_lists_only(repo, tmp_path,
                                                                            capsys):
     event = tmp_path / 'push.json'

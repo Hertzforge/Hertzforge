@@ -66,7 +66,7 @@
 		return out;
 	});
 	const pickedWords = $derived(
-		[picked.plant ? `the plant (${picked.plant.source}${picked.plant.modes ? `, ${counted(picked.plant.modes.length, 'mode')}` : ''})` : null, picked.table ? `the channel table (${picked.table})` : null, picked.specification ? `the specification (${picked.specification})` : null].filter((w) => w !== null)
+		[picked.plant ? `the structure (${picked.plant.source}${picked.plant.modes ? `, ${counted(picked.plant.modes.length, 'mode')}` : ''})` : null, picked.table ? `the channel table (${picked.table})` : null, picked.specification ? `the specification (${picked.specification})` : null].filter((w) => w !== null)
 	);
 
 	function post(message: Record<string, unknown>) {
@@ -125,7 +125,7 @@
 		<div class="tree"><ProjectPanel {app} onaway={() => keepSide(true)} /></div>
 		<section class="flags" aria-labelledby="sim-flags-title" data-testid="sim-flags">
 			<h2 class="eyebrow" id="sim-flags-title">Simulation</h2>
-			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The plant is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
+			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The structure is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
 			<button class="btn primary sm" data-testid="sim-flag" disabled={!pickedWords.length} title={pickedWords.length ? `Flag ${pickedWords.join(', ')}` : 'Pick a shape set, a channel table or a specification in the tree.'} onclick={flagPicked}>Flag Picked</button>
 			{#if anyFlagged}<button class="btn ghost sm" data-testid="sim-clear" onclick={() => send({ ...flags, plant: null, table: null, specification: null })}>Clear Flags</button>{/if}
 			<label class="aq-switch">
@@ -156,7 +156,7 @@
 			</label>
 			{#if report.busy}<p class="said" data-testid="sim-busy">{report.busy}.</p>{/if}
 			{#if report.problem}<p class="said problem" data-testid="sim-problem">{report.problem}</p>{/if}
-			{#if report.plant}<p class="said" data-testid="sim-held">Plant: {report.plant}.</p>{/if}
+			{#if report.plant}<p class="said" data-testid="sim-held">Structure: {report.plant}.</p>{/if}
 			{#if report.table}<p class="said" data-testid="sim-applied">Channel table applied: {report.table}.</p>{/if}
 		</section>
 	</aside>

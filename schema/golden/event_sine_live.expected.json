@@ -293,7 +293,11 @@
       }
      }
     ],
-    "link": "frequency"
+    "link": "frequency",
+    "x_home": [
+     500,
+     1250
+    ]
    },
    {
     "view": "reading",

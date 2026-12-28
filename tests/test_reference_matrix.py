@@ -1270,8 +1270,9 @@ def test_the_channel_pattern_has_the_leads_the_signals_had():
 # ---- what a coverage is a statement about ----
 
 @pytest.mark.parametrize('statistic, states', [
-    ('tolerance', True), ('envelope', True), ('mean_k', False)])
+    ('tolerance', True), ('envelope', False), ('mean_k', False)])
 def test_a_coverage_is_said_to_hold_one_response_at_a_time(statistic, states):
+    # an envelope is asked for by no coverage
     more = {'k': 2.0} if statistic == 'mean_k' else {}
     f = np.arange(10.0, 20.0)
     records = [RecordMatrix(f, np.broadcast_to(s * np.eye(2), (10, 2, 2)), ('1X+', '2X+'),
@@ -1410,6 +1411,90 @@ def test_whether_levels_can_be_given_does_not_depend_on_the_units_of_a_drive():
     two = [np.abs(rm.minimum_drive_coherency(y, h[:, :, :2] * np.array(units))[2]).max(axis=1)
            > rm.LEVELS_MET_DB for units in ((1.0, 1.0), (1.0, 1e-4), (1e4, 1.0), (1.0, 1e4))]
     assert two[0].any() and [int(np.sum(each != two[0])) for each in two] == [0, 0, 0, 0]
+
+
+def _near_singular(controls, drives, lines=60, condition=1e6):
+    """Responses whose singular values run evenly, in decibels, from one down to 1 / condition."""
+    u, _values, v = np.linalg.svd(_plant(7, lines, controls, drives), full_matrices=False)
+    return (u * np.geomspace(1.0, 1.0 / condition, controls)) @ v
+
+
+@pytest.mark.parametrize('controls, drives', [(2, 2), (3, 3), (4, 4), (3, 5)])
+def test_a_response_near_singular_still_gives_any_levels(controls, drives):
+    """Solved for the drives, rounding hides the slope the solver has to bring to zero, and whether
+    it stops hangs on the last digits: lines in one unit were called out of reach at random."""
+    frf = _near_singular(controls, drives)
+    levels = np.random.default_rng(8).uniform(0.1, 10.0, (60, controls))
+    f, names = np.arange(1.0, 61.0), [f'{k}X+' for k in range(controls)]
+    for unit in (1.0, 1e-4, 445.0):
+        units = np.where(np.arange(drives) == 1, unit, 1.0)
+        c, power, error = rm.minimum_drive_coherency(levels, frf * units)
+        assert np.abs(error).max() < rm.LEVELS_MET_DB, unit
+        assert np.linalg.eigvalsh(c).min() > -1e-9 and np.isfinite(power).all()
+        made = from_levels(f, levels, names, cross='minimum_drive', frf=frf * units)
+        assert not made.findings and (made.coherence(0, 1) > 0).any()
+
+
+def test_the_least_drive_through_a_response_near_singular_is_the_closed_form():
+    """On ten copies apart in the last digit, as another processor's arithmetic would be: drives
+    that used up `LEVELS_MET_DB` for a tenth less power were the answer on some and not others."""
+    rng = np.random.default_rng(8)
+    frf, levels = np.tile(_near_singular(2, 2), (10, 1, 1)), rng.uniform(0.1, 10.0, (60, 2))
+    frf, levels = frf * (1 + 2e-16 * rng.standard_normal(frf.shape)), np.tile(levels, (10, 1))
+    for unit in (1.0, 1e-4, 445.0):
+        units = np.array([1.0, unit])
+        c, drives, _error = rm.minimum_drive_coherency(levels, frf * units)
+        back = np.linalg.inv(np.conj(frf * units))
+        a = np.conj(np.swapaxes(back, 1, 2)) @ back
+        want = (np.real(a[:, 0, 0]) * levels[:, 0] + np.real(a[:, 1, 1]) * levels[:, 1]
+                - 2 * np.abs(a[:, 0, 1]) * np.sqrt(levels.prod(axis=1)))
+        assert np.allclose(_trace(drives), want, rtol=1e-4), unit
+        # one motion, turned against the cross term of the cost
+        assert np.allclose(c[:, 0, 1], -a[:, 0, 1] / np.abs(a[:, 0, 1]), atol=0.02), unit
+
+
+def test_the_least_drive_of_pairs_all_but_alike_is_what_their_difference_takes():
+    """Two pairs, each [[1, 0], [1, e]] over its own two drives: a pair takes y1 +
+    (sqrt(y2) - sqrt(y1))^2 / e^2, and turning the drives by a unitary matrix changes nothing. The
+    pair nearest alike has equal levels, so what it takes is lost beside what it could."""
+    rng = np.random.default_rng(3)
+    levels = rng.uniform(0.5, 2.0, (60, 4))
+    levels[:, 1] = levels[:, 0] * rng.choice([0.5, 2.0], 60)
+    levels[:, 3] = levels[:, 2]
+    frf = np.zeros((60, 4, 4), dtype=complex)
+    frf[:, [0, 1], 0] = frf[:, [2, 3], 2] = 1.0
+    frf[:, 1, 1], frf[:, 3, 3] = 1e-5, 1e-7
+    turn = np.linalg.qr(rng.normal(size=(60, 4, 4, 2)) @ np.array([1, 1j]))[0]
+    _c, drives, error = rm.minimum_drive_coherency(levels, frf @ turn)
+    apart = np.sqrt(levels[:, 1]) - np.sqrt(levels[:, 0])
+    want = levels[:, 0] + levels[:, 2] + apart ** 2 / 1e-5 ** 2
+    assert np.abs(error).max() < rm.LEVELS_MET_DB
+    assert np.allclose(_trace(drives), want, rtol=0.01)
+
+
+def test_no_other_penalty_finds_drives_of_less_power():
+    """Six controls, where the least power is under the rounding of the response's own solve."""
+    frf = _near_singular(6, 6, condition=1e7)
+    _c, drives, error = rm.minimum_drive_coherency(np.ones((60, 6)), frf)
+    assert np.abs(error).max() < rm.LEVELS_MET_DB
+    g, tried = np.conj(frf), 0
+    for power in 10.0 ** np.arange(6, 12):
+        other = rm._least_drives(g, np.full(60, power))
+        got = np.real(np.einsum('kia,kab,kib->ki', g, other, np.conj(g)))
+        met = np.abs(_db(np.maximum(got, 1e-30))).max(axis=1) < 1e-3
+        assert (_trace(other)[met] > 0.98 * _trace(drives)[met]).all(), power
+        tried += int(met.sum())
+    assert tried > 60
+
+
+def test_the_least_drive_does_not_hang_on_the_last_digits_of_the_response():
+    _f, h = _modal_frf()
+    rng = np.random.default_rng(0)
+    for unit in (1.0, 1e-4):
+        copies = h[24] * np.array([1.0, unit, 1.0]) * (1 + 1e-15 * rng.standard_normal((300, 3, 3)))
+        c, drives, error = rm.minimum_drive_coherency(np.ones((300, 3)), copies)
+        assert np.abs(error).max() < rm.LEVELS_MET_DB, unit
+        assert np.abs(c - c[0]).max() < 1e-3 and np.ptp(_trace(drives)) < 1e-3 * _trace(drives)[0]
 
 
 def test_the_buzz_test_claims_what_was_shown_and_no_more():

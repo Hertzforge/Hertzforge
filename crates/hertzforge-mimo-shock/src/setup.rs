@@ -373,7 +373,7 @@ impl Setup {
             return Err(SetupError::new(
                 R::PlantShape,
                 format!(
-                    "a plant of {l} lines by {r} x {c}; the grid needs {lines} lines by \
+                    "a system of {l} lines by {r} x {c}; the grid needs {lines} lines by \
                      {nc} controls x {nd} drives"
                 ),
             ));
@@ -386,7 +386,7 @@ impl Setup {
         {
             return Err(SetupError::new(
                 R::PlantNotFinite,
-                "the plant holds a value that is not finite",
+                "the system holds a value that is not finite",
             ));
         }
         if p.coherence.len() != nc * lines || !p.coherence.iter().all(|g| (0.0..=1.0).contains(g)) {

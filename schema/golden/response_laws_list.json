@@ -8,9 +8,9 @@
     "world": "mimo",
     "builtin": true,
     "name": "pseudo-inverse, closed loop",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "author": "Hertzforge",
-    "summary": "Starts from the regularized pseudo-inverse drive, then each loop corrects a lower-triangular factor of the reference from the measured error (Smallwood's coupling-matrix correction), autospectra first in channel order, each factor diagonal and each drive PSD held to a per-loop limit, the sources held to the plant's rank. Every drive is positive semi-definite by construction.",
+    "summary": "Starts from the regularized pseudo-inverse drive, then each loop corrects a lower-triangular factor of the reference from the measured error (Smallwood's coupling-matrix correction), autospectra first in channel order, each factor diagonal and each drive PSD held to a per-loop limit, the sources held to the system's rank. Every drive is positive semi-definite by construction.",
     "sha256": null,
     "check": {
      "status": "built_in",
@@ -24,7 +24,7 @@
      {
       "key": "regularization",
       "label": "Regularization",
-      "help": "How the inverse of the plant treats weak directions. Truncated drops singular values below the amount times the largest; Tikhonov damps every one with the amount times the largest as the damping; none inverts every singular value above the numerical floor.",
+      "help": "How the inverse of the system treats weak directions. Truncated drops singular values below the amount times the largest; Tikhonov damps every one with the amount times the largest as the damping; none inverts every singular value above the numerical floor.",
       "kind": "choice",
       "options": [
        "truncated",
@@ -80,7 +80,7 @@
      {
       "key": "rank_tolerance",
       "label": "Rank tolerance",
-      "help": "Singular values of the plant above this fraction of the largest count toward its rank. The reference factor keeps no more independent sources than the rank.",
+      "help": "Singular values of the system above this fraction of the largest count toward its rank. The reference factor keeps no more independent sources than the rank.",
       "kind": "number",
       "unit": "",
       "min": 0,
@@ -91,13 +91,49 @@
      {
       "key": "weighting",
       "label": "Error weighting",
-      "help": "How the least-squares inverse weighs each control's error when there are more controls than drives: equally, or relative to its reference PSD so a quiet control counts as much as a loud one. No effect on a square plant.",
+      "help": "How the least-squares inverse weighs each control's error when there are more controls than drives: equally, or relative to its reference PSD so a quiet control counts as much as a loud one. No effect on a square system.",
       "kind": "choice",
       "options": [
        "none",
        "reference"
       ],
       "default": "none"
+     },
+     {
+      "key": "frf_updates",
+      "label": "Updates to replace the System ID FRF",
+      "help": "Each loop's measurement is averaged into the FRF the law works from. After this many loops the measured FRF has replaced System ID's completely, and from then on it is a running average over about this many loops. Fewer follow the structure sooner; more average out more noise.",
+      "kind": "integer",
+      "unit": "loops",
+      "min": 1,
+      "max": 10000,
+      "step": 1,
+      "default": 30,
+      "applies_with": "frf_update"
+     },
+     {
+      "key": "frf_min_drive_percent",
+      "label": "Minimum drive (0: off)",
+      "help": "Every shaker keeps at least this much of the mean drive power on each frequency line, so its FRF can be measured.",
+      "kind": "number",
+      "unit": "%",
+      "min": 0,
+      "max": 50,
+      "step": 0.5,
+      "default": 1,
+      "applies_with": "frf_update"
+     },
+     {
+      "key": "frf_max_correlation",
+      "label": "Maximum shaker correlation (1: off)",
+      "help": "At most this much of any shaker's power may be predictable from the other shakers, as a multiple coherence, so the shakers can be told apart.",
+      "kind": "number",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "default": 0.99,
+      "applies_with": "frf_update"
      }
     ],
     "diagnostics": [
@@ -105,14 +141,14 @@
       "key": "condition",
       "label": "Condition number",
       "unit": "",
-      "help": "Largest over smallest singular value of the plant on each line (weighted when the law weights). 0 out of band; 1e300 on a singular line.",
+      "help": "Largest over smallest singular value of the system on each line (weighted when the law weights). 0 out of band; 1e300 on a singular line.",
       "layout": "per_line"
      },
      {
       "key": "kept",
       "label": "Singular values kept",
       "unit": "",
-      "help": "How many singular values of the plant the inverse used on each line.",
+      "help": "How many singular values of the system the inverse used on each line.",
       "layout": "per_line"
      },
      {
@@ -135,6 +171,20 @@
       "unit": "",
       "help": "Rows of the reference factor held this loop against wind-up, over all lines: a source whose response is below -15 dB of what its row commands, kept from growing, or a row brought down to 10 dB over its target. Rows held loop after loop are directions the FRF estimate holds and the structure does not follow.",
       "layout": "scalar"
+     },
+     {
+      "key": "frf_updates",
+      "label": "FRF updates",
+      "unit": "",
+      "help": "The loops averaged into the FRF the law works from so far.",
+      "layout": "scalar"
+     },
+     {
+      "key": "frf_raised_lines",
+      "label": "Lines raised for the FRF",
+      "unit": "",
+      "help": "The lines where the minimum drive or the maximum shaker correlation changed the drive on this loop.",
+      "layout": "scalar"
      }
     ],
     "shapes": [
@@ -142,7 +192,9 @@
      "more_controls_than_drives",
      "fewer_controls_than_drives"
     ],
-    "needs": []
+    "needs": [
+     "loop_spectra"
+    ]
    }
   ],
   "problems": [

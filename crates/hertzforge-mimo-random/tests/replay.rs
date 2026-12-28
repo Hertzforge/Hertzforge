@@ -24,13 +24,13 @@ fn run_dir(root: &Path) -> PathBuf {
 }
 
 /// A recorded run on the 4 by 4 plant with the FRF updated every loop (so the law
-/// sees a different FRF each call) and the prediction iterated once.
+/// is handed each loop's own spectra) and the prediction iterated once.
 fn recorded_run(tag: &str) -> PathBuf {
     let grid = Grid::standard();
     let p = StandardPlant::Modal4x4.build();
     let (mut cfg, table) = physical_config(&p, &grid, 0.5);
     cfg.records.enabled = true;
-    cfg.frf_mode = FrfMode::Update { blend: 0.5 };
+    cfg.frf_mode = FrfMode::Update;
     cfg.full_level_duration_s = Some(30.0);
     let mut svc = service(cfg, table, &p, &grid, tag);
     let root = svc.data_root().to_path_buf();
@@ -51,36 +51,25 @@ fn a_recorded_run_replays_through_its_law_within_1e_12() {
     assert!(calls.len() >= 4, "{} calls", calls.len());
     assert!(calls[0].seed && calls[0].loop_index == 0);
     assert!(calls.iter().skip(1).all(|c| !c.seed));
-    // The FRF changed between loop calls and was recorded each time it did.
-    let distinct = calls
-        .windows(2)
-        .filter(|w| w[0].inputs.frf != w[1].inputs.frf)
-        .count();
-    assert!(distinct >= 2, "the FRF changed {distinct} times");
-    // So did the multiple coherence the law was given: with the FRF updated it is
-    // the loop's own, where the seed and the iterated prediction hold
-    // identification's.
-    assert_eq!(
-        calls[0].inputs.multiple_coherence,
-        calls[1].inputs.multiple_coherence
+    // The FRF handed is the identification's throughout; each loop's own spectra come
+    // with it, recorded with every call that had them, and differ from loop to loop.
+    // The seed and the iterated prediction have no loop behind them.
+    assert!(calls.iter().all(|c| c.inputs.frf == calls[0].inputs.frf
+        && c.inputs.multiple_coherence == calls[0].inputs.multiple_coherence));
+    assert!(calls[0].inputs.loop_spectra.is_none() && calls[1].inputs.loop_spectra.is_none());
+    let loops: Vec<_> = calls
+        .iter()
+        .filter_map(|c| c.inputs.loop_spectra.as_ref())
+        .collect();
+    assert_eq!(loops.len(), calls.len() - 2);
+    assert!(loops.len() >= 2 && loops.windows(2).all(|w| w[0] != w[1]));
+    assert!(loops.iter().all(|s| s.frames >= 2));
+    let last = calls.last().and_then(|c| c.outcome.as_ref().ok()).unwrap();
+    assert!(
+        last.diagnostics.iter().any(|d| d.key == "frf_updates"
+            && matches!(d.data, hertzforge_sdm::law::DiagnosticData::Scalar(n) if n >= 2.0)),
+        "the law took the loops in"
     );
-    let moved = calls
-        .windows(2)
-        .filter(|w| w[0].inputs.multiple_coherence != w[1].inputs.multiple_coherence)
-        .count();
-    assert!(moved >= 2, "the coherence changed {moved} times");
-    let band = calls[0].inputs.band;
-    let n = calls[0].inputs.reference.n();
-    for call in &calls {
-        let c = &call.inputs.multiple_coherence[band.0 * n..band.1 * n];
-        assert!(c.iter().all(|v| (0.0..=1.0).contains(v)));
-        let mean = c.iter().sum::<f64>() / c.len() as f64;
-        assert!(
-            mean > 0.9,
-            "loop {}: mean coherence {mean}",
-            call.loop_index
-        );
-    }
     // The reference record agrees with what the law was given.
     let (sdm, _, band, _) = read_reference(&dir).unwrap();
     assert_eq!(sdm, calls[0].inputs.reference);

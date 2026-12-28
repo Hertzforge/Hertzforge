@@ -166,6 +166,10 @@ describe('the MIMO Random store', () => {
 		expect(dry.params.dry_run).toBe(true);
 		expect(mimo.fieldErrors['drive.4.peak_v']).toEqual(["A drive's peak is at least its rms ceiling and at most 10 V."]);
 		expect(mimo.counts.channels.errors).toBe(1);
+		// The editor and the service on the same value are one error.
+		mimo.setup.drives['4'].peak_v = 30;
+		await mimo.checkSetup();
+		expect(mimo.fieldErrors['drive.4.peak_v']).toHaveLength(1);
 		// An edit makes the dry run stale: its finding is no longer shown.
 		mimo.setup.drives['4'].peak_v = 5;
 		await until(() => mimo.fieldErrors['drive.4.peak_v'] === undefined);
@@ -173,7 +177,7 @@ describe('the MIMO Random store', () => {
 
 	it("holds back the simulator's size finding while the table's edits are not yet applied", async () => {
 		const { acq, mimo, answer } = await screen();
-		const size = 'The simulator plays a standard plant of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 input and 1 drive; enable that many rows to run on the simulator.';
+		const size = 'The simulator plays a standard structure of 4 by 4, 12 by 6, 24 by 24 or 72 by 24 (inputs by drives), and this table has 1 input and 1 drive; enable that many rows to run on the simulator.';
 		answer({ ...VALIDATION, errors: [{ reason: 'plant_unknown', field: 'setup.channels', message: size }] });
 		mimo.setup.reference.acceptRepair = true;
 		await mimo.buildReference();
@@ -336,6 +340,23 @@ describe('the MIMO Random store', () => {
 		expect(at('model_check')).toBeNull();
 	});
 
+	it('shows the last run\'s prediction until the draft is another setup', async () => {
+		const { mimo } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		const s = mimo as unknown as { setHeld(h: { runId: string; key: string }): void };
+		const prediction = { drives_pass: true } as MimoStatus['prediction'];
+		mimo.status = { ...(mimo.status ?? {}), run_id: 'm-0001', state: 'review', phase: 'awaiting_review', prediction } as MimoStatus;
+		s.setHeld({ runId: 'm-0001', key: mimo.key });
+		mimo.status = { ...mimo.status, state: 'finished' } as MimoStatus;
+		expect(mimo.prediction).toEqual(prediction);
+		mimo.setup.schedule.full_level_s += 1;
+		expect(mimo.prediction).toBeNull();
+		// a run under way shows its own, whatever is edited
+		mimo.status = { ...mimo.status, state: 'review' } as MimoStatus;
+		expect(mimo.prediction).toEqual(prediction);
+	});
+
 	it("sends the run record's words with the setup, and sizes an hour of its streams", async () => {
 		const { mimo, sent } = await screen();
 		mimo.setup.record = { operator: 'A. Operator', article: 'Bracket', notes: '', document: '', clause: '4.2', streams: true };
@@ -454,5 +475,38 @@ describe('a reference held from a setup or a seed', () => {
 		acq.rows = at(acq.rows, 2, 1);
 		expect(mimo.reference).toBeNull();
 		expect(mimo.pending).toMatch(/Import the reference again/);
+	});
+
+	it('and an imported one in its place ends what the setup said of the first, in what a run records', async () => {
+		const { mimo, acq } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		const { draft, reference } = fromMimoSetup({ ...JSON.parse(JSON.stringify(mimo.wire)), title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' } });
+		mimo.openSetup(draft, reference);
+		acq.origins = { mimo_random: { kind: 'seed', object: 'Flight Life', checksum: 'ab', standing: { state: 'issued', words: 'Setup seeded from "Flight Life", revision A, as issued.' } } };
+		expect(mimo.wire?.specification).toEqual({ document: 'Flight Life', clause: 'revision A' });
+		mimo.setMethod('import');
+		expect(mimo.shownRef, 'nothing was imported, so nothing is shown').toBeNull();
+		mimo.setup.reference.importPath = '/data/table6';
+		mimo.ref = refResult(true);
+		mimo.refKey = mimo.refInputKey;
+		// run.json takes its title, specification and notes from the setup sent
+		expect(mimo.wire).toMatchObject({ title: 'MIMO Random', specification: null });
+		expect(mimo.wire?.notes).toMatch(/^Setup seeded from "Flight Life".*; its reference was since replaced by .*table6/);
+		mimo.setMethod('field');
+		expect(mimo.wire).toMatchObject({ title: 'Flight Life, revision A', specification: { document: 'Flight Life', clause: 'revision A' }, notes: expect.stringMatching(/^Setup seeded from "Flight Life", revision A, as issued\.\n?$/) });
+	});
+
+	it('says what it is marked for beside it, the dry run\'s findings on the reference too', async () => {
+		const { mimo } = await screen();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		mimo.check = { ...VALIDATION, errors: [{ reason: 'reference_grid' as never, field: 'setup.reference', message: 'Its lines are 1 Hz apart.' }], warnings: [{ reason: 'reference_rank_above_drives', field: 'setup.reference', message: 'Rank 2 on 1 drive.' }] };
+		mimo.checkedKey = mimo.key;
+		expect(mimo.counts.reference.errors).toBe(1);
+		expect(mimo.referenceFindings).toEqual([
+			{ level: 'error', message: 'Its lines are 1 Hz apart.' },
+			{ level: 'warning', message: 'Rank 2 on 1 drive.' }
+		]);
 	});
 });

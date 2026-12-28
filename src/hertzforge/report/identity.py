@@ -243,6 +243,12 @@ def _by_whom(held: Mapping[str, Any]) -> list[dict[str, Any] | None]:
     return [done.get(what) for what, _person in _named(held)]
 
 
+def named_by(report: Any) -> list[tuple[str, dict[str, Any] | None]]:
+    """(each person named to authorize `report`, who named them; None where not recorded)."""
+    held = _identity(report)
+    return list(zip(held.get('authorized', []), _by_whom(held), strict=True))
+
+
 def named(report: Any) -> list[str]:
     """Who named each person authorizing `report`, a line each."""
     held = _identity(report)
@@ -289,6 +295,34 @@ def record_edit(report: Any, done: str, words: Any, by: Any) -> str:
 def edits(report: Any) -> list[str]:
     """Who last did each thing in the report editor, a line each."""
     return [acts.line(each['act'], each) for each in acts.checked(_identity(report).get('edits'))]
+
+
+#: where a report issued keeps whether it drew on a derivation
+OF_A_DERIVATION = 'of_a_derivation'
+
+#: where a report keeps who turned off a feature that held entries, each act by its key
+TURNED_OFF = 'turned_off'
+
+
+def record_off(report: Any, off: Mapping[str, str], by: Any) -> None:
+    """Keep that `by` turned off the features `off`, each {its key: its title}, and forget it
+    of each one that is on again."""
+    from .features import enabled
+
+    held = _identity(report)
+    kept = {key: act for key, act in {**held.get(TURNED_OFF, {}), **{
+        key: acts.act(f'{title} turned off', by, title) for key, title in off.items()}}.items()
+        if key not in enabled(report)}
+    held.pop(TURNED_OFF, None)
+    report.identity = {**held, TURNED_OFF: kept} if kept else held
+
+
+def turned_off(report: Any) -> list[str]:
+    """Who turned off each feature that held entries and is still off, a line each."""
+    from .features import enabled
+
+    return [acts.line(each['act'], each) for key, act in _identity(report).get(
+        TURNED_OFF, {}).items() if key not in enabled(report) for each in acts.checked([act])]
 
 
 def _name(held: Mapping[str, Any]) -> str:
@@ -695,6 +729,11 @@ def issue_ready(report: Any, objects: Mapping[str, Any] | None = None,
         raise ValueError(f'{_name(held)} cannot be issued: '
                          f'{", ".join(gaps)} {"is" if len(gaps) == 1 else "are"}'
                          f' {NOT_ENTERED}')
+    if objects is not None:
+        from .persons import unsettled
+
+        if waiting := unsettled(report, objects):
+            raise ValueError(f'{_name(held)} cannot be issued: {"; ".join(waiting)}')
     from .flash import FEATURE as FLASH
     from .skeleton import FEATURE as SKELETON
 
@@ -732,16 +771,23 @@ def settled(held: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def mark_issued(report: Any, status: str) -> dict[str, Any]:
+def mark_issued(report: Any, status: str,
+                objects: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Set the status `issue_ready` returned: around rendering the issued
     page (the page says it is issued), and when the issue is recorded.
-    Returns the identity as it was, for `unmark`."""
+    With the project's `objects`, whether the report draws on a derivation is
+    kept with it, so the page says afterward what it was issued saying
+    (`persons.marks`). Returns the identity as it was, for `unmark`."""
     if status not in ('issued', 'amended'):
         raise ValueError(f'a report is issued as issued or amended, not '
                          f'{status!r}')
     before = _identity(report)
     held = dict(before)
     held['status'] = status
+    if objects is not None:
+        from .persons import marks
+
+        held[OF_A_DERIVATION] = marks(report, objects)
     report.identity = held
     return before
 

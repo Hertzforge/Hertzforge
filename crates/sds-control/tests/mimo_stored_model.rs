@@ -551,6 +551,9 @@ async fn a_stored_model_runs_as_well_as_an_identification_and_reaches_full_level
         };
         assert_eq!(read("setup.json")["model"]["content_hash"], hash.as_str());
         assert_eq!(read("end.json")["model"]["checks"], last["checks"]);
+        // The setup asks for updates; a held model hands the law no spectra to record.
+        let calls = std::fs::read_to_string(folder.join("results/law_calls.jsonl")).unwrap();
+        assert!(calls.lines().count() > 3 && !calls.contains("loop_frames"));
         b.assert_statuses(&c);
         stored.push(run);
     }

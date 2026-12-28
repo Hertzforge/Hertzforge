@@ -549,7 +549,7 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
     -------
     ElementShapeSet
     """
-    from .fem import _lame, _solid_strains_many, mated_ties
+    from .fem import _lame, _solid_strains_many, solved_positions
 
     picked = _picked_modes(shapes, modes)
     rows = _elements_chosen(geometry, groups)
@@ -577,11 +577,8 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
             raise ValueError(f'{label} holds solids and has {props.kind} properties: '
                              'a group of solids takes a material alone')
 
-    positions = np.asarray(geometry.node_xyz, dtype=np.float64).copy()
+    positions = solved_positions(geometry)
     index = {int(n): k for k, n in enumerate(geometry.node_id)}
-    if getattr(geometry, 'mates', None):
-        for _mated, _nodes, _weights, node, _normal, point in mated_ties(geometry):
-            positions[index[int(node)]] = point
     connectivity = [np.asarray(geometry.elem_conn[r], dtype=np.int64) for r in rows]
     used = np.unique(np.concatenate(connectivity))
     motion = _translations(shapes, geometry, used, picked)

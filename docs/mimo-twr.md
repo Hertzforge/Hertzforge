@@ -464,7 +464,7 @@ to do about it: on the run card where there is more than one thing, and at the t
 summary. The level card holds the phase, the repeats, the identification's
 verdict in a line, the ladder, and what stopped the run. The pages hold the controls against their
 envelopes, each control's error by play, the drives against their ceilings, the limit channels
-against their bounds, every play's readings in a table that sorts, the identification with the
+against their bounds, every play's readings in a table that sorts, the identified gains, the identification with the
 prediction, and the law's reported values. The time plots show the last play as measured; the
 service keeps the last eight plays' records (fewer when they are long), and the scope follows the
 play in flight. Pass and miss differ by a mark and a word as well as by

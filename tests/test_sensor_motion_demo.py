@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core import motion_geometry as mg
-from hertzforge.demo import sensor_motion
+from hertzforge.demo import barc, sensor_motion
 
 #: four sensors of three axes that are not in a plane
 KNOWN = (1, 2, 3, 5)
@@ -52,12 +52,66 @@ def _axes_off(project, recovered):
 
 @pytest.fixture(scope='module')
 def random_test():
-    return sensor_motion.project()
+    """The one random test, and in the same project the three single-axis
+    ones, so the brick model is meshed and solved once."""
+    return sensor_motion.project({**sensor_motion.RANDOM_TEST, **sensor_motion.AXIS_TESTS})
 
 
 @pytest.fixture(scope='module')
-def axis_tests():
-    return sensor_motion.project(sensor_motion.AXIS_TESTS)
+def axis_tests(random_test):
+    return random_test
+
+
+def _off_the_faces(project):
+    """The sensors that are not flat on an outer face of the bricks: {node:
+    what is wrong}. Around a point inside an outer face every brick is
+    behind it and none in front; at an edge some of them are missing."""
+    model, truth = project['BARC'], project[sensor_motion.TRUE]
+    at = dict(zip(model.node_id.tolist(), model.node_xyz / barc.INCH, strict=True))
+    bricks = np.array([[at[node] for node in nodes] for nodes in model.elem_conn
+                       if len(nodes) == 8])
+    low, high = bricks.min(axis=1), bricks.max(axis=1)
+
+    def filled(point):
+        return bool(((point > low) & (point < high)).all(axis=1).any())
+
+    wrong = {}
+    step = barc.SIZE / 8
+    for node in sensor_motion.SENSORS:
+        point = truth.node_xyz[int(truth.node_index([node])[0])] / barc.INCH
+        normal = truth.dof_direction(f'{node}Z+')
+        across = [axis for axis in np.eye(3) if abs(axis @ normal) < 1e-9]
+        if len(across) != 2:
+            wrong[node] = 'Z+ is not along a face normal'
+            continue
+        around = [point + step * (i * across[0] + j * across[1]) for i in (-1, 1) for j in (-1, 1)]
+        if not all(filled(one - step * normal) for one in around):
+            wrong[node] = 'not all bricks behind it'
+        elif any(filled(one + step * normal) for one in around):
+            wrong[node] = 'a brick in front of it'
+    return wrong
+
+
+def test_every_sensor_is_flat_on_an_outer_face(random_test):
+    """Each sensor's node is inside an outer face of the bricks, at the point
+    asked for, with Z+ along the outward normal, and the forces are at the
+    box's corners."""
+    project = random_test
+    truth = project[sensor_motion.TRUE]
+    assert _off_the_faces(project) == {}
+    placed = _truth(project)
+    for node, (point, normal, _axes, _turned) in sensor_motion.SENSORS.items():
+        np.testing.assert_allclose(placed[node] / barc.INCH, point, atol=1e-9)
+        np.testing.assert_allclose(truth.dof_direction(f'{node}Z+'), normal, atol=1e-12)
+    for node, point in enumerate(barc.DRIVES.values(), start=sensor_motion.DRIVE_IDS):
+        np.testing.assert_allclose(placed[node] / barc.INCH, point, atol=1e-9)
+
+
+def test_no_mode_is_above_half_the_sample_rate(random_test):
+    """A mode above it would alias into the band the sensors are placed from."""
+    history = random_test['BARC Random']
+    rate = 1.0 / float(history.abscissa[1] - history.abscissa[0])
+    assert np.max(random_test['BARC Modes'].frequency) < rate / 2
 
 
 def test_one_random_test_places_every_sensor(random_test):
@@ -71,9 +125,9 @@ def test_one_random_test_places_every_sensor(random_test):
     found = project.motion_sensors('BARC Random', known=known)
     assert [len(one.axes) for one in found.sensors] == [3] * 5 + [2] * 4 + [1] * 5
     low, high = found.motion.band
-    # below the first elastic mode, 194 Hz
+    # below the first elastic mode, 191 Hz
     modes = np.asarray(project['BARC Modes'].frequency)
-    assert modes[modes > 1.0][0] == pytest.approx(194.4, abs=0.5)
+    assert modes[modes > 1.0][0] == pytest.approx(191.2, abs=0.5)
     assert low < 20 and 60 < high < 150
     assert not found.image_open and found.length_unit == 'in' and not found.notes
     assert _worst(project, found) < 0.25e-3 and _axes_off(project, found) < 0.25
@@ -161,7 +215,7 @@ def test_four_triaxial_sensors_fit_from_any_basis_of_their_motion(random_test):
 def test_four_triaxial_sensors_fit_from_any_seed(random_test):
     """A start finds the layout of four tri-axial sensors three times in
     ten and ends in a wrong minimum the rest, at a misfit of 0.14 or more
-    where the layout's is 0.0013. The search goes on past those."""
+    where the layout's is 0.0018. The search goes on past those."""
     from hertzforge.core.data import parse_dof
 
     history = random_test['BARC Random']

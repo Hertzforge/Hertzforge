@@ -1257,11 +1257,20 @@ impl SrsEngine for ServiceEngine {
             freqs: &v.freqs_hz,
             coherence: &v.coherence,
         };
-        vec![crate::prerun::shock::band_coverage(
+        let mut checks = vec![crate::prerun::shock::band_coverage(
             svc.band_freqs(),
             &ident,
             f.hold,
-        )]
+        )];
+        if let (Some((vpk, level_db)), Some(c)) = (svc.review_drive_vpk(), &svc.config().control) {
+            checks.push(crate::prerun::shock::pulse_headroom(
+                vpk,
+                level_db,
+                c.drive_vpk_ceiling,
+                c.drive_vpk_abort,
+            ));
+        }
+        checks
     }
 
     fn ident_record(&self) -> Option<IdentRecord> {

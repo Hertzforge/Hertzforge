@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from .run_readings import channel_name, judged_any, read, service_words
+from .run_readings import channel_name, full_level_span, judged_any, read, service_words
 from .run_records import NOT_RECORDED, _array, _db, _number
 
 #: a table: its caption's end, its headers and its rows
@@ -61,6 +61,9 @@ def verdict_text(record: Any) -> str:
     if summary.get('error'):
         return f'the outcome summary could not be made: {summary["error"]}'
     held = _number(summary.get('full_level_s'))
+    if held is not None and (span := full_level_span(record)):
+        # the summary counts from the change of level; the page's other times are of the hold
+        held = span[1] - span[0]
     on = service_words(summary.get('judged_on'))
     if not any(map(judged_any, judged)):
         said = 'nothing was judged'
@@ -75,7 +78,7 @@ def verdict_text(record: Any) -> str:
     if left:
         said += f'; nothing was judged at {_where(record, left)}'
     return (said + (f'; judged on {on}' if on else '')
-            + ('' if held is None else f'; {held:g} s at full level'))
+            + ('' if held is None else f'; {held:.4g} s at full level'))
 
 
 def level_reached_text(record: Any) -> str:

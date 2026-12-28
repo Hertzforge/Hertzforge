@@ -101,8 +101,7 @@
           "kind": "tone",
           "schedule": {
             "kind": "fixed",
-            "hz": 144.0,
-            "for_s": 2.77777778
+            "hz": 144.0
           },
           "amplitude": [
             {
@@ -169,7 +168,7 @@
         0.5
       ]
     },
-    "full_level_duration_s": 3.0,
+    "full_level_duration_s": 2.778,
     "level_ramp_s": 0.5,
     "shutdown_ramp_s": 0.5,
     "part_ramp_s": 0.5,
@@ -186,6 +185,7 @@
     },
     "protections": {
       "envelope_abort_lines": 10,
+      "envelope_abort_percent": 10.0,
       "divergence_loops": 5,
       "divergence_floor_db": 3.0,
       "overload_fraction": 0.9,
@@ -607,8 +607,7 @@
         },
         "schedule": {
           "kind": "fixed",
-          "hz": 144.0,
-          "for_s": 2.77777778
+          "hz": 144.0
         },
         "amplitude": [
           {
@@ -868,7 +867,7 @@
         "law": {
           "id": "pinv_closed",
           "name": "pseudo-inverse, closed loop",
-          "version": "1.1.0",
+          "version": "1.2.0",
           "sha256": null,
           "builtin": true,
           "world": "mimo",
@@ -966,7 +965,7 @@
         0.5
       ]
     },
-    "full_level_s": 3.0,
+    "full_level_s": 2.778,
     "estimation": {
       "frames_per_loop": 8,
       "memory_loops": 4.0,
@@ -1105,8 +1104,7 @@
             "kind": "tone",
             "schedule": {
               "kind": "fixed",
-              "hz": 144.0,
-              "for_s": 2.77777778
+              "hz": 144.0
             },
             "amplitude": [
               {
@@ -1189,7 +1187,7 @@
           0.5
         ]
       },
-      "full_level_duration_s": 3.0,
+      "full_level_duration_s": 2.778,
       "level_ramp_s": 0.5,
       "shutdown_ramp_s": 0.5,
       "part_ramp_s": 0.5,
@@ -1206,6 +1204,7 @@
       },
       "protections": {
         "envelope_abort_lines": 10,
+        "envelope_abort_percent": 10.0,
         "divergence_loops": 5,
         "divergence_floor_db": 3.0,
         "overload_fraction": 0.9,
@@ -1263,7 +1262,7 @@
       "floor": {
         "id": "pinv_closed",
         "name": "pseudo-inverse, closed loop",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "sha256": null,
         "builtin": true,
         "world": "mimo",

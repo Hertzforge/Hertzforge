@@ -31,13 +31,13 @@ export function isTimeHistory(view: Pick<SpectrumView, 'link' | 'x'>): boolean {
 /**
  * Draws the smallest values of every series shown, in the order its lines are drawn: a reference
  * drawn after the response it lies on would hide it. `band` fills from them to the largest;
- * otherwise a line runs along them.
+ * otherwise a line runs along them, as wide as the line along the largest: the two are one trace.
  */
 export function drawLows<T extends LowSeries>(
 	ctx: Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'closePath' | 'fill' | 'stroke' | 'globalAlpha' | 'fillStyle' | 'strokeStyle' | 'lineWidth'>,
 	styled: readonly T[],
 	at: { x: (v: number) => number; y: (v: number) => number },
-	{ band, logX, logY, width, color }: { band: boolean; logX: boolean; logY: boolean; width: number; color: (s: T) => string }
+	{ band, logX, logY, width, color }: { band: boolean; logX: boolean; logY: boolean; width: (s: T) => number; color: (s: T) => string }
 ): void {
 	for (const s of layerOrder(styled)) {
 		const { x, y, y_min: lows } = s.series;
@@ -59,7 +59,7 @@ export function drawLows<T extends LowSeries>(
 			ctx.globalAlpha = 1;
 		} else {
 			along(lows);
-			ctx.lineWidth = width;
+			ctx.lineWidth = width(s);
 			ctx.strokeStyle = color(s);
 			ctx.stroke();
 		}

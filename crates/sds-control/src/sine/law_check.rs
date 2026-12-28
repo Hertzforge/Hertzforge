@@ -149,7 +149,10 @@ pub fn case_station(case: SineCheckCase) -> Result<StationSpec, String> {
         } => {
             let n_lines = lines.first().map_or(0, Vec::len);
             if n_lines == 0 {
-                return Err(format!("case \"{}\" states no plant lines", case.name()));
+                return Err(format!(
+                    "case \"{}\" states no structure lines",
+                    case.name()
+                ));
             }
             let mut stack = MatrixStack::zeros(n_lines, lines.len(), 1);
             for (i, ch) in lines.iter().enumerate() {

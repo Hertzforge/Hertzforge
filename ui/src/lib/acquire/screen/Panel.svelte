@@ -163,6 +163,7 @@
 			{@render custom(panel, draw)}
 		{:else if panel.kind === 'plot'}
 			{@render draw({})}
+			{#if type?.note}<p class="plotnote" data-testid="plot-note">{type.note}</p>{/if}
 		{:else}
 			<div class="cardbody">{@render card(panel.card)}</div>
 		{/if}
@@ -312,6 +313,14 @@
 	.body > :global(*) {
 		flex: 1;
 		min-height: 0;
+	}
+
+	.body > .plotnote {
+		flex: none;
+		margin: 0;
+		padding: 2px 6px 0;
+		font-size: var(--text-xs);
+		color: var(--text-2);
 	}
 
 	.cardbody {

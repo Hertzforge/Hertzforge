@@ -160,7 +160,7 @@ impl PlantFile {
             match place(ch, rows, if drive { "drive" } else { "output" }) {
                 Ok(i) if drive => match driven.iter().find(|(at, _)| *at == i) {
                     Some((_, other)) => errors.push(format!(
-                        "rows {other} and {} are both drives at {}, and the plant has one \
+                        "rows {other} and {} are both drives at {}, and the structure has one \
                          drive there",
                         ch.index, rows[i].dof
                     )),
@@ -191,7 +191,7 @@ fn dof_of(ch: &Channel) -> Result<String, String> {
     match (ch.analysis.node, ch.analysis.direction.trim()) {
         (Some(node), direction) if !direction.is_empty() => Ok(format!("{node}{direction}")),
         _ => Err(format!(
-            "row {} has no node and direction, and a plant's rows are found by them",
+            "row {} has no node and direction, and a structure's rows are found by them",
             ch.index
         )),
     }
@@ -204,7 +204,7 @@ fn place(ch: &Channel, rows: &[PlantRow], what: &str) -> Result<usize, String> {
     let at: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].dof == dof).collect();
     if at.is_empty() {
         return Err(format!(
-            "row {} is at {dof}, and the plant has no {what} there",
+            "row {} is at {dof}, and the structure has no {what} there",
             ch.index
         ));
     }
@@ -219,13 +219,13 @@ fn place(ch: &Channel, rows: &[PlantRow], what: &str) -> Result<usize, String> {
         [i] => *i,
         [] => {
             return Err(format!(
-                "row {} at {dof} is {quantity}, and the plant's {what} there is {}",
+                "row {} at {dof} is {quantity}, and the structure's {what} there is {}",
                 ch.index, rows[at[0]].quantity
             ))
         }
         _ => {
             return Err(format!(
-                "row {} is at {dof}, where the plant has {} {what}s; set the row's type to \
+                "row {} is at {dof}, where the structure has {} {what}s; set the row's type to \
                  the one it reads",
                 ch.index,
                 typed.len()
@@ -235,8 +235,8 @@ fn place(ch: &Channel, rows: &[PlantRow], what: &str) -> Result<usize, String> {
     let unit = ch.units.name();
     if unit != rows[i].unit {
         return Err(format!(
-            "row {} at {dof} is in {unit} and the plant's {what} there is in {}; the \
-             simulator reads a plant in its own units",
+            "row {} at {dof} is in {unit} and the structure's {what} there is in {}; the \
+             simulator reads a structure in its own units",
             ch.index, rows[i].unit
         ));
     }
@@ -372,7 +372,7 @@ fn rows(o: &Obj, key: &str, by_quantity: bool) -> Result<Vec<PlantRow>, String> 
         .get(key)
         .and_then(Value::as_array)
         .filter(|r| !r.is_empty())
-        .ok_or_else(|| format!("the plant needs \"{key}\", at least one row"))?;
+        .ok_or_else(|| format!("the structure needs \"{key}\", at least one row"))?;
     let mut out: Vec<PlantRow> = Vec::with_capacity(listed.len());
     for (i, r) in listed.iter().enumerate() {
         let what = format!("{key} row {i}");
@@ -406,7 +406,7 @@ fn rows(o: &Obj, key: &str, by_quantity: bool) -> Result<Vec<PlantRow>, String> 
 
 /// The plant a file's JSON describes, with no path or checksum yet.
 fn parse(value: &Value, folder: &Path, stem: &str) -> Result<PlantFile, String> {
-    let what = "the plant";
+    let what = "the structure";
     let kind = value
         .get("kind")
         .and_then(Value::as_str)
@@ -431,7 +431,7 @@ fn parse(value: &Value, folder: &Path, stem: &str) -> Result<PlantFile, String> 
         "frf" => &["frf"],
         other => {
             return Err(format!(
-                "a plant of kind \"{other}\" is not played; the kinds are \"modal\" and \"frf\""
+                "a structure of kind \"{other}\" is not played; the kinds are \"modal\" and \"frf\""
             ))
         }
     };
@@ -461,7 +461,7 @@ fn parse(value: &Value, folder: &Path, stem: &str) -> Result<PlantFile, String> 
         None | Some(Value::Null) => DEFAULT_NOISE_SEED,
         Some(v) => v
             .as_u64()
-            .ok_or("the plant: \"noise_seed\" is not a whole number")?,
+            .ok_or("the structure: \"noise_seed\" is not a whole number")?,
     };
     Ok(PlantFile {
         name: text(o, "name", what)?.unwrap_or(stem).to_owned(),
@@ -477,12 +477,12 @@ fn parse(value: &Value, folder: &Path, stem: &str) -> Result<PlantFile, String> 
 
 /// A `modal` plant's modes and the rest of its own keys.
 fn modal(o: &Obj, n_outputs: usize, n_drives: usize, folder: &Path) -> Result<ModalPlant, String> {
-    let what = "the plant";
+    let what = "the structure";
     let listed = o
         .get("modes")
         .and_then(Value::as_array)
         .filter(|m| !m.is_empty())
-        .ok_or("a modal plant needs \"modes\", at least one")?;
+        .ok_or("a modal structure needs \"modes\", at least one")?;
     let mut modes = Vec::with_capacity(listed.len());
     for (i, m) in listed.iter().enumerate() {
         let what = format!("mode {i}");
@@ -495,7 +495,7 @@ fn modal(o: &Obj, n_outputs: usize, n_drives: usize, folder: &Path) -> Result<Mo
         let output = numbers(m, "output_shape", &what)?;
         if drive.len() != n_drives || output.len() != n_outputs {
             return Err(format!(
-                "mode {i} has {} drive and {} output shape values, and the plant has \
+                "mode {i} has {} drive and {} output shape values, and the structure has \
                  {n_drives} drives and {n_outputs} outputs",
                 drive.len(),
                 output.len()
@@ -589,7 +589,7 @@ fn modal(o: &Obj, n_outputs: usize, n_drives: usize, folder: &Path) -> Result<Mo
 fn frf(o: &Obj, n_outputs: usize, n_drives: usize) -> Result<FrfPlant, String> {
     let what = "the FRF";
     let f = object(
-        o.get("frf").ok_or("an frf plant needs \"frf\"")?,
+        o.get("frf").ok_or("an frf structure needs \"frf\"")?,
         what,
         &["df_hz", "re", "im", "block_frames"],
     )?;
@@ -1003,15 +1003,15 @@ mod tests {
         assert_eq!(
             errors,
             vec![
-                "row 1 has no node and direction, and a plant's rows are found by them",
-                "row 2 is at 3X+, and the plant has no output there",
-                "row 3 is at 2Z+, where the plant has 2 outputs; set the row's type to the one \
+                "row 1 has no node and direction, and a structure's rows are found by them",
+                "row 2 is at 3X+, and the structure has no output there",
+                "row 3 is at 2Z+, where the structure has 2 outputs; set the row's type to the one \
                  it reads",
-                "row 4 at 1X+ is in m/s**2 and the plant's output there is in g; the simulator \
-                 reads a plant in its own units",
-                "row 5 is at 1X+, and the plant has no drive there",
-                "row 6 at 1X+ is strain, and the plant's output there is acceleration",
-                "rows 7 and 8 are both drives at 5Z+, and the plant has one drive there",
+                "row 4 at 1X+ is in m/s**2 and the structure's output there is in g; the simulator \
+                 reads a structure in its own units",
+                "row 5 is at 1X+, and the structure has no drive there",
+                "row 6 at 1X+ is strain, and the structure's output there is acceleration",
+                "rows 7 and 8 are both drives at 5Z+, and the structure has one drive there",
             ]
         );
         std::fs::remove_dir_all(&dir).ok();

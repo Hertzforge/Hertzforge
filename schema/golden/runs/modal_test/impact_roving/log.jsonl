@@ -1,7 +1,7 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden Roving Hammer\" (impact mode) on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"records in golden-impact_roving"}
 {"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"state","text":"started on HERTZFORGE-SIM: impact mode, 1024 Hz, block 512, 3 points","data":{"event":"started","mode":"impact","fs_hz":1024,"block":512}}
-{"seq":3,"at_unix":1794240003.25,"frame":16384,"kind":"state","text":"state arming","data":{"event":"state","state":"arming","by":"Shell (controller)"}}
+{"seq":3,"at_unix":1794240003.25,"frame":16384,"kind":"state","text":"state arming","data":{"event":"state","state":"arming","by":"A. Operator at Shell (controller)"}}
 {"seq":4,"at_unix":1794240004.25,"frame":16384,"kind":"state","text":"state armed","data":{"event":"state","state":"armed","by":null}}
 {"seq":5,"at_unix":1794240005.25,"frame":16384,"kind":"hit","text":"hit 1 at point 0: peak 18.477699279785156, accepted","data":{"point":0,"seq":1,"status":"accepted","reason":null}}
 {"seq":6,"at_unix":1794240006.25,"frame":16384,"kind":"state","text":"state arming","data":{"event":"state","state":"arming","by":null}}
@@ -30,6 +30,6 @@
 {"seq":29,"at_unix":1794240029.25,"frame":16384,"kind":"state","text":"state arming","data":{"event":"state","state":"arming","by":null}}
 {"seq":30,"at_unix":1794240030.25,"frame":16384,"kind":"result","text":"point 2 measured: 2 averages (measurement 3)","data":{"point":2,"measurement":3,"replaces":null}}
 {"seq":31,"at_unix":1794240031.25,"frame":16384,"kind":"state","text":"state point_done","data":{"event":"state","state":"point_done","by":null}}
-{"seq":32,"at_unix":1794240032.25,"frame":16384,"kind":"operator","text":"end of test asked by Shell (controller)","data":{"action":"end","by":"Shell (controller)"}}
+{"seq":32,"at_unix":1794240032.25,"frame":16384,"kind":"operator","text":"end of test asked by A. Operator at Shell (controller)","data":{"action":"end","by":"A. Operator at Shell (controller)"}}
 {"seq":33,"at_unix":1794240033.25,"frame":16384,"kind":"state","text":"state ended","data":{"event":"state","state":"ended","by":null}}
-{"seq":34,"at_unix":1794240034.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended (by Shell (controller))","data":{"outcome":"ended","by":"Shell (controller)","emergency_stop":false}}
+{"seq":34,"at_unix":1794240034.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended (by A. Operator at Shell (controller))","data":{"outcome":"ended","by":"A. Operator at Shell (controller)","emergency_stop":false}}

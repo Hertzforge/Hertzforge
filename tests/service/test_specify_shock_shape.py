@@ -241,8 +241,15 @@ def test_a_limit_for_each_channel_is_shaped_into_a_line_for_each_control():
         alone[dof] = q[made_by(q, 'limit_shocks', **GIVEN, statistic='envelope', dofs=dof)[0]]
     for i, dof in enumerate(('1Z+', '2Z+')):
         np.testing.assert_allclose(p[limit].ordinate[i], alone[dof].ordinate[0])
-    name, _views = shaped(p, limit, dof='')
+    name, views = shaped(p, limit, dof='')
     spec = p[name]
+    drawn = {each['name']: each['y'] for view in views if view['view'] == 'spectrum'
+             for each in view['series']}
+    for i, dof in enumerate(('1Z+', '2Z+')):
+        # every control's line is drawn and named, and so are its bands
+        np.testing.assert_allclose(drawn[f'{name}, {dof}'], spec.ordinate[i], rtol=1e-3)
+        np.testing.assert_allclose(drawn[f'Outer band, upper, {dof}'],
+                                   spec.limits['abort_upper'][i], rtol=1e-3)
     assert list(spec.response_dof) == ['1Z+', '2Z+']
     assert set(spec.limits) == {'warning_lower', 'warning_upper', 'abort_lower', 'abort_upper'}
     assert not np.allclose(spec.ordinate[0], spec.ordinate[1])

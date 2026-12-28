@@ -376,12 +376,12 @@ made = project.orientations_from_motion('Table X', 'Table Y', 'Table Z', known='
 
 ## An example with a known answer
 
-`hertzforge.demo.sensor_motion` puts fourteen accelerometers on the BARC of plates: five tri-axial,
-four with two axes and five with one, each turned its own way on its surface and three tipped off
-it. The BARC hangs free and is driven by random forces at the four bottom corners of its box. The
-responses are computed with the package's own tools (the modes, their response to the forces in
-time, and the expansion to the sensors' axes), and white noise of 0.0001 g/√Hz is added. Its first
-elastic mode is at 194 Hz.
+`hertzforge.demo.sensor_motion` puts fourteen accelerometers on the BARC of bricks: five tri-axial,
+four with two axes and five with one, each flat on an outer face with its Z+ along the outward
+normal and turned its own way about it. The BARC hangs free and is driven by random forces at the
+four bottom corners of its box. The responses are computed with the package's own tools (the modes,
+their response to the forces in time, and the expansion to the sensors' axes), and white noise of
+0.0001 g/√Hz is added. Its first elastic mode is at 191 Hz.
 
 ```python
 from hertzforge.demo import sensor_motion

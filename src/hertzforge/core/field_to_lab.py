@@ -187,6 +187,7 @@ from .decibels import db_ratio
 from .drive_prediction import TIKHONOV, inverse_from_svd, regularized_inverse, through
 from .progress import Ticker
 from .ranges import hertz
+from .stress_scalars import mean_square_von_mises
 from .wording import Needs, agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -1264,12 +1265,6 @@ def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = N
 
 # ---- stress and strain ---------------------------------------------------------------
 
-#: von Mises squared as a quadratic form of xx, yy, zz, xy, yz, xz
-_MISES = np.zeros((6, 6))
-_MISES[:3, :3] = 1.5 * np.eye(3) - 0.5
-_MISES[3:, 3:] = 3.0 * np.eye(3)
-
-
 def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.ndarray:
     """The rms stress, or strain, at chosen locations under random modal
     responses.
@@ -1292,11 +1287,7 @@ def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.nda
     f = _axis(frequency)
     q = np.asarray(modal_density, dtype=np.complex128)
     shapes = np.asarray(stress_shapes, dtype=float)
-    if shapes.ndim == 2:
-        form = np.einsum('ml,nl->lmn', shapes, shapes)
-    elif shapes.ndim == 3 and shapes.shape[2] == 6:
-        form = np.einsum('mlc,cd,nld->lmn', shapes, _MISES, shapes)
-    else:
+    if not (shapes.ndim == 2 or shapes.ndim == 3 and shapes.shape[2] == 6):
         raise ValueError(f'the stress shapes are {shapes.shape}, not (modes, locations) or '
                          '(modes, locations, 6)')
     if q.shape != (len(f), len(shapes), len(shapes)):
@@ -1305,8 +1296,11 @@ def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.nda
     if not (np.isfinite(q).all() and np.isfinite(shapes).all()):
         raise ValueError('the modal density or the stress shapes hold a value that is not a '
                          'number; a rigid-body mode has no displacement at 0 Hz')
-    # the form is symmetric, so the imaginary parts of the cross terms cancel
-    density = np.einsum('lmn,fmn->fl', form, np.real(q))
+    if shapes.ndim == 3:
+        # the form is symmetric, so the imaginary parts of the cross terms cancel
+        density = np.array([mean_square_von_mises(shapes, line) for line in np.real(q)])
+    else:
+        density = np.einsum('ml,fmn,nl->fl', shapes, np.real(q), shapes, optimize=True)
     return np.array([rms(f, np.maximum(column, 0.0)) for column in density.T])
 
 
@@ -1527,18 +1521,18 @@ def preview_lab_tests(frequency: Any, plant: Any, target: Any, controls: Sequenc
     f = _axis(frequency)
     h = np.asarray(plant, dtype=np.complex128)
     if h.ndim != 3 or h.shape[0] != len(f) or not all(h.shape):
-        raise ValueError(f'the plant is {h.shape}, not (lines, gauges, drives) on '
+        raise ValueError(f'the structure is {h.shape}, not (lines, gauges, drives) on '
                          f'{count_of(len(f), "line")}')
     gauges = _names(gauges, h.shape[1], 'gauge')
     drives = _names(drives, h.shape[2], 'drive')
     bad = np.argwhere(~np.isfinite(h))
     if len(bad):
         line, row, column = bad[0]
-        raise ValueError(f'the plant is not a number at {gauges[row]} over {drives[column]}, '
+        raise ValueError(f'the structure is not a number at {gauges[row]} over {drives[column]}, '
                          f'{hertz(f[line])}')
     at = [int(c) for c in controls]
     if not at or len(set(at)) != len(at) or min(at) < 0 or max(at) >= len(gauges):
-        raise ValueError(f'the controls {at} are not different rows of a plant of '
+        raise ValueError(f'the controls {at} are not different rows of a structure of '
                          f'{count_of(len(gauges), "gauge")}')
     names = [gauges[c] for c in at]
     s = _matrix(f, target, names, 'the target')
@@ -1553,7 +1547,7 @@ def preview_lab_tests(frequency: Any, plant: Any, target: Any, controls: Sequenc
     if field is not None:
         wanted, _full = _autospectra(field, len(f), 'the field')
         if wanted.shape[1] != len(gauges):
-            raise ValueError(f'the field has {count_of(wanted.shape[1], "gauge")} and the plant '
+            raise ValueError(f'the field has {count_of(wanted.shape[1], "gauge")} and the structure '
                              f'{len(gauges)}')
         if others:
             pick = np.ix_(np.arange(len(f)), others, others)

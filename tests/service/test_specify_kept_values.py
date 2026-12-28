@@ -13,7 +13,6 @@ from hertzforge.service import kept_values, projects
 from hertzforge.service import ops_specify_screen as screen
 from hertzforge.service import ops_specify_shock as shock
 from hertzforge.service import ops_specify_tones as tones
-from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import OPERATIONS, Connection
 
 from . import specify_states as states
@@ -211,12 +210,12 @@ def test_a_typed_default_stands_over_what_find_tones_was_told(name):
     classes = {} if name == 'classes' else {'classes': toned.CLASSES}
     kept = send(copy.deepcopy(project), 'lift_tones', **read, **classes)
     assert 'kept from step 1' in str(understood(kept))
-    if name == 'classes':
-        with pytest.raises(ProtocolError, match='a person says what each tone is'):
-            send(project, 'lift_tones', **read, classes='')
-        return
     send(project, 'lift_tones', **read, **classes, **{name: param.default})
-    assert project['Record'].steps[-1]['params'][name] == param.default
+    step = project['Record'].steps[-1]
+    assert step['params'][name] == param.default
+    if name == 'classes':
+        # what a person cleared is not taken from the earlier step: the tests' own class is
+        assert 'tones_assumed' in [each['kind'] for each in step['quality'][0]['findings']]
 
 
 def test_every_field_a_form_keeps_is_walked_here():

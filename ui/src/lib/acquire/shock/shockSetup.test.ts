@@ -257,7 +257,7 @@ describe('the preview request', () => {
 	it('is the pulse, the standard and the rate, or nothing while a number is missing', () => {
 		const d = defaultShockSetup();
 		expect(previewParams(d)).toEqual({
-			pulse: { shape: 'half_sine', amplitude_g: 20, duration_ms: 11, polarity: 'positive', rise_frac: null, fall_frac: null, compensation: { shape: 'rectangular', pre_frac: 4, post_frac: 4, symmetric: true } },
+			pulse: { shape: 'half_sine', amplitude_g: 2, duration_ms: 11, polarity: 'positive', rise_frac: null, fall_frac: null, compensation: { shape: 'rectangular', pre_frac: 4, post_frac: 4, symmetric: true } },
 			standard: { name: 'mil_std_810_516', tolerance_abort: 'full_level', overshoot_abort: null },
 			fs_hz: 51200
 		});
@@ -279,7 +279,7 @@ describe('the preview request', () => {
 describe('the title', () => {
 	it('follows the pulse until the operator types one', () => {
 		const d = defaultShockSetup();
-		expect(toShockConfig(d, null).title).toBe('Half-Sine 20 g 11 ms');
+		expect(toShockConfig(d, null).title).toBe('Half-Sine 2 g 11 ms');
 		d.pulse.amplitude_g = 1;
 		expect(toShockConfig(d, null).title).toBe('Half-Sine 1 g 11 ms');
 		d.pulse.shape = 'terminal_peak_sawtooth';

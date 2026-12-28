@@ -259,7 +259,8 @@
 		<div class="status">
 			{#if fit.error}<p class="error" role="alert" data-testid="fit-error">{fit.error}</p>
 			{:else if fit.busy}<p class="muted" role="status">{fit.busy}.</p>
-			{:else if s.drive_points?.length}<p class="caution" role="status" data-testid="fit-drive-points" title={s.drive_points.join('. ')}>{s.drive_points.join('. ')}</p>{/if}
+			{:else if s.drive_points?.length}<p class="caution" role="status" data-testid="fit-drive-points" title={s.drive_points.join('. ')}>{s.drive_points.join('. ')}</p>
+			{:else if s.find_note}<p class="muted" role="status" data-testid="fit-find-note">{s.find_note}</p>{/if}
 		</div>
 
 		<div class="plot">

@@ -106,19 +106,19 @@ const LAWS: MimoShockLawEntry[] = [
 	builtIn(
 		'inverse',
 		'inverse',
-		"Builds every drive through the regularized inverse of the identified plant, correcting a fraction of the waveform error after each pulse.",
+		"Builds every drive through the regularized inverse of the identified system, correcting a fraction of the waveform error after each pulse.",
 		["waveform", "srs"],
 		["waveform"],
 		[
-			{"key": "lambda_rel", "label": "Regularization", "help": "Tikhonov regularization of the plant inverse on each line, relative to that line's largest singular value. Larger is safer and less exact.", "kind": "number", "unit": "", "min": 1e-06, "max": 1, "step": 1e-06, "default": 0.001},
+			{"key": "lambda_rel", "label": "Regularization", "help": "Tikhonov regularization of the system inverse on each line, relative to that line's largest singular value. Larger is safer and less exact.", "kind": "number", "unit": "", "min": 1e-06, "max": 1, "step": 1e-06, "default": 0.001},
 			{"key": "gain", "label": "Correction gain", "help": "The fraction of each pulse's waveform error corrected on the next pulse.", "kind": "number", "unit": "", "min": 0.05, "max": 1, "step": 0.05, "default": 1},
 			{"key": "watchdog", "label": "Per-line watchdog", "help": "Halve a line's gain when its smoothed error grew, and restore it slowly.", "kind": "toggle", "default": true},
-			{"key": "refresh", "label": "Refresh the model", "help": "After every pulse, move the plant model the least amount that makes it reproduce that pulse, blended by the refresh weight.", "kind": "toggle", "default": false},
+			{"key": "refresh", "label": "Refresh the model", "help": "After every pulse, move the system model the least amount that makes it reproduce that pulse, blended by the refresh weight.", "kind": "toggle", "default": false},
 			{"key": "refresh_mu", "label": "Refresh weight", "help": "How far the refresh moves the model toward the last pulse, 0 to 1.", "kind": "number", "unit": "", "min": 0.05, "max": 1, "step": 0.05, "default": 0.5},
 			{"key": "align", "label": "Remove each control's delay", "help": "Remove each control's best-fit delay from its response before the error is formed.", "kind": "toggle", "default": false},
 			{"key": "align_max_ms", "label": "Largest delay removed", "help": "The largest delay the alignment removes.", "kind": "number", "unit": "ms", "min": 0, "max": 20, "step": 0.1, "default": 2},
-			{"key": "model", "label": "Model", "help": "How the plant model follows a plant that changes with level: `frozen` keeps the identification; `secant` reproduces every pulse of the level being played; `track` fits the plant's modes once and re-fits their frequencies and damping from every pulse, predicting each new level from the trend; `track_secant` is `track` with the level's pulses reproduced on top.", "kind": "choice", "options": ["frozen", "secant", "track", "track_secant"], "default": "frozen"},
-			{"key": "modes", "label": "Modes", "help": "Modes in the tracked model; zero counts the resonance peaks of the identified plant in the band.", "kind": "integer", "unit": "", "min": 0, "max": 24, "step": 1, "default": 0},
+			{"key": "model", "label": "Model", "help": "How the system model follows a system that changes with level: `frozen` keeps the identification; `secant` reproduces every pulse of the level being played; `track` fits the system's modes once and re-fits their frequencies and damping from every pulse, predicting each new level from the trend; `track_secant` is `track` with the level's pulses reproduced on top.", "kind": "choice", "options": ["frozen", "secant", "track", "track_secant"], "default": "frozen"},
+			{"key": "modes", "label": "Modes", "help": "Modes in the tracked model; zero counts the resonance peaks of the identified system in the band.", "kind": "integer", "unit": "", "min": 0, "max": 24, "step": 1, "default": 0},
 			{"key": "track_from_identification", "label": "Track from the identification", "help": "Take the identification as the first point of the level trend, at the level the controller measured it at, so the second level is already predicted from the first.", "kind": "toggle", "default": false},
 			{"key": "predicted_step", "label": "Predicted level step", "help": "At a level step, correct the error the next level is predicted to have (the tracked model's change between the levels) instead of the one just measured. Needs a tracked model.", "kind": "toggle", "default": false}
 		],
@@ -140,16 +140,16 @@ const LAWS: MimoShockLawEntry[] = [
 		["srs"],
 		["srs"],
 		[
-			{"key": "lambda_rel", "label": "Regularization", "help": "Tikhonov regularization of the plant inverse on each line, relative to that line's largest singular value. Larger is safer and less exact.", "kind": "number", "unit": "", "min": 1e-06, "max": 1, "step": 1e-06, "default": 0.001},
+			{"key": "lambda_rel", "label": "Regularization", "help": "Tikhonov regularization of the system inverse on each line, relative to that line's largest singular value. Larger is safer and less exact.", "kind": "number", "unit": "", "min": 1e-06, "max": 1, "step": 1e-06, "default": 0.001},
 			{"key": "max_step_db", "label": "Largest step", "help": "The largest change of a control's gain in one pulse.", "kind": "number", "unit": "dB", "min": 0.5, "max": 12, "step": 0.5, "default": 6},
 			{"key": "delay_relax", "label": "Delay relaxation", "help": "How far each control's delay moves toward its measured delay per pulse; zero holds the delays.", "kind": "number", "unit": "", "min": 0, "max": 1, "step": 0.05, "default": 0.5},
 			{"key": "delay_bound_ms", "label": "Delay bound", "help": "Each control's delay stays this close to the first control's.", "kind": "number", "unit": "ms", "min": 0, "max": 10, "step": 0.1, "default": 2},
 			{"key": "anchor", "label": "Anchor", "help": "Shape the target (default), or the measured response with its own phase (needs the refresh).", "kind": "choice", "options": ["target", "measured"], "default": "target"},
-			{"key": "refresh", "label": "Refresh the model", "help": "After every pulse, move the plant model the least amount that makes it reproduce that pulse, blended by the refresh weight.", "kind": "toggle", "default": false},
+			{"key": "refresh", "label": "Refresh the model", "help": "After every pulse, move the system model the least amount that makes it reproduce that pulse, blended by the refresh weight.", "kind": "toggle", "default": false},
 			{"key": "refresh_mu", "label": "Refresh weight", "help": "How far the refresh moves the model toward the last pulse, 0 to 1.", "kind": "number", "unit": "", "min": 0.05, "max": 1, "step": 0.05, "default": 1},
 			{"key": "seed_timing", "label": "Seed timing", "help": "Start every control at zero delay, or at the delays that need the least unreachable energy and drive.", "kind": "choice", "options": ["zero", "least_effort"], "default": "zero"},
-			{"key": "model", "label": "Model", "help": "How the plant model follows a plant that changes with level: `frozen` keeps the identification; `secant` reproduces every pulse of the level being played; `track` fits the plant's modes once and re-fits their frequencies and damping from every pulse, predicting each new level from the trend; `track_secant` is `track` with the level's pulses reproduced on top.", "kind": "choice", "options": ["frozen", "secant", "track", "track_secant"], "default": "frozen"},
-			{"key": "modes", "label": "Modes", "help": "Modes in the tracked model; zero counts the resonance peaks of the identified plant in the band.", "kind": "integer", "unit": "", "min": 0, "max": 24, "step": 1, "default": 0},
+			{"key": "model", "label": "Model", "help": "How the system model follows a system that changes with level: `frozen` keeps the identification; `secant` reproduces every pulse of the level being played; `track` fits the system's modes once and re-fits their frequencies and damping from every pulse, predicting each new level from the trend; `track_secant` is `track` with the level's pulses reproduced on top.", "kind": "choice", "options": ["frozen", "secant", "track", "track_secant"], "default": "frozen"},
+			{"key": "modes", "label": "Modes", "help": "Modes in the tracked model; zero counts the resonance peaks of the identified system in the band.", "kind": "integer", "unit": "", "min": 0, "max": 24, "step": 1, "default": 0},
 			{"key": "track_from_identification", "label": "Track from the identification", "help": "Take the identification as the first point of the level trend, at the level the controller measured it at, so the second level is already predicted from the first.", "kind": "toggle", "default": false},
 			{"key": "gain_clamp_db", "label": "Gain clamp", "help": "Each control's accumulated gain stays within this many dB of one; zero leaves it free.", "kind": "number", "unit": "dB", "min": 0, "max": 40, "step": 0.5, "default": 0},
 			{"key": "stall_tol_db", "label": "Stall tolerance", "help": "A point is reported stalled when its gain is at the clamp, or its error is above this and has not fallen in two pulses at one level.", "kind": "number", "unit": "dB", "min": 0.25, "max": 12, "step": 0.25, "default": 1.5}
@@ -168,7 +168,7 @@ const LAWS: MimoShockLawEntry[] = [
 	builtIn(
 		'paired',
 		'paired',
-		"Pairs each control with one drive and scales that drive's spectrum by the smoothed ratio of wanted to measured magnitude. No plant model.",
+		"Pairs each control with one drive and scales that drive's spectrum by the smoothed ratio of wanted to measured magnitude. No system model.",
 		["waveform", "srs"],
 		[],
 		[
@@ -501,7 +501,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 				t.controls.forEach((ctl, i) => {
 					const pts = ctl.target.kind === 'breakpoints' ? ctl.target.points : [];
 					if (pts.length && (pts[0][0] > t.bands.f_lo_hz || pts[pts.length - 1][0] < top))
-						errors.push(item('target_not_covering', `The breakpoints run from ${pts[0][0]} to ${pts[pts.length - 1][0]} Hz; they cover the band grid, from ${t.bands.f_lo_hz} Hz to its top centre at ${round(top, 2)} Hz.`, `config.target.controls[${i}].target.points`));
+						errors.push(item('target_not_covering', `The breakpoints run from ${pts[0][0]} to ${pts[pts.length - 1][0]} Hz; they cover the band grid, from ${t.bands.f_lo_hz} Hz to its top center at ${round(top, 2)} Hz.`, `config.target.controls[${i}].target.points`));
 				});
 			}
 		}
@@ -516,7 +516,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 		const band = c.acquisition?.band_hz ?? [5, Math.min(5000, 0.4 * fs)];
 		if (band[1] >= fs / 2) errors.push(item('band_above_grid', `The band's top edge is below half the rate, ${fs / 2} Hz.`, 'config.acquisition.band_hz'));
 		const plant = plantOf(c, host.models().shock_plant);
-		if (!['shock-linear-4x4', 'shock-jointed-4x4-moderate', 'shock-jointed-4x4-severe', 'shock-jointed-6x3'].includes(plant)) errors.push(item('plant_unknown', `No simulator plant "${plant}".`, 'station.simulator.shock_plant'));
+		if (!['shock-linear-4x4', 'shock-jointed-4x4-moderate', 'shock-jointed-4x4-severe', 'shock-jointed-6x3'].includes(plant)) errors.push(item('plant_unknown', `No simulator structure "${plant}".`, 'station.simulator.shock_plant'));
 		const lawId = c.control?.law?.id ?? (t.kind === 'srs' ? 'shape' : 'inverse');
 		const law = LAWS.find((l) => l.id === lawId);
 		if (!law) errors.push(item('law_unknown', `No control law "${lawId}" in the catalog.`, 'config.control.law.id'));

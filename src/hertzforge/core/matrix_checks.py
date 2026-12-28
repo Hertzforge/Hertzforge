@@ -681,7 +681,7 @@ def _one_unit(data: Any, wanted: list[int]) -> tuple[str, list[str]]:
             f'the records are in different units ({shown}): the singular '
             'values of a matrix whose rows are in different units change '
             'when one unit does, so they would describe the units and not '
-            'the plant. Select records of one quantity')
+            'the structure. Select records of one quantity')
     if dims[0] == UNKNOWN:
         return UNKNOWN, [('the units are not declared: the singular '
                           'values are in whatever units the records hold, '
