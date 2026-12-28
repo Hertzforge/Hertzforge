@@ -255,6 +255,12 @@ it. Above 5 % it warns. Above 15 % the three motions are not taken as translatio
 is refused, as it is for one free test that shakes along one axis and turns the structure about the
 other two.
 
+One kind of rocking tilts the directions and does not show in the motion not explained: each test
+turning the structure, in step, about the axis it moves it along. Every sensor then reads as if it
+were mounted turned by that much. In synthetic tests with 3 % of it 0.3 m from the middle, the
+directions were 1.3 degrees off at the median and less than 0.1 % of the motion was unexplained. A
+geometry with measured directions shows it, as sensors that all read a degree or two off.
+
 Rocking that is not in step with the translation is a motion of its own. When it stands clear on
 all three axes, the six motions are there and Infer Geometry places the sensors as well. When it is
 weaker than that, Infer Geometry can still place them (see Where six motions do not stand clear).

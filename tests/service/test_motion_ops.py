@@ -616,6 +616,20 @@ def test_rocking_with_the_table_is_said_as_degrees_and_the_axes_are_off_by_about
     assert off[len(off) // 2] < said < off[-1] < 3 * said
 
 
+def test_the_reading_says_which_turn_the_motion_not_explained_does_not_show(layout):
+    turning = Project()
+    names = [turning.add(f'Table {axis}', one) for axis, one in
+             zip('XYZ', layout.table_tests(rocking=0.03, on_axis=True), strict=True)]
+    turning.add('Layout', layout.geometry())
+    *_views, reading = run(turning, TURNED, known='Layout', **TABLE)
+    value, status = _rows(reading)['Motion not explained']
+    said = float(value.split('about ')[1].split(' degrees')[0])
+    off = sorted(turning.motion_orientations(*names, known='Layout').off.values())
+    assert status == 'pass' and said <= 0.1 and off[len(off) // 2] > 0.5
+    assert value.endswith('A turn about the axis each test moves along tilts them and does not '
+                          'show here')
+
+
 def test_orientations_of_a_test_that_turns_the_structure_are_refused_with_the_motions_drawn(
         project, validate):
     journal = list(project.journal)

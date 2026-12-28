@@ -1987,7 +1987,12 @@ def fit_directions(motion: Motion) -> Recovered:
     A rotation the tests excite with their translation, in step with it,
     is read as part of the translation: it tilts each sensor's directions
     by about the rotation's share of the motion across the sensors, and
-    leaves about that share unexplained.
+    leaves about that share unexplained. The exception is a rotation about
+    the axis each test moves the structure along, by the same share in each:
+    to first order it turns every sensor whole, by the share times how far
+    out it is, so it tilts the directions as much and leaves nothing
+    unexplained. `misfit` does not bound that one, and only a geometry that
+    measures the directions shows it.
 
     Raises
     ------

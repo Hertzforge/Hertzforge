@@ -74,13 +74,15 @@ class Layout:
         return TimeHistory(start + np.arange(count) / RATE, rows, response_dof=self.dofs,
                            ordinate_dim='acceleration', ordinate_unit='m/s**2')
 
-    def table_test(self, axis, rocking=0.0, seed=20, noise=1e-3, bending=1.0, own=0.0):
+    def table_test(self, axis, rocking=0.0, seed=20, noise=1e-3, bending=1.0, own=0.0,
+                   on_axis=False):
         """A test on a table with one drive: it moves the body along
         `axis`, 0 to 2, with 3 % of motion across it, and turns it in
         step with that, so that the rotation's acceleration 0.3 m out is
         `rocking` of the translation's. The share `own` of the rocking,
         in amplitude, is a random motion of its own and not in step with
-        the drive. The drive bends the body in its two modes as well, and
+        the drive. The turn is about a random axis, or with `on_axis`
+        about the drive's own. The drive bends the body in its two modes as well, and
         noise is added."""
         rng = np.random.default_rng(seed + axis)
         count = int(SECONDS * RATE)
@@ -90,6 +92,7 @@ class Layout:
         along = np.eye(3)[axis]
         across = np.cross(along, rng.standard_normal(3))
         about = rng.standard_normal(3)
+        about = along if on_axis else about
         motion = np.concatenate([along + 0.03 * across / np.linalg.norm(across),
                                  np.sqrt(1.0 - own ** 2) * rocking / 0.3
                                  * about / np.linalg.norm(about)])
@@ -1364,6 +1367,19 @@ def test_rocking_in_step_with_the_table_tilts_the_axes_by_about_what_is_left_une
                            'only translate') and 'by about 4 degrees' in note
     with pytest.raises(ValueError, match='leave 1[5-9]% of them unexplained'):
         mg.recover_orientations(layout.table_tests(rocking=0.30), averagings=[FRAMES] * 3)
+
+
+def test_a_turn_about_the_axis_of_each_drive_tilts_the_axes_and_leaves_nothing_unexplained(layout):
+    """To first order it is a turn of each whole sensor: the directions are
+    as far off as with any other rocking, and the misfit is a small part of
+    that. A geometry that measures the directions is what shows it."""
+    other = mg.recover_orientations(layout.table_tests(rocking=0.03), averagings=[FRAMES] * 3)
+    found = mg.recover_orientations(layout.table_tests(rocking=0.03, on_axis=True),
+                                    averagings=[FRAMES] * 3)
+    off = list(mg.turn(found, frames=layout.frame).off.values())
+    assert found.misfit < 0.002 and other.misfit > 0.01 and not found.notes
+    assert 0.5 < np.median(off) < 3.0
+    assert np.median(off) > 10 * np.degrees(found.misfit)
 
 
 def test_the_band_ends_where_the_three_motions_stop_being_the_same(layout, turned):

@@ -281,10 +281,12 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
                      f'{CLEAR:g} times above the fourth and stay the same three'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
             # what is left is the shear a rotation in step with the table gives a sensor's
-            # axes, and it turns them by about as much
+            # axes, and it turns them by about as much. About the drive's own axis it is a
+            # turn of the sensor and no shear, so no size of what is left can warn of it
             v.row('Motion not explained', f'{100 * recovered.misfit:.2f} %: most directions '
                   f'are within about {np.degrees(recovered.misfit):.1f} degrees, and the worst '
-                  'about twice that', None,
+                  'about twice that. A turn about the axis each test moves along tilts them and '
+                  'does not show here', None,
                   'pass' if recovered.misfit <= POOR_MISFIT else 'warn'),
             v.row('Positions', 'not in the data, which holds three translations and no rotation: '
                   + (f'{placed} of {len(recovered.sensors)} sensors are at their nodes in {known}'
