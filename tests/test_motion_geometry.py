@@ -197,10 +197,10 @@ def recovered(history):
 FOUR = (10, 20, 30, 40)
 
 
-def onto(found, layout, nodes=FOUR, mirror=False):
+def onto(found, layout, nodes=FOUR):
     """`found` as the align step moves it onto `nodes` where the truth has them, every sensor
     left where the data puts it, the known ones too, so its errors can be read."""
-    move = ga.align(mg.assemble(found), layout.geometry(nodes), mirror=mirror)
+    move = ga.align(mg.assemble(found), layout.geometry(nodes))
     return mg._moved(found, move.rotation, move.scale, move.shift, length_unit='m')
 
 
@@ -291,11 +291,8 @@ def test_three_triaxial_sensors_alone_are_placed_from_random_starts(seed):
     layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ'), seed=seed)
     found = mg.recover([layout.history()], averagings=[FRAMES])
     assert found.misfit < mg.GOOD_MISFIT and not found.notes
-    # three nodes give the frame and the size, and leave the image open: the truth is one
-    # of the two
-    worst = min(layout.errors(onto(found, layout, layout.nodes, mirror))[0]
-                for mirror in (False, True))
-    assert worst < 1e-3
+    # three nodes are in a plane and fit both images: their coordinate systems tell which it is
+    assert layout.errors(onto(found, layout, layout.nodes))[0] < 1e-3
 
 
 # ---- what the motion cannot say -------------------------------------------

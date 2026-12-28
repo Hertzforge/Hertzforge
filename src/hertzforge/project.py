@@ -2865,8 +2865,23 @@ class Project(dict):
     def geometry_alignment(self, layout: Any, known: Any, *, tolerance: float = 0.02,
                            mirror: bool = False, slides: Mapping[int, float] | None = None) -> Any:
         """Where `align_layout` would put the sensors of a layout
-        (`core.geometry_alignment.align`), with its parameters and what it
-        raises. Nothing in the project changes.
+        (`core.geometry_alignment.align`). Nothing in the project changes.
+
+        Parameters
+        ----------
+        layout : str or object
+            The geometry Infer Geometry made.
+        known : str or object
+            A geometry that holds some of its nodes, by number.
+        tolerance : float, default 0.02
+            How far a known node may be from where the others put it, as a
+            part of the distance between the two farthest sensors.
+        mirror : bool, default False
+            Take the other mirror image, where the known nodes leave it
+            open.
+        slides : mapping, optional
+            One-axis sensors moved along their own axes, {node: distance}
+            in the positions' unit.
 
         Returns
         -------
@@ -2874,6 +2889,11 @@ class Project(dict):
             The sensors where they would be, which known nodes agreed on
             that, and how far the data puts each known sensor from its
             known position (`core.geometry_alignment.Aligned`).
+
+        Raises
+        ------
+        TypeError, ValueError
+            As `align_layout` raises them.
         """
         from .core import geometry_alignment
 
