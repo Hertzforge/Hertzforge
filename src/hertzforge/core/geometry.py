@@ -1684,8 +1684,18 @@ class Geometry:
             self.blank_xyz[node] = ''.join(sorted(blank))
 
     def without_position(self, node_ids: Ids | None = None) -> list[int]:
-        """The nodes that have a blank coordinate, so no known position: of
-        `node_ids`, or of them all."""
+        """The nodes that have a blank coordinate, so no known position.
+
+        Parameters
+        ----------
+        node_ids : sequence of int, optional
+            The nodes to ask about, by id. Default all of them.
+
+        Returns
+        -------
+        list of int
+            The ids of those with a blank coordinate, in the order asked.
+        """
         picked = self.node_id.tolist() if node_ids is None else node_ids
         return [int(node) for node in picked if int(node) in self.blank_xyz]
 
