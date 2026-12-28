@@ -92,6 +92,12 @@ pub fn free_port() -> u16 {
     }
 }
 
+/// An address on this machine that nothing listens on, and that no listener
+/// asking for port 0 is given while the test runs ([`free_port`]).
+pub fn nobody() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], free_port()))
+}
+
 /// Test options: a fixed NI scan, a scratch data directory, the simulator `speed`
 /// times real time, and the given orphan timeout and heartbeat.
 pub fn options(

@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{nobody, options, serve, sim_config, Client};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -107,9 +107,10 @@ fn judged(id: &str, params: &Value) -> Value {
 /// A fake analysis service on loopback: `hello`, then an answer to each request
 /// (`recipe.verify` knows only the seal "5eal"); `setup.malformed` answers its run
 /// with text that is not JSON, `setup.slow` its run after 4 s. Aborting the task it
-/// gives closes its listener.
+/// gives closes its listener, and the address then answers nobody: on a port the
+/// system gave for port 0, another test's service could be given it next and answer.
 async fn fake_analysis(calls: Calls) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = TcpListener::bind(nobody()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -494,12 +495,8 @@ async fn a_confirm_step_that_cannot_run_is_refused_before_the_series() {
         .await;
     assert_eq!(e["reason"], "sequence_invalid", "{e}");
 
-    // The analysis service out of reach: a port nothing listens on.
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // The analysis service out of reach: an address nothing listens on.
+    let closed = nobody();
     svc.set_sequence_providers(Providers {
         confirm: Some(Arc::new(
             AnalysisRecipes::new(&format!("ws://{closed}/")).unwrap(),
