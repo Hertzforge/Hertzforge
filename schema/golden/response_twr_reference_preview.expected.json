@@ -43,6 +43,19 @@
       "pass": true
      }
     ]
+   },
+   "highpass": {
+    "corner_hz": 5,
+    "peak": [
+     0.25,
+     0.254232
+    ],
+    "rms": [
+     0.144478,
+     0.144409
+    ],
+    "already_hz": null,
+    "message": "TWR's high-pass at 5 Hz is applied to the waveform before it is played: its peak goes from 0.25 g to 0.2542 g and its rms from 0.1445 g to 0.1444 g. Clearing the drift high-pass, under Reference, plays the waveform as it was issued or imported, though TWR still removes its mean and tapers its ends."
    }
   },
   "views": [

@@ -5,7 +5,7 @@
 	 * the plays, feasibility); and what is left to fix, each a click from its section.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { runChannels, TWR_SECTIONS, type TwrSetupSection } from './twrSetup';
 	import type { TwrStore } from './twrStore.svelte';
 
@@ -18,6 +18,7 @@
 	const d = $derived(twr.setup);
 	const dry = $derived(twr.check && twr.checkedKey === twr.key ? twr.check.derived : null);
 	const todo = $derived(TWR_SECTIONS.filter((s) => twr.counts[s.id].errors > 0));
+	const warned = $derived(TWR_SECTIONS.some((s) => twr.counts[s.id].warnings > 0));
 	const ch = $derived(runChannels(twr.rows));
 	const facts = $derived(d.facts && d.facts.sha256 === d.reference.sha256 ? d.facts : null);
 	const num = (v: number, unit: string) => (Number.isFinite(v) ? `${formatNumber(v, 4)} ${unit}` : '-');
@@ -27,7 +28,7 @@
 <aside class="aq-panel summary" aria-label="Setup summary" data-testid="twr-summary">
 	<h2>Summary</h2>
 	<dl>
-		<div><dt>Reference</dt><dd>{facts ? `${facts.name}, ${formatNumber(facts.duration_s, 4)} s at ${formatNumber(facts.fs_hz, 6)} Hz` : d.reference.sha256 ? 'A stored reference' : 'None yet'}</dd></div>
+		<div><dt>Reference</dt><dd>{facts ? `${facts.name}, ${formatNumber(facts.duration_s, 4)} s at ${formatNumber(facts.fs_hz, 6)} Hz` : d.reference.sha256 ? d.reference.name || 'A stored reference' : 'None yet'}</dd></div>
 		<div><dt>Identification</dt><dd data-testid="twr-summary-source">{twr.model.sourceWords}</dd></div>
 		<div><dt>Schedule</dt><dd>{d.schedule.mode === 'auto' ? 'Automatic' : 'Manual'}, {d.schedule.levels_db.length} {d.schedule.levels_db.length === 1 ? 'level' : 'levels'} from {db(d.schedule.levels_db[0])}, gate {num(d.schedule.gate_pct, '%')}</dd></div>
 		<div><dt>Playback</dt><dd>{playback}{d.adaptation.during_playback ? ', correcting' : ''}</dd></div>
@@ -41,6 +42,7 @@
 		<dl data-testid="twr-summary-derived">
 			<div><dt>Record</dt><dd class="num">{dry.grid.record_len} samples at {formatNumber(dry.grid.fs_hz, 6)} Hz, {formatNumber(dry.grid.record_s, 4)} s{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Reference</dt><dd>{dry.reference.name}{dry.reference.resampled ? ', resampled to the record' : ''}</dd></div>
+			{#if dry.highpass}<div><dt>High-pass</dt><dd data-testid="twr-summary-highpass">{dry.highpass.message}</dd></div>{/if}
 			<div><dt>Playback plays</dt><dd class="num">{dry.plays_target}</dd></div>
 			<div><dt>A call's budget</dt><dd class="num">{formatNumber(dry.call_budget_s, 4)} s</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
@@ -59,9 +61,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(TWR_SECTIONS.map((s) => ({ label: s.label, warnings: twr.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

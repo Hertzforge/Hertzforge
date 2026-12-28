@@ -11,6 +11,7 @@ import { defaultRandomLayout, layoutKey, toSaved as toSavedV1 } from '../display
 import { DisplayState } from '../display/display.svelte';
 import { fits } from './grid';
 import { lastScreenKey, screenKey, toSaved } from './layout';
+import { LOST_LAYOUT } from './screen.svelte';
 
 /** The effects run (a microtask). */
 const effects = async () => {
@@ -251,5 +252,26 @@ describe('keeping the layout', () => {
 		await effects();
 		expect(fresh.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses']);
 		stop2();
+	});
+});
+
+describe('a kept layout that cannot be read', () => {
+	const NONE = JSON.stringify({ version: 2, pages: [{ id: 'pg-1', name: 'Gone', cols: 12, rows: 12, panels: [{ id: 'pl-1', kind: 'plot', at: { x: 0, y: 0, w: 12, h: 12 }, plot: { quantity: 'no_such_plot' } }] }] });
+	it('opens the standard pages and says so once', async () => {
+		for (const text of ['{not json', NONE]) {
+			const storage = memoryStorage();
+			storage.setItem(screenKey('random', 'Bench'), text);
+			const first = screen(storage);
+			const stop = first.watch();
+			await effects();
+			expect(first.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses']);
+			expect(first.notice).toBe(LOST_LAYOUT);
+			stop();
+			const second = screen(storage);
+			const stop2 = second.watch();
+			await effects();
+			expect(second.notice).toBeNull();
+			stop2();
+		}
 	});
 });

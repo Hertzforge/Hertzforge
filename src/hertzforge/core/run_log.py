@@ -1950,6 +1950,8 @@ class RunLog:
         # The whole log, written beside the mirror and moved into place,
         # so the mirror is never half a copy; this is also how a mirror
         # that missed entries (its share was away) catches up.
+        from ..io.atomic import once_free
+
         assert self.mirror is not None
         staging = self.mirror + '.partial'
         try:
@@ -1957,7 +1959,7 @@ class RunLog:
                 shutil.copyfileobj(source, copy)
                 copy.flush()
                 os.fsync(copy.fileno())
-            os.replace(staging, self.mirror)
+            once_free(os.replace, staging, self.mirror)
             self._mirror_in_step = True
             self.mirror_problem = ''
         except OSError as error:

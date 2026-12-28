@@ -32,21 +32,29 @@ WINDOW, REMOVED, DETECTED = TITLES = ('Mark Shock', 'Unmark Shock', 'Detect Shoc
 def _named_again(project: Any, name: str) -> Iterator[list[tuple[str, str]]]:
     """Whatever changes the marks of this record in the body, the events that listed it as it was
     before list it as it is after, but for one an issue rests on, which is left as changed; gives
-    (environment, event) of each, once the body is done."""
+    (environment, event) of each, once the body is done. One left so is still the event's record
+    when it is marked again: the last step of its marks read it as it is. One that changed other
+    than by its marks is given too, where a step holds marks of it, and is left as changed."""
     lives = [(held, life) for held, life in project.items() if isinstance(life, Environment)]
     was = content_hash(project[name]) if lives else None
     held_by_an_issue = name in resting(project)
-    of = [(held, event['name']) for held, life in lives for event in life.events
-          if any(each['object'] == name and each['sha256'] == was for each in event['sources'])]
+    marked = {(record.aliases.get(record.environment, record.environment), record.event):
+              each['sha256'] for record in project.values() if isinstance(record, DerivationRecord)
+              and not record.frozen for step in record.steps if marks_of(step) is not None
+              for each in step['reads'] if record.aliases.get(each['name'], each['name']) == name}
+    listed = [((held, event['name']), each['sha256']) for held, life in lives
+              for event in life.events for each in event['sources'] if each['object'] == name]
+    of = [at for at, sha256 in listed if sha256 == was or marked.get(at) == was]
+    others = [at for at, _sha256 in listed if at in marked and at not in of]
     done: list[tuple[str, str]] = []
     yield done
-    if not of or content_hash(project[name]) == was:
+    if not (of or others) or content_hash(project[name]) == was:
         return
     agent = acting.agent()
     by = 'person' if agent is None else {'by': 'agent', 'name': agent}
     for held, event in () if held_by_an_issue else of:
         project.take_changed_source(held, event, name, by)
-    done += of
+    done += [*of, *others]
 
 
 @contextmanager

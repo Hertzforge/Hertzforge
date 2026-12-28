@@ -1953,7 +1953,7 @@ impl CoreSession {
                     m,
                     what,
                     "a classical shock run has no post-sysID review hold because it runs no \
-                     system ID - it plays an authored pulse, it does not identify a plant. \
+                     system ID - it plays an authored pulse, it does not identify a system. \
                      Its pre-arm gate is FEASIBILITY, and the verb that releases that one is \
                      Shock(ArmWithOverride) with an acknowledgement",
                 )),

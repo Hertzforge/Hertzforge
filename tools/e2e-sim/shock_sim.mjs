@@ -338,18 +338,18 @@ try {
 	await tid(a, 'act-fire').click({ force: true });
 	let early = '';
 	await until(a, 'the words for a Fire too early', async (p) => {
-		early = (await p.locator('[data-testid="shock-verb-hint"], [data-testid="refusal"]').allTextContents()).join(' ');
+		early = (await p.locator('[data-testid="verb-hint"], [data-testid="refusal"]').allTextContents()).join(' ');
 		return /may fire in|Not Yet|not passed/i.test(early);
 	}, 5000).catch(() => {});
 	check('a Fire too early waits, in words', /may fire in|Not Yet|not passed/i.test(early), early.trim().slice(0, 100));
-	const levelBefore = await text(a, 'shock-level-now');
-	await until(a, 'the level step offered', async (p) => (await attr(p, 'shock-level-up', 'aria-disabled')) === 'false', 30_000);
-	await tid(a, 'shock-level-up').click();
-	await until(a, 'the level to move', async (p) => (await text(p, 'shock-level-now')) !== levelBefore, 10_000);
-	check('a 1 dB step moves the level', true, `${levelBefore} to ${await text(a, 'shock-level-now')}`);
-	await a.locator('[data-testid="shock-level-goto"]').selectOption({ index: 1 });
-	await until(a, 'the first level', async (p) => /-12\.0 dB/.test(await text(p, 'shock-level-now')), 10_000);
-	check('Go to level moves to a level of the table', true, await text(a, 'shock-level-now'));
+	const levelBefore = await text(a, 'act-level-now');
+	await until(a, 'the level step offered', async (p) => (await attr(p, 'act-level-up', 'aria-disabled')) === 'false', 30_000);
+	await tid(a, 'act-level-up').click();
+	await until(a, 'the level to move', async (p) => (await text(p, 'act-level-now')) !== levelBefore, 10_000);
+	check('a 1 dB step moves the level', true, `${levelBefore} to ${await text(a, 'act-level-now')}`);
+	await a.locator('[data-testid="act-level-goto"]').selectOption({ index: 1 });
+	await until(a, 'the first level', async (p) => /-12\.0 dB/.test(await text(p, 'act-level-now')), 10_000);
+	check('Go to level moves to a level of the table', true, await text(a, 'act-level-now'));
 	await shot(a, 'run_manual');
 
 	// ---- An observer aborts; the controlling tab is closed ------------------------------------------

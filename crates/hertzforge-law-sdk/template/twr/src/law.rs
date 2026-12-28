@@ -72,7 +72,7 @@ impl TwrSingleLaw for Correction {
             name: "plain correction".into(),
             version: "0.1.0".into(),
             author: String::new(),
-            summary: "The plant's inverse applied to the reference, then a fraction of the \
+            summary: "The system's inverse applied to the reference, then a fraction of the \
                       inverse times the error after each correction play."
                 .into(),
             params: vec![
@@ -95,7 +95,7 @@ impl TwrSingleLaw for Correction {
                     "model_error_db",
                     "Model error",
                     "dB",
-                    "Scales this law's copy of the plant's inverse, for seeing how the \
+                    "Scales this law's copy of the system's inverse, for seeing how the \
                      controller's guards respond.",
                     -12.0,
                     12.0,

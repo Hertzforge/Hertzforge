@@ -3,6 +3,8 @@ units it was shown in come back, an import is named for its file, says when the 
 before, and is refused without the path of this service's copy."""
 
 import asyncio
+import copy
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +14,7 @@ import hertzforge as hz
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.runs import RunIdentity
-from hertzforge.io import import_file, matlab
+from hertzforge.io import import_file, matlab, run_convert
 from hertzforge.service import acting, projects
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import Connection, Service
@@ -205,6 +207,21 @@ def test_an_object_opened_alone_is_named_for_its_file(tmp_path):
     assert list(opened.project) == ['Mount']
 
 
+def test_what_two_runs_hold_alike_is_not_said_to_be_brought_in_twice():
+    from hertzforge.core.run_record import RunRecord
+
+    project = hz.Project('Runs', {
+        'inputs': history(), 'Run 1': RunRecord({'run_uid': 'a', 'run_id': 'Run 1'}, {}, {}),
+        'inputs (2)': history(), 'Run 2': RunRecord({'run_uid': 'b', 'run_id': 'Run 2'}, {}, {}),
+        'Typed': history()})
+    project.object_groups = [{'title': '', 'role': '', 'members': each} for each in (
+        ['inputs', 'Run 1'], ['inputs (2)', 'Run 2'])]
+    assert projects.again_notes(project, ['inputs (2)', 'Run 2']) == []
+    # a file beside them that is the same data still is
+    (said,) = projects.again_notes(project, ['Typed'])
+    assert 'holds exactly what' in said
+
+
 def test_an_import_says_when_the_file_came_in_before(tmp_path):
     state, _ = imported(tmp_path)
     assert projects.again_notes(state.project, ['Run 7']) == []
@@ -232,8 +249,65 @@ def test_an_import_says_when_the_file_came_in_before(tmp_path):
     assert said.startswith('Spaced holds exactly what Mount holds')
 
 
+def test_two_runs_are_not_one_file_brought_in_twice(tmp_path):
+    golden = PLATE.parents[1] / 'schema' / 'golden' / 'runs' / 'random'
+    folder = tmp_path / 'random'
+    shutil.copytree(golden, folder)
+    record = hz.Project.open(run_convert.convert(str(folder)).path)['Run Record']
+    project = hz.Project()
+    for number in ('', ' (2)'):
+        project.add(f'inputs{number}', history())
+        project.add(f'Run Record{number}', copy.deepcopy(record))
+        project.object_groups.append({'name': f'Run{number}', 'members': [f'inputs{number}',
+                                                                      f'Run Record{number}']})
+    assert projects.again_notes(project, ['inputs (2)', 'Run Record (2)']) == []
+
+
+def test_what_a_derivation_made_unchanged_is_not_taken_for_a_second_import():
+    from hertzforge.core.derivation import DerivationRecord
+    from hertzforge.service.ops_specify_names import twin_of
+
+    project = hz.Project()
+    project.add('Climb', history())
+    project.add('Climb Screened', history())
+    assert twin_of(project, 'Climb') == 'Climb Screened'
+    project.add('Record', DerivationRecord('Life', 'Ascent'))
+    project.append_step('Record', 'screen', 'project.screen_data', {}, {},
+                        ['Climb'], ['Climb Screened'])
+    assert twin_of(project, 'Climb') == ''
+
+
 def imported_again(state, path):
     return projects.import_file(state, {'path': str(path)})
+
+
+def test_a_channel_table_like_another_is_not_said_to_be_brought_in_twice():
+    from hertzforge.core.channel_table import ChannelTable
+
+    project = hz.Project('Runs')
+    for name in ('Channel Table', 'Channel Table (2)'):
+        project[name] = ChannelTable({'channel': [1], 'node': ['101'], 'direction': ['Z+'], 'unit': ['g']})
+    assert projects.again_notes(project, ['Channel Table (2)']) == []
+
+
+def test_what_an_import_says_leads_with_what_to_look_at(tmp_path):
+    path = tmp_path / 'broken.csv'
+    rows = ''.join(f'{k / 4096:.8f},{(k * 37) % 11}\n' for k in range(400))
+    path.write_text('foo;;bar"baz,,\n' + rows)
+    service = Service()
+    connection = Connection(service, None)
+
+    async def go():
+        await connection.project_request('project.import', {'path': str(path)})
+        return (await connection.project_request('project.import', {'path': str(path)}))['notes']
+
+    try:
+        notes = asyncio.run(go())
+    finally:
+        service.close()
+    assert 'the same file, byte for byte' in notes[0]
+    assert 'line 1 was left out' in notes[1]
+    assert 'to within the rounding' in notes[-1] or 'within that rounding' in notes[-1]
 
 
 def test_the_import_request_answers_that_the_file_came_in_before(tmp_path):

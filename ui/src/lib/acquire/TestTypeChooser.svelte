@@ -373,6 +373,13 @@
 		}
 	}
 
+	/* six to a row where they fit, so that the single-output tests take one and every test is seen at once */
+	@media (min-width: 1360px) {
+		.cards {
+			grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+		}
+	}
+
 	@media (max-width: 760px) {
 		.chooser {
 			padding: var(--sp-4) var(--sp-3) var(--sp-5);

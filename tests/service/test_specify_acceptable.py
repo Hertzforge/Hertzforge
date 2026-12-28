@@ -15,7 +15,8 @@ from .test_specify_stale_products import made, routes
 
 #: nobody can accept one of these, in any state
 NEVER = {'environment_missing', 'event_missing', 'agent_chose', 'screened_since', 'step_stale',
-         'record_changed', 'input_blocked', 'unit_not_stated'}
+         'record_changed', 'input_blocked', 'unit_not_stated', 'source_added', 'source_unread',
+         'mark_outside'}
 #: nor these, but for the state of them that says who answers for the change
 AT_TIMES = {'product_changed', 'model_changed', 'steps_stale'}
 

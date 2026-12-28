@@ -52,7 +52,7 @@
    "compute_s": 0
   },
   "identification": {
-   "nfft": 256,
+   "nfft": 1024,
    "review": false
   },
   "limits": {
@@ -219,6 +219,10 @@
     "value": 3
    },
    {
+    "path": "identification.nfft",
+    "value": 1024
+   },
+   {
     "path": "envelope.per_band",
     "value": null
    },
@@ -267,6 +271,13 @@
      "No derivation made this object as it is now, so it states no levels, times, number of shocks or sweeps of its own"
     ],
     "why": "The draft keeps its own schedule, and a title you typed"
+   },
+   {
+    "label": "Drive in volts",
+    "lines": [
+     "Not known until the test article is identified"
+    ],
+    "why": "The run says at its review how many volts full level needs, against your drive abort, before the first pulse"
    }
   ],
   "fields": {
@@ -279,6 +290,7 @@
     "envelope.alarm_db",
     "envelope.per_band.*.abort_db",
     "envelope.per_band.*.alarm_db",
+    "identification.nfft",
     "notes",
     "schedule.levels_db",
     "schedule.max_pulses_per_level",
@@ -305,7 +317,6 @@
     "feasibility.residual_velocity_ips",
     "feasibility.shaker",
     "identification.excitation",
-    "identification.nfft",
     "metadata.*.key",
     "metadata.*.label",
     "metadata.*.value",

@@ -235,7 +235,7 @@ def simulation_plant_frf(project: Any, params: dict[str, Any]) -> list[dict]:
                           'rate they are the ones the simulator plays, which above '
                           f'{plant.last_hz:.6g} Hz is nothing', None, 'warn'))
         return [spectrum, _rows_table(plant, params['table']),
-                v.reading(f'Plant of {params["source"]} on {params["table"]}', rows)]
+                v.reading(f'Structure of {params["source"]} on {params["table"]}', rows)]
     if plant.last_hz < 0.5 * rate:
         rows.append(v.row('Above', f'no response above {plant.last_hz:.6g} Hz, the last line '
                           f'of the FRFs; the run reaches {0.5 * rate:.6g} Hz', None, 'warn'))
@@ -248,7 +248,7 @@ def simulation_plant_frf(project: Any, params: dict[str, Any]) -> list[dict]:
     else:
         rows.append(v.row('Played', f'all {taps / rate:.4g} s the lines hold', None, 'info'))
     return [spectrum, _rows_table(plant, params['table']),
-            v.reading(f'Plant of {params["source"]} on {params["table"]}', rows)]
+            v.reading(f'Structure of {params["source"]} on {params["table"]}', rows)]
 
 
 def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -284,8 +284,8 @@ def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
                           'response away from it bends toward half the sample rate; name a '
                           'band to fit the modes over it', None, 'info'))
     else:
-        rows.append(v.row('Filter', f'fitted to {plant.band_hz:g} Hz; above it the plant is '
-                          'not held to these FRFs', None,
+        rows.append(v.row('Filter', f'fitted to {plant.band_hz:g} Hz; above it the structure '
+                          'is not held to these FRFs', None,
                           'warn' if top > plant.band_hz else 'info'))
     if plant.softening is not None:
         rows.append(v.row('Softening', f'{plant.softens()}; these are its FRFs before any mode '
@@ -294,7 +294,7 @@ def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Note', "these are the structure's FRFs; with the run's sample rate "
                           'they are the ones the simulator plays, and a mode at or above half '
                           'of it is refused', None, 'warn'))
-    return [spectrum, table, v.reading(f'Plant of {params["source"]} on {params["table"]}', rows)]
+    return [spectrum, table, v.reading(f'Structure of {params["source"]} on {params["table"]}', rows)]
 
 
 #: where plant files are written, made on first use and removed at exit: the control service
@@ -330,18 +330,18 @@ def plant_file(project: Any, params: dict[str, Any]) -> dict[str, Any]:
 
 OPERATIONS = (
     Operation(
-        id='project.simulation_plant', title='Simulation Plant', workspace='simulate',
-        summary='A shape set at a channel table\'s rows as the plant a simulated test runs '
+        id='project.simulation_plant', title='Simulated Structure', workspace='simulate',
+        summary='A shape set at a channel table\'s rows as the structure a simulated test runs '
                 'on: the table\'s Drive rows drive it, in volts, and its other rows read it. '
-                'Shows the plant\'s rows, the FRFs it will play and what was changed in the '
+                'Shows the structure\'s rows, the FRFs it will play and what was changed in the '
                 'set to make it.',
         params=PARAMS, outputs=('spectrum', 'table', 'reading'), run=simulation_plant),
     Operation(
-        id='project.simulation_plant_frf', title='Simulation Plant from FRFs',
+        id='project.simulation_plant_frf', title='Simulated Structure from FRFs',
         workspace='simulate',
-        summary='A set of FRFs at a channel table\'s rows as the plant a simulated test runs '
+        summary='A set of FRFs at a channel table\'s rows as the structure a simulated test runs '
                 'on: the table\'s Drive rows drive it, in volts, and its other rows read the '
-                'FRFs of their own quantity at their DOFs. Shows the plant\'s rows, the FRFs '
+                'FRFs of their own quantity at their DOFs. Shows the structure\'s rows, the FRFs '
                 'it will play and what the simulator plays of them.',
         params=FRF_PARAMS, outputs=('spectrum', 'table', 'reading'),
         run=simulation_plant_frf),

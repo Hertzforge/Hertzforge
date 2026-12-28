@@ -393,7 +393,8 @@ def _said_as_preview(views: list[dict[str, Any]], units: Any) -> list[dict[str, 
 #: hold gigabytes, so it is let go after this.
 KEPT_S = 600.0
 #: the same for a page that went away (close code 1001): a reload comes back within seconds and
-#: a closed tab never does, and the two say the same, so this is as long as a reload may take
+#: a closed tab never does, and the two say the same, so this is as long as a reload may take.
+#: Its recovery copy is offered to any other page from the first (`recovery.Aside.left`)
 RELOAD_S = 60.0
 
 #: the keepalive: the service pings each browser this often and drops one that has not answered
@@ -417,6 +418,8 @@ class Kept:
     person: str = ''
     #: how long it is held, seconds; `KEPT_S` when not given
     held_s: float | None = None
+    #: what still writes the last change to the recovery copy
+    writing: asyncio.Task | None = None
 
     @property
     def over(self) -> bool:
@@ -483,6 +486,7 @@ class Service:
         """Hold a project whose connection ended, for its session to claim."""
         self.let_go()
         self.kept[session] = kept
+        recovery.Aside.left.add(kept.aside.id)
         with contextlib.suppress(RuntimeError):
             held = KEPT_S if kept.held_s is None else kept.held_s
             asyncio.get_running_loop().call_later(held + 1.0, self.let_go)
@@ -490,7 +494,24 @@ class Service:
     def claim(self, session: str) -> Kept | None:
         """The project held for `session`, now no longer held; None when there is none."""
         self.let_go()
-        return self.kept.pop(session, None)
+        kept = self.kept.pop(session, None)
+        if kept is not None:
+            recovery.Aside.left.discard(kept.aside.id)
+        return kept
+
+    async def kept_written(self) -> None:
+        """Return once the copies of the projects held for a page are written to their last change,
+        so a page opened as another closes is offered its work."""
+        writing = {kept.writing for kept in self.kept.values()
+                   if kept.writing is not None and not kept.writing.done()}
+        if writing:
+            await asyncio.wait(writing)
+
+    def taken(self, ident: Any) -> None:
+        """Another page takes or discards the recovery copy `ident` of a project held here: it is
+        held for its own page no longer."""
+        for session in [s for s, kept in self.kept.items() if kept.aside.id == ident]:
+            self.kept.pop(session).end()
 
     def let_go(self) -> None:
         """Let go of every project held longer than it is to be."""
@@ -949,14 +970,18 @@ class Connection:
                     **({'recovery': left} if left else {})}
         if method == 'project.recovery':
             _only(params, (), method)
+            await self.service.kept_written()
             return {'copies': await call(acting.running_as, self._asker(), recovery.found)}
         if method == 'project.recover':
             _only(params, ('id', 'action'), method)
-            if params.get('action') == 'discard':
+            if params.get('action') not in ('restore', 'discard'):
+                raise bad_request('project.recover "action" is "restore" or "discard"')
+            # one it may not have, or that is not there, is refused with nothing let go of
+            await call(acting.running_as, self._asker(), recovery.offered, params)
+            self.service.taken(params['id'])
+            if params['action'] == 'discard':
                 await call(acting.running_as, self._asker(), recovery.discard, params)
                 return {'project': projects.summary(self.project)}
-            if params.get('action') != 'restore':
-                raise bad_request('project.recover "action" is "restore" or "discard"')
             restored, aside = await call(acting.running_as, self._asker(), recovery.restore, params)
             self.page._aside.let_go()
             self.project, self.page._aside, self.fit = restored, aside, None
@@ -990,9 +1015,10 @@ class Connection:
             read: list[str] = []
             added = (await self._edited(EDIT_TITLES[method], projects.import_file, params,
                                         report, received, read))[1]
-            notes = [*await call(projects.again_notes, self.project.project, added),
-                     *projects.origin_notes(self.project.project, added), *read,
-                     *projects.unit_notes(self.project.project, added, read)]
+            look, routine = projects.first_to_look_at(read)
+            notes = [*await call(projects.again_notes, self.project.project, added), *look,
+                     *projects.unit_notes(self.project.project, added, read),
+                     *projects.origin_notes(self.project.project, added), *routine]
             return {'added': added, 'project': projects.summary(self.project),
                     **({'notes': notes} if notes else {})}
         if method == 'project.rests_on':
@@ -1005,7 +1031,7 @@ class Connection:
                  'project.duplicate': (projects.duplicate, ('names',)),
                  'project.refresh': (projects.refresh, ('names',))}
         if method == 'project.setups':
-            _only(params, (), method)
+            _only(params, ('origin',), method)
             return await call(projects.setups, self.project, params)
         if method == 'project.save_setup':
             _only(params, ('name', 'setup', 'replace'), method)
@@ -1407,9 +1433,11 @@ class Connection:
                 'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
         _only(params, keys[method], method)
         call = self.service.in_worker
-        if method in CHANGES:
-            self.set_aside()
         async with self.project_lock:
+            if method in CHANGES:
+                # asked for with the project held, so a copy that waited before this has not been
+                # written yet and is not taken for the one with this change in it
+                self.set_aside()
             project = self.project.project
             if method == 'report.templates':
                 return await call(reports.templates, project, params)
@@ -1442,9 +1470,9 @@ class Connection:
     @property
     def system(self) -> Any:
         """The `UnitSystem` this connection draws in."""
-        from hertzforge.units import SYSTEMS
+        from hertzforge.units import as_read
 
-        return SYSTEMS[self.units]
+        return as_read(self.units)
 
     def fit_state(self, fit: fitting.Fit) -> dict[str, Any]:
         """The fit's state with its CMIF drawn in this connection's units."""
@@ -1577,13 +1605,14 @@ class Connection:
             if self.session is not None and why_closed(self.socket) is not None:
                 # broken off, not closed by its page: the page reconnects and claims it
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
-                                                     time.monotonic(), self._aside, self.person))
+                                                     time.monotonic(), self._aside, self.person,
+                                                     writing=self._writing))
                 self.kept = True
             elif self.session is not None and went_away(self.socket):
                 # reloaded, or its tab closed: a reload claims it in a moment
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
                                                      time.monotonic(), self._aside, self.person,
-                                                     held_s=RELOAD_S))
+                                                     held_s=RELOAD_S, writing=self._writing))
             else:
                 self.uploads.close()
                 await self._end_aside()

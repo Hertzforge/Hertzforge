@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core.data import DataArray, TimeHistory, channel_quantities
+from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.environment import UNIT_NOT_STATED as NOT_STATED
 from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.person_name import named
@@ -162,12 +163,15 @@ def twin_of(project: Any, name: str) -> str:
     same samples on the same channels is the same, whatever a reader wrote beside it of the file
     it came in."""
     obj = project[name]
+    # what a step of a derivation made of it, unchanged, was brought in by nobody
+    made = {each['name'] for record in project.values() if isinstance(record, DerivationRecord)
+            for step in record.steps for each in step['produced']}
     if isinstance(obj, DataArray):
         return next((other for other, held in project.items() if other != name
-                     and type(held) is type(obj) and _same_samples(held, obj)), '')
+                     and other not in made and type(held) is type(obj) and _same_samples(held, obj)), '')
     digest = content_hash(obj)
     return next((other for other, held in project.items() if other != name
-                 and type(held) is type(obj)
+                 and other not in made and type(held) is type(obj)
                  and getattr(held, 'num_records', 0) == getattr(obj, 'num_records', 0)
                  and content_hash(held) == digest), '')
 
@@ -269,7 +273,7 @@ def import_files(project: Any, params: Mapping[str, Any]) -> list[dict]:
     """`project.import_files`: each file imported, and what it holds named for the file."""
     from hertzforge.io import wav
 
-    from .projects import _unread, again_notes
+    from .projects import _unread, again_notes, first_to_look_at
 
     paths, left = _files(params['paths'])
     rows, notes, scales, bad = [], [], [], []
@@ -302,14 +306,16 @@ def import_files(project: Any, params: Mapping[str, Any]) -> list[dict]:
     if not rows:
         raise refused(' '.join(f'{name}: {why.rstrip(".")}.' for name, why in bad))
     good = len(paths) - len(bad)
+    look, routine = first_to_look_at(notes)
     of = f' of {len(paths)}' if bad else ''
     return [v.table(f'{good}{of} file{"s" * (len(paths) != 1)} imported',
                     ('File', 'Object', 'States its unit'), rows),
             *([v.table(f'{count_of(len(bad), "file")} not imported', ('File', 'Why'), bad)]
               if bad else []),
-            *([v.reading('Look at this', [
-                *(v.row('Note', each, None, 'info') for each in scales), *v.notes(notes)])]
-              if scales or notes else [])]
+            *([v.reading('Look at this', v.notes(look))] if look else []),
+            *([v.reading('How the files were read', [
+                *(v.row('Note', each, None, 'info') for each in scales), *v.notes(routine)])]
+              if scales or routine else [])]
 
 
 OPERATIONS = all_whole((
@@ -329,7 +335,8 @@ OPERATIONS = all_whole((
                 'them. What a file holds is named for the file. One that cannot be read is named '
                 'with why, and the others come in. Rows missing from a text file are kept as '
                 'missing samples.',
-        params=(Param('paths', 'Files or folders, one to a line', 'string', multiline=True),
+        params=(Param('paths', 'Files or folders, one to a line', 'string', multiline=True,
+                      path=True),
                 Param('full_scale', 'Full scale of a WAV, with its unit', 'string', default='',
                       reads='a number and its unit, such as 50 g, or one for each channel with '
                             'commas between; blank to leave shares of full scale')),

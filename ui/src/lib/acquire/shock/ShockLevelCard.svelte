@@ -75,7 +75,7 @@
 			<div><dt>Measured</dt><dd class="num">{last.peak_g === null ? '-' : `${formatNumber(last.peak_g, 4)} g`}</dd></div>
 			<div><dt>Error</dt><dd class="num">{last.error_pct === null ? '-' : `${formatNumber(last.error_pct, 3)}%`}</dd></div>
 			<div><dt>Velocity change</dt><dd class="num">{last.velocity_change_ips === null ? '-' : `${readOut(last.velocity_change_ips, 'in/s')}`}</dd></div>
-			<div><dt>Drive</dt><dd class="num">{formatNumber(last.drive_vpk, 4)} V pk{#if last.limit_scale < 1}<span class="sub"> scaled to {formatNumber(last.limit_scale * 100, 3)}%</span>{/if}</dd></div>
+			<div><dt>Drive</dt><dd class="num">{formatNumber(last.drive_vpk, 4)} V pk{#if last.limit_scale < 1}<span class="sub">{` scaled to ${formatNumber(last.limit_scale * 100, 3)}%`}</span>{/if}</dd></div>
 			<div><dt>Level</dt><dd class="num">{db(last.commanded_db)}</dd></div>
 		</dl>
 		{#if last.verdicts}

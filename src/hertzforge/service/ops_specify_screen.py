@@ -21,7 +21,12 @@ import numpy as np
 from hertzforge.core import screen_record as kept
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import TimeHistory
-from hertzforge.core.derivation import DerivationRecord, being_replayed
+from hertzforge.core.derivation import (
+    DerivationRecord,
+    being_replayed,
+    made_from,
+    sources_left,
+)
 from hertzforge.core.environment import KINDS, Environment, content_hash
 from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.kurtosis import frame_kurtosis
@@ -513,7 +518,7 @@ def _found_rows(held: Mapping[str, Any]) -> list[list[str]]:
 
 
 _FOUND = ('Finding', 'What', 'Channel', 'Measured', 'Where', 'Default action', 'Also allowed',
-          'State', 'Effect', 'Count')
+          'State', 'Effect', 'Times found')
 
 
 def _found(name: str, held: Mapping[str, Any]) -> dict[str, Any]:
@@ -538,7 +543,7 @@ def _said_of_several(screened: Sequence[tuple[str, Mapping[str, Any], str | None
         for each in held['skipped']:
             unread.setdefault(each, []).append(name)
     views = [v.table('Screened', ('Record', 'Read as', 'Data', 'Valid in every channel [%]',
-                                  'Findings', 'Waiting for an answer', 'Left out', 'Count'),
+                                  'Findings', 'Waiting for an answer', 'Left out', 'Records'),
                      [[first_few(names, 'records'), *facts, str(len(names))]
                       for facts, names in alike.items()])]
     if found:
@@ -671,7 +676,9 @@ class _Before:
         if held is None:
             if acting.agent() is not None and (carried or acts or not by_agent):
                 raise refused(f'{copy}, which holds what a person found and decided, is not as '
-                              f'{derivation} left it; a person screens it again', 'person_only')
+                              f'{derivation} left it; a person screens it again. Tell the person: '
+                              'that the copy changed, and that they screen it again with Screen '
+                              'Data', 'person_only')
             return
         self.found = (carried or []) if by_agent else [
             each for _number, each in kept.in_force(held)]
@@ -774,12 +781,15 @@ def _label_of(project: Any, derivation: str, name: str) -> str | None:
 def _screened_with(project: Any, derivation: str, names: list[str]) -> tuple[list[str], list[str]]:
     """The records to screen, with those an earlier step screened together with one of them: that
     step is done again whole, for two that stand would each say something of one record. And a note
-    of any it adds. A record that is gone leaves its step as it is."""
+    of any it adds. A record that is gone leaves its step as it is, and one that was taken out of
+    the event since is not screened again."""
     record, out = project[derivation], list(names)
     for step in record.steps:
         if step['operation'] != SCREEN or step.get('by_hand'):
             continue
-        read = [record.aliases.get(each['name'], each['name']) for each in step['reads']]
+        left = sources_left(project, record, step)
+        read = [record.aliases.get(each['name'], each['name']) for each in step['reads']
+                if each['name'] not in left]
         if set(read) & set(out) and all(each in project for each in read):
             out += [each for each in dict.fromkeys(read) if each not in out]
     more = out[len(names):]
@@ -791,16 +801,31 @@ def _screened_with(project: Any, derivation: str, names: list[str]) -> tuple[lis
 
 def _screens_before(project: Any, derivation: str, names: Sequence[str]
                     ) -> tuple[list[int], list[int]]:
-    """The steps, from 0, that screened these records and no other, and those that acted on a
-    finding of the copies they made."""
+    """The steps, from 0, that screened these records and no other the event still has, and those
+    that acted on a finding of the copies they made."""
     record = project[derivation]
     steps, called = record.steps, record.aliases
     live = [k for k, step in enumerate(steps) if step['operation'] == SCREEN
             and not step.get('by_hand')
-            and {called.get(each['name'], each['name']) for each in step['reads']} <= set(names)]
+            and {called.get(each['name'], each['name']) for each in step['reads']}
+            - {called.get(each, each) for each in sources_left(project, record, step)}
+            <= set(names)]
     copies = {entry['name'] for k in live for entry in steps[k]['produced']}
     return live, [k for k, step in enumerate(steps) if step['operation'] == APPLY
                   and not step.get('by_hand') and step['reads'][0]['name'] in copies]
+
+
+def _acts_on_others(record: DerivationRecord, k: int | None, names: Sequence[str]) -> list[int]:
+    """The steps, from 0, that acted on a finding of a copy step `k` made of a record that is none
+    of these: done again on these alone, it makes no such copy."""
+    steps = record.steps
+    if k is None or k >= len(steps):
+        return []
+    copies = {entry['name'] for at, entry in enumerate(steps[k]['produced'])
+              if not {record.aliases.get(each, each) for each in made_from(steps[k], at)}
+              & set(names)}
+    return [j for j, step in enumerate(steps) if step['operation'] == APPLY
+            and not step.get('by_hand') and step['reads'][0]['name'] in copies]
 
 
 def screen_data(project: Any, params: Resolved) -> list[dict]:
@@ -826,9 +851,13 @@ def _screen_data(project: Any, params: Resolved) -> list[dict]:
             params = params.with_values({**params, 'source': names[0],
                                          'more': '\n'.join(names[1:])})
         earlier = _screens_before(project, derivation, names)
+    elif derivation and being_replayed() is None:
+        earlier = [], _acts_on_others(project[derivation], asked_again(), names)
     if params['afresh'] and derivation and acting.agent() is not None:
         raise refused('screening afresh drops what a person stated and decided, and is a '
-                      'person\'s alone', 'person_only')
+                      'person\'s alone; screen again without afresh, which keeps it. Tell the '
+                      'person: what you would have dropped and why, and that they screen it afresh '
+                      'with Screen Data', 'person_only')
     before = {} if params['afresh'] else {name: _Before(project, derivation, name)
                                           for name in names}
     stated, chosen, said_kept = _stated(before, params)
@@ -969,6 +998,11 @@ def suggested_corner(samples: int, rate: float, signal: str, highest: float) -> 
     return corner, why
 
 
+def _decider(chosen: Mapping[str, Any]) -> str:
+    who = chosen.get('action', {})
+    return f'agent {who.get("name", "")}'.strip() if who.get('by') == 'agent' else 'a person'
+
+
 def _decided_again(project: Any, params: Resolved, name: str, given: Mapping[str, Any],
                    who: Mapping[str, Any], findings: Sequence[Mapping[str, Any]],
                    instead: int | None = None) -> tuple[list[dict], list[str]]:
@@ -991,7 +1025,7 @@ def _decided_again(project: Any, params: Resolved, name: str, given: Mapping[str
         # a step of its own: what is said of the screening it follows is not said of it
         with by_rules('', {}), doing_again(instead):
             return apply_action(project, again, dict(who)), [*notes, (
-                f'Done again on {name}, as a person decided: {_action(given["action"])}.')]
+                f'Done again on {name}, as {_decider(who)} decided: {_action(given["action"])}.')]
     except ProtocolError as error:
         if project[name] is not as_screened:
             with in_place_of(project, [name]):
@@ -1051,7 +1085,9 @@ class _Work:
                           f', not {_action(action)}')
         if finding.person_only and acting.agent() is not None and not self.decided:
             raise refused(f'finding {number}, {finding.title.lower()}, is a person\'s to settle: '
-                          'no default does', 'person_only')
+                          'no default does. Tell the person: the finding word for word and the '
+                          'action you recommend, and that they settle it with Apply Action',
+                          'person_only')
         if held.get('done'):
             raise refused(f'finding {number} was settled by {_action(held["action"])}, which '
                           'changed the record; screen the record again, afresh, to undo it')
@@ -1436,15 +1472,20 @@ def _as_read(history: TimeHistory) -> tuple[Any, ...]:
             repr(kept.bands_of(screen)))
 
 
-def _said_why(params: Mapping[str, Any]) -> list[str]:
-    """Who decided it and why, as they typed it."""
+def _said_why(params: Mapping[str, Any], chosen: Mapping[str, Mapping[str, Any]] | None = None
+              ) -> list[str]:
+    """Who decided it and why, as they typed it. `chosen` is who chose each value of an action
+    decided before, which a new screen does again: whoever runs that screen decided nothing."""
+    agent, why = acting.agent(), params['why'].strip()
+    before = None if chosen is None else chosen.get('action', {})
     # an agent is named as itself, whatever it sends
-    by, why = acting.agent() or params['by'].strip(), params['why'].strip()
-    if acting.agent() is not None and not why:
-        return []
-    if not by and not why:
-        return []
-    return [f'{"Decided by " + by if by else "Decided"}{": " + why if why else ""}.']
+    theirs = agent if before is None else before.get('name') if before.get('by') == 'agent' else None
+    by = theirs or params['by'].strip() or (before or {}).get('name', '')
+    said = [f'{"Decided by " + by if by else "Decided"}{": " + why if why else ""}.'] \
+        if why or by and not theirs else []
+    if before is not None and agent is not None:
+        said.append(f'Done again by agent {agent}, which screened the record again.')
+    return said
 
 
 def apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None = None
@@ -1486,7 +1527,7 @@ def _apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None)
                                 f'{name!r} is not replayable'):
             project[name] = made
         step.produced.append(name)
-        step.note = joined([*work.notes, *_said_why(params)])
+        step.note = joined([*work.notes, *_said_why(params, chosen)])
         step.quality.append({**_judged(name, work.held, made.source, _labels(made)),
                              'repairs': [each.as_dict() for each in work.made],
                              **({'findings': [replace(each, record_name=name).as_dict()
@@ -1501,7 +1542,9 @@ def _apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None)
         done.append(v.table('Found while repairing', ('Finding', 'What can be done'), [
             (each.describe(), as_one(ways_out(each))) for each in work.found]))
     if work.notes:
-        done.append(v.reading('Notes', v.notes(work.notes, 'warn')))
+        done.append(v.reading('Notes', [
+            row for note in work.notes
+            for row in v.notes([note], 'info' if note.startswith('Settled ') else 'warn')]))
     return [*done, *_said_of_screen(
         name, work.held, _label_of(project, params['derivation'], name)),
         *_read_filled(name, made, work.read)]
@@ -2109,7 +2152,9 @@ def _becomes(read: _Read) -> list[str]:
     if read.screen is None:
         return ['Not screened, so nothing is known of its level or its peaks.']
     kinds = {each['kind'] for _number, each in kept.in_force(read.screen)
-             if each['channel'] is None or each['channel'] in read.channels}
+             if (each['channel'] is None or each['channel'] in read.channels)
+             # peaks that were masked are in no average
+             and (each['kind'], each['action']) != ('kurtosis', 'mask')}
     said = []
     if 'unsteady' in kinds:
         said.append('Its level is not steady: split it into events, or take the maximax.')
@@ -2203,7 +2248,7 @@ _AS_CALLED = (f'For a random event, cross terms are made for 2 to {MATRIX_CHANNE
               'for more: choose the cross-spectral matrix for a record of more channels that a '
               'test of several shakers is to read.')
 RECORD = Param('source', 'Record', 'enum', options_from='objects:time_history', default='')
-MORE = Param('more', 'With', 'string', default='')
+MORE = Param('more', 'With (blank: the first alone)', 'string', default='')
 SCREENED = Param('data', 'Screened record', 'enum', options_from='objects:time_history')
 
 #: the kinds of event a shock's questions are of, and the others
@@ -2223,15 +2268,15 @@ OPERATIONS = all_whole((
                 Param('signal', 'Read as', 'enum', default='', options=(
                     Option('', 'By the event\'s kind'),
                     *(Option(key, label) for key, label in SIGNAL_LABELS.items()))),
-                Param('lowest_hz', 'Lowest frequency of interest', 'number', unit='Hz',
+                Param('lowest_hz', 'Lowest frequency of interest (0: not given)', 'number', unit='Hz',
                       default=0.0, min=0.0),
-                Param('highest_hz', 'Highest frequency of a shock', 'number', unit='Hz',
+                Param('highest_hz', 'Highest frequency of a shock (0: a tenth of the sample rate)', 'number', unit='Hz',
                       default=0.0, min=0.0, event_kinds=_SHOCK),
-                Param('quiet_from_s', 'Quiet from', 'number', unit='s', default=0.0),
-                Param('quiet_to_s', 'Quiet to', 'number', unit='s', default=0.0),
-                Param('full_scale', 'Range either way', 'number', default=0.0, min=0.0,
+                Param('quiet_from_s', 'Quiet from (0: none named)', 'number', unit='s', default=0.0),
+                Param('quiet_to_s', 'Quiet to (0: none named)', 'number', unit='s', default=0.0),
+                Param('full_scale', 'Range either way (0: not given)', 'number', default=0.0, min=0.0,
                       unit='m/s²', quantity='acceleration'),
-                Param('interval_s', 'Sample interval, if stated', 'number', unit='s',
+                Param('interval_s', 'Sample interval (0: as recorded)', 'number', unit='s',
                       default=0.0, min=0.0),
                 Param('shared', 'Channels with one signal ("1Z+, 2Z+" to a line)', 'string',
                       default='', multiline=True, columns=(
@@ -2255,7 +2300,7 @@ OPERATIONS = all_whole((
                 'high-pass, leave as it is, or leave the channel or the record out. A repair '
                 'clears no mark it did not repair. A pyroshock takes only a high-pass, and no '
                 'shock takes one over its ceiling.',
-        params=(SCREENED, Param('findings', 'Findings', 'string'),
+        params=(SCREENED, Param('findings', 'Findings, by their numbers', 'string'),
                 Param('action', 'Action', 'enum', options=tuple(
                     Option(key, label) for key, label in ACTION_LABELS.items())),
                 Param('corner_hz', 'High-pass corner (0: the one suggested)', 'number',

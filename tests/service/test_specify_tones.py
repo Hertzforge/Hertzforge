@@ -136,12 +136,16 @@ def kinds_of(step):
 # ---- found, and given a class -----------------------------------------------------------------
 
 
-def test_each_candidate_comes_with_its_evidence_and_waits_for_a_class(project, validate):
+def test_a_tone_all_tests_agree_on_takes_its_class_as_a_stated_assumption(project, validate):
     views = run(project, 'project.find_tones', **BOTH)
     wire_views(views, validate)
     rows = table(views, 'Candidates')['rows']
     assert [(row[0], row[2], row[3]) for row in rows] == [
-        ('A', 'sine', 'undecided'), ('B', 'narrowband', 'undecided')]
+        ('A', 'sine', 'sine'), ('B', 'narrowband', 'narrowband')]
+    # the line of each at the top says what the tests say, and that nobody chose it
+    (first_said,) = [each for each in views if each.get('title') == 'Tones']
+    assert [row['label'].partition(', ')[2] for row in first_said['rows']] == [
+        'sine, assumed from its tests', 'narrowband, assumed from its tests']
     assert all(word in rows[0][4] for word in ('width', 'kurtosis', 'spread'))
     assert rows[0][8] == '2 of 2', 'one tone, matched over the records'
     # the marks are letters on the plot
@@ -157,12 +161,74 @@ def test_each_candidate_comes_with_its_evidence_and_waits_for_a_class(project, v
     assert first['share_used'] == 1.0 and first['frames'] == project['Run 1'].averaging.frames
     assert [each['suggested'] for each in first['candidates']] == ['sine', 'narrowband']
     assert step['presets'][0]['reference'] == ''
-    # the finding that holds an issue: only a person settles it, by another run with the classes
+    # nothing is held up, and the record says whose class it is and what it rests on
     (held,) = first['findings']
+    found = SpecifyFinding.from_dict(held)
+    assert found.kind == 'tones_assumed' and not found.person_only
+    assert "the software's suggestion" in found.effect and found.describe() in notes(views)
+    assert found.effect.count('width') == found.effect.count('spread') == 2
+    assert 'weak' not in found.effect and 'not reliable' not in found.effect
+    assert all(each['assumed'] for each in first['candidates'])
+    # a person overrules one, and only the other is still assumed
+    run(project, 'project.find_tones', classes='406: not a tone', **BOTH)
+    (held,) = project['Record'].steps[-1]['quality'][0]['findings']
+    assert '101 Hz' in held['effect'] and '406 Hz' not in held['effect']
+
+
+def test_a_tone_whose_tests_disagree_waits_for_a_person():
+    p = moving()          # steady in amplitude, and wider than one line
+    given = {'source': 'Run', 'derivation': 'Record'}
+    run(p, 'project.find_tones', **given)
+    (held,) = p['Record'].steps[-1]['quality'][0]['findings']
     found = SpecifyFinding.from_dict(held)
     assert found.kind == 'tones_undecided' and found.person_only
     assert 'run Find Tones again with a class for each' in found.effect
-    assert found.details['count'] == 2 and found.describe() in notes(views)
+    with pytest.raises(ProtocolError, match='where its tests disagree: give a class for 153 Hz'):
+        run(p, 'project.lift_tones', **given)
+    run(p, 'project.lift_tones', classes='153: sine', **given)
+    assert 'Tones of Run' in p and 'tones_assumed' not in kinds_of(p['Record'].steps[-1])
+
+
+@pytest.mark.parametrize(('seconds', 'amplitude', 'weak', 'unreliable'), [
+    # looks at a band of random 0.1 Hz wide: 0.8 in 8 s, 1.2 in 12 s
+    (8, 3.0, True, False), (12, 3.0, False, False),
+    # by hand, in 4 Hz of a floor of 0.01: rms 0.2, and a sine's is its amplitude over root two,
+    # so 0.5 is 1.77 times it and 1.0 is 3.54 times
+    (30, 0.5, False, True), (30, 1.0, False, False)])
+def test_a_class_on_weak_evidence_says_so(seconds, amplitude, weak, unreliable):
+    x = (noise(4) + amplitude * np.sin(2 * np.pi * 100.0 * T))[..., :int(seconds * FS)]
+    p = lived(('Run', history(x)))
+    run(p, 'project.find_tones', source='Run', derivation='Record')
+    (held,) = p['Record'].steps[-1]['quality'][0]['findings']
+    assert held['kind'] == 'tones_assumed'
+    assert ('weak evidence of a sine' in held['effect']) == weak
+    assert ('not reliable' in held['effect']) == unreliable
+
+
+def test_a_level_the_spectrum_does_not_give_is_not_cautioned_about():
+    quiet = noise(4) + 0.5 * np.sin(2 * np.pi * 100.0 * T)
+    for x, resolution in ((quiet, 2.0),                 # lines too coarse
+                          (quiet + 0.5 * np.sin(2 * np.pi * 105.0 * T), 0.5)):
+        p = lived(('Run', history(x)))
+        run(p, 'project.find_tones', source='Run', derivation='Record', resolution=resolution)
+        said = [each['effect'] for each in p['Record'].steps[-1]['quality'][0]['findings']
+                if each['kind'] == 'tones_assumed']
+        assert said and ('not reliable' in said[0]) == (resolution == 0.5)
+    # one 2 Hz away reaches into the band, 2 Hz to each side, and one 5 Hz away does not
+    p = lived(('Run', history(quiet + 0.5 * np.sin(2 * np.pi * 102.0 * T))))
+    views = run(p, 'project.find_tones', source='Run', derivation='Record', resolution=0.5)
+    assert len(table(views, 'Candidates')['rows']) == 2 and 'not reliable' not in notes(views)
+
+
+def test_a_step_recorded_before_a_class_was_assumed_is_done_again_as_it_was(project, monkeypatch):
+    run(project, 'project.find_tones', **BOTH)
+    read, work = [], ops._work
+    monkeypatch.setattr(ops, '_work', lambda *a: read.append(work(*a)) or read[-1])
+    assert replay(project, project['Record'])['matches']
+    assert read[-1].classes == ['sine', 'narrowband']
+    del project['Record']._steps[-1]['quality'][0][ops.AGREED]
+    replay(project, project['Record'])
+    assert read[-1].classes == ['undecided', 'undecided']
 
 
 def test_the_numbers_are_the_mathematics_own(project):
@@ -248,9 +314,8 @@ def test_a_moving_tone_is_followed_over_its_range():
 
 def test_an_undecided_tone_is_not_taken_off(project):
     before = list(project)
-    for text in ('', '101: sine', '101: sine; 406: undecided'):
-        with pytest.raises(ProtocolError, match='a person says what each tone is.*40[56]'):
-            run(project, 'project.lift_tones', classes=text, **BOTH)
+    with pytest.raises(ProtocolError, match='a person says what a tone is.*40[56]'):
+        run(project, 'project.lift_tones', classes='101: sine; 406: undecided', **BOTH)
     assert list(project) == before and project['Record'].steps == []
 
 
@@ -564,7 +629,8 @@ def test_the_reference_is_the_conditioned_record_and_seeds_replication(flown, va
                        at_rest=True)
     np.testing.assert_array_equal(made.ordinate, direct.history.ordinate)
     (step,) = flown['Record'].steps
-    assert step['stage'] == 'check_issue' and kinds_of(step) == []
+    # half the sample rate takes the upper half of the noise, and the level with it
+    assert step['stage'] == 'check_issue' and kinds_of(step) == ['level_conditioned']
     entry = step['quality'][0]
     assert entry['share_used'] == pytest.approx(1 / 3, abs=1e-3)
     assert [each['step'] for each in entry['conditioning']] == [
@@ -629,8 +695,8 @@ def test_a_peak_past_the_station_is_a_finding(flown):
                 most_velocity=1e-4, most_displacement=1e-7)
     assert kinds_of(flown['Record'].steps[0]) == [
         'peak_acceleration', 'peak_velocity', 'peak_displacement']
-    assert [row['status'] for row in views[1]['rows'] if row['label'].startswith('Peak')] \
-        == ['fail'] * 3
+    assert [row['status'] for row in views[1]['rows'] if row['label'].startswith('Peak')
+            and 'about the mean' not in row['label']] == ['fail'] * 3
 
 
 # ---- suggestions ------------------------------------------------------------------------------

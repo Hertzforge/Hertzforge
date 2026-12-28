@@ -10,6 +10,7 @@
  * in its own words. Nothing here applies, arms or starts anything.
  */
 
+import { sameKey } from '../setup';
 import { BEFORE_SEED } from '../tableHome';
 import { PROTOCOL, type ChannelRow, type ProjectSummary } from '$lib/protocol/types';
 import { canonical, carried, MODULE_TITLES, vetSetup, type SetupListing, type SetupModule, type SetupOrigin, type TestSetupObject, type Vetting } from './setupFile';
@@ -35,6 +36,8 @@ export interface Note {
 	text: string;
 	/** Of a draft just filled: the run the test had then, '' for none. That nothing is applied is said until it has another. */
 	filledOver?: string;
+	/** What is said after it while the project has not been saved. */
+	unsaved?: string;
 }
 
 /** What is said of a draft just filled, until it is applied. */
@@ -144,6 +147,8 @@ export class SetupFiles {
 	/** The note as it is true now: a setup applied since the draft was filled is not said to be unapplied. */
 	get said(): Note | null {
 		const note = this.note;
+		if (note?.unsaved && this.project.summary?.modified) return { ...note, text: `${note.text} ${note.unsaved}` };
+		if (note?.filledOver !== undefined && this.host.store && (this.host.store as { setupStatus?: string }).setupStatus === 'applied') return { ...note, text: `${note.text} It is identical to the setup the control service holds.` };
 		return note?.filledOver === undefined || (this.runNow && this.runNow !== note.filledOver) ? note : { ...note, text: `${note.text} ${NOT_APPLIED}` };
 	}
 
@@ -216,6 +221,14 @@ export class SetupFiles {
 		}
 	}
 
+	/** The title last put in as the name to save by. */
+	private offered = '';
+	/** Offer the setup's title as the name to save it by, in place of nothing or of the title it had before: a name typed stays. */
+	offerName(title: string): void {
+		if (this.saveName && this.saveName !== this.offered) return;
+		this.saveName = this.offered = title;
+	}
+
 	/** Save the draft's setup into the project under `saveName` (`project.save_setup`). */
 	async save(replace = false): Promise<boolean> {
 		const why = this.saveBlocked;
@@ -236,7 +249,8 @@ export class SetupFiles {
 			table: this.host.table(),
 			title: this.host.title(),
 			notes: this.saveNotes,
-			origin: this.origin.recorded
+			origin: this.origin.recorded,
+			...(this.host.referenceName?.() ? { reference_name: this.host.referenceName() } : {})
 		};
 		this.busy = 'Saving the setup';
 		try {
@@ -244,7 +258,7 @@ export class SetupFiles {
 			this.project.apply(res.project);
 			this.cameFrom({ kind: 'setup', name: res.name, ...carried(setup.origin) });
 			this.replacing = null;
-			this.note = { tone: 'pass', text: `Saved as "${res.name}" in the project. Save the project to keep it.` };
+			this.note = { tone: 'pass', text: `Saved as "${res.name}" in the project.`, unsaved: 'Save the project to keep it.' };
 			await this.refresh();
 			return true;
 		} catch (err) {
@@ -480,6 +494,10 @@ export class SetupFiles {
 		}
 		if (turn !== this.turn) return false;
 		const table = tableToSet(answer, this.host.rows());
+		if (answer.stopped?.length && this.host.tableEdited?.()) {
+			this.refused = `"${name}" was not taken: apply the edited channel table first. A seed is matched to the channel table in use, and the one on Channels has edits that are not applied. Press Apply Table there, or discard the edits, then choose the seed again.`;
+			return false;
+		}
 		if (table) {
 			const rows = this.host.rows() ?? [];
 			this.seedPending = null;
@@ -581,11 +599,35 @@ export class SetupFiles {
 		this.origin.set(origin, this.host.key());
 	}
 
+	/**
+	 * Ask how the specification the draft was seeded from stands in the project now (`project.setups`):
+	 * a later revision may have been issued, or it was changed, since the seed was taken. The draft's
+	 * notes are marked with it, so a setup applied before is to be applied again before its next run.
+	 */
+	async restand(): Promise<void> {
+		const asked = this.origin.origin;
+		if (!this.projectOpen || !asked.standing || !asked.object) return;
+		let now: SetupOrigin | undefined;
+		try {
+			now = (await this.analysis.request<{ origin?: SetupOrigin }>('project.setups', { origin: asked })).origin;
+		} catch {
+			return; // what was said stands until the service answers
+		}
+		// another setup may have come into the draft while it answered
+		if (!now?.standing || this.origin.origin !== asked || (now.standing.state === asked.standing.state && now.standing.words === asked.standing.words)) return;
+		const edited = this.origin.edited;
+		const origin = { ...asked, standing: now.standing };
+		this.host.keepOrigin(origin);
+		this.origin.set(origin, edited ? this.origin.openedKey : this.host.key());
+	}
+
 	private take(p: Pending): boolean {
 		this.pending = null;
+		const was = this.host.key();
 		this.host.fill(p.setup.config, p.setup.table?.rows);
+		if (p.setup.reference_name) this.host.nameReference?.(p.setup.reference_name);
 		this.cameFrom(p.origin);
-		this.note = { tone: 'info', text: `"${p.name}" is in the draft.`, filledOver: this.runNow };
+		this.note = { tone: 'info', text: `"${p.name}" is in the draft${sameKey(was, this.host.key()) ? ', which already held an identical setup' : ''}.`, filledOver: this.runNow };
 		return true;
 	}
 }

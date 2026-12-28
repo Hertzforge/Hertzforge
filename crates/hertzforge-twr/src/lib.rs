@@ -73,7 +73,7 @@ pub use law::LawConfig;
 pub use limits::{FeasibilityCeilings, FeasibilityReport, TwrLimits};
 pub use metrics::{ConvergenceHistory, ConvergenceRecord, ErrorMetrics};
 pub use player::{BackendReferencePlayer, ReferencePlayer, TwrPath};
-pub use reference::{ReferenceWaveform, WaveformError};
+pub use reference::{HighpassEffect, ReferenceWaveform, WaveformError};
 pub use schedule::{RunSchedule, Section, TwrLadderState, TwrLevelSchedule};
 pub use service::config::TwrConfig;
 pub use service::{

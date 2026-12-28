@@ -377,7 +377,7 @@ impl Service {
                 revision,
                 devices,
                 record: self.opts.record.clone(),
-                by: inner.session.client_name(conn.id, &conn.peer),
+                by: inner.session.operator_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -412,7 +412,7 @@ impl Service {
         let (freq, level) = steer_parts(params)?;
         let run = self.running_explorer(conn, "explorer.steer").await?;
         let host = run.host.clone();
-        let ask = run.data.intent_asked(self.sender(conn).await);
+        let ask = run.data.intent_asked(self.operator(conn).await);
         let r = blocking(VERB_WAIT, move || host.steer(freq, level)).await;
         match &r {
             Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
@@ -460,7 +460,7 @@ impl Service {
             })?;
         let run = self.running_explorer(conn, "explorer.sweep").await?;
         let host = run.host.clone();
-        let ask = run.data.intent_asked(self.sender(conn).await);
+        let ask = run.data.intent_asked(self.operator(conn).await);
         let r = blocking(VERB_WAIT, move || host.sweep(direction, rate)).await;
         match &r {
             Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
@@ -483,7 +483,7 @@ impl Service {
     pub(super) async fn explorer_hold(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.running_explorer(conn, "explorer.hold").await?;
         let host = run.host.clone();
-        let ask = run.data.intent_asked(self.sender(conn).await);
+        let ask = run.data.intent_asked(self.operator(conn).await);
         let r = blocking(VERB_WAIT, move || host.hold()).await;
         match &r {
             Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
@@ -508,7 +508,7 @@ impl Service {
             let Some(run) = inner.explorer.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));

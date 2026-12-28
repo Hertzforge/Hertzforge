@@ -15,7 +15,11 @@ where a record belongs is moved aside, and said.
 
 `note` keeps beside those who last saved each project file here, a person or an agent, in
 `<data folder>/station/last_saves`, a small file for each path. An agent never saves over a file a
-person last saved (`a_persons`), and a person who opens one an agent saved is told whose it is."""
+person last saved (`a_persons`), and a person who opens one an agent saved is told whose it is.
+
+Windows refuses for a moment a file that another program replaces or reads, so each read and rename
+here waits (`atomic.once_free`). Where one is refused still, what it would have allowed is not
+allowed: an agent's save is refused, and what a person did in a file an agent opens waits."""
 
 from __future__ import annotations
 
@@ -32,7 +36,7 @@ from typing import Any
 from hertzforge.core.brought_in import acts, waits
 from hertzforge.core.canonical import now
 from hertzforge.core.derivation import DerivationRecord
-from hertzforge.io.atomic import key_of
+from hertzforge.io.atomic import key_of, once_free
 from hertzforge.io.data_folder import data_root
 
 from . import acting, bring_in
@@ -49,16 +53,34 @@ def _record(sha256: str) -> str:
     return os.path.join(data_root(), STATION, 'saves', f'{sha256}.json')
 
 
+def _hashed(path: str) -> str:
+    """The SHA-256 of the file at `path`; '' where it changed meanwhile. An OSError where it cannot
+    be read."""
+    before = once_free(os.stat, path)
+    with once_free(open, path, 'rb') as file:
+        said = hashlib.file_digest(file, 'sha256').hexdigest()
+    return said if _when(before) == _when(once_free(os.stat, path)) else ''
+
+
 def _sha256(path: str) -> str:
     """The SHA-256 of the file at `path`; '' where it cannot be read or changed meanwhile."""
     try:
-        before = os.stat(path)
-        with open(path, 'rb') as file:
-            said = hashlib.file_digest(file, 'sha256').hexdigest()
-        after = os.stat(path)
+        return _hashed(path)
     except OSError:
         return ''
-    return said if _when(before) == _when(after) else ''
+
+
+def _read(record: str, form: str) -> dict[str, Any] | None:
+    """What the record at `record` holds; None where there is none in this form. An OSError where
+    there is one and it cannot be read, which says nothing of what it holds."""
+    if not _is_a_file(record):
+        return None
+    try:
+        with once_free(open, record, encoding='utf-8') as file:
+            held = json.load(file)
+    except (FileNotFoundError, ValueError):
+        return None
+    return held if isinstance(held, dict) and held.get('form') == form else None
 
 
 def _when(found: os.stat_result) -> tuple[int, int, int]:
@@ -68,7 +90,7 @@ def _when(found: os.stat_result) -> tuple[int, int, int]:
 def when(path: str) -> tuple[int, int, int] | None:
     """What tells the file at `path` from another put in its place; None where there is none."""
     try:
-        return _when(os.stat(path))
+        return _when(once_free(os.stat, path))
     except OSError:
         return None
 
@@ -93,7 +115,7 @@ def note(project: Any, path: str) -> dict[str, Any] | None:
         os.makedirs(os.path.dirname(record), exist_ok=True)
         with open(part, 'w', encoding='utf-8') as out:
             json.dump(held, out)
-        os.replace(part, record)
+        once_free(os.replace, part, record)
     except OSError as error:
         log.warning('Who saved the file could not be recorded: %s', type(error).__name__)
         with contextlib.suppress(OSError):
@@ -104,16 +126,16 @@ def note(project: Any, path: str) -> dict[str, Any] | None:
 def last(path: str) -> dict[str, Any] | None:
     """Who last saved the file at `path` as it is now (`note`); None where this station does not
     know, or another program changed it since."""
-    record = _last(path)
-    if not _is_a_file(record):
-        return None
     try:
-        with open(record, encoding='utf-8') as file:
-            held = json.load(file)
-    except (OSError, ValueError):
+        held = _read(_last(path), _LAST)
+        return None if held is None else _of(held, _hashed(path))
+    except OSError:
         return None
-    if not isinstance(held, dict) or held.get('form') != _LAST \
-            or held.get('sha256') != _sha256(path):
+
+
+def _of(held: dict[str, Any], sha256: str) -> dict[str, Any] | None:
+    """Who saved, of a last-save record; None where it is of another file than `sha256`."""
+    if not sha256 or held.get('sha256') != sha256:
         return None
     return {key: str(held.get(key) or '') for key in ('agent', 'name', 'at', 'steps')}
 
@@ -138,10 +160,20 @@ def _own_steps(project: Any, agent: str) -> str:
 OPEN: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
+class Untold(Exception):
+    """Whose a file is could not be found out: it, or a record of it, could not be read."""
+
+
 def a_persons(path: str) -> str:
     """Why the file at `path` is a person's, in words: one has it open at this station, or last
-    saved it here; '' where neither is so."""
-    if not os.path.exists(path):
+    saved it here; '' where neither is so. `Untold` where a read that would say is refused, or the
+    file changes while it is read: neither is an answer that it is nobody's."""
+    try:
+        if not stat.S_ISREG(once_free(os.stat, path).st_mode):
+            return ''                                  # a folder too, which nobody saves over
+    except PermissionError as error:
+        raise Untold from error
+    except (OSError, ValueError):
         return ''
     key = key_of(path)
     for each in list(OPEN):
@@ -149,25 +181,43 @@ def a_persons(path: str) -> str:
         file = None if held is None else held.project.file
         if each.agent is None and each.follows is None and file and key_of(file) == key:
             return f'is open at the station{f" by {each.person}" if each.person else ""}'
-    held = last(path)
+    try:
+        sha256 = _hashed(path)
+        if not sha256:
+            raise Untold
+        said = _read(_last(path), _LAST)
+        held = None if said is None else _of(said, sha256)
+        kept = held is None and _kept(sha256)
+    except FileNotFoundError:
+        return ''
+    except OSError as error:
+        raise Untold from error
     if held is not None and not held['agent']:
         by = held['name'] or 'a person'
         return f'was last saved by {by} at this station'
-    if held is None and _kept(_sha256(path)):
-        return f'was last saved by {saved_by(path) or "a person"} at this station'
-    return ''
+    return f'was last saved by {saved_by(path) or "a person"} at this station' if kept else ''
 
 
 def refuse_a_persons(path: str) -> None:
-    """Refuse an agent the file at `path` where it is a person's (`a_persons`)."""
+    """Refuse an agent the file at `path` where it is a person's (`a_persons`), or may be."""
     agent = acting.agent()
-    if agent is None or not (why := a_persons(path)):
+    if agent is None:
         return
     stem, suffix = os.path.splitext(os.path.basename(path))
-    raise refused(
-        f'{stem}{suffix} {why}, and an agent never saves over a person\'s file, so nothing was '
-        f'written. Save under another name, such as "{stem}, by {agent}{suffix}", and tell the '
-        'person that name and what is new in it', 'persons_file', {'path': path})
+    other = f'"{stem}, by {agent}{suffix}"'
+    try:
+        why = a_persons(path)
+    except Untold:
+        raise refused(
+            f'{stem}{suffix} may be a person\'s file: it, or this station\'s record of who saved '
+            'it, could not be read, as while another program has it open or writes it. An agent '
+            'never saves over a person\'s file, so nothing was written. Try again in a moment, or '
+            f'save under another name, such as {other}', 'persons_file', {'path': path}) from None
+    if why:
+        raise refused(
+            f'{stem}{suffix} {why}, and an agent never saves over a person\'s file, so nothing was '
+            f'written. Save under another name, such as {other}, and tell the '
+            'person that name and what is new in it', 'persons_file', {'path': path})
 
 
 def _saved(project: Any, path: str) -> str:
@@ -184,9 +234,12 @@ def _saved(project: Any, path: str) -> str:
 
 
 def _is_a_file(path: str) -> bool:
-    """Whether a file itself, and no link or folder, is at `path`."""
+    """Whether a file itself, and no link or folder, is at `path`. A PermissionError where the
+    system does not say."""
     try:
-        return stat.S_ISREG(os.lstat(path).st_mode)
+        return stat.S_ISREG(once_free(os.lstat, path).st_mode)
+    except PermissionError:
+        raise
     except OSError:
         return False
 
@@ -212,12 +265,12 @@ def keep(project: Any, path: str) -> None:
             os.fsync(out.fileno())
         if os.path.lexists(record) and not _is_a_file(record):
             aside = f'{record}.{uuid.uuid4().hex}.not-a-record'
-            os.rename(record, aside)
+            once_free(os.rename, record, aside)
             log.warning('Something that is no record stood where one belongs: %s', aside)
             project.file_notes.append(
                 'Another program left something where this station records what a person saved. It '
                 f'was moved aside, to {aside}, and the save is recorded')
-        os.replace(part, record)
+        once_free(os.replace, part, record)
     except OSError as error:
         log.warning('The save could not be recorded as made at this station: %s',
                     type(error).__name__)
@@ -233,7 +286,7 @@ def saved_by(path: str) -> str:
     """The name of the person who saved the file at `path` as it is now, where this station
     recorded it and they gave one; '' otherwise."""
     try:
-        with open(_record(_sha256(path)), encoding='utf-8') as held:
+        with once_free(open, _record(_sha256(path)), encoding='utf-8') as held:
             by = json.load(held)['by']
         return str(by.get('name') or '')
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -241,14 +294,10 @@ def saved_by(path: str) -> str:
 
 
 def _kept(sha256: str) -> bool:
-    if not _is_a_file(_record(sha256)):
-        return False
-    try:
-        with open(_record(sha256), encoding='utf-8') as file:
-            held = json.load(file)
-    except (OSError, ValueError):
-        return False
-    return isinstance(held, dict) and held.get('form') == _FORM and held.get('sha256') == sha256
+    """Whether a person saved the file of this SHA-256 here. An OSError where the record of it
+    cannot be read."""
+    held = _read(_record(sha256), _FORM)
+    return held is not None and held.get('sha256') == sha256
 
 
 def hold(project: Any, path: str, read: tuple[int, int, int] | None) -> list[str]:
@@ -260,7 +309,8 @@ def hold(project: Any, path: str, read: tuple[int, int, int] | None) -> list[str
     held = [name for name, obj in project.items() if acts(obj) and not waits(obj)]
     if not held:
         return []
-    sha256 = _sha256(path)
-    if sha256 and when(path) == read and _kept(sha256):
-        return []
+    with contextlib.suppress(OSError):                 # what cannot be read confirms nothing
+        sha256 = _hashed(path)
+        if sha256 and when(path) == read and _kept(sha256):
+            return []
     return bring_in.said(project, bring_in.marked(project, held, path))

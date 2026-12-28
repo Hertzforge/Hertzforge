@@ -8,7 +8,7 @@ use sds_control::codec::{self, Array, ArrayData, Arrays, Frame};
 use sds_control::random::config::Grid;
 use sds_control::random::subscribe;
 use sds_control::random::view::{
-    Alarm, Inputs, LimitLines, Lines, LiveChannel, RunView, State, StationRef,
+    control_view, Alarm, Inputs, LimitLines, Lines, LiveChannel, RunView, State, StationRef,
 };
 use sds_control::views::{self, Axis, Role, Row, Scale, Series, Status};
 use serde_json::{json, Value};
@@ -311,6 +311,7 @@ fn data_run() -> RunView {
             abort_lo: flat(0.01005),
         })),
         control_psd: Some(std::sync::Arc::new(vec![0.0398, 0.0402, 0.0411, 0.0389])),
+        control_psd_level_db: Some(0.0),
         drive_psd: Some(std::sync::Arc::new(vec![
             0.00021, 0.00025, 0.00031, 0.00028,
         ])),
@@ -615,4 +616,27 @@ fn the_configure_request_parses_and_refusals_carry_a_reason() {
         );
         assert!(error["detail"].is_object(), "{name}: detail");
     }
+}
+
+/// The control curve stays through the shutdown ramp and after the run, and its reference and
+/// bands stay at the level it was measured at.
+#[test]
+fn a_held_control_curve_keeps_the_bands_of_its_own_level() {
+    let bands = |v: &RunView| {
+        let mut arrays = Arrays::default();
+        let shown = control_view(v, &mut arrays);
+        format!("{shown} {arrays:?}")
+    };
+    let mut at_level = data_run();
+    at_level.live_level_db = Some(-6.0);
+    at_level.control_psd_level_db = Some(-6.0);
+    let mut ramping = at_level.clone();
+    ramping.live_level_db = Some(-40.0);
+    let mut over = at_level.clone();
+    over.live_level_db = None;
+    let mut full = at_level.clone();
+    full.control_psd_level_db = Some(0.0);
+    assert_eq!(bands(&at_level), bands(&ramping));
+    assert_eq!(bands(&at_level), bands(&over));
+    assert_ne!(bands(&at_level), bands(&full));
 }

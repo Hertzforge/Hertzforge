@@ -112,7 +112,7 @@ impl GridInverse {
             .fold(0.0f64, f64::max);
         if hmax <= 0.0 {
             return Err(TwrError::SysId(format!(
-                "no in-band plant gain identified at or over the coherence floor {} \
+                "no in-band system gain identified at or over the coherence floor {} \
                  (|H| = 0 across the band's trusted bins)",
                 cfg.coherence_floor
             )));

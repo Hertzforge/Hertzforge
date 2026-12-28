@@ -183,6 +183,17 @@ pub enum Verdict {
     NotEvaluated,
 }
 
+/// A verdict, as its `Display` prints it into a run's events, in the words a sentence has.
+pub fn verdict_words(printed: &str) -> &str {
+    match printed {
+        "Pass" => "pass",
+        "Advisory" => "advisory",
+        "Exceeded" => "exceeded",
+        "NotEvaluated" => "not evaluated",
+        other => other,
+    }
+}
+
 impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

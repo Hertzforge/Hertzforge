@@ -86,7 +86,7 @@ from typing import Any
 import numpy as np
 
 from .apart import open_hdf5
-from .atomic import asked_first
+from .atomic import asked_first, once_free
 from .refusals import read_json, reading, words
 
 #: the file names inside a drive folder
@@ -860,7 +860,7 @@ def _write_folder(folder: str, chunks: Iterator[np.ndarray], samples: int,
     if written != samples:
         raise DriveFileError(f'{written} samples were written of {samples}')
     asked_first(folder)
-    os.replace(binary + '.partial', binary)
+    once_free(os.replace, binary + '.partial', binary)
     sidecar = {
         'format': FORMAT,
         'version': FORMAT_VERSION,
@@ -877,7 +877,7 @@ def _write_folder(folder: str, chunks: Iterator[np.ndarray], samples: int,
     side = os.path.join(folder, SIDECAR_FILE)
     with open(side + '.partial', 'w', encoding='utf-8') as f:
         f.write(json.dumps(sidecar, indent=2, ensure_ascii=False) + '\n')
-    os.replace(side + '.partial', side)
+    once_free(os.replace, side + '.partial', side)
     return sidecar
 
 
@@ -1086,7 +1086,7 @@ def _rewrite_sidecar(folder: str, sidecar: Mapping[str, Any]) -> None:
     side = os.path.join(folder, SIDECAR_FILE)
     with open(side + '.partial', 'w', encoding='utf-8') as f:
         f.write(json.dumps(sidecar, indent=2, ensure_ascii=False) + '\n')
-    os.replace(side + '.partial', side)
+    once_free(os.replace, side + '.partial', side)
 
 
 def _rate(chosen: Sequence[tuple[_Held, str]], rate_hz: float | None,
@@ -1869,7 +1869,7 @@ def _write_reference(folder: str, data: np.ndarray, rate: float,
     digest.update(REFERENCE_MAGIC)
     digest.update(raw)
     asked_first(folder)
-    os.replace(binary + '.partial', binary)
+    once_free(os.replace, binary + '.partial', binary)
     sidecar = {
         'format': REFERENCE_FORMAT,
         'version': REFERENCE_FORMAT_VERSION,
@@ -1887,7 +1887,7 @@ def _write_reference(folder: str, data: np.ndarray, rate: float,
     side = os.path.join(folder, REFERENCE_SIDECAR_FILE)
     with open(side + '.partial', 'w', encoding='utf-8') as f:
         f.write(json.dumps(sidecar, indent=2, ensure_ascii=False) + '\n')
-    os.replace(side + '.partial', side)
+    once_free(os.replace, side + '.partial', side)
     return sidecar
 
 

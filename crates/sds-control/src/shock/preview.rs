@@ -334,7 +334,7 @@ mod tests {
         assert!((b.hi[k] - (r.full_level[peak_at] * 0.5 + half)).abs() < 1e-12);
         assert!(
             (b.lo[0] + half).abs() < 1e-12,
-            "the window's band is centred on zero"
+            "the window's band is centered on zero"
         );
         assert!((b.hi[0] - half).abs() < 1e-12);
     }

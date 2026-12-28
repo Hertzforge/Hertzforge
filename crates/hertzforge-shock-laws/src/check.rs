@@ -148,7 +148,7 @@ impl ClassicalCheckCase {
         match self {
             ClassicalCheckCase::Flat => "flat",
             ClassicalCheckCase::OneMode => "one mode",
-            ClassicalCheckCase::StationPlant => "station plant",
+            ClassicalCheckCase::StationPlant => "station structure",
             ClassicalCheckCase::Delay => "transport delay",
             ClassicalCheckCase::IdentificationError => "identification error",
             ClassicalCheckCase::Noise => "measurement noise",

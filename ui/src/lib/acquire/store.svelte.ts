@@ -52,7 +52,7 @@ import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } fro
 import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { askAgainUnanswered } from './recheck.svelte';
-import { byField, configKey, sameKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
+import { byField, configKey, heldStatus, sameKey, tableMoved, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit, withoutLimits } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
 import { toRefusal, type Refusal } from './words';
@@ -69,10 +69,12 @@ const SEED_TABLE_KEY = 'hertzforge.acquire.seedTable.v1';
 const SETUP_KEY = 'hertzforge.acquire.setup.v1';
 /** The key of the service setup the editor's draft started from (applied here, or read back). */
 const BASE_KEY = 'hertzforge.acquire.setup.base.v1';
+/** The run and the channel table revision the held setup was taken against: `random.config` does not say it. */
+const HELD_TABLE_KEY = 'hertzforge.acquire.setup.held-table.v1';
 /** Most log entries kept on screen; the service keeps the full log with the run. */
 const LOG_LIMIT = 500;
 
-export type AcquireTab = 'station' | 'test' | 'control' | 'record' | 'live';
+export type AcquireTab = 'station' | 'test' | 'schedule' | 'control' | 'limits' | 'record' | 'live';
 
 /** The station as Configure drafts it: the kind, its devices, and the simulator's models. */
 export interface StationDraft {
@@ -133,6 +135,8 @@ export interface HeldSetup {
 	/** The configuration as the editor would hold it, and its key. */
 	draft: SetupDraft;
 	key: string;
+	/** The revision of the channel table the service took it against, where this browser knows it. */
+	table: number | null;
 }
 
 export interface AcquireOptions {
@@ -295,6 +299,8 @@ export class AcquireState {
 	/** The channels a seed made controls without abort limits, until limits are typed for them. */
 	seedControls = $state.raw<number[]>([]);
 	/** Where each test's draft came from, by test: its notes are marked from it as they are sent. */
+	/** Asks how what a test's draft was seeded from stands now, before its setup is sent; set by the shell. */
+	standNow: ((module: SetupModule) => Promise<void>) | null = null;
 	origins = $state.raw<Partial<Record<SetupModule, SetupOrigin>>>({});
 	/** The table a seed last sent, until the operator applies a table: it waits for the review whatever it equals. */
 	private seedTable = $state.raw<ChannelRow[] | null>(null);
@@ -425,7 +431,7 @@ export class AcquireState {
 			takesRecent: true,
 			storeWhy: null,
 			modeNote: null,
-			places: { source: 'on the Control & Limits tab', article: 'on the Run Record tab' },
+			places: { source: 'on the Control tab', article: 'on the Run Record tab' },
 			get status() {
 				return self.run;
 			},
@@ -466,7 +472,7 @@ export class AcquireState {
 			oneControl: false,
 			stop: () => self.stop(),
 			act: (verb, method, params) => self.act(verb, method, params),
-			applyForModel: async () => (!self.tableDirty || (await self.applyTable())) && (await self.apply()),
+			applyForModel: () => self.applyForModel(),
 			take: (s) => self.onState(s as RandomState),
 			setModel: (model) => {
 				if (self.run) self.run = { ...self.run, model: model as RandomModelStatus };
@@ -491,6 +497,11 @@ export class AcquireState {
 
 	get selected(): StationSelected | null {
 		return this.stations?.selected ?? null;
+	}
+
+	/** The revision of the channel table the service holds, or null before it is read. */
+	get tableRevision(): number | null {
+		return this.server?.revision ?? null;
 	}
 
 	/** What the service judges a setup against besides the setup: the table it holds and the station. */
@@ -587,6 +598,17 @@ export class AcquireState {
 	}
 
 	/** The service's table came from the kept file, a project or a file and is not applied. */
+	/** The restored table's rows are open for review, and how many places on the page show them. */
+	reviewing = $state(false);
+	reviewShown = $state(0);
+	/** Counts the asks to review from elsewhere on the page: the review then comes into view. */
+	reviewAsks = $state(0);
+
+	openReview() {
+		this.reviewing = true;
+		this.reviewAsks++;
+	}
+
 	get restored(): RestoredTable | null {
 		return this.server?.restored ?? null;
 	}
@@ -622,9 +644,12 @@ export class AcquireState {
 	get setupStatus(): SetupStatus {
 		const run = this.run;
 		if (!run || run.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== run.run_id) return 'unread';
-		return held.key === this.setupKey ? 'applied' : 'changed';
+		return heldStatus(this.held, run.run_id, this.setupKey, this.tableRevision);
+	}
+
+	/** The channel table changed since the service took the setup it holds. */
+	get tableMoved(): boolean {
+		return tableMoved(this.held, this.tableRevision);
 	}
 
 	get isLive(): boolean {
@@ -1044,20 +1069,20 @@ export class AcquireState {
 	 */
 	async usePlant(params: Record<string, unknown>, speed: number | null = this.simSpeed): Promise<PlantFile | null> {
 		if (!this.tableFiles) {
-			this.refusal = toRefusal('Use Plant', new Error('No analysis service is connected, so there is no project to build a plant from.'));
+			this.refusal = toRefusal('Use Structure', new Error('No analysis service is connected, so there is no project to build a structure from.'));
 			return null;
 		}
-		this.busy = 'Use Plant';
+		this.busy = 'Use Structure';
 		this.refusal = null;
 		let file: PlantFile;
 		try {
 			file = await this.tableFiles.request<PlantFile>('project.plant_file', { params }, { timeoutMs: 120_000 });
 		} catch (err) {
-			this.refusal = toRefusal('Use Plant', err);
+			this.refusal = toRefusal('Use Structure', err);
 			this.busy = null;
 			return null;
 		}
-		const res = await this.act<{ selected: StationSelected }>('Use Plant', 'station.select', { kind: 'sim', simulator: { plant: { path: file.path, sha256: file.sha256 }, ...(speed === null ? {} : { speed }) } });
+		const res = await this.act<{ selected: StationSelected }>('Use Structure', 'station.select', { kind: 'sim', simulator: { plant: { path: file.path, sha256: file.sha256 }, ...(speed === null ? {} : { speed }) } });
 		if (!res) return null;
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
 		this.stationDraft = draftOf(res.selected, this.stationDraft);
@@ -1085,7 +1110,7 @@ export class AcquireState {
 	 */
 	async useStation(): Promise<boolean> {
 		const d = this.stationDraft;
-		// a plant from a file is given by Use This Plant alone; selecting the simulator's own models lets it go
+		// a plant from a file is given by Use This Structure alone; selecting the simulator's own models lets it go
 		const { plant: _held, ...models } = d.simulator;
 		let params: Record<string, unknown>;
 		if (d.kind === 'sim') params = { kind: 'sim', simulator: models };
@@ -1507,12 +1532,13 @@ export class AcquireState {
 		return this.applyTable();
 	}
 
-	/** The names of the open project's channel tables; none with no project, or none in it. */
-	async projectTableNames(name: string | null = null): Promise<string[]> {
+	/** The names of the open project's channel tables, none with no project or none in it; and whether the one read was ever set up for a test: one that came with an imported recording never was. */
+	async projectTables(name: string | null = null): Promise<{ names: string[]; forTest: boolean }> {
 		try {
-			return (await this.projectTable(name)).tables;
+			const t = await this.projectTable(name);
+			return { names: t.tables, forTest: t.warnings.length === 0 };
 		} catch {
-			return [];
+			return { names: [], forTest: false };
 		}
 	}
 
@@ -1658,6 +1684,22 @@ export class AcquireState {
 		this.setBase(held.key);
 	}
 
+	private setHeld(held: HeldSetup) {
+		this.held = held;
+		write(this.localStore, HELD_TABLE_KEY, JSON.stringify({ runId: held.runId, table: held.table }));
+	}
+
+	/** The table a run's setup was taken against, as this browser last knew it: a reload reads the setup back without it. */
+	private heldTable(runId: string): number | null {
+		if (this.held?.runId === runId) return this.held.table;
+		try {
+			const kept = JSON.parse(read(this.localStore, HELD_TABLE_KEY) ?? 'null') as { runId?: string; table?: number | null } | null;
+			return kept?.runId === runId ? (kept.table ?? null) : null;
+		} catch {
+			return null;
+		}
+	}
+
 	private setBase(key: string) {
 		this.baseKey = key;
 		write(this.localStore, BASE_KEY, key);
@@ -1665,6 +1707,26 @@ export class AcquireState {
 
 	/** Send the setup (`random.configure`). It replaces what the service held. */
 	async apply(): Promise<boolean> {
+		if (this.standNow) {
+			await this.standNow('random');
+			if (!this.actions.apply.enabled) return false;
+		}
+		return this.send();
+	}
+
+	/**
+	 * Send the table's edits and the setup for a stored model's load. After a run has ended the
+	 * service already holds this setup and Apply Setup is off, but a model is loaded into a new run,
+	 * so it is sent again.
+	 */
+	private async applyForModel(): Promise<boolean> {
+		if (this.standNow) await this.standNow('random');
+		if (this.locked || !this.isController || this.setupErrorCount > 0) return false;
+		if (this.tableDirty && !(await this.applyTable())) return false;
+		return this.send();
+	}
+
+	private async send(): Promise<boolean> {
 		const config = this.config;
 		const key = this.setupKey;
 		const draft = $state.snapshot(this.setup) as SetupDraft;
@@ -1684,7 +1746,7 @@ export class AcquireState {
 		const runId = res.state.run_id;
 		this.setBase(key);
 		// What was sent is what the service holds; its own copy is read back to replace this one.
-		if (runId) this.held = { runId, config, derived: res.derived, views, draft, key };
+		if (runId) this.setHeld({ runId, config, derived: res.derived, views, draft, key, table: this.tableRevision });
 		this.onState(res.state);
 		if (runId) void this.readHeld(runId, true);
 		return true;
@@ -1720,7 +1782,8 @@ export class AcquireState {
 		// a number read back one last digit off is the number that was sent: the editor's own stands
 		if (this.held?.runId === r.run_id && sameKey(this.held.key, key)) ({ draft, key } = this.held);
 		else if (sameKey(this.setupKey, key)) [draft, key] = [$state.snapshot(this.setup) as SetupDraft, this.setupKey];
-		this.held = { runId: r.run_id, config: r.config, derived: r.derived, views: r.views, draft, key };
+		const table = this.heldTable(r.run_id) ?? this.tableRevision;
+		this.setHeld({ runId: r.run_id, config: r.config, derived: r.derived, views: r.views, draft, key, table });
 		if (key === this.setupKey) {
 			this.setBase(key);
 		} else if (this.setupKey === this.baseKey) {
@@ -1825,7 +1888,7 @@ export class AcquireState {
 		const held = this.held;
 		const res = await this.act<RandomState>('New Run', 'random.reset');
 		if (!res) return false;
-		if (held && res.run_id && this.held === held) this.held = { ...held, runId: res.run_id };
+		if (held && res.run_id && this.held === held) this.setHeld({ ...held, runId: res.run_id });
 		this.onState(res);
 		return true;
 	}

@@ -54,7 +54,7 @@
 	</div>
 	<div>
 		<dt>Plays</dt>
-		<dd class="num" data-testid="run-plays">{now ? `${now.plays.done}, ${repeatWords(now)} ${now.plays.repeats === 1 ? 'repeat' : 'repeats'}` : '-'}</dd>
+		<dd class="num" data-testid="run-plays">{now ? now.end?.outcome === 'completed' && now.plays.repeats === 0 ? `${now.plays.done}` : `${now.plays.done}, ${repeatWords(now)} ${now.plays.repeats === 1 ? 'repeat' : 'repeats'}` : '-'}</dd>
 	</div>
 {/snippet}
 
@@ -78,10 +78,13 @@
 	{/if}
 {/snippet}
 
+{#snippet files()}
+	<SetupFileBar {app} module="mimo_twr" />
+{/snippet}
+
 {#snippet summary(open: (id: string) => void)}
 	<!-- One element: the frame lays the summary beside the section as its second column. -->
 	<div class="side">
-		<SetupFileBar {app} module="mimo_twr" />
 		<MtwrSummary {mt} onopen={(s: MtwrSection) => open(s)} />
 	</div>
 {/snippet}
@@ -99,6 +102,7 @@
 	sections={MTWR_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

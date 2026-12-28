@@ -68,7 +68,7 @@ MOST_ACROSS = int((WIDTH + BETWEEN_PLOTS) // (LEAST_PLOT[0] + BETWEEN_PLOTS))
 _WIDTHS = ((frozenset(' '), 0.285), (frozenset("iljtfrI.,;:'|!()[]/-"), 0.31),
            (frozenset('mwMW@%'), 0.88), (frozenset('0123456789'), 0.59),
            (frozenset('ABCDEFGHJKLNOPQRSTUVXYZ'), 0.68))
-_OTHER, _CODE = 0.56, 0.603
+_OTHER = 0.56
 #: how much wider a heading's heavy letters are
 _BOLD = 1.1
 #: the widest a page makes the column of the entries' names, a longer one being broken over lines
@@ -98,15 +98,15 @@ def sign_html(alone: bool = False) -> str:
 
 
 @functools.lru_cache(maxsize=4096)
-def _width(word: str, code: bool = False) -> float:
-    return _CODE * len(word) if code else sum(
+def _width(word: str) -> float:
+    return sum(
         next((width for letters, width in _WIDTHS if each in letters), _OTHER) for each in word)
 
 
 @functools.lru_cache(maxsize=4096)
 def _words(text: str) -> tuple[tuple[float, float], ...]:
-    """The space before each of a text's words and the width of the word, those in code in the
-    letters code is set in, whose space is as wide as any of them. Kept, since a page is measured
+    """The space before each of a text's words and the width of the word, a name in code in
+    the same letters as the rest (`markdown`). Kept, since a page is measured
     again for each way its tables may be laid out."""
     out: list[tuple[float, float]] = []
     for k, part in enumerate(re.split(r'(`[^`]*`)', in_units(text, SI).replace('**', ''))):
@@ -114,9 +114,9 @@ def _words(text: str) -> tuple[tuple[float, float], ...]:
         words = part.strip('`').split(' ') if code else part.split(' ')
         for n, word in enumerate(words):
             if n or not out:
-                out.append((_width(' ', code and n > 0) if out else 0.0, _width(word, code)))
+                out.append((_width(' ') if out else 0.0, _width(word)))
             else:                               # no space between it and what is before
-                out[-1] = out[-1][0], out[-1][1] + _width(word, code)
+                out[-1] = out[-1][0], out[-1][1] + _width(word)
     return tuple(out)
 
 

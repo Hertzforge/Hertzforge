@@ -168,16 +168,16 @@ pub fn validate_shock_mimo_setup(s: &MimoShockSetup) -> Result<(), LawError> {
     let f = &s.plant.frf;
     if (f.lines as usize, f.rows as usize, f.cols as usize) != (lines, nc, nd) {
         return Err(setup_err(format!(
-            "the plant is {} lines of {} x {}; {lines} lines of {nc} x {nd} are needed",
+            "the system is {} lines of {} x {}; {lines} lines of {nc} x {nd} are needed",
             f.lines, f.rows, f.cols
         )));
     }
-    want_len("the plant", f.data.len(), lines * nc * nd)?;
+    want_len("the system", f.data.len(), lines * nc * nd)?;
     if f.data
         .iter()
         .any(|c| !(c.re.is_finite() && c.im.is_finite()))
     {
-        return Err(setup_err("the plant holds a value that is not finite"));
+        return Err(setup_err("the system holds a value that is not finite"));
     }
     want_len("the coherence", s.plant.coherence.len(), nc * lines)?;
     if s.plant.coherence.iter().any(|c| !(0.0..=1.0).contains(c)) {

@@ -27,7 +27,7 @@
 	import type { RunOpen } from './runOpen.svelte';
 	import RunOpenActions from './RunOpenActions.svelte';
 	import RunRecordLine from './RunRecordLine.svelte';
-	import { clock, db, LOG_WORDS, OUTCOME_WORDS, outcomeTone, overloadNote, RANGE_MEANING, TRIP_WORDS, tripFacts } from './words';
+	import { clock, db, limitsVerdict, LOG_WORDS, OUTCOME_WORDS, outcomeTone, overloadNote, RANGE_MEANING, TRIP_WORDS, tripFacts } from './words';
 
 	interface Props {
 		acq: AcquireState;
@@ -68,6 +68,8 @@
 	);
 	/** Verbs the Run card draws as its hold and end lines, so not twice. */
 	const omit = $derived<ActionId[]>(['apply', ...(review ? (['proceed'] as const) : []), ...(end ? (['reset'] as const) : [])]);
+	/** How the control stood against its limits at the last control loop at level. */
+	const verdict = $derived(end && !end.trip && f && f.loop > 0 ? limitsVerdict(f.lines) : null);
 	const reset = $derived(acq.actions.reset);
 	const proceed = $derived(acq.actions.proceed);
 	const record = $derived(run?.record ?? null);
@@ -109,6 +111,7 @@
 							{#if end.at_s !== null}<span class="when num">at {clock(end.at_s)}{end.level_db !== null ? `, ${db(end.level_db)}` : ''}</span>{/if}
 						</p>
 						<p class="msg" data-testid="run-end-message">{end.message}</p>
+						{#if verdict}<p class="msg verdict" data-testid="run-end-verdict"><StatusMark status={verdict.status} word={false} />{verdict.text}</p>{/if}
 						{#if !compact && !reset.enabled && reset.reason}<p class="msg" data-testid="reset-why">{reset.reason}</p>{/if}
 						{#if end.trip}
 							<dl class="trip" data-testid="trip">
@@ -139,7 +142,7 @@
 						<PreRunChecks feasibility={run?.feasibility} />
 					</div>
 					{#if !compact}
-						<button class="btn primary" disabled={!acq.actions.proceed.enabled} title={acq.actions.proceed.reason ?? undefined} onclick={() => acq.proceed()} data-testid="review-proceed">Proceed</button>
+						<div class="go"><button class="btn primary" disabled={!acq.actions.proceed.enabled} title={acq.actions.proceed.reason ?? undefined} onclick={() => acq.proceed()} data-testid="review-proceed">Proceed</button></div>
 					{/if}
 				</div>
 			{/if}
@@ -280,10 +283,38 @@
 		color: var(--text-2);
 	}
 
+	.verdict {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-weight: var(--weight-strong);
+		color: var(--text-1);
+	}
+
 	.hold {
 		color: var(--blue-1);
 		background: var(--blue-weak);
 		border-color: var(--blue-2);
+	}
+
+	/* The warnings before a proceed have the card's whole width, and the button its own row under them. */
+	.hold {
+		flex-wrap: wrap;
+	}
+
+	.hold .what {
+		flex: 1 1 calc(100% - 32px);
+	}
+
+	/* in a low window the button stays in reach, on a row of its own, while the warnings above it scroll */
+	.hold .go {
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		flex: 1 0 100%;
+		justify-content: flex-end;
+		padding: var(--sp-2) 0;
+		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-1);
 	}
 
 	.end.pass {

@@ -237,6 +237,14 @@ describe('the project is the table home', () => {
 		expect(home.put[0]).toMatchObject({ name: 'Bench table', channels: rows, replace: true });
 	});
 
+	it('a table that came with a recording is offered, and is not the one a test opens on', async () => {
+		const mine = project({ mic: [] });
+		const imported = { request: async (method: string, params: Record<string, unknown>) => ({ ...(await mine.request<Record<string, unknown>>(method, params)), warnings: ['mic had no controller settings'] }) } as unknown as TableFileClient;
+		expect(await (await controller(imported)).acq.projectTables()).toEqual({ names: ['mic'], forTest: false });
+		expect(await (await controller(mine)).acq.projectTables()).toEqual({ names: ['mic'], forTest: true });
+		expect(await (await controller(project({}))).acq.projectTables()).toEqual({ names: [], forTest: false });
+	});
+
 	it('a table the service refuses is not taken, and the refusal is in the service words', async () => {
 		const home = project({ Bad: [row(1, 'control', { sensitivity_mv_per_eu: 0 }), row(2, 'drive')] });
 		const { acq } = await controller(home);

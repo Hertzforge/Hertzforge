@@ -723,3 +723,18 @@ def test_a_groups_name_survives_unlinking_and_removing_from_other_groups():
     assert [g.get('name') for g in project.object_groups] == ['first', 'second']
     project.remove('D')
     assert [g.get('name') for g in project.object_groups] == ['first']
+
+
+def test_a_summary_never_fails_on_the_shape_of_an_object():
+    from hertzforge.core.sine import SineSweepSpecification
+    from hertzforge.project import Project, describe
+    project = Project('Shapes')
+    project.add('Sweep', SineSweepSpecification([], ['1Z+'], ordinate_dim='acceleration',
+                                                ordinate_unit='g'))
+    assert describe(project['Sweep']) == '0 tones, 1 control channel'
+    assert 'Sweep' in repr(project)
+
+    # one whose channels cannot be counted
+    del project['Sweep'].response_dof
+    assert describe(project['Sweep']) == ''
+    assert 'Sweep' in repr(project)

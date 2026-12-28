@@ -171,7 +171,7 @@ describe('Sine goldens through the shell', () => {
 		const s = ev.data;
 		const words = sineLevelStatus(s, null, testConfig()).text;
 		if (s.state === 'running' && s.test === 'sweep' && !s.held && !s.notch) expect(words).toMatch(new RegExp(`^Sweeping ${s.direction} at [\\d.]+ oct/min at [-+]?\\d+\\.\\d dB$`));
-		if (s.sweeps) expect(sweepWords(s)).toBe(`Sweep ${s.sweeps.done + 1}${s.sweeps.of !== null ? ` of ${s.sweeps.of}` : ''}, ${s.direction}`);
+		if (s.sweeps) expect(sweepWords(s)).toBe(`Sweep ${s.sweeps.done + 1}${s.sweeps.of !== null ? ` of ${s.sweeps.of}` : ''} at this level, ${s.direction}`);
 		const p = progressOf(s);
 		if (s.elapsed_s !== null && s.remaining_s !== null) expect(p).toBeCloseTo(s.elapsed_s / (s.elapsed_s + s.remaining_s), 9);
 	});

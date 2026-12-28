@@ -178,7 +178,10 @@ describe("where the service's TWR findings land", () => {
 		expect(at('config.schedule.levels_db[2]')).toBe('schedule.levels_db.2');
 		expect(at('config.reference.sha256', 'reference_unknown')).toBe('reference');
 		expect(at('config.reference.path', 'reference_changed')).toBe('reference');
-		expect(at('config.identification.band_hz[1]')).toBe('identification.band_hz');
+		expect(at('config.identification.band_hz[1]')).toBe('identification.band_hz.1');
+		// a band over half the rate is its high edge's fault, which is the field outlined
+		expect(at('config.correction.band_hz', 'band_above_grid')).toBe('correction.band_hz.1');
+		expect(at('config.correction.band_hz', 'band_outside_identification')).toBe('correction.band_hz');
 		expect(at('config.control.law.params.beta', 'law_param_invalid')).toBe('law.params.beta');
 		expect(at('config.control.law.id', 'law_unknown')).toBe('law.id');
 		expect(at('config.limits.drive_vpk_ceiling')).toBe('limits.drive_vpk_ceiling');

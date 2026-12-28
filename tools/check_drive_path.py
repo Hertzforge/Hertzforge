@@ -19,7 +19,8 @@ On every run, the lists:
    enables, and no `required-features`, `test = false` or `autotests =
    false` leaves its target out.
 
-On a pull request, against the base it would merge into:
+On a pull request, against the base it would merge into (with `--event`, the
+commit the checked-out merge was made onto):
 
 3. **The drive-path section.** When the diff touches a drive-path path
    (on the base's list or the head's), the description carries the
@@ -992,14 +993,30 @@ def check_pull_request(pr: PullRequest, root: pathlib.Path = ROOT,
     return findings, warnings
 
 
-def pull_request_from_event(path: pathlib.Path) -> PullRequest | None:
+def merged_onto(root: pathlib.Path, head: str) -> str | None:
+    """The commit HEAD merges the pull request's `head` onto, or None when
+    HEAD is not GitHub's merge of it.
+
+    The second parent has to be `head`: a branch that took main in is a merge
+    too, and its first parent is the branch's own last commit, so comparing
+    with that would hide what the pull request changes."""
+    _, *parents = git(root, 'rev-list', '--parents', '-n', '1', 'HEAD').split()
+    return parents[0] if len(parents) == 2 and parents[1] == head else None
+
+
+def pull_request_from_event(path: pathlib.Path,
+                            root: pathlib.Path = ROOT) -> PullRequest | None:
     """The pull request a GitHub event payload describes, or None for an
     event that is not about one."""
     event = json.loads(path.read_text(encoding='utf-8'))
     pr = event.get('pull_request')
     if not pr:
         return None
-    return PullRequest(pr['base']['sha'], pr.get('title') or '', pr.get('body') or '')
+    # The event's base can stay at the main of the day the pull request was
+    # opened, while the merge that is checked out is made onto the current
+    # one; everything merged in between would count as the pull request's.
+    base = merged_onto(root, pr.get('head', {}).get('sha', '')) or pr['base']['sha']
+    return PullRequest(base, pr.get('title') or '', pr.get('body') or '')
 
 
 # ------------------------------------------------------------------- main
@@ -1051,7 +1068,7 @@ def main(argv: Sequence[str] = (), root: pathlib.Path = ROOT) -> int:
     try:
         pr = None
         if args.event:
-            pr = pull_request_from_event(args.event)
+            pr = pull_request_from_event(args.event, root)
             if pr is None:
                 print('check_drive_path: not a pull request event; the lists only')
         elif args.base:
