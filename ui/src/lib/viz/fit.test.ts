@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Vector3 } from 'three';
-import { FILL, fitDistance, homeFit, homePose } from './fit';
+import { FILL, fitDistance, homeFit, homePose, keptDistance } from './fit';
 import { StageCamera } from './projection';
 
 /** The box's corners on screen, as fractions of the half-width and half-height. */
@@ -78,5 +78,36 @@ describe('framing part of a model', () => {
 		const top = homePose({ eye: [0, 0, 1], up: [0, 1, 0], frame: part });
 		expect(top.dir.toArray()).toEqual([0, 0, 1]);
 		expect(top.up.toArray()).toEqual([0, 1, 0]);
+	});
+});
+
+describe('a kept camera in a pane of another shape', () => {
+	const bar = new Box3(new Vector3(-1, -0.02, -0.02), new Vector3(1, 0.02, 0.02));
+	const centre = new Vector3();
+	const { dir, up } = homePose();
+	const fitted = (aspect: number) => fitDistance(bar, centre, dir, up, 32, aspect);
+	const kept = (distance: number, then: number, now: number) => keptDistance(distance, undefined, bar, centre, dir, up, 32, then, now);
+
+	it('steps back so a long bar left fitted in a wide, short pane is whole in a squarer one', () => {
+		expect(fitted(1)).toBeGreaterThan(3 * fitted(4));
+		expect(kept(fitted(4), 4, 1)).toBeCloseTo(fitted(1), 9);
+	});
+
+	it('keeps how far in the person zoomed, and comes back to where it stood', () => {
+		const near = fitted(4) / 5;
+		expect(kept(near, 4, 1)).toBeCloseTo(fitted(1) / 5, 9);
+		expect(kept(kept(near, 4, 1), 1, 4)).toBeCloseTo(near, 9);
+	});
+
+	it('does not move in a pane of the same shape', () => {
+		expect(kept(0.123, 1.7, 1.7)).toBe(0.123);
+	});
+
+	it('fits the part a view is framed on, not the whole model', () => {
+		const home = { frame: { lo: [-0.02, -0.02, -0.5], hi: [0.02, 0.02, 0.5] } };
+		const framed = (aspect: number) => homeFit(home, bar, centre, dir, up, 32, aspect).distance;
+		expect(keptDistance(framed(4), home, bar, centre, dir, up, 32, 4, 1)).toBeCloseTo(framed(1), 9);
+		// the upright part is held by the pane's height, which the bar is not
+		expect(framed(1)).toBeCloseTo(framed(4), 9);
 	});
 });
