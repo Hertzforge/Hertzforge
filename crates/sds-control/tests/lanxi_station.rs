@@ -53,8 +53,7 @@ fn module(kind: &str) -> (Emulator, String) {
 
 /// An address on this machine that nothing listens on.
 fn nobody() -> String {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
+    support::nobody().to_string()
 }
 
 /// A client holding the controls of a service of its own, and the service's run folders.
@@ -270,15 +269,8 @@ async fn a_physical_lanxi_module_needs_the_acknowledgment() {
 async fn a_full_lanxi_list_takes_no_other_address() {
     let (_e, at) = module("EMULATED");
     let (mut c, _) = client().await;
-    // Held open together, so no two are one port, then let go so nothing answers.
-    let open: Vec<_> = (0..16)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let full: Vec<String> = open
-        .iter()
-        .map(|l| l.local_addr().unwrap().to_string())
-        .collect();
-    drop(open);
+    // No two are one port (`support::free_port`).
+    let full: Vec<String> = (0..16).map(|_| nobody()).collect();
     c.ok(
         "station.addresses",
         json!({"kind": "lanxi", "addresses": full}),

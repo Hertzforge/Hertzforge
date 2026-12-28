@@ -98,6 +98,8 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'remove_internal_nodes': (('geometry',), 'It has no solid elements'),
     'geometry_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
+    'orientations_from_motion': (
+        _HISTORY, 'It needs seven channels of translation with their units declared'),
     'rigid_body_check': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'project_onto_basis': (('shape_set',), 'It needs a second shape set'),
@@ -616,7 +618,8 @@ NESTS: dict[str, tuple[str, ...]] = {
     'project.set_averaging': ('project.detect_averaging', 'project.compute_psds',
                               'project.compute_cpsds', 'project.compute_frfs',
                               'project.compute_multiple_coherence', 'project.compute_spectra',
-                              'project.geometry_from_motion'),
+                              'project.geometry_from_motion',
+                              'project.orientations_from_motion'),
     'project.resample_reading': ('project.resample',),
     # the labels copied from one object's channels pasted onto another's: under the rename
     # of one DOF, which it does for many at once
@@ -844,10 +847,12 @@ def _sets_row(project: Any, op: Operation, names: list[str],
 #: previewed, and Apply makes a copy of each with the same settings, into a group of their own
 #: (`Project.filter_histories`, `Project.rescale_histories`)
 SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
-                               'project.geometry_from_motion', 'project.rename_dofs'})
+                               'project.geometry_from_motion',
+                               'project.orientations_from_motion', 'project.rename_dofs'})
 #: of those, the ones that read their histories together and take one geometry beside
 #: them, as the param named: the nodes already placed (`Project.motion_sensors`)
-GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
+GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known',
+                   'project.orientations_from_motion': 'known'}
 #: operations on one set of spectra that also take several picked together as one set, all PSDs
 #: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
 SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}

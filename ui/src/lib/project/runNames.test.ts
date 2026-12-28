@@ -1,12 +1,13 @@
 /** Every name a run keeps a result under has words, and a view shows the words alone. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TableView, View } from '$lib/protocol/types';
 import { TEST_TYPES } from '$lib/acquire/testTypes.svelte';
 import { holdsSaid, nameSaid, RUN_NAMES, TEST_NAMES, textSaid, viewSaid } from './runNames';
 
-const RUNS = new URL('../../../../schema/golden/runs/', import.meta.url).pathname;
+const RUNS = fileURLToPath(new URL('../../../../schema/golden/runs/', import.meta.url));
 
 /** What the golden runs of every test type keep: their result files and their streams. */
 function kept(dir = RUNS): string[] {

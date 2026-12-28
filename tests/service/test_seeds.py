@@ -506,7 +506,8 @@ def _in_place(made, kept):
             shutil.copyfile(each, partial)
     named = {each.name for each in files}
     for old in kept.iterdir():
-        if old.name not in named and not old.name.endswith('.partial'):
+        # what another worker is writing with is its own
+        if old.name not in named and not old.name.endswith(('.partial', '.lock')):
             old.unlink(missing_ok=True)
 
 
@@ -564,7 +565,9 @@ def test_two_workers_writing_the_seeds_at_once_never_leave_one_missing(tmp_path)
     looked = 0
     while work.is_alive() or not looked:
         for name, held in whole.items():
-            assert (kept / name).read_bytes() == held
+            # Windows opens no file in the moment another process replaces it, so that refusal
+            # alone is asked again; a missing file or other bytes fail at once
+            assert atomic.once_free((kept / name).read_bytes) == held
         _in_place(made, kept)
         looked += 1
     work.join()

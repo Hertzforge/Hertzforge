@@ -50,7 +50,7 @@ from typing import Any
 import numpy as np
 
 from .apart import open_hdf5
-from .atomic import asked_first
+from .atomic import asked_first, once_free
 from .refusals import read_json, reading
 
 #: the file names inside a reference folder
@@ -287,7 +287,7 @@ def write(ref: NativeReference, folder: str | os.PathLike) -> str:
         path = os.path.join(folder, name)
         with open(path + '.partial', 'wb') as f:
             f.write(data)
-        os.replace(path + '.partial', path)
+        once_free(os.replace, path + '.partial', path)
     return side['payload']['content_hash']
 
 

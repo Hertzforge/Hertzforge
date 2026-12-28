@@ -159,7 +159,7 @@ after a change to a screen or to what the control service answers.
 | [`docs/series.md`](docs/series.md) | Running a test series by rules: its steps, its two signatures, the rule for every outcome, and where it stops for a person |
 | [`docs/importing-data.md`](docs/importing-data.md) | Importing recordings, spectrum tables and model results: the formats, what each needs stated, and what is not read |
 | [`docs/sensor-positions.md`](docs/sensor-positions.md) | Sensor positions from a measuring arm: accelerometers fitted to probed points, and the test geometry and channel table made from them |
-| [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
+| [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions and directions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
 | [`docs/rigid-body-check.md`](docs/rigid-body-check.md) | A geometry checked against the motion its sensors measured: each channel scored by TRAC and sTRAC against the rigid motion of the others |
 | [`docs/strain-and-stress.md`](docs/strain-and-stress.md) | Strain and stress shapes: a solved model's modes read element by element, the RMS stress of a random response, and two compared |
 | [`docs/time-response-comparison.md`](docs/time-response-comparison.md) | Test and model time responses paired station by station and scored with TRAC |

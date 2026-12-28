@@ -1,7 +1,7 @@
-"""A known geometry's nodes kept as it has them (`core.motion_geometry.hold`):
+"""A known geometry's nodes given as it has them (`core.motion_geometry.hold`):
 each sensor it holds at its node and measured in its coordinate system,
-whatever the data says of it, both where the data places every sensor
-and in tests on a table, on the layouts `test_motion_geometry` makes."""
+whatever the data says of it, with what the data says kept beside it, on
+the layouts `test_motion_geometry` makes."""
 
 import numpy as np
 import pytest
@@ -63,32 +63,45 @@ def test_a_known_node_keeps_its_place_and_coordinate_system(layout, tests, kind)
     # degree, which every other channel reads
     assert max(angle for dof, angle in found.off.items() if not dof.startswith('20')) < 2.0
     assert found.agree == (12, 12), 'five degrees is within the 15 a channel agrees by'
+    # how far the data puts each from its node is said. The one move of them all spreads the
+    # centimeter node 10 is wrong by over the four
+    assert set(found.from_node) == set(FOUR)
+    assert 0.003 < max(found.from_node.values()) < 0.01
     # the sensors the geometry does not hold are placed by the data, near where they are
-    for node in layout.nodes:
-        if node not in FOUR and not found.sensor(node).slides:
-            assert np.linalg.norm(found.sensor(node).position - layout.position[node]) < 0.03
+    off = {node: np.linalg.norm(found.sensor(node).position - layout.position[node])
+           for node in layout.nodes if node not in FOUR and not found.sensor(node).slides}
+    assert max(off.values()) < 0.03
+    # and are said to be off by about as much. The centimeter the geometry has wrong is not in it
+    assert {one.node for one in found.sensors if one.error is None} == set(FOUR)
+    # a one-axis sensor's is where it is put on its line, however far along it the fit ended
+    assert max(one.error for one in found.sensors if one.error is not None) < 0.03
+    if kind == 'table':
+        assert found.relied and 0.25 < np.median(list(off.values())) / found.position_error < 4.0
 
 
-def test_where_the_data_places_every_sensor_the_others_are_placed_against_the_held(layout, tests):
-    """With the known nodes where they are, the others are found as well as the one move of
-    them all found them, and the misfit is no worse: holding the four costs nothing."""
-    geometry = layout.geometry(FOUR)
-    found = _found(layout, tests, 'placed', geometry)
+def test_the_others_are_where_the_fit_put_them_whatever_the_geometry_holds(layout, tests):
+    """The known nodes set the frame and the size, and nothing is fitted to them: the sensors
+    the geometry does not hold are where one move of the whole layout puts them, to the
+    last digit, and the misfit is the fit's own."""
     moved = mg.place(mg.recover(tests['placed'], averagings=[FRAMES]),
                      known=layout.known(FOUR), length_unit='m')
-    point, line, _angle = layout.errors(found)
-    was_point, was_line, _was = layout.errors(moved)
-    assert point < 0.0015 and line < 0.0015, 'on a layout 0.6 m across'
-    assert point < 1.1 * was_point and line < 1.1 * was_line
-    assert found.misfit < 1.1 * moved.misfit
-    assert moved.held == () and moved.off == {}
+    found = mg.hold(moved, {node: layout.frame[node] for node in FOUR}, layout.known(FOUR))
+    assert found.misfit == moved.misfit and found.starts == moved.starts
+    for one, was in zip(found.sensors, moved.sensors, strict=True):
+        if one.node in FOUR:
+            assert found.from_node[one.node] == pytest.approx(
+                np.linalg.norm(was.position - layout.position[one.node]))
+            assert found.from_node[one.node] < 0.0015, 'on a layout 0.6 m across'
+        else:
+            np.testing.assert_array_equal(one.position, was.position)
+            np.testing.assert_array_equal(one.frame, was.frame)
+    assert moved.held == () and moved.off == {} and moved.from_node == {}
 
 
 def test_a_channel_the_geometry_has_wrong_is_said_and_moves_no_other_sensor(layout, tests):
     """The geometry measures node 20 with its axes taken round a quarter turn, its X where
     the sensor's Y is, so the X channel reads along the geometry's Y. The sensor is given the geometry's axes, the channel is
-    named, and every other sensor is where it is with the geometry right: the held sensors
-    are fitted with the directions the data gives them."""
+    named, and every other sensor is where it is with the geometry right."""
     right = _found(layout, tests, 'placed', layout.geometry(FOUR))
     quarter = Rotation.from_euler('z', 90, degrees=True).as_matrix()
     geometry = layout.geometry(FOUR, frames={20: quarter @ layout.frame[20]})
@@ -142,3 +155,40 @@ def test_sensors_not_in_the_geometrys_frame_are_not_held(layout, tests):
     project.add('Two', layout.geometry((10, 20)))
     found = project.motion_sensors('Test', known='Two')
     assert found.held == () and not found.framed
+
+
+def _worst_angle(layout, placed):
+    return max(np.degrees(np.arccos(min(1.0, abs(placed.sensor(node).frame['XYZ'.index(axis)]
+                                                 @ layout.frame[node]['XYZ'.index(axis)]))))
+               for node in layout.nodes for axis in layout.kinds[node])
+
+
+def test_the_known_directions_turn_a_layout_whose_positions_are_uncertain():
+    """Rocking of 0.1 % leaves the positions tens of millimeters off, and
+    the turn that brings them nearest their nodes is then several degrees
+    wrong. The directions, which are good, set it, and a node the geometry
+    has turned the wrong way does not."""
+    layout = Layout(seed=11)
+    found = mg.recover([layout.table_test(axis, rocking=0.001, own=1.0) for axis in range(3)],
+                       averagings=[FRAMES] * 3)
+    assert found.unclear and found.relied
+    known, axes = layout.known(FOUR), {node: layout.frame[node] for node in FOUR}
+    assert _worst_angle(layout, mg.place(found, known=known)) > 5.0
+    assert _worst_angle(layout, mg.place(found, known=known, frames=axes)) < 1.5
+    wrong = {**axes, 20: _turned(axes[20], 40.0)}
+    assert _worst_angle(layout, mg.place(found, known=known, frames=wrong)) < 1.5
+    # directions that agree under no one turn set nothing
+    none = {node: Rotation.random(random_state=node).as_matrix() for node in FOUR}
+    assert np.allclose(mg.place(found, known=known, frames=none).sensor(50).frame,
+                       mg.place(found, known=known).sensor(50).frame)
+
+
+def test_the_known_directions_do_not_turn_a_layout_six_clear_motions_placed(layout, tests):
+    found = mg.recover(tests['placed'], averagings=[FRAMES])
+    known = layout.known(FOUR)
+    tilted = {node: _turned(layout.frame[node], 5.0) for node in FOUR}
+    with_axes, without = (mg.place(found, known=known, frames=frames)
+                          for frames in (tilted, None))
+    assert not found.unclear
+    assert all(np.array_equal(a.position, b.position) and np.array_equal(a.frame, b.frame)
+               for a, b in zip(with_axes.sensors, without.sensors, strict=True))

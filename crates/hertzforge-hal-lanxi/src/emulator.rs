@@ -305,9 +305,12 @@ impl Playing {
             .map_or(0, |b| (since(b) * f64::from(self.rate)) as u64)
     }
 
-    /// It was started at `t`, with the recording's sample 0 at `recording`.
+    /// It was started at `t`, with the recording's sample 0 at `recording`. A stop it was
+    /// given before counts for nothing: the guide does not say what a module does with a
+    /// start after a stop, and this is the worse of the two.
     fn begin(&mut self, recording: Option<Instant>, t: Instant, g: Option<&GeneratorParams>) {
         let delay = g.map_or(0, |g| g.delay + g.apart * u64::from(self.number - 1));
+        self.stopped = None;
         self.begun = Some(recording.unwrap_or(t));
         self.pin_from = self.due_at(t);
         self.from = Some(self.pin_from + delay);
@@ -456,6 +459,9 @@ pub enum Fault {
     AcceptOnly(Duration),
     /// Refuse the next command with this path under `/rest/rec/`, with 403.
     Refuse(&'static str),
+    /// Carry out the next start of a generator only this long after it came, and every other
+    /// command meanwhile.
+    LateStart(Duration),
     /// The module's clock is no longer in step with the master's, and it says so.
     LoseLock,
     /// Its time stamps are this many ticks off, 2^22 to the second, and it says nothing.
@@ -478,6 +484,7 @@ impl Fault {
             | Fault::SlowAnswers(_)
             | Fault::AcceptOnly(_)
             | Fault::Refuse(_)
+            | Fault::LateStart(_)
             | Fault::LoseLock
             | Fault::ClockOff(_)
             | Fault::DropGenerator(_) => None,
@@ -506,6 +513,7 @@ struct Inner {
     slow: Duration,
     accept_only: Duration,
     refuse: Option<&'static str>,
+    late_start: Option<Duration>,
     /// The state still reported, and until when, after an accepted command.
     busy: Option<(State, Instant)>,
     late: Option<(u32, u64)>,
@@ -563,6 +571,7 @@ impl Emulator {
                 slow: Duration::ZERO,
                 accept_only: Duration::ZERO,
                 refuse: None,
+                late_start: None,
                 busy: None,
                 late: None,
                 playing: Vec::new(),
@@ -606,6 +615,7 @@ impl Emulator {
             Fault::SlowAnswers(d) => i.slow = d,
             Fault::AcceptOnly(d) => i.accept_only = d,
             Fault::Refuse(command) => i.refuse = Some(command),
+            Fault::LateStart(d) => i.late_start = Some(d),
             Fault::StartLate(input, by) => i.late = Some((input, by)),
             Fault::LoseLock => {
                 let _ = self.module.wire(|n| n.lost = true);
@@ -749,21 +759,35 @@ fn serve(module: &Arc<Module>, listener: &TcpListener) {
         let Ok((method, path, body)) = read_request(&mut socket) else {
             continue;
         };
-        let (status, body) = answer(module, &method, &path, &body);
-        // Before the answer goes out, so the next command comes after it.
-        if status.starts_with('2') {
-            let obeyed = &module.params.wire.obeyed;
-            let mut obeyed = obeyed.lock().unwrap_or_else(|e| e.into_inner());
-            obeyed.push((module.addr, format!("{method} {path}")));
-        }
-        let slow = module.lock().slow;
-        thread::sleep(slow);
-        let _ = write!(
-            socket,
-            "HTTP/1.0 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
+        let late = path.ends_with("generator/start");
+        let late = late.then(|| module.lock().late_start.take()).flatten();
+        let Some(late) = late else {
+            carry_out(module, &mut socket, &method, &path, &body);
+            continue;
+        };
+        let module = Arc::clone(module);
+        thread::spawn(move || {
+            thread::sleep(late);
+            carry_out(&module, &mut socket, &method, &path, &body);
+        });
     }
+}
+
+fn carry_out(module: &Arc<Module>, socket: &mut TcpStream, method: &str, path: &str, body: &[u8]) {
+    let (status, body) = answer(module, method, path, body);
+    // Before the answer goes out, so the next command comes after it.
+    if status.starts_with('2') {
+        let obeyed = &module.params.wire.obeyed;
+        let mut obeyed = obeyed.lock().unwrap_or_else(|e| e.into_inner());
+        obeyed.push((module.addr, format!("{method} {path}")));
+    }
+    let slow = module.lock().slow;
+    thread::sleep(slow);
+    let _ = write!(
+        socket,
+        "HTTP/1.0 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
 }
 
 fn read_request(socket: &mut TcpStream) -> io::Result<(String, String, Vec<u8>)> {
