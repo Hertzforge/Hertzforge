@@ -257,6 +257,76 @@ def test_a_solid_is_refused_flat_inverted_or_rigid():
         model.add_solid(range(1, 6), ALUMINUM)
 
 
+def _thin_sheet(kind, thickness, across=8):
+    """A free square sheet 1 m wide, one solid through its thickness."""
+    if kind == 'hex':
+        return _brick_plate(across, thickness=thickness)
+    model = Model()
+    ticks, layers = 2 * across + 1, 3
+    node = {}
+    for k in range(layers):
+        for j in range(ticks):
+            for i in range(ticks):
+                node[i, j, k] = len(node) + 1
+    used = set()
+    solids = []
+    for j in range(across):
+        for i in range(across):
+            corner = np.array([2 * i, 2 * j, 0])
+            # six tetrahedra about the brick's diagonal, one per order of
+            # the axes, which meet their neighbors' edges
+            for order in ((0, 1, 2), (1, 2, 0), (2, 0, 1), (0, 2, 1), (2, 1, 0), (1, 0, 2)):
+                at = [corner]
+                for axis in order:
+                    at.append(at[-1] + 2 * np.eye(3, dtype=int)[axis])
+                if np.linalg.det(np.array(at[1:]) - at[0]) < 0:
+                    at[2], at[3] = at[3], at[2]
+                mids = [(at[a] + at[b]) // 2 for a, b in
+                        ((0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3))]
+                solids.append([node[tuple(int(v) for v in p)] for p in at + mids])
+    for solid in solids:
+        used.update(solid)
+    for (i, j, k), n in node.items():
+        if n in used:
+            model.add_node(n, i / (ticks - 1), j / (ticks - 1), thickness * k / (layers - 1))
+    for solid in solids:
+        model.add_solid(solid, ALUMINUM)
+    return model
+
+
+@pytest.mark.parametrize('kind, thickness, solver', [
+    ('tet10', 1e-3, 'dense'), ('tet10', 1e-3, 'sparse'),
+    ('hex', 3e-4, 'dense'), ('hex', 3e-4, 'sparse'),
+    # past what the dense solve can resolve
+    ('hex', 1e-4, 'sparse')])
+def test_a_very_thin_sheet_of_solids_keeps_its_bending_modes(kind, thickness, solver):
+    """Its bending is a part in 1e13 of the stiffness its elements hold
+    moved whole, and its first modes were given as 0 Hz. Six are rigid,
+    and the rest fall with the thickness, as a sheet's do."""
+    thick = _thin_sheet(kind, 3e-3).eigensolution(num_modes=8, solver='dense').frequency
+    thin = _thin_sheet(kind, thickness).eigensolution(num_modes=8, solver=solver).frequency
+    assert int(np.sum(thin == 0.0)) == 6
+    # a coarse mesh stiffens as it thins, so the scaling is loose
+    ratio = thin[6:] / thick[6:] / (thickness / 3e-3)
+    assert np.all((ratio > 0.9) & (ratio < 1.6)), ratio
+
+
+def test_a_very_thin_sheets_static_deflection_holds_its_first_modes():
+    """The deflection under a force is the sum of every bending mode's, so
+    it is at least the first ones' own; taken as rigid, those were left
+    out of it."""
+    model = _thin_sheet('tet10', 1e-3)
+    shapes = model.eigensolution(num_modes=10, solver='dense')
+    drive = f'{model.node_ids[0]}Z+'
+    row = list(shapes.coordinate).index(drive)
+    elastic = shapes.frequency > 0.0
+    assert int(np.sum(elastic)) == 4
+    held = np.sum(shapes.shape_matrix[elastic, row] ** 2
+                  / (2 * np.pi * shapes.frequency[elastic]) ** 2)
+    whole = float(model.static_deflections([drive])[row, 0])
+    assert held < whole < 1.5 * held
+
+
 def test_inertia_on_a_node_only_solids_touch_is_refused():
     model = _bar_of_bricks(along=4)
     model.add_mass(1, 0.01, inertia=(1e-6, 0, 0))

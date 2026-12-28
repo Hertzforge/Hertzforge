@@ -192,6 +192,25 @@ ZERO_ENERGY = 1e-12
 #: cancels nothing, so that trace read as 1.0, a full stretch.
 ZERO_ELEMENT_ENERGY = 1e-3
 
+#: The strain energy of the elements, each one's own rigid motion taken off
+#: first, over the same sum as `ZERO_ENERGY`: below the first of these a mode
+#: is rigid, and above the second it is not, whatever its neighbors.
+#: The products of a rigid motion with the stiffness leave a round-off of
+#: 1e-17 of the sum, and a sheet of solid elements 1/1000 as thick as it is
+#: wide bends with 5e-13 of it, so a first bending mode was given as 0 Hz.
+#: Without the rigid motion that round-off goes, and what is left is the
+#: trace of other modes the solver leaves in a rigid one: measured
+#: 2026-12-28, under 1e-20 as a rule, and up to 9e-17 where stiffnesses are
+#: far apart. A bending mode is 4e-15 at 1/3000 of the width and 5e-17 at
+#: 1/10,000, among the traces.
+RIGID_ENERGY = (1e-17, 1e-15)
+
+#: So a mode between the two is told by its frequency: a trace is at 1e-4 of
+#: the first elastic mode's or less, and a sheet's bending modes follow one
+#: another closely. The least share of the next mode's strain energy, for
+#: modes of one modal mass, that is a mode's own: a thousandth in frequency.
+NEXT_MODE_SHARE = 1e-6
+
 #: how small one kind of a mode's motion is, against the other across the
 #: model's reach, to be the solver's trace rather than motion
 #: (`Model._strains_no_element`)
@@ -2799,12 +2818,7 @@ class Model:
         # a rigid-body eigenvalue is zero plus round-off, and comes out
         # either side of it; the negative ones are not oscillations
         frequency = np.sqrt(np.clip(eigenvalues, 0.0, None)) / (2.0 * np.pi)
-        # the whole structure's sum picks the modes that may be rigid, and
-        # each element then has its say: a soft suspension's bounce strains
-        # only its springs, a part in 1e13 of a stiff board's sum (2026-10-26)
-        zero = _strains_nothing(full, stiffness)
-        if zero.any():
-            zero[zero] = self._strains_no_element(full[:, zero])
+        zero = self._rigid(full, stiffness, eigenvalues)
         frequency[zero] = 0.0
 
         order = np.argsort(frequency, kind='stable')
@@ -2850,8 +2864,8 @@ class Model:
         (`scaled_system`), with its factor of K - sigma M, so it fits
         wherever Solve Modes fits and is refused where that factor is
         (`sparse_solve.FactorTooLarge`). The motions that strain nothing
-        are the modes nearest the shift that `_strains_nothing` and
-        `_strains_no_element` call rigid, as the eigensolution calls them,
+        are the modes nearest the shift that `_rigid` finds, as the
+        eigensolution finds them,
         so a part that floats free of the rest is relieved too. The
         deflection is then found by iterating u = P (K - sigma M)^-1
         (f + |sigma| M u), P the projection off those motions, which
@@ -2910,13 +2924,11 @@ class Model:
         count = 6 + LANCZOS_GUARD
         while True:
             count = min(count, size - 1)
-            _eigenvalues, vectors = nearest_modes(factor, reduced_k, reduced_m, sigma, count)
-            _eigenvalues, vectors, _residuals = polish_modes(
+            _values, vectors = nearest_modes(factor, reduced_k, reduced_m, sigma, count)
+            eigenvalues, vectors, _residuals = polish_modes(
                 reduced_k, reduced_m, sigma, vectors, count, factor=factor)
             full = transform @ (scale @ vectors)
-            still = _strains_nothing(full, stiffness)
-            if still.any():
-                still[still] = self._strains_no_element(full[:, still])
+            still = self._rigid(full, stiffness, eigenvalues)
             if still.sum() < count - LANCZOS_GUARD // 2 or count >= size - 1:
                 break
             count *= 2
@@ -2939,7 +2951,38 @@ class Model:
                              'the first elastic mode is too near 0 Hz for this solve')
         return self._in_displacement_frames(np.asarray(transform @ (scale @ deflection)))
 
-    def _strains_no_element(self, shapes: np.ndarray) -> np.ndarray:
+    def _rigid(self, shapes: np.ndarray, stiffness: np.ndarray,
+               eigenvalues: np.ndarray) -> np.ndarray:
+        """Which of these mass-normalized modes, one a column at every degree
+        of freedom, strain nothing and so are at 0 Hz.
+
+        The whole structure's sum picks the ones that may be
+        (`_strains_nothing`), and the elements then have their say
+        (`_strains_no_element`): a soft suspension's bounce strains only
+        its springs, a part in 1e13 of a stiff board's sum (2026-10-26),
+        and a very thin sheet of solids bends with as little (2026-12-28,
+        `RIGID_ENERGY`).
+        """
+        still = _strains_nothing(shapes, stiffness)
+        if not still.any():
+            return still
+        maybe = np.flatnonzero(still)
+        quiet, energy, share = self._strains_no_element(shapes[:, maybe])
+        still[maybe] = quiet
+        above = np.delete(eigenvalues, maybe)
+        following = float(above.min()) if len(above) else None
+        rigid, elastic = RIGID_ENERGY
+        for k in np.argsort(-energy, kind='stable'):
+            if not quiet[k] or share[k] <= rigid:
+                continue
+            if share[k] > elastic if following is None else (
+                    energy[k] > NEXT_MODE_SHARE * following):
+                still[maybe[k]] = False
+                following = float(energy[k])
+        return still
+
+    def _strains_no_element(self, shapes: np.ndarray
+                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Which of these modes (one per column, at every degree of
         freedom) strain no element: in each element, the energy is under
         `ZERO_ELEMENT_ENERGY` of what that element would hold moved by
@@ -2953,6 +2996,15 @@ class Model:
         because a spring with one end grounded cancels nothing, and the
         trace of a nearby soft mode that the solver leaves in a rigid one
         would read as a full stretch.
+
+        Nor can it tell a rigid motion from the bending of a very thin
+        sheet of solids, where every element strains by less than either
+        limit. So the elements' energy is summed again with each one's
+        own rigid motion taken off, which leaves no round-off to hide in,
+        and is returned too, as it is and over the sum with every
+        cancellation removed. An element that resists a rigid motion (a
+        spring to ground, a slightly warped quadrilateral) is left out of
+        that sum and judged by its own share alone.
         """
         rotation = (np.arange(shapes.shape[0]) % 6) >= 3
         largest = np.abs(shapes)
@@ -2968,7 +3020,10 @@ class Model:
         if reach > 0.0:
             turned = np.where(turned * reach < RIGID_TRACE * moved, moved / reach, turned)
         scale = np.where(rotation[:, None], turned, moved)
+        positions = np.array([self._nodes[node] for node in self.node_ids], dtype=np.float64)
         worst = np.zeros(shapes.shape[1])
+        strained = np.zeros(shapes.shape[1])
+        magnitude = np.zeros(shapes.shape[1])
         for rows, k, _m in self._batches():
             if k is None:
                 continue
@@ -2979,7 +3034,13 @@ class Model:
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = np.nan_to_num(np.abs(energy) / size, nan=0.0)
             worst = np.maximum(worst, ratio.max(axis=0))
-        return worst < ZERO_ELEMENT_ENERGY
+            bent, free = _without_rigid_motion(phi, k, rows, positions)
+            strained += np.einsum('erc,ers,esc->c', bent, k[free], bent, optimize=True)
+            size = np.abs(phi)
+            magnitude += np.einsum('erc,ers,esc->c', size, np.abs(k), size, optimize=True)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            share = np.nan_to_num(strained / magnitude, nan=0.0)
+        return worst < ZERO_ELEMENT_ENERGY, strained, share
 
     def _in_displacement_frames(self, full):
         """`full` (six rows per node in `dof_strings` order, a column per
@@ -4264,6 +4325,42 @@ def _displacement_frames(geometry: Any) -> dict[int, np.ndarray]:
 
 #: modes whose strain energy `_strains_nothing` sums at a time
 ENERGY_CHUNK = 8
+
+
+def _without_rigid_motion(phi: np.ndarray, k: np.ndarray, rows: np.ndarray,
+                          positions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each element's motion less its own best-fit rigid motion, and which
+    elements that was done for: (motion, free), the motion of the free
+    elements alone. `phi` is (elements, rows, modes), `k` their stiffness,
+    `rows` their rows in the model, six to a node, and `positions` the
+    nodes'. An element whose stiffness resists a rigid motion is not free."""
+    corners = positions[rows // 6]
+    corners = corners - corners.mean(axis=1, keepdims=True)
+    kind = rows % 6
+    # rotations are measured in the element's own size, so that they weigh
+    # as much in the fit as the translations they go with
+    reach = np.abs(corners).max(axis=(1, 2))
+    reach = np.where(reach > 0.0, reach, 1.0)[:, None]
+    rigid = np.zeros(rows.shape + (6,))
+    for axis in range(3):
+        rigid[:, :, axis] = kind == axis
+        turned = np.cross(np.eye(3)[axis], corners) / reach[:, :, None]
+        along = np.take_along_axis(turned, (kind % 3)[:, :, None], axis=2)[:, :, 0]
+        rigid[:, :, 3 + axis] = np.where(kind < 3, along, (kind == 3 + axis) / reach)
+    largest = np.abs(k).max(axis=(1, 2)) * np.abs(rigid).max(axis=(1, 2))
+    free = np.abs(k @ rigid).max(axis=(1, 2)) <= 1e-9 * largest
+    # fewer rows than rigid motions: a spring, whose fit takes off its stretch
+    free &= rows.shape[1] > 6
+    if not free.any():
+        return np.zeros((0,) + phi.shape[1:]), free
+    weight = np.where(kind < 3, 1.0, reach)[free][:, :, None]
+    rigid, bent = rigid[free], phi[free]
+    fit = (rigid * weight).transpose(0, 2, 1)
+    normal = fit @ (rigid * weight)
+    # the second pass takes off what the first one's round-off left
+    for _ in range(2):
+        bent = bent - rigid @ np.linalg.solve(normal, fit @ (bent * weight))
+    return bent, free
 
 
 def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
