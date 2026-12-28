@@ -181,6 +181,10 @@ def ground_axes(directions: Any) -> tuple[str, ...]:
 #: different questions, and only the energy asks the second.
 ZERO_ENERGY = 1e-12
 
+#: the same share, below which a rigid motion of a model on soft springs is
+#: solved apart by the iterative solver (`Model._iterative_modes`)
+SOFT_ENERGY = 1e-7
+
 #: How much of a mode's size an element may strain and the mode still be
 #: rigid: each element's energy against what it would hold moved by the
 #: mode's largest translation and rotation (`Model._strains_no_element`).
@@ -3336,8 +3340,11 @@ class Model:
         _values, combinations = dense_eigh(near_null.T @ (shifted @ near_null + sigma * moved),
                                           near_null.T @ moved)
         motions = near_null @ combinations
-        still = _strains_nothing(transform @ (scale @ motions), stiffness)
+        share = _strain_share(transform @ (scale @ motions), stiffness)
+        still = share < ZERO_ENERGY
         deflated = motions[:, still]
+        # on a soft suspension the others are nearly modes of their own
+        soft = motions[:, ~still & (share < SOFT_ENERGY)]
         # every node's degrees of freedom kept alike (a solid's three
         # translations, a shell's six), so the multigrid aggregates nodes
         blocksize = None
@@ -3351,7 +3358,7 @@ class Model:
         held = sum(_nbytes(matrix) for matrix in (reduced_m, stiffness, transform.tocsr()))
         solver = IterativeSolver(shifted, reduced_m, sigma, near_null, deflated,
                                  blocksize, held, self.num_dof, refused,
-                                 weak=self._weak_for_multigrid(), ticker=ticker)
+                                 weak=self._weak_for_multigrid(), ticker=ticker, soft=soft)
         # the solver keeps the multigrid's copy of K - sigma M once it is built
         del shifted
         limit = (None if maximum_frequency is None
@@ -4276,6 +4283,12 @@ def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
     motion. Both really are at zero frequency; the distinction between
     them is a modeling question, not a numerical one.
     """
+    return _strain_share(shapes, stiffness) < ZERO_ENERGY
+
+
+def _strain_share(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
+    """Each mode's strain energy over the same sum with every cancellation
+    removed (`ZERO_ENERGY`)."""
     # a few modes at a time, so a model of millions of degrees of freedom
     # holds a few of its products at once rather than four of them whole
     absolute = abs(stiffness)
@@ -4290,7 +4303,7 @@ def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
         magnitude[lo:lo + ENERGY_CHUNK] = np.sum(size * (absolute @ size), axis=0)
     with np.errstate(divide='ignore', invalid='ignore'):
         ratio = np.abs(energy) / magnitude
-    return np.nan_to_num(ratio, nan=0.0) < ZERO_ENERGY
+    return np.nan_to_num(ratio, nan=0.0)
 
 
 #: how close to a mode's largest magnitude a component counts as tied with

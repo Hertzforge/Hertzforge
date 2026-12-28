@@ -112,6 +112,59 @@ def test_a_block_too_large_to_factor_solves_to_the_direct_frequencies(unfactorab
     assert [iterative_residual(comment) for comment in direct.comment] == [None] * 20
 
 
+@pytest.mark.parametrize('bounce', [0.3, 1.0, 30.0])
+def test_a_block_on_a_soft_suspension_solves_to_the_direct_frequencies(unfactorable, bounce):
+    """A solid test article on soft springs: three rigid modes, the bounce
+    and two rockings where the direct solve puts them, and the bending modes
+    far above. At 1 Hz the preconditioner made so much
+    of the soft motions in the random starting vectors that the first step
+    broke down (2026-12-28); they are solved first and apart."""
+    model = _block(16, 8, 4)
+    stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 4
+    for i in (0, 16):
+        for j in (0, 8):
+            model.add_spring(f'{1 + i + 17 * j}Z+', None, stiffness)
+    direct = model.eigensolution(num_modes=12)
+    factored = unfactorable()
+    shapes = model.eigensolution(num_modes=12)
+    assert factored == []
+    assert int(np.sum(shapes.frequency == 0.0)) == 3
+    # as near as the round-off in a soft mode's energy lets either solve be
+    assert shapes.frequency[3:6] == pytest.approx(direct.frequency[3:6], rel=1e-4)
+    assert shapes.frequency[6:] == pytest.approx(direct.frequency[6:], rel=1e-8)
+    assert shapes.frequency[3] == pytest.approx(bounce, rel=2e-3)
+    mass, _stiffness = model.sparse_matrices()
+    phi = shapes.shape_matrix.T
+    assert np.max(np.abs(phi.T @ (mass @ phi) - np.eye(12))) < 1e-6
+
+
+def test_the_soft_modes_are_accepted_at_their_round_off_and_no_worse(unfactorable, monkeypatch):
+    """The allowance for a soft mode's round-off is its own: it grows as the
+    suspension softens, stops at `SOFT_ACCEPT`, and is not given to a mode
+    that is not soft."""
+    allowed = []
+    keep = iterative_modes.IterativeSolver._soft_accept
+
+    def heard(solver, soft):
+        allowed.append((soft.shape[1], keep(solver, soft)))
+        return allowed[-1][1]
+
+    monkeypatch.setattr(iterative_modes.IterativeSolver, '_soft_accept', heard)
+    unfactorable()
+    for bounce in (30.0, 0.3):
+        model = _block(16, 8, 4)
+        stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 4
+        for i in (0, 16):
+            for j in (0, 8):
+                model.add_spring(f'{1 + i + 17 * j}Z+', None, stiffness)
+        model.eigensolution(num_modes=8)
+    _block(16, 8, 4).eigensolution(num_modes=8)
+    assert [count for count, _accept in allowed] == [3, 3], 'a free block has none'
+    (_n, firm), (_n, soft) = allowed
+    assert ITERATIVE_ACCEPT <= firm <= soft <= iterative_modes.SOFT_ACCEPT
+    assert soft > ITERATIVE_ACCEPT
+
+
 def test_modes_found_a_batch_at_a_time_are_the_direct_modes(unfactorable, monkeypatch):
     """Fourteen elastic modes of a block of square section, five at a
     time: each solve is kept orthogonal to the modes before it, so none is
