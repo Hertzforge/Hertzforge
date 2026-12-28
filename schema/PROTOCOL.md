@@ -2142,7 +2142,8 @@ sentence saying the peak `fit.find` went to does not look like a mode, or `""` w
 once the cursor, the indicator or the confirmed modes have changed. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
-residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its
+residual. `fit.refine` reads it again with the mode's neighbors fitted beside it, since a close one
+lowers it. It is null for a mode adopted from a set and not refined since. `view` is a `spectrum` view, frames carrying its
 arrays as `op.run` does: x `Frequency` Hz, y `CMIF` log, `link` `frequency`, the measured CMIF's
 first four singular values (`CMIF 1`...), the synthesis's (`CMIF 1, synthesized`...) each
 `follows` its measured line, and the pending mode's curve (`Pending mode`, role `reference`).
