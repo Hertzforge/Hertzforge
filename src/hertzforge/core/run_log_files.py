@@ -331,13 +331,15 @@ def describe(path: str | os.PathLike, *,
         Its format, holdings, channels, run identity and stream.
     """
     from .. import io
-    from ..io import rattlesnake
+    from ..io import apart, rattlesnake
     from .runs import read_name
 
     path = os.fspath(path)
     name = os.path.basename(path)
     run, _refused = read_name(name)
-    known = io.known_format(path)
+    with apart.one_try():
+        known = io.known_format(path)
+        lost = apart.unfinished(path) if known is None else None
     words: list[str] = []
     notes: list[str] = []
     channels: tuple[str, ...] = ()
@@ -347,7 +349,9 @@ def describe(path: str | os.PathLike, *,
     except (OSError, ValueError):
         is_rattlesnake = False
     try:
-        if known is None:
+        if lost is not None:
+            notes.append(f'its holdings could not be read ({lost})')
+        elif known is None:
             notes.append('no importer recognizes its format; it is recorded '
                          'by name, size and SHA-256')
         elif is_rattlesnake:

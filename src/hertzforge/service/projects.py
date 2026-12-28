@@ -35,6 +35,7 @@ from hertzforge.core.report import is_banded
 from hertzforge.core.shown_name import shown_name
 from hertzforge.core.specify_findings import SpecifyFinding, first_few, with_unit
 from hertzforge.core.test_series import TestSeries
+from hertzforge.io import apart
 from hertzforge.io.refusals import own_words, refusal
 from hertzforge.project import describe
 
@@ -449,6 +450,7 @@ def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
 PHOTO_FORMATS = ('.png', '.jpg', '.jpeg')
 
 
+@apart.one_try()
 def import_file(state: OpenProject | None, params: Mapping[str, Any],
                 progress: Callable[[int, int], None] | None = None,
                 received: bool = False, notes: list[str] | None = None

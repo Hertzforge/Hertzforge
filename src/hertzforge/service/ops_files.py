@@ -277,12 +277,13 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
 def _run(given: str) -> tuple[str, dict[str, Any]]:
     """A Rattlesnake run's path and its `stream_summary`, refused when it
     is not a run or holds no streamed time data."""
-    from hertzforge.io import rattlesnake
+    from hertzforge.io import apart, rattlesnake
 
     path = _file(given, 'A Rattlesnake run')
     base = os.path.basename(path)
-    if not rattlesnake.sniff(path):
-        raise refused(f'{base} is not a Rattlesnake run')
+    with apart.one_try():
+        if not rattlesnake.sniff(path):
+            raise refused(str(apart.unfinished(path) or f'{base} is not a Rattlesnake run'))
     summary = rattlesnake.stream_summary(path)
     if not summary['streams']:
         raise refused(f'{base} holds no streamed time data')

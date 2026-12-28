@@ -18,6 +18,7 @@ from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.person_name import named
 from hertzforge.core.progress import Cancelled
 from hertzforge.core.wording import count_of
+from hertzforge.io import apart
 from hertzforge.units import UNKNOWN, dimension_of, normalize_unit
 
 from . import acting, bring_in
@@ -253,7 +254,9 @@ def _files(typed: str) -> tuple[list[str], list[str]]:
             for each in inside:
                 at = os.path.join(path, each)
                 known = (each.lower().endswith(('.hforge', '.vdyn'))
-                         or any(_takes(one, at) for one in importers()))
+                         or any(_takes(one, at) for one in importers())
+                         # not known to be of no kind: its import says why it is not read
+                         or apart.unfinished(at) is not None)
                 (out if known else left).append(at)
         elif os.path.isfile(path):
             out.append(path)
@@ -265,6 +268,7 @@ def _files(typed: str) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(out)), left
 
 
+@apart.one_try()
 def import_files(project: Any, params: Mapping[str, Any]) -> list[dict]:
     """`project.import_files`: each file imported, and what it holds named for the file."""
     from hertzforge.io import wav
