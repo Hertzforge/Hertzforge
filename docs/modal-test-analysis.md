@@ -118,6 +118,22 @@ runs), and no shape set can close the difference. Edit Fit, opening a set, fits 
 shape and participation to the FRFs again with the poles held, so it opens on a residual no
 larger than the one the set was published from.
 
+## Real Or Complex Modes
+
+A fit holds real normal modes, where every point moves in phase or in antiphase, or complex
+modes, where each point has its own phase because the damping couples the modes. The kind is
+chosen before the first mode is confirmed. The MPC column says which one the data asks for. It
+is the modal phase collinearity of each mode's complex shape: 1 for a real mode, and lower as
+the phases of its points spread.
+
+Confirm reads the number from the residual at the mode's line. A close neighbor that is not
+fitted yet turns the phases there, so a real mode can read well below 1. Refine reads it again
+with the modes whose bands overlap fitted together, so with close modes the number is to be
+read after Refine, once every mode is confirmed. A mode missed beside another still lowers
+it, and so does noise on a weak mode. In a complex fit the refined number is that of the fitted
+shape. In a real fit of close complex modes it is only near the true value, since the poles of
+the real fit are not the true ones, but it still falls below 1.
+
 ## A Negative Drive Point
 
 A mode adds the square of its shape to a drive point, so at resonance a drive point's
