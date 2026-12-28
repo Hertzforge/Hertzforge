@@ -6,6 +6,7 @@ import dataclasses
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 from test_motion_geometry import FRAMES, Layout, _relabeled
 
 from hertzforge import Project
@@ -77,6 +78,36 @@ def replace_positions(turned, placed):
     where = {one.node: one.position for one in placed.sensors}
     return dataclasses.replace(turned, sensors=tuple(
         dataclasses.replace(one, position=where[one.node]) for one in turned.sensors))
+
+
+def test_better_directions_leave_a_sensor_of_one_axis_on_the_line_the_fit_found(layout):
+    """Where a sensor of one axis is along its axis is open, so a fit may
+    end with it several sizes out. Turned there by a degree, it would be on
+    another line, centimeters to meters from the one the data gave."""
+    def made(turned_by, out_along):
+        turn = Rotation.from_rotvec(np.radians(turned_by) * np.array([0.6, 0.0, 0.8]))
+        return [mg.Sensor(node, tuple('XYZ'.index(axis) for axis in layout.kinds[node]),
+                          layout.frame[node] @ (turn if k % 2 else turn.inv()).as_matrix(),
+                          layout.position[node] + (out_along * layout.frame[node][
+                              'XYZ'.index(layout.kinds[node][0])]
+                              if len(layout.kinds[node]) == 1 else 0.0), 0.0)
+                for k, node in enumerate(layout.nodes)]
+
+    fitted = made(0.0, 5.0)
+    motion = mg.rigid_motion([layout.history()], averagings=[FRAMES])
+    better = mg._better_turned(fitted, mg.Recovered(tuple(made(1.0, 0.0)), motion, 1e-4, 1), True)
+    assert better is not None
+    middle = np.mean([layout.position[one.node] for one in fitted if not one.slides], axis=0)
+    slides = [one for one in better if one.slides]
+    assert slides
+    for one in slides:
+        ended = mg.slid_toward(one.position, one.frame[one.axes[0]], middle)
+        off = np.linalg.norm(np.cross(ended - layout.position[one.node],
+                                      layout.frame[one.node][one.axes[0]]))
+        assert off < 2e-3, f'{one.node} is {1000 * off:.1f} mm off its line'
+    for one, was in zip(better, fitted, strict=True):
+        if not one.slides:
+            np.testing.assert_array_equal(one.position, was.position)
 
 
 def test_too_few_channels_to_tell_leaves_the_positions_a_guess():

@@ -1549,7 +1549,11 @@ def _better_turned(sensors: Sequence[Sensor], turned: Recovered, relied: bool
     misfit they leave. So where the two are further apart than that misfit,
     the difference is the layout's error. Where they are nearer, the
     structure turns enough for the layout's own directions to be as good.
-    Both are of every sensor at once, and no position changes."""
+    Both are of every sensor at once, and the position of a sensor of two
+    axes or more does not change. One of one axis is first slid along the
+    axis the layout gave it to nearest the middle of the others: the fit
+    leaves it anywhere on that line, and far out on it, a direction a
+    degree different is another line."""
     others = {one.node: one for one in turned.sensors}
     if {one.node: one.axes for one in sensors} != {n: one.axes for n, one in others.items()}:
         return None
@@ -1562,8 +1566,11 @@ def _better_turned(sensors: Sequence[Sensor], turned: Recovered, relied: bool
     apart = float(np.median(_angles(found @ rotation.T, truth)))
     if relied and apart <= np.degrees(turned.misfit):
         return None
+    middle = np.mean([one.position for one in _held(sensors) or sensors], axis=0)
     out = []
     for one in sensors:
+        if one.slides:
+            one = replace(one, position=slid_toward(one.position, one.frame[one.axes[0]], middle))
         other = others[one.node]
         frame = other.frame @ rotation.T
         if np.linalg.det(frame) < 0.0:

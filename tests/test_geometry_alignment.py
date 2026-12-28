@@ -516,8 +516,14 @@ def test_directions_are_the_layouts_own_where_the_two_agree_to_what_the_three_le
     assert mg._better_turned(sensors, turned, relied=False) is not None
     sharp = dataclasses.replace(turned, misfit=np.radians(0.05))
     better = mg._better_turned(sensors, sharp, relied=True)
-    assert better is not None and all(np.array_equal(a.position, b.position)
-                                      for a, b in zip(better, sensors, strict=True))
+    assert better is not None
+    for after, before in zip(better, sensors, strict=True):
+        if before.slides:
+            # anywhere on the line the layout gave it, and nowhere off it
+            off = np.cross(after.position - before.position, before.frame[before.axes[0]])
+            assert np.linalg.norm(off) < 1e-12
+        else:
+            np.testing.assert_array_equal(after.position, before.position)
 
 
 def test_a_guess_keeps_a_sensor_that_runs_off_near_the_others():
