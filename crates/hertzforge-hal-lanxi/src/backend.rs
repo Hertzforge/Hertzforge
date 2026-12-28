@@ -1128,7 +1128,14 @@ impl Backend for LanXiBackend {
         };
         let Some(taper) = output.pause() else {
             self.stop()?;
-            return Ok(false);
+            // It had ended before the pause, and a stop is not what ended it.
+            return match self.ready() {
+                Ok(_) => Ok(false),
+                Err(fault) => {
+                    self.faulted = true;
+                    Err(fault)
+                }
+            };
         };
         self.state = State::Stopped;
         self.stop_drive.extend(taper);

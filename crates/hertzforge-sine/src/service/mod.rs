@@ -2375,7 +2375,7 @@ impl SineService {
         // pin driving noise until someone rebuilt the service. The engage that
         // follows a PASS is a cold start either way (the step has not been built
         // yet), so there is nothing to preserve by leaving it running.
-        self.park_after_sysid();
+        self.park_after_sysid()?;
 
         // ALIGN drive and response by the pipeline lag - MEASURED, not derived.
         //
@@ -2541,19 +2541,28 @@ impl SineService {
     /// does not exist until `engage()` builds it - so nothing is lost by stopping
     /// here, and `engage()` re-arms and re-starts the device with a real-drive
     /// lead-in rather than the silence a bare restart would prime.
-    fn park_after_sysid(&mut self) {
+    ///
+    /// A station that lost the delay in the pause ends the identification: the lag measured
+    /// from it is not the one the sweep would be heard at.
+    fn park_after_sysid(&mut self) -> Result<(), ServiceError> {
         self.drain_generation();
+        self.device_parked = true;
         if let Some(b) = self.backend.as_mut() {
             // `Backend::stop` is the CONTROLLED stop: the NI path tapers the last
             // sample out over its own ramp before it kills the task. An
             // `emergency_stop` here would be the wrong verb - nothing is wrong.
-            if let Err(e) = b.pause() {
+            let paused = b.pause();
+            if let Some(lost) = hertzforge_hal::delay_lost(b.as_ref(), &paused) {
+                let _ = b.emergency_stop();
+                return Err(ServiceError::Plant(lost.to_string()));
+            }
+            if let Err(e) = paused {
                 self.log.push(EventKind::Note {
                     text: format!("parking the device after sysID reported {e}"),
                 });
             }
         }
-        self.device_parked = true;
+        Ok(())
     }
 
     /// Synthesize the engage LEAD-IN from the built step and load it into the
