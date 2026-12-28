@@ -360,7 +360,8 @@ def test_an_agent_neither_replaces_a_recovery_copy_nor_plants_one(persons):
     assert [each['title'] for each in recovery.found()] == ['Mine']
 
 
-def test_a_module_of_tests_leaves_none_of_its_own_copies_and_nobody_elses(places):
+def test_a_module_of_tests_leaves_none_of_its_own_copies_and_nobody_elses(
+        places, monkeypatch, tmp_path):
     """What the shared fixture takes away: the copies this process wrote, and no other's."""
     from tests.conftest import CopiesLeft
 
@@ -376,8 +377,49 @@ def test_a_module_of_tests_leaves_none_of_its_own_copies_and_nobody_elses(places
     with open(theirs, 'w', encoding='utf-8') as out:
         out.write('')
     assert os.path.isfile(mine.copy)
+    # one whose page closed and that another page took back, which holds its lock now
+    left_behind, again = Watched(), Watched()
+    left_behind.write(Project('Left'))
+    again.id = left_behind.id
+    left_behind.let_go()
+    again._say({})
+    assert mine._lock is not None and again._lock is not None
+    # a module ends after its last test has put the data folder back
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(tmp_path / 'elsewhere'))
     left.clear()
     assert os.listdir(folder) == ['theirs.recovery.hforge']
+    # let go of and not only removed: Windows removes no file that is open
+    assert mine._lock is None and again._lock is None
+
+
+def test_a_copy_written_while_a_module_ends_is_left_to_the_next(places, monkeypatch):
+    """A write that takes longer than the wait: its lock is not taken from under it, nor left."""
+    from tests.conftest import CopiesLeft
+
+    class Watched(recovery.Aside):
+        pass
+
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(project, path):
+        begun.set()
+        assert go_on.wait(30)
+        project.save_copy(path)
+
+    monkeypatch.setattr(recovery, 'write_copy', slow)
+    left = CopiesLeft()
+    left.watch(Watched, recovery.Aside.write)
+    mine = Watched()
+    writing = threading.Thread(target=mine.write, args=(Project('Mine'),))
+    writing.start()
+    assert begun.wait(30)
+    left.clear(0.01)
+    go_on.set()
+    writing.join()
+    folder = os.path.dirname(mine.copy)
+    assert mine._lock is not None and len(os.listdir(folder)) == 3
+    left.clear()
+    assert mine._lock is None and not os.listdir(folder)
 
 
 #: a service of its own that a person or an agent works in, and that waits until it is killed

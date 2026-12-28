@@ -1085,6 +1085,8 @@ hertzforge-hal-lanxi    tests/output.rs                       an_abort_takes_the
 hertzforge-hal-lanxi    tests/output.rs                       an_abort_the_module_does_not_carry_out_ends_in_silence_within_its_bound abort-to-zero  a LAN-XI abort the module ignores is at zero within that time all the same
 hertzforge-hal-lanxi    tests/output.rs                       a_drive_that_runs_dry_ramps_down_and_ends_the_run       underrun  a LAN-XI output is ended with a ramp before the module runs out of samples
 hertzforge-hal-lanxi    tests/output.rs                       a_lost_link_ends_in_the_emergency_stop                  run-thread-failure  a LAN-XI connection lost or stalled mid-run ends with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       an_input_lost_while_the_output_starts_leaves_it_stopped_and_is_named run-thread-failure  no start is sent to a LAN-XI output once it was told to stop
+hertzforge-hal-lanxi    tests/output.rs                       a_start_carried_out_after_the_stop_is_stopped_again     run-thread-failure  a LAN-XI start that lands after the stop is followed by another stop
 hertzforge-hal-lanxi    src/backend.rs                        a_socket_thread_that_panics_stops_the_output_first      run-thread-failure  a panic on the thread that sends the LAN-XI drive ends with the output at zero
 hertzforge-hal-lanxi    tests/output.rs                       a_backend_that_is_dropped_mid_run_leaves_the_output_at_zero run-thread-failure  a LAN-XI backend dropped mid-run ends with the output at zero
 hertzforge-hal-lanxi    tests/output.rs                       a_loop_that_falls_behind_is_stopped_with_the_output_at_zero late-tick  a loop too slow for a LAN-XI output is stopped with the output at zero

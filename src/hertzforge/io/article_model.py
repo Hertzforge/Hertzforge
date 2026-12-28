@@ -37,7 +37,7 @@ from typing import Any
 
 import numpy as np
 
-from .atomic import asked_first
+from .atomic import asked_first, once_free
 
 HEADER_FILE = 'model.json'
 BINARY_FILE = 'model.bin'
@@ -1504,7 +1504,7 @@ def _put_file(path: str, data: bytes) -> None:
     try:
         with open(partial, 'wb') as f:
             f.write(data)
-        os.replace(partial, path)
+        once_free(os.replace, partial, path)
     finally:
         if os.path.exists(partial):
             os.remove(partial)

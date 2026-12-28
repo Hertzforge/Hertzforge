@@ -582,7 +582,7 @@ def write(model: ArticleModel, folder: str | os.PathLike) -> str:
     holds one is refused: a model is written once. Its ledger is not the
     model's and is not written there. The folder is returned."""
     from ..io.article_model import BINARY_FILE, HEADER_FILE, ArticleModelError
-    from ..io.atomic import asked_first
+    from ..io.atomic import asked_first, once_free
 
     folder = os.path.abspath(os.path.expanduser(os.fspath(folder)))
     if any(os.path.lexists(os.path.join(folder, name)) for name in (HEADER_FILE, BINARY_FILE)):
@@ -597,7 +597,7 @@ def write(model: ArticleModel, folder: str | os.PathLike) -> str:
         part = os.path.join(folder, f'{name}.partial')
         with open(part, 'wb') as f:
             f.write(data)
-        os.replace(part, os.path.join(folder, name))
+        once_free(os.replace, part, os.path.join(folder, name))
     return folder
 
 

@@ -23,7 +23,7 @@ READ_AGAIN = frozenset((
 def _in_an_operation() -> bool:
     frame = sys._getframe(2)
     while frame is not None:
-        name = frame.f_code.co_filename
+        name = frame.f_code.co_filename.replace('\\', '/')           # as Windows has it
         if '/hertzforge/service/' in name or '/hertzforge/io/seeds' in name:
             return True
         frame = frame.f_back

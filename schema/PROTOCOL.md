@@ -406,7 +406,7 @@ pass band has a high edge to drag and no low one). A region with `figures` has a
 sent rounded to that many significant figures, then held inside `within`. A region with
 `"grid":{"origin","step"}` has a dragged edge stop only at `origin + k*step`, k = 0, 1, ..., as it
 is dragged and as it is sent: the points midway between spectral lines, for a band read on whole
-lines (Infer Geometry's band). An edge goes to the grid point just below the first line at or above
+lines (the band of Infer Geometry and Infer Orientations). An edge goes to the grid point just below the first line at or above
 it, the lines lying midway between grid points, and a span is at least one step wide. A span of another
 operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
 by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
@@ -2050,7 +2050,9 @@ does not cover are kept when it publishes, and a new mode cannot be confirmed wh
 A suggestion is made at once, so the pending mode already has a
 frequency and damping. `fit.find` moves the pending mode to the most prominent peak left in the
 residual CMIF between `low` and `high` in Hz, the frequencies on screen (the whole range when left
-out): the zoom is the search band. `fit.move` puts the cursor at `frequency`, within the measured
+out), that is a mode: a mode fitted there explains at least 0.4 of the residual over its half-power
+width. The zoom is the search band. When none of the peaks tried is a mode it goes to the most
+prominent all the same, and the state's `find_note` says so. `fit.move` puts the cursor at `frequency`, within the measured
 range, and searches the damping there; `fit.damping` holds the damping at a fraction of critical
 (0.0001 to 0.5, as `fit.edit` takes it) until the next suggestion.
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
@@ -2091,7 +2093,9 @@ reference was scaled by every record after all (that reference no longer gives i
 also measured as responses, and is empty when fewer than two are. `negative_drive` lists the drive
 points the mode's residue is negative at, which a mode cannot have (near a node, in noise, or a
 reversed sensor), empty when none is. `drive_points` is a sentence for the drive points negative at
-most modes, whose force gauge or accelerometer looks reversed, empty when none is. `mpc` is the modal phase collinearity of the complex
+most modes, whose force gauge or accelerometer looks reversed, empty when none is. `find_note` is a
+sentence saying the peak `fit.find` went to does not look like a mode, or `""` when it does, or
+once the cursor, the indicator or the confirmed modes have changed. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its

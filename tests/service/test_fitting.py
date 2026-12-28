@@ -914,3 +914,17 @@ def test_the_saved_set_is_asked_for_through_the_server():
     assert answer['fit']['saved_set'] is True
     assert 'CMIF 1, saved set' in [s['name'] for s in answer['fit']['view']['series']]
     assert 'project' not in answer, 'drawing it changes nothing in the project'
+
+
+def test_the_state_says_when_find_mode_went_to_no_mode(project, validate):
+    fit = fitting.start(project, {'frf': 'frfs'})
+    assert fitting.state(fit)['find_note'] == ''
+    # five modes stand clear on the plate and the rest are pairs: twelve finds go past them all
+    for _ in range(12):
+        fitting.act(fit, 'fit.confirm', {})
+        fitting.act(fit, 'fit.find', {'low': 100.0, 'high': 1000.0})
+    said = fitting.state(fit)
+    validate(frames.to_wire(said)[0], 'fitState')
+    assert said['find_note'].startswith('No peak left from 100 to 1000 Hz looks like a mode')
+    fitting.act(fit, 'fit.move', {'frequency': 500.0})
+    assert fitting.state(fit)['find_note'] == ''

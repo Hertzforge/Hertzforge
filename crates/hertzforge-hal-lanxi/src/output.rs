@@ -107,6 +107,8 @@ struct Feed {
     /// The frame after the taper's last.
     ends_at: Option<u64>,
     stop_asked: bool,
+    /// A start command has been sent and not answered yet.
+    start_open: bool,
     /// Whether each module has still to say it stopped, and what it said instead.
     on: Vec<bool>,
     refused: Vec<Option<String>>,
@@ -155,6 +157,7 @@ impl Output {
                 clock: 0,
                 ends_at: None,
                 stop_asked: false,
+                start_open: false,
                 on: vec![false; modules.len()],
                 refused: vec![None; modules.len()],
             }),
@@ -236,7 +239,7 @@ impl Output {
         f.lines = sockets.into_iter().map(line).collect();
         f.queue.clear();
         (f.sent, f.from, f.late, f.run_at) = (0, None, 0, 0);
-        (f.ends_at, f.stop_asked) = (None, false);
+        (f.ends_at, f.stop_asked, f.start_open) = (None, false, false);
         f.on.fill(true);
         f.refused.fill(None);
     }
@@ -273,12 +276,39 @@ impl Output {
         }
     }
 
-    /// The start command is about to be sent, at input frame `clock`. `None` takes it
-    /// back, a module having refused it.
-    pub fn starting(&self, clock: Option<u64>) {
+    /// Send a start command with `send`, unless the output has been stopped since it was set
+    /// up. `clock` is the input frame it is sent at, if it is the one the outputs begin by.
+    ///
+    /// The stop command goes from another thread, so a module may be given the two in either
+    /// order. No start is sent once a stop was asked for, and a stop sent while a start had
+    /// not been answered is sent again after the answer ([`Self::stop_when_asked`]): the
+    /// last command a module gets is the stop.
+    pub fn send_start<T>(&self, clock: Option<u64>, send: impl FnOnce() -> T) -> Result<T, String> {
+        {
+            let mut f = self.lock();
+            if f.phase != Phase::Ready {
+                return Err("it was stopped before it had started".into());
+            }
+            f.start_open = true;
+            if let Some(clock) = clock {
+                (f.from, f.clock) = (Some(clock), clock);
+            }
+        }
+        let answer = send();
+        self.lock().start_open = false;
+        self.changed.notify_all();
+        Ok(answer)
+    }
+
+    /// Whether a start command has still to be answered.
+    pub fn is_starting(&self) -> bool {
+        self.lock().start_open
+    }
+
+    /// The module refused the start, not being ready for it.
+    pub fn not_started(&self) {
         let mut f = self.lock();
-        f.from = clock;
-        f.clock = clock.unwrap_or(0);
+        (f.from, f.clock) = (None, 0);
     }
 
     /// It was answered, this long after. The run has the output from here.
@@ -576,11 +606,12 @@ impl Output {
     // ------------------------------------------------ the thread for the stop command
 
     /// Send one of [`Self::modules`] the stop command whenever it is asked for, again and
-    /// again until the module takes it, and return once `over`.
+    /// again until the module takes it, and return once `over`. One it took with a start
+    /// still unanswered may have come before that start, so it does not count.
     pub fn stop_when_asked(&self, k: usize, over: &AtomicBool) {
         let numbers = self.numbers(k);
         loop {
-            {
+            let unsure = {
                 let mut f = self.lock();
                 while !(f.stop_asked && f.on[k]) {
                     if over.load(Ordering::Relaxed) {
@@ -592,8 +623,15 @@ impl Output {
                         .unwrap_or_else(|e| e.into_inner())
                         .0;
                 }
-            }
+                f.start_open
+            };
             match self.modules[k].generator.stop(&numbers) {
+                Ok(_) if unsure => {
+                    let f = self.lock();
+                    if f.start_open {
+                        let _ = self.changed.wait_timeout(f, ASK_AGAIN);
+                    }
+                }
                 Ok(_) => {
                     let mut guard = self.lock();
                     let f = &mut *guard;
