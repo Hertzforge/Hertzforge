@@ -128,6 +128,72 @@ def test_what_an_exact_fit_leaves_is_not_a_mode(seed):
     assert _loop(session) and len(session.modes) == 3
 
 
+def _with_a_weak_mode(seed, size, noise=0.01, outside=0.0, reach=3.0):
+    """Modes at 200, 300 and 400 Hz and one of `size` times its neighbor's residues a bandwidth
+    above 300 Hz, with modes at 35 and 560 Hz outside the lines, `outside` radians complex."""
+    rng = np.random.default_rng(seed)
+    frequencies = np.array([35.0, 200.0, 300.0, 306.0, 400.0, 560.0])
+    shapes = rng.standard_normal((6, len(RESPONSES))).astype(complex)
+    shapes[3] *= np.sqrt(size) * np.linalg.norm(shapes[2]) / np.linalg.norm(shapes[3])
+    shapes[[0, 5]] *= reach * np.exp(1j * outside * rng.standard_normal((2, len(RESPONSES))))
+    omega = 2.0 * np.pi * LINES[:, None, None]
+    h = np.zeros((len(LINES), len(RESPONSES), len(DRIVES)), dtype=complex)
+    for f, shape in zip(frequencies, shapes, strict=True):
+        pole = 2.0 * np.pi * f * (-0.01 + 1j * np.sqrt(1.0 - 0.01 ** 2))
+        residue = np.outer(shape, shape[-3:]) / (2j * pole.imag)
+        h += (1j * omega) ** 2 * (residue / (1j * omega - pole)
+                                  + residue.conj() / (1j * omega - pole.conjugate()))
+    h += noise * np.abs(h).mean() / np.sqrt(2.0) * (rng.standard_normal(h.shape)
+                                                    + 1j * rng.standard_normal(h.shape))
+    return Frf(LINES, h.reshape(len(LINES), -1).T,
+               response_dof=[dof for dof in RESPONSES for _ in DRIVES],
+               reference_dof=[dof for _ in RESPONSES for dof in DRIVES],
+               ordinate_dim='acceleration/force')
+
+
+@pytest.mark.parametrize('indicator', ['cmif', 'qmif'])
+@pytest.mark.parametrize('seed', [1, 2, 3, 4])
+def test_a_weak_mode_beside_a_strong_one_is_offered(seed, indicator):
+    """A mode 4 % of its neighbor's size, a bandwidth away: smaller at its own frequency than the
+    tails of the modes outside the lines, so its peak is on the second singular value."""
+    session = ModalFitSession(_with_a_weak_mode(seed, 0.04))
+    session.set_indicator(indicator)
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    assert sorted(mode['frequency'] for mode in session.modes) == pytest.approx(
+        [200.0, 300.0, 306.0, 400.0], rel=2e-3)
+
+
+@pytest.mark.parametrize('seed', [1, 7, 8, 9])
+def test_the_tails_of_complex_modes_are_not_modes(seed):
+    """Fitted as real modes, those tails explain enough of the residual to pass the first look."""
+    session = ModalFitSession(_with_a_weak_mode(seed, 0.5, outside=0.5, reach=1.0))
+    assert sorted(_loop(session)) == pytest.approx([200.0, 300.0, 306.0, 400.0], rel=2e-3)
+
+
+def _shifted(seed, shift):
+    """The five modes with each reference's `shift` further up than the last's."""
+    columns = [_frf([f * (1.0 + shift * k) for f in APART], seed, 0.0) for k in range(3)]
+    rows = np.array(columns[0].ordinate)
+    for k in (1, 2):
+        rows[k::3] = np.asarray(columns[k].ordinate)[k::3]
+    rng = np.random.default_rng(seed)
+    rows = rows + 0.01 * np.abs(rows).mean() * (rng.standard_normal(rows.shape)
+                                                + 1j * rng.standard_normal(rows.shape))
+    return Frf(LINES, rows, response_dof=list(columns[0].response_dof),
+               reference_dof=list(columns[0].reference_dof), ordinate_dim='acceleration/force')
+
+
+@pytest.mark.parametrize('seed', [2, 3, 5, 9])
+def test_what_a_shift_between_references_leaves_is_not_a_weak_mode(seed):
+    """Moving a shaker moves the modes, so no one pole takes a mode out of every reference's
+    FRFs. What is left has the fitted mode's own shape."""
+    session = ModalFitSession(_shifted(seed, 0.004))
+    assert sorted(_loop(session)) == pytest.approx([1.004 * f for f in APART[1:-1]],
+                                                   rel=5e-3)
+
+
 def test_find_mode_says_when_nothing_left_looks_like_a_mode():
     """The person at the screen is still taken to the most prominent peak, and told. What was
     said goes when the cursor, the indicator or the confirmed modes change."""
