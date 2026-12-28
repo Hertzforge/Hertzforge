@@ -83,6 +83,14 @@ badly off when the damping is very small and poorly estimated, since the window'
 then most of what was fitted. Capturing more of the decay (a longer frame, a finer line
 spacing) is better than correcting for a short time constant.
 
+## One Mode At A Time
+
+Fit Modes fits a mode at a peak of the CMIF, subtracts it and shows the next one in what is
+left. Refine then fits the poles again, together where their bands overlap. Fitting and
+subtracting one mode at a time, and then going back over each mode with the others removed,
+was published earlier as the algorithm of mode isolation (Ginsberg and Allen, 2004).
+Hertzforge's fitting was developed separately and has its own computations.
+
 ## The Shapes A Fit Publishes
 
 A shape set holds one value per DOF and mode, and a mode's residue between a response and a
@@ -180,3 +188,8 @@ expanded = project.expand(modal, 'RC Plate Channels')
   (equation 27), with its caution for very light damping.
 - Fladung, W. A. (1997). "Windows Used for Impact Testing." *Proceedings of IMAC XV*. The
   force window, and the exponential window applied to the force and the response alike.
+- Ginsberg, J. H., and Allen, M. (2004). "A linear least-squares version of the algorithm of
+  mode isolation for identifying modal properties. Part I: Conceptual development." *The
+  Journal of the Acoustical Society of America* 116(2), 900-907.
+  [doi:10.1121/1.1765195](https://doi.org/10.1121/1.1765195). One mode fitted and subtracted
+  at a time, then each one fitted again with the others removed.

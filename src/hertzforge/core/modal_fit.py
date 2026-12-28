@@ -62,10 +62,21 @@ it and the indicator driving it are set out.
    projection: the joint pole search, in which the residues are solved
    linearly for each trial set of poles.
 
+The algorithm of mode isolation is an earlier method with the same main
+steps: fit a mode, subtract it, and go back over each mode with the
+others removed. This module was developed separately, and its
+computations are its own.
+
+6. Ginsberg, J. H., & Allen, M. (2004). "A Linear Least-Squares Version
+   of the Algorithm of Mode Isolation for Identifying Modal Properties.
+   Part I: Conceptual Development." *The Journal of the Acoustical
+   Society of America*, 116(2), 900-907.
+   [doi:10.1121/1.1765195](https://doi.org/10.1121/1.1765195)
+
 The way of working, one mode at a time with the analyst choosing each
 pole, was inspired by SMAC; its computations are not the ones here.
 
-5. Klenke, S. E., & Mayes, R. L. (1999). "The SMAC Modal Parameter
+7. Klenke, S. E., & Mayes, R. L. (1999). "The SMAC Modal Parameter
    Extraction Package." *International Modal Analysis Conference*,
    Orlando, FL. Synthesize Modes And Correlate, which fits modes one
    at a time by correlating a trial root's synthesized response with
