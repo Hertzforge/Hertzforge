@@ -65,6 +65,7 @@
 //! [`hertzforge_shock_common::PathCapabilities`] - never re-derived here.
 
 pub mod closed;
+mod coherent;
 pub mod config;
 pub mod pacer;
 pub mod plant;
@@ -106,6 +107,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// The pulses a short-broadband-pulse identification fires, at least: one average each.
+const PULSE_AVERAGES: usize = 8;
 
 /// Errors from a service operation.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,6 +209,9 @@ struct MeasuredFrf {
     h: Vec<(f64, f64)>,
     coherence: Vec<f64>,
     band_coherence: f64,
+    /// `mag` as the seed and its floor read it: a line the burst left without drive or
+    /// coherence is read from the coherent lines beside it (`coherent`).
+    seed_mag: Vec<f64>,
 }
 
 /// The SRS-shock run service. Owns the fire path, the synthesis component
@@ -690,7 +697,7 @@ impl SrsShockService {
                 return Ok(());
             }
             self.log.push(EventKind::Note {
-                text: "System ID DISABLED: the drive seed assumes a UNITY plant and \
+                text: "System ID DISABLED: the drive seed assumes a UNITY system and \
                        predictive peak-accel limiting has no FRF to predict through. \
                        The run-time law corrects from the first pulse."
                     .into(),
@@ -813,7 +820,7 @@ impl SrsShockService {
     fn hold_plant(&mut self) {
         if let Err(e) = self.path.pause() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (hold) reported: {e}"),
+                text: format!("station park (hold) reported: {e}"),
             });
         }
     }
@@ -824,7 +831,7 @@ impl SrsShockService {
     fn park_plant(&mut self) {
         if let Err(e) = self.path.stop() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (stop) reported: {e}"),
+                text: format!("station park (stop) reported: {e}"),
             });
         }
     }
@@ -834,7 +841,7 @@ impl SrsShockService {
     fn emergency_park_plant(&mut self) {
         if let Err(e) = self.path.emergency_stop() {
             self.log.push(EventKind::Note {
-                text: format!("plant park (emergency_stop) reported: {e}"),
+                text: format!("station park (emergency_stop) reported: {e}"),
             });
         }
     }
@@ -879,8 +886,12 @@ impl SrsShockService {
                 // A few-sample broadband rectangle (the classical low-level pulse).
                 let width = ((self.fs_hz / (4.0 * self.cfg.f_hi_hz)).round() as usize).max(1);
                 let mut p = vec![peak * level; width];
-                // Pad to a couple of low-band periods so the response develops.
-                let pad = ((2.0 * self.fs_hz / self.cfg.f_lo_hz).round() as usize).max(width);
+                // Quiet after it for a couple of low-band periods, and for a whole
+                // block at least: a longer block then also gives a sharp mode longer
+                // to ring down before the next pulse.
+                let pad = ((2.0 * self.fs_hz / self.cfg.f_lo_hz).round() as usize)
+                    .max(width)
+                    .max(spec.nfft);
                 p.resize(pad, 0.0);
                 p
             }
@@ -895,8 +906,16 @@ impl SrsShockService {
 
         // Tile the burst (with ring-out gaps) so Welch has at least ~4 segments.
         let ring = self.ring_out_samples;
-        let min_len = 4 * spec.nfft;
-        let mut drive: Vec<f64> = Vec::with_capacity(min_len + burst.len() + ring);
+        let period = burst.len() + ring;
+        let pulsed = matches!(spec.excitation, SysIdExcitation::StandardPulse);
+        let min_len = if pulsed {
+            // Each pulse is one average of the estimate, whatever the block's length;
+            // the coherence says nothing until there are several.
+            (4 * spec.nfft).max(PULSE_AVERAGES * period)
+        } else {
+            4 * spec.nfft
+        };
+        let mut drive: Vec<f64> = Vec::with_capacity(min_len + period);
         while drive.len() < min_len {
             drive.extend_from_slice(&burst);
             drive.extend(std::iter::repeat_n(0.0, ring));
@@ -957,13 +976,24 @@ impl SrsShockService {
         let mut drive_padded = drive;
         drive_padded.resize(responses.control_g.len(), 0.0);
 
-        let mut control_frf = self.estimate_frf(&drive_padded, &responses.control_g, spec.nfft);
+        let estimate = |s: &Self, response: &[f64]| {
+            if pulsed {
+                s.estimate_pulse_frf(&drive_padded, response, period, spec.nfft)
+            } else {
+                s.estimate_frf(&drive_padded, response, spec.nfft)
+            }
+        };
+        let mut control_frf = estimate(self, &responses.control_g);
         let band_coh = control_frf.band_coherence;
         if self.identification_scale_db != 0.0 {
             // The gain the core believes: the identification error a law
             // check asks for.
             let s = closed::db_scale(self.identification_scale_db);
-            for m in control_frf.mag.iter_mut() {
+            for m in control_frf
+                .mag
+                .iter_mut()
+                .chain(control_frf.seed_mag.iter_mut())
+            {
                 *m *= s;
             }
             for (re, im) in control_frf.h.iter_mut() {
@@ -989,12 +1019,12 @@ impl SrsShockService {
                 }
                 let Some((_, rec)) = responses.monitors.iter().find(|(n, _)| *n == ch.name) else {
                     return Err(ServiceError::Config(ConfigError::BadConfig(format!(
-                        "limit channel '{}' has no user FRF and no matching plant tap to \
+                        "limit channel '{}' has no user FRF and no matching response channel tap to \
                          measure one from (name a Monitor channel '{}' in the channel table)",
                         ch.name, ch.name
                     ))));
                 };
-                let frf = self.estimate_frf(&drive_padded, rec, spec.nfft);
+                let frf = estimate(self, rec);
                 identified.push(ch.name.clone());
                 self.measured_limit_frfs.push((ch.name.clone(), frf));
             }
@@ -1133,6 +1163,79 @@ impl SrsShockService {
     fn estimate_frf(&self, drive: &[f64], response: &[f64], nfft: usize) -> MeasuredFrf {
         let (h, coh) =
             hertzforge_dsp::frf::h_estimate_hv_with_coherence(drive, response, self.fs_hz, nfft);
+        // The drive's power by the estimate's own blocks, for which lines it left out.
+        let (_, gxx) = hertzforge_dsp::spectrum::psd_welch(drive, self.fs_hz, nfft, 0.5);
+        self.measured_frf(h, coh, &gxx, nfft)
+    }
+
+    /// [`Self::estimate_frf`] for a pulse repeated every `period` samples: Hv and the
+    /// coherence averaged over the pulses, each with its whole ring-down and no window.
+    ///
+    /// Welch's windowed blocks are for a drive that is always on. A pulse a few samples
+    /// long meets the window wherever it falls, at the start of the record at the
+    /// window's zero, while its ring-down meets the window's middle: the drive read
+    /// there is next to nothing, the response is not, and the gain came out hundreds of
+    /// times high with a coherence near one. Here each pulse and all it caused are read
+    /// alike. The period is folded onto the block, so the lines are the block's and each
+    /// holds the whole period's transform at its frequency.
+    fn estimate_pulse_frf(
+        &self,
+        drive: &[f64],
+        response: &[f64],
+        period: usize,
+        nfft: usize,
+    ) -> MeasuredFrf {
+        let folded = |x: &[f64]| {
+            let mut buf = vec![(0.0f64, 0.0f64); nfft];
+            for (i, v) in x.iter().enumerate() {
+                buf[i % nfft].0 += v;
+            }
+            hertzforge_dsp::fft::fft_in_place(&mut buf);
+            buf
+        };
+        let nout = nfft / 2 + 1;
+        let (mut gxx, mut gyy) = (vec![0.0f64; nout], vec![0.0f64; nout]);
+        let mut gxy = vec![(0.0f64, 0.0f64); nout];
+        for (x, y) in drive
+            .chunks_exact(period.max(1))
+            .zip(response.chunks_exact(period.max(1)))
+        {
+            let (x, y) = (folded(x), folded(y));
+            for k in 0..nout {
+                let ((xr, xi), (yr, yi)) = (x[k], y[k]);
+                gxx[k] += xr * xr + xi * xi;
+                gyy[k] += yr * yr + yi * yi;
+                // <X conj(Y)>, as the Welch estimate has it.
+                gxy[k].0 += xr * yr + xi * yi;
+                gxy[k].1 += xi * yr - xr * yi;
+            }
+        }
+        let mut h = vec![(0.0f64, 0.0f64); nout];
+        let mut coh = vec![0.0f64; nout];
+        for k in 0..nout {
+            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
+                continue;
+            }
+            let (re, im) = gxy[k];
+            let cross = re.hypot(im);
+            if cross > 0.0 {
+                let mag = (gyy[k] / gxx[k]).sqrt();
+                h[k] = (mag * re / cross, mag * im / cross);
+            }
+            coh[k] = (cross * cross / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
+        }
+        self.measured_frf(h, coh, &gxx, nfft)
+    }
+
+    /// An estimate on a block's lines as the run keeps it: with its magnitude and its
+    /// mean coherence over the run's band.
+    fn measured_frf(
+        &self,
+        h: Vec<(f64, f64)>,
+        coh: Vec<f64>,
+        gxx: &[f64],
+        nfft: usize,
+    ) -> MeasuredFrf {
         let bin_hz = self.fs_hz / nfft as f64;
         let freqs: Vec<f64> = (0..h.len()).map(|k| k as f64 * bin_hz).collect();
         let mag: Vec<f64> = h
@@ -1146,8 +1249,11 @@ impl SrsShockService {
                 n += 1;
             }
         }
+        let band = (self.cfg.f_lo_hz, self.cfg.f_hi_hz);
+        let seed_mag = coherent::gain_from_coherent_lines(&freqs, &mag, &coh, gxx, band);
         MeasuredFrf {
             freqs_hz: freqs,
+            seed_mag,
             mag,
             h,
             coherence: coh,

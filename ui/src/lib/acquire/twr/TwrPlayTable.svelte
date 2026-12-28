@@ -15,6 +15,7 @@
 	import { bothSides } from '../plots/present';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
+	import { atWaveform, waveformHome, type RecordGrid } from './waveformHome';
 	import { driftWords, lawCallWords, PLAY_KIND_WORDS, playNumber } from './twrWords';
 
 	interface Props {
@@ -23,11 +24,13 @@
 		law: LawEntry | null;
 		/** The play whose records are open, and its views. */
 		record: { index: number; views: View[] } | null;
+		/** The record every play is played as: a play's records open on the waveform in it. */
+		grid: RecordGrid | null;
 		/** The play whose records are being fetched, or null. */
 		busy: number | null;
 		ontoggle: (index: number) => void;
 	}
-	let { plays, law, record, busy, ontoggle }: Props = $props();
+	let { plays, law, record, grid, busy, ontoggle }: Props = $props();
 
 	const values = $derived(law?.diagnostics ?? []);
 	const n = (v: number | null | undefined, sig = 4, unit = '') => (v === null || v === undefined || !Number.isFinite(v) ? '-' : `${formatNumber(v, sig)}${unit}`);
@@ -93,7 +96,7 @@
 	{#if record}
 		<div class="records" data-testid="twr-play-record" data-index={record.index}>
 			<p class="aq-small aq-muted">Play {playNumber(record.index)}'s records, from the service.</p>
-			{#each record.views as v, i (i)}<div class="plot"><ViewRenderer view={v} minHeight={170} lowLine={bothSides(v)} /></div>{/each}
+			{#each record.views.map((v) => atWaveform(v, waveformHome(grid))) as v, i (i)}<div class="plot"><ViewRenderer view={v} minHeight={170} lowLine={bothSides(v)} /></div>{/each}
 		</div>
 	{/if}
 </div>

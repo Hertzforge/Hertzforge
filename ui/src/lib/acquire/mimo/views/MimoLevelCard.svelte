@@ -9,9 +9,9 @@
 	import type { MimoStatus } from '$lib/protocol/mimo';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatDb, formatNumber } from '$lib/viz/format';
-	import { bandClass, type RowBand } from '$lib/viz/scales';
+	import type { RowBand } from '$lib/viz/scales';
 	import { clock } from '../../words';
-	import { mimoLevelStatus } from './words';
+	import { mimoLevelStatus, sizeClass, sizeDb } from './words';
 
 	interface Props {
 		status: MimoStatus | null;
@@ -29,7 +29,7 @@
 		let worst: { i: number; e: number } | null = null;
 		errors.forEach((e, i) => {
 			if (!Number.isFinite(e)) return;
-			const k = bandClass(e, bands[i]);
+			const k = sizeClass(e, bands[i]);
 			if (k !== null && k >= 1) alarm++;
 			if (k === 2) abort++;
 			if (!worst || Math.abs(e) > Math.abs(worst.e)) worst = { i, e };
@@ -88,7 +88,7 @@
 		</div>
 		<div>
 			<dt>Largest rms error</dt>
-			<dd class="num" data-testid="mimo-level-worst" title={counts.worst ? names[counts.worst.i] : undefined}>{counts.worst ? formatDb(counts.worst.e, 2) : '-'}</dd>
+			<dd class="num" data-testid="mimo-level-worst" title={counts.worst ? names[counts.worst.i] : undefined}>{counts.worst ? sizeDb(counts.worst.e) : '-'}</dd>
 		</div>
 	</dl>
 	{#if counts.worst && names[counts.worst.i]}

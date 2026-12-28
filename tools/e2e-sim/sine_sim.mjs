@@ -309,7 +309,7 @@ try {
 	check('the frequency readout rises on the service clock', r1.hz > r0.hz && r1.t > r0.t, `${r0.hz} Hz at ${r0.t} s, then ${r1.hz} Hz at ${r1.t} s`);
 	const words = await text(a, 'sine-level-status');
 	check('the level card says what the run is doing', /^Sweeping (up|down) at [\d.]+ oct\/min at (full level, )?[-+]?\d+\.\d dB/.test(words) || /^Ramping to/.test(words), words);
-	check('the sweep under way and the target against the measured amplitude', /^Sweep \d+( of \d+)?, (up|down)$/.test(await text(a, 'sine-sweep-words')) && / against .*dB$/.test(await text(a, 'sine-error-words')), `${await text(a, 'sine-sweep-words')}; ${await text(a, 'sine-error-words')}`);
+	check('the sweep under way and the target against the measured amplitude', /^Sweep \d+( of \d+)? at this level, (up|down)$/.test(await text(a, 'sine-sweep-words')) && / against .*dB$/.test(await text(a, 'sine-error-words')), `${await text(a, 'sine-sweep-words')}; ${await text(a, 'sine-error-words')}`);
 	await showPage(a, 'Control');
 	await until(a, 'the control page drawn', async (p) => /Profile/.test(await text(p, 'sine-page-view')) && /Control/.test(await text(p, 'sine-page-view')), 20_000);
 	await neverLive(a, 'running');

@@ -135,6 +135,13 @@
 		<p class="note" role="alert">The browser did not open the window. Allow pop-up windows for this page, then try again.</p>
 	{/if}
 
+	{#if 'notice' in screen && screen.notice}
+		<div class="lost">
+			<p role="status" data-testid="layout-notice">{screen.notice}</p>
+			<button class="btn ghost sm" data-testid="layout-notice-dismiss" onclick={() => (screen.notice = null)}>Dismiss</button>
+		</div>
+	{/if}
+
 	<div class="tools">
 		{#if plots}
 			<button class="btn ghost sm" bind:this={addBtn} data-testid="plot-add" aria-haspopup="menu" aria-expanded={adding} disabled={!plots.canAddPlot} title={plots.canAddPlot ? 'Add a plot to this page' : 'This page is full.'} onclick={() => (adding = !adding)}>
@@ -209,6 +216,26 @@
 		gap: var(--sp-3);
 		min-height: 30px;
 		padding: 2px 0 0;
+	}
+
+	/* a line of its own over the tabs, so no tab leaves the bar for it */
+	.tabs:has(> .lost) {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+
+	.lost {
+		display: flex;
+		flex: 0 0 100%;
+		order: -1;
+		align-items: center;
+		gap: var(--sp-3);
+		font-size: var(--text-sm);
+		color: var(--text-2);
+	}
+
+	.lost p {
+		margin: 0;
 	}
 
 	.sheets {

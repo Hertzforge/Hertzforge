@@ -7,7 +7,7 @@
  * so what is signed is what was shown. The station and the controller seat are the Acquire store's.
  */
 
-import type { ServiceClient } from '$lib/protocol/client.svelte';
+import { RequestError, type ServiceClient } from '$lib/protocol/client.svelte';
 import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesList, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesVerb, type SeriesWhole } from '$lib/protocol/series';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
@@ -46,6 +46,18 @@ export interface SeriesDraft {
 
 const EMPTY: Omit<SeriesDraft, 'of'> = { read: false, choice: null, taking: null, reason: '', untouched: null };
 
+/** What would keep a plan from being built, as the service found it. */
+export interface PlanStops {
+	/** The plan it was asked of (`SeriesStore.asks`). */
+	of: string;
+	/** What stands against each test, by the test on the screen. */
+	tests: Record<number, string[]>;
+	/** What stands against the plan as a whole. */
+	plan: string[];
+	/** Why the service could not say. */
+	unread: string | null;
+}
+
 export class SeriesStore {
 	readonly control: ServiceClient;
 	private readonly local: Storage | null;
@@ -68,6 +80,9 @@ export class SeriesStore {
 	syncError = $state<string | null>(null);
 	/** The series being put together, kept across workspaces and a reload. */
 	readonly plan: SeriesPlanDraft;
+	/** What the service said would keep the plan from being built, and the plan it was asked of. */
+	judged = $state.raw<PlanStops | null>(null);
+	private judging = $state.raw<string | null>(null);
 	private reading: Promise<void> | null = null;
 	private readAgain = false;
 
@@ -248,6 +263,7 @@ export class SeriesStore {
 	// --- what a person does -------------------------------------------------------------------
 
 	setPath(path: string): void {
+		this.refusal = null;
 		this.path = path;
 		try {
 			this.local?.setItem(PATH_KEY, path);
@@ -288,6 +304,48 @@ export class SeriesStore {
 		const done = await this.load(path);
 		if (!done) await this.readList();
 		return done;
+	}
+
+	/** What the setups' reading depends on: the tests and the station's channel table, and the whole plan once only its name is wanted. */
+	readonly asks = $derived.by<string | null>(() => {
+		const p = this.plan;
+		if (!p.draft.tests.length) return null;
+		const { name: _, notes: __, ...rest } = p.wire();
+		return JSON.stringify([this.acq.server?.revision ?? null, this.list?.models.length ?? 0, p.named ? rest : p.draft.tests.map((t) => t.id)]);
+	});
+
+	/** Ask what would keep the plan from being built. With its name left out it is never built, only judged. */
+	async judge(): Promise<void> {
+		const of = this.asks;
+		if (of === null || of === this.judging || of === this.judged?.of) return;
+		this.judging = of;
+		const plan = { ...this.plan.wire(), name: '' };
+		const ids = this.plan.draft.tests.map((t) => t.id);
+		const whole = this.plan.named;
+		const stops: PlanStops = { of, tests: {}, plan: [], unread: null };
+		try {
+			await this.control.request('series.build', { plan });
+			stops.unread = 'The control service did not say what it found';
+		} catch (err) {
+			const found = err instanceof RequestError && (err.reason as string) === 'bad_plan' ? err.detail?.problems : null;
+			if (Array.isArray(found)) {
+				for (const p of found as { step: number | null; reason: string; message: string }[]) {
+					const id = p.step === null ? undefined : ids[p.step];
+					if (id === undefined) {
+						if (whole && p.reason !== 'no_name') stops.plan.push(p.message);
+					} else if (whole || p.reason === 'would_stop' || p.reason === 'setup_not_read') {
+						const who = `${plan.tests[p.step!].name}: `;
+						const said = p.message.startsWith(who) ? p.message.slice(who.length) : p.message;
+						(stops.tests[id] ??= []).push(said[0].toUpperCase() + said.slice(1));
+					}
+				}
+			} else stops.unread = toRefusal('Check the Setups', err).message;
+		}
+		// A plan changed meanwhile is asked about by its own turn.
+		if (this.judging === of) {
+			this.judging = null;
+			this.judged = stops;
+		}
 	}
 
 	resume(folder: string): Promise<boolean> {

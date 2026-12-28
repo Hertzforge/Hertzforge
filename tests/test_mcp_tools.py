@@ -7,10 +7,13 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from pathlib import Path
 
 import pytest
+from test_atomic_saves import refusing
 
+from hertzforge.io import atomic
 from hertzforge.mcp import tools
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -261,6 +264,34 @@ def test_the_transcript_redacts_secrets_counts_live_data_and_rotates(server_modu
     assert path.with_name('transcript.jsonl.1').is_file() and path.stat().st_size == 0
 
 
+def test_the_transcript_is_rotated_once_another_program_lets_it_go(
+        server_module, tmp_path, monkeypatch):
+    path = tmp_path / 'transcript.jsonl'
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 30.0)
+    monkeypatch.setattr(os, 'replace', refusing(os.replace, 3))
+    log = server_module.Transcript(path, max_bytes=200)
+    log.write({'call': 'x' * 300})
+    log.close()
+    assert path.with_name('transcript.jsonl.1').is_file() and path.stat().st_size == 0
+
+
+def test_a_transcript_that_cannot_be_rotated_is_still_written(
+        server_module, tmp_path, monkeypatch):
+    path = tmp_path / 'transcript.jsonl'
+    monkeypatch.setattr(atomic, 'OPEN_WAIT_S', 0.0)
+    log = server_module.Transcript(path, max_bytes=200)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', refusing(os.replace, 10**6))
+        for said in ('first', 'second'):
+            with pytest.raises(PermissionError):
+                log.write({'call': said * 60})
+    written = path.read_text(encoding='utf-8')
+    assert 'first' in written and 'second' in written
+    log.write({'call': 'third'})
+    log.close()
+    assert 'third' in path.with_name('transcript.jsonl.1').read_text(encoding='utf-8')
+
+
 def test_live_data_never_pushes_a_seat_event_out(server_module):
     server = server_module
     adapter = server.Adapter(_Connected(), [])
@@ -304,3 +335,16 @@ def test_the_analysis_service_has_a_tool_for_each_request_an_agent_may_send(desc
     assert list(run.iter_errors({'params': {}}))
     assert [t.method for t in tools.analysis_tools(interface, schema, ['recipe.r*'])] == [
         'recipe.report', 'recipe.run']
+
+
+def test_each_analysis_tool_names_its_params(described):
+    """A request with no definition lists the names `PROTOCOL.md` gives it, or says it takes
+    none."""
+    made = {t.method: t for t in tools.analysis_tools(*described)}
+    bare = [t.method for t in made.values()
+            if not t.input_schema.get('properties') and 'takes no params' not in t.description]
+    assert not bare
+    assert list(made['fit.find'].input_schema['properties']) == ['low', 'high']
+    assert set(made['project.delete_parts'].input_schema['properties']) == {'parts'}
+    # a form's values are the params of the operations the form is of
+    assert 'derivation' in made['project.suggest_tone_band'].input_schema['properties']

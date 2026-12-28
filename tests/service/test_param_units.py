@@ -2,7 +2,8 @@
 
 `tests/data/bare_numbers.json` holds how each was read before the words were corrected, so that
 only words changed; but for a quantity on a geometry with no units, which was read in SI there
-and is read as on any other (`test_param_defaults`). It is written by running this file against that earlier source:
+and is read as on any other (`test_param_defaults`), and for a mass, which the inch system
+showed and read in its coherent unit and now does in pounds. It is written by running this file against that earlier source:
 
     PYTHONPATH=<earlier source>/src python tests/service/test_param_units.py
 """
@@ -53,10 +54,14 @@ def reading():
 def test_no_bare_number_is_read_differently():
     now = reading()
     quantities = {op.id: {p.name for p in op.params if p.quantity} for op in OPERATIONS}
+    masses = {(op.id, p.name) for op in OPERATIONS for p in op.params if p.quantity == 'mass'}
     for op, params in json.loads(FROZEN.read_text()).items():
         for name, values in params.items():
             if name in quantities[op]:
                 values = [*values[:2], values[1]]
+            if (op, name) in masses:
+                # by hand: 2 lb x 0.45359237 kg/lb
+                values = [2.0, 0.90718474, 0.90718474]
             assert now[op][name] == pytest.approx(values, rel=1e-12), (op, name)
 
 

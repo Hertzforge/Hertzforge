@@ -730,7 +730,9 @@ impl MimoMixedService {
     }
 
     /// The floor's envelope per control on clean lines (relaxed while the
-    /// floor plays alone at the soft start). `false` when the run is ending.
+    /// floor plays alone at the soft start): the lines out that end the run are
+    /// MIMO Random's count or percent of the lines judged, those with an abort
+    /// line on either side. `false` when the run is ending.
     /// The limits are judged every batch ([`Self::judge_limits`]).
     fn judge_floor(&mut self, meas: &HermitianStack, clean: &[bool]) -> bool {
         let n = self.cfg.n();
@@ -742,17 +744,18 @@ impl MimoMixedService {
         };
         let relax = 10f64.powf(relax_db / 10.0);
         for i in 0..n {
-            let mut abort = 0usize;
+            let (mut abort, mut judged) = (0usize, 0usize);
             for l in (self.band.0..self.band.1).filter(|&l| clean[l]) {
                 let k = l * n + i;
                 let v = meas.get(l, i, i).re;
                 let hi = tol.abort_upper.get(k).copied().unwrap_or(f64::NAN);
                 let lo = tol.abort_lower.get(k).copied().unwrap_or(f64::NAN);
+                judged += usize::from(!(hi.is_nan() && lo.is_nan()));
                 if (!hi.is_nan() && v > hi * relax) || (!lo.is_nan() && v < lo / relax) {
                     abort += 1;
                 }
             }
-            if abort >= self.cfg.protections.envelope_abort_lines {
+            if abort >= self.cfg.protections.envelope_abort_count(judged) {
                 self.abort_with(RunEnd {
                     name: "floor_envelope",
                     aborted: true,
@@ -760,8 +763,8 @@ impl MimoMixedService {
                     control: Some(i),
                     drive: None,
                     words: format!(
-                        "the floor on control {i} was outside its abort lines on {abort} clean \
-                         lines"
+                        "the floor on control {i} was outside its abort lines on {abort} of \
+                         {judged} clean lines"
                     ),
                 });
                 return false;
@@ -884,6 +887,7 @@ impl MimoMixedService {
             sysid_response: sysid_response.as_ref(),
             sysid_drive: sysid_drive.as_ref(),
             sysid_noise: None,
+            loop_spectra: None,
         };
         let budget = self.floor_budget_s();
         let clock = self.floor_clock.clone();

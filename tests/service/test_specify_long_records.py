@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from hertzforge import Project
-from hertzforge.core import memory, screening, stored_rows
+from hertzforge.core import memory, screening, srs, stored_rows
 from hertzforge.core import shock_environment as se
 from hertzforge.core.data import HARDWARE, TimeHistory
 from hertzforge.core.progress import Cancelled
@@ -190,20 +190,22 @@ def shaken(channels, samples):
                        ordinate_dim=['acceleration'] * channels)
 
 
-def measured(channels, samples, **given):
-    """What one event took, a sample, and what is left of it: numpy tells the tracer of each
-    array it makes."""
+def measured(channels, samples, threads=srs.MOST_THREADS, **given):
+    """What one event took, in bytes, and what is left of it: numpy tells the tracer of each
+    array it makes. The oscillators of a spectrum are shared over `threads`."""
     import tracemalloc
 
     history = shaken(channels, samples)
     event = Shock(samples // 50 / RATE, (samples - samples // 50 - 2) / RATE)
     se.reduce_event(shaken(1, 5000), Shock(100 / RATE, 4000 / RATE), per_octave=6)
+    usual, srs.MOST_THREADS = srs.MOST_THREADS, threads
     tracemalloc.start()
     try:
         made = se.reduce_event(history, event, per_octave=6, **given)
         left, most = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
+        srs.MOST_THREADS = usual
     assert made.spectra['maximax'].num_records == channels
     return most, left
 
@@ -217,10 +219,14 @@ def alone():
 
 
 def test_an_event_reduced_takes_no_more_for_more_channels(alone):
+    """One thread, since how many blocks of a response eight of them hold at the peak is chance:
+    64 to 73 bytes a sample for one channel over six runs, and 63.94 to 63.96 with one."""
     samples = 200_000
-    one, few, many = (alone(channels, samples, curves=False)[0] for channels in (1, 4, 12))
-    # the mask given to it apart, a byte a sample of each channel
-    assert few - one < 6.0 * samples and many - one < 20.0 * samples
+    one, few, many = (alone(channels, samples, threads=1, curves=False)[0] / samples
+                      for channels in (1, 4, 12))
+    # the mask given to it is a byte a sample of each channel, 3 and 11 more, of which 3.05 and
+    # 11.17 were measured; one array kept for each channel would be 24 and 88 more
+    assert few - one < 4.0 and many - one < 12.0
 
 
 @pytest.mark.parametrize('curves', [False, True])

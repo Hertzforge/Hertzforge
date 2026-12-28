@@ -652,3 +652,39 @@ async fn mimo_shock_draws_targets_and_pulses_in_the_controls_unit() {
         }
     }
 }
+
+/// The target, rate and schedule a pulse-shock specification seeded (4 controls, 20 to
+/// 403 Hz at a twelfth of an octave) and the rest as a new setup has it: the ladder is
+/// climbed and every full-level pulse passes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_shock_a_seeded_pulse_shock_specification_runs_to_its_end() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, 4, 4).await;
+    let levels = [139.0, 124.2, 162.1, 144.0];
+    let mut cfg = spectrum(&levels, &["positive"; 4], "shock-linear-4x4");
+    cfg["target"]["bands"] = json!({"f_lo_hz": 20, "f_hi_hz": 403.17473596636137,
+        "bands_per_octave": 12, "q": 10});
+    cfg["target"]["tolerance_db"] = json!([-1.5, 3]);
+    for (k, a) in levels.iter().enumerate() {
+        cfg["target"]["controls"][k]["target"]["points"] =
+            json!([[20, a * (20.0f64 / 85.0).powi(2)], [85, a], [500, a]]);
+    }
+    cfg["acquisition"] = json!({"fs_hz": 5120});
+    cfg["schedule"] = json!({"mode": "auto"});
+    cfg["identification"] = json!({"drive_vrms": 0.05, "review": false});
+    for d in cfg["channels"]["drives"].as_array_mut().unwrap() {
+        d["ceiling_vpk"] = json!(8);
+        d["abort_vpk"] = json!(10);
+    }
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_shock.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let rows = rows(&mut c).await;
+    print_rows(&rows);
+    println!("{}", end["end"]);
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert!(rows[rows.len() - 3..]
+        .iter()
+        .all(|r| r["level_db"] == 0 && r["passed"] == true));
+}

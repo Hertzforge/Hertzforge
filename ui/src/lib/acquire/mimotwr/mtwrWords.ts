@@ -125,7 +125,7 @@ export function endWords(end: MimoTwrEnd | null, fsHz: number | null = null): st
 
 /** A control's three numbers from the prediction, each percent of its reference's rms: the share on lines the model does not trust, the part unreachable on the lines it trusts, and the two together. */
 export function predictionCells(c: Pick<MimoTwrControlPrediction, 'unreachable_pct' | 'untrusted_pct' | 'unreachable_total_pct'>): { untrusted: string; unreachable: string; total: string } {
-	const pct = (v: number) => `${formatNumber(v, 3)} %`;
+	const pct = (v: number) => (v > 0 && v < 0.01 ? '< 0.01 %' : `${formatNumber(v, 3)} %`);
 	return { untrusted: pct(c.untrusted_pct), unreachable: pct(c.unreachable_pct), total: pct(c.unreachable_total_pct) };
 }
 
@@ -190,10 +190,15 @@ export function rungVerdict(r: { plays: number; passed: boolean; now: boolean },
 	return r.plays ? 'Not passed' : '-';
 }
 
+/** The run's phase; one that completed is not only stopped. */
+export const phaseWords = (s: Pick<MimoTwrState, 'phase' | 'end'>): string => (s.phase === 'stopped' && s.end?.outcome === 'completed' ? 'Completed' : (MTWR_PHASE_WORDS[s.phase] ?? s.phase));
+
 /** The repeats played and asked for. */
-export function repeatWords(s: Pick<MimoTwrState, 'plays'> | null): string {
+export function repeatWords(s: (Pick<MimoTwrState, 'plays'> & Partial<Pick<MimoTwrState, 'end'>>) | null): string {
 	if (!s) return '-';
 	const p = s.plays;
+	// played once, the play that passed full level is the one asked for
+	if (s.end?.outcome === 'completed' && p.repeats === 0) return 'none after the one that passed';
 	return p.of_repeats === null ? `${p.repeats}` : `${p.repeats} of ${p.of_repeats}`;
 }
 

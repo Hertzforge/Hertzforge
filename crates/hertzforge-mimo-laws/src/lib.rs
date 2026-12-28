@@ -54,8 +54,12 @@
 //!
 //! - [`LCurveTikhonovLaw`]: Tikhonov regularization with its parameter at the
 //!   corner of the L-curve on each line (Hansen), applied to the reference or
-//!   the buzz-test reference, designed once and held (open loop) or, with
-//!   `redesign`, again every loop from the plant estimate.
+//!   the buzz-test reference, designed once and held (open loop), and again
+//!   whenever the plant estimate changes.
+//!
+//! Every one of them runs behind [`WithFrfUpdate`], the one routine that averages
+//! each loop's measurement into the FRF a law works from while the operator has the
+//! FRF updated during the run.
 //!
 //! And [`ZeroLaw`]: always the zero drive. It proves the path a law takes; it
 //! controls nothing.
@@ -66,7 +70,9 @@
 mod band_average;
 mod broyden;
 mod buzz;
+mod excitation;
 mod factor;
+mod frf_update;
 mod independent;
 mod lcurve;
 mod min_drive;
@@ -87,6 +93,9 @@ pub use broyden::{
     FLOOR_REL, MIN_WINDOW_LINES, MODEL_CEILING_FACTOR, STEP_REPEATS,
 };
 pub use buzz::{buzz_reference, BuzzConfig, BuzzMatchedLaw};
+pub use frf_update::{
+    FrfUpdateSettings, FrfUpdater, WithFrfUpdate, FRF_UPDATES, FRF_UPDATE_PARAMS,
+};
 pub use independent::{
     independent_levels, independent_levels_with, nearly_independent_reference,
     nearly_independent_reference_with, nonnegative_least_squares, squared_magnitudes,
@@ -128,8 +137,8 @@ pub enum BuiltinMimo {
     NearlyIndependent,
     /// N. Hunter's Broyden congruence law.
     BroydenCongruence,
-    /// Tikhonov regularization at the L-curve corner on each line, designed once
-    /// or, with `redesign`, every loop from the plant estimate.
+    /// Tikhonov regularization at the L-curve corner on each line, designed again
+    /// whenever the plant estimate changes.
     LCurveTikhonov,
 }
 
@@ -172,16 +181,16 @@ impl BuiltinMimo {
     /// Everything the law declares.
     pub fn spec(self) -> LawSpec {
         match self {
-            BuiltinMimo::PseudoInverse => PseudoInverseLaw::spec(),
-            BuiltinMimo::OpenLoop => OpenLoopLaw::spec(),
-            BuiltinMimo::ShapeConstrained => ShapeConstrainedLaw::spec(),
-            BuiltinMimo::BuzzMatched => BuzzMatchedLaw::spec(),
-            BuiltinMimo::MinimumDrive => MinimumDriveLaw::spec(),
-            BuiltinMimo::BandAverage => BandAverageLaw::spec(),
-            BuiltinMimo::Independent => IndependentDrivesLaw::spec(),
-            BuiltinMimo::NearlyIndependent => NearlyIndependentLaw::spec(),
-            BuiltinMimo::BroydenCongruence => BroydenCongruenceLaw::spec(),
-            BuiltinMimo::LCurveTikhonov => LCurveTikhonovLaw::spec(),
+            BuiltinMimo::PseudoInverse => WithFrfUpdate::<PseudoInverseLaw>::spec(),
+            BuiltinMimo::OpenLoop => WithFrfUpdate::<OpenLoopLaw>::spec(),
+            BuiltinMimo::ShapeConstrained => WithFrfUpdate::<ShapeConstrainedLaw>::spec(),
+            BuiltinMimo::BuzzMatched => WithFrfUpdate::<BuzzMatchedLaw>::spec(),
+            BuiltinMimo::MinimumDrive => WithFrfUpdate::<MinimumDriveLaw>::spec(),
+            BuiltinMimo::BandAverage => WithFrfUpdate::<BandAverageLaw>::spec(),
+            BuiltinMimo::Independent => WithFrfUpdate::<IndependentDrivesLaw>::spec(),
+            BuiltinMimo::NearlyIndependent => WithFrfUpdate::<NearlyIndependentLaw>::spec(),
+            BuiltinMimo::BroydenCongruence => WithFrfUpdate::<BroydenCongruenceLaw>::spec(),
+            BuiltinMimo::LCurveTikhonov => WithFrfUpdate::<LCurveTikhonovLaw>::spec(),
         }
     }
 
@@ -192,16 +201,34 @@ impl BuiltinMimo {
         params: &[(String, ParamVal)],
     ) -> Result<Box<dyn MimoControlLaw + Send>, LawError> {
         Ok(match self {
-            BuiltinMimo::PseudoInverse => Box::new(PseudoInverseLaw::build(setup, params)?),
-            BuiltinMimo::OpenLoop => Box::new(OpenLoopLaw::build(setup, params)?),
-            BuiltinMimo::ShapeConstrained => Box::new(ShapeConstrainedLaw::build(setup, params)?),
-            BuiltinMimo::BuzzMatched => Box::new(BuzzMatchedLaw::build(setup, params)?),
-            BuiltinMimo::MinimumDrive => Box::new(MinimumDriveLaw::build(setup, params)?),
-            BuiltinMimo::BandAverage => Box::new(BandAverageLaw::build(setup, params)?),
-            BuiltinMimo::Independent => Box::new(IndependentDrivesLaw::build(setup, params)?),
-            BuiltinMimo::NearlyIndependent => Box::new(NearlyIndependentLaw::build(setup, params)?),
-            BuiltinMimo::BroydenCongruence => Box::new(BroydenCongruenceLaw::build(setup, params)?),
-            BuiltinMimo::LCurveTikhonov => Box::new(LCurveTikhonovLaw::build(setup, params)?),
+            BuiltinMimo::PseudoInverse => {
+                Box::new(WithFrfUpdate::<PseudoInverseLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::OpenLoop => Box::new(WithFrfUpdate::<OpenLoopLaw>::build(setup, params)?),
+            BuiltinMimo::ShapeConstrained => {
+                Box::new(WithFrfUpdate::<ShapeConstrainedLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::BuzzMatched => {
+                Box::new(WithFrfUpdate::<BuzzMatchedLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::MinimumDrive => {
+                Box::new(WithFrfUpdate::<MinimumDriveLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::BandAverage => {
+                Box::new(WithFrfUpdate::<BandAverageLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::Independent => {
+                Box::new(WithFrfUpdate::<IndependentDrivesLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::NearlyIndependent => {
+                Box::new(WithFrfUpdate::<NearlyIndependentLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::BroydenCongruence => {
+                Box::new(WithFrfUpdate::<BroydenCongruenceLaw>::build(setup, params)?)
+            }
+            BuiltinMimo::LCurveTikhonov => {
+                Box::new(WithFrfUpdate::<LCurveTikhonovLaw>::build(setup, params)?)
+            }
         })
     }
 }

@@ -212,6 +212,32 @@
         "floor": {"type": ["number", "null"]}
       }
     },
+    "scatterView": {
+      "type": "object", "required": ["view", "title", "x", "y", "x_values", "y_values", "ids", "point", "reads", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "view": {"const": "scatter"},
+        "title": {"type": "string"},
+        "x": {"$ref": "#/$defs/axis"},
+        "y": {"$ref": "#/$defs/axis"},
+        "x_values": {"$ref": "#/$defs/arrayRef"},
+        "y_values": {"$ref": "#/$defs/arrayRef"},
+        "ids": {"$ref": "#/$defs/arrayRef"},
+        "point": {"type": "string"},
+        "reads": {
+          "type": "object", "required": ["label", "unit", "values"], "additionalProperties": false,
+          "properties": {"label": {"type": "string"}, "unit": {"type": "string"}, "values": {"$ref": "#/$defs/arrayRef"}}
+        },
+        "lines": {"type": "array", "items": {
+          "type": "object", "required": ["label", "factors", "dashed"], "additionalProperties": false,
+          "properties": {
+            "label": {"type": "string"},
+            "factors": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+            "dashed": {"type": "boolean"}
+          }
+        }}
+      }
+    },
     "region": {
       "type": "object", "required": ["x0", "x1", "kind"], "additionalProperties": false,
       "properties": {
@@ -367,6 +393,19 @@
         "overlay_lines": {"$ref": "#/$defs/arrayRef"},
         "overlay_from": {"type": "integer", "minimum": 0},
         "element_values": {"allOf": [{"$ref": "#/$defs/elementValues"}, {"required": ["triangles", "owner"]}]},
+        "element_map": {
+          "type": "object", "required": ["label", "unit", "elements", "triangles", "owner", "values", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "label": {"type": "string"}, "unit": {"type": "string"},
+            "elements": {"type": "integer", "minimum": 0},
+            "triangles": {"$ref": "#/$defs/arrayRef"}, "owner": {"$ref": "#/$defs/arrayRef"},
+            "values": {"$ref": "#/$defs/arrayRef"},
+            "max": {"type": "number", "minimum": 0}, "stated": {"type": "boolean"},
+            "tolerance_db": {"type": "number", "exclusiveMinimum": 0},
+            "scores": {"type": "array", "items": {"type": "string"}}
+          }
+        },
         "element_colors": {
           "type": "object", "required": ["triangles", "triangle_colors", "lines", "line_colors"],
           "additionalProperties": false,
@@ -566,7 +605,7 @@
         }
       }
     },
-    "view": {"oneOf": [{"$ref": "#/$defs/spectrumView"}, {"$ref": "#/$defs/readingView"}, {"$ref": "#/$defs/shape3dView"}, {"$ref": "#/$defs/waterfallView"}, {"$ref": "#/$defs/matrixView"}, {"$ref": "#/$defs/heatmapView"}, {"$ref": "#/$defs/sdmView"}, {"$ref": "#/$defs/tableView"}, {"$ref": "#/$defs/imageView"}, {"$ref": "#/$defs/barsView"}]},
+    "view": {"oneOf": [{"$ref": "#/$defs/spectrumView"}, {"$ref": "#/$defs/readingView"}, {"$ref": "#/$defs/shape3dView"}, {"$ref": "#/$defs/waterfallView"}, {"$ref": "#/$defs/matrixView"}, {"$ref": "#/$defs/heatmapView"}, {"$ref": "#/$defs/sdmView"}, {"$ref": "#/$defs/tableView"}, {"$ref": "#/$defs/imageView"}, {"$ref": "#/$defs/barsView"}, {"$ref": "#/$defs/scatterView"}]},
     "heatmapView": {
       "type": "object",
       "required": ["view", "title", "rows", "x", "x_values", "values", "value", "row_bands"],
@@ -588,6 +627,7 @@
         "row_bands": {"type": "array", "items": {
           "type": "object", "required": ["alarm_db", "abort_db"], "additionalProperties": false,
           "properties": {"alarm_db": {"$ref": "#/$defs/mimoTolerance"}, "abort_db": {"$ref": "#/$defs/mimoTolerance"}}}},
+        "lines_beyond": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "Per row, the lines past its alarm band and past its abort band, counted on every line and not only those drawn."},
         "edges": {"$ref": "#/$defs/arrayRef", "description": "A coherence map's bin edges, f64 [C + 1], by the drawing rule (plot.bin_edges): each line is drawn from edges[i] to edges[i+1]. Left out for a single line, which has no bin."}
       }
     },
@@ -733,7 +773,7 @@
         "cheaper": {"type": "object", "required": ["said", "params"], "properties": {"said": {"type": "string"}, "params": {"type": "object"}}},
         "summary": {"type": "string"},
         "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
-        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "table", "image", "bars"]}}
+        "outputs": {"type": "array", "items": {"enum": ["spectrum", "reading", "shape3d", "waterfall", "matrix", "heatmap", "table", "image", "bars", "scatter"]}}
       }
     },
     "projectObject": {
@@ -1052,6 +1092,7 @@
         }},
         "scale_references": {"type": "array", "items": {"type": "string"}},
         "drive_points": {"type": "array", "items": {"type": "string"}},
+        "find_note": {"type": "string"},
         "view": {"$ref": "#/$defs/spectrumView"},
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},
         "coherence": {"type": ["string", "null"]},
@@ -1376,6 +1417,7 @@
     "projectSetupsResult": {
       "type": "object", "required": ["setups", "runs"],
       "properties": {
+        "origin": {"$ref": "#/$defs/testSetupOrigin"},
         "setups": {"type": "array", "items": {
           "type": "object", "required": ["name", "module", "title", "protocol", "origin", "holds"],
           "properties": {
@@ -1463,6 +1505,7 @@
                        "fills": {"type": "string"}, "holds": {"type": "string"},
                        "channels": {"type": "array", "items": {"type": "string"}},
                        "tones": {"type": "string"}, "refused": {"type": "string"},
+                       "of_run": {"type": "string"},
                        "issued": {"type": "object", "additionalProperties": false,
                          "required": ["specification", "revision", "at", "superseded_by", "label"],
                          "properties": {"specification": {"type": "string"}, "revision": {"type": "string"},
@@ -2149,7 +2192,7 @@
                "geometry", "transform_rank", "transform_condition", "tolerance", "pulses_length_mismatch", "record_too_long", "spacing_below_floor", "quiet_window_exceeded", "monitor_not_measured", "call_budget_too_short",
                "bands_empty", "target_not_covering", "target_not_ascending",
                "per_band_length_mismatch", "components_engine_mismatch", "component_invalid",
-               "limit_no_frf", "target_file", "table_file", "synthesis_not_converged", "profile_too_short", "value_not_positive", "quantity_ambiguous", "profile_not_covering", "start_not_a_level", "end_before_full_level", "tick_out_of_range", "abort_below_ceiling", "limit_on_control_channel", "cola_needs_two_outputs", "safe_stop_budget", "tracking_lag", "profile_file", "join_discontinuity", "units_column_ignored", "reference_unknown", "reference_changed", "units_mismatch", "rate_mismatch", "section_outside_reference", "band_outside_identification", "coverage_below_floor", "clip_above_ceiling", "highpass_above_band", "identification_too_short", "reference_resampled", "ceiling_over_range", "extra_drive_channels", "no_input_channel", "controls_out_of_range", "drives_out_of_range", "targets_length_mismatch", "delays_length_mismatch", "target_invalid", "verdict_needs_srs", "plant_unknown", "law_wrong_target",
+               "limit_no_frf", "target_file", "table_file", "synthesis_not_converged", "profile_too_short", "value_not_positive", "quantity_ambiguous", "profile_not_covering", "start_not_a_level", "end_before_full_level", "tick_out_of_range", "abort_below_ceiling", "limit_on_control_channel", "cola_needs_two_outputs", "safe_stop_budget", "tracking_lag", "profile_file", "join_discontinuity", "units_column_ignored", "reference_unknown", "reference_changed", "units_mismatch", "rate_mismatch", "section_outside_reference", "band_outside_identification", "coverage_below_floor", "clip_above_ceiling", "error_floor_over_gate", "highpass_above_band", "identification_too_short", "reference_resampled", "ceiling_over_range", "extra_drive_channels", "no_input_channel", "controls_out_of_range", "drives_out_of_range", "targets_length_mismatch", "delays_length_mismatch", "target_invalid", "verdict_needs_srs", "plant_unknown", "law_wrong_target",
                "drive_unreadable", "drive_format", "drive_version", "drive_unit", "drive_size", "drive_magic", "drive_hash_mismatch", "drive_pin_mismatch", "drive_not_finite", "ends_not_zero", "map_length", "map_missing_row", "map_repeated_row", "too_many_drives", "peak_over_ceiling", "drive_changed", "drive_unchecked",
                "block_invalid", "band_invalid", "too_few_averages", "roving_invalid", "no_reference", "no_response", "reference_count", "no_drive", "drive_row_invalid", "drive_repeated", "level_over_ceiling", "source_refused", "estimator_refused", "dof_missing", "no_pretrigger", "no_roving", "one_average", "exponential_window_damping",
                "abort_at_ceiling", "under_identification", "alarm_over_stop", "channel_disabled", "channel_role", "channel_unknown", "config_invalid", "config_unreadable", "drive_abort_under_start", "drives_not_table", "duplicate_drive", "identification_over_ceiling", "law_amplitude_only_not_accepted", "law_file_over_cap", "law_params", "law_record_too_long", "law_refuses_tone", "law_segmenting_not_accepted", "law_shape_not_accepted", "law_test_type_not_accepted", "limits_out_of_range", "param_out_of_range", "param_unknown", "phase_invalid", "phase_missing", "record_too_large", "steps_empty", "structure_unknown", "structure_wrong_size", "table_changed", "trust_floor_holds_band", "weight_negative", "weights_invalid", "plan_note", "ceiling_needs_person"]
@@ -4850,7 +4893,8 @@
       "type": "object", "required": ["code", "severity", "message", "values"], "additionalProperties": false,
       "properties": {
         "code": {"enum": ["uncorrected_lines", "drive_headroom", "target_jump", "pulse_coverage",
-                          "band_coverage", "tone_products", "drive_resolution", "none_apply"]},
+                          "band_coverage", "tone_products", "drive_resolution", "error_floor",
+                          "reference_highpass", "none_apply"]},
         "severity": {"enum": ["warning", "info"]},
         "message": {"type": "string", "minLength": 1},
         "values": {"type": "object"}
@@ -5197,7 +5241,6 @@
           "type": "object", "additionalProperties": false,
           "properties": {
             "frf": {"enum": ["hold", "update"]},
-            "frf_blend": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
             "cap_up_db": {"type": "number", "exclusiveMinimum": 0, "maximum": 6},
             "cap_down_db": {"type": "number", "exclusiveMinimum": 0, "maximum": 60},
             "law_budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
@@ -6261,7 +6304,8 @@
         "max": {"type": "number"},
         "step": {"type": "number"},
         "options": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "default": {}
+        "default": {},
+        "applies_with": {"enum": ["frf_update"]}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"enum": ["number", "integer", "per_channel"]}}},
@@ -6318,7 +6362,7 @@
             "layout": {"enum": ["scalar", "per_line", "per_control_line", "per_drive_line", null]}
           }}},
         "shapes": {"oneOf": [{"type": "array", "items": {"$ref": "#/$defs/mimoShape"}}, {"type": "null"}]},
-        "needs": {"oneOf": [{"type": "array", "items": {"enum": ["last_drive", "response_drive_csd",
+        "needs": {"oneOf": [{"type": "array", "items": {"enum": ["last_drive", "response_drive_csd", "loop_spectra",
                    "sysid_response", "sysid_drive", "sysid_noise"]}}, {"type": "null"}]},
         "live": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
       },
@@ -15101,8 +15145,8 @@
     "twrReferencePreviewParams": {"type": "object", "additionalProperties": false, "properties": {"reference": {"type": "object", "additionalProperties": false, "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, "required": ["sha256"]}, "prep": {"$ref": "#/$defs/twrPrep"}, "section": {"oneOf": [{"$ref": "#/$defs/twrSection"}, {"type": "null"}]}, "pads": {"$ref": "#/$defs/twrPads"}, "acquisition": {"$ref": "#/$defs/twrAcquisition"}, "correction": {"$ref": "#/$defs/twrCorrection"}, "feasibility": {"$ref": "#/$defs/twrFeasibility"}}, "required": ["reference"]},
     "twrGrid": {"type": "object", "additionalProperties": false, "properties": {"fs_hz": {"type": "number", "exclusiveMinimum": 0}, "record_len": {"type": "integer", "minimum": 1}, "df_hz": {"type": "number", "exclusiveMinimum": 0}, "record_s": {"type": "number", "exclusiveMinimum": 0}, "section_start": {"type": "integer", "minimum": 0}, "section_len": {"type": "integer", "minimum": 1}, "actual": {"type": "boolean"}}, "required": ["fs_hz", "record_len", "df_hz", "record_s", "section_start", "section_len", "actual"]},
     "twrFeasibilityFacts": {"type": "object", "additionalProperties": false, "properties": {"verdict": {"enum": ["pass", "exceeded", "not_evaluated"]}, "message": {"type": "string", "minLength": 1}, "checks": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"enum": ["peak_accel", "peak_velocity_ips", "disp_pkpk_in"]}, "value": {"type": "number", "minimum": 0}, "limit": {"type": "number", "exclusiveMinimum": 0}, "pass": {"type": "boolean"}}, "required": ["name", "value", "limit", "pass"]}}}, "required": ["verdict", "message", "checks"]},
-    "twrPreviewDerived": {"type": "object", "additionalProperties": false, "properties": {"grid": {"$ref": "#/$defs/twrGrid"}, "section": {"type": "object", "additionalProperties": false, "properties": {"peak": {"type": "number", "minimum": 0}, "rms": {"type": "number", "minimum": 0}, "duration_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak", "rms", "duration_s"]}, "kinematics": {"type": "object", "additionalProperties": false, "properties": {"peak_accel": {"type": "number", "minimum": 0}, "peak_velocity_ips": {"type": "number", "minimum": 0}, "disp_pkpk_in": {"type": "number", "minimum": 0}, "kinematics_hp_hz": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak_accel", "peak_velocity_ips", "disp_pkpk_in", "kinematics_hp_hz"]}, "coverage": {"type": "object", "additionalProperties": false, "properties": {"band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "ref_floor_db": {"type": "number", "exclusiveMinimum": 0}, "fraction": {"type": "number", "minimum": 0, "maximum": 1}, "error_floor_pct": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["band_hz", "ref_floor_db", "fraction", "error_floor_pct"]}, "feasibility": {"$ref": "#/$defs/twrFeasibilityFacts"}}, "required": ["grid", "section", "kinematics", "coverage", "feasibility"]},
-    "twrDerived": {"type": "object", "additionalProperties": false, "properties": {"grid": {"$ref": "#/$defs/twrGrid"}, "section": {"type": "object", "additionalProperties": false, "properties": {"peak": {"type": "number", "minimum": 0}, "rms": {"type": "number", "minimum": 0}, "duration_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak", "rms", "duration_s"]}, "kinematics": {"type": "object", "additionalProperties": false, "properties": {"peak_accel": {"type": "number", "minimum": 0}, "peak_velocity_ips": {"type": "number", "minimum": 0}, "disp_pkpk_in": {"type": "number", "minimum": 0}, "kinematics_hp_hz": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak_accel", "peak_velocity_ips", "disp_pkpk_in", "kinematics_hp_hz"]}, "coverage": {"type": "object", "additionalProperties": false, "properties": {"band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "ref_floor_db": {"type": "number", "exclusiveMinimum": 0}, "fraction": {"type": "number", "minimum": 0, "maximum": 1}, "error_floor_pct": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["band_hz", "ref_floor_db", "fraction", "error_floor_pct"]}, "feasibility": {"$ref": "#/$defs/twrFeasibilityFacts"}, "reference": {"type": "object", "additionalProperties": false, "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "name": {"type": "string"}, "fs_hz": {"type": "number", "exclusiveMinimum": 0}, "units": {"type": "string", "minLength": 1}, "resampled": {"type": "boolean"}}, "required": ["sha256", "name", "fs_hz", "units", "resampled"]}, "call_budget_s": {"type": "number", "exclusiveMinimum": 0}, "plays_target": {"type": "integer", "minimum": 1}, "identification_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["grid", "section", "kinematics", "coverage", "feasibility", "reference", "call_budget_s", "plays_target", "identification_s"]},
+    "twrPreviewDerived": {"type": "object", "additionalProperties": false, "properties": {"grid": {"$ref": "#/$defs/twrGrid"}, "section": {"type": "object", "additionalProperties": false, "properties": {"peak": {"type": "number", "minimum": 0}, "rms": {"type": "number", "minimum": 0}, "duration_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak", "rms", "duration_s"]}, "kinematics": {"type": "object", "additionalProperties": false, "properties": {"peak_accel": {"type": "number", "minimum": 0}, "peak_velocity_ips": {"type": "number", "minimum": 0}, "disp_pkpk_in": {"type": "number", "minimum": 0}, "kinematics_hp_hz": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak_accel", "peak_velocity_ips", "disp_pkpk_in", "kinematics_hp_hz"]}, "coverage": {"type": "object", "additionalProperties": false, "properties": {"band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "ref_floor_db": {"type": "number", "exclusiveMinimum": 0}, "fraction": {"type": "number", "minimum": 0, "maximum": 1}, "error_floor_pct": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["band_hz", "ref_floor_db", "fraction", "error_floor_pct"]}, "feasibility": {"$ref": "#/$defs/twrFeasibilityFacts"}, "highpass": {"type": "object", "additionalProperties": false, "properties": {"corner_hz": {"type": ["number", "null"], "exclusiveMinimum": 0}, "peak": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "rms": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "already_hz": {"type": ["number", "null"], "exclusiveMinimum": 0}, "message": {"type": "string", "minLength": 1}}, "required": ["corner_hz", "peak", "rms", "already_hz", "message"]}}, "required": ["grid", "section", "kinematics", "coverage", "feasibility"]},
+    "twrDerived": {"type": "object", "additionalProperties": false, "properties": {"grid": {"$ref": "#/$defs/twrGrid"}, "section": {"type": "object", "additionalProperties": false, "properties": {"peak": {"type": "number", "minimum": 0}, "rms": {"type": "number", "minimum": 0}, "duration_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak", "rms", "duration_s"]}, "kinematics": {"type": "object", "additionalProperties": false, "properties": {"peak_accel": {"type": "number", "minimum": 0}, "peak_velocity_ips": {"type": "number", "minimum": 0}, "disp_pkpk_in": {"type": "number", "minimum": 0}, "kinematics_hp_hz": {"type": "number", "exclusiveMinimum": 0}}, "required": ["peak_accel", "peak_velocity_ips", "disp_pkpk_in", "kinematics_hp_hz"]}, "coverage": {"type": "object", "additionalProperties": false, "properties": {"band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "ref_floor_db": {"type": "number", "exclusiveMinimum": 0}, "fraction": {"type": "number", "minimum": 0, "maximum": 1}, "error_floor_pct": {"type": "number", "minimum": 0, "maximum": 100}}, "required": ["band_hz", "ref_floor_db", "fraction", "error_floor_pct"]}, "feasibility": {"$ref": "#/$defs/twrFeasibilityFacts"}, "highpass": {"type": "object", "additionalProperties": false, "properties": {"corner_hz": {"type": ["number", "null"], "exclusiveMinimum": 0}, "peak": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "rms": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}, "minItems": 2, "maxItems": 2}, "already_hz": {"type": ["number", "null"], "exclusiveMinimum": 0}, "message": {"type": "string", "minLength": 1}}, "required": ["corner_hz", "peak", "rms", "already_hz", "message"]}, "reference": {"type": "object", "additionalProperties": false, "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "name": {"type": "string"}, "fs_hz": {"type": "number", "exclusiveMinimum": 0}, "units": {"type": "string", "minLength": 1}, "resampled": {"type": "boolean"}}, "required": ["sha256", "name", "fs_hz", "units", "resampled"]}, "call_budget_s": {"type": "number", "exclusiveMinimum": 0}, "plays_target": {"type": "integer", "minimum": 1}, "identification_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["grid", "section", "kinematics", "coverage", "feasibility", "reference", "call_budget_s", "plays_target", "identification_s"]},
     "twrReferencePreviewResult": {"type": "object", "additionalProperties": false, "properties": {"derived": {"$ref": "#/$defs/twrPreviewDerived"}, "views": {"$ref": "#/$defs/views"}}, "required": ["derived", "views"]},
     "twrConfigureResult": {"type": "object", "additionalProperties": false, "properties": {"state": {"$ref": "#/$defs/twrState"}, "derived": {"$ref": "#/$defs/twrDerived"}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}}, "required": ["state", "derived", "warnings"]},
     "twrDryRunResult": {"type": "object", "additionalProperties": false, "properties": {"errors": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "derived": {"oneOf": [{"$ref": "#/$defs/twrDerived"}, {"type": "null"}]}, "views": {"$ref": "#/$defs/views"}}, "required": ["errors", "warnings", "derived", "views"]},
@@ -15394,7 +15438,7 @@
     "mimoShockIdentification": {"type": ["object", "null"], "required": ["realizations", "drive_vrms", "drive_vpk", "coherence_mean", "coverage", "trusted_lines", "band_lines", "condition_max", "coherence_floor", "passed"], "additionalProperties": false, "properties": {"realizations": {"type": "integer", "minimum": 0}, "drive_vrms": {"type": "array", "items": {"type": "number"}}, "drive_vpk": {"type": "array", "items": {"type": "number"}}, "coherence_mean": {"type": "array", "items": {"type": "number"}}, "coverage": {"type": "array", "items": {"type": "number"}}, "trusted_lines": {"type": "integer", "minimum": 0}, "band_lines": {"type": "integer", "minimum": 0}, "condition_max": {"type": "number"}, "coherence_floor": {"type": "number"}, "passed": {"type": "boolean"}}},
     "mimoShockReview": {"type": ["object", "null"], "required": ["controls", "hold", "acknowledged"], "additionalProperties": false, "properties": {"controls": {"type": "array", "items": {"type": "object", "required": ["channel", "reachable", "floor_db", "reachable_ok", "predicted_peak_ratio"], "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "reachable": {"type": ["number", "null"]}, "floor_db": {"type": ["number", "null"]}, "reachable_ok": {"type": "boolean"}, "predicted_peak_ratio": {"type": ["number", "null"]}}}}, "hold": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["reason", "message"], "additionalProperties": false, "properties": {"reason": {"const": "unreachable_target"}, "message": {"type": "string", "minLength": 1}}}]}, "acknowledged": {"type": ["string", "null"]}}},
     "mimoShockEnd": {"type": ["object", "null"], "required": ["outcome", "reason", "message", "at_s", "level_db", "pulse"], "additionalProperties": false, "properties": {"outcome": {"enum": ["completed", "operator_stop", "operator_abort", "safe_stop", "aborted", "not_converged", "held", "law_fault", "fault"]}, "reason": {"type": "string", "minLength": 1}, "message": {"type": "string", "minLength": 1}, "at_s": {"type": ["number", "null"], "minimum": 0}, "level_db": {"type": ["number", "null"]}, "pulse": {"type": ["integer", "null"], "minimum": 0}}},
-    "mimoShockControlRow": {"type": "object", "required": ["channel", "passed", "reasons", "error_db", "over_test_db", "delay_s", "peak", "peak_ratio", "scaled_margin_db", "absolute_margin_db", "timing_ok", "polarity_ok", "duration_ratio", "duration_ok", "energy_db", "rms_duration_ratio", "velocity_ips", "displacement_pk_pk_in", "predicted_peak_ratio", "srs"], "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "passed": {"type": "boolean"}, "reasons": {"type": "array", "items": {"enum": ["tolerance", "timing", "polarity", "duration"]}}, "error_db": {"type": ["number", "null"]}, "over_test_db": {"type": ["number", "null"]}, "delay_s": {"type": ["number", "null"]}, "peak": {"type": ["number", "null"]}, "peak_ratio": {"type": ["number", "null"]}, "scaled_margin_db": {"type": ["number", "null"]}, "absolute_margin_db": {"type": ["number", "null"]}, "timing_ok": {"type": "boolean"}, "polarity_ok": {"type": "boolean"}, "duration_ratio": {"type": ["number", "null"]}, "duration_ok": {"type": "boolean"}, "energy_db": {"type": ["number", "null"]}, "rms_duration_ratio": {"type": ["number", "null"]}, "velocity_ips": {"type": ["number", "null"]}, "displacement_pk_pk_in": {"type": ["number", "null"]}, "predicted_peak_ratio": {"type": ["number", "null"]}, "srs": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["worst_err_db", "worst_band_hz", "bands", "passed_bands"], "additionalProperties": false, "properties": {"worst_err_db": {"type": ["number", "null"]}, "worst_band_hz": {"type": "number"}, "bands": {"type": "integer", "minimum": 0}, "passed_bands": {"type": "integer", "minimum": 0}}}]}}},
+    "mimoShockControlRow": {"type": "object", "required": ["channel", "passed", "reasons", "error_db", "over_test_db", "delay_s", "peak", "peak_ratio", "scaled_margin_db", "absolute_margin_db", "timing_ok", "polarity_ok", "duration_ratio", "duration_ok", "energy_db", "rms_duration_ratio", "velocity_ips", "displacement_pk_pk_in", "predicted_peak_ratio", "srs"], "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "passed": {"type": "boolean"}, "reasons": {"type": "array", "items": {"enum": ["tolerance", "timing", "polarity", "duration"]}}, "error_db": {"type": ["number", "null"]}, "over_test_db": {"type": ["number", "null"]}, "delay_s": {"type": ["number", "null"]}, "peak": {"type": ["number", "null"]}, "peak_ratio": {"type": ["number", "null"]}, "scaled_margin_db": {"type": ["number", "null"]}, "absolute_margin_db": {"type": ["number", "null"]}, "timing_ok": {"type": "boolean"}, "polarity_ok": {"type": "boolean"}, "duration_ratio": {"type": ["number", "null"]}, "duration_ok": {"type": "boolean"}, "energy_db": {"type": ["number", "null"]}, "rms_duration_ratio": {"type": ["number", "null"]}, "velocity_ips": {"type": ["number", "null"]}, "displacement_pk_pk_in": {"type": ["number", "null"]}, "predicted_peak_ratio": {"type": ["number", "null"]}, "srs": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["worst_err_db", "worst_band_hz", "bands", "passed_bands"], "additionalProperties": false, "properties": {"worst_err_db": {"type": ["number", "null"]}, "worst_band_hz": {"type": "number"}, "bands": {"type": "integer", "minimum": 0}, "passed_bands": {"type": "integer", "minimum": 0}, "low_err_db": {"type": ["number", "null"]}, "low_band_hz": {"type": ["number", "null"]}}}]}}},
     "mimoShockRow": {"type": "object", "required": ["index", "scheduled_db", "level_db", "passed", "at_s", "drives", "controls", "over_test_db", "global_srs_error_db", "arrival_spread_s", "warnings", "step_note", "law"], "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "scheduled_db": {"type": "number"}, "level_db": {"type": "number"}, "passed": {"type": "boolean"}, "at_s": {"type": "number", "minimum": 0}, "drives": {"type": "array", "items": {"type": "object", "required": ["channel", "vpk", "limit_scale"], "additionalProperties": false, "properties": {"channel": {"type": "integer", "minimum": 0}, "vpk": {"type": "number"}, "limit_scale": {"type": "number"}}}}, "controls": {"type": "array", "items": {"$ref": "#/$defs/mimoShockControlRow"}}, "over_test_db": {"type": ["number", "null"]}, "global_srs_error_db": {"type": ["number", "null"]}, "arrival_spread_s": {"type": ["number", "null"]}, "warnings": {"type": "array", "items": {"type": "string"}}, "step_note": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["from_db", "planned_db", "taken_db", "predicted_planned_db", "predicted_taken_db", "tolerance_db"], "additionalProperties": false, "properties": {"from_db": {"type": "number"}, "planned_db": {"type": "number"}, "taken_db": {"type": "number"}, "predicted_planned_db": {"type": ["number", "null"]}, "predicted_taken_db": {"type": ["number", "null"]}, "tolerance_db": {"type": "number"}}}]}, "law": {"type": "object", "required": ["used", "miss", "call_ms", "delays_s", "values"], "additionalProperties": false, "properties": {"used": {"type": "boolean"}, "miss": {"type": ["string", "null"]}, "call_ms": {"type": ["number", "null"]}, "delays_s": {"type": ["array", "null"], "items": {"type": ["number", "null"]}}, "values": {"type": "array", "items": {"type": "object", "required": ["key", "value"], "additionalProperties": false, "properties": {"key": {"type": "string"}, "value": {"type": ["number", "null"]}}}}}}}},
     "mimoShockState": {"type": "object", "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "target", "timing", "verdict", "scaled_aborts", "notice", "mode", "levels_db", "level_db", "rung", "pulses", "next_pulse_s", "elapsed_s", "identification", "review", "last_pulse", "law", "end"], "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"$ref": "#/$defs/runState"}, "phase": {"$ref": "#/$defs/shockPhase"}, "title": {"type": ["string", "null"]}, "source": {"oneOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]}, "station": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["kind", "class", "devices", "plant"], "additionalProperties": false, "properties": {"kind": {"enum": ["sim", "ni", "dt9837", "lanxi"]}, "class": {"type": "string"}, "devices": {"type": "array"}, "plant": {"type": ["string", "null"]}}}]}, "grid": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/mimoShockGrid"}]}, "clock": {"type": ["string", "null"]}, "target": {"enum": ["waveform", "srs", null]}, "timing": {"enum": ["free", "hold", null]}, "verdict": {"enum": ["all", "global", null]}, "scaled_aborts": {"type": ["boolean", "null"]}, "notice": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "rung": {"type": ["integer", "null"], "minimum": 0}, "pulses": {"$ref": "#/$defs/shockCounts"}, "next_pulse_s": {"type": ["number", "null"], "minimum": 0}, "elapsed_s": {"type": ["number", "null"], "minimum": 0}, "identification": {"$ref": "#/$defs/mimoShockIdentification"}, "review": {"$ref": "#/$defs/mimoShockReview"}, "last_pulse": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/mimoShockRow"}]}, "law": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["id", "name", "version", "sha256", "params", "misses"], "additionalProperties": false, "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "string"}, "sha256": {"type": ["string", "null"]}, "params": {"type": "object"}, "misses": {"type": "integer", "minimum": 0}}}]}, "end": {"$ref": "#/$defs/mimoShockEnd"}, "record": {"$ref": "#/$defs/runRecordRef"}}},
     "mimoShockLive": {"type": "object", "required": ["run_id", "source", "state", "phase", "mode", "level_db", "rung", "pulses", "next_pulse_s"], "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "source": {"$ref": "#/$defs/source"}, "state": {"$ref": "#/$defs/runState"}, "phase": {"$ref": "#/$defs/shockPhase"}, "mode": {"enum": ["auto", "manual"]}, "level_db": {"type": ["number", "null"]}, "rung": {"type": ["integer", "null"], "minimum": 0}, "pulses": {"$ref": "#/$defs/shockCounts"}, "next_pulse_s": {"type": ["number", "null"], "minimum": 0}}},

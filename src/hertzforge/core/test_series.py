@@ -508,6 +508,27 @@ class TestSeries:
                        'before measuring, and tailoring does not change it')
                       for each in now_is['tests'] if then.get(each['name']) != each['said']]
 
+    def policy_apart(self, objects: Mapping[str, Any]) -> str:
+        """In words, how the policy its signatures cover is no longer the one
+        the project has under that name; '' where it is, or nothing is signed.
+        The signatures keep the hash and so still say what was signed: this
+        stops nothing."""
+        held = next((each for each in map(self.signed, reversed(PHASES)) if each is not None), None)
+        if held is None or held['policy'] is None:
+            return ''
+        if self.policy is None or self.policy['sha256'] != held['policy']:
+            return 'the series no longer names the policy its signature covers'
+        name = self.policy['name']
+        now_there = objects.get(name)
+        if isinstance(now_there, TailoringPolicy) and now_there.sha256 == held['policy']:
+            return ''
+        other = next((called for called, each in objects.items()
+                      if isinstance(each, TailoringPolicy) and each.sha256 == held['policy']), None)
+        return (f'{name} in the project is not the policy signed, its content is different'
+                if isinstance(now_there, TailoringPolicy) else
+                f'the policy signed, {name}, is no longer in the project') + (
+                    f'; the one signed is there as {other}' if other else '')
+
     @staticmethod
     def _listed(name: str, held: Mapping[str, Any], now_is: Mapping[str, Any]) -> bool:
         """Whether a signature on the tailored setups lists a test as it is."""

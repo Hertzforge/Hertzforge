@@ -144,13 +144,13 @@ impl BuiltinMimoLaw for OpenLoopLaw {
         params.push(weighting_param());
         LawSpec {
             name: "pseudo-inverse, open loop",
-            version: "1.0.0",
+            version: "1.1.0",
             author: "Hertzforge",
             summary: "The regularized pseudo-inverse drive, H+ G_ref H+^H, computed again every \
-                      loop from the plant estimate and nothing else: least squares with more \
+                      loop from the system estimate and nothing else: least squares with more \
                       controls than drives, minimum norm with fewer. With the FRF held it shows \
-                      what the plant does with that drive; with the FRF updated it follows the \
-                      plant.",
+                      what the system does with that drive; with the FRF updated it follows the \
+                      system.",
             params,
             diagnostics: vec![diag_condition(), diag_kept(), diag_correction()],
             shapes: ALL_SHAPES.to_vec(),

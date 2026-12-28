@@ -413,6 +413,8 @@ def test_a_mimo_mixed_seed_reads_back_as_the_issued_floor_bands_and_tones():
     (got,) = back.narrowbands
     assert (got.center, got.width, got.tolerance_db, got.name) == (300.0, 20.0, 2.0, 'Gear')
     assert got.level == pytest.approx(band.level)
+    # each plays to the end of the test, whatever its specification holds it for
+    assert 'for_s' not in config['parts'][1]['body']['schedule']
     for tone, source in zip(sines.tones, p['Tones'].tones, strict=True):
         assert tone.name == source.name
         for key in ('frequency', 'amplitude', 'phase'):
@@ -423,6 +425,23 @@ def test_a_mimo_mixed_seed_reads_back_as_the_issued_floor_bands_and_tones():
                                           'abort_db': [6.0, 6.0]}
     assert [each['path'] for each in part['protective']] == ['parts.0.body.abort_db',
                                                              'parts.2.body.abort_db']
+
+
+def test_the_tones_of_a_mimo_mixed_test_play_until_full_level_has_run():
+    """A tone's own end counts the levels before full, so one ended by its seconds is over before
+    full level: the seed ends none there, and the run ends by its time at full level."""
+    part = seeds.seed(issued(matrix(), tones=over_the_floor()), 'Spec', 'mimo_mixed', tones='Tones')
+    filled = values(part)
+    blade, rise = (each['body']['schedule'] for each in filled['parts'][1:3])
+    one_pass = 60.0 * np.log2(rise['hi_hz'] / rise['lo_hz']) / rise['rate'] \
+        if rise['law'] == 'log_oct_per_min' else (rise['hi_hz'] - rise['lo_hz']) / rise['rate']
+    full = filled['full_level_duration_s']
+    assert 'for_s' not in blade and full >= 0.999 * one_pass
+    assert rise['target']['kind'] == 'duration' and rise['target']['s'] >= full + 3600.0
+    assert any('is set to' in each and "longest tone's" in each for each in part['notes'])
+    assert [each['label'] for each in part['not_filled']].count('Sweep of Rise at full level') == 1
+    shown = {each['label']: each['lines'] for each in seeds.shown(part)}
+    assert all(', for the whole test' in line for line in shown['Tones'])
 
 
 def test_a_tone_that_sweeps_down_keeps_its_direction_and_rate():
@@ -551,6 +570,10 @@ def test_a_waveform_the_specification_prepared_is_not_prepared_again(module, hel
     said = '; '.join(part['prepared'])
     assert all(each in said for each in ('mean removed', 'filtered at 5 Hz', 'tapered over'))
     assert {path: values(part)[path] for path in held} == held
+    # and what TWR's own high-pass does to the other is not left unsaid
+    if module == 'twr':
+        assert any('drift high-pass, 5 Hz' in note for note in plain['notes'])
+        assert not any('drift high-pass' in note for note in part['notes'])
 
 
 def drives(rest=True):
@@ -757,3 +780,51 @@ def test_the_seed_verb_takes_the_stations_rows_and_answers_in_the_display_units(
                 {'table': [{'index': 1}]}):
         with pytest.raises(ProtocolError, match='project.seed'):
             projects.seed(state, {**asked, **bad})
+
+
+# ---- a TWR setup that stands by itself --------------------------------------------------------
+
+
+def _waveform_at(rate, *tones, seconds=4.0):
+    """An issued replication of these tones, Hz, at rest at both ends."""
+    t = np.arange(round(rate * seconds)) / rate
+    values = np.hanning(len(t)) * sum(np.sin(2.0 * np.pi * f * t) for f in tones) * 9.80665
+    return TransientSpecification(t, values[np.newaxis], response_dof=['1Z+'],
+                                  ordinate_dim=['acceleration'], ordinate_unit=['m/s**2'])
+
+
+def _twr_seed(rate, *tones):
+    found = seeds.seed(issued(_waveform_at(rate, *tones)), 'Spec', 'twr')
+    return found, {each['path']: each['value'] for each in found['sets']}
+
+
+@pytest.mark.parametrize('rate, tones', [
+    (2048.0, (30.0, 480.0)), (2048.0, (8.0, 1000.0)), (4096.0, (18.0, 1500.0)),
+    (51200.0, (20.0, 9000.0)), (1000.0, (12.0, 470.0)), (400.0, (12.0, 190.0))])
+def test_a_twr_seed_sets_a_rate_bands_and_a_block_that_the_control_service_takes(rate, tones):
+    # the checks of `twr/config.rs`: both bands under half the rate, the correction inside the
+    # identification, the high-pass under the correction, and two blocks in the identification
+    found, sets = _twr_seed(rate, *tones)
+    fs = sets['acquisition.fs_hz'] or rate
+    band, known = sets['correction.band_hz'], sets['identification.band_hz']
+    assert 1000.0 <= fs and (fs / rate).is_integer()
+    assert 0.0 < known[0] <= band[0] < min(tones) and max(tones) < band[1] <= known[1] < rate / 2
+    # the draft's own high-pass, 5 Hz unless a person typed another, is never set over the waveform
+    assert 'prep.highpass_hz' not in sets and 5.0 <= band[0]
+    assert sets['identification.duration_s'] * fs >= 2 * sets['identification.nfft']
+    assert not found.get('findings')
+
+
+def test_a_waveform_faster_than_twr_runs_is_refused_with_both_rates_and_what_to_do():
+    p = issued(_waveform_at(250000.0, 100.0, seconds=0.1))
+    with pytest.raises(seeds.SeedRefused, match='250000 Hz.*204800 Hz.*Replication Reference'):
+        seeds.seed(p, 'Spec', 'twr')
+    (offer,) = [each for each in seeds.offers(p, 'twr') if each['name'] == 'Spec']
+    assert 'sampled at 250000 Hz' in offer['refused']
+
+
+def test_a_waveform_with_content_twr_takes_out_says_so_with_the_error_it_leaves():
+    found, sets = _twr_seed(2048.0, 2.0, 100.0)
+    assert sets['correction.band_hz'][0] == 5.0
+    (said,) = [each for each in found['findings'] if each['kind'] == 'waveform_outside_band']
+    assert 'an error of 70' in said['effect'] and 'high-pass at 5 Hz' in said['effect']

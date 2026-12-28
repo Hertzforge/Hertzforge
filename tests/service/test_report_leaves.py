@@ -15,6 +15,7 @@ import hertzforge
 from hertzforge import io
 from hertzforge.core import data_index
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.report import identity as ri
 from hertzforge.report import render_html
 from hertzforge.report.data_index import UNKNOWN
@@ -113,7 +114,7 @@ def test_a_later_check_of_the_same_files_is_not_a_change(project, tmp_path, monk
     _indexed(project, tmp_path)
     _issued(project, name, tmp_path)
     _later(monkeypatch)
-    assert '2031-01-02' in page_text(reports.print_page(project, {'name': name})['html'])
+    assert when_said('2031-01-02T03:04:05+00:00') in page_text(reports.print_page(project, {'name': name})['html'])
     assert reports.export(project, {'name': name, 'path': str(tmp_path / 'late.html')})['path']
 
 

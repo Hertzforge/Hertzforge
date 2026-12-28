@@ -34,9 +34,9 @@ describe('classical shock on the screen frame', () => {
 			['Pulse', ['pulse']],
 			['SRS', ['srs']],
 			['Kinematics', ['velocity', 'displacement']],
-			['Identification', ['identification', 'spectrum']],
+			['Identification', ['identification']],
 			['Pulses', ['card:pulses', 'readings']],
-			['Law', ['law', 'readings']]
+			['Law', ['law', 'readings', 'spectrum']]
 		]);
 		expect(l.dock.cards.find((c) => c.kind === 'pulses')?.shown).toBe(false);
 		expect(l.rate).toBe(2);
@@ -45,11 +45,11 @@ describe('classical shock on the screen frame', () => {
 	it('asks for its plots with a point count on the time histories only, or the default when it shows none', () => {
 		const l = SHOCK_HOOKS.defaultLayout(1.4);
 		expect(SHOCK_HOOKS.feed?.method).toBe('shock.subscribe');
-		expect(SHOCK_HOOKS.feed?.params([...plots(l, 3), ...plots(l, 0)], 2)).toEqual({
+		expect(SHOCK_HOOKS.feed?.params([...plots(l, 3), plots(l, 5)[2], ...plots(l, 0)], 2)).toEqual({
 			rate_hz: 2,
 			plots: [
 				{ id: plots(l, 3)[0].id, quantity: 'identification' },
-				{ id: plots(l, 3)[1].id, quantity: 'spectrum' },
+				{ id: plots(l, 5)[2].id, quantity: 'spectrum' },
 				{ id: plots(l, 0)[0].id, quantity: 'pulse', points: 1024 }
 			]
 		});

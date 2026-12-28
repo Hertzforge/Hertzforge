@@ -6,7 +6,7 @@
 	 */
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { db, nothingMissing } from '../words';
 	import { runChannels, SHAPES, SHOCK_SECTIONS, STANDARDS, type ShockSection } from './shockSetup';
 	import type { ShockStore } from './shockStore.svelte';
 
@@ -19,6 +19,7 @@
 	const d = $derived(shock.setup);
 	const dry = $derived(shock.check && shock.checkedKey === shock.key ? shock.check.derived : null);
 	const todo = $derived(SHOCK_SECTIONS.filter((s) => shock.counts[s.id].errors > 0));
+	const warned = $derived(SHOCK_SECTIONS.some((s) => shock.counts[s.id].warnings > 0));
 	const ch = $derived(runChannels(shock.rows));
 	const shape = $derived(SHAPES.find((s) => s.id === d.pulse.shape)?.label ?? d.pulse.shape);
 	const std = $derived(STANDARDS.find((s) => s.id === d.standard.name)?.label ?? d.standard.name);
@@ -60,9 +61,9 @@
 				{/each}
 			</ul>
 		{:else if dry}
-			<p class="aq-small ok">
-				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				Nothing missing.
+			<p class="aq-small" class:ok={!warned}>
+				{#if !warned}<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 7.3l2.8 2.8 6-6.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
+				{nothingMissing(SHOCK_SECTIONS.map((s) => ({ label: s.label, warnings: shock.counts[s.id].warnings })))}
 			</p>
 		{/if}
 	</div>

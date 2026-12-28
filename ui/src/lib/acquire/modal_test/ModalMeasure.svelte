@@ -18,7 +18,7 @@
 	import type { SpectrumView } from '$lib/protocol/types';
 	import type { PaneNote } from '$lib/viz/paneOptions';
 	import { MODAL_HIT_KINDS, type ModalHitKind } from '$lib/protocol/modal_test';
-	import RunBar from '../RunBar.svelte';
+	import RunVerbs from '../RunVerbs.svelte';
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -170,19 +170,9 @@
 	{/if}
 {/snippet}
 
-{#snippet barNums()}
-	<div>
-		<dt>Point</dt>
-		<dd class="num">{s ? `${s.point + 1} of ${s.counts.totals.points_planned}` : '-'}</dd>
-	</div>
-	<div>
-		<dt>Measured</dt>
-		<dd class="num">{s ? `${s.counts.totals.points_measured} of ${s.counts.totals.points_planned}` : '-'}</dd>
-	</div>
-{/snippet}
-
 <div class="measure" class:shaker={!impact} data-testid="mt-measure" data-mode={mode} data-state={s?.state ?? 'none'}>
-	<div class="bar"><RunBar acq={modal} onoverride={() => {}} {abortKeys} nums={barNums} /></div>
+	<!-- The state, the point and who holds control are in the screen's header, once. -->
+	<section class="bar" aria-label="Run control" data-testid="run-bar"><RunVerbs acq={modal} onoverride={() => {}} {abortKeys} /></section>
 
 	<aside class="left">
 		<section class="panel state" data-testid="mt-state">
@@ -402,6 +392,9 @@
 
 	.bar {
 		grid-area: bar;
+		background: var(--bg-1);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-lg);
 	}
 
 	.left,
@@ -415,6 +408,11 @@
 
 	.left {
 		grid-area: left;
+	}
+
+	/* nothing but the points list is squeezed: what does not fit scrolls */
+	.left > :not(.points) {
+		flex: none;
 	}
 
 	.right {
@@ -500,7 +498,7 @@
 	.points {
 		display: flex;
 		flex-direction: column;
-		min-height: 104px;
+		min-height: 136px;
 		flex: 1 1 auto;
 	}
 
@@ -514,14 +512,28 @@
 		margin: 0;
 	}
 
+	/* every key also stands on its own button: in a short window the points have the room */
+	@media (max-height: 820px) {
+		.panel.keys {
+			display: none;
+		}
+	}
+
 	.nav {
 		display: flex;
 		gap: var(--sp-1);
 	}
 
+	/* End Test stays at the foot of the column, whatever has to scroll above it. */
 	.endtest {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
+		flex: none;
+		margin-top: auto;
+		background: var(--bg-1);
 	}
 
 	.plist {
@@ -679,12 +691,14 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		grid-auto-rows: minmax(150px, 1fr);
 		gap: var(--sp-2);
-		flex: 1;
-		min-height: 0;
+		flex: 1 0 auto;
+		/* its rows at their least: in a short window the column scrolls, and no plot lies over what is below it */
+		height: calc(3 * 150px + 2 * var(--sp-2));
 	}
 
 	.plots.impact {
 		grid-auto-rows: minmax(170px, 1fr);
+		height: calc(2 * 170px + var(--sp-2));
 	}
 
 	/* Shaker mode draws seven plots: the coherence takes the third row whole. */
@@ -736,7 +750,14 @@
 		text-align: center;
 	}
 
+	/* in reach whatever has to scroll above it */
 	.pick {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		flex: none;
+		padding-block: 2px;
+		background: var(--bg-0);
 		display: flex;
 		align-items: center;
 		gap: var(--sp-3);
@@ -773,6 +794,12 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: var(--sp-2);
+	}
+
+	/* a label over its key: the button is as tall as both */
+	.row2 .btn {
+		height: auto;
+		padding-block: 4px;
 	}
 
 	.row2 {

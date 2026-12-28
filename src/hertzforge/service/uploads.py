@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.io.atomic import running
+
 from .protocol import bad_request, refused
 
 #: the start of the name of each connection's folder of received files, followed by the
@@ -135,41 +137,7 @@ def sweep(folder: str | None = None) -> list[str]:
     gone = []
     for name in os.listdir(folder):
         pid = name[len(PREFIX):].split('-', 1)[0] if name.startswith(PREFIX) else ''
-        if pid.isdigit() and not _running(int(pid)):
+        if pid.isdigit() and not running(int(pid)):
             shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
             gone.append(name)
     return gone
-
-
-def _running(pid: int) -> bool:
-    if pid == os.getpid():
-        return True
-    if os.name == 'nt':
-        return _running_on_windows(pid)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except (PermissionError, OSError):
-        # another user's, or one that cannot be asked: left alone
-        return True
-    return True
-
-
-def _running_on_windows(pid: int) -> bool:
-    """Whether process `pid` is running, asked of Windows itself: there `os.kill(pid, 0)` does
-    not ask, it ends the process."""
-    import ctypes
-
-    kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
-    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        # no such process, or one this user may not ask about (ERROR_ACCESS_DENIED), left alone
-        return kernel.GetLastError() == 5
-    try:
-        code = ctypes.c_ulong()
-        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return True
-        return code.value == 259  # STILL_ACTIVE
-    finally:
-        kernel.CloseHandle(handle)

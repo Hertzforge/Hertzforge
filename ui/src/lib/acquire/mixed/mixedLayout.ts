@@ -85,7 +85,7 @@ export const MIXED_PAGES: PulsePageSet<MixedPageKind, MixedLiveQuantity> = {
 export const MIXED_SCREEN: PulseScreenSpec<MixedPageKind, MixedLiveQuantity> = {
 	pages: MIXED_PAGES,
 	plots: [
-		['control', { words: 'Control', help: 'The control spectrum with the tones in, against the reference (the floor and each narrowband where it is now) with its alarm and abort lines.', group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'] }],
+		['control', { words: 'Control', help: 'The control spectrum with the tones in, against the reference (the floor and each narrowband where it is now) with its alarm and abort lines.', group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'], note: 'One reading, not averaged, with the tones in: nothing is judged here. The floor is judged on Residual.' }],
 		['residual', { words: 'Residual', help: 'The control spectrum with each tracked tone taken out: what the floor and the narrowbands are judged on.', group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'] }],
 		['drive', { words: 'Drive', help: 'The random part of the drive (floor and narrowbands) as made for the next segment.', group: 'frequency', families: ['drive'] }],
 		['response', { words: 'Response', help: "Each input's spectrum with the tones in, and a limit channel's ceiling.", group: 'frequency', families: ['measured', 'limit'] }],

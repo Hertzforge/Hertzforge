@@ -22,7 +22,13 @@ import test_tailoring_policy
 from importer_files import OTHERS, TWO, WRITERS, history, project_file, rich_mat
 
 from hertzforge import Project, io
-from hertzforge.core import article_model, sensor_record, station_record, test_series
+from hertzforge.core import (
+    article_model,
+    run_log_files,
+    sensor_record,
+    station_record,
+    test_series,
+)
 from hertzforge.core.canonical import shared_digest
 from hertzforge.core.progress import Cancelled
 from hertzforge.core.report import Report
@@ -31,13 +37,15 @@ from hertzforge.io import (
     apart,
     drive_convert,
     mat5,
+    mat_arrays,
     native,
     reference_convert,
     report_template,
     run_folder,
     tables,
 )
-from hertzforge.service import projects
+from hertzforge.io.refusals import UncheckedFile
+from hertzforge.service import ops_files, ops_specify_names, projects
 from hertzforge.service.protocol import ProtocolError
 
 #: words of the libraries underneath, which say nothing to whoever holds the file
@@ -177,15 +185,121 @@ def test_a_wrong_byte_the_hdf5_library_does_not_survive_is_contained(tmp_path, a
     assert 'notes.hforge' in run.stdout
 
 
-def test_a_reader_that_dies_is_a_refusal_and_the_next_file_reads(tmp_path):
+def test_a_reader_that_dies_is_a_refusal_and_the_next_try_reads(tmp_path):
     path, _ = WRITERS['escdf'](tmp_path)
     apart.check(path)
     os.utime(path, (1, 1))                           # not the file that was checked
     apart._walker._worker._process.kill()
     apart._walker._worker._process.wait()
-    assert 'stops the library' in refused(path)
-    os.utime(path, (2, 2))
+    assert 'its process ended early' in refused(path)
     projects.import_file(projects.OpenProject(Project('p')), {'path': str(path)})
+
+
+class Checks:
+    """Every file handed to the process that checks files, of which those `loses` picks, by the
+    file's name, whether it is read as netCDF and how many were handed over before, are lost:
+    the process goes quiet, or with `dies` it ends."""
+
+    def __init__(self, monkeypatch, loses, dies=False):
+        self.asked, ask = [], apart._Worker.ask
+
+        def asking(worker, job, args, stalled):
+            lost = loses(os.path.basename(args[0]), args[1], len(self.asked))
+            self.asked.append(os.path.basename(args[0]))
+            if not lost:
+                return ask(worker, job, args, stalled)
+            if dies:
+                return None
+            raise TimeoutError
+        monkeypatch.setattr(apart._Worker, 'ask', asking)
+        monkeypatch.setattr(apart, '_checked', type(apart._checked)())
+
+
+@pytest.mark.parametrize('dies', [False, True])
+@pytest.mark.parametrize(('name', 'netcdf'), [('rattlesnake', True), ('rattlesnake', False),
+                                              ('exodus', True), ('escdf', False)])
+def test_a_check_that_did_not_finish_says_so_and_is_made_again_at_the_next_try(
+        tmp_path, monkeypatch, name, netcdf, dies):
+    """A sound file whose check goes quiet once, as on a busy computer, was refused until the
+    program was started again, and as a file of another kind."""
+    path, _ = WRITERS[name](tmp_path)
+    lost = []
+
+    def once(_name, as_netcdf, _before):
+        if as_netcdf is not netcdf or lost:
+            return False
+        lost.append(True)
+        return True
+    Checks(monkeypatch, once, dies)
+    with pytest.raises(UncheckedFile) as said:
+        Project('p').import_file(path)
+    assert lost
+    assert path.name in str(said.value) and 'did not finish' in str(said.value)
+    assert 'another kind' not in str(said.value) and not LIBRARY.search(str(said.value))
+    assert Project('p').import_file(path)
+
+
+@pytest.mark.parametrize('netcdf', [{False}, {True}, {False, True}])
+def test_one_import_of_a_file_with_no_end_waits_for_it_once(tmp_path, monkeypatch, netcdf):
+    """The app asks every importer whether the file is its kind, and then imports it, which asks
+    them again."""
+    path, _ = WRITERS['rattlesnake'](tmp_path)
+    lost = []
+
+    def always(_name, as_netcdf, _before):
+        lost.extend([True] * (as_netcdf in netcdf))
+        return as_netcdf in netcdf
+    Checks(monkeypatch, always)
+    for tries in (1, 2):
+        assert 'did not finish' in refused(path)
+        assert len(lost) == tries
+
+
+def test_a_file_found_damaged_is_not_checked_again(tmp_path, monkeypatch):
+    path = tmp_path / 'claims.h5'
+    with h5py.File(path, 'w') as f:
+        f.create_dataset('x', shape=(10**9,), dtype='f8', chunks=(1000,))
+    checks = Checks(monkeypatch, lambda *_: False)
+    said = [refused(path) for _ in range(3)]
+    assert 'claims 8e+09 bytes' in said[0] and said == said[:1] * 3
+    assert checks.asked == ['claims.h5']
+
+
+def test_a_folder_names_the_file_whose_check_did_not_finish_with_why(tmp_path, monkeypatch):
+    path, _ = WRITERS['rattlesnake'](tmp_path)
+    np.savetxt(tmp_path / 'other.csv', np.column_stack([np.arange(8) / 8, np.arange(8.0)]),
+               delimiter=',', header='Time (s),1X+ (g)', comments='')
+    (tmp_path / 'letter.odt').write_bytes(b'no data')
+    checks = Checks(monkeypatch, lambda name, *_: name == path.name)
+    views = ops_specify_names.import_files(Project('p'), {'paths': str(tmp_path),
+                                                          'full_scale': ''})
+    (bad,) = [view for view in views if 'not imported' in view['title']]
+    ((name, why),) = bad['rows']
+    assert name == path.name and 'did not finish' in why
+    (notes,) = [view for view in views if view['title'] == 'Look at this']
+    assert 'letter.odt' in str(notes) and path.name not in str(notes)
+    assert checks.asked == [path.name]
+
+
+def test_whoever_opens_a_file_whose_check_did_not_finish_says_so(tmp_path, monkeypatch):
+    """Each of these had words of its own for a file that does not open: not a readable file, not
+    a Rattlesnake run, or of a format no importer recognizes."""
+    run, _ = WRITERS['rattlesnake'](tmp_path)
+    held = tmp_path / 'held.hforge'
+    mat = tmp_path / 'held.mat'
+    for path in (held, mat):
+        with h5py.File(path, 'w') as f:
+            f['x'] = np.arange(8.0)
+    Checks(monkeypatch, lambda *_: True)
+    with pytest.raises(tables.TableFileError, match='did not finish'):
+        tables._hforge_holding(str(held), held.name, 'breakpoints')
+    with pytest.raises(UncheckedFile) as said:
+        mat_arrays.arrays(mat)
+    assert 'not a readable' not in str(said.value)
+    with pytest.raises(ProtocolError, match='did not finish'):
+        ops_files._run(str(run))
+    described = run_log_files.describe(run)
+    assert 'did not finish' in described.holds and 'recognizes' not in described.holds
 
 
 def test_a_reader_a_file_made_grow_is_not_kept_for_the_next_file(tmp_path, monkeypatch):
@@ -196,14 +310,18 @@ def test_a_reader_a_file_made_grow_is_not_kept_for_the_next_file(tmp_path, monke
     for path in (first, second):
         with h5py.File(path, 'w') as f:
             f['x'] = np.arange(8.0)
+    apart._walker.let_go()                               # not one an earlier file made grow
     apart.check(first)
     kept = apart._walker._worker
     assert kept is not None and 0 < kept.held <= apart._SPENT
     apart.check(second)
     assert apart._walker._worker is kept                 # a small file: the same process
-    monkeypatch.setattr(apart, '_SPENT', kept.held - 1)
     os.utime(first, (1, 1))                              # not the file that was checked
-    apart.check(first)
+    # the limit is put under this process for this file alone: another just started holds as much,
+    # to a few pages, and under the same limit would be let go as well
+    with monkeypatch.context() as patched:
+        patched.setattr(apart, '_SPENT', kept.held - 1)
+        apart.check(first)
     assert apart._walker._worker is None
     assert kept._process.poll() is not None              # and it is gone, not left running
     os.utime(second, (1, 1))

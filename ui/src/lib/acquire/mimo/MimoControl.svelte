@@ -5,6 +5,8 @@
 	 * each loop estimates the spectra, and the caps and budgets the core holds the law to. The law is
 	 * fixed once the run starts.
 	 */
+	import Findings from '../Findings.svelte';
+	import { frfUpdateParams } from '../law/lawForm';
 	import LawPanel from '../law/LawPanel.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { N_PTS_OPTIONS } from '../setup';
@@ -25,7 +27,11 @@
 	const admitted = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check.law : null);
 	const shape = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check.shape.shape : null);
 
+	/** The law's settings of the FRF's update: shown with the choice to update it. */
+	const updateParams = $derived(frfUpdateParams(law));
+
 	const errs = (k: string) => E[k] ?? [];
+	const warns = (k: string) => mimo.fieldWarnings[k] ?? [];
 
 	const SHAPE_WORDS: Record<string, string> = {
 		square: 'as many controls as drives',
@@ -54,7 +60,7 @@
 		// What ends a run is set, and put back, under Limits.
 		d.control = { ...base.control, ...Object.fromEntries(ABORT_KEYS.map((k) => [k, d.control[k]])) };
 		d.frf = base.frf;
-		d.frf_blend = base.frf_blend;
+		for (const p of updateParams) d.law.params[p.key] = p.default;
 	}
 </script>
 
@@ -100,12 +106,15 @@
 					<button type="button" role="radio" aria-checked={d.frf === 'update'} disabled={locked} onclick={() => (d.frf = 'update')} data-testid="frf-update">Update</button>
 				</div>
 				<p class="aq-muted aq-small">
-					{d.frf === 'hold' ? 'The law uses the FRF from identification for the whole run.' : "The FRF is estimated again every loop from the drive and the response, and blended with identification's. It is sound only where the drive excites the article."}
+					{d.frf === 'hold' ? 'The law uses the FRF from identification for the whole run.' : "The law measures the FRF again from the drive and the response of each loop, averages it over the loops, and replaces identification's with it a little at a time. For an article whose response changes with level."}
 				</p>
 			</div>
-			{#if d.frf === 'update'}
-				<div class="aq-fields blend">
-					<NumberField id="mc-blend" label="Blend weight" step={0.1} min={0} max={1} bind:value={d.frf_blend} errors={errs('control.frf_blend')} help="Weight of each loop's estimate against identification's, above 0 and at most 1. Usual: 0.5." disabled={locked} testid="mimo-frf-blend" />
+			<Findings items={errs('control.frf').map((message) => ({ level: 'error' as const, message }))} testid="frf-findings" />
+			{#if d.frf === 'update' && updateParams.length}
+				<div class="aq-fields update" data-testid="frf-update-params">
+					{#each updateParams as p (p.key)}
+						<NumberField id="law-{p.key}" label={p.label} unit={p.unit} integer={p.kind === 'integer'} step={p.step} min={p.min} max={p.max} value={d.law.params[p.key] as number} onchange={(v) => (d.law.params[p.key] = v ?? NaN)} errors={errs(`law.params.${p.key}`)} warnings={warns(`law.params.${p.key}`)} help="{p.help} Usual: {p.default}{p.unit ? ` ${p.unit}` : ''}." disabled={locked} testid="law-param-{p.key}" />
+					{/each}
 				</div>
 			{/if}
 		</div>
@@ -170,7 +179,7 @@
 		margin: 0;
 	}
 
-	.blend {
+	.update {
 		margin-top: var(--sp-3);
 	}
 

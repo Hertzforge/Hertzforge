@@ -142,6 +142,7 @@ def derivation_replays(data: Read, params: Mapping[str, Any], inputs: Mapping[st
     from hertzforge.core.derivation import BY_HAND, IN_PLACE, NOT_COMPARED, replay
     from hertzforge.core.environment import Environment
     from hertzforge.core.fingerprint import IDENTICAL, UNCONFIRMED, WITHIN
+    from hertzforge.service import acting
     from hertzforge.service.ops_environment import _unconfirmed_only
 
     project = _project(data)
@@ -163,6 +164,11 @@ def derivation_replays(data: Read, params: Mapping[str, Any], inputs: Mapping[st
         rows[0].why['as_issued'] = '; '.join(state)
     if _unconfirmed_only(said):
         rows[0].why['matches'] = 'a step or an input cannot be confirmed here; nothing differs'
+        if acting.agent() is not None:
+            # a person's step is not run again for an agent, and is for a person
+            rows[0].why['matches'] += ('. Tell the person: that they can run this check at the '
+                                       'station, where the steps only a person may take are run '
+                                       'again too')
     else:
         rows[0].measures['matches'] = float(said['matches'])
         if not said['matches']:
@@ -183,6 +189,23 @@ def derivation_replays(data: Read, params: Mapping[str, Any], inputs: Mapping[st
         rows.append(row)
     return Measured(rows, {'derivation': name, 'revision': record.revision,
                            'tolerance': said['tolerance'], 'steps': len(said['steps'])})
+
+
+def _since_made(project: Any, record: Any, k: int, made_as: str) -> str:
+    """What became of the specification step `k` made, in words: the later steps that made it
+    again, or that it was changed by none."""
+    from hertzforge.core.environment import content_hash
+
+    later = [f'step {at} ({step["note"] or step["operation"]})'
+             for at, step in enumerate(record.steps[k:], k + 1)
+             if made_as in [_now(record, entry['name']) for entry in step['produced']]]
+    if later:
+        return f'{made_as} was changed after step {k} notched it, by {", ".join(later[:LISTED])}'
+    then = record.steps[k - 1]['produced'][0]['sha256']
+    if content_hash(project[made_as]) != then:
+        return (f'{made_as} was changed after step {k} notched it, by no step this derivation '
+                'records')
+    return f'{made_as}, as step {k} made it, is not what its notches give now'
 
 
 def tailoring_in_policy(data: Read, params: Mapping[str, Any], inputs: Mapping[str, Read]
@@ -212,12 +235,16 @@ def tailoring_in_policy(data: Read, params: Mapping[str, Any], inputs: Mapping[s
         gone = [each for each in (*now.values(), made_as) if each not in project]
         if gone:
             raise CheckError(f'{", ".join(gone)}, of step {k}, is not in the project')
+        changed = [now[entry['param']] for entry in step['reads']
+                   if content_hash(project[now[entry['param']]]) != entry['sha256']]
         row = Row(k, name, 'tailoring', {
             'policy_named': float('policy' in now),
-            'inputs_as_read': float(all(
-                content_hash(project[now[entry['param']]]) == entry['sha256']
-                for entry in step['reads']))}, data={'policy': now.get('policy')})
+            'inputs_as_read': float(not changed)}, data={'policy': now.get('policy')})
         rows.append(row)
+        if 'policy' not in now:
+            row.why['policy_named'] = f'step {k} named no policy'
+        if changed:
+            row.why['inputs_as_read'] = f'changed since step {k} read it: {", ".join(changed)}'
         # with no derivation named, nothing comes from what an earlier run kept
         try:
             notches = ops._worked_notches(project, {**step['params'], **now, 'derivation': ''})[2]
@@ -230,6 +257,8 @@ def tailoring_in_policy(data: Read, params: Mapping[str, Any], inputs: Mapping[s
             np.array_equal(want.abscissa, made.abscissa)
             and np.shape(want.ordinate) == np.shape(made.ordinate)
             and np.allclose(want.ordinate, made.ordinate, rtol=1e-9, atol=0.0, equal_nan=True))
+        if not row.measures['as_worked_out']:
+            row.why['as_worked_out'] = _since_made(project, record, k, made_as)
         if 'policy' not in now:
             row.why['refused'] = 'no policy to hold its notches to'
             continue
@@ -242,11 +271,14 @@ def tailoring_in_policy(data: Read, params: Mapping[str, Any], inputs: Mapping[s
         said = policy.refuses(notches)
         row.measures['refused'] = float(len(said))
         row.data['why'] = said[:LISTED]
+        if said:
+            row.why['refused'] = '; '.join(said[:LISTED])
         for notch in notches:
             alone = policy.refuses([notch])
             rows.append(Row(k, notch.gauge, 'notch', {'refused': float(len(alone))}, data={
                 'from_hz': notch.start, 'to_hz': notch.stop, 'depth_db': notch.depth_db,
-                'octaves': notch.octaves, 'why': alone}))
+                'octaves': notch.octaves, 'why': alone},
+                why={'refused': '; '.join(alone)} if alone else {}))
     return Measured(rows, {'derivation': name, 'policies': policies})
 
 
@@ -369,6 +401,9 @@ def seed_as_issued(data: Read, params: Mapping[str, Any], inputs: Mapping[str, R
         row.measures['latest'] = float(issue['latest'] == issue['revision'])
         row.data.update({key: issue[key] for key in ('environment', 'event', 'revision', 'record',
                                                      'record_sha256', 'latest')})
+        if not row.measures['latest']:
+            row.why['latest'] = (f'{name} is revision {issue["revision"]}, and revision '
+                                 f'{issue["latest"]} was issued after it')
     if part is None:
         row.why['level_db'] = 'no module is given what changed since it was issued'
         return Measured([row], {'specification': name, 'module': module})
@@ -384,6 +419,11 @@ def seed_as_issued(data: Read, params: Mapping[str, Any], inputs: Mapping[str, R
         row.measures['level_db'] = apart
         if apart == NOT_THE_SAME:
             row.data['level'] = 'at other frequencies, or zero in one alone'
+        # read where the measure fails, and only there
+        row.why['level_db'] = (
+            f'the {module} setup reads back at other frequencies, or zero in one alone'
+            if apart == NOT_THE_SAME else
+            f'the {module} setup reads back up to {apart:.3g} dB from the specification')
     rows, setup = [row], _text(params, 'setup')
     if setup:
         held = project.get(setup)
@@ -391,15 +431,20 @@ def seed_as_issued(data: Read, params: Mapping[str, Any], inputs: Mapping[str, R
             raise CheckError(f'the project has no {module} setup called {setup!r}')
         # applying the seed leaves a setup that holds it as it is
         for k, each in enumerate(part['sets'], 1):
-            rows.append(Row(k, each['path'], 'setting', {
-                'as_seeded': float(_same(held.config, seeds.apply(held.config, [each])))}))
+            same = _same(held.config, seeds.apply(held.config, [each]))
+            rows.append(Row(k, each['path'], 'setting', {'as_seeded': float(same)},
+                            why={} if same else {
+                                'as_seeded': f'{setup} holds another value than {name} fills'}))
         for each in part['imports']:
             kept = _member(held.config, each['set'])
             row = Row(len(rows), each['set'], 'setting')
             if not kept:
                 row.measures['as_seeded'] = 0.0
+                row.why['as_seeded'] = f'{setup} holds none'
             elif stored is not None:
                 row.measures['as_seeded'] = float(kept == stored)
+                if kept != stored:
+                    row.why['as_seeded'] = f'{setup} holds another than {name} fills'
             else:
                 row.why['as_seeded'] = ('the setup holds what a service stored, by its hash, '
                                         'which nothing here compares')

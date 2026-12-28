@@ -106,7 +106,7 @@ pub fn validate_srs_setup(s: &SrsSetup<'_>) -> Result<(), LawError> {
     }
     finite("band_hz", s.band_hz).map_err(setup_err)?;
     if s.band_hz[0] <= 0.0 || s.band_hz.windows(2).any(|w| w[1] <= w[0]) {
-        return Err(setup_err("the band centres are not positive and ascending"));
+        return Err(setup_err("the band centers are not positive and ascending"));
     }
     finite("component_hz", s.component_hz).map_err(setup_err)?;
     if s.component_hz.iter().any(|&f| f <= 0.0) {

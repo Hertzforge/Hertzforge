@@ -225,7 +225,8 @@ impl MimoTripKind {
                 format!(
                     "{}'s {error} did not come down for {consecutive_loops} loops in a row: \
                      {error_db:.1} dB rms over the band in the last loop alone, not averaged \
-                     with those before it.",
+                     with those before it. How many loops it waits is \"Diverging loops to \
+                     abort\", under Divergence Abort.",
                     named(*control)
                 )
             }
@@ -277,7 +278,7 @@ impl MimoTripKind {
                  ({}); the run stopped.",
                 reason.words()
             ),
-            MimoTripKind::Plant { message } => format!("The plant loop faulted: {message}."),
+            MimoTripKind::Plant { message } => format!("The station loop faulted: {message}."),
         }
     }
 }
@@ -597,6 +598,7 @@ mod tests {
             said.contains("3.4 dB rms") && said.contains("last loop alone"),
             "{said}"
         );
+        assert!(said.contains("Diverging loops to abort"), "{said}");
         assert!(trip.words().starts_with("Control 1's error"));
     }
 }

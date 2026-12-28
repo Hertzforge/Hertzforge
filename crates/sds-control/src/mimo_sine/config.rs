@@ -1929,11 +1929,7 @@ impl WireMsine {
                     r.errors.push(Item::field(
                         "structure_wrong_size",
                         "station.simulator.sine_structure",
-                        format!(
-                            "The simulator has no sine structure of {inputs} inputs and {drives} \
-                             drives; size the table to one of {}.",
-                            and_list(&structure_names())
-                        ),
+                        no_structure_of(inputs, drives),
                     ));
                     return None;
                 }
@@ -1962,6 +1958,24 @@ pub fn structure_names() -> Vec<&'static str> {
         .iter()
         .map(|s| s.name())
         .collect()
+}
+
+/// The refusal of a table no sine structure is the size of, with the sizes there are.
+pub fn no_structure_of(inputs: usize, drives: usize) -> String {
+    let mut sizes: Vec<String> = Vec::new();
+    for s in hertzforge_station::SimSineStructure::ALL {
+        let (n, m) = s.dims();
+        let size = format!("{n} inputs and {m} drives");
+        if !sizes.contains(&size) {
+            sizes.push(size);
+        }
+    }
+    let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
+    format!(
+        "The simulator has no sine structure of {inputs} inputs and {drives} drives; it has them \
+         of {}. Size the table to one of these.",
+        and_list(&sizes)
+    )
 }
 
 /// The linear structure of a table's size, where there is one.

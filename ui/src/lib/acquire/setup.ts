@@ -17,6 +17,7 @@ import type {
 	RandomConfig,
 	ReportItem
 } from '$lib/protocol/types';
+import type { SetupStatus } from './actions';
 import type { TableFileClient } from '$lib/tables/tableFiles';
 
 export interface BreakpointDraft {
@@ -285,6 +286,27 @@ function canonical(v: unknown): string {
 export function configKey(config: RandomConfig): string {
 	return canonical(config);
 }
+
+/** A setup this screen sent: the run it made, its key, and the revision of the channel table the service took it against. */
+export interface HeldKey {
+	runId: string | null;
+	key: string;
+	table?: number | null;
+}
+
+/**
+ * The editor against the setup it last sent. The service judges a setup against the channel table
+ * it holds then and does not judge it again when the table changes, so a table of another revision
+ * leaves the setup to be applied again, as an edit to it does.
+ */
+export function heldStatus(held: HeldKey | null, runId: string | null | undefined, key: string, table: number | null): SetupStatus {
+	if (!held || held.runId !== runId) return 'unread';
+	if (tableMoved(held, table)) return 'changed';
+	return sameKey(held.key, key) ? 'applied' : 'changed';
+}
+
+/** Whether the channel table is another than the one a held setup was taken against. */
+export const tableMoved = (held: { table?: number | null } | null, table: number | null): boolean => held?.table != null && table !== null && held.table !== table;
 
 /**
  * Whether two setups' keys say the same setup. The control service's JSON reader can land one last

@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 
+from .atomic import once_free
 from .refusals import DamagedFile
 
 #: the bytes of each data type the format defines, by its number
@@ -320,7 +321,7 @@ class _Mapped:
         self._path = path
 
     def __enter__(self) -> Any:
-        with open(self._path, 'rb') as f:
+        with once_free(open, self._path, 'rb') as f:
             empty = not os.fstat(f.fileno()).st_size
             self._data = b'' if empty else mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         return self._data

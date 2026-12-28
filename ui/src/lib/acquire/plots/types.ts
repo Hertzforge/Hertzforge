@@ -16,6 +16,8 @@ export interface PlotType {
 	words: string;
 	/** One plain line on what it shows. */
 	help: string;
+	/** What the plot does not show by itself, said under it. */
+	note?: string;
 	group: 'frequency' | 'time' | 'numbers' | 'other';
 	/** Takes a channel selector. */
 	channels: boolean;
@@ -66,6 +68,10 @@ export interface AxisDisplay {
 
 export type GridLines = 'major' | 'minor' | 'none';
 export type LegendPlace = 'inside' | 'outside' | 'off';
+
+/** How a chosen legend is kept. One over the plot was the first setting of every plot, and kept as "inside" whether or not anyone chose it, so a chosen one is kept by a word of its own. */
+export const keptLegend = (place: LegendPlace): string => (place === 'inside' ? 'over' : place);
+export const legendKept = (kept: unknown): LegendPlace => (kept === 'over' ? 'inside' : kept === 'off' ? 'off' : 'outside');
 export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 export type CursorMode = 'none' | 'one' | 'two' | 'peak' | 'peaks' | 'harmonics';
 export type HoldMode = 'none' | 'peak' | 'min' | 'average' | 'exponential';
@@ -151,7 +157,7 @@ export function defaultDisplay(): PlotDisplay {
 		x: defaultAxis(),
 		y: defaultAxis(),
 		grid: 'major',
-		legend: 'inside',
+		legend: 'outside',
 		legendCorner: 'top-right',
 		readout: true,
 		hidden: [],

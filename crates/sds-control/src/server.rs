@@ -2843,6 +2843,10 @@ impl Service {
             }
         };
         if let Ok((result, _)) = &answer {
+            if let Some(operator) = setup_operator(method, params) {
+                let mut inner = self.inner.lock().await;
+                inner.session.set_person(conn.id, operator);
+            }
             let setup = self.keep_baseline(method, params, result);
             self.after_change(conn, method, params, setup, before).await;
             self.after_seat(conn).await;
@@ -4156,6 +4160,7 @@ impl Service {
             alarms: Vec::new(),
             lines: None,
             control_psd: None,
+            control_psd_level_db: None,
             drive_psd: None,
             inputs: None,
             coherence: None,
@@ -4234,7 +4239,7 @@ impl Service {
             bind: self.opts.bind.clone(),
             revision: inner.table.revision,
             devices: inner.stations.devices().to_vec(),
-            by: inner.session.client_name(conn.id, &conn.peer),
+            by: inner.session.operator_name(conn.id, &conn.peer),
         })
     }
 
@@ -4314,7 +4319,7 @@ impl Service {
             let ack = match ack {
                 Some(words) => Some(Signed {
                     words,
-                    by: self.sender(conn).await,
+                    by: self.operator(conn).await,
                 }),
                 None => None,
             };
@@ -4397,13 +4402,19 @@ impl Service {
         inner.session.client_name(conn.id, &conn.peer)
     }
 
+    /// [`Self::sender`] of a run's command, after the operator the run's setup names.
+    pub(crate) async fn operator(&self, conn: &Conn) -> String {
+        let inner = self.inner.lock().await;
+        inner.session.operator_name(conn.id, &conn.peer)
+    }
+
     async fn random_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_run(conn).await?;
         let v = run.view();
         if v.phase != "awaiting_review" {
             return Err(wrong_state(&v, "Proceeding"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
@@ -4439,7 +4450,7 @@ impl Service {
         if !(v.state == State::Running && matches!(v.phase, "engaged" | "full_level")) {
             return Err(wrong_state(&v, "A level change"));
         }
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let level = run
             .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
@@ -4467,7 +4478,7 @@ impl Service {
             return Err(wrong_state(&v, "Changing the ladder mode"));
         }
         if v.mode != mode {
-            let by = self.sender(conn).await;
+            let by = self.operator(conn).await;
             run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
                 .await?;
         }
@@ -4481,7 +4492,7 @@ impl Service {
             let Some(run) = inner.random.clone() else {
                 return Ok(view::state_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         if !run.view().state.is_live() {
             return Ok(view::state_json(Some(&run.view())));
@@ -4505,7 +4516,7 @@ impl Service {
         if run.view().state.is_busy() {
             inner.run_active()?;
         }
-        let by = inner.session.client_name(conn.id, &conn.peer);
+        let by = inner.session.operator_name(conn.id, &conn.peer);
         close_armed(&run, "reset", by).await;
         let cfg = rconfig::parse(&run.config)?;
         let table_report = table::validate(&inner.table.table, &inner.ctx());
@@ -4530,7 +4541,7 @@ impl Service {
             }
         }
         if let Some(run) = inner.random.clone() {
-            let by = inner.session.client_name(conn.id, &conn.peer);
+            let by = inner.session.operator_name(conn.id, &conn.peer);
             close_armed(&run, "cleared", by).await;
         }
         inner.random = None;
@@ -5002,6 +5013,25 @@ where
     drop(out_tx);
     let _ = writer.await;
     Ok(())
+}
+
+/// The operator a setup applied by `method` names, `Some(None)` where it names nobody;
+/// None for a dry run and any other method.
+fn setup_operator<'a>(method: &str, params: &'a Map<String, Value>) -> Option<Option<&'a str>> {
+    let setup = match method {
+        "mimo_random.setup" => "setup",
+        m if m.ends_with(".configure") => "config",
+        _ => return None,
+    };
+    if params.get("dry_run") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let name = params.get(setup)?.get("operator").and_then(Value::as_str);
+    Some(
+        name.map(str::trim).filter(|n| {
+            !n.is_empty() && n.chars().count() <= 200 && !n.chars().any(char::is_control)
+        }),
+    )
 }
 
 #[cfg(test)]

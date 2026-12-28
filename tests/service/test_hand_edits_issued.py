@@ -28,10 +28,11 @@ from .test_specify_tailor import article
 HELD = ('Flight', 'Run', 'Channels', 'Solids', 'Given', 'Model', 'Compared')
 #: the kinds an operation takes that no object here is, so that nothing here is said of them
 NOT_HELD = {
-    'coherence', 'derivation_record', 'element_shape_set', 'environment', 'frf', 'matched_modes',
-    'multiple_coherence', 'photos', 'predictions', 'report', 'run_log_extract', 'shape_set',
-    'shock_specification', 'sine_level', 'sine_level_set', 'sine_sweep_specification',
-    'sine_target', 'spectrum', 'srs', 'tailoring_policy', 'test_series', 'transient_specification'}
+    'coherence', 'derivation_record', 'element_shape_set', 'element_stress', 'environment', 'frf',
+    'matched_modes', 'multiple_coherence', 'photos', 'predictions', 'report', 'run_log_extract',
+    'shape_set', 'shock_specification', 'sine_level', 'sine_level_set', 'sine_sweep_specification',
+    'sine_target', 'spectrum', 'srs', 'stress_comparison', 'tailoring_policy', 'test_series',
+    'transient_specification'}
 #: values for the operations that do nothing, or refuse, on their defaults
 GIVEN = {
     'project.rename_dof': {'old': '1Z+', 'new': '7Z+'},

@@ -5,6 +5,7 @@
 	 */
 	import type { ParamValues } from '$lib/forms/params';
 	import type { ElementColors, ElementMax, Region, Series, SpectrumView, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
+	import { rowsSaid, viewSaid } from '$lib/project/runNames';
 	import { apartLook, type SourceMark } from './apartLook';
 	import BarsPane from './BarsPane.svelte';
 	import CoherenceMapPane from './CoherenceMapPane.svelte';
@@ -13,7 +14,8 @@
 	import PairPane from './PairPane.svelte';
 	import { pairsOf } from './pairs';
 	import ReadingPane from './ReadingPane.svelte';
-	import { limitLook, marksApart, overRunLook } from './runLook';
+	import { levelLook, limitLook, marksApart, overRunLook } from './runLook';
+	import ScatterPane from './ScatterPane.svelte';
 	import SpectrumPane from './SpectrumPane.svelte';
 	import TablePane from './TablePane.svelte';
 
@@ -27,6 +29,8 @@
 		minHeight?: number;
 		/** A decimated series' smallest values drawn as a second line. Not given, a view against time does. */
 		lowLine?: boolean;
+		/** Drawn on a report's page, where a specification alone is what its plot is of. */
+		printed?: boolean;
 		/** Selected mode for shape3d views. */
 		mode?: number;
 		/** Run the view's operation again with these params (an `in_view` choice made in the view). */
@@ -87,7 +91,11 @@
 		sourceOf?: (series: Series, view: SpectrumView) => SourceMark | null;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, uncut = false, fit = false, line = null, online, chosenColors = null, onelementcolor, onelementmax, legend = 'outside', sourceOf }: Props = $props();
+	let { view: given, live = false, layout = 'list', showTitle = true, minHeight = 180, printed = false, lowLine = undefined, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, uncut = false, fit = false, line = null, online, chosenColors = null, onelementcolor, onelementmax, legend = 'outside', sourceOf }: Props = $props();
+
+	// what a run keeps is named in words, wherever a view shows it
+	const view = $derived(viewSaid(given));
+	const restOfRows = $derived(onrows && given.view === 'table' && !given.edit && !given.select ? async (start: number, count: number) => rowsSaid(await onrows(start, count)) : onrows);
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -97,7 +105,7 @@
 
 {#if view.view === 'spectrum'}
 	<!-- told apart without color, a limit stays a line under its name: a shaded zone has none -->
-	{@const looked = sourceOf ? { view, styles: [] } : marksApart(limitLook(view))}
+	{@const looked = sourceOf ? { view, styles: [] } : marksApart(printed ? levelLook(limitLook(view)) : limitLook(view))}
 	{@const apart = sourceOf ? apartLook(looked.view, sourceOf) : null}
 	{#if pairsOf(view)}
 	<PairPane {view} styles={(apart ?? apartLook(view, () => null)).styles} {showTitle} {scope} {scaleOf} />
@@ -140,11 +148,13 @@
 {:else if view.view === 'matrix'}
 	<MatrixPane {view} {showTitle} {selected} {picks} {onselect} />
 {:else if view.view === 'table'}
-	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} {onrows} {onrowpick} {whole} {uncut} {fit} />
+	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} onrows={restOfRows} {onrowpick} {whole} {uncut} {fit} />
 {:else if view.view === 'image'}
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}
 	<BarsPane {view} {showTitle} />
+{:else if view.view === 'scatter'}
+	<ScatterPane {view} {showTitle} {minHeight} controls={!whole} />
 {:else if view.view === 'heatmap' && !view.row_bands.length}
 	<CoherenceMapPane {view} {showTitle} {minHeight} {scaleOf} />
 {:else}

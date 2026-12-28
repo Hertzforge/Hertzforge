@@ -33,7 +33,7 @@ import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
 import { holdForLimits, LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type ScreenStep, type SetupStatus } from '../actions';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, sameKey, type HeldKey } from '../setup';
 import { actionable } from '../table';
 import { recheckOnChange } from '../recheck.svelte';
 import { sameTie, tieOf, untiedWords } from '../controlTie';
@@ -69,7 +69,9 @@ import {
 	type ReferenceMethod
 } from './mimoSetup';
 import { headed } from '../setupFiles/setupFile';
+import { broughtBy, endBrought, originNow, replacedWords, takeBrought } from '../setupFiles/brought';
 import { browserShelf, LOST_REFERENCE, MARK, markIn, READING_REFERENCE, shelve, takeDown, type HeldMark, type ReferenceShelf } from '../referenceShelf';
+import type { Count } from './summary';
 import { noMoreBursts } from '../model/model';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 
@@ -190,7 +192,7 @@ export class MimoState {
 	private openedFor = $state.raw<string[]>([]);
 	rigidKey = $state('');
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	// ---- the Predict page's plots -----------------------------------------------------------
 	/** The first control of the achievable reference's grid window on the Predict page. */
@@ -248,9 +250,20 @@ export class MimoState {
 	// =========================================================================================
 	// Derived state
 
+	/** The draft a prediction was made again with, and in which run. */
+	private predictedWith = $state<{ runId: string | null; key: string } | null>(null);
+
+	/** The prediction to show: a live run's, or the last run's until the draft is another setup than the one it was made for. */
+	get prediction(): MimoStatus['prediction'] | null {
+		const s = this.status;
+		const again = this.predictedWith;
+		if (!s?.prediction || this.isLive || this.setupStatus !== 'changed') return s?.prediction ?? null;
+		return again && again.runId === s.run_id && sameKey(again.key, this.key) && !this.acq.tableDirty ? s.prediction : null;
+	}
+
 	/** The plots the Predict page asks for: the achievable reference, when there is one. */
 	get predictPlots(): MimoPlotSpec[] {
-		const p = this.status?.prediction;
+		const p = this.prediction;
 		const n = this.status?.shape?.labels.length ?? 0;
 		if (!this.predictShown || !p?.has_achievable || !n) return [];
 		const block = gridWindow(Math.min(this.predictFirst, Math.max(0, n - 1)), n);
@@ -355,10 +368,32 @@ export class MimoState {
 	 */
 	openSetup(draft: MimoDraft, reference: MimoReference, controls?: string[]): void {
 		this.setup = draft;
+		this.setup.reference.brought = broughtBy(draft);
 		this.openedReference = reference;
 		this.openedFor = controls ?? this.tie;
 		this.readingReference = false;
 		this.openedId = shelve(this.shelf, SETUP_KEY, reference);
+	}
+
+	/**
+	 * The reference last built or read here, while it was made the way the draft makes its own: a
+	 * profile built from the tables is not what an import would show. None for an import with no path.
+	 */
+	get shownRef(): MimoReferenceResult | null {
+		const { method, importPath } = this.setup.reference;
+		if (method === 'field' || (method === 'import' && !importPath.trim())) return null;
+		return this.refKey.includes('"m":"import"') === (method === 'import') ? this.ref : null;
+	}
+
+	/** What the Reference section is marked for that no field of its own says: each key's messages, once. */
+	get referenceFindings(): { level: 'error' | 'warning'; message: string }[] {
+		const { method } = this.setup.reference;
+		const own = method === 'import' || method === 'field' ? /^$/ : /^reference\.(tables|pairs)\./;
+		// what the build or the import itself found is under its preview, and a held reference's own card says whose it is
+		const under = new Set((this.shownRef && this.refKey === this.refInputKey ? [...this.shownRef.errors, ...this.shownRef.warnings] : []).map((i) => i.message));
+		if (this.untied) under.add(untiedWords(this.untied.was, this.untied.now));
+		const said = (level: 'error' | 'warning', by: FieldErrors) => [...new Set(Object.entries(by).filter(([k]) => sectionOf(k) === 'reference' && !own.test(k)).flatMap(([, m]) => m))].filter((m) => !under.has(m)).map((message) => ({ level, message }));
+		return [...said('error', this.fieldErrors), ...said('warning', this.fieldWarnings)];
 	}
 
 	/** The held reference as the dry run drew it, on the run's lines; none until one has. */
@@ -391,9 +426,15 @@ export class MimoState {
 		return true;
 	}
 
+	/** What took the place of the reference the draft came with; null while it holds that one, or came with none. */
+	get replacedBy(): string | null {
+		const { method, importPath, brought } = this.setup.reference;
+		return brought && method !== 'field' ? replacedWords(method === 'import' ? importPath : null) : null;
+	}
+
 	readonly wire = $derived.by((): MimoSetup | null => {
 		const setup = toWireSetup(this.setup, { rows: this.rows, space: this.space, reference: this.reference, law: this.law });
-		return setup && headed(setup, this.acq.origins.mimo_random);
+		return setup && headed(setup, originNow(this.acq.origins.mimo_random, this.replacedBy));
 	});
 	readonly key = $derived(this.wire ? canonical(this.wire) : '');
 
@@ -432,8 +473,8 @@ export class MimoState {
 	/** Findings by key: the editor's own, the dry run's, and the reference request's. */
 	get fieldErrors(): FieldErrors {
 		const fromCheck = this.check && this.checkedKey === this.key ? byKey(this.checkErrors, this.wire) : {};
-		// a field left blank is one error: the service says the same of it again
-		for (const key of Object.keys(fromCheck)) if (this.local[key]?.includes(NUMBER)) delete fromCheck[key];
+		// a field left blank, and a channel's value out of its range, is one error: the service says the same of it again
+		for (const key of Object.keys(fromCheck)) if (this.local[key]?.includes(NUMBER) || (this.local[key] && /^(drive|control|limit)\.\d+\./.test(key))) delete fromCheck[key];
 		const fromRef = this.ref && this.refKey === this.refInputKey ? byKey(this.ref.errors, null) : {};
 		const fromRigid = this.setup.reference.method === 'rigid' && this.rigid && !this.rigid.ok ? byKey(this.rigid.errors, null) : {};
 		const held: FieldErrors = this.untied ? { reference: [untiedWords(this.untied.was, this.untied.now)] } : {};
@@ -448,11 +489,24 @@ export class MimoState {
 	}
 
 	/** Errors and warnings per section. */
-	get counts(): Record<MimoSection, { errors: number; warnings: number }> {
-		const out = Object.fromEntries(MIMO_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<MimoSection, { errors: number; warnings: number }>;
-		for (const [k, v] of Object.entries(this.fieldErrors)) out[sectionOf(k)].errors += v.length;
+	get counts(): Record<MimoSection, Count> {
+		const out = Object.fromEntries(MIMO_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<MimoSection, Count>;
+		for (const [k, v] of Object.entries(this.fieldErrors)) {
+			const at = out[sectionOf(k)];
+			at.errors += v.length;
+			at.first ??= v[0];
+		}
 		for (const [k, v] of Object.entries(this.fieldWarnings)) out[sectionOf(k)].warnings += v.length;
 		out.channels.errors += this.acq.tableErrorCount;
+		return out;
+	}
+
+	/** Each section's errors in words, each once. */
+	get reasons(): Partial<Record<MimoSection, string[]>> {
+		const out: Partial<Record<MimoSection, string[]>> = {};
+		const add = (s: MimoSection, m: string) => void ((out[s] ??= []).includes(m) || out[s]!.push(m));
+		for (const [k, v] of Object.entries(this.fieldErrors)) for (const m of v) add(sectionOf(k), m);
+		for (const e of this.acq.tableReport?.errors ?? []) add('channels', e.message);
 		return out;
 	}
 
@@ -463,9 +517,7 @@ export class MimoState {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -475,7 +527,7 @@ export class MimoState {
 			if (this.refBusy) return 'The reference is being built.';
 			if (this.setup.reference.method === 'field' && this.openedId) return this.readingReference ? READING_REFERENCE : LOST_REFERENCE;
 			if (this.setup.reference.method === 'field') return 'Import the reference built from field data first.';
-			if (this.setup.reference.method === 'import' && this.ref?.reference) return 'Import the reference again: the file, the lines or the controls changed since it was read.';
+			if (this.setup.reference.method === 'import' && this.shownRef?.reference) return 'Import the reference again: the file, the lines or the controls changed since it was read.';
 			return 'The setup needs its reference first.';
 		}
 		return null;
@@ -924,6 +976,12 @@ export class MimoState {
 	/** Choose how the reference is made. */
 	setMethod(m: ReferenceMethod) {
 		if (this.locked) return;
+		const { method, brought } = this.setup.reference;
+		if (brought && method !== m) {
+			const blank = defaultMimoSetup().title;
+			if (m === 'field') takeBrought(this.setup, brought, blank);
+			else if (method === 'field') endBrought(this.setup, brought, blank);
+		}
 		this.setup.reference.method = m;
 		this.setup.reference.acceptRepair = false;
 	}
@@ -996,13 +1054,18 @@ export class MimoState {
 	}
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the setup names its rows. */
 	async apply(): Promise<boolean> {
 		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) {
+			await this.acq.standNow('mimo_random');
+			if (!this.actions.apply.enabled) return false;
+		}
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -1026,7 +1089,6 @@ export class MimoState {
 		this.status = res.state;
 		this.model.onState(was, res.state);
 		this.setHeld({ runId: res.state.run_id, key });
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 
@@ -1078,7 +1140,9 @@ export class MimoState {
 		// the draft's law as a setup holds it; a draft whose reference the service holds (a seed, a run
 		// joined after a reload) makes no setup, and its law is still the one shown
 		if (withDraftLaw) params.law = this.wire?.law ?? { id: this.setup.law.id, params: lawWireParams(this.law, this.setup.law.params) };
+		const key = this.key;
 		const res = await this.act<{ prediction: MimoStatus['prediction'] }>('Predict Again', 'mimo_random.iterate_prediction', params);
+		if (res && withDraftLaw) this.predictedWith = { runId: this.status?.run_id ?? null, key };
 		if (res && this.status) this.status = { ...this.status, prediction: res.prediction };
 		return res !== null;
 	}

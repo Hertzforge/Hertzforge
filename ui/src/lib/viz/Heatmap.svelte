@@ -48,7 +48,7 @@
 
 	const rows = $derived(view ? view.rows.ticks.length : 0);
 	const cols = $derived(view ? view.x_values.length : 0);
-	const data = $derived(view ? { rows, cols, values: view.values, bands: view.row_bands as RowBand[] } : null);
+	const data = $derived(view ? { rows, cols, values: view.values, bands: view.row_bands as RowBand[], beyond: view.lines_beyond } : null);
 	const sums = $derived(data ? summaries(data, mode, rms) : []);
 	const ord = $derived(rowOrder(rows, order, sums));
 	const rowPx = $derived(rows ? Math.max(MIN_ROW, Math.floor(Math.max(0, height - 4) / rows)) : MIN_ROW);
@@ -270,6 +270,7 @@
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'top';
 		const ticks = f0 > 0 && f1 > f0 ? logTicks(f0, f1, cellW / Math.log10(f1 / f0) > 160 ? [1, 2, 5] : [1]) : [];
+		let clear = 0;
 		for (const t of ticks) {
 			const px = at(t);
 			if (px < LEFT - 1 || px > LEFT + cellW + 1) continue;
@@ -278,10 +279,12 @@
 			ctx.lineTo(px, 4);
 			ctx.stroke();
 			ctx.fillText(formatTick(t), px, 6);
+			clear = px + ctx.measureText(formatTick(t)).width / 2 + 8;
 		}
 		ctx.textAlign = 'left';
 		ctx.font = `11.5px ${cssVar('--font-ui')}`;
-		ctx.fillText('Frequency (Hz)', LEFT + cellW + 8, 6);
+		// clear of a tick at the axis's end
+		ctx.fillText('Frequency (Hz)', Math.max(LEFT + cellW + 8, clear), 6);
 	}
 
 	$effect(() => {

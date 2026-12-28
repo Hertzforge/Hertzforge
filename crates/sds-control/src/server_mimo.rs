@@ -300,7 +300,7 @@ impl Service {
                 run_id: run.id.clone(),
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),
-                by: inner.session.client_name(conn.id, &conn.peer),
+                by: inner.session.operator_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -336,7 +336,7 @@ impl Service {
 
     pub(super) async fn mimo_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_mimo(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.with(|d| d.proceed(&by))?;
         Ok(run.status().1)
     }
@@ -373,7 +373,7 @@ impl Service {
         let run = self.controlled_mimo(conn).await?;
         let by = {
             let inner = self.inner.lock().await;
-            inner.session.client_name(conn.id, &conn.peer)
+            inner.session.operator_name(conn.id, &conn.peer)
         };
         run.with(|d| d.override_gate(&ack, &by, reason))?;
         Ok(run.status().1)
@@ -416,7 +416,7 @@ impl Service {
         let run = self.controlled_mimo(conn).await?;
         let by = {
             let inner = self.inner.lock().await;
-            inner.session.client_name(conn.id, &conn.peer)
+            inner.session.operator_name(conn.id, &conn.peer)
         };
         run.with(|d| d.exclude_controls(&positions, &ack, &by))?;
         Ok(run.status().1)
@@ -449,6 +449,7 @@ impl Service {
                 };
                 let shape = run.setup.shape();
                 let n = run.setup.controlled();
+                let frf_update = run.setup.control.frf_update;
                 let (lid, lp) = (id.clone(), p.clone());
                 let (info, report) = self
                     .with_catalog(move |cat| {
@@ -462,6 +463,7 @@ impl Service {
                             info.clone(),
                             shape,
                             n,
+                            frf_update,
                             &mut r,
                         );
                         Ok((info, r))
@@ -481,7 +483,7 @@ impl Service {
                 ))
             }
         };
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         let p = run.with(|d| d.iterate_prediction(law, &by))?;
         Ok(json!({"prediction": mview::prediction_json(&p)}))
     }
@@ -493,7 +495,7 @@ impl Service {
             let Some(run) = inner.mimo.clone() else {
                 return Ok(mview::status_json(None));
             };
-            (run, inner.session.client_name(conn.id, &conn.peer))
+            (run, inner.session.operator_name(conn.id, &conn.peer))
         };
         // Through the run's handle, not the lock on its driver: a stop or an abort
         // reaches a run whose start is still waiting on the station.
@@ -648,7 +650,7 @@ impl Service {
             run_id: run_id.to_owned(),
             revision: inner.table.revision,
             devices: inner.stations.devices().to_vec(),
-            by: inner.session.client_name(conn.id, &conn.peer),
+            by: inner.session.operator_name(conn.id, &conn.peer),
         }
     }
 
@@ -687,7 +689,7 @@ impl Service {
     ) -> Result<Value, MethodError> {
         crate::mimo::model::refuse_refresh(params)?;
         let run = self.controlled_mimo(conn).await?;
-        let by = self.sender(conn).await;
+        let by = self.operator(conn).await;
         run.with(|d| d.check_model(&by))?;
         Ok(run.status().1)
     }

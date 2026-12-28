@@ -36,9 +36,20 @@ use faer::linalg::cholesky::llt::factor::{
     cholesky_in_place, cholesky_in_place_scratch, LltError, LltRegularization,
 };
 use faer::linalg::evd::{self_adjoint_evd, self_adjoint_evd_scratch, ComputeEigenvectors};
+use faer::linalg::householder::{
+    apply_block_householder_sequence_transpose_on_the_left_in_place_scratch as apply_q_scratch,
+    apply_block_householder_sequence_transpose_on_the_left_in_place_with_conj as apply_q,
+};
 use faer::linalg::matmul::matmul;
+use faer::linalg::qr::no_pivoting::factor::{
+    qr_in_place, qr_in_place_scratch, recommended_block_size,
+};
 use faer::linalg::svd::{svd as faer_svd, svd_scratch, ComputeSvdVectors};
-use faer::{Accum, Mat, MatMut, MatRef, Par};
+use faer::linalg::triangular_solve::{
+    solve_lower_triangular_in_place, solve_upper_triangular_in_place,
+};
+use faer::traits::{ComplexField, Conjugate};
+use faer::{Accum, Conj, Mat, MatMut, MatRef, Par};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -1024,6 +1035,165 @@ fn check_identification(
         )));
     }
     Ok((lines, c, d))
+}
+
+/// The lower triangle, diagonal included, of `scale lhs rhs` into the square `out`, with
+/// nothing written above the diagonal. The blocks below the diagonal are full products and
+/// those on it are formed apart and copied. faer's own triangular product is not used: on
+/// x86 it goes to a kernel of its own, which wrote above the diagonal on some processors.
+fn lower_product<T: ComplexField, R: Conjugate<Canonical = T>>(
+    mut out: MatMut<'_, T>,
+    lhs: MatRef<'_, T>,
+    rhs: MatRef<'_, R>,
+    scale: &T,
+) {
+    let n = out.nrows();
+    if n <= 16 {
+        let mut whole = Mat::<T>::zeros(n, n);
+        matmul(
+            whole.as_mut(),
+            Accum::Replace,
+            lhs,
+            rhs,
+            scale.clone(),
+            Par::Seq,
+        );
+        for j in 0..n {
+            for i in j..n {
+                out[(i, j)] = whole[(i, j)].clone();
+            }
+        }
+        return;
+    }
+    let half = n / 2;
+    let (top, _, corner, bottom) = out.split_at_mut(half, half);
+    let (lhs_top, lhs_bottom) = lhs.split_at_row(half);
+    let (rhs_left, rhs_right) = rhs.split_at_col(half);
+    matmul(
+        corner,
+        Accum::Replace,
+        lhs_bottom,
+        rhs_left,
+        scale.clone(),
+        Par::Seq,
+    );
+    lower_product(top, lhs_top, rhs_left, scale);
+    lower_product(bottom, lhs_bottom, rhs_right, scale);
+}
+
+/// The lower triangle, diagonal included, of `a a^H`, for the row-major `m` by `k`
+/// matrix `a`: row-major, `m` by `m`, zero above the diagonal. One product over all of
+/// the columns is several times faster than a sum for each entry.
+pub fn outer_lower(a: &[C64], m: usize, k: usize) -> Vec<C64> {
+    let mut out = vec![ZERO; m * m];
+    let a = MatRef::from_row_major_slice(a, m, k);
+    lower_product(
+        MatMut::from_row_major_slice_mut(&mut out, m, m),
+        a,
+        a.adjoint(),
+        &ONE,
+    );
+    out
+}
+
+/// The lower triangle, diagonal included, of `scale a^T a` into the row-major square
+/// `out`, for the matrix `a` stored by columns `height` long. What is above the diagonal
+/// is left as it was.
+pub fn gram_lower(a: &[f64], height: usize, scale: f64, out: &mut [f64]) {
+    let width = a.len() / height;
+    let a = MatRef::from_column_major_slice(a, height, width);
+    lower_product(
+        MatMut::from_row_major_slice_mut(out, width, width),
+        a.transpose(),
+        a,
+        &scale,
+    );
+}
+
+/// Solves `a x = b` in place for the symmetric positive definite row-major `a`, of which
+/// only the lower triangle is read. False, with `b` as it was, where `a` is not positive
+/// definite.
+pub fn solve_positive(a: &[f64], b: &mut [f64]) -> bool {
+    let n = b.len();
+    let mut l = MatRef::from_row_major_slice(a, n, n).to_owned();
+    let mut buf = MemBuffer::new(cholesky_in_place_scratch::<f64>(
+        n,
+        Par::Seq,
+        Default::default(),
+    ));
+    let factored = cholesky_in_place(
+        l.as_mut(),
+        LltRegularization::default(),
+        Par::Seq,
+        MemStack::new(&mut buf),
+        Default::default(),
+    );
+    if factored.is_err() {
+        return false;
+    }
+    let mut x = MatMut::from_column_major_slice_mut(b, n, 1);
+    solve_lower_triangular_in_place(l.as_ref(), x.as_mut(), Par::Seq);
+    solve_upper_triangular_in_place(l.transpose(), x, Par::Seq);
+    true
+}
+
+/// The QR factorization of a tall real matrix, for a least-squares problem solved for
+/// many right-hand sides: `|a x - y|` is `|r x - z|`, [`TallQr::reduce`] giving `z`, and
+/// a part that no `x` changes.
+pub struct TallQr {
+    basis: Mat<f64>,
+    blocks: Mat<f64>,
+}
+
+impl TallQr {
+    /// Factors the matrix stored by columns `height` long each, no fewer than there are
+    /// columns.
+    pub fn new(a: &[f64], height: usize) -> Self {
+        let width = a.len() / height;
+        let mut basis = MatRef::from_column_major_slice(a, height, width).to_owned();
+        let block = recommended_block_size::<f64>(height, width);
+        let mut blocks = Mat::zeros(block, width);
+        let mut buf = MemBuffer::new(qr_in_place_scratch::<f64>(
+            height,
+            width,
+            block,
+            Par::Seq,
+            Default::default(),
+        ));
+        qr_in_place(
+            basis.as_mut(),
+            blocks.as_mut(),
+            Par::Seq,
+            MemStack::new(&mut buf),
+            Default::default(),
+        );
+        TallQr { basis, blocks }
+    }
+
+    /// The entry of the triangle `r`, zero below the diagonal.
+    pub fn r(&self, row: usize, col: usize) -> f64 {
+        if row <= col {
+            self.basis[(row, col)]
+        } else {
+            0.0
+        }
+    }
+
+    /// The first rows of `Q^T y`, as many as the matrix has columns.
+    pub fn reduce(&self, mut y: Vec<f64>) -> Vec<f64> {
+        let (height, width) = (self.basis.nrows(), self.basis.ncols());
+        let mut buf = MemBuffer::new(apply_q_scratch::<f64>(height, self.blocks.nrows(), 1));
+        apply_q(
+            self.basis.as_ref(),
+            self.blocks.as_ref(),
+            Conj::No,
+            MatMut::from_column_major_slice_mut(&mut y, height, 1),
+            Par::Seq,
+            MemStack::new(&mut buf),
+        );
+        y.truncate(width);
+        y
+    }
 }
 
 /// The H1 estimator in matrix form, `H = G_yx G_xx^+` per line (Bendat and

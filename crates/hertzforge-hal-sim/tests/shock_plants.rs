@@ -530,7 +530,7 @@ fn mimo_shock_plant_sized_plant_row_and_drive_count_rule_holds() {
             .configure(&table(n_c, 0, n_d), &AcquisitionConfig::new(FS, 64))
             .unwrap_err();
         assert!(
-            matches!(&err, HalError::Config(m) if m.contains("jointed plant is 6 measurement")),
+            matches!(&err, HalError::Config(m) if m.contains("jointed structure is 6 measurement")),
             "{n_c} x {n_d}: {err:?}"
         );
     }

@@ -1602,6 +1602,7 @@ impl SineService {
             .as_ref()
             .map(|h| h.status.read().level_db)
             .unwrap_or(self.cfg.ladder.start_db);
+        let mut ramp_from_s = None;
         let (grid_hz, visited, sweep, history_t_s, history) = match self.handles.as_ref() {
             Some(h) => {
                 let slots = h
@@ -1611,7 +1612,10 @@ impl SineService {
                     .map(|s| s.clone())
                     .unwrap_or_default();
                 match h.display.log.lock() {
-                    Ok(log) => log.snapshot(&slots),
+                    Ok(log) => {
+                        ramp_from_s = log.ramp_from_s;
+                        log.snapshot(&slots)
+                    }
                     Err(_) => Default::default(),
                 }
             }
@@ -1639,6 +1643,7 @@ impl SineService {
             sweep,
             history_t_s,
             history,
+            ramp_from_s,
             identification: self.frf.clone(),
         }
     }

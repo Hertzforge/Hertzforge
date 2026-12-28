@@ -86,8 +86,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="mimo_sine" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<MsineSummary {ms} onopen={(s: MsineSection) => open(s)} />
 {/snippet}
 
@@ -104,6 +107,7 @@
 	sections={MSINE_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

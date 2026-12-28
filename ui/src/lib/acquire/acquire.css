@@ -80,6 +80,8 @@
 .aq-table th {
 	position: sticky;
 	top: 0;
+	/* over the rows' own positioned parts, such as a bar's tick, as they scroll under it */
+	z-index: 1;
 	padding: 6px 6px;
 	font-size: var(--text-2xs);
 	font-weight: var(--weight-strong);

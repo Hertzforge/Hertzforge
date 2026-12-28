@@ -22,7 +22,7 @@ fn main() {
     println!("Hertzforge - Random-on-Sim closed-loop demo (zero hardware)");
     println!("=======================================================");
     println!(
-        "plant: fs={:.0} Hz, modes={:?}, noise_sd={:.0e}",
+        "structure: fs={:.0} Hz, modes={:?}, noise_sd={:.0e}",
         cfg.fs_hz, cfg.resonances, cfg.noise_level
     );
     println!(

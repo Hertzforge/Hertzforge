@@ -70,6 +70,11 @@ def test_what_is_over_away_from_a_resonance_is_said_and_not_notched():
     assert stray.low == 701.0 and stray.over_db == pytest.approx(10 * np.log10(2.0))
     (finding,) = tl.elsewhere_findings([stray], 'Bracket')
     assert finding.kind == 'over_response'
+    # a gauge over its limit in several bands is one finding, by the most it is over
+    more = [stray, tl.Excess(800.0, 810.0, 5.0, stray.gauge), tl.Excess(1.0, 2.0, 1.0, 'Other')]
+    one, other = tl.elsewhere_findings(more, 'Bracket')
+    assert (one.measured, one.bands) == (5.0, ((stray.low, stray.high), (800.0, 810.0)))
+    assert (other.channel_name, other.measured) == ('Other', 1.0)
 
 
 def test_a_written_on_lines_specification_keeps_its_lines_and_its_cross_terms():

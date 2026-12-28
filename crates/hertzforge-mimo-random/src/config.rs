@@ -30,6 +30,10 @@ pub const DEFAULT_IDENT_BELOW_REFERENCE_DB: f64 = 20.0;
 pub const DEFAULT_SNAPSHOT_EVERY_S: f64 = 30.0;
 /// Default lines outside the abort lines, on one control, that abort the run.
 pub const DEFAULT_ENVELOPE_ABORT_LINES: usize = 10;
+/// The percent of a control's judged lines outside its abort lines that abort the
+/// run when a setup gives neither a percent nor a count (MIMO Random's setup and
+/// MIMO Mixed's floor).
+pub const DEFAULT_ENVELOPE_ABORT_PERCENT: f64 = 10.0;
 /// Default drive lines held back by the change cap, on one drive, that abort the
 /// run (`Protections::cap_divergence_lines`).
 pub const DEFAULT_CAP_DIVERGENCE_LINES: usize = 10;
@@ -251,10 +255,10 @@ pub enum ControlSpace {
 pub enum FrfMode {
     /// Keep the identification FRF (the default).
     Hold,
-    /// Re-estimate it every loop from the played drive and the measured
-    /// response, blended with the identification estimate: `H = (1 - blend)
-    /// H_id + blend H_loop`.
-    Update { blend: f64 },
+    /// Hand the law each loop's own spectra (`MimoInput::LoopSpectra`), and the law
+    /// measures the FRF from them: the controller averages nothing. Refused for a
+    /// law that does not take them.
+    Update,
 }
 
 /// The window each Welch frame of the estimate is taken through.
@@ -426,6 +430,30 @@ pub struct Protections {
     /// Loops after a restart (engage, a resume) that are not judged and do not
     /// steer the law.
     pub settle_loops: u32,
+}
+
+impl Protections {
+    /// The lines (or bands) out that abort the run, of the `judged` ones on a
+    /// control: `envelope_abort_percent` of them, rounded up and at least 1, else
+    /// the fixed `envelope_abort_lines`.
+    pub fn envelope_abort_count(&self, judged: usize) -> usize {
+        match self.envelope_abort_percent {
+            // A hair off before rounding up, so 10 % of 120 is 12, not 13 from 12.000000000000002.
+            Some(p) => ((p / 100.0 * judged as f64 - 1e-9).ceil() as usize).max(1),
+            None => self.envelope_abort_lines,
+        }
+    }
+
+    /// What is wrong with `envelope_abort_percent`, in words: out of range, or
+    /// given beside a count of lines.
+    pub fn envelope_percent_error(&self) -> Option<&'static str> {
+        let pct = self.envelope_abort_percent?;
+        if !(pct > 0.0 && pct <= 100.0) {
+            return Some("the envelope abort's percent of lines is above 0 and at most 100");
+        }
+        (self.envelope_abort_lines != DEFAULT_ENVELOPE_ABORT_LINES)
+            .then_some("the envelope abort is a count of lines or a percent of them, not both")
+    }
 }
 
 fn default_cap_divergence_lines() -> usize {
@@ -784,13 +812,6 @@ impl MimoConfig {
             }
         }
         // Settings.
-        if let FrfMode::Update { blend } = self.frf_mode {
-            if !(blend > 0.0 && blend <= 1.0) {
-                return err(format!(
-                    "the FRF update blend {blend} must be above 0 and at most 1"
-                ));
-            }
-        }
         if self.estimation.frames_per_loop < 2 {
             return err("frames per loop must be at least 2");
         }
@@ -890,15 +911,8 @@ impl MimoConfig {
                 "the envelope abort lines, the cap divergence lines and the divergence loops must be at least 1",
             );
         }
-        if let Some(pct) = p.envelope_abort_percent {
-            if !(pct > 0.0 && pct <= 100.0) {
-                return err("the envelope abort's percent of lines is above 0 and at most 100");
-            }
-            if p.envelope_abort_lines != DEFAULT_ENVELOPE_ABORT_LINES {
-                return err(
-                    "the envelope abort is a count of lines or a percent of them, not both",
-                );
-            }
+        if let Some(e) = p.envelope_percent_error() {
+            return err(e);
         }
         if let Some(n) = p.envelope_bands {
             if !(1..=MAX_ENVELOPE_BANDS_PER_OCTAVE).contains(&n) {

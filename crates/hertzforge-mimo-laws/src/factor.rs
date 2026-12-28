@@ -54,9 +54,13 @@
 //! cases the seed, `Z = R`, gives exactly `G_uu = H^+ G_ref H^+^H`.
 //!
 //! When the plant estimate changes (the FRF updated during the run) the
-//! coordinates change with it; the factor is carried over by factoring the
-//! current drive in the new coordinates, `A^+ G_uu A^+^H`, so the correction
-//! made so far is kept.
+//! coordinates change with it, and the factor starts again at `Z = R`: the drive
+//! is the new estimate's inverse of the reference, corrected once from the
+//! latest error. The correction made up to then answered the old estimate's
+//! error, most of which the new one no longer has. Carried over into the new
+//! coordinates each loop, `A^+ G_uu A^+^H`, it also lost drive every time on a
+//! drive the new coordinates could not hold: on a 48 by 12 plate whose modes
+//! soften with level the shape-constrained law was 18 dB low after 35 updates.
 //!
 //! # Safeguards from the source, as implemented here
 //!
@@ -111,8 +115,8 @@
 //!   rank rule: a direction the plant does not carry gets no more drive.
 //! - **Command bound.** No row commands more than `COMMAND_MAX` (+10 dB) of
 //!   its source's target, `(Z Z^H)_kk <= COMMAND_MAX G_t,kk` (or more than it
-//!   commanded the loop before, where a factor carried over an FRF update is
-//!   already above it). It bounds the drive at about ten times the seed's
+//!   commanded the loop before, where a factor given by [`FactorLoop::seed_with`]
+//!   is already above it). It bounds the drive at about ten times the seed's
 //!   whatever the response does, and leaves 10 dB for the plant's error in
 //!   any one direction.
 //!
@@ -473,7 +477,7 @@ impl FactorLoop {
         let Some(last) = self.last.clone() else {
             return Err(LawError("iterate was called before seed".into()));
         };
-        self.refresh(frf, true)?;
+        self.refresh(frf, false)?;
         let (nc, nd) = (self.nc, self.nd);
         let s = self.settings;
         let e = s.convergence;

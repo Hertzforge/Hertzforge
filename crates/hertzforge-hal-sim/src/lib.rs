@@ -659,7 +659,7 @@ impl SimBackend {
             PlantModel::CalibrationStack(s) => s.swap_channels(),
             other => {
                 return Err(format!(
-                    "the {} plant has no calibration channels to exchange",
+                    "the {} structure has no calibration channels to exchange",
                     other.kind()
                 ))
             }
@@ -850,7 +850,7 @@ impl Backend for SimBackend {
         if let Some((want_in, want_drive)) = self.cfg.plant.dims() {
             if n_measured != want_in || n_drive != want_drive {
                 return Err(HalError::Config(format!(
-                    "the {} plant is {want_in} measurement inputs by {want_drive} drives; the \
+                    "the {} structure is {want_in} measurement inputs by {want_drive} drives; the \
                      table configures {n_measured} measurement inputs (Control and Monitor \
                      rows) and {n_drive} drive rows",
                     self.cfg.plant.kind()
@@ -865,7 +865,7 @@ impl Backend for SimBackend {
             self.cfg.noise_level,
             self.cfg.seed,
         )
-        .map_err(|e| HalError::Config(format!("the {} plant: {e}", self.cfg.plant.kind())))?;
+        .map_err(|e| HalError::Config(format!("the {} structure: {e}", self.cfg.plant.kind())))?;
         let single_path = plant.n_outputs() == 1;
         let mut next = 0usize;
         let plant_index = input_channels

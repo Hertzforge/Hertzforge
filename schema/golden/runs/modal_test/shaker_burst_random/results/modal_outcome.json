@@ -5,7 +5,7 @@
   "channels": [],
   "mode": "shaker",
   "outcome": "ended",
-  "reason": "the test was ended with the drive at zero (by Shell (controller))",
+  "reason": "the test was ended with the drive at zero (by A. Operator at Shell (controller))",
   "emergency_stop": false,
   "totals": {
     "accepted": 4,

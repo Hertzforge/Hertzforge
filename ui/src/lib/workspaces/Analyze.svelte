@@ -10,6 +10,7 @@
 	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
 	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
+	import { textSaid } from '$lib/project/runNames';
 	import ActionTable from './ActionTable.svelte';
 	import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
@@ -56,11 +57,12 @@
 
 	// the action column's width, dragged by its edge and remembered; put away, it waits in the frame's header
 	const TABLE_KEY = 'hertzforge.actionTable';
+	const TABLE_WIDTH = 320;
 	function remembered(): { width: number; away: boolean } {
 		try {
-			return { width: 320, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
+			return { width: TABLE_WIDTH, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
 		} catch {
-			return { width: 320, away: false };
+			return { width: TABLE_WIDTH, away: false };
 		}
 	}
 	// the project tree, put away by its close button as the action table is, and remembered
@@ -124,7 +126,8 @@
 	function dragEdge(e: PointerEvent) {
 		e.preventDefault();
 		const start = e.clientX;
-		const from = tableWidth;
+		// from where it is drawn: a narrow window draws the default width narrower
+		const from = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? tableWidth;
 		const move = (m: PointerEvent) => {
 			tableWidth = Math.min(900, Math.max(160, from + m.clientX - start));
 		};
@@ -226,7 +229,7 @@
 
 <svelte:window onkeydown={onKey} bind:innerWidth={screenWidth} />
 
-<div class="analyze" style="--table-width: {replacing || tableShut || !a.onProject ? 0 : tableWidth}px; --tree-width: {treeShut ? 0 : 316}px">
+<div class="analyze" style="--table-width: {replacing || tableShut || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeShut ? '0px' : 'min(316px, 25vw)'}">
 	<aside class="side" class:away={treeShut} aria-label="The project">
 		<ProjectPanel {app} onaway={() => foldTree(true)} />
 		{#if !app.catalog}
@@ -269,8 +272,8 @@
 			{@const top = topColumns(readViews)}
 			<section class="selected" data-testid="reading-view" aria-label="The reading">
 				<header>
-					<h3>{a.reading.title}</h3>
-					<p class="meta" data-testid="reading-of">{a.reading.of || (a.shown?.title ?? '')}</p>
+					<h3>{textSaid(a.reading.title)}</h3>
+					<p class="meta" data-testid="reading-of">{textSaid(a.reading.of || (a.shown?.title ?? ''))}</p>
 					{#if twoForms(a.reading.views)}
 						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
 							<div class="aq-seg sm" role="radiogroup" aria-label="Surface or flat">
@@ -281,7 +284,7 @@
 					{/if}
 				</header>
 				{#snippet readView(v: View, i: number, paned: boolean)}
-					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" scaleToggle scaleOf={a.readingId ?? undefined} onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
+					<ViewRenderer view={v} layout="strip" showTitle={!paned && (v.view === 'spectrum' || v.view === 'table' || v.view === 'scatter')} minHeight={paned ? 240 : v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" scaleToggle scaleOf={a.readingId ?? undefined} onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
 						onspanmove={v.view === 'spectrum' && v.regions?.some((r) => r.drag?.live) ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag && a.reading) a.spanMovingOnReading(a.reading.views.indexOf(v), drag, x0, x1); } : undefined} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)}
 						onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editReadingCell(v.edit!, row, column, value) : undefined}
 						onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
@@ -299,13 +302,13 @@
 									{@const folded = a.folded.includes(paneKey(v))}
 									<div class="view pane {v.view}" class:sized={paneGrow[paneKey(v)] !== undefined} style:--grow={paneGrow[paneKey(v)]} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 										<header class="phead">
-											<h4>{v.title}</h4>
+											<h4>{textSaid(v.title)}</h4>
 											<button class="btn ghost sm" aria-expanded={!folded} data-testid="fold-{paneKey(v)}" title={folded ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{folded ? 'Show' : 'Hide'}</button>
 										</header>
 										{#if !folded}<div class="pbody">{@render readView(v, i, true)}</div>{/if}
 									</div>
 									{#if divides(v, column.slice(k + 1).map((j) => readViews[j]), (w) => a.folded.includes(paneKey(w)))}
-										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {v.title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(v.title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 									{/if}
 								{/each}
 								{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
@@ -327,7 +330,7 @@
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>
-					<h3>{a.shown?.title ?? 'Selection'}</h3>
+					<h3>{textSaid(a.shown?.title ?? 'Selection')}</h3>
 					{#if a.shown?.note}<p class="meta" data-testid="selection-note">{a.shown.note}</p>{/if}
 					{#if a.matrixRead === 'failed'}<p class="meta" role="status">The matrix could not be read, so its records are drawn.</p>{/if}
 					{#if a.showError}<p class="meta error" role="alert">{a.showError}</p>{/if}
@@ -417,7 +420,7 @@
 							{#if headed && offers}
 								<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
 								<header class="phead">
-									<h4>{v.title}</h4>
+									<h4>{textSaid(v.title)}</h4>
 									{#if folds(v)}
 										<button class="btn ghost sm" aria-expanded={!isFolded(v)} data-testid="fold-{paneKey(v)}" title={isFolded(v) ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{isFolded(v) ? 'Show' : 'Hide'}</button>
 									{/if}
@@ -469,7 +472,7 @@
 								<ViewRenderer
 									view={v}
 									layout="strip"
-									showTitle={!headed && v.title !== a.shown?.title && (v.view === 'spectrum' || v.view === 'table')}
+									showTitle={!headed && v.title !== a.shown?.title && (v.view === 'spectrum' || v.view === 'table' || v.view === 'scatter')}
 									minHeight={240}
 									scope="selection"
 									scaleToggle
@@ -507,7 +510,7 @@
 									{#each column as i, k (i)}
 										{@render pane(views[i], i)}
 										{#if divides(views[i], column.slice(k + 1).map((j) => views[j]), isFolded)}
-											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {views[i].title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(views[i].title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
 										{/if}
 									{/each}
 									{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
@@ -661,9 +664,16 @@
 		align-items: flex-start;
 		max-width: 460px;
 		margin: 8vh 0 0 4vw;
+		min-width: 0;
+	}
+
+	.frame svg {
+		display: block;
+		max-width: 100%;
 	}
 
 	.frame {
+		max-width: 100%;
 		margin-bottom: var(--sp-4);
 		padding: var(--sp-3);
 		background: var(--bg-1);
@@ -716,8 +726,8 @@
 	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a
 	   narrow pane instead of losing its end */
 	.selected header .meta {
-		flex: 1;
-		min-width: 0;
+		flex: 1 1 180px;
+		min-width: min(180px, 100%);
 		white-space: normal;
 	}
 
@@ -772,6 +782,18 @@
 
 	.svviews.several:not(.panes) .view.shape3d {
 		min-height: 440px;
+	}
+
+	/* a reading's plot is as tall as its title, its scale buttons and its legend need: held to a
+	   plot's 340px, the tiles after it lay over the curves' names */
+	.svviews.several:not(.panes) .view.spectrum {
+		height: auto;
+		min-height: 340px;
+	}
+
+	/* its height is its content's, so the legend's share of it is given in rows */
+	.svviews.several:not(.panes) .view.spectrum :global(.legend:not(.whole)) {
+		max-height: 7.5rem;
 	}
 
 	/* the plot under the 3-D view is given a taller plot than one in a column keeps (minHeight 360),
@@ -867,6 +889,7 @@
 	.svviews.panes .view.matrix,
 	.svviews.panes .view.table,
 	.svviews.panes .view.spectrum,
+	.svviews.panes .view.scatter,
 	.svviews.panes .view.waterfall {
 		height: auto;
 		min-height: 0;
@@ -1101,5 +1124,10 @@
 
 	.view.matrix {
 		height: 420px;
+	}
+
+	/* a square plot: as tall as the narrow column beside a 3-D view is wide */
+	.view.scatter {
+		height: 480px;
 	}
 </style>

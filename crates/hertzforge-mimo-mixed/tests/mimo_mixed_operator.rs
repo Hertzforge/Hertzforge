@@ -374,6 +374,12 @@ fn mimo_mixed_a_floor_that_starts_outside_its_abort_lines_is_said_at_the_review(
         .sdm
         .diagonal_congruence(&factors)
         .expect("factors");
+    // What is too many is the run's own rule: a percent of the lines judged where
+    // the setup gives one. Mutation: count against `envelope_abort_lines`.
+    let mut most = cfg.clone();
+    most.protections.envelope_abort_percent = Some(90.0);
+    assert_eq!(review(most).start_outside(), Vec::new());
+
     let mut svc = review(cfg);
     let said = svc.start_outside();
     println!("{said:?}");

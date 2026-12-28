@@ -4,7 +4,7 @@
  * stages are, what each offers and what waits; nothing of a derivation is worked out here.
  */
 import { holdsNothing, objectKinds, optionsFor, defaultValues, readIn, rescaled, rescaledQuantities, validate, validateAll, waitsFor, withUnit, withUnitsSent, type ParamValue, type ParamValues } from '$lib/forms/params';
-import { asSentence, plainLabel, refusedAsked, refusedFields } from '$lib/forms/told';
+import { asSentence, plainLabel, putRight, refusedAsked, refusedFields } from '$lib/forms/told';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type { LifeEvent, OperationDescriptor, OpResult, ParamDescriptor, ProjectChildren, ProjectObject, ReadingRow, ReadingView, Series, Shown, View } from '$lib/protocol/types';
 import type { SourceMark } from '$lib/viz/apartLook';
@@ -13,18 +13,28 @@ import { askMatrix } from '$lib/viz/askMatrix';
 import type { SpecMatrix } from '$lib/viz/specMatrix';
 import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
-import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, momentSaid, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
+import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
 import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded } from './specifyStages';
 
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
 const ADD_SOURCE = 'project.add_environment_source';
+const ALL_ADDED = 'Every object this takes is a source of the event already. Import or make another to add it.';
+/** The kinds of object each kind of event can be derived from. */
+const SERVES: Record<string, string[]> = {
+	random: ['time_history', 'psd', 'specification'],
+	random_and_tones: ['time_history', 'psd', 'specification', 'sine_level', 'sine_level_set'],
+	sine: ['time_history', 'sine_level', 'sine_level_set', 'sine_sweep_specification'],
+	shock: ['time_history', 'srs', 'shock_specification', 'transient_specification'],
+	replication: ['time_history', 'transient_specification']
+};
 const START = 'project.start_derivation';
 /** Writes a tone at each of the channels it is given. */
 const LIFT_TONES = 'project.lift_tones';
 const ACCEPT = 'project.accept_derivation_finding';
 const ISSUE = 'project.issue_derivation';
+const WRITE_FOLDER = 'project.write_reference_folder';
 /** How the finding on values an agent chose begins: they are approved on issuing. */
 const APPROVAL = 'An agent chose';
 /** Who chose a value of a step done again, under its field. */
@@ -33,6 +43,8 @@ const CHOSE: Partial<Record<Chosen['by'], (name: string) => string>> = {
 	AGENT: (name) => `Agent ${name} chose this.`,
 	APPROVED: (name) => `An agent chose this and ${name} approved it.`
 };
+/** Its form opens on the times of a shock that is marked. */
+const MARK_SHOCK = 'project.set_shock';
 /** The choices each person who signs makes anew: no form is filled with what the last one chose. */
 const EACH_TIME: Record<string, string[]> = { 'project.new_tailoring_policy': ['two_people'] };
 /** A value a person stated in an earlier step, which a step runs with unless it is stated again. */
@@ -49,16 +61,19 @@ const SAME_THING: Record<string, string> = { threshold: 'rise_db', rise_db: 'thr
 /** Fields whose lines are each of one object: what several objects keep is put together. */
 const BY_LINE = new Set(['reject', 'restore', 'weights', 'adders']);
 const SET_TOLERANCE = 'project.set_tolerance';
+/** What changes a specification itself, and makes no other: of one that is issued, a copy (`_on_its_own` in `ops_sheets.py`). */
+const EDITED_IN_PLACE = new Set(['project.edit_specification', SET_TOLERANCE]);
 /** The bands of a specification, by the field that states each. */
 const BANDS: Record<string, string> = { alarm_db: 'Alarm', abort_db: 'Abort' };
 const SCREEN_DATA = 'project.screen_data';
+const SCREEN_FINDINGS = 'project.screen_findings';
 /** The action that is done by screening again with two other channels, and not by Apply Action. */
 const ANOTHER_PAIR = 'name_another_pair';
 /** The refusal of a margin beside a floor that no document orders. */
 const ORDER_ASKED = /state the order of margin and floor/i;
 /** The title of the reading an answer ends with that says each value back with its unit. */
 const UNDERSTOOD = 'Values as understood';
-const NOTHING: Stages = { stages: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
+const NOTHING: Stages = { stages: [], accepted: [], keptValues: [], tolerance: [], changedFiles: [], toIssue: [], became: [], findings: [], steps: [], opensWith: {}, toRun: [], readsNow: [], left: [], undoes: '', asks: {}, unitless: [], alike: [] };
 const APPLY_ACTION = 'project.apply_finding_action';
 /** The action of a finding that changes nothing: the record is used as it was measured. */
 const LEAVE = 'keep';
@@ -67,6 +82,9 @@ const PICKED_FROM_RECORDS = new Set(['record', 'records', 'source_records', 'dof
 const RENAME = 'project.rename_dof';
 const REPLAY = 'project.replay_derivation';
 const SAME = 'project.same_channels';
+const CHECK = 'project.check_feasibility';
+/** The steps of a tailoring, which work on what the open derivation made and refuse any other (`ops_specify_tailor`). */
+const TAILORS = new Set(['project.attach_article_model', 'project.tailor_notches', 'project.tailor_feasibility', 'project.tailor_response', 'project.tailor_controls', 'project.tailor_reference', 'project.tailor_levels']);
 /** What a derivation issues. */
 const ISSUED_KINDS = new Set(['specification', 'shock_specification', 'transient_specification', 'sine_sweep_specification']);
 const RUN_ALL = 'project.run_all_stages';
@@ -78,8 +96,6 @@ const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
-/** The label of an issued revision, the day in it as the moment it is on the clock of this machine. */
-const localLabel = (issued: { at: string; label: string }): string => (issued.at ? issued.label.replace(issued.at.slice(0, 10), () => momentSaid(issued.at)) : issued.label);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
@@ -93,7 +109,6 @@ const FLAT_CURVES = 24;
 const SIGN_SERIES = 'project.sign_test_series';
 /** The operations a person signs, and whether what they sign keeps the station's name beside theirs. */
 const SIGNS: Record<string, string> = { [SIGN_SERIES]: ' The signature is taken as {signer}\'s, in words of their own, and the record keeps both names.', 'project.new_tailoring_policy': ' The policy is signed as {signer}, and keeps both names.', [ISSUE]: ' It is issued as {signer}, and the revision keeps both names.' };
-const REPLICATE = 'project.replication_reference';
 
 /** What each kind of event is derived into, said under the kind as it is picked. Several channels are
  * not a kind of their own: the kind says what is specified, and its sources how many channels. */
@@ -120,6 +135,7 @@ interface Draft {
 	values: ParamValues;
 	picked: string[];
 	again: Step | null;
+	inUse: boolean;
 	held: ReadonlySet<string>;
 	newer: ReadonlyMap<string, string>;
 	put: ParamValues;
@@ -190,6 +206,11 @@ export class SpecifyState {
 	private readOf = $state.raw<unknown>(null);
 	/** The environment and event the form was opened at. */
 	private at = '';
+	/** The event the form on show was opened at. */
+	private formAt = '';
+	private get here(): string {
+		return JSON.stringify([this.environment?.name, this.event?.name]);
+	}
 	/** Which of the projects opened that was in (`project.replaced`). */
 	private inProject = 0;
 
@@ -209,6 +230,8 @@ export class SpecifyState {
 	private held: ReadonlySet<string> = new Set();
 	/** The step whose values the form was opened with, to do it again. */
 	again = $state.raw<Step | null>(null);
+	/** The form opened by itself on the values of a step in force: nobody asked to do that step again, so Apply asks before it takes its place. */
+	inUse = $state(false);
 	/** The event's sources an operation that reads several is run on. */
 	picked = $state<string[]>([]);
 	tried = $state(false);
@@ -250,6 +273,8 @@ export class SpecifyState {
 	private matrixSeq = 0;
 	/** What Run All Stages did, or would do, until something else is run. */
 	flow = $state.raw<Flow | null>(null);
+	/** The project as it was when the list of what would run was made. */
+	private flowOf: unknown = null;
 	flowError = $state<string | null>(null);
 	runningAll = $state(false);
 	/** Why each suggested value is what it is, held with the value it was given for. */
@@ -266,6 +291,15 @@ export class SpecifyState {
 	private justAdded = false;
 	/** The class and the origin a person stated of the source last added, which the next one opens on. */
 	private carried: ParamValues = {};
+	/** The kind of object that source was: a table of levels is not what a recording was. */
+	private carriedFrom = '';
+	/** What was stated of the last source, where the one picked is of the same kind. */
+	private get carriedOn(): ParamValues {
+		return this.opId === ADD_SOURCE && this.kindOf(this.values.source) === this.carriedFrom ? this.carried : {};
+	}
+	private kindOf(name: unknown): string {
+		return this.objects.find((o) => o.name === name)?.kind ?? '';
+	}
 	/** The values kept from earlier steps for the form on show, by param, and the form they are of. */
 	private kept_ = $state.raw<{ of: string; values: Record<string, Kept> }>({ of: '', values: {} });
 	/** What the fields kept hold where nothing is kept. */
@@ -384,9 +418,7 @@ export class SpecifyState {
 	}
 
 	get stages(): Stage[] {
-		// a replication is one record played again: only the stage that makes its reference is still to be done
-		if (this.event?.kind !== 'replication') return this.read.stages;
-		return this.read.stages.map((each) => (each.state === 'Not started' && !each.operations.includes(REPLICATE) ? { ...each, state: 'Not needed' } : each));
+		return this.read.stages;
 	}
 
 	get steps(): Step[] {
@@ -423,6 +455,10 @@ export class SpecifyState {
 	/** The files behind the sources that are not as they were imported. */
 	get changedFiles(): Stages['changedFiles'] {
 		return this.openRecord ? this.read.changedFiles : [];
+	}
+	/** A source the event lists that no object of the project is. */
+	missing(source: string): boolean {
+		return !this.objects.some((each) => each.name === source);
 	}
 	/** What an issue now would make, by name, revision, level and duration. */
 	get toIssue(): Stages['toIssue'] {
@@ -464,7 +500,7 @@ export class SpecifyState {
 
 	/** Whether the operation reads one or more of the event's sources, which are ticked instead of typed. */
 	get readsSeveral(): boolean {
-		return !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
+		return this.opId !== ADD_SOURCE && !!this.op?.params.some((p) => p.name === 'more') && !!this.op.params.some((p) => p.name === 'source');
 	}
 
 	/** The form reads matrices of cross terms, every one ticked by the same form. */
@@ -488,24 +524,30 @@ export class SpecifyState {
 
 	get formParams(): ParamDescriptor[] {
 		// the records of each source are asked only where the step done again was run on some of them
-		const several = this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
-		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyIssued(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))));
+		const several = this.opId === ADD_SOURCE ? ['more'] : this.readsSeveral ? ['source', 'more', ...(this.recall().more_records ? [] : ['more_records'])] : [];
+		const asked = this.params.filter((p) => !this.filled.has(p.name) && !several.includes(p.name) && !p.in_view && !asksWhere(p) && p.name !== this.op?.commits && belongs(p, this.values, this.params) && ofKind(p, this.event?.kind, this.values)).map((p) => (this.opId === ADD_EVENT && p.name === 'duration_s' ? { ...p, min: undefined } : p.name === 'order' && this.orderWanted ? { ...p, options: p.options?.filter((o) => o.value !== '') } : this.issuedLocal(this.byNumber(this.byName(this.lastMadeFirst(this.asMeasured(this.onlyMadeHere(this.onlyIssued(this.canServe(pickedFrom(p, this.readsSeveral && this.picked.length === 1 ? { ...this.values, source: this.picked[0] } : this.values, this.objects)))))))))));
 		if (this.opId === ADD_STEP) return handParams(asked);
 		// both are pressed on the finding itself: one screens again, and the other is accepting it by name
 		if (this.opId === APPLY_ACTION) return asked.map((p) => (p.name === 'action' ? { ...p, options: p.options?.filter((o) => ![ANOTHER_PAIR, ...(this.asksWho ? [] : [LEAVE])].includes(String(o.value))) } : p));
 		// who starts it and what is kept are asked only of a revision that follows one that is issued
 		if (this.opId === START) return asked.filter((p) => !['revises', 'steps_kept', 'by'].includes(p.name) || (this.issuedRecords.length > 0 && (p.name === 'revises' || (!!this.values.revises && p.name === 'by'))));
 		if (this.opId === ISSUE) {
-			// what this derivation made is what it can issue
-			const mine = (name: string) => { const of = (this.objects.find((o) => o.name === name) as { made_in?: string[] } | undefined)?.made_in; return !!of?.includes(this.record?.name ?? ''); };
-			const known = this.objects.some((o) => 'made_in' in o);
 			// what is open is ticked beside its list, and what it revises is asked only where something is in force;
 			// issuing an earlier product is a choice only where one is picked
 			const inForce = this.inForce;
-			return asked.filter((p) => p.name !== 'with_open' && (p.name !== 'unchanged' || this.repeats) && (p.name !== 'revises' || inForce.length > 0) && (p.name !== 'earlier' || !!this.willIssue?.picked?.after.length)).map((p) => (p.name === 'specification' && known ? { ...p, options: p.options?.filter((o) => o.value === '' || mine(String(o.value))) } : p.name === 'revises' ? { ...p, type: 'enum' as const, options: [{ value: '', label: 'Neither: it is another specification, under a name of its own' }, ...inForce.map((each) => ({ value: each.name, label: this.revisionsIssued().find((one) => one.specification === each.name && one.revision === each.revision)?.label ?? `${each.name}, revision ${each.revision}` }))] } : p));
+			return asked.filter((p) => p.name !== 'with_open' && (p.name !== 'unchanged' || this.repeats) && (p.name !== 'revises' || inForce.length > 0) && (p.name !== 'earlier' || !!this.willIssue?.picked?.after.length)).map((p) => (p.name === 'specification' ? this.madeHere(p) : p.name === 'revises' ? { ...p, type: 'enum' as const, options: [{ value: '', label: 'Neither: it is another specification, under a name of its own' }, ...inForce.map((each) => ({ value: each.name, label: this.revisionsIssued().find((one) => one.specification === each.name && one.revision === each.revision)?.label ?? `${each.name}, revision ${each.revision}` }))] } : p));
 		}
+		// a folder is written of a reference by the derivation that made it
+		if (this.opId === WRITE_FOLDER) return asked.map((p) => (p.name === 'specification' ? this.madeHere(p) : p));
 		// which events are combined is asked before how
 		return motionsTogether([...asked.filter((p) => p.name === 'combine_events'), ...asked.filter((p) => p.name !== 'combine_events')]);
+	}
+
+	/** A choice of what this derivation made, where the service says what each object was made in. */
+	private madeHere(p: ParamDescriptor): ParamDescriptor {
+		if (!this.objects.some((o) => 'made_in' in o)) return p;
+		const mine = (name: string) => !!(this.objects.find((o) => o.name === name) as { made_in?: string[] } | undefined)?.made_in?.includes(this.record?.name ?? '');
+		return { ...p, options: p.options?.filter((o) => o.value === '' || mine(String(o.value))) };
 	}
 
 	/** The revision would repeat the one before it, as the service says when the form opens or refuses it for that. */
@@ -522,9 +564,10 @@ export class SpecifyState {
 	private lastMadeFirst(p: ParamDescriptor): ParamDescriptor {
 		// a revision is listed by its standing
 		if (p.issued || p.type !== 'enum' || !/^(objects|verb):/.test(p.options_from ?? '') || !p.options) return p;
-		const made = this.steps.flatMap((step) => step.makes);
-		const at = (value: ParamValue) => made.lastIndexOf(String(value));
-		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || at(b.value) - at(a.value)) };
+		// several of one step stay in the order it made them
+		const made = this.steps.toReversed().flatMap((step) => step.makes);
+		const at = (value: ParamValue) => (made.includes(String(value)) ? -made.indexOf(String(value)) : -Infinity);
+		return { ...p, options: p.options.toSorted((a, b) => Number(b.value === '') - Number(a.value === '') || (at(b.value) === at(a.value) ? 0 : at(b.value) - at(a.value))) };
 	}
 
 	/** A record as it was measured holds no statistic: in a list of limits its name says so. */
@@ -532,6 +575,27 @@ export class SpecifyState {
 		if (p.name !== 'limit' || p.type !== 'enum' || !p.options_from) return p;
 		const bare = new Set([...this.read.became, ...(this.event?.sources ?? []).map(({ object, class: of }) => ({ object, class: of }))].filter((each) => each.class !== 'table').map((each) => each.object));
 		return { ...p, options: p.options?.map((o) => (bare.has(String(o.value)) ? { ...o, label: `${o.label}, one source, no statistic in it` } : o)) };
+	}
+
+	/** What can be a source of this kind of event and is none yet, with what a derivation made after what came in. */
+	private canServe(p: ParamDescriptor): ParamDescriptor {
+		const kinds = this.opId === ADD_SOURCE && p.name === 'source' && SERVES[this.event?.kind ?? ''];
+		if (!kinds || !p.options) return p;
+		const already = new Set(this.event!.sources.map((each) => each.object));
+		const of = (name: string) => this.objects.find((each) => each.name === name) as (ProjectObject & { made_in?: string[] }) | undefined;
+		const made = (name: string) => Number(!!of(name)?.made_in?.length || !!of(name)?.issued?.length);
+		// what this derivation made is no source of it
+		const own = (name: string) => !!of(name)?.made_in?.includes(this.record?.name ?? '');
+		const options = p.options.filter((o) => o.value === '' || o.value === this.values.source || (!already.has(String(o.value)) && !own(String(o.value)) && kinds.includes(of(String(o.value))?.kind ?? '')));
+		const taken = !options.some((o) => o.value !== '') && p.options.some((o) => already.has(String(o.value)));
+		return { ...p, ...(taken ? { none_said: ALL_ADDED } : {}), options: options.toSorted((a, b) => made(String(a.value)) - made(String(b.value))) };
+	}
+
+	/** What this derivation made, for a step that refuses the levels of any other. */
+	private onlyMadeHere(p: ParamDescriptor): ParamDescriptor {
+		if (!TAILORS.has(this.opId ?? '') || p.name !== 'specification' || !this.openRecord || !p.options) return p;
+		const made = new Set([...this.steps.flatMap((step) => step.makes), ...this.toIssue.map((each) => each.specification)]);
+		return { ...p, options: p.options.filter((o) => o.value === '' || made.has(String(o.value))) };
 	}
 
 	/** A test runs what is issued, so only that is offered for one: any other would be refused once the form is filled. */
@@ -658,6 +722,7 @@ export class SpecifyState {
 			else if (p.name === 'dofs' && dofs.length) out.dofs = { many: true, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (p.name === 'shared' && dofs.length) out.shared = { many: false, heading: 'Channels read', options: dofs.map((dof) => ({ value: dof, label: dof })) };
 			else if (this.listOf(p).length) out[p.name] = { many: !!p.offers, heading: /shock/.test(p.offers ?? p.picks ?? '') ? 'Records of shocks' : 'Channels', options: this.listOf(p).map((each) => ({ value: each, label: each })) };
+			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Sources of the event, and what was made of them', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
 				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
@@ -665,6 +730,16 @@ export class SpecifyState {
 			} else if ((p.name === 'records' || p.name === 'source_records') && read.length) out[p.name] = { many: true, heading: `Records of ${read[0].name}`, options: read[0].records.map((one) => ({ value: String(one.number), label: one.label })) };
 		}
 		return out;
+	}
+
+	/** What the first object of the form can be read with, alike: what the derivation holds that its own picker takes, but for the one picked and what this operation made. */
+	private alikeWith(): string[] {
+		const first = this.params.find((p) => p.type === 'enum' && /^objects:/.test(p.options_from ?? ''));
+		if (!first) return [];
+		const [own] = this.ofItself();
+		const held = [...(this.event?.sources ?? []).map((each) => each.object), ...this.steps.flatMap((step) => step.makes)].filter((name) => !own.has(name) && name !== this.values[first.name]);
+		const kinds = objectKinds(first);
+		return [...new Set(held)].filter((name) => this.objects.some((o) => o.name === name && kinds.includes(o.kind)));
 	}
 
 	/** The names a text is picked from, of every object the form reads there; none where the project lists none. */
@@ -697,7 +772,7 @@ export class SpecifyState {
 
 	/** The object picked as a source states no unit, so the form has to. */
 	private get unitWanted(): boolean {
-		return this.opId === ADD_SOURCE && 'data_unit' in this.values && this.read.unitless.includes(String(this.values.source ?? ''));
+		return this.opId === ADD_SOURCE && 'data_unit' in this.values && [String(this.values.source ?? ''), ...this.adding].some((name) => this.read.unitless.includes(name));
 	}
 
 	/** Channels of a source that may be the project's own under another name, by the source. */
@@ -770,7 +845,7 @@ export class SpecifyState {
 		}
 		if (this.opId === START && this.values.revises) blank('by', 'Give the name of who starts the next revision.');
 		if (this.opId === ISSUE && this.willIssue && !this.willIssue.picked && this.willIssue.ends.length > 1) out.specification = 'Pick which one to issue.';
-		if (this.unitWanted) blank('data_unit', 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
+		if (this.unitWanted) blank('data_unit', this.adding.length ? 'One or more of these state no unit: give the unit of their values, or "not stated" if nobody knows it.' : 'This source states no unit: give the unit of its values, or "not stated" if nobody knows it.');
 		if (this.opId === ADD_EVENT) {
 			blank('event', 'Give the event a name.');
 			if (!(Number(withUnit(this.values.duration_s)?.number ?? this.values.duration_s) > 0)) out.duration_s = 'Enter more than 0 s.';
@@ -785,9 +860,9 @@ export class SpecifyState {
 	/** Why Apply or Preview did nothing: the fields to put right, by their labels, some of which may be out of sight; null before it was tried. */
 	get stopped(): string | null {
 		if (!this.tried || this.running) return null;
-		const labels = this.formParams.filter((p) => this.errors[p.name]).map(plainLabel);
-		if (!labels.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
-		return labels.length ? `Nothing was run. Put right first: ${labels.join('; ')}.` : null;
+		const wrong = this.formParams.filter((p) => this.errors[p.name]);
+		if (!wrong.length && this.openAtIssue.length && !this.knowing) return `Nothing was issued. Settle what is open first, or tick "Issue with ${this.openAtIssue.length === 1 ? 'this finding' : `these ${this.openAtIssue.length} findings`} open".`;
+		return putRight(wrong);
 	}
 
 	/** What is open and does not block the issue: the form lists it, and is run only by a person who says so. Asked once nothing blocks it. */
@@ -800,7 +875,7 @@ export class SpecifyState {
 
 	/** The fields a refusal is of: those it names, or else the one that holds what it says was asked for. */
 	private refusedWhere(words: string): Record<string, string> {
-		const named = refusedFields(this.refusedOf.detail, this.formParams, words);
+		const named = refusedFields(this.refusedOf.detail, this.formParams, words, this.refusedOf.values);
 		return Object.keys(named).length ? named : refusedAsked(words, this.formParams, this.refusedOf.values);
 	}
 
@@ -815,7 +890,9 @@ export class SpecifyState {
 	get refusedAt(): string | null {
 		if (!this.runError || !Object.keys(this.refusedWhere(this.runError)).length) return null;
 		const names = Object.keys(this.refusals);
-		return names.length ? `Nothing was run. Put right first: ${this.formParams.filter((p) => names.includes(p.name)).map(plainLabel).join('; ')}.` : '';
+		const at = this.formParams.filter((p) => names.includes(p.name));
+		// one refusal at several fields is put right at any of them
+		return at.length > 1 ? `Nothing was run. Put one of these right: ${at.map(plainLabel).join('; ')}.` : (putRight(at) ?? '');
 	}
 
 	/** What the service refused was of the form as it was, and a value has been changed since. */
@@ -847,7 +924,7 @@ export class SpecifyState {
 		if (this.opId === ISSUE && this.inForce.length) out.revises = { text: 'In force for this event now. Pick the one this takes the place of, or leave it and give this one a name of its own.' };
 		if (this.events_?.said && this.combines) out.combine_events = { text: this.events_.said };
 		if (!this.again) for (const name of this.preselected) out[name] = { lead: 'DEFAULT.', text: this.opId === ADD_SOURCE && name === 'source' && this.justIn.includes(String(this.values.source)) ? 'It came in with the last import.' : 'Picked by the app and not by you.' };
-		if (this.opId === ADD_SOURCE) for (const name of Object.keys(this.carried)) if (!this.edited.has(name) && this.values[name] === this.carried[name]) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
+		for (const [name, value] of Object.entries(this.carriedOn)) if (!this.edited.has(name) && this.values[name] === value) out[name] = { lead: 'As the last source.', text: 'Change it where this one differs.' };
 		const [signer, station] = [String(this.values.by ?? '').trim(), this.app.person.name ?? ''];
 		const signs = SIGNS[this.opId ?? ''];
 		if (signs && signer && station && !samePerson(signer, station)) out.by = { lead: 'Not the name at the station.', text: `${station} is at the station.${signs.replace('{signer}', () => signer)}` };
@@ -860,7 +937,7 @@ export class SpecifyState {
 		const kind = this.opId === ADD_EVENT && KIND_NOTES[this.values.kind as LifeEvent['kind']];
 		if (kind) out.kind = { text: kind };
 		for (const [name, each] of Object.entries(this.kept_.values)) {
-			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
+			if (this.asKept(name)) out[name] = each.differ ? { lead: 'The sources differ.', text: `${each.differ} Type the one to run with.` } : this.opId === MARK_SHOCK ? { lead: 'As it stands.', text: 'Applied as it is, this moves nothing on a record that has shocks marked. For another shock, change its number and its times.' } : { lead: `Kept from step ${each.step}, ${each.from}.`, text: 'It is run again unless you change it here.' };
 			else if (this.edited.has(name) && !Object.is(this.values[name], each.value)) {
 				const place = each.differ ? 'of what the sources hold' : `of ${this.saidAs(name, each.value)}, kept from step ${each.step}`;
 				out[name] = { lead: 'Yours.', text: holdsNothing(this.values[name]) && !holdsNothing(this.bare[name]) ? `Blank runs the default, ${this.saidAs(name, this.bare[name])}, in place ${place}.` : `It is run in place ${place}.` };
@@ -868,8 +945,13 @@ export class SpecifyState {
 		}
 		const source = this.opId === ADD_SOURCE && this.params.find((p) => p.name === 'source');
 		const held = this.event?.sources.map((each) => each.object) ?? [];
-		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: 'Every object this takes is a source of the event already. Import or make another to add it.' };
-		if (source && this.nothingToAdd) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (source && held.length && optionsFor(source).every((o) => held.includes(String(o.value)))) out.source = { text: ALL_ADDED };
+		if (source && this.nothingToAdd && (source as { none_said?: string }).none_said !== ALL_ADDED) out.source = { text: 'The project holds nothing this takes yet. Import a file first; what comes in is then offered here.' };
+		if (this.addable.length) out.source = { ...out.source, text: `${out.source ? `${out.source.text} ` : ''}Others of its kind can be ticked at the foot of this form, to add them in the same step.` };
+		const worked = EDITED_IN_PLACE.has(this.opId ?? '') && this.openRecord && this.issuedHere.find((each) => each.object === this.values.specification);
+		if (worked) out.specification = this.steps.some((step) => step.makes.includes(worked.object))
+			? { lead: `Issued as revision ${worked.revision}.`, text: `${this.openRecord!.name} changes a copy of its own; what is issued stays as it is.` }
+			: { lead: `Issued as revision ${worked.revision}.`, text: 'What is issued does not change. Start its next revision, or work on a copy.' };
 		if (this.orderWanted) out.order = { lead: 'Required.', text: 'No document read here gives the order for this margin and this floor.' };
 		return out;
 	}
@@ -897,7 +979,8 @@ export class SpecifyState {
 	readKept(): void {
 		const op = this.op;
 		const reads = this.readsNow;
-		const rows = !op || !this.openRecord || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
+		// what a record keeps after its issue, the service says
+		const rows = !op || !this.record || op.id === ADD_STEP || this.values.afresh === true ? [] : this.read.keptValues.filter((each) => each.operation === op.id && reads.includes(each.object));
 		const kept: Record<string, Kept> = {};
 		for (const [name, all] of Map.groupBy(rows, (each) => each.param)) {
 			const lines = BY_LINE.has(name) ? [...new Set(all.flatMap((each) => each.value.split('\n')).filter((line) => line.trim()))].join('\n') : null;
@@ -928,9 +1011,9 @@ export class SpecifyState {
 		if (Object.keys(free).length) this.values = { ...this.values, ...free };
 		if (settled) this.settledAs = this.asked();
 	}
-	/** The choices the form cannot be sent without that nobody has made yet, in words. */
+	/** What the form cannot be sent without and does not hold yet, in words. */
 	get waiting(): string | null {
-		return waitsFor(this.formParams, this.values);
+		return waitsFor(this.formParams, this.values, this.required);
 	}
 
 	/** The fields that hold what the app put there, while nobody has worked in them. */
@@ -939,7 +1022,7 @@ export class SpecifyState {
 	}
 	/** What the app puts in the form as it opens: a value where the operation has no default, or another than its default. A name to sign with, and what a person said of the source before, are not the app's. */
 	private putBy(given: ParamValues): ParamValues {
-		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || (this.opId === ADD_SOURCE && p.name in this.carried);
+		const named = (p: ParamDescriptor) => p.name in given || (this.readsSeveral && ['source', 'more'].includes(p.name)) || this.filled.has(p.name) || this.signers.includes(p.name) || p.name in this.carriedOn;
 		const by = this.opId === ADD_STEP ? [] : this.params.filter((p) => p.type !== 'boolean' && !named(p) && (p.default === undefined || (p.default !== null && this.opened[p.name] !== p.default)));
 		return Object.fromEntries(by.map((p) => [p.name, this.opened[p.name]]).filter(([, value]) => value !== '' && !holdsNothing(value)));
 	}
@@ -948,6 +1031,10 @@ export class SpecifyState {
 	/** What the last import brought in that is not a source of the event yet. */
 	private get justIn(): string[] {
 		const held = this.event?.sources.map((each) => each.object) ?? [];
+		// what came into the project after them, by another way than this window's own import, is the last there is
+		const kinds = objectKinds(this.params.find((p) => p.name === 'source') ?? ({} as ParamDescriptor));
+		const last = this.objects.filter((o) => kinds.includes(o.kind) && !(o as ProjectObject & { made_in?: string[] }).made_in?.length).at(-1);
+		if (last && !this.app.project.cameIn.includes(last.name)) return [];
 		return this.app.project.cameIn.filter((name) => !held.includes(name));
 	}
 	/** A person worked in a field. */
@@ -962,6 +1049,11 @@ export class SpecifyState {
 			this.kept_ = { ...this.kept_, values };
 			this.opened = { ...this.opened, [other]: this.bare[other] };
 			this.values = { ...this.values, [other]: this.bare[other] };
+		}
+		if (name === 'source' && this.opId === ADD_SOURCE) {
+			const on = this.carriedOn;
+			const mine = Object.keys(this.carried).filter((each) => !this.edited.has(each) && [this.carried[each], this.bare[each]].includes(this.values[each]));
+			this.values = { ...this.values, ...Object.fromEntries(mine.map((each) => [each, on[each] ?? this.bare[each]])) };
 		}
 		if (name === 'specification' && this.opId === SET_TOLERANCE) this.values = { ...this.values, ...Object.fromEntries(Object.keys(BANDS).filter((band) => !this.edited.has(band)).map((band) => [band, NaN])), ...Object.fromEntries(Object.entries(this.standing(String(this.values.specification ?? ''))).filter(([band]) => !this.edited.has(band))) };
 	}
@@ -990,9 +1082,11 @@ export class SpecifyState {
 	}
 	/** The sources ticked are the ones the form opened on, and no person's. */
 	get pickedByApp(): boolean {
-		return this.readsSeveral && !this.edited.has('source') && (!this.again || this.choseAgain('source') === 'DEFAULT') && this.picked.length > 0 && JSON.stringify(this.picked) === JSON.stringify(this.openedOn);
+		return this.readsSeveral && !this.edited.has('source') && (!this.again || this.tickedByApp || this.choseAgain('source') === 'DEFAULT') && this.picked.length > 0 && JSON.stringify(this.picked) === JSON.stringify(this.openedOn);
 	}
 	private openedOn: string[] = [];
+	/** The form shows the values of a step in force, and the app ticked sources beside what that step says it read. */
+	private tickedByApp = false;
 
 	/** What makes the form's operation take less time, where the service knows a way. */
 	get cheaper(): { said: string; params: ParamValues } | null {
@@ -1006,6 +1100,25 @@ export class SpecifyState {
 		if (!this.cheaper) return;
 		this.values = { ...this.values, ...this.cheaper.params };
 		for (const name of Object.keys(this.cheaper.params)) this.edit(name);
+	}
+
+	/** What Add Source can add in the same step as the source picked: the others of its kind, which the class and the origin stated can hold for, that are no source yet and that no step made. */
+	get addable(): string[] {
+		const source = this.opId === ADD_SOURCE && this.params.some((p) => p.name === 'more') && this.params.find((p) => p.name === 'source');
+		const [picked, kind] = [String(this.values.source ?? ''), this.kindOf(this.values.source)];
+		if (!source || !kind) return [];
+		const held = this.event?.sources.map((each) => each.object) ?? [];
+		return optionsFor(source).map((o) => String(o.value)).filter((name) => name !== picked && !held.includes(name) && this.kindOf(name) === kind && !this.isMade(name));
+	}
+	/** Of those, the ones ticked. */
+	get adding(): string[] {
+		const ticked = String(this.values.more ?? '').split('\n');
+		return this.addable.filter((name) => ticked.includes(name));
+	}
+	toggleAdding(name: string): void {
+		const on = this.adding.includes(name) ? this.adding.filter((each) => each !== name) : [...this.adding, name];
+		this.values = { ...this.values, more: this.addable.filter((each) => on.includes(each)).join('\n') };
+		this.edit('more');
 	}
 
 	/** Add Source is open and the project has no object it takes. */
@@ -1128,7 +1241,7 @@ export class SpecifyState {
 
 	/** Open the form a finding names, filled in, at its stage: nothing runs until the person applies it. */
 	openNamed(named: Opening): void {
-		const at = this.stages.findIndex((each) => each.name.toLowerCase().replaceAll(' ', '_') === named.stage);
+		const at = this.stages.findIndex((each) => each.operations.includes(named.operation));
 		if (at >= 0) this.pickStage(at);
 		const { derivation: _here, ...given } = named.params;
 		this.openOp(named.operation, given as ParamValues);
@@ -1225,7 +1338,7 @@ export class SpecifyState {
 			if (this.leftAt.get(stage) === op.id) this.leftAt.delete(stage);
 			return;
 		}
-		this.drafts.set(at, { op: op.id, values: Object.fromEntries(Object.entries(this.values).filter(([name, value]) => (value !== this.opened[name] || this.held.has(name) || this.edited.has(name)) && !Number.isNaN(value))), picked: this.picked, again: this.again, held: this.held, newer: this.newer, put: this.put, edited: this.edited });
+		this.drafts.set(at, { op: op.id, values: Object.fromEntries(Object.entries(this.values).filter(([name, value]) => (value !== this.opened[name] || this.held.has(name) || this.edited.has(name)) && !Number.isNaN(value))), picked: this.picked, again: this.again, inUse: this.inUse, held: this.held, newer: this.newer, put: this.put, edited: this.edited });
 		this.leftAt.set(stage, op.id);
 	}
 
@@ -1240,7 +1353,7 @@ export class SpecifyState {
 	private restore(): void {
 		const left = this.op && this.drafts.get(this.place(this.op.id));
 		if (!left) return;
-		[this.again, this.held, this.newer] = [left.again, left.held, left.newer];
+		[this.again, this.inUse, this.held, this.newer] = [left.again, left.inUse, left.held, left.newer];
 		this.values = { ...this.values, ...left.values };
 		this.edited = left.edited;
 		this.putAsBefore(Object.keys(left.values), left.put);
@@ -1353,8 +1466,10 @@ export class SpecifyState {
 		const another = this.inProject !== this.app.project.replaced;
 		// the names picked in the project before are not this one's, though it has some that are the same
 		if (another && this.at) [this.environmentName, this.eventName, this.recordName] = [null, null, null];
+		// what would run was listed for the project as it was, and is another list now
+		if (this.flow?.preview && this.flowOf !== project) this.closeFlow();
 		const [life, event, record] = [this.environment, this.event, this.record];
-		const at = JSON.stringify([life?.name, event?.name]);
+		const at = this.here;
 		if (another) {
 			this.inProject = this.app.project.replaced;
 			if (this.at) {
@@ -1374,7 +1489,8 @@ export class SpecifyState {
 		}
 		// a form opened at another event, or in a project since closed, is not this one's
 		if (at !== this.at) {
-			this.opId = null;
+			// one opened here before the stages were read is
+			if (this.formAt !== at) this.opId = null;
 			if (this.at) [this.read, this.superseded] = [NOTHING, []];
 		}
 		this.at = at;
@@ -1438,7 +1554,7 @@ export class SpecifyState {
 		const offered = this.operations;
 		const needed = this.opensOn;
 		// a form the stage opened by itself, with nothing typed, follows what is needed next
-		const moved = this.byStage && !!needed && needed !== this.opId && this.formParams.every((p) => this.values[p.name] === this.opened[p.name]);
+		const moved = this.byStage && !!needed && needed !== this.opId && (this.inUse ? this.asked() === this.settledAs : this.formParams.every((p) => this.values[p.name] === this.opened[p.name]));
 		if (this.op && (offered.some((o) => o.id === this.opId) || (this.left && this.opId === RENAME)) && !moved) {
 			this.keepForm();
 			return;
@@ -1465,6 +1581,7 @@ export class SpecifyState {
 	openOp(id: string, given: ParamValues = {}): void {
 		this.stash();
 		this.opId = id;
+		this.formAt = this.here;
 		this.byStage = false;
 		this.tried = false;
 		this.runError = null;
@@ -1474,7 +1591,10 @@ export class SpecifyState {
 		this.restored = false;
 		this.knowing = false;
 		this.open(given);
-		if (!Object.keys(given).length) this.restore();
+		if (!Object.keys(given).length) {
+			this.openInUse();
+			this.restore();
+		}
 		if (id === START) void this.readFollowed();
 	}
 
@@ -1488,7 +1608,42 @@ export class SpecifyState {
 		this.openOp(id, given);
 	}
 
+	/**
+	 * A form whose operation was run in the open derivation shows the values in use there, those of its
+	 * last step, and not the defaults: but where it opens on nothing that step read, which is another
+	 * piece of work. What was made since of a source the step did not read is ticked with the rest.
+	 */
+	private openInUse(): void {
+		const step = this.openRecord && this.opId !== ADD_STEP && this.opId !== APPLY_ACTION && this.op?.params.some(asksWhere) ? this.steps.findLast((each) => each.again === this.opId && each.stage === this.stages[this.stage]?.name) : undefined;
+		if (!step || !this.redoable(step.number)) return;
+		const opens = this.readsSeveral ? this.picked : [String(this.values.source ?? '')].filter(Boolean);
+		const rests = new Map((this.stale.get(step.number)?.rests ?? []).map((each) => [each.on, each.now]));
+		const read = new Set(step.reads.flatMap((name) => [name, rests.get(name) ?? name]));
+		if (opens.length && !opens.some((name) => read.has(name))) return;
+		this.fillFrom(step);
+		// a check is of what would be issued, and not of what an earlier revision ended in
+		const ends = this.opId === CHECK ? this.toIssue.map((each) => each.specification) : [];
+		if (ends.length && !ends.includes(String(this.values.specification ?? ''))) {
+			this.values = { ...this.values, specification: ends.at(-1)! };
+			this.settledAs = this.asked();
+		}
+		// where the step does not say what it read, or none of it is there to read, the form keeps what it opens on
+		if (this.readsSeveral && !this.picked.length) {
+			this.picked = this.openedOn = opens;
+			this.tickedByApp = true;
+			this.settledAs = this.asked();
+		}
+		const since = opens.filter((name) => !read.has(name) && (this.read.became.find((each) => each.object === name)?.step ?? 0) > Number(step.number));
+		if (this.readsSeveral && since.length) {
+			this.picked = this.openedOn = [...this.picked, ...since];
+			this.tickedByApp = true;
+			this.settledAs = this.asked();
+		}
+		this.inUse = true;
+	}
+
 	private open(given: ParamValues = {}): void {
+		this.inUse = false;
 		this.offers = null;
 		this.suggested = {};
 		this.again = null;
@@ -1517,7 +1672,8 @@ export class SpecifyState {
 		const kept = Object.fromEntries(Object.entries(this.kept_.values).map(([name, each]) => [name, each.value]));
 		this.opened = { ...this.bare, ...kept };
 		// what it is opened with is kept like a typed value when the project changes under it
-		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...(this.opId === ADD_SOURCE ? this.carried : {}), ...given };
+		this.values = { ...this.opened, ...this.standing(String(given.specification ?? this.opened.specification ?? '')), ...given };
+		this.values = { ...this.values, ...this.carriedOn, ...given };
 		this.edited = new Set();
 		this.put = Object.fromEntries(Object.entries(this.putBy(given)).filter(([name]) => !(name in kept)));
 		this.settledAs = this.asked();
@@ -1541,9 +1697,9 @@ export class SpecifyState {
 	private blank(): ParamValues {
 		const out = defaultValues(this.params);
 		const sources = this.event?.sources.map((s) => s.object) ?? [];
-		// what the open derivation would issue comes first: a later step may stand on what an earlier revision issued
+		// what the open derivation would issue comes first, the last made of it before the rest: a later step may stand on what an earlier revision issued
 		const [own, read] = this.ofItself();
-		const made = [...this.toIssue.map((each) => each.specification), ...this.steps.flatMap((s) => s.makes).reverse(), ...read].filter((name) => !own.has(name));
+		const made = [...this.toIssue.map((each) => each.specification).reverse(), ...this.unreadBeside(read), ...this.steps.toReversed().flatMap((s) => s.makes), ...read].filter((name) => !own.has(name));
 		// up to Combine an operation reads the sources; past it, what the last step made, but for one
 		// that reads a record, which is a source at any stage
 		const past = this.stage > this.stages.findIndex((s) => s.name === 'Combine');
@@ -1585,6 +1741,12 @@ export class SpecifyState {
 		return [own, mine.flatMap((step) => step.reads).reverse()];
 	}
 
+	/** What one step made beside the object this operation read last, and it has not read: three spectra are banded one after another, in their order. */
+	private unreadBeside(read: string[]): string[] {
+		const step = this.steps.findLast((each) => each.makes.includes(read[0]));
+		return (step?.makes ?? []).filter((name) => !read.includes(name));
+	}
+
 	private stageValue(): string | undefined {
 		const label = this.stages[this.stage]?.name;
 		const options = this.op?.params.find((p) => p.name === 'stage')?.options ?? [];
@@ -1593,14 +1755,20 @@ export class SpecifyState {
 
 	/** The project changed under an open form: what was typed stays, and an object that is gone does not. */
 	private keepForm(): void {
+		// one that only shows what is in use shows what is in use now
+		if (this.inUse && !this.edited.size && this.asked() === this.settledAs) {
+			this.open();
+			this.openInUse();
+			return;
+		}
 		const typed = Object.fromEntries(this.formParams.filter((p) => this.held.has(p.name) || ((this.values[p.name] !== this.opened[p.name] || this.edited.has(p.name)) && !validate(p, this.values[p.name], true))).map((p) => [p.name, this.values[p.name]]));
-		const [picked, suggested, again, held, newer, offers, ran, builtFor] = [this.picked, this.suggested, this.again, this.held, this.newer, this.offers, this.asked() === this.settledAs, this.builtFor];
+		const [picked, suggested, again, held, newer, offers, ran, builtFor, inUse] = [this.picked, this.suggested, this.again, this.held, this.newer, this.offers, this.asked() === this.settledAs, this.builtFor, this.inUse];
 		const [put, edited, byApp] = [this.put, this.edited, this.pickedByApp];
 		const opened = JSON.stringify(picked) === JSON.stringify(this.openedOn) && !edited.has('source');
 		this.open();
 		// a form with something typed for one derivation is not another's, though that is the one open now
 		if (builtFor && Object.keys(typed).length) this.builtFor = builtFor;
-		[this.suggested, this.again, this.held, this.newer, this.offers] = [suggested, again, held, newer, offers];
+		[this.suggested, this.again, this.held, this.newer, this.offers, this.inUse] = [suggested, again, held, newer, offers, inUse];
 		this.values = { ...this.values, ...typed };
 		this.edited = edited;
 		this.putAsBefore(Object.keys(typed), put);
@@ -1630,11 +1798,11 @@ export class SpecifyState {
 		let next = { ...was };
 		if (ratio !== null) next = rescaled(op.params, next, ratio);
 		next = rescaledQuantities(op.params, next, ratios);
-		const [picked, openedOn, again, held, newer, put, edited] = [this.picked, this.openedOn, this.again, this.held, this.newer, this.put, this.edited];
+		const [picked, openedOn, again, held, newer, put, edited, inUse] = [this.picked, this.openedOn, this.again, this.held, this.newer, this.put, this.edited, this.inUse];
 		// they were read in the former units, and are read again
 		this.kept_ = { of: '', values: {} };
 		this.open();
-		[this.picked, this.openedOn, this.again, this.held, this.newer, this.edited] = [picked, openedOn, again, held, newer, edited];
+		[this.picked, this.openedOn, this.again, this.held, this.newer, this.edited, this.inUse] = [picked, openedOn, again, held, newer, edited, inUse];
 		this.putAsBefore(typed, Object.fromEntries(Object.keys(put).filter((name) => typed.includes(name) && put[name] === was[name]).map((name) => [name, next[name]])));
 		this.values = { ...this.values, ...Object.fromEntries(typed.map((name) => [name, next[name]])) };
 		if (previewed) void this.run(true);
@@ -1720,9 +1888,17 @@ export class SpecifyState {
 			this.values = { ...this.values, operation: step.operation, params, reads: step.reads.join('\n'), produced: '', run: true };
 			return;
 		}
+		this.fillFrom(step, stale);
+	}
+
+	/** Put the values a step was run with in the form of its operation, and what it read as that is called now. */
+	private fillFrom(step: Step, stale: Stale | null = null): void {
+		this.again = step;
+		this.tickedByApp = false;
 		const was = this.recall();
 		// what it read and a later step has made again is read as it is now
-		this.newer = new Map(((stale?.step === number ? stale : this.stale.get(number))?.rests ?? []).map((each) => [each.on, each.now]));
+		const rests = (stale?.step === step.number ? stale : this.stale.get(step.number))?.rests ?? [];
+		this.newer = new Map([...this.read.readsNow.filter((each) => each.step === step.number), ...rests].map((each) => [each.on, each.now]));
 		for (const [name, value] of Object.entries(was)) if (typeof value === 'string') was[name] = this.asNow(value);
 		this.held = new Set(Object.keys(was));
 		this.values = { ...this.values, ...Object.fromEntries(Object.entries(was).filter(([name]) => !this.filled.has(name) && !EACH_TIME[step.again]?.includes(name))) };
@@ -1812,6 +1988,11 @@ export class SpecifyState {
 		return this.steps.some((step) => of.includes(step.number) && !!step.notAgain);
 	}
 
+	/** Whether a finding is of a source the project does not hold: the service offers to take it out, and a file can bring it back. */
+	lacksSource(finding: Finding): boolean {
+		return finding.opens.some((each) => each.operation === REMOVE_SOURCE);
+	}
+
 	/** Whether a finding is of values an agent chose, which Issue Revision approves. */
 	approves(finding: Finding): boolean {
 		return finding.finding.startsWith(APPROVAL) && this.stages.some((s) => s.operations.includes(ISSUE));
@@ -1825,7 +2006,10 @@ export class SpecifyState {
 
 	/** What was accepted in the derivation, by whom and in their words, the last first. */
 	get accepted(): Accepted[] {
-		return acceptances(this.record?.derives?.accepted ?? []);
+		const held = this.record?.derives?.accepted ?? [];
+		// in the units on show, once the stages are read with as many
+		const read = this.read.accepted.length === held.length ? this.read.accepted : [];
+		return acceptances(held.map((each, i) => (read[i] ? { ...each, shown: read[i] } : each)));
 	}
 
 	/** Make the specification sheet of one issued specification alone and open it in Report, where it is exported. */
@@ -1876,6 +2060,11 @@ export class SpecifyState {
 
 	/** The answer a person pressed on a finding, asked who chooses; null while a finding is accepted or left. */
 	answering = $state.raw<Answer | null>(null);
+	/** Whether what is offered keeps a reason with the name: removing a step takes the name alone. */
+	get answerSaysWhy(): boolean {
+		const op = this.answering?.operation;
+		return !op || !!this.app.catalog?.operations.find((each) => each.id === op)?.params.some((p) => p.name === 'text');
+	}
 
 	startAnswer(finding: Finding, answer: Answer): void {
 		this.startAccept(finding);
@@ -1910,7 +2099,7 @@ export class SpecifyState {
 		}
 		if (this.answering) {
 			const { operation, params, label } = this.answering;
-			const done = await this.settle(operation, [{ ...params, by, ...(text ? { text } : {}) }], label);
+			const done = await this.settle(operation, [{ ...params, by, ...(text && this.answerSaysWhy ? { text } : {}) }], label);
 			const words = this.settledSaid;
 			if (done) this.startAccept(null);
 			this.settledSaid = words;
@@ -2047,7 +2236,10 @@ export class SpecifyState {
 			const was = this.again;
 			this.again = this.steps.find((step) => step.operation === was.operation && step.made === was.made) ?? null;
 			// what a step that is gone was run with is not where the next one starts
-			if (!this.again && untouched) this.reset();
+			if (!this.again && untouched) {
+				this.reset();
+				if (stood.op !== REMOVE_STEP) this.openInUse();
+			}
 		}
 	}
 
@@ -2091,11 +2283,15 @@ export class SpecifyState {
 		this.findingError = null;
 		let res: OpResult | null = null;
 		let settled = 0;
+		// a screen on show lists what is settled here as waiting: each record's is drawn as the last action left it
+		const shows = op === APPLY_ACTION && [SCREEN_DATA, SCREEN_FINDINGS, APPLY_ACTION].some((id) => this.result?.title === this.titleOf(id));
+		const left = new Map<string, View[]>();
 		try {
 			for (const params of each) {
 				if (each.length > 1) this.doing = `Recording ${settled + 1} of ${each.length} findings`;
 				res = await this.app.project.knowingly((more) => this.app.analysis.request<OpResult>('op.run', { op, params: { ...params, derivation: record.name }, ...more }));
 				settled++;
+				left.set(String(params.data), res.views);
 			}
 			if (!res) return false;
 			// what an operation was refused for may be what was just settled
@@ -2116,8 +2312,14 @@ export class SpecifyState {
 			if (res?.project) this.app.project.apply(res.project);
 			return false;
 		} finally {
+			const views = [...left.values()].flat().filter((v) => !(v.view === 'reading' && v.title === UNDERSTOOD));
+			if (shows && views.length) this.result = { title: this.titleOf(op), views, units: this.app.units.name ?? undefined };
 			this.ended();
 		}
+	}
+
+	private titleOf(op: string): string {
+		return this.app.catalog?.operations.find((o) => o.id === op)?.title ?? '';
 	}
 
 	/** Ask a value for each field the service can suggest one for. What it gives stands beside the form for a person to take: nothing typed is replaced. */
@@ -2212,8 +2414,9 @@ export class SpecifyState {
 		this.values = { ...this.values, steps_kept: kept.length === steps.length ? 'all' : kept.length ? numbersSaid(kept.map(Number)) : 'none' };
 	}
 
-	/** The sources ticked, as the operation takes them; nothing for one that reads no list. */
+	/** The sources ticked, as the operation takes them; nothing for one that reads no list. What Add Source adds beside the one picked goes the same way. */
 	private sourcesRead(): ParamValues {
+		if (this.adding.length) return { more: this.adding.join('\n') };
 		if (!this.readsSeveral || !this.picked.length) return {};
 		// events are combined whole: the matrices the app ticked beside them are not asked for as well
 		if (this.combinesEvents && this.pickedByApp) return {};
@@ -2231,7 +2434,7 @@ export class SpecifyState {
 				!asksWhere(p) &&
 				p.name !== this.op?.commits &&
 				!(this.readsSeveral && ['source', 'more'].includes(p.name)) &&
-				belongs(p, this.values) &&
+				belongs(p, this.values, this.params) &&
 				(was[p.name] !== p.default || this.again?.chosen.find((c) => c.key === p.name)?.by === 'PERSON')
 		);
 		return Object.fromEntries(kept.map((p) => [p.name, was[p.name]]));
@@ -2250,10 +2453,15 @@ export class SpecifyState {
 	private countsListed = $state.raw<{ op: string; answer: unknown; values: ParamValues; picked: string } | null>(null);
 	/** The form as it was last run or previewed, whatever came of it. */
 	private lastAsked = '';
-	/** The list of counts on show is for other values than the form holds now: `asks` where a choice was changed, for which it is asked again by itself. */
+	/** The preview on show, and the form as it was asked for. */
+	private previewShown = $state.raw<{ op: string; answer: unknown; of: string } | null>(null);
+	/** The preview on show is for other values than the form holds now: `asks`, of a list of counts, where a choice was changed, for which it is asked again by itself. */
 	get listOld(): { asks: boolean } | null {
 		const listed = this.countsListed;
-		if (!listed || listed.op !== this.opId || listed.answer !== this.result) return null;
+		if (!listed || listed.op !== this.opId || listed.answer !== this.result) {
+			const shown = this.previewShown;
+			return shown && shown.op === this.opId && shown.answer === this.result && shown.of !== this.asked() ? { asks: false } : null;
+		}
 		const sources = listed.picked !== JSON.stringify(this.picked);
 		const changed = this.formParams.filter((p) => !asksCount(p) && !Object.is(listed.values[p.name], this.values[p.name]));
 		if (!sources && !changed.length) return null;
@@ -2338,10 +2546,12 @@ export class SpecifyState {
 		const preselected = this.nobodys(params);
 		const of = this.asked();
 		const was = { values: { ...this.values }, picked: JSON.stringify(this.picked) };
+		// issued, a derivation is not the open one any more, and the screen stays on it all the same
+		if (op.id === ISSUE && !preview) this.recordName = this.record?.name ?? null;
 		const where = this.place(op.id);
 		if (!preview && this.previewFirst) return;
 		// a step opened to be done again, and one a person has just said may be replaced, are not asked of
-		const asksReplace = !preview && !this.again && !!this.openRecord && op.params.some(asksWhere) && this.replaceSaid !== of;
+		const asksReplace = !preview && (!this.again || this.inUse) && !!this.openRecord && op.params.some(asksWhere) && this.replaceSaid !== of;
 		this.running = true;
 		this.runningOp = op.id;
 		this.settledSaid = '';
@@ -2368,6 +2578,7 @@ export class SpecifyState {
 			if (preview || !res.project || this.print(res.project.objects) === this.print(this.objects)) this.accountOf = { result: this.result, objects: this.print(this.objects) };
 			if (preview) {
 				this.previewedAs = of;
+				this.previewShown = { op: op.id, answer: this.result, of };
 				if (this.formParams.some(asksCount)) this.countsListed = { op: op.id, answer: this.result, ...was };
 				return;
 			}
@@ -2376,6 +2587,7 @@ export class SpecifyState {
 			this.notDone = null;
 			this.restored = false;
 			this.justAdded = op.id === ADD_SOURCE;
+			if (op.id === ADD_SOURCE) this.carriedFrom = this.kindOf(this.values.source);
 			if (op.id === ADD_SOURCE) this.carried = Object.fromEntries(['source_class', 'origin'].filter((name) => !holdsNothing(this.values[name])).map((name) => [name, this.values[name]]));
 			this.closeFlow();
 			// what was made or named is what the workspace is on next
@@ -2468,14 +2680,15 @@ export class SpecifyState {
 			// another derivation was picked while it ran; the project it changed is still applied
 			if (this.record?.name === record.name) {
 				this.flow = readFlow(res.views, preview);
+				this.flowOf = this.app.project.summary;
 				if (!preview) {
 					this.result = null;
 					const at = this.stages.findIndex((each) => each.name === this.flow?.stopped);
 					if (at >= 0) this.pickStage(at);
 				}
 			}
-			if (preview) return;
-			if (res.project) this.app.project.apply(res.project);
+			// a file can have changed on the disk since the stages were read, which the preview says and they would not
+			if (res.project && !preview) this.app.project.apply(res.project);
 			else void this.refresh();
 		} catch (err) {
 			this.flowError = message(err);
