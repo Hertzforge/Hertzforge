@@ -112,6 +112,22 @@ def test_a_block_too_large_to_factor_solves_to_the_direct_frequencies(unfactorab
     assert [iterative_residual(comment) for comment in direct.comment] == [None] * 20
 
 
+def test_a_held_block_with_no_rigid_motion_solves_to_the_direct_frequencies(unfactorable):
+    """A block of square section held at one end: no mode at 0 Hz to put
+    aside, and the bending modes in equal pairs."""
+    model = _block(20, 8, 8)
+    held = [str(node) for node, at in model._nodes.items() if at[0] == 0.0]
+    direct = model.eigensolution(num_modes=10, fixed=held)
+    assert direct.frequency[1] - direct.frequency[0] < 1e-9 * direct.frequency[0]
+    factored = unfactorable()
+    shapes = model.eigensolution(num_modes=10, fixed=held)
+    assert factored == [], 'nothing factored'
+    assert np.all(shapes.frequency > 100.0)
+    assert np.max(np.abs(shapes.frequency / direct.frequency - 1.0)) < 1e-9
+    assert all(value < ITERATIVE_RESIDUAL
+               for value in map(iterative_residual, shapes.comment))
+
+
 def test_modes_found_a_batch_at_a_time_are_the_direct_modes(unfactorable, monkeypatch):
     """Fourteen elastic modes of a block of square section, five at a
     time: each solve is kept orthogonal to the modes before it, so none is
