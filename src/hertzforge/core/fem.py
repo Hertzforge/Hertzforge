@@ -5070,6 +5070,11 @@ def _hex_basis(xi: float, eta: float, zeta: float
     return n, d
 
 
+#: the brick's six added shear strains: the two natural coordinates each one
+#: shears, and which of them it varies with, times the third (`_hex_matrices`)
+_BRICK_SHEARS = tuple((a, b, own) for a, b in ((0, 1), (1, 2), (0, 2)) for own in (a, b))
+
+
 def _hex_matrices(material: Material, xyz: np.ndarray
                   ) -> tuple[np.ndarray, np.ndarray]:
     """Stiffness and consistent mass of the eight-node hexahedron with
@@ -5083,7 +5088,22 @@ def _hex_matrices(material: Material, xyz: np.ndarray
     a parallelepiped still represent a constant strain exactly. Without
     the modes a trilinear brick in bending carries parasitic shear and
     comes out much too stiff; with them one layer through a plate's
-    thickness bends like the plate. Integrated 2x2x2, exact for the
+    thickness bends like the plate.
+
+    Six more shear strains ride along with them, two to each shear, each
+    varying as the product of one of that shear's own two coordinates and
+    the third: xz as xi eta and as zeta eta. Wilson's modes relieve the
+    shear that varies along one direction alone, which is enough for a
+    beam; a plate bends both ways at once, and a brick 25 times as wide
+    as it is thick held the rest of that shear, so that a simply
+    supported plate of 4x4 of them on a quarter deflected 0.41 of what it
+    should (2026-12-28). Evaluating the shears on the midplanes instead cures the same
+    plate and was rejected: it stiffens a parallelepiped that is not a
+    box tenfold in bending. These only add freedom, so no motion is
+    carried more stiffly than before, and the products' averages over the
+    element are zero, so a constant strain is still exact.
+
+    Integrated 2x2x2, exact for the
     mass of a parallelepiped and standard for the stiffness. The
     Jacobian's sign is taken as read: an element numbered the other way
     round is the same element.
@@ -5095,8 +5115,8 @@ def _hex_matrices(material: Material, xyz: np.ndarray
     det_0 = abs(np.linalg.det(jacobian_0))
     inverse_0_t = np.linalg.inv(jacobian_0).T
     k_uu = np.zeros((24, 24))
-    k_ua = np.zeros((24, 9))
-    k_aa = np.zeros((9, 9))
+    k_ua = np.zeros((24, 15))
+    k_aa = np.zeros((15, 15))
     mass = np.zeros((24, 24))
     for xi in _GAUSS_2:
         for eta in _GAUSS_2:
@@ -5108,7 +5128,16 @@ def _hex_matrices(material: Material, xyz: np.ndarray
                 # the bubble modes' natural derivatives, through the
                 # centroid's Jacobian
                 bubble = np.diag([-2.0 * xi, -2.0 * eta, -2.0 * zeta])
-                b_a = _strain_rows(bubble @ inverse_0_t) * (det_0 / det)
+                b_a = np.zeros((6, 15))
+                b_a[:, :9] = _strain_rows(bubble @ inverse_0_t)
+                point = (xi, eta, zeta)
+                for column, (a, b, own) in enumerate(_BRICK_SHEARS, start=9):
+                    along, across = inverse_0_t[a], inverse_0_t[b]
+                    shear = np.outer(along, across) + np.outer(across, along)
+                    b_a[:, column] = point[own] * point[3 - a - b] * np.array(
+                        [shear[0, 0] / 2, shear[1, 1] / 2, shear[2, 2] / 2,
+                         shear[0, 1], shear[1, 2], shear[0, 2]])
+                b_a *= det_0 / det
                 k_uu += det * (b_u.T @ d @ b_u)
                 k_ua += det * (b_u.T @ d @ b_a)
                 k_aa += det * (b_a.T @ d @ b_a)
@@ -5380,14 +5409,16 @@ def _solid_gradients(xyz: np.ndarray, centroid: bool = False,
 
     Returns (shapes (points, nodes), weights (elements, points),
     gradients (elements, points, nodes, 3), bubbles (elements, points,
-    3, 3) or None). The points are the element's volume rule (the
+    9, 3) or None). The points are the element's volume rule (the
     brick's 2x2x2, the wedge's six, the ten-node tetrahedron's 27, the
     constant-strain tetrahedron's one), each weighted by its share of
     the volume; with `centroid`, the centroid comes first, weighted
-    zero, so it adds nothing to an integral. `bubbles` are the brick's
-    three incompatible modes' gradients, through the centroid's
-    Jacobian and scaled by its determinant over the point's (Taylor,
-    Beresford and Wilson, 1976); at the centroid they vanish. With `at`,
+    zero, so it adds nothing to an integral. `bubbles` are the gradients
+    of the brick's internal strains, its three incompatible modes' and
+    then its six added shears', through the centroid's Jacobian and
+    scaled by its determinant over the point's (Taylor, Beresford and
+    Wilson, 1976); at the centroid they vanish. `_brick_internal` says
+    how they combine. With `at`,
     a natural point (a corner, where a gauge sits), that point alone in
     place of the rule, weighted zero.
     """
@@ -5438,10 +5469,43 @@ def _solid_gradients(xyz: np.ndarray, centroid: bool = False,
             points = np.asarray([at], dtype=np.float64)
         elif centroid:
             points = np.vstack([np.zeros(3), points])
-        bubble = -2.0 * points[:, :, None] * np.eye(3)[None]
+        bubble = np.zeros((len(points), 9, 3))
+        bubble[:, :3] = -2.0 * points[:, :, None] * np.eye(3)[None]
+        for row, (a, b, own) in enumerate(_BRICK_SHEARS, start=3):
+            bubble[:, row, b] = points[:, own] * points[:, 3 - a - b]
         bubbles = (np.matmul(bubble[None], inverse_0.transpose(0, 2, 1)[:, None])
                    * (det_0[:, None] / determinants)[:, :, None, None])
     return shapes, weights, gradients, bubbles
+
+
+def _brick_internal(xyz: np.ndarray) -> np.ndarray:
+    """How each brick's fifteen internal amounts make up the motions its
+    `_solid_gradients` bubbles stand for: (elements, 27, 15), the bubbles'
+    three directions each. An incompatible mode moves in any direction,
+    nine amounts. An added shear is one amount, moving along the first of
+    its two natural directions as it varies along the second."""
+    _n0, d0 = _hex_basis(0.0, 0.0, 0.0)
+    inverse_0, _det_0 = _invert_3x3(np.matmul(d0.T[None], xyz))
+    along = inverse_0.transpose(0, 2, 1)
+    along = along / np.linalg.norm(along, axis=2, keepdims=True)
+    combine = np.zeros((len(xyz), 27, 15))
+    combine[:, :9, :9] = np.eye(9)
+    for column, (a, _b, _own) in enumerate(_BRICK_SHEARS, start=9):
+        first = 9 + 3 * (column - 9)
+        combine[:, first:first + 3, column] = along[:, a]
+    return combine
+
+
+def _brick_condensation(lame: float, mu: float, xyz: np.ndarray, weights: np.ndarray,
+                        gradients: np.ndarray, bubbles: np.ndarray
+                        ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(k_ua, k_aa, combine): the coupling of each brick's nodes with its
+    fifteen internal amounts, their own stiffness, and `_brick_internal`."""
+    combine = _brick_internal(xyz)
+    k_ua = _stiffness_from_gradients(lame, mu, weights, gradients, bubbles) @ combine
+    k_aa = combine.transpose(0, 2, 1) @ _stiffness_from_gradients(
+        lame, mu, weights, bubbles, bubbles) @ combine
+    return k_ua, k_aa, combine
 
 
 def _solid_matrices_many(material: Material, xyz: np.ndarray
@@ -5451,7 +5515,7 @@ def _solid_matrices_many(material: Material, xyz: np.ndarray
     mass), each (elements, 3 nodes, 3 nodes).
 
     The same integration as the one-element functions — the brick's
-    2x2x2 rule with Wilson's bubble modes condensed out through the
+    2x2x2 rule with its internal strains condensed out through the
     centroid's Jacobian, the wedge's and the ten-node tetrahedron's
     rules, the constant-strain tetrahedron in closed form — with the
     Jacobians, their inverses and the stiffness products taken over
@@ -5467,8 +5531,7 @@ def _solid_matrices_many(material: Material, xyz: np.ndarray
     shapes, weights, gradients, bubbles = _solid_gradients(xyz)
     stiffness = _stiffness_from_gradients(lame, mu, weights, gradients, gradients)
     if bubbles is not None:
-        k_ua = _stiffness_from_gradients(lame, mu, weights, gradients, bubbles)
-        k_aa = _stiffness_from_gradients(lame, mu, weights, bubbles, bubbles)
+        k_ua, k_aa, _combine = _brick_condensation(lame, mu, xyz, weights, gradients, bubbles)
         stiffness = stiffness - k_ua @ np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1))
     if nodes == 4:
         products = (1.0 + np.eye(4))[None] * (rho * weights[:, 0] / 20.0)[:, None, None]
@@ -5499,11 +5562,12 @@ def _solid_strains_many(material: Material, xyz: np.ndarray, motion: np.ndarray,
     sum over the rule's points of weight times stress dot strain is
     u^T K u to round-off.
 
-    The brick's three incompatible modes are recovered first: they were
-    condensed out of the stiffness statically, so for nodal motion u
+    The brick's internal strains are recovered first, its incompatible
+    modes' and its added shears': they were condensed out of the
+    stiffness statically, so for nodal motion u
     they stand at a = -K_aa^-1 K_au u, and the strain is B_u u + B_a a.
     Left out, the integration-point strains of a brick in bending carry
-    the parasitic shear the modes were added to remove, and the strain
+    the parasitic shear they were added to remove, and the strain
     energy is that of the stiffer, uncondensed element. Their strains
     vanish at the centroid, so the centroid value is B_u u alone.
 
@@ -5530,11 +5594,11 @@ def _solid_strains_many(material: Material, xyz: np.ndarray, motion: np.ndarray,
     if bubbles is not None:
         # condensed out over the rule, whatever point the strain is read at
         _s, rule_weights, rule_gradients, rule_bubbles = _solid_gradients(xyz)
-        k_ua = _stiffness_from_gradients(lame, mu, rule_weights, rule_gradients, rule_bubbles)
-        k_aa = _stiffness_from_gradients(lame, mu, rule_weights, rule_bubbles, rule_bubbles)
-        internal = -np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1) @ motion)
+        k_ua, k_aa, combine = _brick_condensation(lame, mu, xyz, rule_weights,
+                                                  rule_gradients, rule_bubbles)
+        internal = -combine @ np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1) @ motion)
         grad = grad + np.matmul(bubbles.transpose(0, 1, 3, 2),
-                                internal.reshape(count, 3, 3 * motions)[:, None])
+                                internal.reshape(count, 9, 3 * motions)[:, None])
     grad = grad.reshape(count, points, 3, 3, motions)
     strain = np.empty((count, points, 6, motions), dtype=grad.dtype)
     for row, (i, j) in enumerate(((0, 0), (1, 1), (2, 2))):

@@ -51,7 +51,8 @@ coordinate. Von Mises and principal stresses are not linear in the modal coordin
 found from the summed components, not summed themselves.
 
 The values come from the element's own strain matrix and elasticity, the ones its stiffness is
-built from. For the brick, Wilson's incompatible modes are recovered from the nodal displacements
+built from. For the brick, its internal strains (Wilson's incompatible modes and six more
+shears, which let one flat brick bend as a thin plate) are recovered from the nodal displacements
 before the strain is formed, through the same static condensation the stiffness used. Read at the
 rule's points with their weights, a mass-normalized mode's strain energy over the whole model is
 omega^2 / 2, which is a check a reader can make with `strain_energy`.
@@ -64,7 +65,7 @@ rigid links and grounds hold no strain field and are passed over when no groups 
 
 A channel table's channel of type strain, with a node and a direction, is a strain gauge: it reads
 the normal strain along its direction at its node, in the node's displacement frame. Each solid
-meeting at the node is read there through its own strain matrix, the brick's incompatible modes
+meeting at the node is read there through its own strain matrix, the brick's internal strains
 included, and the strain tensors are averaged over those solids. A gauge turned end for end reads
 the same. The node has to be on the solid's surface, and the direction in the surface there, within
 10 degrees of one of the outside faces at the node; an inside node, a node on no solid with a
