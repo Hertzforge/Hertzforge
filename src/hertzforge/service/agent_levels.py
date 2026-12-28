@@ -296,6 +296,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.projection_overlay': PLAN,
     'project.reprocess_modal_test': PLAN,
     'project.geometry_from_motion': PLAN,
+    'project.orientations_from_motion': PLAN,
     'project.merge': PLAN,
     'project.report_features': PLAN,
     'project.report_requirement': PLAN,
