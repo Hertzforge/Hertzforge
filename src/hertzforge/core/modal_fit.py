@@ -1221,6 +1221,10 @@ class ModalFitSession:
         if found is None and modes_only:
             return None
         frequency, damping = found or self.search(index)
+        if found is None:
+            # the best fit to a peak at the edge can lie past it, where the screen moves the
+            # cursor back into view and so drops the note that says why it is there
+            frequency = float(np.clip(frequency, low, high))
         self.pending = {'frequency': frequency,
                         'damping': damping,
                         'description': self.pending['description'],

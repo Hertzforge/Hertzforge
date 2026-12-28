@@ -169,3 +169,14 @@ def test_a_suggestion_tries_a_few_peaks_not_every_one(monkeypatch):
     monkeypatch.setattr(session, 'search', lambda index: searched.append(index) or search(index))
     session.suggest()
     assert 1 < len(searched) <= session.FIND_TRIES + 1
+
+
+@pytest.mark.parametrize('seed', [6, 17, 21])
+def test_a_peak_that_is_not_a_mode_is_shown_inside_the_range_searched(seed):
+    """The tail of a mode below the lines peaks at the first line, and the best fit to it can lie
+    lower still. The screen moves a cursor outside its plot back in, which clears the note."""
+    session = ModalFitSession(_frf(APART, seed, 0.05))
+    _loop(session)
+    frequency, _damping = session.suggest()
+    assert session.find_note
+    assert session.frequencies[0] <= frequency <= session.frequencies[-1]
