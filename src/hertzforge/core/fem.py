@@ -1491,10 +1491,10 @@ def predicted_count(eigenvalues: Any, limit: float) -> int | None:
 
 
 @contextlib.contextmanager
-def blas_threads() -> Iterator[int | None]:
+def blas_threads(most: int = BLAS_MOST_THREADS) -> Iterator[int | None]:
     """Hold each BLAS thread pool to a quarter of the logical CPUs (at
-    least one, at most `BLAS_MOST_THREADS`) for the duration, and yield
-    that count; None, and nothing limited, when the user has set
+    least one, at most `most`) for the duration, and yield that count;
+    None, and nothing limited, when the user has set
     ``OPENBLAS_NUM_THREADS`` themselves.
 
     The sparse eigensolution runs inside this. Its steps alternate
@@ -1511,7 +1511,7 @@ def blas_threads() -> Iterator[int | None]:
     if os.environ.get('OPENBLAS_NUM_THREADS'):
         yield None
         return
-    threads = max(1, min(BLAS_MOST_THREADS,
+    threads = max(1, min(most,
                          (os.cpu_count() or 1) // BLAS_CPUS_PER_THREAD))
     # a library's prefix outranks its API, and None leaves it be
     # (2026-11-02): threadpoolctl counts oneMKL among the BLAS pools

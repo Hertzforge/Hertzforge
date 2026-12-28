@@ -12,6 +12,7 @@ from hertzforge import Geometry, Project
 from hertzforge.core import motion_geometry as mg
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import TimeHistory
+from hertzforge.core.fem import blas_threads
 
 RATE = 1024.0
 SECONDS = 24.0
@@ -925,7 +926,9 @@ def test_the_sensors_are_fitted_together_from_random_starts(kinds):
     from a start that knows nothing of any sensor, whatever the seed."""
     sensors, basis = _random_layout([len(kind) for kind in kinds])
     for seed in range(3):
-        _poses, misfit, starts, settled = mg._started(basis, sensors, np.random.default_rng(seed))
+        with blas_threads(1):
+            _poses, misfit, starts, settled = mg._started(basis, sensors,
+                                                          np.random.default_rng(seed))
         assert misfit < mg.GOOD_MISFIT and settled and 1 <= starts <= mg.STARTS
 
 
@@ -1694,3 +1697,34 @@ def test_the_project_slides_one_axis_sensors_and_makes_the_geometry_with_them(la
     assert np.allclose(where[90], slid.sensor(90).position)
     with pytest.raises(ValueError, match='sensor 20 has 3 axes'):
         project.motion_sensors('Run', known='Some Nodes', slides={20: 0.05})
+
+
+@pytest.mark.parametrize('operation', ['six motions', 'weak rotation', 'orientations'])
+def test_a_fit_holds_each_blas_pool_to_one_thread(monkeypatch, layout, history, operation):
+    """The matrices of a fit are small, and OpenBLAS's threads wait on one
+    another over them: with a thread per CPU one start took fifty times as
+    long as with one thread. The pools are given back afterwards."""
+    from threadpoolctl import threadpool_info
+
+    def pools():
+        return [pool['num_threads'] for pool in threadpool_info()
+                if pool['internal_api'] == 'openblas']
+
+    monkeypatch.delenv('OPENBLAS_NUM_THREADS', raising=False)
+    before = pools()
+    if not before or max(before) == 1:
+        pytest.skip('no BLAS pool of several threads to limit')
+    seen = []
+    name = '_turned_fit' if operation == 'orientations' else '_refine'
+    called = getattr(mg, name)
+    monkeypatch.setattr(mg, name, lambda *a, **k: seen.append(pools()) or called(*a, **k))
+    if operation == 'six motions':
+        mg.fit_poses(mg.rigid_motion([history]))
+    else:
+        tests = layout.table_tests(1e-3, own=1.0)
+        if operation == 'orientations':
+            mg.recover_orientations(tests)
+        else:
+            mg.recover(tests)
+    assert seen and all(set(each) == {1} for each in seen)
+    assert pools() == before

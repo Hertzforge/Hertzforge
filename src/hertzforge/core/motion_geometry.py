@@ -68,6 +68,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from .data import parse_dof
+from .fem import blas_threads
 from .ranges import low_to_high
 
 #: the rigid motions of a body
@@ -1372,6 +1373,9 @@ def _label_notes(channels: Sequence[Channel], groups: Mapping[Any, list], poses:
     return short, notes, left_out
 
 
+# a fit is thousands of steps on matrices of a few sensors, which OpenBLAS shares among all its
+# threads: with twelve, one start for 14 sensors took 1.7 s against 0.03 s with one
+@blas_threads(1)
 def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     """The sensors whose lines span the rigid motion `motion` found.
 
@@ -1429,6 +1433,7 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
                               left_out=tuple(left_out), errors_rough=rough))
 
 
+@blas_threads(1)
 def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
     """The sensors placed on six motions that do not stand clear.
 
@@ -1952,6 +1957,7 @@ def _turns_looked_into(channels: Sequence[Channel], basis: np.ndarray, groups: M
     return final, said
 
 
+@blas_threads(1)
 def fit_directions(motion: Motion) -> Recovered:
     """How each sensor is turned, from three translations.
 
