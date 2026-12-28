@@ -3,7 +3,7 @@
 Hertzforge is an analysis toolset, and this module is the smallest
 modeling capability that produces something worth analyzing. It has
 three-dimensional two-node beams; flat-shell plates, as four-node
-rectangles (MITC4) and three-node triangles (MITC3); solids, as
+quads (MITC4) and three-node triangles (MITC3); solids, as
 eight-node hexahedra with incompatible modes, six-node wedges, and
 four- and ten-node tetrahedra; and lumped masses, discrete springs,
 rigid links and grounds. These are assembled into mass and stiffness matrices and
@@ -31,12 +31,15 @@ The triangle takes any flat shape. Every
 shell is flat, so a curved surface is a faceted one. A solid carries
 three translations per node and no rotations, and the linear wedge and
 tetrahedron lock in bending where the brick does not (`Solid`). The
+triangle locks in the same way when it is bent in its own plane, where
+the quad does not. The
 constraints are held degrees of freedom (`fixed`, `add_ground`) and
 rigid links, which the eigensolution eliminates exactly instead of
 approximating them with a stiff member (`constraint_transform`). There
-is no general multipoint constraint and no static solution; modes are
-the only result, and the strain and stress each mode puts in each solid
-element are read from them (`core.element_shapes`). Wiring a surface mesh's edges with `from_geometry`
+is no general multipoint constraint. The modes are the main result, and
+the strain and stress each mode puts in each solid element are read from
+them (`core.element_shapes`); the static deflection under unit forces is
+the other (`Model.static_deflections`). Wiring a surface mesh's edges with `from_geometry`
 makes a grillage of beams, not plates. That is a modeling choice with a
 known cost, not an approximation hidden inside an element: it shows the
 order of mode density and the mode families a shape has, and it is not
@@ -96,11 +99,12 @@ last four.
 6. Wilson, E. L., Taylor, R. L., Doherty, W. P., & Ghaboussi, J.
    (1973). Incompatible displacement models. In *Numerical and
    Computer Methods in Structural Mechanics*. Academic Press.
-   The bubble modes that let a trilinear brick bend.
+   The bubble modes that let a trilinear brick bend, and a bilinear
+   membrane in its own plane.
 7. Taylor, R. L., Beresford, P. J., & Wilson, E. L. (1976). A
    non-conforming element for stress analysis. *International Journal
    for Numerical Methods in Engineering*. Those
-   modes' strains from the centroid's Jacobian, so a distorted brick
+   modes' strains from the centroid's Jacobian, so a distorted element
    still passes the patch test.
 """
 
@@ -863,7 +867,8 @@ class Beam:
 class Plate:
     """One four-node plate-bending element.
 
-    A flat shell: plane-stress membrane action in its own plane and
+    A flat shell: plane-stress membrane action in its own plane, with
+    incompatible modes so it bends there as a beam does, and
     Mindlin bending out of it, with the transverse shear tied at the edge
     midpoints (MITC4, in its covariant form). The tying is necessary. A
     plain bilinear Mindlin element locks in shear as the plate gets thin,
@@ -901,6 +906,11 @@ class Triangle:
     linear triangle from locking in shear as the plate gets thin; a plain
     linear Mindlin triangle locks badly. Any flat triangle is a valid
     element, and only a degenerate one (zero area) is refused.
+
+    Bent in its own plane it is far stiffer than the quad on a coarse mesh:
+    its membrane strain is constant, and a cantilever one cell
+    deep and six long deflects 3 % of what it should. Use quads there, or many
+    triangles through the depth.
 
     Nodes run around the perimeter, counterclockwise about the normal the
     element takes as its own +z. The thickness is in meters.
@@ -4540,6 +4550,20 @@ def _quad_matrices(material: Material, thickness: float,
     element's own plane, in order around its normal. Bilinear
     isoparametric throughout: the membrane, the curvatures, the drilling
     tie and the mass integrate 2x2 Gauss with the Jacobian at each point.
+
+    The membrane also has Wilson's incompatible modes, 1 - xi^2 and
+    1 - eta^2 in each of the two directions, condensed out of the
+    stiffness. A bilinear membrane bent in its own plane cannot curve,
+    and shears instead: an element five times as long as it is deep held
+    eleven times a beam's energy, so a rib or a web one or two elements
+    deep came out far too stiff. The modes' strains are taken through
+    the center's Jacobian and scaled by its determinant over the
+    point's, as the brick's are (`_solid_gradients`), so their integral
+    vanishes under a constant stress and a distorted element still
+    passes the patch test. They are not in the mass or the drilling tie.
+    A trapezoid bends in its own plane little better than the bilinear
+    element does, as such elements are known to.
+
     The transverse shear is MITC4 (Bathe and Dvorkin), in its covariant
     form so that any convex quad is valid:
 
@@ -4602,12 +4626,22 @@ def _quad_matrices(material: Material, thickness: float,
 
     stiffness = np.zeros((24, 24))
     consistent = np.zeros((24, 24))
+    # the incompatible modes' stiffness, and theirs with the corners
+    bubbled = np.zeros((4, 4))
+    coupled = np.zeros((4, 24))
+    _n, _dx, _dy, central, central_det = basis(0.0, 0.0)
     gauss = 1.0 / math.sqrt(3.0)
     spin = rho * t ** 3 / 12.0
     weights = np.diag([rho * t] * 3 + [spin, spin, spin * 1e-3])
     for xi in (-gauss, gauss):
         for eta in (-gauss, gauss):
             n, dx, dy, jacobian, det = basis(xi, eta)
+            # rows x and y, a column for each mode
+            slopes = central_det / det * np.linalg.solve(
+                central, np.diag([-2.0 * xi, -2.0 * eta]))
+            b_bubble = np.zeros((3, 4))
+            b_bubble[0, 0::2] = b_bubble[2, 1::2] = slopes[0]
+            b_bubble[1, 1::2] = b_bubble[2, 0::2] = slopes[1]
             b_membrane = np.zeros((3, 24))
             b_bending = np.zeros((3, 24))
             b_drilling = np.zeros((1, 24))
@@ -4634,6 +4668,8 @@ def _quad_matrices(material: Material, thickness: float,
                 ((1 - eta) * tie_xi[-1.0] + (1 + eta) * tie_xi[1.0]) / 2.0,
                 ((1 - xi) * tie_eta[-1.0] + (1 + xi) * tie_eta[1.0]) / 2.0])
             b_shear = np.linalg.solve(jacobian, covariant)
+            bubbled += det * (b_bubble.T @ d_membrane @ b_bubble)
+            coupled += det * (b_bubble.T @ d_membrane @ b_membrane)
             stiffness += det * (
                 b_membrane.T @ d_membrane @ b_membrane
                 + b_bending.T @ d_bending @ b_bending
@@ -4649,7 +4685,7 @@ def _quad_matrices(material: Material, thickness: float,
             # grew a wall of a hundred and sixty fake modes at 4.2 kHz,
             # mid-band; at a thousandth they sit near 130 kHz
             consistent += det * (fields.T @ weights @ fields)
-    return stiffness, consistent
+    return stiffness - coupled.T @ np.linalg.solve(bubbled, coupled), consistent
 
 
 def _triangle_frame(p1: np.ndarray, p2: np.ndarray,

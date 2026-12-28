@@ -33,8 +33,8 @@ and this model puts a flat shell element on every skin and every wall:
 and the test the channel table sets up, is read from `physical_rig.json`
 beside this module (`design`), which is exported from the design's own
 parameter file, the one the CAD is drawn from. The file names its revision
-and carries the answers of an independent model of the same design (its
-`check` block: each build's mass and modes), which this model reproduces.
+and carries each build's mass and modes (its `check` block, which says how
+they were found), which this model reproduces.
 To try a change without editing the file, pass a changed copy:
 
     d = physical_rig.design()
