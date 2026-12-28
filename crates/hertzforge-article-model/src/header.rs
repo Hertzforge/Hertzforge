@@ -716,6 +716,84 @@ pub struct Reading {
     /// one of these a reading is not `Current`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauges_not_judged: Option<Vec<u32>>,
+    /// The third-octave bands that could not be judged, lowest first: noise alone could make
+    /// what they read. They are set aside, and the verdict is of the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bands_not_judged: Option<Vec<BandNotJudged>>,
+}
+
+/// A third-octave band at or over the lower gate that noise alone could make read so.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BandNotJudged {
+    pub center_hz: f64,
+    /// What it read: of every gauge together, or the most of the gauges named.
+    pub value: f64,
+    /// What noise alone reads there.
+    pub noise: f64,
+    /// It could not be judged for every gauge together.
+    pub whole: bool,
+    /// The channels of the gauges it could not be judged for by themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauges: Option<Vec<u32>>,
+    /// The model's resonances in it that its gauges see: with one, the check as a whole is not
+    /// judged unless it reads `Changed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<u32>>,
+}
+
+impl Reading {
+    /// The bands that could not be judged, and why, as a clause; none when all were.
+    pub fn bands_words(&self) -> Option<String> {
+        let all = self.bands_not_judged.as_ref().filter(|b| !b.is_empty())?;
+        let list = |mut v: Vec<String>| match v.pop() {
+            Some(last) if !v.is_empty() => format!("{} and {last}", v.join(", ")),
+            last => last.unwrap_or_default(),
+        };
+        let numbers = |v: Vec<u32>| {
+            let v: std::collections::BTreeSet<u32> = v.into_iter().collect();
+            (v.len(), list(v.iter().map(u32::to_string).collect()))
+        };
+        // This many are named one by one.
+        let name = |some: &[&BandNotJudged]| match some {
+            [first, .., last] if some.len() > 3 => format!(
+                "{} bands from {} to {} Hz",
+                some.len(),
+                first.center_hz,
+                last.center_hz
+            ),
+            _ => format!(
+                "the {} Hz band{}",
+                list(some.iter().map(|b| b.center_hz.to_string()).collect()),
+                if some.len() > 1 { "s" } else { "" }
+            ),
+        };
+        let (whole, rest): (Vec<_>, Vec<_>) = all.iter().partition(|b| b.whole);
+        let mut said = Vec::new();
+        if !whole.is_empty() {
+            said.push(name(&whole));
+        }
+        if !rest.is_empty() {
+            let (n, channels) = numbers(
+                rest.iter()
+                    .flat_map(|b| b.gauges.clone())
+                    .flatten()
+                    .collect(),
+            );
+            let s = if n > 1 { "s" } else { "" };
+            said.push(format!("{} of channel{s} {channels}", name(&rest)));
+        }
+        let them = if all.len() > 1 { "them" } else { "it" };
+        let mut out = format!(
+            "{} could not be judged: noise alone could make {them}",
+            said.join(", and ")
+        );
+        let (n, modes) = numbers(all.iter().flat_map(|b| b.modes.clone()).flatten().collect());
+        if n > 0 {
+            let (s, are) = if n > 1 { ("s", "are") } else { ("", "is") };
+            out.push_str(&format!(", and resonance{s} {modes} {are} in {them}"));
+        }
+        Some(out)
+    }
 }
 
 /// The worst third-octave band of the gauge that changed the most.
@@ -949,6 +1027,34 @@ pub struct ClimbBurst {
     pub reasons: Option<Vec<String>>,
 }
 
+/// Said after a movement of a resonance that the level itself has no reading of, so the sentence
+/// and the level's own list of resonances are read as one thing.
+/// `core.article_model_reading.NO_PEAK` has the same words.
+pub const NO_PEAK: &str = "Its own peak was not found at this level, so the movement is read from \
+                           the response around it.";
+
+impl ClimbBurst {
+    /// Its reasons, [`NO_PEAK`] after each movement of a resonance that its level did not find.
+    /// A model stored before the run said so itself left that out.
+    pub fn reasons_said(&self, levels: &[Level]) -> Vec<String> {
+        let found = self.level.and_then(|l| levels.get(l)?.resonances.as_ref());
+        let mode = |reason: &str| -> Option<u32> {
+            let rest = reason.strip_prefix("Resonance ")?;
+            let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+            rest.contains(" moved ").then(|| digits.parse().ok())?
+        };
+        let said = |reason: &String| match (found, mode(reason)) {
+            (Some(found), Some(mode))
+                if !found.iter().any(|r| r.mode == mode) && !reason.contains(NO_PEAK) =>
+            {
+                format!("{reason} {NO_PEAK}")
+            }
+            _ => reason.clone(),
+        };
+        self.reasons.iter().flatten().map(said).collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClimbBurstKind {
@@ -1075,10 +1181,32 @@ pub struct Place<'a> {
 }
 
 impl Header {
+    /// Whether the reading of a survey names bands it could not judge.
+    pub(crate) fn has_bands(&self) -> bool {
+        let s = &self.surveys;
+        let mut read = s.repeat_reading.iter().chain(&s.closing_reading);
+        read.any(|r| r.bands_not_judged.is_some())
+    }
+
     /// Whether any resonance says how fine its frequency was read.
     pub(crate) fn has_errors(&self) -> bool {
         let mut found = self.levels.iter().filter_map(|l| l.resonances.as_ref());
         found.any(|t| t.iter().any(|r| r.f_error_hz.is_some()))
+    }
+
+    /// How the closing survey reads against the opening one; none when there is none. The gates
+    /// judge the bands that are left, so where the climb says that the survey was not judged and
+    /// bands were set aside, their verdict does not stand.
+    pub fn closing_verdict(&self) -> Option<crate::ledger::Verdict> {
+        let s = &self.surveys;
+        let table = self.levels.get(s.reference_level)?.resonances.iter();
+        let stored: Vec<_> = table.flatten().map(crate::check::Resonance::from).collect();
+        let reading = s.closing_reading.as_ref()?;
+        let state = self.climb.as_ref().and_then(|c| c.closing_state);
+        if state == Some(ClimbClosing::NotJudged) && reading.bands_not_judged.is_some() {
+            return Some(crate::ledger::Verdict::NotJudgedBurst);
+        }
+        Some(s.gates.judge_against(reading, &stored))
     }
 
     /// The gauges: the rows that are not drives, in the order of the rows.

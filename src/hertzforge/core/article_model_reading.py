@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import itertools
 import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -310,6 +311,27 @@ ABRUPT = ('The response jumped between levels here. Do not rely on the model bet
           'and the one below it, or above it, until what changed is known.')
 
 
+#: said after a movement of a resonance the level itself has no reading of, so that the sentence
+#: and the table of resonances, which has it as not found there, are read as one thing. The run
+#: that makes a model says the same in these words; an older one left them out
+NO_PEAK = ('Its own peak was not found at this level, so the movement is read from the response '
+           'around it.')
+
+
+def _with_no_peak(model: ArticleModel, burst: Mapping[str, Any]) -> list[str]:
+    """A burst's reasons as recorded, the ones that say a resonance moved which
+    its level did not find followed by `NO_PEAK`."""
+    level = burst.get('level')
+    found = (None if level is None else model.levels[level].get('resonances'))
+    out = []
+    for reason in burst.get('reasons', ()):
+        moved = re.match(r'Resonance (\d+)\b.*\bmoved\b', reason)
+        gone = (moved is not None and found is not None
+                and int(moved[1]) not in {row['mode'] for row in found})
+        out.append(f'{reason} {NO_PEAK}' if gone and NO_PEAK not in reason else reason)
+    return out
+
+
 #: how the closing survey read when the model was stored: a word, a mark, and
 #: what was measured. None says why
 CLOSING = {
@@ -350,8 +372,10 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
     -------
     dict or None
         `ended` and `ended_words`; `abrupt`, a row for each burst whose
-        response jumped, with its `asked_db`, the `level` that holds it (None
-        when none does) and the `reasons` recorded; `abrupt_words`, what that
+        response jumped, with its `asked_db`, the same `from_ceiling_db`, as
+        the run named it, the `level` that holds it (None when none does) and
+        the `reasons` recorded, `NO_PEAK` after a movement of a resonance that
+        level has no reading of; `abrupt_words`, what that
         means (None with no such burst); `left_out`, a sentence for each burst
         or survey the end of the run broke off, which the model has no reading
         of; `notes`, the maker's other ones, which
@@ -366,8 +390,9 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
     held = model.header.get('climb')
     if held is None:
         return None
-    abrupt = [{'asked_db': _asked(held, burst), 'level': burst.get('level'),
-               'reasons': list(burst.get('reasons', ()))}
+    abrupt = [{'asked_db': _asked(held, burst), 'from_ceiling_db': float(burst['asked_db']),
+               'level': burst.get('level'),
+               'reasons': _with_no_peak(model, burst)}
               for burst in held['bursts'] if burst.get('verdict', {}).get('step') == 'abrupt']
     notes = held.get('notes', ())
     left_out = [note for note in notes if note.startswith(LEFT_OUT)]
@@ -597,9 +622,42 @@ def found(entry: Mapping[str, Any]) -> list[str]:
                  for row in reading['resonances_appeared']]
         said += [f'Resonance {row["mode"]}, at {row["f_hz"]:.5g} Hz, is gone.'
                  for row in reading['resonances_gone']]
+        aside = bands_words(reading.get('bands_not_judged', ()))
+        if aside:
+            said.append(f'{aside[0].upper()}{aside[1:]}.')
     said += [_pattern(row) for row in entry['sorting']]
     reach = _extent(entry.get('extent'))
     return [*said, reach] if reach else said
+
+
+def _listed(values: Sequence[Any]) -> str:
+    said = [f'{value:g}' for value in values]
+    return said[0] if len(said) == 1 else f'{", ".join(said[:-1])} and {said[-1]}'
+
+
+def _bands(some: Sequence[Mapping[str, Any]]) -> str:
+    at = sorted(band['center_hz'] for band in some)
+    if len(at) > 3:
+        return f'{len(at)} bands from {at[0]:g} to {at[-1]:g} Hz'
+    return f'the {_listed(at)} Hz band{"s" if len(at) > 1 else ""}'
+
+
+def bands_words(bands: Sequence[Mapping[str, Any]]) -> str:
+    """The bands a check could not judge, and why, as a clause; empty when it judged them all."""
+    if not bands:
+        return ''
+    whole = [band for band in bands if band['whole']]
+    rest = [band for band in bands if not band['whole']]
+    said = [_bands(whole)] if whole else []
+    if rest:
+        channels = sorted({g for band in rest for g in band.get('gauges', ())})
+        said.append(f'{_bands(rest)} of channel{"s" if len(channels) > 1 else ""} '
+                    f'{_listed(channels)}')
+    them = 'them' if len(bands) > 1 else 'it'
+    modes = sorted({mode for band in bands for mode in band.get('modes', ())})
+    held = '' if not modes else (f', and resonance{"s" if len(modes) > 1 else ""} {_listed(modes)} '
+                                 f'{"are" if len(modes) > 1 else "is"} in {them}')
+    return f'{", and ".join(said)} could not be judged: noise alone could make {them}{held}'
 
 
 def _gauge(gauge: Mapping[str, Any]) -> str:

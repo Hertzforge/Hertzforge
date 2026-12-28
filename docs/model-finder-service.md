@@ -115,7 +115,9 @@ who last changed each.
 **Each burst.** `bursts` has one entry per burst: what was asked, what was predicted, what was
 measured, how near the limits it came, where the drive was lowered and why, and the verdict in
 words. The verdicts are As Predicted, Level Dependent and Smooth, Abrupt, and Not Judged.
-`verdict.reasons` are the measurement's own words. `over_limit` estimates how long the response stood
+`level` is the level of the model it left, counted from 0, the survey, and null when it left none.
+`measured_db` is the level measured over the controls, in dB of the highest test at full level, as a
+stored model states its levels. `verdict.reasons` are the measurement's own words. `over_limit` estimates how long the response stood
 over its limit and how long at the limit would do the same damage by a fatigue curve. Neither is a life
 estimate.
 
@@ -153,6 +155,8 @@ ended it, and all of it in a sentence. A model stored after a stop has that sent
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
 does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
+A survey that noise left Not Judged is
+taken again too when a band that was judged does not match; if it is the last, the run ends Not Judged.
 A run whose article does not match can thus take five minutes longer. The first one enters at 12 dB and
 6 dB under the survey's level, and that time counts in the 300 seconds.
 When the next level up would pass a response limit it stays where it is: `closing.stage_db` is then -12 or -6 in

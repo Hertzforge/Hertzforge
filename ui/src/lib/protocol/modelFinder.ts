@@ -239,6 +239,9 @@ export interface FinderBurst {
 	kind: FinderBurstKind;
 	outcome: { what: FinderBurstOutcome; message: string; worst: FinderWorst | null };
 	reached_db: number | null;
+	/** The level of the model it left, 0 the survey, and what the controls measured there against the highest test; null when it left none. Absent from a service that does not say. */
+	level?: number | null;
+	measured_db?: number | null;
 	stages_db: number[];
 	time_s: number;
 	ceiling_s: number;

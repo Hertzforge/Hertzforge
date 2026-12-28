@@ -2,7 +2,7 @@
 	/**
 	 * The Model Finder setup in a few lines, beside every section: what the run plays and costs as the
 	 * service plans it, whether the selected station may run it, every refusal and warning in the
-	 * service's own words, and what is left to fix, each a click from its section.
+	 * service's own words, and what is left to fix or to read, each a click from its section.
 	 */
 	import { timeWords } from '$lib/model/modelWords';
 	import { FINDER_PROTECTIONS } from '$lib/protocol/modelFinder';
@@ -23,6 +23,8 @@
 	const levels = $derived(plan?.rows.filter((r) => r.part === 'level') ?? []);
 	const ch = $derived(finder.channels);
 	const todo = $derived(FINDER_SECTIONS.filter((s) => finder.counts[s.id].errors > 0));
+	const toRead = $derived(FINDER_SECTIONS.map((s) => ({ ...s, warnings: finder.counts[s.id].warnings })).filter((s) => s.warnings > 0));
+	const warnings = $derived(toRead.reduce((n, s) => n + s.warnings, 0));
 	const off = $derived(finder.setupStatus === 'applied' && finder.now ? FINDER_PROTECTIONS.filter((p) => !finder.now?.protections[p].on).map((p) => finder.now?.protections[p].label) : []);
 	const shaped = $derived(plan?.series.find((s) => s.shaped_to));
 	const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -69,6 +71,12 @@
 			<h3>Left to Fix</h3>
 			<ul>
 				{#each todo as s (s.id)}<li><button class="btn ghost sm" onclick={() => onopen(s.id)} data-testid="mf-todo-{s.id}">{s.label}: {count(finder.counts[s.id].errors, 'error')}</button></li>{/each}
+			</ul>
+		{:else if check?.ok && warnings}
+			<h3>Left to Read</h3>
+			<p class="aq-small">Nothing is missing. {count(warnings, 'warning')} to read before the run:</p>
+			<ul>
+				{#each toRead as s (s.id)}<li><button class="btn ghost sm" onclick={() => onopen(s.id)} data-testid="mf-warned-{s.id}">{s.label}: {count(s.warnings, 'warning')}</button></li>{/each}
 			</ul>
 		{:else if check?.ok}<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
 		{:else if !finder.checking}<p class="aq-small" data-testid="mf-unchecked"><strong>Not checked yet.</strong> {finder.acq.tableDirty ? 'The channel table has edits that are not applied. Apply Setup sends them and checks everything.' : 'The control service has not checked the setup as it stands.'}</p>{/if}

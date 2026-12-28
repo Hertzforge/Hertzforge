@@ -54,6 +54,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from .linear_program import linprog
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .field_limit import FieldLimit
 
@@ -188,8 +190,6 @@ def solve(bands: Bands, points: Sequence[int], allowance: float,
     """The levels at these breakpoints that hold every band, least past the allowance and then
     least over the bands on average, with the segments named flat held flat: (how far past the
     allowance, the average, the levels)."""
-    from scipy.optimize import linprog
-
     x, at = bands.x, np.asarray(points)
     count = len(at)
     span = np.clip(np.searchsorted(x[at], x, side='right') - 1, 0, count - 2)

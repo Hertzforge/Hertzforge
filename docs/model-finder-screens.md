@@ -35,6 +35,7 @@ Ctrl and period aborts it from any of them.
 
 Setup has five tabs, with a summary beside each. The control service checks the setup as you edit.
 The summary shows the plan it returns, every refusal and note in its words, and what is left to fix.
+When nothing is missing it says how many warnings are left to read and on which tabs, each a click away.
 A number that cannot be right is marked on its own field as it is typed.
 
 The first setup is filled in so that only the article is left to name. Its test and its drive ceilings
@@ -107,7 +108,8 @@ same response.
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
 - **Ceiling for This Article** is there only on a station that is not armed without one, which no station
   that may run Model Finder is today. A person types the highest level the climb may play, their name and
-  why. It starts empty in every run, and Arm and Start say what is missing until it is set. A screen that
+  why. The ceiling and the reason start empty in every run, and Arm and Start say what is missing until it is
+  set. A screen that
   does not hold control can read it and not change it.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
   on any line beyond the step, and the exposure budget. **Gauge Drop**, 3 to 20 dB and usually
@@ -118,8 +120,9 @@ same response.
   higher than the surveys is warned of.
 - **What the Run Does** draws the planned level against time. The region over the ceiling is shaded.
 - **What the Article Sees** has a row for each survey and each level: the response against the
-  highest test, each control's rms, the time, and the time at the ceiling that carries the same
-  power. The total is read against the budget. Under it is the longest the run may drive when the
+  highest test, the time, and the time at the ceiling that carries the same power. The total is read
+  against the budget. A second table has a row for each control gauge, by its channel and name, with its
+  rms in the surveys and at each level. Under it is the longest the run may drive when the
   article is slow to come back.
 - **Protections** has the three, each On or Off in words and by shape. They are on for every new
   setup. Turning one off, or on again, is a person's act on the applied setup, before it is armed. It
@@ -161,25 +164,30 @@ them, in control or not.
   and what lowered the drive and on how many lines.
 - **Steps** lists the surveys and the bursts in order, each burst with its verdict in words and by
   shape: As Predicted; Level Dependent and Smooth; Abrupt; or Not Judged. A burst that did not reach
-  its level says what became of it. The bursts to come are under them, with half steps and levels
+  its level says what became of it. Under the name of a burst are its one level in the model, by the number
+  the model's page and every test's screen give it, and the values of that level: what was asked, from the
+  ceiling and from the highest test, and what the controls measured. Level 0 is the survey. The bursts to come
+  are under them, with half steps and levels
   tried again as the run adds them. Choose a finished burst to draw it.
 - **Predicted by Level** is there once both opening surveys are measured. For each level it has every
   drive against its ceiling and every shaker rating that can be checked, and it says when a level
-  would be refused and why. **Where the Drive Is Lowered** draws each notch of 1 dB or more, up to
+  would be refused and why. The level the drives play now reads Playing Now. **Where the Drive Is Lowered**
+  draws each notch of 1 dB or more, up to
   twelve a level, hanging as deep as the drive is lowered there. Each cause has a hatch of its own as
   well as a color: a response limit, a widened dip, neighboring lines, or the growth cap. The table
   under it lists the notches of one level; choose another by its name. The run works it out again
   after every burst, and a level that was played keeps the prediction it had.
 - **Notes from the Run** has what the run noted by itself. One is a resonance narrower than two lines:
-  its peak reads too low, the climb may be held or cut under its ceiling, and a frame at least twice as
-  long measures it.
+  its peak reads too low, the climb may be held or cut under its ceiling, whether it moves with level may
+  not be judged, and the note names the frame that measures it.
 - **Response Against the Limits** shows how far each gauge's worst line stayed under its full-level
   limit in the last finished burst. It is averaged over the whole burst, so it differs from the reading nearest
   to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
-- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
-  How finely it is read is not worked out, so a difference is not stated as a change.
+- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each,
+  and is read no finer than the frequency: a difference of fewer percentage points than the Smallest
+  Change Told is not told at this frame. A resonance only a few lines wide reads more damped than it is.
 
 - **Protections** has the three protections and the ceiling. When a person typed the ceiling for the
   article, **Lower the Ceiling** is there while the run is live, also at a hold. It asks for the new
@@ -197,8 +205,11 @@ run waits.
 
 The card says what happened and what changed, and offers only what the service allows from there.
 **Continue** goes on, and the card says to what. **End the Climb** goes to the closing survey and
-stores what was measured. Each needs your name and a reason. Type your own name each time: a seat may be shared, so its
-name does not do. Both are kept in the record and in the service's register of holds, with the name of the seat. An agent
+stores what was measured. Each needs your name and a reason. The name you gave when the station asked who you
+are is filled in. Type another when somebody else is at the seat. An abrupt step is told by the resonance, its
+frequency, how far it moved and the gauge that showed it most. Where the level has no peak of that resonance
+the card says so: the movement is then read from the response around it. Both are kept in the record and in the service's register
+of holds, with the name of the seat. An agent
 cannot release a hold. Stop ends the run where it is. The clock goes on through a hold.
 
 | The Hold | What Continue Does |
