@@ -91,6 +91,16 @@ subtracting one mode at a time, and then going back over each mode with the othe
 was published earlier as the algorithm of mode isolation (Ginsberg and Allen, 2004).
 Hertzforge's fitting was developed separately and has its own computations.
 
+The first mode fitted of a close pair is a little off, so subtracting it leaves a peak that can
+look like another mode. Beside a fitted mode, Find Mode therefore counts the modes the
+measurement shows. It puts the fitted modes back, fits one pole there with a residue free to
+have any rank, and counts the singular values of the residue that are at least a tenth of the
+largest. When the fitted modes are already that many, the peak is not offered. This count is
+also from the algorithm of mode isolation (Allen and Ginsberg, 2005). It needs more
+references than there are fitted modes at the peak. Two modes much closer than a bandwidth, with
+shapes nearly alike at the references, can count as one. When a mode is known to be there, put
+the cursor on it and confirm it by hand.
+
 ## The Shapes A Fit Publishes
 
 A shape set holds one value per DOF and mode, and a mode's residue between a response and a
@@ -209,3 +219,6 @@ expanded = project.expand(modal, 'RC Plate Channels')
   Journal of the Acoustical Society of America* 116(2), 900-907.
   [doi:10.1121/1.1765195](https://doi.org/10.1121/1.1765195). One mode fitted and subtracted
   at a time, then each one fitted again with the others removed.
+- Allen, M. S., and Ginsberg, J. H. (2005). "Modal Identification of the Z24 Bridge Using
+  MIMO-AMI." *Proceedings of IMAC XXIII*. The number of modes at a peak from the singular values
+  of the residue fitted there.

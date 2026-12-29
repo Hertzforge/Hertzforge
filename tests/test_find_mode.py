@@ -128,14 +128,17 @@ def test_what_an_exact_fit_leaves_is_not_a_mode(seed):
     assert _loop(session) and len(session.modes) == 3
 
 
-def _with_a_weak_mode(seed, size, noise=0.01, outside=0.0, reach=3.0):
+def _with_a_weak_mode(seed, size, noise=0.01, outside=0.0, reach=3.0, pair=0.0):
     """Modes at 200, 300 and 400 Hz and one of `size` times its neighbor's residues a bandwidth
-    above 300 Hz, with modes at 35 and 560 Hz outside the lines, `outside` radians complex."""
+    above 300 Hz, with modes at 35 and 560 Hz outside the lines, `outside` radians complex, and
+    the two near 300 Hz `pair` radians complex."""
     rng = np.random.default_rng(seed)
     frequencies = np.array([35.0, 200.0, 300.0, 306.0, 400.0, 560.0])
     shapes = rng.standard_normal((6, len(RESPONSES))).astype(complex)
     shapes[3] *= np.sqrt(size) * np.linalg.norm(shapes[2]) / np.linalg.norm(shapes[3])
     shapes[[0, 5]] *= reach * np.exp(1j * outside * rng.standard_normal((2, len(RESPONSES))))
+    if pair:
+        shapes[2:4] *= np.exp(1j * pair * rng.standard_normal((2, len(RESPONSES))))
     omega = 2.0 * np.pi * LINES[:, None, None]
     h = np.zeros((len(LINES), len(RESPONSES), len(DRIVES)), dtype=complex)
     for f, shape in zip(frequencies, shapes, strict=True):
@@ -170,6 +173,30 @@ def test_the_tails_of_complex_modes_are_not_modes(seed):
     """Fitted as real modes, those tails explain enough of the residual to pass the first look."""
     session = ModalFitSession(_with_a_weak_mode(seed, 0.5, outside=0.5, reach=1.0))
     assert sorted(_loop(session)) == pytest.approx([200.0, 300.0, 306.0, 400.0], rel=2e-3)
+
+
+@pytest.mark.parametrize(('seed', 'noise'), [(4, 0.01), (1, 0.1)])
+def test_what_the_first_fit_of_a_close_pair_leaves_is_not_a_third_mode(seed, noise):
+    """Two complex modes a bandwidth apart. Each fit is a little off for the other, and what
+    they leave has a shape of its own; the measurement shows two modes there, not three."""
+    session = ModalFitSession(_with_a_weak_mode(seed, 1.0, noise, pair=0.6), complex_modes=True)
+    _loop(session)
+    beside = [mode['frequency'] for mode in session.modes if 280.0 < mode['frequency'] < 325.0]
+    assert beside == pytest.approx([300.0, 306.0], rel=3e-3)
+
+
+@pytest.mark.parametrize(('seed', 'references'), [(3, 1), (5, 1), (6, 2)])
+def test_close_modes_are_offered_with_few_references(seed, references):
+    """Three modes half a bandwidth apart. One or two references show no more than that many
+    modes at a peak, so once as many are fitted the count says nothing of the next."""
+    frf = _frf((35.0, 200.0, 202.0, 204.0, 330.0, 560.0), seed, 0.01)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof in DRIVES[:references]]
+    session = ModalFitSession(frf, records=records)
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(
+        [200.0, 202.0, 204.0, 330.0], rel=1e-3)
 
 
 def _shifted(seed, shift):

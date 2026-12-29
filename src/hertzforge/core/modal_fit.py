@@ -81,6 +81,14 @@ pole, was inspired by SMAC; its computations are not the ones here.
    Orlando, FL. Synthesize Modes And Correlate, which fits modes one
    at a time by correlating a trial root's synthesized response with
    the measured data.
+
+Counting the modes at a peak by the rank of its residue, which Find Mode
+does beside a fitted mode, is from the algorithm of mode isolation for
+several references.
+
+8. Allen, M. S., & Ginsberg, J. H. (2005). "Modal Identification of the
+   Z24 Bridge Using MIMO-AMI." *International Modal Analysis Conference*,
+   Orlando, FL.
 """
 
 from __future__ import annotations
@@ -1153,8 +1161,10 @@ class ModalFitSession:
         that is a mode, and return its (frequency, damping).
 
         A peak is taken for a mode when it holds `NEIGHBOR_FLOOR` of the
-        measurement at its line and a mode fitted there explains
-        `MODE_SHARE` of the residual around it (`_share_explained`). The
+        measurement at its line, a mode fitted there explains
+        `MODE_SHARE` of the residual around it (`_share_explained`), and
+        the confirmed modes beside it are fewer than the measurement shows
+        there (`_accounted_for`). The
         `FIND_TRIES` most prominent are tried in turn. When none is a
         mode, a weak one that shows no peak of its own is looked for among
         the tails of the others (`_weak_mode`). When there is
@@ -1226,7 +1236,8 @@ class ModalFitSession:
             for i in holding[:self.FIND_TRIES]:
                 tried = self.search(i)
                 if (self._share_explained(*tried) >= self.MODE_SHARE
-                        and self._beside_tails(i)[0] >= self.TAIL_SHARE):
+                        and self._beside_tails(i)[0] >= self.TAIL_SHARE
+                        and not self._accounted_for(*tried)):
                     found = tried
                     break
         else:
@@ -1458,6 +1469,54 @@ class ModalFitSession:
         before = float(np.sum(np.abs(self._indicated(residual) * root) ** 2))
         after = float(np.sum(np.abs(self._indicated(residual - term) * root) ** 2))
         return 1.0 - after / before if before > 0.0 else 0.0
+
+    #: the least size of a singular value of the residue at a peak, over the
+    #: largest, that counts as a mode there (`_accounted_for`). On simulated
+    #: FRFs of close modes, real and complex, a mode still to be fitted beside
+    #: fitted ones mostly gave 0.17 or more. What a fit left behind mostly gave
+    #: about 0.05, and under 0.18. At 0.17 more real modes were turned away
+    #: where twenty lay close, and at 0.08 more of what fits leave was offered.
+    COUNT_SHARE = 0.1
+
+    def _accounted_for(self, frequency: float, damping: float) -> bool:
+        """Whether the confirmed modes beside a peak are already as many as
+        the measurement shows there, so the peak is what their fits left.
+
+        The first mode fitted of a close pair is a little off, and
+        subtracting it leaves a peak with a shape of its own, which explains
+        itself well enough to pass for a mode. So the modes whose half-power
+        widths reach this one's are put back, and one pole is fitted to the
+        lines of the peak with a residue free to be any matrix. The residue
+        of one mode has rank one, so its singular values of `COUNT_SHARE` or
+        more count the modes. Counting modes at a peak by the rank of its
+        residue is from the algorithm of mode isolation (reference 8).
+
+        The count cannot pass the number of references or responses, so where
+        that many modes are confirmed it says nothing, and the answer is False.
+        Two modes much closer than a bandwidth whose shapes are nearly alike at
+        the references also count as one, so the second is not offered; the
+        cursor can still be put there by hand.
+        """
+        beside = [mode for mode in self.modes
+                  if abs(frequency - mode['frequency'])
+                  <= self._claim(mode) + damping * frequency]
+        if not beside or len(beside) >= min(len(self.responses), len(self.references)):
+            return False
+        nearest = int(np.argmin(np.abs(self.frequencies - frequency)))
+        reach = max(damping * frequency, 2.0 * self._spacing(nearest))
+        near = np.abs(self.frequencies - frequency) <= reach
+        near[nearest] = True
+        omega = self.omega[near]
+        shown = self.residual_matrix()[near].copy()
+        for mode in beside:
+            shown += np.einsum('fc,cjk->fjk', self._basis(mode, omega), self._mode_flat(mode))
+        if self._trust is not None:
+            shown *= self._trust[None, :, None]
+        basis = _stacked(self._basis({'frequency': frequency, 'damping': damping}, omega))
+        parts = np.linalg.lstsq(basis, _stacked(shown.reshape(len(omega), -1)), rcond=None)[0]
+        residue = parts[0] if len(parts) == 1 else parts[0] + 1j * parts[1]
+        sizes = np.linalg.svd(residue.reshape(shown.shape[1:]), compute_uv=False)
+        return int(np.count_nonzero(sizes >= self.COUNT_SHARE * sizes[0])) <= len(beside)
 
     #: how much of a residual peak's direction may lie in the confirmed
     #: modes' span before the peak is theirs. The threshold has to sit
