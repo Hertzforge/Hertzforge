@@ -9073,7 +9073,9 @@ class Project(dict):
             together, and a mode alone gets its pole searched and its
             shape fitted again there, kept where the CMIF over its band
             comes closer in height and shape
-            (`ModalFitSession.refine_residues`).
+            (`ModalFitSession.refine_residues`). With `at` left out, a
+            second mode hidden under a fitted one, as in a very close pair,
+            is then looked for, and the fit refined once more for each found.
         records : sequence of int, optional
             Fit these records only; the screen fits the records picked
             in the tree. Every record when omitted.
@@ -9138,6 +9140,11 @@ class Project(dict):
                         and session.suggest((low, high), modes_only=True) is None):
                     break
         for _ in range(int(refine)):
+            session.refine_residues()
+        # a mode hidden under a fitted one shows only once the fit is refined
+        while (at is None and refine and len(session.modes) < limit
+               and session.suggest_hidden((low, high)) is not None):
+            session.confirm()
             session.refine_residues()
         _scale_modes(session, scale_from)
         # an FRF estimated with an exponential window: each mode notes the

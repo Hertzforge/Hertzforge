@@ -97,9 +97,21 @@ measurement shows. It puts the fitted modes back, fits one pole there with a res
 have any rank, and counts the singular values of the residue that are at least a tenth of the
 largest. When the fitted modes are already that many, the peak is not offered. This count is
 also from the algorithm of mode isolation (Allen and Ginsberg, 2005). It needs more
-references than there are fitted modes at the peak. Two modes much closer than a bandwidth, with
-shapes nearly alike at the references, can count as one. When a mode is known to be there, put
-the cursor on it and confirm it by hand.
+references than there are fitted modes at the peak.
+
+Two modes much closer than a bandwidth, or one that the references barely excite beside one
+they excite well, can count as one, and the second then has no peak of its own. Use Refine and
+then Find Mode again. Once the fitted modes are refined, Find Mode also looks under each of
+them for a second mode. It fits the modes at the peak again as well as they can be fitted,
+with the second mode and without it, and offers the second mode when it takes out at least 0.8
+of what the others leave above the noise. Refine again after confirming it.
+
+A structure that changes a little during a test, from added mass or temperature, has one mode
+at slightly different frequencies in different records, and that leaves something under the
+mode too. It has the mode's own shape, or the same ratios between the references, and Find
+Mode leaves out what has either. A shift can still occasionally give a false mode. A real
+second mode that the references excite in the same ratios as the first is left out too. When
+one is known to be there, put the cursor on it and confirm it by hand.
 
 With one reference a close pair shows as one peak, and the count cannot tell a second mode
 there from what the fit of the first one left. Find Mode does not offer a second mode inside a
