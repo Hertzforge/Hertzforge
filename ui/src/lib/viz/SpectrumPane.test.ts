@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
+import { bandedView, LINES_ALPHA } from './bandView';
+import { PAIR_COLORS } from './roles';
 import SpectrumPane from './SpectrumPane.svelte';
 import type { SpectrumView } from '$lib/protocol/types';
 
@@ -34,6 +36,21 @@ describe('what a legend says of its curves', () => {
 	it('offers to list all only where some are not listed', () => {
 		expect(drawn(24, 'reference')).not.toContain('spectrum-legend-all');
 		expect(drawn(24, 'measured')).toContain('spectrum-legend-all');
+	});
+});
+
+describe('one density on its bands', () => {
+	it('is drawn with its own lines faint behind it, and not as a comparison of two', () => {
+		const lines = [10, 12, 14, 16];
+		const density = { name: '101X+', role: 'measured', x: lines, y: [1, 9, 1, 1], shape: 'steps', edges: [9, 11, 13, 15, 17], octave: [[5, 1]] };
+		const alone = { ...view, series: [density], octave: { default: 6, widths: [{ per_octave: 6, x: [10.6, 14.2], edges: [8.9, 12.6, 17.8] }] } } as unknown as SpectrumView;
+		const drawn = bandedView(alone);
+		expect(drawn.lines).toBe(1);
+		const html = render(SpectrumPane as never, { props: { view: drawn.view, styles: [undefined, { alpha: LINES_ALPHA }] } as never }).body;
+		// the legend lists the density alone, in its role's color and neither of a comparison's
+		expect(html).toContain('101X+');
+		expect(html).not.toContain('101X+ (lines)');
+		expect(PAIR_COLORS.filter((c) => html.includes(c))).toEqual([]);
 	});
 });
 

@@ -103,15 +103,16 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * color dashed and draws just above it. A plot of two lines alone, one following the other, is
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
  * `follows` that names no such series is ignored. A `color` the service sends replaces the role's,
- * and a `dash` its line style.
+ * and a `dash` its line style. `behind` says which are drawn faint behind the others (a density's
+ * own lines behind its bands): one of those is the measurement again, and no comparison.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[], behind: (index: number) => boolean = () => false): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
 	// ordinary curves never share a color
 	const isFollower = (s: Pick<Series, 'follows'>, i: number) => s.follows !== undefined && s.follows < i;
-	if (series.length === 2 && series[1].follows === 0 && !series[0].color && !series[1].color) {
+	if (series.length === 2 && series[1].follows === 0 && !behind(1) && !series[0].color && !series[1].color) {
 		const style = ROLE_STYLES[series[0].role] ?? ROLE_STYLES.other;
 		return [
 			{ style, colorVar: roleColorVar(series[0].role, 0), color: PAIR_COLORS[0], follows: false },

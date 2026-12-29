@@ -273,7 +273,7 @@
 	 * then the caller's looks, which keep a dash or a marker beside any color they give.
 	 */
 	const styled = $derived.by(() => {
-		const looks = seriesLooks(view.series);
+		const looks = seriesLooks(view.series, (i) => styles[i]?.alpha !== undefined);
 		return view.series.map((s, i) => {
 			const look = looks[i];
 			const o = styles[i];
