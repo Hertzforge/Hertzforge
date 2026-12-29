@@ -8444,6 +8444,47 @@ def main() -> None:
         'a4': ('u32', [3], [3, 1, 4]),
     })
 
+    # limits that say which side of them is out, under names that do not say it or say it of
+    # something else: a two-sided band, and a mode's half-power band, which is no limit
+    write('response_spectrum_limits', {
+        'type': 'response', 'id': 33,
+        'result': {'views': [
+            {'view': 'spectrum', 'title': 'Kurtosis by frame, 1 outside its band',
+             'x': {'label': 'Time', 'unit': 's', 'scale': 'linear'},
+             'y': {'label': 'Kurtosis', 'unit': None, 'scale': 'linear'},
+             'series': [
+                 {'name': 'kurtosis', 'role': 'measured', 'x': {'$array': 'a0'},
+                  'y': {'$array': 'a1'}},
+                 {'name': 'band', 'role': 'tolerance', 'x': {'$array': 'a2'},
+                  'y': {'$array': 'a3'}, 'limit_side': 'lower'},
+                 {'name': 'band, above', 'role': 'tolerance', 'x': {'$array': 'a4'},
+                  'y': {'$array': 'a5'}, 'limit_side': 'upper'}]},
+            {'view': 'spectrum', 'title': 'Tone 1: 1 pass through 1 mode, 0 too fast',
+             'x': {'label': 'Time', 'unit': 's', 'scale': 'linear'},
+             'y': {'label': 'Frequency', 'unit': 'Hz', 'scale': 'log'},
+             'series': [
+                 {'name': 'Tone 1 sweep', 'role': 'measured', 'x': {'$array': 'a6'},
+                  'y': {'$array': 'a7'}},
+                 {'name': '100 Hz, Q 25: half-power band, lower', 'role': 'tolerance',
+                  'x': {'$array': 'a8'}, 'y': {'$array': 'a9'}, 'limit_side': 'none'},
+                 {'name': '100 Hz, Q 25: half-power band, upper', 'role': 'tolerance',
+                  'x': {'$array': 'a10'}, 'y': {'$array': 'a11'}, 'limit_side': 'none'}]},
+        ]},
+    }, {
+        'a0': ('f64', [4], [0.5, 1.5, 2.5, 3.5]),
+        'a1': ('f64', [4], [3.0, 3.25, 4.5, 2.75]),
+        'a2': ('f64', [2], [0.5, 3.5]),
+        'a3': ('f64', [2], [2.5, 2.5]),
+        'a4': ('f64', [2], [0.5, 3.5]),
+        'a5': ('f64', [2], [3.5, 3.5]),
+        'a6': ('f64', [3], [0.0, 30.0, 60.0]),
+        'a7': ('f64', [3], [50.0, 100.0, 200.0]),
+        'a8': ('f64', [2], [0.0, 60.0]),
+        'a9': ('f64', [2], [98.0, 98.0]),
+        'a10': ('f64', [2], [0.0, 60.0]),
+        'a11': ('f64', [2], [102.0, 102.0]),
+    })
+
     # a thinned trace marked with the request that drew it, which a zoomed plot sends again
     # with its span (`request_op_run_span`)
     write('response_spectrum_span', {
@@ -8564,7 +8605,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '2.0', 'working_s': 2.0}) + '\n')
+         'interface': '2.1', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

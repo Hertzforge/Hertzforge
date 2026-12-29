@@ -129,6 +129,12 @@ export interface Series {
 	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
 	dash?: number[];
 	dash_name?: string;
+	/**
+	 * Which side of a `tolerance` or `abort` curve is out of limits, and shaded: above an `upper` limit,
+	 * below a `lower` one, and neither for `none`, a band that is no limit. Absent, its name says
+	 * (`limitSide`).
+	 */
+	limit_side?: 'upper' | 'lower' | 'none';
 }
 
 /** One width of octave bands a run's spectrum is sent on. */
@@ -162,7 +168,7 @@ export interface SpectrumView {
 	handles?: SpectrumHandle[];
 	/** Sets of series shown one at a time, chosen from a list: a channel each, say. */
 	groups?: SeriesGroup[];
-	/** Zones shaded behind the curves, each between two edges at `x` (null: the plot's edge on that side): past a warning limit, over or under an abort. */
+	/** Zones shaded behind the curves, each between two edges at `x` (null: the plot's edge on that side): past an alarm limit, over or under an abort. */
 	bands?: { kind: 'warning' | 'over' | 'under'; x: (number | null)[]; lower: (number | null)[] | null; upper: (number | null)[] | null }[];
 	/** The legend's lines for the zones and marks: a code (`warning`, `above`, `below`, `exceed_over`, `exceed_under`) and its words. */
 	key?: [string, string][];
@@ -1127,7 +1133,7 @@ export interface Shown {
 	/** Which of the bar's choices this selection takes. */
 	offers?: {
 		flat: boolean;
-		/** An object with warning and abort limits, which the 2-D plot draws or leaves off (`prefs.limits`). */
+		/** An object with alarm and abort limits, which the 2-D plot draws or leaves off (`prefs.limits`). */
 		limits: boolean;
 		complex: boolean;
 		projection: boolean;
@@ -1162,7 +1168,7 @@ export interface ShowPrefs {
 	line?: number | null;
 	/** Two shape sets on two geometries: animate the second projected onto the first's geometry. */
 	projection: boolean;
-	/** The warning and abort limits of a specification, drawn on its 2-D plot. */
+	/** The alarm and abort limits of a specification, drawn on its 2-D plot. */
 	limits: boolean;
 	/** Where and in what form a lone shape set's values are read. */
 	values_dofs: string;

@@ -171,8 +171,9 @@ def _statistics_plots(data: Any, record: int, stats: Any, unit: str | None,
     by_frame = v.spectrum(f'Kurtosis by frame, {stats.frames_outside} outside its band',
                           v.axis('Time', 's', 'linear'), v.axis('Kurtosis', None, 'linear'),
                           [v.series('kurtosis', 'measured', *v.drawable_points(frames, kurtosis)),
-                           v.series('band', 'tolerance', ends, np.full(2, low)),
-                           v.series('band, above', 'tolerance', ends, np.full(2, high))],
+                           v.sided(v.series('band', 'tolerance', ends, np.full(2, low)), 'lower'),
+                           v.sided(v.series('band, above', 'tolerance', ends, np.full(2, high)),
+                                   'upper')],
                           link='time')
     return [trace, shape, by_frame]
 

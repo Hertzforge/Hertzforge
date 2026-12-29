@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView } from '$lib/protocol/types';
+import { decodeFrame } from '$lib/protocol/codec';
 import type { SeriesOverride } from './paneOptions';
+import { seriesLooks } from './roles';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { growsWithRun, limitKey, limitLook, limitZones, levelLook, SPEC_LEVEL, LIMIT_LOOKS, marksApart, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
@@ -55,6 +57,25 @@ describe('a run plot in the report look', () => {
 		const { zones } = limitZones([stepped('Control', 'measured', 1), high, low]);
 		expect(zones.find((z) => z.kind === 'over')?.lower?.[0]).toBe(4);
 		expect(zones.find((z) => z.kind === 'under')?.upper?.[0]).toBe(0.2);
+	});
+
+	it('shades the side the service says a limit is on, whatever its name, and nothing by a band that is no limit', () => {
+		// the frame the analysis service's kurtosis by frame and sweep rate are pinned by
+		const { result } = decodeFrame(readFileSync(resolve('../schema/golden/response_spectrum_limits.bin'))) as unknown as { result: { views: SpectrumView[] } };
+		const [kurtosis, sweep] = result.views;
+		expect(limitZones(kurtosis.series).zones).toEqual([
+			{ kind: 'warning', x: [0.5, 3.5], lower: [3.5, 3.5], upper: null },
+			{ kind: 'warning', x: [0.5, 3.5], lower: null, upper: [2.5, 2.5] }
+		]);
+		expect(sweep.series.map((s) => s.name).filter((n) => n.endsWith('upper') || n.endsWith('lower'))).toHaveLength(2);
+		expect(limitZones(sweep.series)).toEqual({ zones: [], limits: [] });
+		// with nothing shaded the plot keeps its own lines, the band's among them
+		expect(limitLook(sweep).view).toBe(sweep);
+	});
+
+	it('colors an abort line by the side it is said to be on', () => {
+		const line = (limit_side?: Series['limit_side']) => seriesLooks([{ ...stepped('stop, below', 'abort', 1), limit_side }])[0].colorVar;
+		expect([line('lower'), line('upper'), line('none'), line()]).toEqual(['--series-abort-low', '--series-abort', '--series-abort', '--series-abort-low']);
 	});
 
 	it('leaves the limits as lines on a plot of several channels, whose names are told apart', () => {

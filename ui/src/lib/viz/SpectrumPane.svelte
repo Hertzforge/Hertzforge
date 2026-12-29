@@ -31,7 +31,7 @@
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
-	import { limitKey, MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount } from './runLook';
+	import { limitKey, MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount, zoneRuns } from './runLook';
 	import { markerIndices, minorSplits, panBy, PLOT_KEYS_SAID, plotKey, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, roleWords, seriesLooks, type MarkerShape } from './roles';
 	import { widthName } from './bandView';
@@ -270,10 +270,10 @@
 
 	/**
 	 * Per-series style, with measured series stepping through the blue family and followers dashed;
-	 * then the caller's looks, which keep a dash or a marker beside any colour they give.
+	 * then the caller's looks, which keep a dash or a marker beside any color they give.
 	 */
 	const styled = $derived.by(() => {
-		const looks = seriesLooks(view.series);
+		const looks = seriesLooks(view.series, (i) => styles[i]?.alpha !== undefined);
 		return view.series.map((s, i) => {
 			const look = looks[i];
 			const o = styles[i];
@@ -971,22 +971,9 @@
 	function fillBand(u: uPlot, band: NonNullable<SpectrumView['bands']>[number], alpha: number) {
 		const ctx = u.ctx;
 		const { top, height } = u.bbox;
-		const usable = (values: (number | null)[] | null, i: number) => {
-			if (!values) return true;
-			const value = values[i];
-			return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
-		};
-		const runs: number[][] = [];
-		let run: number[] = [];
-		band.x.forEach((x, i) => {
-			if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
-			else if (run.length) (runs.push(run), (run = []));
-		});
-		if (run.length) runs.push(run);
 		const at = (values: (number | null)[] | null, i: number, fallback: number) =>
 			values ? u.valToPos(values[i] as number, 'y', true) : fallback;
-		for (const indices of runs) {
-			if (indices.length < 2) continue;
+		for (const indices of zoneRuns(band, logX, logY)) {
 			ctx.beginPath();
 			indices.forEach((i, k) => {
 				const x = u.valToPos(band.x[i] as number, 'x', true);
@@ -2016,7 +2003,7 @@
 			<button role="radio" aria-checked={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
 		</div>
 		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
-		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
+		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; it changes nothing the run is judged on" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
 			{#each bandWidths as n (n)}
 				<option value={n}>{widthName(n)}</option>
 			{/each}

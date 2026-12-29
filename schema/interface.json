@@ -7809,7 +7809,7 @@
     ]
   },
   "analysis": {
-    "interface": "2.0",
+    "interface": "2.1",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"

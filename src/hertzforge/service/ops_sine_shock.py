@@ -407,8 +407,8 @@ def frequency_check(project: Any, params: dict[str, Any]) -> list[dict]:
     f = check.specified
     band = 100.0 * check.allowed / f
     lines = [v.series(dof, 'measured', f[judged], relative[judged]),
-             v.series(f'band {check.band_words()}', 'tolerance', f, band),
-             v.series('band, below', 'tolerance', f, -band)]
+             v.sided(v.series(f'band {check.band_words()}', 'tolerance', f, band), 'upper'),
+             v.sided(v.series('band, below', 'tolerance', f, -band), 'lower')]
     view = v.spectrum(f'Frequency error of {tone} on {dof}', v.axis('Frequency', 'Hz', 'log'),
                       v.axis('Frequency error', '%', 'linear'), lines, link='frequency')
     return [view, v.reading(f'Frequency of {name}, {tone}, {dof}', rows)]
@@ -767,8 +767,8 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
         speed += [_flat('velocity rating', 'abort', t0, t1, rating.velocity),
                   _flat('velocity rating, down', 'abort', t0, t1, -rating.velocity)]
     if rating.room is not None:
-        travel += [_flat('stop', 'abort', t0, t1, rating.room),
-                   _flat('stop, below', 'abort', t0, t1, -rating.room)]
+        travel += [v.sided(_flat('stop', 'abort', t0, t1, rating.room), 'upper'),
+                   v.sided(_flat('stop, below', 'abort', t0, t1, -rating.room), 'lower')]
     velocity = v.spectrum(
         f'peak velocity{" with the body" * reading.counts_body} '
         f'{amount(reading.relative_velocity, "velocity", us)}', v.axis('Time', 's', 'linear'),
@@ -872,8 +872,10 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     travel = v.spectrum(title, v.axis('Time', 's', 'linear'), v.axis(counted.capitalize(), 'm',
                                                                      'linear'),
                         [v.series(counted, 'measured', *_trace(t, case.travel)),
-                         _flat('stop', 'abort', float(t[0]), float(t[-1]), room),
-                         _flat('stop, below', 'abort', float(t[0]), float(t[-1]), -room)])
+                         v.sided(_flat('stop', 'abort', float(t[0]), float(t[-1]), room),
+                                 'upper'),
+                         v.sided(_flat('stop, below', 'abort', float(t[0]), float(t[-1]), -room),
+                                 'lower')])
     x = np.array([c.cutoff for c in fit.cases])
     cut = v.axis('Cutoff', 'Hz', 'linear')
     sweep = [
@@ -1284,8 +1286,9 @@ def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
         v.axis('Frequency', 'Hz', 'log'),
         [*([v.series("the record's ridge", 'measured', ridge_t, ridge)] if ridge_t.size else []),
          _positive('drive', 'drive', *_trace(t, drive)),
-         _positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)),
-         _positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge))],
+         # the filter's edges, which the record may lie outside of: no limit
+         v.sided(_positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)), 'none'),
+         v.sided(_positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge)), 'none')],
         link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
     around = np.geomspace(max(drive[k] - 4.0 * width[k], drive[k] / 8.0, 1e-3),
                           drive[k] + 4.0 * width[k], 400)
