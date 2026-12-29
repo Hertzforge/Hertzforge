@@ -1382,7 +1382,7 @@ def test_a_silent_record_still_draws_beside_the_other(validate):
     assert stage['records'] == ['Run 1: 1X+', 'Silent: 1X+']
 
 
-def test_the_action_table_names_the_view_picks_make(validate):
+def test_the_action_table_names_the_view_picks_make():
     from hertzforge.service import action_table
 
     held = _runs()

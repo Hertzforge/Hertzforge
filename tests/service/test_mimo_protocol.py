@@ -230,7 +230,7 @@ def test_a_decimated_series_is_an_envelope(validate):
     _refused(validate, {**series, 'y_min': [1, 2]}, 'series')
 
 
-def test_a_rigid_body_answer_shares_the_spare_readings(validate):
+def test_a_rigid_body_answer_shares_the_spare_readings():
     """Seven sensors, six degrees of freedom: the check shares sum to one spare reading."""
     result = _text('response_mimo_random_reference_build_rigid_body')['result']
     assert result['ok'] is True

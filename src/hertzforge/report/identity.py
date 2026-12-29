@@ -54,10 +54,6 @@ from ..core import acts
 #: the feature's key in `report.features`
 FEATURE = 'report_identity'
 
-#: a report's status: a draft (including an amendment being prepared),
-#: issued, or an issued amendment
-STATUSES = ('draft', 'issued', 'amended')
-
 #: the statement on the first page while `full_only` is on (the default)
 FULL_ONLY = ('This report shall not be reproduced except in full without '
              'the written approval of the laboratory.')

@@ -188,7 +188,7 @@ CHANGES_NOTHING = KEEPS_DRAWINGS | {
 SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
                    'project.plan_specifications', 'project.compare_revisions'})
 
-#: the requests that can bring objects into the project, after which what the action
+#: the requests that bring in a project or a file's objects, after which what the action
 #: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed
 #: the project reads ahead too (`Connection.project_op`)
 READS_AHEAD = frozenset({'project.claim', 'project.open', 'project.import'})
@@ -205,7 +205,7 @@ MAX_INCOMING = 16 * 2**20
 #: is done, so a first import inside a worker thread stalls the event loop
 #: with it: 5.1 s once, opening the first file. Imported here, the cost is
 #: paid at startup, before anyone is waiting on the loop.
-#: tests/test_server.py fails if a session still imports one of these
+#: tests/service/test_server.py fails if a session still imports one of these
 #: packages for the first time, and names it.
 #:
 #: Listed module by module, as the readers and operations reach them, not

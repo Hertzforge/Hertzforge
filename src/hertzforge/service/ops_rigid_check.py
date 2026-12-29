@@ -26,13 +26,12 @@ from hertzforge.core.rigid_check import (
     TURNS_LITTLE,
     lowest_edge,
 )
-from hertzforge.drawing.theme import VIRIDIS
 
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_motion import singular_values
 from .ops_project import RECORDS, _source, picked_records
-from .ops_time_compare import STRAC_SPAN, UNSCORED, _hex, _viridis, comparison_views
+from .ops_time_compare import STRAC_SPAN, UNSCORED, _legend, _viridis, comparison_views
 from .protocol import core_refusals
 
 OP = 'project.rigid_body_check'
@@ -137,8 +136,7 @@ def _stage(project: Any, check: Any, name: str, on: str, color: str, picked: int
                                  param='station',
                                  values=[0 if one.station is None else one.station + 1
                                          for one, _hit in shown])
-    view['legend'] = {'title': label, 'low': float(low), 'high': float(high),
-                      'colors': [_hex(rgb) for rgb in VIRIDIS]}
+    view['legend'] = _legend(label, low, high)
     count = int(judged.sum())
     said = (f'{count} of {len(shown)} channels judged, colored by {label}: {low:.3g} purple, '
             f'{high:.3g} yellow, the worst')

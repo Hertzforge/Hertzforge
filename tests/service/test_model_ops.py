@@ -104,7 +104,7 @@ def test_the_element_groups_table_lists_each_group(validate):
     assert named[1]['Material'] == '' and named[1]['Thickness [m]'] == ''
 
 
-def test_merging_element_groups_keeps_the_first(validate):
+def test_merging_element_groups_keeps_the_first():
     project = _parts()
     with pytest.raises(ProtocolError, match='differ in material, thickness or section'):
         run(project, 'project.merge_element_groups', geometry='Plate', groups='1, 2')
@@ -173,7 +173,7 @@ def test_merge_marks_the_places_and_a_click_leaves_one_out(validate):
     assert project['geometry'].num_nodes == before - 3, 'one place of four left out'
 
 
-def test_merge_leaves_every_place_out_with_all(validate):
+def test_merge_leaves_every_place_out_with_all():
     project = _apart()
     before = project['geometry'].num_nodes
     _reading, view = run(project, 'project.merge_coincident_nodes', left_out='all')

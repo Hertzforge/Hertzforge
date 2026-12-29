@@ -596,7 +596,7 @@ def _band_handles(name: str, draft: Any, drawn: int, key: str, series: int,
 def _spec_views(project: Any, name: str, draft: Any, drawn: int, said: str,
                 channels: str = '') -> list[dict]:
     """The specification drawn (each channel's target, and the drawn
-    channel's warning and abort limits), its breakpoint table, and a reading of the sheet."""
+    channel's alarm and abort limits), its breakpoint table, and a reading of the sheet."""
     from hertzforge.core.author import band_notes
 
     spec = project[name]
@@ -698,7 +698,7 @@ def create_specification(project: Any, params: Resolved) -> list[dict]:
     .at_control_channels`) or at picked rows whatever their role
     (`at_rows`), filled in, and written beside the table
     (`Project.author_specification`). Left blank, the sheet is the starter: a flat
-    line from 20 to 2000 Hz at one SI unit of density, ±3 dB warning and
+    line from 20 to 2000 Hz at one SI unit of density, ±3 dB alarm and
     ±6 dB abort, no cross term stated. In a derivation it is a step, which
     says who chose each value.
 

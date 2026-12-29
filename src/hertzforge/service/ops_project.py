@@ -72,7 +72,7 @@ def plot(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.plot`: chosen records of a data object as curves on one
     plot, a density drawn flat across its bins (`_curve`). Records of another
     quantity than the first are left out, since they do not share an axis; the
-    view's title says how many. With `limits`, the warning and abort limits of
+    view's title says how many. With `limits`, the alarm and abort limits of
     an object that carries them follow its records (`_limit_lines`)."""
     import hertzforge as hz
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
@@ -123,12 +123,11 @@ def _curve(name: str, role: Any, data: Any, x: np.ndarray, y: np.ndarray,
             first, last = drawn[[0, -1]]
             values, edges = values[first:last + 1], edges[first:last + 2]
         return v.series(name, role, 0.5 * (edges[:-1] + edges[1:]), values, 'steps', edges)
-    kept = np.isfinite(x) & np.isfinite(y)
-    return v.series(name, role, x[kept], y[kept])
+    return v.drawable(name, role, x, y)
 
 
 def _limit_lines(data: Any, records: list[int], project: Any = None, of: str = '') -> list[dict]:
-    """The warning and abort limits of the records drawn, for an object that carries
+    """The alarm and abort limits of the records drawn, for an object that carries
     them (a specification): each drawn the way the specification is, as the object its
     `limit` returns, and named by its record when more than one is drawn. A record with
     no limit (not a control channel) adds no curve. The limits a derivation made with nobody

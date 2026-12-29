@@ -186,9 +186,7 @@ def _overload_trace(history: Any, channel: Any, title: str) -> dict:
 
     arrays = waterfall_arrays(history, [channel.record], unit_system=hz.SI,
                               exponents=False, component='real')
-    x, y = arrays['curves'][0]
-    kept = np.isfinite(x) & np.isfinite(y)
-    x, y = x[kept], y[kept]
+    x, y = v.drawable_points(*arrays['curves'][0])
     lines = [v.series(channel.label, 'measured', x, y)]
     ends = np.array([x[0], x[-1]]) if x.size else np.zeros(2)
     if channel.has_range:
@@ -318,11 +316,18 @@ def half_power(project: Any, params: dict[str, Any]) -> list[dict]:
             raise refused(f'the band runs from {low:g} Hz to {high:g} Hz: its top is above its '
                           'bottom')
         within = (low, high if high > 0.0 else float(f[-1]))
+    dof = str(data.response_dof[row]) if hasattr(data, 'response_dof') else f'record {row + 1}'
+    if not np.isfinite(m).any():
+        raise refused(f'{name}, {dof} has no finite value, so there is no peak to read')
+    if not np.nanmax(m) > 0.0:
+        raise refused(f'{name}, {dof} is zero at every line, so there is no peak to read')
     near = float(params['near']) or float(f[int(np.nanargmax(m))])
     with core_refusals(), warnings.catch_warnings():
         warnings.simplefilter('ignore')
         reading = read_half_power(f, m, near, within=within)
-    dof = str(data.response_dof[row]) if hasattr(data, 'response_dof') else f'record {row + 1}'
+    if not reading.height > 0.0:
+        raise refused(f'{name}, {dof} is zero at {reading.frequency:.4g} Hz, so there is no peak '
+                      'to read there')
     dims = getattr(data, 'ordinate_dim', None)
     unit = unit_text(str(dims[row])) if dims is not None else None
     level = reading.level

@@ -695,6 +695,18 @@ def _decimate(x, y, budget=None):
     return _compacted(cx), _compacted(cy)
 
 
+def _decimate_steps(x, y, edges, budget):
+    """`_decimate` for a density, drawn flat across its bins: (x, y, edges)
+    of the bins that keep its extremes, each running to the next one kept.
+    The edges are in whatever `edges` is in, hertz or decades."""
+    from ..decimate import kept_edges, shared_peak_indices
+
+    y = np.asarray(y, dtype=float)
+    keep = shared_peak_indices(y[np.newaxis], budget)
+    return (_compacted(np.asarray(x)[keep]), _compacted(y[keep]),
+            kept_edges(edges, keep))
+
+
 _REFERENCE = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
 
 
@@ -2591,13 +2603,9 @@ def _plot_block(block, source, objects, us):
         if full_edges is not None and len(law_x) > limit:
             # a density thinned stays flat across its bins: the bins that
             # keep its extremes, each drawn out to the next one kept
-            # (`decimate.kept_edges`), with edges of its own
-            from ..decimate import kept_edges, shared_peak_indices
-
-            keep = shared_peak_indices(np.asarray(y, dtype=float)[np.newaxis], limit)
-            cx = _compacted(np.asarray(law_x)[keep])
-            cy = _compacted(np.asarray(y, dtype=float)[keep])
-            stepped_edges = _finite(_decades(kept_edges(full_edges, keep), logx))
+            # (`_decimate_steps`), with edges of its own
+            cx, cy, kept = _decimate_steps(law_x, y, full_edges, limit)
+            stepped_edges = _finite(_decades(kept, logx))
         else:
             cx, cy = _decimate(law_x, np.asarray(y, dtype=float), budget)
         thinned_from = max(thinned_from, len(law_x))
@@ -2609,7 +2617,7 @@ def _plot_block(block, source, objects, us):
         # is a geometric mean, so the rounded copy of the *same* grid
         # compared unequal. The curve then carried an `x` and no
         # `edges`, and the page reads that as "on its own grid, edges
-        # unknown" — which dropped the warning and abort zones off
+        # unknown" — which dropped the alarm and abort zones off
         # their steps (Brandon, 2026-09-21). Compared like with like.
         curves.append({'label': source.record_label(i),
                        'x': (_finite(_decades(cx, logx))
@@ -3090,7 +3098,7 @@ def _overlay_block(block, objects, us, object_groups=None):
 
 
 #: the zones a response must not be in, as the app shades them: between
-#: warning and abort in warm, past abort in hot, read the same way above
+#: alarm and abort in warm, past abort in hot, read the same way above
 #: the target and below it. `None` means the edge of the plot — the zone
 #: past abort has no far side.
 LIMIT_ZONES = (
