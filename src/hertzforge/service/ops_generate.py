@@ -583,8 +583,10 @@ def sweep_rate(project: Any, params: dict[str, Any]) -> list[dict]:
         banded.add(key)
         role = 'abort' if key in rushed else 'tolerance'
         for side, edge in zip(('lower', 'upper'), half_power_band(*key), strict=True):
-            lines.append(_flat(f'{check.frequency:g} Hz, Q {check.q:g}: half-power band, {side}',
-                               role, t0, t1, edge))
+            # the band is where the mode responds, not a limit the sweep must stay inside
+            lines.append(v.sided(
+                _flat(f'{check.frequency:g} Hz, Q {check.q:g}: half-power band, {side}', role,
+                      t0, t1, edge), 'none'))
     for check in checks:
         inside = np.linspace(check.start, check.start + check.seconds, CROSSING_POINTS)
         lines.append(v.series(

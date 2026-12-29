@@ -129,6 +129,12 @@ export interface Series {
 	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
 	dash?: number[];
 	dash_name?: string;
+	/**
+	 * Which side of a `tolerance` or `abort` curve is out of limits, and shaded: above an `upper` limit,
+	 * below a `lower` one, and neither for `none`, a band that is no limit. Absent, its name says
+	 * (`limitSide`).
+	 */
+	limit_side?: 'upper' | 'lower' | 'none';
 }
 
 /** One width of octave bands a run's spectrum is sent on. */

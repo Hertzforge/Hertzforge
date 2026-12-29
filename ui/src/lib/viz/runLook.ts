@@ -121,10 +121,10 @@ const sameX = (a: number[], b: number[]) => a.length === b.length && a.every((v,
  * The zones a view's alarm (`tolerance`) and abort lines bound, and the indices of the lines
  * that bound them. Each record's limits are paired among themselves: a plot of several
  * records names each limit after its record ("101X+/101X+: Alarm, upper"), and the part before
- * the last ": " says whose it is. A pair is read by its names' ends, high and low. The alarm
- * zones run from each alarm line to its abort line, or to the plot's edge where there is no
- * abort line; the abort zones from each abort line to the plot's edge. A line whose points do
- * not match the other edge of its zone, or that its record has two of, bounds none.
+ * the last ": " says whose it is. `limitSide` says which of them are high, which low and which
+ * no limit. The alarm zones run from each alarm line to its abort line, or to the plot's edge where
+ * there is no abort line; the abort zones from each abort line to the plot's edge. A line whose
+ * points do not match the other edge of its zone, or that its record has two of, bounds none.
  */
 export function limitZones(series: readonly Series[]): { zones: Zone[]; limits: number[] } {
 	const owners = new Map<string, number[]>();

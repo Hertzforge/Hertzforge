@@ -690,8 +690,9 @@ def signature(project: Any, params: dict[str, Any]) -> list[dict]:
         f_low, f_high, h_low, h_high = shift.box()
         role = 'tolerance' if shift.mode.counts else 'other'
         for edge, height in (('upper', h_high), ('lower', h_low)):
-            lines.append(v.series(f'{shift.mode.label()} window, {edge}', role,
-                                  [f_low, f_high], [height, height]))
+            # the box the peak must land in, not a limit on the curve, whose flanks leave it
+            lines.append(v.sided(v.series(f'{shift.mode.label()} window, {edge}', role,
+                                          [f_low, f_high], [height, height]), 'none'))
         status = {True: 'pass', False: 'fail', None: 'info'}[shift.passed]
         rows.append(v.row(shift.mode.label(), shift.describe(), None, status))
         rows.append(v.row(f'{shift.mode.label()}: frequency shift', _db(shift.frequency_shift),

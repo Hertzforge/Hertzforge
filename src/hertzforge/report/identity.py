@@ -411,9 +411,10 @@ _OFFSET = 0.1234567
 _FLOOR = 1e-9
 
 #: how a view or a page is drawn rather than what it says, out of `content_hash`: a line's dash,
-#: a plot's height, the legend of small plots, and the block of the report a page block came from
+#: the side of a limit that is shaded, a plot's height, the legend of small plots, and the block
+#: of the report a page block came from
 _BLOCK_STYLE = ('block', 'index', 'short', 'panels')
-_VIEW_STYLE = ('dash', 'dash_name')
+_VIEW_STYLE = ('dash', 'dash_name', 'limit_side')
 #: and what the core's own page is told to draw with
 _PAGE_STYLE = ('edit', 'fill', 'theme', 'viridis', 'marks_color', 'curve_width', 'curve_colors')
 _CORE_DATA = '<script id="data" type="application/json">'

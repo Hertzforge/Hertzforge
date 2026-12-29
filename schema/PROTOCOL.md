@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.6` and the analysis service `2.0`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `2.1`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -255,7 +255,8 @@ catalog may declare, the optional member `element_map` of a `shape3d`, the opera
 The analysis service's `2.0` added the operation `project.align_layout` and took out of
 `project.geometry_from_motion` the params that moved to it: `known`, `model`, `slides`, `x`, `y`, `z`,
 `seen`, `handle` and `slide_by`. An `op.run` that names one of them is refused. Infer Geometry reads the
-signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes.
+signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes. Its
+`2.1` added the optional member `limit_side` to a curve of a `spectrum` view.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -367,7 +368,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "unit":"g²/Hz"}],
+            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "limit_side":"upper"|"lower"|"none",
+            "unit":"g²/Hz"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -456,6 +458,13 @@ solid, so the two differ in lightness as well as hue and read apart with any col
 instead of its role's, and `dash_name` says the pattern in words for the legend. An article model's
 levels in a report are sent this way, one pattern a level, so they are told apart without color, and
 so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report.
+
+`limit_side` (optional) says which side of a `tolerance` or `abort` curve is out of limits, which
+is the side the shell shades: above an `upper` limit, below a `lower` one, and neither side of a
+curve that says `none`, which marks a band that is no limit on what is drawn (a mode's half-power
+band across a sweep). A curve sent without it is read by its name: "high", "upper" or "above" at
+its end is an upper limit, "low", "lower" or "below" a lower one, and any other name is shaded on
+neither side. The control service names its limits this way.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:

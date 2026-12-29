@@ -38,19 +38,21 @@ export const ROLE_STYLES: Record<Role, RoleStyle> = {
 const MEASURED_VARIANTS = ['--series-measured', '--series-measured-2', '--series-measured-3'];
 
 /**
- * Which side of its line a limit is, from its name: the control service names its lines
- * "... high" and "... low", the analysis service "..., upper" and "..., lower", and a level
- * crossed downward "... below". Null when the name says neither.
+ * Which side of its line a limit is: what the service says (`limit_side`), else what its name
+ * does: the control service names its lines "... high" and "... low", the analysis service
+ * "..., upper" and "..., lower", and a level crossed downward "... below". Null for a line said to
+ * be no limit, and when the name says neither.
  */
-export function limitSide(s: Pick<Series, 'name'>): 'high' | 'low' | null {
+export function limitSide(s: Pick<Series, 'name' | 'limit_side'>): 'high' | 'low' | null {
+	if (s.limit_side) return s.limit_side === 'upper' ? 'high' : s.limit_side === 'lower' ? 'low' : null;
 	const name = s.name.trim().toLowerCase();
 	if (['high', 'upper', 'above'].some((w) => name.endsWith(` ${w}`))) return 'high';
 	return ['low', 'lower', 'below'].some((w) => name.endsWith(` ${w}`)) ? 'low' : null;
 }
 
 /** A lower abort line is drawn in the color of the zone below it, as the zone is shaded. */
-function limitColorVar(s: Pick<Series, 'role'> & { name?: string }, nth: number): string {
-	return s.role === 'abort' && limitSide({ name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
+function limitColorVar(s: Pick<Series, 'role' | 'limit_side'> & { name?: string }, nth: number): string {
+	return s.role === 'abort' && limitSide({ ...s, name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
 }
 
 /** What a line is, in words: its role, or for one no role is known for, only that it is a line. */
@@ -106,7 +108,7 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * and a `dash` its line style. `behind` says which are drawn faint behind the others (a density's
  * own lines behind its bands): one of those is the measurement again, and no comparison.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[], behind: (index: number) => boolean = () => false): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name' | 'limit_side'> & { name?: string })[], behind: (index: number) => boolean = () => false): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
