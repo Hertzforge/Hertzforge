@@ -2416,16 +2416,6 @@ DATA.blocks.forEach(block => {
   if (block.kind === 'text') {
     const s = section(null); const d = document.createElement('div');
     d.className = 'text'; d.innerHTML = block.html; s.appendChild(d);
-  } else if (block.kind === 'unbound') {
-    const s = section(null); s.className = 'unbound';
-    // an 'empty' block is bound fine — its objects just hold nothing
-    // to draw (say, an FRF with no drive-point records); telling the
-    // user to pick a source would send them chasing the wrong thing
-    s.textContent = block.empty
-      ? 'Empty ' + block.was + ' block — the bound objects have no '
-        + 'matching data to draw (for a drive point plot, the FRF '
-        + 'needs a response measured at the excitation DOF).'
-      : 'Unbound ' + block.was + ' block — pick a source to fill it in.';
   } else if (block.kind === 'image') {
     const s = section(block);
     const img = document.createElement('img');

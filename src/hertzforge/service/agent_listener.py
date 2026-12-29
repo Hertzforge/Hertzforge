@@ -241,15 +241,13 @@ class _Shim(asyncio.Transport):
     Writes are encrypted into the bridge's raw transport; flow control is the raw transport's."""
 
     def __init__(self, bridge: _TlsBridge) -> None:
-        super().__init__({'agent': bridge.agent})
+        super().__init__()
         self.bridge: _TlsBridge = bridge
         self.closing: bool = False
 
     def get_extra_info(self, name: str, default: Any = None) -> Any:
         if name == 'agent':
             return self.bridge.agent
-        if name == 'peer_sha256':
-            return self.bridge.agent.sha256 if self.bridge.agent is not None else default
         return self.bridge.raw.get_extra_info(name, default)
 
     def write(self, data: bytes | bytearray | memoryview) -> None:
