@@ -91,3 +91,7 @@ required-features = ["service"]
 [[test]]
 name = "mimo_mixed_operator"
 required-features = ["service"]
+
+[[test]]
+name = "lost_pause"
+required-features = ["service"]

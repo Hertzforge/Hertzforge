@@ -12,6 +12,7 @@ import itertools
 
 import numpy as np
 import pytest
+from clock import within
 
 from hertzforge.core.modal_fit import ModalFitSession
 
@@ -472,15 +473,11 @@ def test_the_search_is_quick_enough_to_sit_in_a_click():
     walked directly, and everything that does not depend on the pair —
     the shape direction, the residual projected onto it — is worked out
     once."""
-    import time
-
     from hertzforge.core.modal_fit import ModalFitSession
 
     session = ModalFitSession(_sdof(63.13, 0.02))
     session.suggest()                      # warm
-    start = time.perf_counter()
-    session.suggest()
-    assert (time.perf_counter() - start) < 0.25
+    within(0.25, session.suggest)
 
 
 def test_the_residual_is_cached_against_the_modes_not_the_cursor():

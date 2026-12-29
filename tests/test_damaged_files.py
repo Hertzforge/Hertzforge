@@ -329,7 +329,8 @@ def test_a_reader_a_file_made_grow_is_not_kept_for_the_next_file(tmp_path, monke
     assert apart._walker._worker is not None and apart._walker._worker is not kept
 
 
-def test_a_damaged_project_file_is_refused(tmp_path):
+def test_a_damaged_project_file_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(apart, 'STALLED', 3.0)       # some of these send the library round a loop
     path, _ = project_file(tmp_path)
     whole, rng = path.read_bytes(), np.random.default_rng(1)
     for _ in range(25):

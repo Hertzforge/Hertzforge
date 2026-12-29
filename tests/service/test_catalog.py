@@ -41,7 +41,8 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
     committing = {op['id']: op['commits'] for op in catalog['operations'] if 'commits' in op}
     assert committing == dict.fromkeys(
         ('project.mate_surfaces', 'project.merge_coincident_nodes',
-         'project.tie_elements', 'project.align_meshes', 'project.plan_instrumentation',
+         'project.tie_elements', 'project.align_meshes', 'project.align_layout',
+         'project.plan_instrumentation',
          'project.generate_rigid_body_modes', 'project.rescale',
          'project.create_sensors', 'project.set_filter', 'project.set_truncation',
          'project.expand_modes',
@@ -63,12 +64,13 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
             assert named[op['commits']]['type'] == 'boolean', op['id']
         else:
             assert 'keep' not in named, f'{op["id"]} has a keep tickbox and no Preview'
-    # Fit Sensors, Expand, TRAC Overlay, Infer Geometry and Remove Internal Nodes open on their
-    # previews, which need nothing asked, and have only Apply; Octave Bands opens on its
+    # Fit Sensors, Expand, TRAC Overlay, Infer Geometry, Align Layout and Remove Internal
+    # Nodes open on their previews, which need nothing asked, and have only Apply; Octave Bands opens on its
     # preview at the default spacing and draws it again as the spacing is changed, as RMS Stress
     # does its band and Compare Stress its tolerance
     opening = sorted(op['id'] for op in catalog['operations'] if op.get('opens_previewed'))
-    assert opening == ['project.compare_element_stresses', 'project.compare_time_histories',
+    assert opening == ['project.align_layout', 'project.compare_element_stresses',
+                       'project.compare_time_histories',
                        'project.compute_element_stress', 'project.create_sensors',
                        'project.expand_modes', 'project.geometry_from_motion',
                        'project.octave_bands', 'project.orientations_from_motion',

@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 import pytest
+from clock import within
 from test_solids_mesh import INCH, _corner_volumes, _points, _project, _volume
 from test_tetmesh import _angled
 
@@ -296,13 +297,9 @@ def test_a_fit_projects_by_the_recipes_own_gradient(monkeypatch):
     """At 0.25 in Brandon's block is four bricks across its holes'
     radius: likely to fold, with 0.2 in suggested; at 0.2 in it is not.
     The reading takes the grid and its pillow alone, a second."""
-    import time
-
     project, name, geometry = _project()
     cut, _union = _angled(project, name)
-    started = time.perf_counter()
-    read = hexmesh.likely_to_fold(geometry, [cut], 0.3 * INCH)
-    assert time.perf_counter() - started < 10.0
+    read = within(10.0, lambda: hexmesh.likely_to_fold(geometry, [cut], 0.3 * INCH))
     assert read['likely'] and read['across'] == pytest.approx(10.0 / 3.0)
     assert read['suggested'] == pytest.approx(0.2 * INCH)
     assert not hexmesh.likely_to_fold(geometry, [cut], 0.2 * INCH)['likely']

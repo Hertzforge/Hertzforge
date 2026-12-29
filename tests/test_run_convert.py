@@ -408,6 +408,8 @@ def test_a_stream_is_copied_in_bounded_memory(tmp_path, monkeypatch):
     """A 64 MiB stream, copied with 1 MiB blocks, peaks under 8 MiB of
     allocations: the bound is the block, not the stream."""
     monkeypatch.setattr(native, 'STREAM_BLOCK_BYTES', 2**20)
+    # the first conversion of a process imports what reads and writes a run, some 28 MiB
+    run_convert.convert(_big_run(str(tmp_path / 'first'), frames=1024))
     folder = _big_run(str(tmp_path / 'long'), frames=2**21)
     done, peak, _seconds = _peak_converting(folder)
     assert peak < 8 * 2**20, f'peak {peak / 2**20:.1f} MiB'

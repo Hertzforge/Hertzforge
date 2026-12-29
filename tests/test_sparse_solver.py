@@ -712,6 +712,109 @@ def test_a_miscount_still_reaches_the_frequency_by_prediction(monkeypatch):
     assert asked[1] != 2 * 24 + fem.LANCZOS_GUARD, 'predicted, not doubled'
 
 
+def _copies(count):
+    """`count` identical free plates, not joined, so every mode of the one
+    plate is `count` modes of the model (`2 * count` for its pair of
+    equal bending modes); and the one plate's frequencies, dense."""
+    metal = fem.Material('metal', 70e9, 2700.0, 0.3)
+
+    def plates(copies):
+        model = Model()
+        for copy in range(copies):
+            for i, j in itertools.product(range(5), range(5)):
+                model.add_node(100 * copy + 5 * i + j + 1, 0.25 * i + 2.0 * copy, 0.25 * j, 0.0)
+            for i, j in itertools.product(range(4), range(4)):
+                corner = 100 * copy + 5 * i + j + 1
+                model.add_plate([corner, corner + 5, corner + 6, corner + 1], metal, 0.01)
+        return model
+
+    return plates(count), plates(1).eigensolution(solver='dense', num_modes=16).frequency
+
+
+@pytest.mark.parametrize('how', ['frequency', 'number'])
+@pytest.mark.parametrize('copies', [13, 20, 30])
+def test_every_copy_of_a_repeated_mode_is_found(copies, how):
+    """A block Lanczos run finds at most as many copies of one frequency
+    as its block is wide, and a few more by round-off: twenty plates
+    came back with 24 of the 40 modes at their fifth frequency, higher
+    modes in place of the rest when a number was asked for."""
+    model, one = _copies(copies)
+    truth = np.sort(np.tile(one, copies))
+    top = 0.5 * (one[10] + one[11])
+    truth = truth[truth < top]
+    assert len(truth) == 11 * copies
+    asked = {'maximum_frequency': top} if how == 'frequency' else {'num_modes': len(truth)}
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        shapes = model.eigensolution(solver='sparse', **asked)
+    assert len(shapes.frequency) == len(truth)
+    assert np.allclose(shapes.frequency, truth, rtol=1e-7, atol=1e-6)
+    mass = model.sparse_matrices()[0]
+    normal = shapes.shape_matrix @ (mass @ shapes.shape_matrix.T)
+    assert np.abs(normal - np.eye(len(truth))).max() < 1e-8, 'distinct copies'
+
+
+def test_the_static_deflection_of_many_loose_bodies_frees_each_one():
+    """Every rigid motion is found before the deflection is solved, six for
+    each body, so a load on one body leaves the others where they are and
+    deflects it as it does alone."""
+    model, _one = _copies(20)
+    alone, _one = _copies(1)
+    deflection = np.asarray(model.static_deflections(['1Z+']))[:, 0]
+    single = np.asarray(alone.static_deflections(['1Z+']))[:, 0]
+    assert np.allclose(deflection[:len(single)], single, rtol=1e-6,
+                       atol=1e-6 * np.abs(single).max())
+    assert np.abs(deflection[len(single):]).max() < 1e-6 * np.abs(single).max()
+
+
+def test_the_lanczos_runs_again_wider_only_when_a_group_fills_its_block(monkeypatch):
+    """One run for a model whose equal modes are fewer than the block is
+    wide, and a wider one, holding more than the largest group found, for
+    a model with as many as the block or more."""
+    widths = []
+    lanczos = fem.block_lanczos_modes
+
+    def spy(factor, mass, sigma, count, width=fem.LANCZOS_BLOCK, **kwargs):
+        widths.append(width)
+        return lanczos(factor, mass, sigma, count, width, **kwargs)
+
+    monkeypatch.setattr(fem, 'block_lanczos_modes', spy)
+    one, _frequencies = _copies(1)
+    one.eigensolution(solver='sparse', num_modes=20)
+    assert widths == [fem.LANCZOS_BLOCK]
+    widths.clear()
+    # twelve rigid modes just fill the block, and could be some of more
+    two, _frequencies = _copies(2)
+    two.eigensolution(solver='sparse', num_modes=22)
+    assert len(widths) == 2 and widths[0] == fem.LANCZOS_BLOCK == 12
+    widths.clear()
+    twenty, _frequencies = _copies(20)
+    twenty.eigensolution(solver='sparse', num_modes=220)
+    assert widths[0] == fem.LANCZOS_BLOCK and len(widths) >= 2
+    assert widths == sorted(set(widths)) and widths[-1] > 120, 'over the 120 rigid modes'
+
+
+def test_modes_short_of_the_count_are_said(monkeypatch):
+    """The count sizes the search and is held against what it found: fewer
+    modes than it counted is a warning that gives both numbers."""
+    from hertzforge.core import sparse_solve
+    from hertzforge.demo import plate
+
+    model = plate.build()
+    frequencies = model.eigensolution(solver='dense', num_modes=31).frequency
+    top = 0.5 * float(frequencies[29] + frequencies[30])
+    counted = sparse_solve.count_below
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        model.eigensolution(solver='sparse', maximum_frequency=top)
+        # a limit on a mode is not a miscount, whichever side its pivot falls
+        model.eigensolution(solver='sparse', maximum_frequency=float(frequencies[29]))
+    monkeypatch.setattr(sparse_solve, 'count_below',
+                        lambda *args, **kwargs: counted(*args, **kwargs) + 1)
+    with pytest.warns(UserWarning, match='30 modes .* 31'):
+        model.eigensolution(solver='sparse', maximum_frequency=top)
+
+
 @pytest.mark.parametrize('backend', ['', 'superlu'])
 def test_a_count_that_would_not_fit_beside_the_factor_is_refused(backend, monkeypatch):
     """The count's factorization is made while the modal solve holds its

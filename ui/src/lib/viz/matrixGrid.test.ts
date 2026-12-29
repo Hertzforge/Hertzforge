@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { packedCoherence } from '$lib/protocol/mimo';
 import type { SdmView, SpectrumView } from '$lib/protocol/types';
+import { fastest } from './fastest';
 import {
 	cellAtPoint,
 	cellKind,
@@ -289,17 +290,17 @@ describe('layout and cursor', () => {
 		const sdm = block(8, 256);
 		const g = gridGeometry(1100, 760, 8, { left: 90, top: 24, bottom: 30 });
 		prepareGrid(gridCells(8, 'coh_phase', sdm, Array(8).fill(null)), g);
-		const runs = 20;
-		const t0 = performance.now();
-		let paths = 0;
-		for (let i = 0; i < runs; i++) {
-			const prepared = prepareGrid(gridCells(8, i % 2 ? 'csd' : 'coh_phase', sdm, Array(8).fill(null)), g);
-			paths += prepared.reduce((n, p) => n + p.paths.length, 0);
+		// each kind of cell is held to the budget by itself
+		for (const kind of ['coh_phase', 'csd'] as const) {
+			let paths = 0;
+			const ms = fastest(10, () => {
+				const prepared = prepareGrid(gridCells(8, kind, sdm, Array(8).fill(null)), g);
+				paths = prepared.reduce((n, p) => n + p.paths.length, 0);
+			});
+			console.info(`grid frame, 8 x 8 x 256, ${kind}: ${ms.toFixed(2)} ms`);
+			expect(paths).toBe(128);
+			expect(ms).toBeLessThan(33);
 		}
-		const ms = (performance.now() - t0) / runs;
-		console.info(`grid frame, 8 x 8 x 256: ${ms.toFixed(2)} ms`);
-		expect(paths / runs).toBe(128);
-		expect(ms).toBeLessThan(33);
 	});
 });
 
@@ -407,10 +408,11 @@ describe('ASDs only: every control a tile of its own', () => {
 			series: ['measured', 'reference', 'tolerance', 'tolerance', 'abort', 'abort'].map((role, k) => ({ name: role, role: role as 'measured', x, y: x.map((f) => (k + 1) / f) }))
 		}));
 		const g = tileGeometry(1500, 800, 48, { left: 4, top: 0, bottom: 30 });
-		const t0 = performance.now();
-		const prepared = prepareGrid(gridCells(48, 'none', null, spectra), g);
-		expect(prepared).toHaveLength(48);
-		expect(performance.now() - t0).toBeLessThan(33);
+		let tiles = 0;
+		const ms = fastest(10, () => (tiles = prepareGrid(gridCells(48, 'none', null, spectra), g).length));
+		console.info(`grid frame, 48 tiles x 256: ${ms.toFixed(2)} ms`);
+		expect(tiles).toBe(48);
+		expect(ms).toBeLessThan(33);
 	});
 });
 

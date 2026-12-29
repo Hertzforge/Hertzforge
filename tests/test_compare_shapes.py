@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from clock import within
 
 from hertzforge.core.shapes import ShapeSet, aligned_mode
 
@@ -81,17 +82,13 @@ def test_a_large_set_pairs_in_seconds():
     """The Frame-Wing's 393,510 DOFs hung the service for good in the auto-
     MAC's overlay phases (2026-11-05): `list.index` per DOF per pair. The
     lookup is linear now, so twelve modes over 400,000 DOFs pair at once."""
-    import time
-
     from hertzforge.core.shapes import alignment_phases, cross_mac
 
     n = 400_000
     dofs = [f'{k // 3 + 1}{"XYZ"[k % 3]}+' for k in range(n)]
     rng = np.random.default_rng(1)
     a = ShapeSet(np.arange(1.0, 13.0), np.full(12, 0.01), dofs, rng.standard_normal((12, n)))
-    started = time.perf_counter()
-    phases = alignment_phases(a, range(12), a, range(12))
-    matrix = cross_mac(a, a)
-    assert time.perf_counter() - started < 10.0
+    phases, matrix = within(
+        10.0, lambda: (alignment_phases(a, range(12), a, range(12)), cross_mac(a, a)))
     assert phases.shape == (12, 12) and np.allclose(np.diag(phases), 0.0)
     assert np.allclose(np.diag(matrix), 1.0)

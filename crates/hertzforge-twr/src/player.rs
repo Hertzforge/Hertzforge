@@ -436,6 +436,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     /// The path is open + configured + gated (once per run). NOT "a task is
     /// running" - tasks live for one play.
     configured: bool,
+    /// Why the lag measured on the first record is not the next one's, when it is not: the
+    /// next record is not played.
+    delay_lost: Option<HalError>,
     /// The rate the backend answered at configure. `None` until then.
     actual_fs_hz: Option<f64>,
     /// Whether this player holds the station open, playing or stopped.
@@ -598,6 +601,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
             requested_fs_hz: None,
             reference_rate_hz: None,
             configured: false,
+            delay_lost: None,
             actual_fs_hz: None,
             opened: false,
             pipeline_lag_frames: 0,
@@ -955,6 +959,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         self.pipeline_lag_frames =
             self.lookahead_frames + actual.group_delay_frames.unwrap_or(0) as usize;
         self.lag_source = LagSource::Derived;
+        self.delay_lost = None;
 
         // Bring-up verification, then PARK.
         self.backend.arm().map_err(hal_err)?;
@@ -985,6 +990,9 @@ impl<B: Backend> BackendReferencePlayer<B> {
         self.overload = None;
         if !self.configured {
             return Err(TwrError::State("play() before arm()".into()));
+        }
+        if let Some(lost) = &self.delay_lost {
+            return Err(TwrError::Play(lost.to_string()));
         }
         if drive.is_empty() {
             return Err(TwrError::Play("the drive record is empty".into()));
@@ -1145,7 +1153,9 @@ impl<B: Backend> BackendReferencePlayer<B> {
             self.configured = false;
             self.backend.emergency_stop()
         } else {
-            self.backend.pause().map(drop)
+            let paused = self.backend.pause();
+            self.delay_lost = hertzforge_hal::delay_lost(&self.backend, &paused);
+            paused.map(drop)
         };
         // An overload is the end of the play even when it came in the last block.
         if let Some(o) =

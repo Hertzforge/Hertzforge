@@ -320,6 +320,13 @@ def rigid_check(history: Any, geometry: Any,
         raise ValueError('none of the channels is at a node of the geometry')
     if away:
         notes.append(f'not at a node of the geometry, and left out: {_listed(away)}')
+    without = set(geometry.without_position())
+    blank = [channel.dof for channel in channels if channel.node in without]
+    channels = [channel for channel in channels if channel.node not in without]
+    if not channels:
+        raise ValueError('the coordinates of every channel\'s node are blank in the geometry')
+    if blank:
+        notes.append(f'at a node with blank coordinates, and left out: {_listed(blank)}')
     index = {int(node): k for k, node in enumerate(np.asarray(geometry.node_id))}
     nodes = sorted({channel.node for channel in channels})
     middle = np.asarray(geometry.node_xyz, dtype=float)[[index[node] for node in nodes]].mean(axis=0)

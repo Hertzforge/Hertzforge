@@ -770,6 +770,15 @@ class Geometry:
             (`core.solids`).
         mates: Where element groups' surfaces are joined, by rigid links
             or springs made when a model is built (`core.mates`).
+        blank_xyz: Which coordinates of a node are blank, {node id: letters
+            of 'xyz'}, in the order `node_local_xyz` gives them. A node with
+            a blank one has no known position, as a sensor Infer
+            Orientations turned and did not place; `node_xyz` is then only
+            where it is drawn. Set by `set_node_coordinate`.
+        inferred: What the signals gave of a sensor layout, before anything
+            was known of its size or frame (`core.motion_geometry.assemble`),
+            or None for a geometry Infer Geometry did not make. Align
+            Layout reads it, so it can be done again.
     """
 
     # No tracelines (2026-09-30): one storage for one drawn idea.
@@ -902,6 +911,13 @@ class Geometry:
         #: element group holds before it holds anything, as an Exodus element block has an
         #: element type when it is empty. A group with elements is what they are
         self.group_family: dict[int, str] = {}
+        #: {node id: its blank coordinates, letters of 'xyz'}. A mark beside the numbers and not
+        #: a NaN among them, which would reach every drawing, extent and shape made of them
+        self.blank_xyz: dict[int, str] = {}
+        #: the layout as the data gave it: 'sensors', {node id as text: its 'axes', 'reversed'
+        #: axes, 'frame', 'xyz' and 'error'}, whether it was given a size ('sized'), and what
+        #: the data left open. Its lengths are its own and follow no unit declared later
+        self.inferred: dict[str, Any] | None = None
         # one element group, one family (2026-09-30): a source that mixes them —
         # UNV 2412 and the sdynpy layout carry no element groups at all, so every
         # element arrives in one — is split on arrival rather than
@@ -1621,7 +1637,8 @@ class Geometry:
 
     def set_node_local_xyz(self, row: int, xyz: ArrayLike) -> None:
         """Place the node at `row` at `xyz`, given in the coordinate
-        system it is placed in (`node_local_xyz`).
+        system it is placed in (`node_local_xyz`). None of them is blank
+        after.
 
         Parameters
         ----------
@@ -1637,6 +1654,58 @@ class Geometry:
         self.node_xyz[int(row)] = to_global(
             [xyz], [self.node_def_cs[int(row)]], self.cs_id, self.cs_type,
             self.cs_matrix)[0]
+        self.blank_xyz.pop(int(self.node_id[int(row)]), None)
+
+    def set_node_coordinate(self, row: int, axis: int, value: float | None) -> None:
+        """Set one coordinate of the node at `row`, in the coordinate
+        system it is placed in, or blank it.
+
+        A node with a blank coordinate has no known position
+        (`without_position`): Infer Geometry places its sensor from the
+        data. It has one again when none of the three is blank.
+
+        Parameters
+        ----------
+        row : int
+            The node's row.
+        axis : int
+            0, 1 or 2, as `node_local_xyz` orders them.
+        value : float or None
+            The coordinate, or None to blank it. The node is then still
+            drawn where it was.
+
+        Returns
+        -------
+        None
+        """
+        node = int(self.node_id[int(row)])
+        blank = set(self.blank_xyz.get(node, ''))
+        if value is None:
+            # the number under it stays: a radius made 0 would take the node's angle with it
+            blank.add('xyz'[axis])
+        else:
+            local = self.node_local_xyz([int(row)])[0]
+            local[axis] = float(value)
+            self.set_node_local_xyz(row, local)
+            blank.discard('xyz'[axis])
+        if blank:
+            self.blank_xyz[node] = ''.join(sorted(blank))
+
+    def without_position(self, node_ids: Ids | None = None) -> list[int]:
+        """The nodes that have a blank coordinate, so no known position.
+
+        Parameters
+        ----------
+        node_ids : sequence of int, optional
+            The nodes to ask about, by id. Default all of them.
+
+        Returns
+        -------
+        list of int
+            The ids of those with a blank coordinate, in the order asked.
+        """
+        picked = self.node_id.tolist() if node_ids is None else node_ids
+        return [int(node) for node in picked if int(node) in self.blank_xyz]
 
     def set_node_placement(self, rows: Ids, cs_id: int) -> None:
         """Place nodes in another coordinate system, keeping their
@@ -2143,6 +2212,11 @@ class Geometry:
         for conn in self.elem_conn:
             conn[conn == old] = node_id
         self._mates_follow(nodes={old: node_id})
+        if old in self.blank_xyz:
+            self.blank_xyz[node_id] = self.blank_xyz.pop(old)
+        if self.inferred and str(old) in self.inferred['sensors']:
+            sensors = self.inferred['sensors']
+            sensors[str(node_id)] = sensors.pop(str(old))
 
     def rename_group(self, group_id: int, name: str) -> None:
         """Give an element group a name.
@@ -2316,6 +2390,10 @@ class Geometry:
             setattr(self, name, getattr(self, name)[keep])
         self.node_xyz = self.node_xyz[keep]
         self._mates_follow(nodes={node: None for node in wanted})
+        self.blank_xyz = {n: b for n, b in self.blank_xyz.items() if n not in wanted}
+        if self.inferred:
+            self.inferred['sensors'] = {n: one for n, one in self.inferred['sensors'].items()
+                                        if int(n) not in wanted}
         self.validate()
         return {'nodes': removed_nodes, 'elements': len(orphan_elements)}
 
@@ -2349,6 +2427,9 @@ class Geometry:
         rows = (np.arange(len(self.node_id)) if nodes is None
                 else np.flatnonzero(np.isin(self.node_id,
                                             [int(n) for n in nodes])))
+        if self.blank_xyz:
+            # drawn at one point, and in no known place
+            rows = rows[~np.isin(self.node_id[rows], list(self.blank_xyz))]
         if len(rows) < 2:
             return {}
         pairs = cKDTree(self.node_xyz[rows]).query_pairs(float(tolerance))
@@ -3258,7 +3339,8 @@ class Geometry:
         # that drops an element group's name or properties is not equal
         kept = all(getattr(self, f) == getattr(other, f) for f in (
             'group_name', 'group_properties', 'group_family', 'group_solids',
-            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties'))
+            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties', 'blank_xyz',
+            'inferred'))
         return (scalar and arrays and ragged and names and kept
                 and self.length_unit == other.length_unit
                 and self.from_deck == other.from_deck

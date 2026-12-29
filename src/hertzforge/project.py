@@ -2790,9 +2790,7 @@ class Project(dict):
 
     def motion_sensors(self, *sources: Any, band: tuple[float, float] | None = None,
                        records: Mapping[str, Sequence[int]] | None = None,
-                       known: Any = None, span: float | None = None,
-                       mirror: bool = False,
-                       slides: Mapping[int, float] | None = None) -> Any:
+                       span: float | None = None, mirror: bool = False) -> Any:
         """Where the sensors of one or several time histories are and how
         they are turned, read from the rigid motion in their low band
         (`core.motion_geometry`). Nothing is added to the project.
@@ -2805,31 +2803,15 @@ class Project(dict):
         histories of the same sensors, each from a test that shook the
         structure another way, are pooled.
 
-        The motion cannot give the size, which of two mirror images the
-        layout is, or where a sensor with one axis sits along that axis.
-        `known` or `span` gives the size; `known` gives the frame as well
-        with three shared nodes not in a line, the image with four not in
-        a plane, and a one-axis sensor's place when it holds its node.
-        With no sensor of three axes, every axis reversed at once fits as
-        well (`Recovered.sense_open`), and `known` settles it with three
-        nodes not in a line where it measures one or more in a coordinate
-        system of its sensor's own. How far each position is expected to
-        be off is in `Sensor.error`, and for a typical sensor in
+        The motion cannot give the size, the frame, which of two mirror
+        images the layout is, or where a sensor with one axis sits along
+        that axis. With no sensor of three axes, every axis reversed at
+        once fits as well (`Recovered.sense_open`). `span` gives the size.
+        A geometry that holds some of the nodes gives the rest, and has no
+        part here: `align_layout` moves the layout made of these
+        sensors onto it. How far each position is expected to be off is in
+        `Sensor.error`, and for a typical sensor in
         `Recovered.position_error`.
-
-        The positions and turns of all the sensors are fitted together,
-        and `known` has no part in that fit: the layout found is scaled,
-        turned and moved onto its nodes afterwards. With three not in a
-        line, every sensor `known` holds is then given as it has it: at
-        its node, and measured in the coordinate system it measures that
-        node in where that is cartesian and turned from the global axes
-        (`core.motion_geometry.hold`, `Recovered.held`). How far the data
-        puts it from there is in `Recovered.from_node`. A node measured
-        along the global axes, as in a geometry that gives positions
-        alone, keeps the axes the data gives it. A channel that reads
-        further than 15 degrees from its direction in `known` is said.
-        What `known` has wrong at one node moves the whole layout a little,
-        and no sensor it does not hold against another.
 
         Where six motions do not stand clear the sensors are placed on
         the six strongest all the same, and the result says so
@@ -2851,57 +2833,139 @@ class Project(dict):
         records : mapping, optional
             The records to read of a history, {name: indices from zero};
             every record of a history it does not name.
-        known : str or object, optional
-            A geometry that already holds some of the sensors' nodes, by
-            number, which are given its positions and coordinate systems.
-            Its length unit is the result's.
         span : float, optional
             The distance between the two sensors of two axes or more that
-            are farthest apart, in meters, for when no node is known.
+            are farthest apart, in meters.
         mirror : bool, default False
             Take the other mirror image.
-        slides : mapping of int to float, optional
-            How far to slide one-axis sensors along their own axes from
-            where they were put, {node: distance}, in the result's length
-            unit: the data never says where along its axis such a sensor
-            sits (`core.motion_geometry.slide`).
 
         Returns
         -------
         Recovered
             The sensors (`core.motion_geometry.Recovered`): each one's
             node, frame, position and misfit, with the band, the notes
-            and whether the size and the image were settled.
+            and what was left open.
 
         Raises
         ------
         TypeError
-            If a source is not a time history or `known` is not a
-            geometry.
+            If a source is not a time history.
         ValueError
             If the histories hold different channels, fewer than seven
-            read a translation, a channel does not move, or `known`,
-            `span` and `mirror` cannot be used as given; the message says
-            which.
+            read a translation, a channel does not move, or `span` is not
+            a length; the message says which.
         """
         from .core import motion_geometry
 
         _names, histories, picked, frames = self._motion_inputs(sources, records)
-        held = self._known_geometry(known)
         recovered = motion_geometry.recover(histories, band, records=picked, averagings=frames)
-        if held is None:
-            placed = motion_geometry.place(recovered, span=span, mirror=mirror,
-                                           length_unit='m' if span is not None else None)
-        else:
-            points = {int(node): xyz
-                      for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
-            shared, axes = self._known_nodes(held, recovered)
-            axes = _own_axes(axes)
-            placed = motion_geometry.place(recovered, span=span, known=points, frames=axes,
-                                           mirror=mirror, length_unit=held.length_unit)
-            if placed.framed:
-                placed = motion_geometry.hold(placed, axes, shared)
-        return motion_geometry.slide(placed, slides) if slides else placed
+        return motion_geometry.place(recovered, span=span, mirror=mirror,
+                                     length_unit='m' if span is not None else None)
+
+    def geometry_alignment(self, layout: Any, known: Any, *, tolerance: float = 0.02,
+                           mirror: bool = False, slides: Mapping[int, float] | None = None) -> Any:
+        """Where `align_layout` would put the sensors of a layout
+        (`core.geometry_alignment.align`). Nothing in the project changes.
+
+        Parameters
+        ----------
+        layout : str or object
+            The geometry Infer Geometry made.
+        known : str or object
+            A geometry that holds some of its nodes, by number.
+        tolerance : float, default 0.02
+            How far a known node may be from where the others put it, as a
+            part of the distance between the two farthest sensors.
+        mirror : bool, default False
+            Take the other mirror image, where the known nodes leave it
+            open.
+        slides : mapping, optional
+            One-axis sensors moved along their own axes, {node: distance}
+            in the positions' unit.
+
+        Returns
+        -------
+        Aligned
+            The sensors where they would be, which known nodes agreed on
+            that, and how far the data puts each known sensor from its
+            known position (`core.geometry_alignment.Aligned`).
+
+        Raises
+        ------
+        TypeError, ValueError
+            As `align_layout` raises them.
+        """
+        from .core import geometry_alignment
+
+        names = [self.name_of(each) for each in (layout, known)]
+        for name in names:
+            if not isinstance(self[name], Geometry):
+                raise TypeError(f'{name} is not a geometry')
+        if names[0] == names[1]:
+            raise ValueError('a layout is aligned to another geometry, not to itself')
+        aligned = geometry_alignment.align(self[names[0]], self[names[1]], tolerance=tolerance,
+                                           mirror=mirror)
+        return geometry_alignment.slide(aligned, slides) if slides else aligned
+
+    def align_layout(self, layout: Any, known: Any, *, tolerance: float = 0.02,
+                     mirror: bool = False, slides: Mapping[int, float] | None = None) -> str:
+        """Give a layout Infer Geometry made the size and the frame of a
+        geometry that holds some of its nodes (Align Layout).
+
+        The layout is moved as a whole: one turn, one shift and one size,
+        fitted to the known nodes that agree on them. No signal is read,
+        and the known positions are not taken to be right. A known node
+        that does not agree with the others has no part in the move and is
+        named, and its sensor stays where the data puts it. So does a
+        known sensor whose known position is further from the data's than
+        three times the error expected of it. Within that the data does
+        not tell the two apart, and the sensor is given at its known
+        position. The directions are the data's.
+
+        The layout is changed in place, so it stays linked with its
+        histories. What the data gave stays with it, and aligning it again
+        starts from that. A layout given a span keeps its size.
+
+        Parameters
+        ----------
+        layout : str or object
+            A geometry `geometry_from_motion` made.
+        known : str or object
+            A geometry that holds some of its nodes, by number: three not
+            in a line, or two it measures in the sensors' own coordinate
+            systems.
+        tolerance : float, default 0.02
+            How far a known node may be from where the others put it, as a
+            part of the distance between the two farthest sensors.
+        mirror : bool, default False
+            Take the other mirror image, where the known nodes leave it
+            open.
+        slides : mapping of int to float, optional
+            How far to slide one-axis sensors along their own axes from
+            where they were put, {node: distance}, in the known geometry's
+            length unit: the data never says where along its axis such a
+            sensor sits.
+
+        Returns
+        -------
+        str
+            The layout's name.
+
+        Raises
+        ------
+        TypeError
+            If either is not a geometry.
+        ValueError
+            If the layout was not made by Infer Geometry, the two share too
+            few nodes, or a setting cannot be used; the message says which.
+        """
+        from .core import geometry_alignment
+
+        aligned = self.geometry_alignment(layout, known, tolerance=tolerance, mirror=mirror,
+                                          slides=slides)
+        name = self.name_of(layout)
+        geometry_alignment.moved_onto(self[name], aligned)
+        return name
 
     def _known_geometry(self, known: Any) -> Geometry | None:
         """The geometry `known` names, or None for none."""
@@ -2913,15 +2977,18 @@ class Project(dict):
     @staticmethod
     def _known_nodes(held: Geometry, recovered: Any) -> tuple[dict[int, Any], dict[int, Any]]:
         """Where `held` has the nodes of the sensors in `recovered`, and
-        the X, Y and Z it measures each in, as rows."""
+        the X, Y and Z it measures each in, as rows. One whose position
+        it does not know (`Geometry.without_position`) has its axes alone."""
         nodes = {one.node for one in recovered.sensors}
         points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
                   if int(node) in nodes}
+        unplaced = held.without_position(nodes)
         # a node in a cylindrical or spherical system is measured along that system's
         # directions at the node (`Geometry.displacement_axes`), compared as any turned
         # system is
         directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
                       for node in points}
+        points = {node: xyz for node, xyz in points.items() if node not in unplaced}
         return points, {node: np.array(rows) for node, rows in directions.items()
                         if all(row is not None for row in rows)}
 
@@ -2990,13 +3057,11 @@ class Project(dict):
         points, axes = self._known_nodes(held, recovered)
         return motion_geometry.hold(
             motion_geometry.turn(recovered, positions=points, frames=axes,
-                                 length_unit=held.length_unit), _own_axes(axes), points)
+                                 length_unit=held.length_unit), _own_axes(axes))
 
     def geometry_from_motion(self, *sources: Any, band: tuple[float, float] | None = None,
                              records: Mapping[str, Sequence[int]] | None = None,
-                             known: Any = None, span: float | None = None,
-                             mirror: bool = False,
-                             slides: Mapping[int, float] | None = None,
+                             span: float | None = None, mirror: bool = False,
                              name: str | None = None) -> str:
         """Make a geometry of the sensors of one or several time
         histories, placed and turned by the rigid motion in their low
@@ -3005,15 +3070,11 @@ class Project(dict):
         Each sensor is one node, numbered as its DOFs name it, with a
         coordinate system of its own whose axes are the sensor's. The
         geometry is linked with the histories where their group has no
-        geometry yet. With neither `known` nor `span` it has no length
-        unit and its two farthest sensors are one apart. It is not made
-        again when the histories change: call this again.
-
-        A sensor `known` holds is at its node there, in the coordinate
-        system it measures that node in where that is cartesian and turned
-        from the global axes, and every other sensor is where the data
-        puts it, which `motion_sensors` says is a guess where the data
-        hardly turns the structure.
+        geometry yet. Without `span` it has no length unit and its two
+        farthest sensors are one apart. `align_layout` then sets it at
+        the size and in the frame of a geometry that holds some of the
+        nodes. It is not made again when the histories change: call this
+        again.
 
         Parameters
         ----------
@@ -3023,15 +3084,10 @@ class Project(dict):
             The band the rigid motion is read in, Hz; chosen when omitted.
         records : mapping, optional
             The records to read of a history, {name: indices from zero}.
-        known : str or object, optional
-            A geometry that already holds some of the sensors' nodes.
         span : float, optional
             The distance between the two farthest sensors, in meters.
         mirror : bool, default False
             Take the other mirror image.
-        slides : mapping of int to float, optional
-            How far to slide one-axis sensors along their axes, as
-            `motion_sensors` takes it.
         name : str, optional
             What to call the geometry; the first history's name with
             " Sensors" when omitted.
@@ -3048,8 +3104,8 @@ class Project(dict):
             As `motion_sensors` raises them.
         """
         names = list(dict.fromkeys(self.name_of(each) for each in sources))
-        recovered = self.motion_sensors(*sources, band=band, records=records, known=known,
-                                        span=span, mirror=mirror, slides=slides)
+        recovered = self.motion_sensors(*sources, band=band, records=records, span=span,
+                                        mirror=mirror)
         return self._add_sensors(name or f'{names[0]} Sensors', names, recovered)
 
     def orientations_from_motion(self, *sources: Any,
@@ -14588,6 +14644,9 @@ _VERB_APPLIES: tuple = (
     # sensors placed by the rigid motion they measured (Brandon, 2026-11-24)
     ('geometry_from_motion', _reads_rigid_motion),
     ('orientations_from_motion', _reads_rigid_motion),
+    # a layout read from motion, to set at the size and in the frame of a geometry that
+    # holds some of its nodes
+    ('align_layout', lambda p, o: isinstance(o, Geometry) and o.inferred is not None),
     # coincident nodes matter to connectivity, so a geometry of elements;
     # a sensor layout of bare nodes has none to tie
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)
@@ -14957,7 +15016,7 @@ _JOURNALED_VERBS = (
     'generate_signal', 'compute_modal_responses', 'synthesize_modal_frfs',
     'element_shapes', 'compute_element_stress', 'compare_element_stresses',
     'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
-    'geometry_from_motion', 'orientations_from_motion',
+    'geometry_from_motion', 'orientations_from_motion', 'align_layout',
     'merge_coincident_nodes', 'align_meshes', 'remove_internal_nodes', 'new_geometry',
     'new_channel_table', 'add_channels', 'delete_channels',
     'add_solid_block', 'add_solid_cylinder', 'add_solid_cone',
