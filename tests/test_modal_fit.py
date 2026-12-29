@@ -12,7 +12,6 @@ import itertools
 
 import numpy as np
 import pytest
-from clock import within
 
 from hertzforge.core.modal_fit import ModalFitSession
 
@@ -467,7 +466,7 @@ def test_a_dragged_fit_keeps_the_damping_its_parabola_shows():
     assert session.confirm()['damping'] == pytest.approx(shown, rel=1e-9)
 
 
-def test_the_search_is_quick_enough_to_sit_in_a_click():
+def test_the_search_works_out_once_what_does_not_depend_on_the_pole(monkeypatch):
     """Only the frequency and the damping are nonlinear; given them the
     residues are a linear least squares. So the two-parameter surface is
     walked directly, and everything that does not depend on the pair —
@@ -476,8 +475,23 @@ def test_the_search_is_quick_enough_to_sit_in_a_click():
     from hertzforge.core.modal_fit import ModalFitSession
 
     session = ModalFitSession(_sdof(63.13, 0.02))
-    session.suggest()                      # warm
-    within(0.25, session.suggest)
+    index = int(np.argmin(np.abs(session.frequencies - 63.13)))
+    session.search(index)                  # what the session keeps is worked out
+    asked = []
+
+    def counted(of, name):
+        real = getattr(of, name)
+        monkeypatch.setattr(of, name, lambda *a, **k: (asked.append(name), real(*a, **k))[1])
+    counted(np.linalg, 'svd')
+    counted(session, 'residual_matrix')
+
+    def once(refine):
+        asked.clear()
+        session.search(index, refine=refine)
+        return sorted(asked)
+    # 50 poles tried and 200: the same decompositions, and as many readings of the residual
+    assert once(2) == once(8)
+    assert asked.count('svd') == 1
 
 
 def test_the_residual_is_cached_against_the_modes_not_the_cursor():

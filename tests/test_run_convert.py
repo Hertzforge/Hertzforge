@@ -12,7 +12,6 @@ from __future__ import annotations
 import filecmp
 import json
 import os
-import time
 import tracemalloc
 
 import h5py
@@ -396,12 +395,10 @@ def _big_run(folder, frames, channels=8):
 
 def _peak_converting(folder):
     tracemalloc.start()
-    started = time.perf_counter()
     done = run_convert.convert(folder)
-    seconds = time.perf_counter() - started
     _current, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    return done, peak, seconds
+    return done, peak
 
 
 def test_a_stream_is_copied_in_bounded_memory(tmp_path, monkeypatch):
@@ -411,7 +408,7 @@ def test_a_stream_is_copied_in_bounded_memory(tmp_path, monkeypatch):
     # the first conversion of a process imports what reads and writes a run, some 28 MiB
     run_convert.convert(_big_run(str(tmp_path / 'first'), frames=1024))
     folder = _big_run(str(tmp_path / 'long'), frames=2**21)
-    done, peak, _seconds = _peak_converting(folder)
+    done, peak = _peak_converting(folder)
     assert peak < 8 * 2**20, f'peak {peak / 2**20:.1f} MiB'
     with h5py.File(done.path) as f:
         stream = next(g for g in f['objects'].values() if g.attrs['name'] == 'long')
@@ -425,8 +422,8 @@ def test_a_gigabyte_stream_converts_under_a_stated_ceiling(tmp_path):
     """A 1 GiB stream (8 channels, 32 Mi frames) converts with the default
     block, peaking under 128 MiB of allocations."""
     folder = _big_run(str(tmp_path / 'long'), frames=2**25)
-    _done, peak, seconds = _peak_converting(folder)
-    print(f'1 GiB stream: peak {peak / 2**20:.1f} MiB, {seconds:.1f} s')
+    _done, peak = _peak_converting(folder)
+    print(f'1 GiB stream: peak {peak / 2**20:.1f} MiB')
     assert peak < 128 * 2**20
 
 

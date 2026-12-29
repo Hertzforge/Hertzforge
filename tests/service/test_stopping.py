@@ -9,7 +9,6 @@ import re
 import signal
 import subprocess
 import sys
-import time
 
 import pytest
 from websockets.asyncio.client import connect
@@ -83,7 +82,7 @@ def test_a_second_signal_ends_it_while_it_is_still_writing_its_copies(serving):
     of a second, also with a client that does not answer the close, and the second signal
     would have to arrive inside that. It says that it is stopping when the first signal comes,
     not when the copy is written."""
-    service, port, _data = serving
+    service, port, data = serving
 
     async def work():
         async with connect(f'ws://127.0.0.1:{port}', max_size=None) as socket:
@@ -93,11 +92,10 @@ def test_a_second_signal_ends_it_while_it_is_still_writing_its_copies(serving):
             answer = await page.call('op.run', {'op': 'project.new_environment',
                                                 'params': {'name': 'One'}})
             assert 'result' in answer, answer
-            sent = time.monotonic()
             service.send_signal(signal.SIGINT)
             # the loop is held, so this client answers nothing
             assert any('stop it again' in line for line in service.stderr)
-            assert time.monotonic() - sent < 30, 'it said so only once the copy was written'
+            assert not list(data.glob('recovery/*.recovery.hforge')), 'said once the copy was written'
             service.send_signal(signal.SIGINT)
             # well inside the minute the copy takes
             assert service.wait(30) == 128 + signal.SIGINT

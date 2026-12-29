@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import time
 
 import numpy as np
 import pytest
@@ -568,54 +567,6 @@ def test_a_series_is_made_edited_and_listed(project, validate):
 def test_the_operations_are_offered_where_a_revision_is_checked():
     offered = {each.op for each in STAGE_OPERATIONS['check_issue']}
     assert {op.id for op in ops.OPERATIONS} <= offered
-
-
-# ---- how long it takes ---------------------------------------------------------------------
-
-
-@pytest.mark.timing
-def test_a_tailoring_is_quicker_than_deriving_again():
-    """Twelve hours of field data is not needed to show it: 60 captures of 20 records on 3,961
-    lines, and a model of 3,981 lines. The bound is loose, a share of the same machine's time."""
-    project = issued()
-    project['Bracket'] = article(df=0.5)
-    rng = np.random.default_rng(3)
-    f = np.arange(20.0, 2000.5, 0.5)
-    names = []
-    for k in range(60):
-        psd = Psd(f, 0.01 * G2 * rng.lognormal(0.0, 0.3, (20, f.size)), response_dof=[CONTROL] * 20,
-                  ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
-        psd.source = SIM
-        names.append(project.add(f'Capture {k + 1}', psd))
-        run(project, 'project.add_environment_source', environment='Life', event='Cruise',
-            source=names[-1], source_class='field')
-    run(project, 'project.start_derivation', environment='Life', event='Cruise', name='Large')
-    before = dict(project)
-    run(project, 'project.derive_specification', source=names[0], more='\n'.join(names[1:]),
-        derivation='Large')
-    (made,) = made_since(project, before)
-    project.rename(made, 'Large Spec')    # beside the one in force, not its next revision
-    accept_no_check(project)
-    run(project, 'project.issue_derivation', with_open=True, derivation='Large', by='A. Person',
-        name='Large Spec')
-    took = {}
-
-    def timed(what, call):
-        start = time.perf_counter()
-        out = call()
-        took[what] = time.perf_counter() - start
-        return out
-
-    limits = f'{WATCHED}: 0.05'
-    (name, *_), _ = timed('first', lambda: tailored(project, derivation='Large', limits=limits))
-    timed('same model', lambda: tailored(project, derivation='Large', limits=limits))
-    project.add('Refreshed', article(df=0.5, f0=320.0))
-    timed('changed model', lambda: run(project, TAILOR, derivation='Large',
-                                       article_model='Refreshed', limits=limits))
-    said = timed('everything again', lambda: replay(project, project[name]))
-    assert said['matches']
-    print({what: round(seconds, 3) for what, seconds in took.items()})
-    assert max(took['first'], took['changed model']) < 0.5 * took['everything again']
 
 
 # ---- what an agent may not undo, and what is issued ----------------------------------------

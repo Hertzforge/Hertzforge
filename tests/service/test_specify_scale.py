@@ -3,8 +3,6 @@ otherwise by processor time, which a loaded machine moves far less than the cloc
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 import pytest
 from issue_checks import accept_no_check
@@ -93,28 +91,20 @@ def saves(monkeypatch, forgotten):
     return seen
 
 
-def spent(call):
-    began = time.process_time()
-    answer = call()
-    assert getattr(answer, 'kind', 'ok') == 'ok', answer.said
-    return time.process_time() - began
+def test_a_maximax_reads_its_record_a_set_number_of_times(monkeypatch):
+    """Read whole for each stretch, a record four times as long took sixteen times the work."""
+    read, real = [], screening.samples
+    monkeypatch.setattr(screening, 'samples', lambda history, channel, low, high: (
+        read.append(high - low), real(history, channel, low, high))[1])
 
-
-def test_a_maximax_takes_time_in_proportion_to_its_record():
-    def reduce(project):
-        return spent(lambda: ask(project, 'reduce_data', preview=False, source='S',
-                                 spectrum='maximax'))
-    reduce(recorded(0.1))
-    short, whole = recorded(1), recorded(4)
-    # the time of the process, each pair one after the other, so that a machine that slows down
-    # does so for both: one pair in three has to show it, and work that goes with the square of
-    # the record is 16 to 1 in every one
-    pairs = []
-    for _ in range(3):
-        pairs.append((reduce(short), reduce(whole)))
-        if pairs[-1][1] < 6.0 * pairs[-1][0]:
-            return
-    raise AssertionError(pairs)
+    def times(minutes):
+        project = recorded(minutes)
+        read.clear()
+        answer = ask(project, 'reduce_data', preview=False, source='S', spectrum='maximax')
+        assert answer.kind == 'ok', answer.said
+        return sum(read) / project['S'].ordinate.size
+    short, whole = times(0.25), times(1.0)
+    assert 1.0 < whole < 1.1 * short
 
 
 def test_a_highest_spectrum_is_that_of_each_stretch_alone():

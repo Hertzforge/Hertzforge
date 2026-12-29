@@ -1,8 +1,8 @@
-import sys
 
 import numpy as np
 import pytest
 from conftest import fixture_path, plate_geometry_and_shapes
+from work import lines
 
 import hertzforge
 from hertzforge.deform import (
@@ -330,23 +330,13 @@ def test_a_models_dofs_are_read_without_python_work_for_each(monkeypatch):
     reach the expression, and as many lines of Python run for 30 as for 3,000."""
     from hertzforge import deform
 
-    def lines(dofs):
-        ran = [0]
-
-        def trace(_frame, event, _arg):
-            ran[0] += event == 'line'
-            return trace
-        before = sys.gettrace()
-        sys.settrace(trace)
-        try:
-            node, _axis, _negative = deform.parse_dofs(dofs)
-        finally:
-            sys.settrace(before)
+    def read(dofs):
+        ran, (node, _axis, _negative) = lines(lambda: deform.parse_dofs(dofs))
         assert node.tolist() == [int(dof[:-2]) for dof in dofs]
-        return ran[0]
+        return ran
 
     monkeypatch.setattr(deform, '_NODE', None)
     monkeypatch.setattr(deform, '_REST', None)
     few, many = ([f'{1000 + n}{axis}+' for n in range(count) for axis in 'XYZ']
                  for count in (10, 1000))
-    assert lines(few) == lines(many)
+    assert read(few) == read(many)

@@ -6,6 +6,7 @@ waited for and a service that has stopped is found."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 from websockets.asyncio.client import connect
@@ -15,15 +16,18 @@ from hertzforge.service import server as server_module
 from hertzforge.service.descriptors import Operation
 from hertzforge.service.server import OPERATIONS, Service, start
 
+#: set once the client has heard enough reports of the work to end it
+HEARD = threading.Event()
+
 
 def _sleeps(project, params):
-    """Half a second of work that reports no progress of its own."""
-    time.sleep(0.5)
+    """Work that reports no progress of its own, until the client has heard of it."""
+    assert HEARD.wait(60)
     return []
 
 
 SLEEPS = Operation(id='project.test_sleeps', title='Sleeps', workspace='signals',
-                   summary='A test operation that works for half a second.', params=(),
+                   summary='A test operation that works until it is heard of.', params=(),
                    outputs=(), run=_sleeps)
 
 
@@ -49,6 +53,8 @@ async def _exchange():
                 except TimeoutError:
                     continue
                 heard.append((time.monotonic() - started, message))
+                if len(heard) == 5:
+                    HEARD.set()
                 if message['type'] == 'response':
                     answered += 1
                     if answered == 2:
@@ -63,6 +69,7 @@ async def _exchange():
 
 def test_every_unanswered_request_is_named_until_it_is_answered(monkeypatch):
     monkeypatch.setattr(server_module, 'WORKING_S', 0.05)
+    HEARD.clear()
     hello, heard = asyncio.run(_exchange())
     assert hello['working_s'] == 0.05
 
@@ -71,7 +78,7 @@ def test_every_unanswered_request_is_named_until_it_is_answered(monkeypatch):
     answered = {m['id']: at for at, m in heard if m['type'] == 'response'}
     assert set(answered) == {1, 2}
     assert all('error' not in m for _, m in heard if m['type'] == 'response')
-    # half a second of work, named every 50 ms: the queued request as well as the running one
+    # the queued request as well as the running one
     before = [ids for at, ids in reports if at < min(answered.values())]
     assert len(before) >= 5, reports
     assert all(ids == [1, 2] for ids in before), reports
