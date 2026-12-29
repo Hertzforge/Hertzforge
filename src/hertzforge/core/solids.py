@@ -2879,11 +2879,10 @@ def _meshed_in_pieces(geometry: Any, parts, size: float, sizes: Any, progress: A
                             'dropped': dropped})
     # joined in turn, a node on one already there becoming it: pieces
     # on one grid share their seam outright
-    from .geometry import Geometry
+    from .geometry import Geometry, merge_tolerance
     from .tetmesh import _extent
 
-    low, high = _extent(geometry, parts)
-    tolerance = 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+    tolerance = merge_tolerance(_extent(geometry, parts))
     whole = Geometry(node_id=[], node_xyz=np.empty((0, 3)), length_unit=geometry.length_unit)
     shared = 0
     for part in meshes:
@@ -3080,13 +3079,14 @@ def turned_sweep(geometry: Any, piece: int, size: float, earlier: Sequence[int] 
     # Brandon, 2026-10-20: the mesh on the tilted rod did not look
     # aligned with it; sweep each piece along its own axis, its end on
     # the face it meets, and check the end bricks' quality
+    from .geometry import merge_tolerance
     from .hexmesh import _scaled_jacobians
 
     item = _turned_primitive(geometry, piece)
     scratch = _unturned(geometry, item)
     part, made = extrusion_mesh(scratch, [item.id], size, progress=progress, piece=True)
     local = part.node_xyz.copy()
-    tolerance = 1e-6 * float(np.linalg.norm(np.ptp(local, axis=0)) or 1.0)
+    tolerance = merge_tolerance(local)
     rows = {int(n): k for k, n in enumerate(part.node_id)}
     hexes = np.array([[rows[int(n)] for n in conn] for conn in part.elem_conn], dtype=np.int64)
     cut = 0

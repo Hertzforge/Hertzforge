@@ -68,6 +68,7 @@ from typing import Any
 import numpy as np
 
 from .half_power import HalfPower, _figures, read_half_power
+from .report import is_banded
 
 #: the quantities a prediction can be of
 QUANTITIES = ('asd', 'amplitude', 'transmissibility')
@@ -643,7 +644,7 @@ def _measured_quantity(measured: Any) -> str:
         raise TypeError(f'a {kind} is a requirement, not a measured '
                         'response')
     if isinstance(measured, Psd):
-        if getattr(measured, 'bandwidth', None) is not None:
+        if is_banded(measured):
             raise ValueError('an octave-band PSD has no lines across a peak '
                              'to read it by; compare the narrowband PSD')
         return 'asd'

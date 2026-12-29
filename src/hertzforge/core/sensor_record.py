@@ -44,7 +44,7 @@ from typing import Any
 
 from .calibration import EXPIRED, LAPSES, DateSpan, judge
 from .ranges import low_to_high
-from .station_record import PASSING, VERDICTS, _e, _facts, _table, load, page
+from .station_record import PASSING, VERDICTS, _e, _facts, _table, _verdict, load, page
 
 #: the record's file form
 FORMAT = 'hertzforge-sensor-calibration/1'
@@ -321,13 +321,6 @@ def _fixed(value: Any, places: int, unit: str = '', signed: bool = False) -> str
         return '-'
     text = f'{value:+.{places}f}' if signed else f'{value:.{places}f}'
     return f'{text} {unit}'.rstrip()
-
-
-def _verdict_of(point: Mapping[str, Any]) -> str:
-    result = point.get('result') if isinstance(point.get('result'), Mapping) else {}
-    words, mark = VERDICTS.get(str(result.get('verdict')), (str(result.get('verdict', '-')), '?'))
-    return (f'<span class="verdict"><span class="mark" aria-hidden="true">{mark}</span> '
-            f'{_e(words)}</span>')
 
 
 def _distribution(d: Any) -> str:
@@ -611,7 +604,7 @@ def certificate_html(record: Mapping[str, Any]) -> str:
             if t else 'none',
             _e(_fixed(r.get('expanded_pct'), 2)),
             _e(_fixed(r.get('tur'), 1)),
-            _verdict_of(p),
+            _verdict(r),
         ])
     parts.append(_table(['Frequency (Hz)', 'Level (g)', 'Sensitivity (mV/g)', 'Deviation (%)',
                          'Deviation (dB)', 'Phase (°)', 'Tolerance (%)', 'U (%)', 'TUR',

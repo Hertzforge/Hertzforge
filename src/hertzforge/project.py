@@ -71,7 +71,7 @@ from .core.geometry import Geometry, View
 from .core.matches import LOWEST_MAC, MatchedModes
 from .core.photos import Photos
 from .core.prediction import Predictions
-from .core.report import Report
+from .core.report import Report, is_banded
 from .core.run_log_extract import RunLogExtract
 from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
@@ -602,7 +602,7 @@ class Selection:
             # in a report (core.report.resolve_binding) — the worked-up
             # random project holds both (2026-09-18)
             plain = [name for name in found
-                     if getattr(self._project[name], 'bandwidth', None) is None]
+                     if not is_banded(self._project[name])]
             if len(plain) == 1:
                 found = plain
         if len(found) == 1:
@@ -2445,9 +2445,9 @@ class Project(dict):
             geometry.
         """
         name = self.name_of(name)
-        for member in self.object_group_of(name) or ():
-            if isinstance(self.get(member), Geometry):
-                return member, self[member]
+        linked = self._linked_geometry(name)
+        if linked is not None:
+            return linked, self[linked]
         active = self.active_geometry
         if active is not None and active in self:
             return active, self[active]
@@ -3963,7 +3963,7 @@ class Project(dict):
         bound, requirement = self._caption_requirement(specification)
         scale_db = None
         drawn = spectrum
-        if per_octave and getattr(spectrum, 'bandwidth', None) is None:
+        if per_octave and not is_banded(spectrum):
             from .core.compliance import comparison_scale_db
 
             # the report's rule (`report._banded_pair`): bands compare
@@ -3973,7 +3973,7 @@ class Project(dict):
             # banded copy can round to a different decibel
             if bound is not None:
                 scale_db = comparison_scale_db(bound, spectrum)
-                if getattr(bound, 'bandwidth', None) is None:
+                if not is_banded(bound):
                     bound = bound.to_octave(int(per_octave))
             drawn, narrowband = spectrum.to_octave(int(per_octave)), spectrum
             per_octave = int(per_octave)
@@ -8940,7 +8940,7 @@ class Project(dict):
         if held:
             return int(held[0])
         roots = [n for n in family
-                 if getattr(self[n], 'bandwidth', None) is None]
+                 if not is_banded(self[n])]
         return int(comparison_scale_db(spec, self[roots[0]] if roots
                                        else self[name]))
 
@@ -12211,7 +12211,6 @@ class Project(dict):
         from .core.report import (
             PROJECT_TEMPLATES,
             TEMPLATE_BUILDERS,
-            is_banded,
             project_expectations,
         )
         from .core.shapes import ShapeSet

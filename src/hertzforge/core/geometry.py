@@ -189,6 +189,13 @@ def point_extent(points: ArrayLike) -> float:
     return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
 
 
+def merge_tolerance(points: ArrayLike) -> float:
+    """How close two of `points` (n by 3) are to be one node when no tolerance is given: a
+    millionth of the diagonal of their extent, or of 1 when they are all at one place, in the
+    points' own unit."""
+    return 1e-6 * float(np.linalg.norm(np.ptp(points, axis=0)) or 1.0)
+
+
 def _id_set(ids: int | Ids) -> set[int]:
     """One id or many, as a set: the delete methods take either."""
     if isinstance(ids, (int, np.integer)):
@@ -2541,8 +2548,7 @@ class Geometry:
         all at one place), in the stored length unit. Merge Coincident
         Nodes takes it, and its preview marks the places by it, so what is
         marked is what merges."""
-        low, high = self.extent
-        return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+        return merge_tolerance(self.node_xyz)
 
     def node_spacing(self, groups: Ids | None = None) -> float | None:
         """The mesh's finest spacing: the shortest nonzero distance between

@@ -39,6 +39,7 @@ from numpy.typing import ArrayLike
 
 from .limit_words import pair_word
 from .ranges import low_to_high
+from .report import is_banded
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
@@ -499,8 +500,8 @@ def comparable(specification: Specification, measured: DataArray) -> str | None:
     # 2026-09-19)
     from .octave import per_octave_of
 
-    on_bands = getattr(specification, 'bandwidth', None) is not None
-    banded = getattr(measured, 'bandwidth', None) is not None
+    on_bands = is_banded(specification)
+    banded = is_banded(measured)
     if on_bands and not banded:
         return ('a specification on octave bands compares only with a '
                 'response on the same bands; band the response the same way')
@@ -1084,7 +1085,7 @@ def read_scale_db(specification: Specification, measured: DataArray,
 
     if comparable(specification, measured) is not None:
         return None
-    if getattr(measured, 'bandwidth', None) is None:
+    if not is_banded(measured):
         if not (hasattr(specification, 'to_octave')
                 and hasattr(measured, 'to_octave')):
             return None

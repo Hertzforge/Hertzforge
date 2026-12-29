@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core.report import is_banded
 from ..core.stored_rows import StoredRows, pieces
 from ..project import Project
 from .apart import open_hdf5
@@ -871,7 +872,7 @@ def _save_data_fields(data: DataArray, group: h5py.Group) -> None:
     # fixed number of them
     # the width of each band, for a spectrum whose bins are not the
     # midpoints between its own lines
-    if getattr(data, 'bandwidth', None) is not None:
+    if is_banded(data):
         group.create_dataset('bandwidth', data=np.asarray(data.bandwidth))
     # what each record's average is worth. It travels because it cannot
     # be worked out from the spectrum: the frames it came from are the
