@@ -201,6 +201,16 @@ def same_axis(a: str, b: str) -> bool:
         return False
 
 
+def _axis_of(dof: str) -> tuple[int, int] | str:
+    """The node and axis of a DOF, the same for two that `same_axis` matches; the text
+    itself for one that does not parse."""
+    node, rest = parse_dof(dof)
+    try:
+        return str(dof).strip() if node is None else (node, abs(direction_code(rest)))
+    except ValueError:
+        return str(dof).strip()
+
+
 #: how much imaginary part, against the real, is a measurement rather
 #: than the residue of computing one. A measured autospectrum comes back
 #: with an imaginary part about 1e-17 of its real one — the arithmetic,
@@ -403,24 +413,29 @@ def reciprocal_pairs(frf: Any, records: Sequence[int] | None = None
     if not isinstance(frf, Frf):
         raise TypeError('reciprocal pairs are read from an FRF set: a cross-spectral density '
                         'is the conjugate of itself turned round, whatever the test')
-    among = [int(i) for i in (range(int(frf.num_records)) if records is None else records)]
-    response, reference = frf.response_dof, frf.reference_dof
-    used: set[int] = set()
-    pairs = []
-    for at, a in enumerate(among):
-        if a in used or same_axis(response[a], reference[a]):
+    among = dict.fromkeys(
+        int(i) for i in (range(int(frf.num_records)) if records is None else records))
+    # each DOF is parsed once, and a record looks its reverse up among those still waiting
+    # for one: a survey holds thousands of records at tens of DOFs, and the table of actions
+    # asks for the pairs whenever an FRF set is picked
+    read = {dof: (_axis_of(dof), _dof_sign(dof))
+            for dof in {*frf.response_dof, *frf.reference_dof}}
+    waiting: dict[tuple, list[int]] = {}
+    reverse: dict[int, int] = {}
+    signs = {}
+    for record in among:
+        response, out = read[frf.response_dof[record]]
+        reference, into = read[frf.reference_dof[record]]
+        if response == reference:
             continue
-        for b in among[at + 1:]:
-            if (b not in used and same_axis(response[a], reference[b])
-                    and same_axis(reference[a], response[b])
-                    and frf.ordinate_dim[a] == frf.ordinate_dim[b]
-                    and frf.dimension_hint[a] == frf.dimension_hint[b]):
-                sign = (_dof_sign(response[a]) * _dof_sign(reference[a])
-                        * _dof_sign(response[b]) * _dof_sign(reference[b]))
-                pairs.append((a, b, sign))
-                used.update((a, b))
-                break
-    return pairs
+        signs[record] = out * into
+        what = frf.ordinate_dim[record], frf.dimension_hint[record]
+        first = waiting.get((reference, response, *what))
+        if first:
+            reverse[first.pop(0)] = record
+        else:
+            waiting.setdefault((response, reference, *what), []).append(record)
+    return [(a, reverse[a], signs[a] * signs[reverse[a]]) for a in among if a in reverse]
 
 
 def autospectrum(data: Any, record: int) -> bool:
