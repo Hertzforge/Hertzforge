@@ -1563,7 +1563,6 @@ const PART_DELETES: Record<string, { op: string; param: string; words: string }>
 	mate: { op: 'project.delete_mated_surfaces', param: 'mates', words: 'mated surface' }
 };
 
-
 /** A setting of a time history that its own plot draws: `project.show`'s pref for it, and the request that answers its regions alone (`project.<pref>`). */
 type PlotSetting = 'averaging' | 'truncation';
 /** The operations that set one, each with the fields of its form the plot draws. */
@@ -1573,7 +1572,6 @@ const ON_PLOT: Record<string, { pref: PlotSetting; fields: string[] }> = {
 };
 
 // ---------------------------------------------------------------------------------------------
-
 
 // ---------------------------------------------------------------------------------------------
 
@@ -1713,7 +1711,6 @@ class SimState {
 }
 
 // ---------------------------------------------------------------------------------------------
-
 
 /**
  * The mode fit under way on the project (`fit.*`): the fitting loop, one mode at a time
@@ -3011,36 +3008,6 @@ export class ProjectState {
 		const parts: Record<string, number[]> = {};
 		for (const [name, picks] of Object.entries(this.selection.records)) if (picks.length) parts[name] = picks;
 		return parts;
-	}
-
-	/** How many parts an open object holds, as its row lists them; null when it is not open. */
-	partCount(name: string): number | null {
-		const kids = this.children[name];
-		if (!kids) return null;
-		switch (kids.kind) {
-			case 'grid':
-				return new Set(kids.cells.flat().filter((i) => i >= 0)).size;
-			case 'modes':
-				return kids.modes.length;
-			case 'channels':
-				return kids.channels.length;
-			case 'photos':
-				return kids.photos.length;
-			case 'matches':
-				return kids.matches.length;
-			default:
-				return null;
-		}
-	}
-
-	/**
-	 * The picked parts as the confirmation says them: "3 of A", or "all of B" when every part of
-	 * B is picked, which deletes B itself (Brandon, 2026-11-13).
-	 */
-	partsSaid(parts: Record<string, number[]>): string {
-		return Object.entries(parts)
-			.map(([name, picks]) => (picks.length === this.partCount(name) ? `all of ${name}` : `${picks.length} of ${name}`))
-			.join(', ');
 	}
 
 	/**

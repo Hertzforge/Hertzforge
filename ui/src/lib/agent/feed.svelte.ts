@@ -383,11 +383,6 @@ export class AgentSeatFeed {
 		for (const topic of SEAT_TOPICS) control.on(topic, (d) => this.onEvent(topic, d));
 	}
 
-	/** An agent client holds the seat. */
-	get agentHolds(): boolean {
-		return this.holder?.kind === 'agent';
-	}
-
 	/** The requests waiting for a person. */
 	get pending(): SeatRequest[] {
 		return this.requests.filter((r) => r.state === 'pending');
