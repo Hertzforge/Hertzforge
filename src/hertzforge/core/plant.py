@@ -750,12 +750,10 @@ def _settings(transport_delay_samples: int, noise_rms: float) -> None:
         raise ValueError('the noise is a standard deviation, 0 or more')
 
 
-def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
-          ) -> tuple[list[PlantRow], list[PlantRow]]:
+def _rows(table: ChannelTable) -> tuple[list[PlantRow], list[PlantRow]]:
     """(drives, outputs) of `table`, each in table order, read as the
     control service is sent it: the enabled Drive rows, in volts, and
-    every other enabled row. `quantities` are the types an output may
-    have, or None for any type its unit is a unit of."""
+    every other enabled row, of any type its unit is a unit of."""
     from ..io.run_convert import rows_from_channel_table
 
     if not table.has_controller_settings:
@@ -788,11 +786,7 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
         if not quantity:
             raise ValueError(
                 f'channel {number} has no type, so the structure cannot tell what it reads; '
-                'set its type' + (' to acceleration or force' if quantities else ''))
-        if quantities is not None and quantity not in quantities:
-            raise ValueError(
-                f'channel {number} is a {quantity}; a structure from modes reads '
-                "accelerations and its drives' forces")
+                'set its type')
         if any(o.dof == dof and o.quantity == quantity for o in outputs):
             raise ValueError(f'channel {number} is a second {quantity} at {dof}')
         # refuses a unit that is not of the row's type, by name
@@ -1181,7 +1175,7 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         raise ValueError('no FRF is picked, so the structure has nothing to play')
     lines = np.asarray(frf.abscissa, dtype=float)
     spacing, first = _even_lines(lines)
-    drives, outputs = _rows(table, None)
+    drives, outputs = _rows(table)
 
     def said(i: int) -> str:
         return f'record {i + 1} ({frf.response_dof[i]} / {frf.reference_dof[i]})'

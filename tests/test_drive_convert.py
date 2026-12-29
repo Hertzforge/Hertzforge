@@ -241,7 +241,7 @@ def test_a_24_bit_wav_is_read_though_it_cannot_be_mapped(tmp_path):
     _round_trip(tmp_path / 'drive.wav', ['channel:1', 'channel:2'], codes / 2 ** 23)
 
 
-def test_a_projects_time_history(tmp_path):
+def test_a_projects_time_history():
     values = _values()
     objects = {'Drive': _history(values), 'Note': 'not a history'}
     found = dc.inspect(objects)
@@ -383,7 +383,7 @@ def _drifting(n=4000):
                      0.3 * np.cos(2 * np.pi * 23 * t) - 0.05], axis=1)
 
 
-def test_fix_ends_puts_the_ends_at_rest_in_a_new_folder(tmp_path):
+def test_fix_ends_puts_the_ends_at_rest_in_a_new_folder():
     values = _drifting()
     folder = dc.write(values, RATE, ['A', 'B'], source={'path': None, 'sha256': None,
                                                         'format': 'test', 'selections': []})
@@ -417,7 +417,7 @@ def test_fix_ends_puts_the_ends_at_rest_in_a_new_folder(tmp_path):
         dc.fix_ends(folder, out=done['folder'])
 
 
-def test_fix_ends_leaves_a_long_tone_at_rest_as_stored(tmp_path):
+def test_fix_ends_leaves_a_long_tone_at_rest_as_stored():
     # 20 s of a 710 Hz tone at 12 800 Hz: its displacement drifts as made. What
     # fix_ends writes, read back and integrated as the control service does, ends
     # at rest to far inside the service's 1 %.
@@ -435,7 +435,7 @@ def test_fix_ends_leaves_a_long_tone_at_rest_as_stored(tmp_path):
     assert abs(d[-1]) <= 1e-6 * np.max(np.abs(d))
 
 
-def test_fix_ends_bounds_its_taper_and_leaves_a_zero_channel(tmp_path):
+def test_fix_ends_bounds_its_taper_and_leaves_a_zero_channel():
     assert dc.taper_samples(1001, 1000.0) == 10          # 1 % of 1 s is under 10 ms
     assert dc.taper_samples(1_000_001, 1000.0) == 1000   # 1 % of 1000 s is over 1 s
     assert dc.taper_samples(11, 1000.0) == 5             # never more than half

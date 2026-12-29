@@ -434,8 +434,7 @@ def _layout(points: np.ndarray, rate: float, half_cycles: int
     return samples, start, tone
 
 
-def _spread(points: np.ndarray, samples: np.ndarray, start: np.ndarray,
-            shift: float) -> np.ndarray:
+def _spread(points: np.ndarray, start: np.ndarray, shift: float) -> np.ndarray:
     """Each wavelet's start with the centers spread over `shift` samples,
     the highest point first and the same time for every octave, the
     earliest start at zero."""
@@ -694,8 +693,7 @@ def _held_channel(specification: Any, record: int, rate: float,
         samples, centered, tone = _layout(points, rate, n)
         both = []
         for share in SPREADS:
-            start = _spread(points, samples, centered,
-                            share * duration * rate)
+            start = _spread(points, centered, share * duration * rate)
             length = int((start + samples).max()) + 1 + tail
             # spread wavelets close on the requirement unevenly, a worse
             # pass often ahead of a better one, so a stall does not end
