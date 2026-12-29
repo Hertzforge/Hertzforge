@@ -121,7 +121,7 @@ def test_a_requirement_binds_to_a_drive_point_by_the_specifications_quantity(pro
     assert 'not judged' not in rows(reading)[named]['value']
 
 
-def test_the_requirement_form_asks_for_the_one_channel_it_binds(project):
+def test_the_requirement_form_asks_for_the_one_channel_it_binds():
     field = next(p for p in OPS['project.report_requirement'].params if p.name == 'dofs')
     assert field.label == 'Control channel'
 

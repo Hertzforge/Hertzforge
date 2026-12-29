@@ -38,7 +38,7 @@ def opened(*paths, **options):
     return state
 
 
-def test_units_declared_replay(tmp_path):
+def test_units_declared_replay():
     state = opened(fixture_path('plate', 'frfs.npz'))
     project = state.project
     name = next(iter(project))

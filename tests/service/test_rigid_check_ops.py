@@ -241,7 +241,7 @@ def test_a_test_that_hardly_turns_the_structure_says_so_where_it_is_read(layout,
     assert any(str(note).startswith('The structure hardly turns in the band') for note in notes)
 
 
-def test_the_band_opens_chosen_and_its_upper_edge_is_dragged(project, layout):
+def test_the_band_opens_chosen_and_its_upper_edge_is_dragged(project):
     views = run(project, low=0.0, high=0.0)
     _stage, plot, _overlay, _table, reading = views
     (band,) = plot['regions']
