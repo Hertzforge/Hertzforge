@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pictures import chrome
 
 import hertzforge as hz
 from hertzforge.__main__ import main
@@ -166,17 +167,8 @@ def _pixels(path: Path) -> np.ndarray:
     return out.reshape(height, width, channels)[..., :3]
 
 
-def _chrome():
-    from hertzforge.record import find_chrome
-
-    try:
-        return find_chrome()
-    except RecordError:
-        return None
-
-
 @pytest.mark.slow
-@pytest.mark.skipif(_chrome() is None, reason='needs Chrome')
+@pytest.mark.skipif(chrome() is None, reason='needs Chrome')
 def test_a_still_of_the_clip_is_drawn_with_its_legend(cells, tmp_path):
     project, read = cells
     out = picture(project, Recording('Cells', data='Clip', shapes='Cells Modes',

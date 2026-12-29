@@ -21,6 +21,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from pictures import chrome
 
 from hertzforge.__main__ import main
 from hertzforge.core import sensor_record as sr
@@ -238,16 +239,7 @@ def test_the_command_tells_the_records_apart_and_says_why_not(tmp_path, capsys):
     assert said.startswith('hertzforge certificate:') and 'is a check' in said
 
 
-def _chrome():
-    from hertzforge.record import RecordError, find_chrome
-
-    try:
-        return find_chrome()
-    except RecordError:
-        return None
-
-
-@pytest.mark.skipif(_chrome() is None, reason='needs Chrome')
+@pytest.mark.skipif(chrome() is None, reason='needs Chrome')
 def test_the_sensor_certificate_prints_to_a_pdf(tmp_path):
     out = station_record.write_certificate(GOLDEN_PATH, tmp_path / 'sensor.pdf')
     assert out.read_bytes().startswith(b'%PDF')
