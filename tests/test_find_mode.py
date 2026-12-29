@@ -199,9 +199,9 @@ def test_close_modes_are_offered_with_two_references():
         [200.0, 202.0, 204.0, 330.0], rel=1e-3)
 
 
-def _one_reference(frequencies, seed):
+def _one_reference(frequencies, seed, noise=0.01):
     """A session on the FRFs against the first drive point alone, with 1 % noise."""
-    frf = _frf(frequencies, seed, 0.01)
+    frf = _frf(frequencies, seed, noise)
     records = [i for i, dof in enumerate(frf.reference_dof) if dof == DRIVES[0]]
     return ModalFitSession(frf, records=records)
 
@@ -321,3 +321,16 @@ def test_a_peak_that_is_not_a_mode_is_shown_inside_the_range_searched(seed):
     frequency, _damping = session.suggest()
     assert session.find_note
     assert session.frequencies[0] <= frequency <= session.frequencies[-1]
+
+
+def test_peaks_beside_fitted_modes_are_refused_without_a_fit_at_each(monkeypatch):
+    """Against one reference the noise leaves many peaks inside the fitted modes' widths, and a
+    fit at each made Find Mode slow: 19 here, of 22 modes with a tenth of noise. The width read
+    off a peak refuses it first."""
+    session = _one_reference((35.0, *np.arange(70.0, 500.0, 20.0), 560.0), 3, noise=0.1)
+    assert len(_loop(session, most=40)) == 22
+    fits, search = [], ModalFitSession.search
+    monkeypatch.setattr(ModalFitSession, 'search',
+                        lambda self, index: fits.append(index) or search(self, index))
+    assert session.suggest(modes_only=True) is None
+    assert len(fits) <= ModalFitSession.FIND_TRIES + 3
