@@ -231,15 +231,19 @@ def test_a_pick_on_a_model_of_a_million_dofs_is_answered_in_well_under_a_second(
 def test_a_models_dofs_are_read_as_bytes_several_times_faster_than_by_the_expression():
     # the open parses every DOF of a model's set to check it against its geometry, and a
     # set of 17 million took 13 s by the regular expression; read as bytes, 2 s. Timed
-    # against each other on the same strings, so a slower machine does not fail it
+    # against each other on the same strings, so a slower machine does not fail it, and
+    # each by the best of three, so one stall of the machine does not either
     from hertzforge import deform
 
+    def best(dofs):
+        took = []
+        for _ in range(3):
+            started = time.perf_counter()
+            deform.parse_dofs(dofs)
+            took.append(time.perf_counter() - started)
+        return min(took)
+
     dofs = [f'{node}{axis}' for node in range(1, 400_001) for axis in ('X+', 'Y+', 'Z+')]
-    started = time.perf_counter()
-    deform.parse_dofs(dofs)
-    fast = time.perf_counter() - started
-    started = time.perf_counter()
-    deform.parse_dofs([*dofs[:-1], ' ' + dofs[-1]])
-    slow = time.perf_counter() - started
+    fast, slow = best(dofs), best([*dofs[:-1], ' ' + dofs[-1]])
     print(f'read as bytes {fast:.2f} s, by the expression {slow:.2f} s')
     assert 3 * fast < slow, (fast, slow)
