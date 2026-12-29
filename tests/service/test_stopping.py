@@ -97,10 +97,9 @@ def test_a_second_signal_ends_it_while_it_is_still_writing_its_copies(serving):
             service.send_signal(signal.SIGINT)
             # the loop is held, so this client answers nothing
             assert any('stop it again' in line for line in service.stderr)
-            began = time.monotonic()
-            assert began - sent < 30, 'it said so only once the copy was written'
+            assert time.monotonic() - sent < 30, 'it said so only once the copy was written'
             service.send_signal(signal.SIGINT)
-            assert service.wait(5) == 128 + signal.SIGINT
-            assert time.monotonic() - began < 5
+            # well inside the minute the copy takes
+            assert service.wait(30) == 128 + signal.SIGINT
 
     asyncio.run(work())

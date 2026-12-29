@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from clock import within
 
 import hertzforge
 from hertzforge.core.data import TimeHistory
@@ -365,15 +366,10 @@ def test_the_sampled_levels_read_the_scatter_quickly():
     """The sine view's preview and the automatic's measurement: a
     handful of short solves, the noise floor and the predicted scatter
     beside each reading."""
-    import time
-
     from hertzforge.core.sine import sample_levels
 
     loud, spec = _flat_sweep(noise=6.0)
-    started = time.perf_counter()
-    sampled = sample_levels(loud, spec, cycles=10.0)
-    assert time.perf_counter() - started < 2.0
-    (reading,) = sampled
+    (reading,) = within(2.0, lambda: sample_levels(loud, spec, cycles=10.0))
     assert reading['tone'] == 'Up' and reading['cycles'] == 10.0
     assert reading['amplitude'].shape == reading['floor'].shape == (2, 8)
     assert np.all(np.diff(reading['frequency']) > 0)

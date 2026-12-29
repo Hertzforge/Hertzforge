@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from clock import within
 
 from hertzforge.service import projects
 from hertzforge.service.ops_model import OPERATIONS
@@ -336,8 +337,6 @@ def test_tie_finds_every_elements_faces_without_a_call_per_element(monkeypatch):
 # hosted macOS runner with the suite's other workers on its three cores.
 @pytest.mark.timing
 def test_a_large_mesh_answers_a_click_in_time():
-    import time
-
     import hertzforge
     from hertzforge import mesh
     from hertzforge.service import ops_model
@@ -346,9 +345,7 @@ def test_a_large_mesh_answers_a_click_in_time():
     assert len(geometry.elem_id) >= 8192
     project = hertzforge.Project('p')
     project.add('G', geometry)
-    start = time.perf_counter()
-    ops_model._element_faces(geometry)
-    assert time.perf_counter() - start < 3.0
+    within(3.0, lambda: ops_model._element_faces(geometry))
 
 
 def test_align_on_an_undefined_geometry_takes_its_reach_in_the_files_numbers():
