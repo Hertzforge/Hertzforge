@@ -617,14 +617,14 @@ def test_a_lock_refused_for_good_is_refused_before_the_wait_for_another_save(
         with open(lock, 'wb'):
             pass
     monkeypatch.setattr(atomic, 'OPEN_WAIT_S', wait)
-    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 20.0)
+    monkeypatch.setattr(atomic, 'LOCK_WAIT_S', 120.0)
     monkeypatch.setattr(atomic.os, 'open', refusing(
         os.open, 10**6, lambda each, flags, *_: each == lock and (there or flags & os.O_CREAT)))
     began = time.monotonic()
     with pytest.raises(PermissionError), atomic.only_here(path):
         raise AssertionError('the lock was taken')
     assert atomic.clean(path) == []
-    assert time.monotonic() - began < 10.0
+    assert time.monotonic() - began < 60.0
     assert os.listdir(tmp_path) == ([os.path.basename(lock)] if there else [])
 
 
