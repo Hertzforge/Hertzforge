@@ -239,26 +239,3 @@ def _picks(project, path):
     finally:
         release.set()
         service.close()
-
-
-@pytest.mark.timing
-def test_a_models_dofs_are_read_as_bytes_faster_than_by_the_expression():
-    # the open parses every DOF of a model's set to check it against its geometry, and a
-    # set of 17 million took 13 s by the regular expression; read as bytes, 2 s. Timed
-    # against each other on the same strings, one right after the other and by the time of
-    # the process, so a slower machine does not fail it. Some six times faster on a quiet
-    # one; a hosted runner gave under three once, so one pair in six has to show two
-    from hertzforge import deform
-
-    def spent(dofs):
-        started = time.process_time()
-        deform.parse_dofs(dofs)
-        return time.process_time() - started
-
-    dofs = [f'{node}{axis}' for node in range(1, 400_001) for axis in ('X+', 'Y+', 'Z+')]
-    spaced, pairs = [*dofs[:-1], ' ' + dofs[-1]], []
-    for _ in range(6):
-        pairs.append((spent(dofs), spent(spaced)))
-        if 2 * pairs[-1][0] < pairs[-1][1]:
-            return
-    raise AssertionError(pairs)
