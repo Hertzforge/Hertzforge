@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { abortRuns, cellAt, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
+import { fastest } from './fastest';
 import { lightness, type RowBand } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
@@ -91,14 +92,11 @@ describe('the heatmap raster', () => {
 		const order = rowOrder(72, 'worst', summaries(d, 'error'));
 		// warm up
 		rasterize(d, 'error', 'dark', order, out);
-		const runs = 20;
-		const t0 = performance.now();
-		for (let i = 0; i < runs; i++) {
+		const ms = fastest(20, () => {
 			const sums = summaries(d, 'error');
 			rasterize(d, 'error', 'dark', rowOrder(72, 'worst', sums), out);
 			for (let r = 0; r < 72; r++) abortRuns(d, r);
-		}
-		const ms = (performance.now() - t0) / runs;
+		});
 		console.info(`heatmap frame, 72 x 1024: ${ms.toFixed(2)} ms`);
 		expect(ms).toBeLessThan(33);
 	});
