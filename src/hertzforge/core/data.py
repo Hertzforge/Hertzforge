@@ -1634,8 +1634,10 @@ class DataArray:
                 or (self.reference_dof is not None
                     and other.reference_dof is not None
                     and self.reference_dof == other.reference_dof))
-        return (np.allclose(self.abscissa, other.abscissa)
+        # the shapes first: arrays of two lengths are not compared, they raise
+        return (self.abscissa.shape == other.abscissa.shape
                 and self.ordinate.shape == other.ordinate.shape
+                and np.allclose(self.abscissa, other.abscissa)
                 and np.allclose(self.ordinate, other.ordinate)
                 and self.response_dof == other.response_dof
                 and self.block == other.block

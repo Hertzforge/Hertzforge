@@ -223,3 +223,19 @@ def test_a_shape_coordinate_is_a_dof_like_any_other():
 
     with pytest.raises(ValueError, match='coordinate'):
         ShapeSet([10.0], [0.01], ['gibberish'], [[1.0]])
+
+
+def _modes(count=3, **more):
+    from hertzforge.core.shapes import ShapeSet
+
+    return ShapeSet(np.arange(1.0, count + 1) * 10.0, np.full(count, 0.01), ['1X+', '2X+'],
+                    np.ones((count, 2)), **more)
+
+
+def test_sets_of_different_size_are_unequal():
+    """Two sets of two and three modes raised a broadcast error in place of False."""
+    assert _modes(2) != _modes(3)
+    assert _modes(3) != _modes(2)
+    assert _modes(1) != _modes(3)
+    assert _modes(3) == _modes(3)
+    assert _modes(3) != _modes(3).kept([0, 1])

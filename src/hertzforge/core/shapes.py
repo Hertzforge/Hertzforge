@@ -1062,10 +1062,11 @@ class ShapeSet:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ShapeSet):
             return NotImplemented
-        return (np.allclose(self.frequency, other.frequency)
+        # the shape first: arrays of two lengths are not compared, they raise
+        return (self.shape_matrix.shape == other.shape_matrix.shape
+                and np.allclose(self.frequency, other.frequency)
                 and np.allclose(self.damping, other.damping)
                 and self.coordinate == other.coordinate
-                and self.shape_matrix.shape == other.shape_matrix.shape
                 and np.allclose(self.shape_matrix, other.shape_matrix)
                 and np.allclose(self.modal_mass, other.modal_mass)
                 and self.comment == other.comment
