@@ -75,7 +75,7 @@ warning the control service gives, by name. The setup is checked by the control 
 
 ### Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table is shared with
 every test type. Every enabled control row is a control unless you switch it off here; every
 enabled drive row is a drive, in the table's order. Each drive takes its rms ceiling, its peak

@@ -249,7 +249,7 @@ reference with its sensitivity table; the sensor and its TEDS as read; the chann
 station record in force, the swap, or both); the mounting and the shaker; the budget at the
 reference point; and the method. Each result is printed in words with its own shape (✓ Pass,
 ◐ Pass in the guard band, ◑ Fail in the guard band, ✗ Fail, • Indication), on the figure and in
-the table, never by colour alone. The record passes when every point's result is a pass, a pass
+the table, never by color alone. The record passes when every point's result is a pass, a pass
 in the guard band or an indication.
 
 The reader refuses, by name, a record of another form, one missing a member, a kind that does not
@@ -264,6 +264,6 @@ in date for the test's dates, judged as the expiration check judges the Expirati
 through the due date; expired so many days before the test; lapses during the test; not judged
 when no test date is entered). A record without a due date says it states none. Records are
 read from `calibration/sensors/` in the data folder, from `calibration/sensors/simulated/`
-(labelled as on the simulator), and from the paths the project's run records cite (`run.json`
+(labeled as on the simulator), and from the paths the project's run records cite (`run.json`
 `sensor_record`). A serial's newest record not made on the simulator is named first. The line
 stands beside the expiration check, which still judges each channel by its Expiration.

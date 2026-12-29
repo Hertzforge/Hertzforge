@@ -1168,7 +1168,7 @@ def test_each_floor_cell_is_kept_or_left_out_by_its_own_line():
 
 
 def test_the_guide_s_figures_read_what_the_guide_says():
-    """The two composites `tools/make_concept_figures.py` draws for the
+    """The two composites `tools/make_guide_figures.py` draws for the
     guide, built the same way, read the figures the guide quotes: the
     sine-on-random sheet's 1.003 grms residual, 2.477 g rms of tones,
     0.987 against 0.986 for the floor with 2.8 percent of its lines left

@@ -299,11 +299,11 @@ whether the file is cleared for hardware.
 
 ### The built-in MIMO laws
 
-Nine multiple-output laws are built in, each running natively and also built as a law file from
+Ten multiple-output laws are built in, each running natively and also built as a law file from
 the same source (`laws/mimo-pinv`, `laws/mimo-open-loop`, `laws/mimo-shape`, `laws/mimo-buzz`,
 `laws/mimo-min-drive`, `laws/mimo-band-average`, `laws/mimo-independent`,
-`laws/mimo-nearly-independent`, `laws/mimo-broyden-congruence`, all on the crate
-`crates/hertzforge-mimo-laws`). All but the sixth and the ninth are from the published
+`laws/mimo-nearly-independent`, `laws/mimo-broyden-congruence`, `laws/mimo-lcurve-tikhonov`, all on
+the crate `crates/hertzforge-mimo-laws`). All but the sixth and the ninth are from the published
 literature; the sixth is Brandon Zwink's, the seventh carries one of N. Hunter's unpublished
 refinements by default (the non-negative solve) and the eighth both, each of which a parameter
 turns off, and the eighth has an open form that is his law as his note runs it; the ninth is N.
@@ -330,7 +330,7 @@ set). While the FRF is updated it solves again from the FRF and multiple coheren
 routine gives it. Its buzz cross terms are the buzz-test law's reference. It reports each band's
 threshold and gain correction, and counts of the channels its check has left out and the bands it
 has held. On the autospectra alone its first solve runs the sweep: 0.5 to 3 s on a test of 48 controls, 12 drives and 8193
-lines, which is over the law budget of a 2 s loop, and milliseconds on the law check's structures.
+lines, well inside the first solve's own budget of 120 s, and milliseconds on the law check's structures.
 
 Every built-in law also reports `frf_updates`, the loops averaged into its FRF, and
 `frf_raised_lines`, the lines whose drive was changed to keep the FRF measurable; both are 0 while

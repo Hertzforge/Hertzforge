@@ -67,7 +67,7 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives on its first enabled **drive** row. The
 reference is in the control row's unit (g unless the row says otherwise); a reference in any other

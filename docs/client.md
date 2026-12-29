@@ -102,7 +102,7 @@ project runs on one connection.
 For a listener that speaks TLS (`wss://`) and asks for a client certificate:
 
 ```python
-station = SyncClient('wss://192.0.2.10:8793/', cert='agent.pem', key='agent.key',
+station = SyncClient('wss://192.0.2.10:8794/', cert='agent.pem', key='agent.key',
                      server_cert='station.pem')
 ```
 
