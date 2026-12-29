@@ -124,7 +124,7 @@ MAX_BYTES = 2 ** 32 - 1
 #: an HDF5 attribute is refused past 64 KB; anything a loader reads as
 #: an attribute is far under this
 _ATTR_BYTES = 16 * 1024
-#: a struct built by hand to the documented layout, recognised by the
+#: a struct built by hand to the documented layout, recognized by the
 #: one field each kind cannot lack
 _BARE_KINDS = (('data', ('abscissa', 'ordinate')),
                ('geometry', ('node_xyz',)),

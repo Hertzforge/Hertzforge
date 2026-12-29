@@ -10096,8 +10096,9 @@ class Project(dict):
             up to it. 1 Hz when omitted.
         sample_rate : float, optional
             The rate the plant will be played at, in Hz. When given, a
-            kept mode at or above half of it is refused, and so are
-            FRFs whose lines are too fine to play at it.
+            kept mode at or above half of it is refused unless `band_hz`
+            is given, and so are FRFs whose lines are too fine to play
+            at it.
         band_hz : float, optional
             The top of the band each mode's filter is fitted over, in
             Hz. The file's plain filter when omitted.
@@ -10135,9 +10136,8 @@ class Project(dict):
             If `source` is not a shape set or FRFs, or `table` not a
             channel table.
         ValueError
-            As `core.plant.modal_plant` and `core.plant.frf_plant`; if a
-            shape set is given no force per volt; or if a setting of the
-            other kind of source is given.
+            As `core.plant.modal_plant` and `core.plant.frf_plant`, or if
+            a setting of the other kind of source is given.
         """
         from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to, soften
 

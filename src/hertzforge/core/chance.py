@@ -484,7 +484,7 @@ def compare_chance(specification: Specification, measured: DataArray,
 def describe_chance(result: dict[str, Any], pair: str) -> str:
     """One pair of a `compare_chance` result in words, as the plot's
     title and the reading's pane give it: '5 of 389 lines outside the
-    warning band (5 below, 0 above), 3.3 expected by chance (2.5
+    alarm band (5 below, 0 above), 3.3 expected by chance (2.5
     below, 0.8 above)'. Groups are named as groups when lines were
     combined. A pair the result does not carry is said to be absent."""
     if f'{pair}_lines' not in result:

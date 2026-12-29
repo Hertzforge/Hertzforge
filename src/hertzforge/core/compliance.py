@@ -1922,7 +1922,7 @@ def sine_errors(specification: SineSweepSpecification,
 # spectrum can sit within a fraction of a decibel of its requirement in
 # RMS and still fail: a narrow, deep dip moves the RMS of ninety points
 # very little, and every point inside the dip is outside the band. The
-# judgement below is the second, explicit reading; `srs_errors` is kept
+# judgment below is the second, explicit reading; `srs_errors` is kept
 # as it was, because a bar per channel of how far it strayed is still
 # the right overview of a run.
 
@@ -2224,7 +2224,7 @@ def srs_band_text(inner: tuple[Any, Any],
     """An SRS tolerance band in words: '−1.5/+3 dB', or '−1.5/+3 dB
     within −3/+6 dB' with an outer band, an inner band with no ceiling
     '−1.5/up dB'. A band read from limit curves that vary along it is
-    named for them, 'the warning limits' and 'the abort limits'. The
+    named for them, 'the alarm limits' and 'the abort limits'. The
     plot's title and legend and the report's caption both say it so.
 
     Parameters
@@ -2272,7 +2272,7 @@ def srs_tolerance(specification: DataArray, measured: DataArray,
     outside the band, and only a count of the points says so.
 
     A band not given is read from the requirement's own limit curves
-    when it has them, so the judgement is against the curves the
+    when it has them, so the judgment is against the curves the
     comparison draws: the warning limits are the inner band and the
     abort limits the outer one, each read log-log at every measured
     point. An inner band neither given nor written is `SRS_INNER_DB`;

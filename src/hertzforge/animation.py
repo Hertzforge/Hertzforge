@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 
 #: the views an animation can open looking from, as (eye, up): the direction from the model's
-#: centre to the camera, and which way is up, in the global frame. 'iso' is the geometry's own
+#: center to the camera, and which way is up, in the global frame. 'iso' is the geometry's own
 #: view (`Geometry.view`), or the app's opening view when it has none.
 VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]] | None] = {
     'iso': None,

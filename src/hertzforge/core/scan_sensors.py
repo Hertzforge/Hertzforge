@@ -5,7 +5,7 @@ Each accelerometer becomes one node at the center of its body, measured
 in a coordinate system of its own whose axes are the accelerometer's.
 A tri-axial accelerometer gives three channels, X+, Y+ and Z+, whatever
 faces were measured; a uni-axial one gives one, on the axis its top was
-labelled with. A uni-axial accelerometer that is a block (a catalog
+labeled with. A uni-axial accelerometer that is a block (a catalog
 model whose body is a box) is measured by its flat faces as a tri-axial
 one is, with X along its length toward its cable and Z its sensing
 axis, and gives the one channel Z+.
@@ -320,7 +320,7 @@ def assemble(fits: Sequence[SensorFit], length_unit: str, *, meters: float = 1.0
         accelerometer's X+, Y+ and Z+.
     channels : ChannelTable
         Channels numbered from 1 in the sensors' order: X+, Y+, Z+ for a
-        tri-axial accelerometer and the one labelled axis for a
+        tri-axial accelerometer and the one labeled axis for a
         uni-axial one, acceleration in g, or force in N for a force
         transducer, with the make and model.
     placed : list of Placed
@@ -346,7 +346,7 @@ def assemble(fits: Sequence[SensorFit], length_unit: str, *, meters: float = 1.0
         fit = by_sensor[one.sensor]
         assert one.body is not None
         # a round body's length is its size along its sensing axis,
-        # whichever body axis the top was labelled with
+        # whichever body axis the top was labeled with
         body = one.body if one.kind == 'triax' else (one.body[2],) * 3
         centers.append(fit.center(body))
         frames.append(fit.frame)

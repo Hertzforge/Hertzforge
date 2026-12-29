@@ -637,7 +637,7 @@ class Section:
         iy = (width * height ** 3 - inner_w * inner_h ** 3) / 12.0
         iz = (width ** 3 * height - inner_w ** 3 * inner_h) / 12.0
         # Bredt's thin-wall formula, J = 4 A_m^2 t / s: A_m the area inside
-        # the wall's centreline, s that centreline's length
+        # the wall's centerline, s that centerline's length
         mean_w, mean_h = width - wall, height - wall
         j = 4.0 * (mean_w * mean_h) ** 2 * wall / (2.0 * (mean_w + mean_h))
         return cls(name, area, iy, iz, j, 'rectangular tube',
