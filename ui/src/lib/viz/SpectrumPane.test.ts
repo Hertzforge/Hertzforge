@@ -54,6 +54,14 @@ describe('one density on its bands', () => {
 	});
 });
 
+describe('the menu of band widths', () => {
+	it('says the width drawn changes no judgment, which a run may make on its lines or on bands', () => {
+		const html = render(SpectrumPane as never, { props: { view, spacing: 'bands', onspacing: () => {}, bandWidths: [3, 6], bandWidth: 6, onbandwidth: () => {} } as never }).body;
+		const said = /data-testid="spectrum-band-width"[^>]* title="([^"]*)"/.exec(html)?.[1];
+		expect(said).toBe('The width of the bands drawn; it changes nothing the run is judged on');
+	});
+});
+
 describe('a legend that names every curve', () => {
 	const many = (n: number, crowd?: string) => ({
 		view: { ...view, series: Array.from({ length: n }, (_, i) => ({ ...view.series[0], name: `${i}X+` })) },

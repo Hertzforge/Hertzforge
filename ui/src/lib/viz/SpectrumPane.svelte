@@ -2003,7 +2003,7 @@
 			<button role="radio" aria-checked={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
 		</div>
 		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
-		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
+		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; it changes nothing the run is judged on" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
 			{#each bandWidths as n (n)}
 				<option value={n}>{widthName(n)}</option>
 			{/each}
