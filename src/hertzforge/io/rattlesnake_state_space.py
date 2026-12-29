@@ -21,6 +21,7 @@ import os
 import numpy as np
 
 from ..core.state_space import StateSpaceModel
+from .plain_numpy import suffixed
 
 
 def save(model: StateSpaceModel, path: str | os.PathLike) -> None:
@@ -40,8 +41,9 @@ def save(model: StateSpaceModel, path: str | os.PathLike) -> None:
     from .atomic import asked_first
 
     asked_first(path)
-    np.savez(path, A=model.A, B=model.B, C=model.C, D=model.D,
-             channel_dof=np.array(model.channel_dof, dtype=str),
-             input_dof=np.array(model.input_dof, dtype=str),
-             channel_unit=np.array(model.channel_unit, dtype=str),
-             mode_frequency=np.asarray(model.mode_frequency, dtype=float))
+    with open(suffixed(path, '.npz'), 'wb') as file:
+        np.savez(file, A=model.A, B=model.B, C=model.C, D=model.D,
+                 channel_dof=np.array(model.channel_dof, dtype=str),
+                 input_dof=np.array(model.input_dof, dtype=str),
+                 channel_unit=np.array(model.channel_unit, dtype=str),
+                 mode_frequency=np.asarray(model.mode_frequency, dtype=float))

@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pictures import chrome
 
 from hertzforge.__main__ import main
 from hertzforge.core import station_record as sr
@@ -164,16 +165,7 @@ def test_the_report_names_the_station_calibration_beside_the_sensors():
     assert rr.field_value(objects['Run B'], 'station_calibration').startswith('not judged')
 
 
-def _chrome():
-    from hertzforge.record import RecordError, find_chrome
-
-    try:
-        return find_chrome()
-    except RecordError:
-        return None
-
-
-@pytest.mark.skipif(_chrome() is None, reason='needs Chrome')
+@pytest.mark.skipif(chrome() is None, reason='needs Chrome')
 def test_the_certificate_prints_to_a_pdf(tmp_path):
     out = sr.write_certificate(GOLDEN_PATH, tmp_path / 'cert.pdf')
     assert out.read_bytes().startswith(b'%PDF')

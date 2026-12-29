@@ -5,7 +5,6 @@ time."""
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import shutil
 from pathlib import Path
@@ -14,7 +13,7 @@ import jsonschema
 import numpy as np
 import pytest
 from referencing import Registry, Resource
-from test_article_model_schema import BAD, VECTORS, _edited
+from test_article_model_schema import BAD, MADE, VECTORS, _edited
 
 from hertzforge.io import article_model as am
 
@@ -22,17 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / 'schema' / 'golden' / 'article_model'
 PARTIAL = GOLDEN.with_name('article_model_partial')
 LEDGER = ROOT / 'schema' / 'golden' / 'model_ledger.json'
-
-
-def _script():
-    spec = importlib.util.spec_from_file_location(
-        'make_golden_article_model', ROOT / 'schema' / 'make_golden_article_model.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-MADE = _script()
 
 
 def _records(rng, lines, n, frames=40):

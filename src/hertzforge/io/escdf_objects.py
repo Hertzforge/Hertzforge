@@ -620,7 +620,7 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
     None
     """
     path = str(path)
-    if not path.endswith(SUFFIXES):
+    if not path.lower().endswith(SUFFIXES):
         path += SUFFIX
     if not isinstance(obj, Project):
         project = Project(getattr(obj, 'name', '') or type(obj).__name__)

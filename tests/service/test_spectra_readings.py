@@ -441,6 +441,15 @@ def test_reciprocal_pairs_match_either_sign_and_one_quantity_and_leave_drive_poi
     twice = Frf(f, np.ones((2, len(f)), complex), response_dof=['3Y+', '3Y-'],
                 reference_dof=['3Y-', '3Y+'], ordinate_dim='acceleration/force')
     assert reciprocal_pairs(twice) == [], 'a drive point measured twice is not a pair'
+    # H_12 three times and H_21 twice, in turns, with two DOFs that name no axis
+    repeated = Frf(f, np.ones((7, len(f)), complex),
+                   response_dof=['1X+', '1X-', 'Current', '2X+', '3Z+', '2X+', '1X+'],
+                   reference_dof=['2X+', '2X+', '3Z+', '1X+', 'Current', '1X+', '2X+'],
+                   ordinate_dim='acceleration/force')
+    assert reciprocal_pairs(repeated) == [(0, 3, 1), (1, 5, -1), (2, 4, 1)], (
+        'records measured more than once are paired in the order they come')
+    assert reciprocal_pairs(repeated, [3, 3, 1, 1, 0]) == [(3, 1, -1)], (
+        'a record given twice is one record')
     cpsd = Psd(f, np.ones((2, len(f)), complex), response_dof=['1X+', '2X+'],
                reference_dof=['2X+', '1X+'], ordinate_dim='acceleration**2/frequency')
     with pytest.raises(TypeError, match='FRF set'):

@@ -61,6 +61,15 @@ def group_of(path, name):
         return dict(group.attrs), list(group), int(f.attrs[native.STAMP])
 
 
+def test_a_file_named_in_capitals_is_held_by_reference_too(tmp_path):
+    """An import of `RUN.HFORGE` copied every large object into the project."""
+    os.rename(run_file(tmp_path), tmp_path / 'RUN.HFORGE')
+    _project, path = analysis(tmp_path, str(tmp_path / 'RUN.HFORGE'))
+    attrs, datasets, _stamp = group_of(path, 'Run')
+    assert datasets == [], 'nothing of the run is copied'
+    assert attrs['reference_path'] == 'RUN.HFORGE'
+
+
 def test_a_large_imported_object_is_saved_as_a_reference(tmp_path):
     run_path = run_file(tmp_path)
     project, path = analysis(tmp_path, run_path)

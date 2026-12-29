@@ -844,7 +844,7 @@ def test_the_miss_in_rms_is_that_of_the_lines_missed_alone():
 
 
 @pytest.mark.parametrize('unmet', ['none', 'approximate'])
-def test_cross_terms_are_labeled_line_by_line_where_drives_miss_the_levels(unmet, tmp_path):
+def test_cross_terms_are_labeled_line_by_line_where_drives_miss_the_levels(unmet):
     """The first ten lines have levels made by known drives; on the rest one
     channel is asked for a hundred times what they can give beside the others."""
     rng = np.random.default_rng(12)
@@ -1128,7 +1128,7 @@ def test_a_specification_saved_and_converted_gives_the_same_reference(tmp_path):
     assert np.allclose(a.sdm, b.sdm) and a.labels == b.labels and a.band == b.band
 
 
-def test_a_repair_is_written_into_the_provenance(tmp_path):
+def test_a_repair_is_written_into_the_provenance():
     c = np.tile(np.array([[1, .9, .65], [.9, 1, .9], [.65, .9, 1]], dtype=complex),
                 (F.size, 1, 1))
     made = derive_annex([_record(c)], **SAME, coherence_floor=0.5)

@@ -124,7 +124,7 @@ def test_the_animation_and_the_arrows_move_each_node_its_own_way():
         assert arrows[k][1] == pytest.approx(truth[0], abs=1e-12)
 
 
-def test_an_exodus_file_carries_each_nodes_own_directions(tmp_path):
+def test_an_exodus_file_carries_each_nodes_own_directions():
     """Exodus values are global: a radial value goes out along the node's radius."""
     from hertzforge.io.exodus import _rotate_records
 

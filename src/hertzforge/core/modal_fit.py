@@ -105,7 +105,7 @@ if TYPE_CHECKING:                                    # pragma: no cover
 from ..units import UNKNOWN
 from .data import _dof_sign, channel_quantities, drive_point_records
 from .half_power import HALF_POWER, HalfPower, crossings, read_half_power
-from .reciprocal_shapes import reciprocal_fit
+from .reciprocal_shapes import _stacked, reciprocal_fit
 from .shapes import ShapeSet, _split_sign
 
 #: the fraction of critical a mode here can have: what the searches run
@@ -443,12 +443,6 @@ def phase_collinearity(vector: np.ndarray) -> float:
     if size == 0.0:
         return float('nan')
     return float(abs(np.sum(vector * vector)) ** 2 / size ** 2)
-
-
-def _stacked(values: np.ndarray) -> np.ndarray:
-    """The real parts over the imaginary ones along the first axis: the two statements
-    complex equations make of real unknowns."""
-    return np.concatenate([values.real, values.imag])
 
 
 def _explained(left: np.ndarray, terms: np.ndarray, root: np.ndarray) -> np.ndarray:

@@ -49,7 +49,7 @@ from ..core.data import (
     dof_string,
     parse_dof,
 )
-from .plain_numpy import PlainNpz
+from .plain_numpy import PlainNpz, suffixed
 from .sniffing import npz_has
 
 
@@ -188,5 +188,6 @@ def save(data: DataArray, path: str | os.PathLike, unit_system: UnitSystem | Non
     matrix = _matrix(data)
     if matrix is not None:
         records = records[matrix]
-    np.savez(path, data=records,
-             function_type=np.array(data.function_type))
+    with open(suffixed(path, '.npz'), 'wb') as file:
+        np.savez(file, data=records,
+                 function_type=np.array(data.function_type))

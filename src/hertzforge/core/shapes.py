@@ -30,6 +30,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ..units import si_factor
+from .data import _same_value
 from .validate import damping as _damping
 from .validate import dofs as _dofs
 from .validate import frequency as _frequency
@@ -1062,16 +1063,21 @@ class ShapeSet:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ShapeSet):
             return NotImplemented
-        return (np.allclose(self.frequency, other.frequency)
+        # the shape first: arrays of two lengths are not compared, they raise
+        return (self.shape_matrix.shape == other.shape_matrix.shape
+                and np.allclose(self.frequency, other.frequency)
                 and np.allclose(self.damping, other.damping)
                 and self.coordinate == other.coordinate
-                and self.shape_matrix.shape == other.shape_matrix.shape
                 and np.allclose(self.shape_matrix, other.shape_matrix)
                 and np.allclose(self.modal_mass, other.modal_mass)
                 and self.comment == other.comment
                 and self.description == other.description
                 and self.scale_reference == other.scale_reference
-                and self.mass_unit == other.mass_unit)
+                and self.mass_unit == other.mass_unit
+                # a round trip that lost what the scale is worth would compare equal
+                and self.unscaled == other.unscaled
+                and self.reference_only == other.reference_only
+                and _same_value(self.modal_damping, other.modal_damping))
 
     def __repr__(self) -> str:
         kind = 'complex' if self.is_complex else 'real'

@@ -39,6 +39,7 @@ from numpy.typing import ArrayLike
 
 from .limit_words import pair_word
 from .ranges import low_to_high
+from .report import is_banded
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
@@ -499,8 +500,8 @@ def comparable(specification: Specification, measured: DataArray) -> str | None:
     # 2026-09-19)
     from .octave import per_octave_of
 
-    on_bands = getattr(specification, 'bandwidth', None) is not None
-    banded = getattr(measured, 'bandwidth', None) is not None
+    on_bands = is_banded(specification)
+    banded = is_banded(measured)
     if on_bands and not banded:
         return ('a specification on octave bands compares only with a '
                 'response on the same bands; band the response the same way')
@@ -1084,7 +1085,7 @@ def read_scale_db(specification: Specification, measured: DataArray,
 
     if comparable(specification, measured) is not None:
         return None
-    if getattr(measured, 'bandwidth', None) is None:
+    if not is_banded(measured):
         if not (hasattr(specification, 'to_octave')
                 and hasattr(measured, 'to_octave')):
             return None
@@ -1921,7 +1922,7 @@ def sine_errors(specification: SineSweepSpecification,
 # spectrum can sit within a fraction of a decibel of its requirement in
 # RMS and still fail: a narrow, deep dip moves the RMS of ninety points
 # very little, and every point inside the dip is outside the band. The
-# judgement below is the second, explicit reading; `srs_errors` is kept
+# judgment below is the second, explicit reading; `srs_errors` is kept
 # as it was, because a bar per channel of how far it strayed is still
 # the right overview of a run.
 
@@ -2223,7 +2224,7 @@ def srs_band_text(inner: tuple[Any, Any],
     """An SRS tolerance band in words: '−1.5/+3 dB', or '−1.5/+3 dB
     within −3/+6 dB' with an outer band, an inner band with no ceiling
     '−1.5/up dB'. A band read from limit curves that vary along it is
-    named for them, 'the warning limits' and 'the abort limits'. The
+    named for them, 'the alarm limits' and 'the abort limits'. The
     plot's title and legend and the report's caption both say it so.
 
     Parameters
@@ -2271,7 +2272,7 @@ def srs_tolerance(specification: DataArray, measured: DataArray,
     outside the band, and only a count of the points says so.
 
     A band not given is read from the requirement's own limit curves
-    when it has them, so the judgement is against the curves the
+    when it has them, so the judgment is against the curves the
     comparison draws: the warning limits are the inner band and the
     abort limits the outer one, each read log-log at every measured
     point. An inner band neither given nor written is `SRS_INNER_DB`;

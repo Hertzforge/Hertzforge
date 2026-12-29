@@ -100,7 +100,7 @@ def definition() -> dict:
 def _cloud(mass: float, inertia: tuple[float, float, float]) -> list[tuple[float, float, float]]:
     """Eight offsets, m, at which eight point masses of mass / 8 have `mass`
     and the principal moments of inertia `inertia` (kg m^2, about the global
-    axes through their centre): the corners of a box whose second moments
+    axes through their center): the corners of a box whose second moments
     are those the inertia implies."""
     ix, iy, iz = inertia
     second = [(iy + iz - ix) / 2, (ix + iz - iy) / 2, (ix + iy - iz) / 2]
