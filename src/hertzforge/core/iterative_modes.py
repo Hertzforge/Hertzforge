@@ -22,6 +22,8 @@ solve that stalls short of `ITERATIVE_ACCEPT` is refused with the cause
 named (`IterativeStalled`), never returned with modes that did not
 converge. Each mode's residual is kept in its comment
 (`iterative_comment`), where the mode table and Solve Modes read it.
+Nothing here counts the modes, so Solve Modes also says that one could have
+been missed (`UNCOUNTED_NOTE`).
 """
 
 from __future__ import annotations
@@ -159,6 +161,13 @@ ITERATIVE_NOTE = 'iterative solve, relative residual '
 #: motion that strains nothing: its residual is round-off over a
 #: denominator of nearly nothing, and says nothing about it
 STILL_NOTE = 'iterative solve, a motion that strains nothing'
+#: what these modes were not checked for, said wherever they are reported as
+#: solved: a residual is each mode's own, and a count of the modes below a
+#: frequency (`sparse_solve.count_below`) takes the factor there is no room for
+UNCOUNTED_NOTE = (
+    'the modes were not counted, so one between them could have been missed: a small '
+    'residual shows that a mode is right, not that every mode was found. To check, solve '
+    'a coarser mesh for every mode up to a frequency and compare the number of modes')
 
 
 def iterative_comment(name: str, residual: float | None) -> str:

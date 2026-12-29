@@ -354,8 +354,8 @@ def test_the_bar_counts_the_modes_through_every_batch(unfactorable, monkeypatch)
 
 def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable):
     """The app's Solve Modes says the modes came from the iterative solve
-    and how far each converged, and the mode table carries a Residual
-    column; a direct solve has neither."""
+    how far each converged and that one could have been missed, and the
+    mode table carries a Residual column; a direct solve has none of it."""
     from test_solve_modes import _plate_geometry
 
     from hertzforge.service.ops_project import OPERATIONS
@@ -372,6 +372,9 @@ def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable
     reading = views[1]
     assert reading['title'] == 'Skin Modes: solved iteratively'
     assert 'come from the iterative solve' in reading['rows'][0]['value']
+    uncounted = reading['rows'][1]
+    assert (uncounted['label'], uncounted['status']) == ('Note', 'info')
+    assert uncounted['value'].startswith('The modes were not counted, so one between them could have been missed')
     residuals = [row for row in reading['rows'] if row['label'].endswith('residual')]
     assert [row['label'] for row in residuals] == [f'Mode {k} residual' for k in range(1, 11)]
     assert [row['value'] for row in residuals[:6]] == ['none: a motion that strains nothing'] * 6
@@ -388,6 +391,27 @@ def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable
         ['strains nothing'] * 6 + [f'{iterative_residual(c):.1e}' for c in shapes.comment[6:]])
     assert grid['edit']['columns'] == [None, None, None, 'description', None]
 
+
+
+def test_an_iterative_solve_up_to_a_frequency_is_not_counted(unfactorable, monkeypatch):
+    """What Solve Modes says of these modes (`UNCOUNTED_NOTE`): the count a
+    direct solve up to a frequency is held to is never made for them."""
+    counts = []
+    real = sparse_solve.count_below
+
+    def spy(*args, **kwargs):
+        counts.append(args[2])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sparse_solve, 'count_below', spy)
+    top = float(_block().eigensolution(num_modes=10, solver='sparse').frequency[-1]) * 1.001
+    direct = _block().eigensolution(maximum_frequency=top, solver='sparse')
+    assert len(counts) == 1
+    unfactorable()
+    iterative = _block().eigensolution(maximum_frequency=top, solver='sparse')
+    assert len(counts) == 1
+    assert iterative_residual(iterative.comment[-1]) is not None
+    assert iterative.num_shapes == direct.num_shapes
 
 
 def test_a_direct_solve_has_no_iterative_reading_and_no_residual_column():

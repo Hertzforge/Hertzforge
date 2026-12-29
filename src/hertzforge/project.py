@@ -8583,7 +8583,8 @@ class Project(dict):
         with no element group properties raises ValueError. A model whose
         factor will not fit in the machine's memory is solved iteratively
         (`core.iterative_modes`), and each mode's comment then gives its
-        residual; one that the iterative solve does not converge, or that
+        residual. Those modes are not counted, so one between them could have
+        been missed. A model that the iterative solve does not converge, or that
         will not fit for it either, raises ValueError naming the cause.
 
         Parameters

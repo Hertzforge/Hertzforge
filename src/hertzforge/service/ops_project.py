@@ -567,12 +567,13 @@ def solve_modes(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def _iterative_reading(name: str, shapes: Any) -> list[dict]:
-    """For modes from the iterative solve, a reading that says so and how
-    far each converged; nothing for the direct solve's, which converge to
+    """For modes from the iterative solve, a reading that says so, how far
+    each converged and that none was counted; nothing for the direct solve's, which converge to
     round-off."""
     from hertzforge.core.iterative_modes import (
         ITERATIVE_ACCEPT,
         ITERATIVE_RESIDUAL,
+        UNCOUNTED_NOTE,
         iterative_residual,
     )
 
@@ -585,7 +586,7 @@ def _iterative_reading(name: str, shapes: Any) -> list[dict]:
         "this model's factor would not fit in memory, so its modes come from the "
         'iterative solve (LOBPCG preconditioned by algebraic multigrid), which runs each '
         f'mode to a relative residual of {ITERATIVE_RESIDUAL:.0e} and refuses one above '
-        f'{ITERATIVE_ACCEPT:.0e}. The worst of these is at {worst:.1e}')])
+        f'{ITERATIVE_ACCEPT:.0e}. The worst of these is at {worst:.1e}'), UNCOUNTED_NOTE])
     for k, value in enumerate(read):
         if isinstance(value, float):
             rows.append(v.row(f'Mode {k + 1} residual', value, None,
