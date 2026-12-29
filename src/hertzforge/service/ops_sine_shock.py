@@ -8,7 +8,7 @@ and the shock windows are stored on the record.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -1195,14 +1195,51 @@ AT = Param('at', 'Shown as the drive passes (0: the middle)', 'number', default=
            min=0.0, step=1.0, unit='Hz')
 
 
+#: the cycles under the wavelet the ridge is read with, and its lines across the range
+RIDGE_CYCLES = 12.0
+RIDGE_LINES = 96
+
+
+def _tone_ridge(clock: np.ndarray, values: np.ndarray, rate: float, t: np.ndarray,
+                drive: np.ndarray) -> tuple[np.ndarray, np.ndarray, str, Literal['info', 'warn']]:
+    """The record's ridge as the drive sweeps: (times, frequencies, what is said of it, the
+    row's status), with no times when there is no ridge to read.
+
+    The lines run from an octave under the drive to an octave over it, whatever the length of
+    the sweep. A low, short sweep holds few cycles, and there the wavelet runs past the ends
+    of the sweep: those stretches are left out (`core.wavelet.cone_of_influence` at the
+    drive), as is a magnitude largest on the first or last line, which is not a peak."""
+    from hertzforge.core import wavelet as cwt
+
+    if np.ptp(values) == 0.0:
+        held = 'zero' if values[0] == 0.0 else 'one value'
+        return t[:0], t[:0], f'not drawn: the record is {held} throughout the sweep', 'warn'
+    with core_refusals():
+        low, high, _ = cwt.lines_for(rate, t[-1] - t[0], drive.min() / 2.0, drive.max() * 2.0)
+        lines = np.geomspace(low, high, RIDGE_LINES)
+        at, magnitude = cwt.scalogram_peaks(values, rate, lines, RIDGE_CYCLES, columns=400)
+    at = at + float(clock[0])
+    ridge = cwt.ridge(magnitude, lines)
+    cone = cwt.cone_of_influence(np.interp(at, t, drive), rate, RIDGE_CYCLES)
+    read = ((np.minimum(at - t[0], t[-1] - at) >= cone) & (ridge > lines[0])
+            & (ridge < lines[-1]))
+    if not read.any():
+        return t[:0], t[:0], ('not drawn: the sweep holds too few cycles of the tone to '
+                              'resolve its frequency'), 'warn'
+    first, last = np.flatnonzero(read)[[0, -1]]
+    kept = slice(first, last + 1)
+    return at[kept], np.where(read, ridge, np.nan)[kept], (
+        f'drawn from {at[first]:.4g} to {at[last]:.4g} s; nearer the ends of the sweep it '
+        'cannot be resolved'), 'info'
+
+
 def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.tracking_band`: a tracking filter's band drawn where it is applied
     (`core.sine_tracking.track_waveform`): the record with the waveform the band passes over
     it, the band's corridor following the drive with the record's own ridge (its wavelet's
-    largest magnitude, `core.wavelet.ridge`) inside it, and the band's shape as the drive
-    passes `at`. A level read through a band depends on that band, so this is what a level
+    largest magnitude, `core.wavelet.ridge`) where it can be read (`_tone_ridge`), and the
+    band's shape as the drive passes `at`. A level read through a band depends on that band, so this is what a level
     read 'through a 50 % band' means on this record."""
-    from hertzforge.core import wavelet as cwt
     from hertzforge.core.sine_tracking import SineTracking, track_waveform
 
     name, spec_name = params['history'], params['specification']
@@ -1240,14 +1277,12 @@ def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
         link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
     # the record's own ridge, from its scalogram, so the tone is seen inside the corridor
     rate = 1.0 / float(np.median(np.diff(clock)))
-    lines = np.geomspace(max(drive.min() / 2.0, 4.0 * 6.0 / (t[-1] - t[0])),
-                         min(drive.max() * 2.0, rate / 2.5), 96)
-    ridge_t, magnitude = cwt.scalogram_peaks(full[inside], rate, lines, 12.0, columns=400)
-    ridge_t = ridge_t + float(clock[inside][0])
+    ridge_t, ridge, ridge_said, ridge_status = _tone_ridge(clock[inside], full[inside], rate,
+                                                           t, drive)
     corridor = v.spectrum(
         f'The band following the drive, {setting.describe()}', v.axis('Time', 's', 'linear'),
         v.axis('Frequency', 'Hz', 'log'),
-        [_positive("the record's ridge", 'measured', ridge_t, cwt.ridge(magnitude, lines)),
+        [*([v.series("the record's ridge", 'measured', ridge_t, ridge)] if ridge_t.size else []),
          _positive('drive', 'drive', *_trace(t, drive)),
          _positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)),
          _positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge))],
@@ -1266,7 +1301,8 @@ def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Drive', f'{low_to_high(drive.min(), drive.max()):.4g} Hz', None, 'info'),
             v.row('Shown at', float(drive[k]), 'Hz', 'info'),
             v.row('Width there', float(width[k]), 'Hz', 'info'),
-            v.row('Level there', float(tracked.level[k]), unit, 'info')]
+            v.row('Level there', float(tracked.level[k]), unit, 'info'),
+            v.row("The record's ridge", ridge_said, None, ridge_status)]
     return [record, corridor, shape, v.reading(f'Tracking band on {name}', rows)]
 
 
