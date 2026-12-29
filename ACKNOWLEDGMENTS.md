@@ -33,6 +33,10 @@ Hertzforge is written by Brandon Zwink, Kevin Cross and the contributors listed 
      thing is worth more than the adjective. Keep it in alphabetical order by
      surname so nobody has to read a ranking into the order. -->
 
+- **Steven Carter**, for the idea of the L-curve law of MIMO Random. His force identification
+  software, Forcefinder, selects its Tikhonov parameter by the L-curve in a MIMO random control
+  law, and showed that it was worth trying. The law here was written for Hertzforge and holds no
+  code of Forcefinder's.
 - **Matt McDowell**, for the idea behind the project tree.
 - **David Soine**, for reading a structure's true deflection under a force, down to its static
   deflection at 0 Hz with the residual flexibility of the modes left out: the idea was his, and
@@ -146,6 +150,9 @@ way.
 - **C. G. Broyden**, "A Class of Methods for Solving Nonlinear Simultaneous Equations",
   Mathematics of Computation 19, 1965: the secant update the Broyden congruence law corrects its
   sensitivity with.
+- **P. C. Hansen**, "Analysis of Discrete Ill-Posed Problems by Means of the L-Curve", SIAM Review
+  34(4), 1992, pages 561 to 580: the L-curve law, which regularizes each spectral line with the
+  parameter at the corner of the curve.
 - **L. Jacobs, M. Ross, G. Tipton, G. Nelson, K. Cross, N. Hunter and J. Harvie**, "6-DOF Shaker
   Test Input Derivation from Field Test" and "Experimental Execution of 6DOF Tests Derived from
   Field Tests", IMAC XXXV, 2017: six degree-of-freedom references from field data.

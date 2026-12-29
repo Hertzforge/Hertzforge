@@ -4,9 +4,11 @@ What is pinned: every build the design file's `check` holds (industrial
 gauges and boards, joints over the whole lap and near the bolt) weighs and
 rings as the design's own research model does on the same parameters, which
 is exported into that block with the design; they agreed to 3e-12 of their
-frequency when this was written. Nothing here names a frequency, so a new
-revision of the design passes or fails on whether the two models still
-agree. Beyond that: the gauges keep their rotary inertia; the channel table
+frequency when this was written. The block's modes have been solved again
+since with this example, for a change to the quad plate both models are made
+of, so until the design is next exported they hold the example to itself.
+Nothing here names a frequency, so a new revision of the design passes or
+fails on whether the two models still agree. Beyond that: the gauges keep their rotary inertia; the channel table
 is the design's test (drives, control channels, limit responses, a control
 loop); a changed design passed in changes the model; and a saved project
 solves to the same modes.

@@ -62,14 +62,33 @@ it and the indicator driving it are set out.
    projection: the joint pole search, in which the residues are solved
    linearly for each trial set of poles.
 
+The algorithm of mode isolation is an earlier method with the same main
+steps: fit a mode, subtract it, and go back over each mode with the
+others removed. This module was developed separately, and its
+computations are its own.
+
+6. Ginsberg, J. H., & Allen, M. (2004). "A Linear Least-Squares Version
+   of the Algorithm of Mode Isolation for Identifying Modal Properties.
+   Part I: Conceptual Development." *The Journal of the Acoustical
+   Society of America*, 116(2), 900-907.
+   [doi:10.1121/1.1765195](https://doi.org/10.1121/1.1765195)
+
 The way of working, one mode at a time with the analyst choosing each
 pole, was inspired by SMAC; its computations are not the ones here.
 
-5. Klenke, S. E., & Mayes, R. L. (1999). "The SMAC Modal Parameter
+7. Klenke, S. E., & Mayes, R. L. (1999). "The SMAC Modal Parameter
    Extraction Package." *International Modal Analysis Conference*,
    Orlando, FL. Synthesize Modes And Correlate, which fits modes one
    at a time by correlating a trial root's synthesized response with
    the measured data.
+
+Counting the modes at a peak by the rank of its residue, which Find Mode
+does beside a fitted mode, is from the algorithm of mode isolation for
+several references.
+
+8. Allen, M. S., & Ginsberg, J. H. (2005). "Modal Identification of the
+   Z24 Bridge Using MIMO-AMI." *International Modal Analysis Conference*,
+   Orlando, FL.
 """
 
 from __future__ import annotations
@@ -1142,10 +1161,14 @@ class ModalFitSession:
         that is a mode, and return its (frequency, damping).
 
         A peak is taken for a mode when it holds `NEIGHBOR_FLOOR` of the
-        measurement at its line and a mode fitted there explains
-        `MODE_SHARE` of the residual around it (`_share_explained`). The
+        measurement at its line, a mode fitted there explains
+        `MODE_SHARE` of the residual around it (`_share_explained`), and
+        the confirmed modes beside it are fewer than the measurement shows
+        there (`_accounted_for`). The
         `FIND_TRIES` most prominent are tried in turn. When none is a
-        mode, the pending mode goes to the most prominent peak all the
+        mode, a weak one that shows no peak of its own is looked for among
+        the tails of the others (`_weak_mode`). When there is
+        none either, the pending mode goes to the most prominent peak all the
         same and `find_note` says so; with `modes_only` it stays where it
         was and the answer is None, which a loop with no person watching
         reads as nothing left to fit.
@@ -1212,12 +1235,16 @@ class ModalFitSession:
             holding = [i for i in ranked if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
             for i in holding[:self.FIND_TRIES]:
                 tried = self.search(i)
-                if self._share_explained(*tried) >= self.MODE_SHARE:
+                if (self._share_explained(*tried) >= self.MODE_SHARE
+                        and self._beside_tails(i)[0] >= self.TAIL_SHARE
+                        and not self._accounted_for(*tried)):
                     found = tried
                     break
         else:
             candidates = np.where(free)[0]
             index = int(candidates[np.argmax(s1[candidates])])
+        if found is None:
+            found = self._weak_mode(free, low, high)
         if found is None and modes_only:
             return None
         frequency, damping = found or self.search(index)
@@ -1249,10 +1276,159 @@ class ModalFitSession:
     #: noise in so few has nearly one shape.
     MODE_SHARE = 0.4
 
+    #: the least share such a peak must still explain with the tails of other
+    #: modes taken out (`_beside_tails`). In the same fits a mode explained
+    #: 0.2 or more, with one reference and 20 to 50 % noise the least, and the
+    #: tails complex modes outside the band leave mostly explained under 0.1.
+    TAIL_SHARE = 0.15
+
     #: how many peaks a suggestion tries, the most prominent first. In the
     #: same fits a mode still to be fitted was the first or among the next few,
     #: and noise leaves hundreds of peaks, each a search.
     FIND_TRIES = 5
+
+    #: the least share a weak mode must explain of what is left once the tails
+    #: of other modes are taken out. On simulated FRFs a weak mode explained
+    #: 0.76 or more, most over 0.9, and what modes outside the band leave 0.65.
+    WEAK_SHARE = 0.7
+
+    #: how much of a weak mode's shape may lie in the span of the modes fitted
+    #: near it. What those modes leave behind, where noise, a shift between
+    #: references or a neighbor has put a pole a little off, lay 0.96 or more
+    #: in their span in the same fits, and can explain 0.88.
+    FITTED_SPAN = 0.9
+
+    #: how many times the median damping of the modes fitted a weak mode may
+    #: have. In simulated FRFs of modes of one damping each weak mode came out
+    #: within 0.2 of it, and the curvature of strong tails at 3 to 6 times it.
+    WEAK_DAMPING = 2.5
+
+    def _weak_mode(self, free: np.ndarray, low: float,
+                   high: float) -> tuple[float, float] | None:
+        """The (frequency, damping) of a weak mode the ordinary search missed, or None.
+
+        A mode a few percent of its neighbor's size is no larger at its own
+        frequency than the tails of the modes outside the band and what the
+        neighbor's fit left, so the residual CMIF has no peak there to try.
+        Every half bandwidth across `free`, the lines no fitted mode claims, a
+        mode of the damping of those already fitted is tried beside the tails
+        instead (`_beside_tails`). The `FIND_TRIES` places that explain most
+        are then fitted over the same three half-power widths, and the best of
+        them is taken. One with much more damping than the modes fitted is not
+        offered (`WEAK_DAMPING`); the person can still put the cursor there.
+        """
+        typical = float(np.median([mode['damping'] for mode in self.modes] or [0.01]))
+        typical = float(np.clip(typical, 1e-3, 0.05))
+        places, index = [], int(np.argmax(free))
+        while index < len(free):
+            width = typical * self.frequencies[index] / self._spacing(index)
+            half = max(round(3.0 * width), 4)
+            if free[index]:
+                explained, _step = self._beside_tails_over(index, half)
+                places.append((explained((0.0, np.log(typical)))[0], index, half))
+            index += max(round(0.5 * width), 1)
+        shares = np.array([0.0, *(place[0] for place in places), 0.0])
+        tops = [place for k, place in enumerate(places)
+                if shares[k + 1] >= shares[k] and shares[k + 1] >= shares[k + 2]]
+        best, found = self.WEAK_SHARE, None
+        for _share, index, half in sorted(tops, reverse=True)[:self.FIND_TRIES]:
+            share, frequency, damping, shape = self._beside_tails(index, half)
+            if (share < best or not low <= frequency <= high
+                    or damping > self.WEAK_DAMPING * typical):
+                continue
+            gaps = [(abs(frequency - mode['frequency']), self._claim(mode), mode)
+                    for mode in self.modes]
+            near = [mode for gap, claim, mode in gaps
+                    if gap <= 3.0 * (claim + damping * frequency)]
+            if (all(gap > claim for gap, claim, _mode in gaps)
+                    and (self._in_span(shape, near) or 0.0) < self.FITTED_SPAN):
+                best, found = share, (frequency, damping)
+        return found
+
+    def _in_span(self, shape: np.ndarray, modes: Sequence[Mapping[str, Any]]) -> float | None:
+        """How much of a unit shape lies in the span of these modes' shapes, 0 to 1, each
+        channel at its weight; None when none of them has a shape on these DOFs."""
+        shapes = [mode['shape'][:len(self.responses)] for mode in modes]
+        basis = np.array([s for s in shapes if np.vdot(s, s).real > 0.0]).T
+        if basis.size == 0:
+            return None
+        q, _ = np.linalg.qr(basis if self._trust is None else basis * self._trust[:, None])
+        return float(np.linalg.norm(q.conj().T @ shape) ** 2)
+
+    def _beside_tails(self, index: int,
+                      half: int | None = None) -> tuple[float, float, float, np.ndarray]:
+        """(share, frequency, damping, unit shape) of the mode that best explains the residual
+        around a line once the tails of other modes are taken out.
+
+        `half` is how many lines either side to fit over. Without it how many the mode covers
+        is not known, so 4 lines either side, doubled up to a tenth of the frequency, are tried
+        and the best share kept.
+        """
+        from scipy.optimize import minimize
+
+        line, spacing = float(self.frequencies[index]), self._spacing(index)
+        best = (0.0, line, 0.0, np.zeros(len(self.responses)))
+        halves = [half or 4]
+        while half is None and 2 * halves[-1] * spacing <= 0.1 * line:
+            halves.append(2 * halves[-1])
+        for wide in halves:
+            explained, step = self._beside_tails_over(index, wide)
+
+            def left(at, explained=explained):
+                return -explained(at)[0]
+
+            seeds = np.log(wide * spacing / max(line, spacing) / np.array([6.0, 3.0, 1.5]))
+            start = min(((shift, seed) for seed in seeds for shift in (-1.0, 0.0, 1.0)),
+                        key=left)
+            simplex = [start, (start[0] + 0.4, start[1]), (start[0], start[1] + 0.4)]
+            at = minimize(left, start, method='Nelder-Mead',
+                          options={'maxiter': 60, 'xatol': 1e-3, 'fatol': 1e-4,
+                                   'initial_simplex': simplex}).x
+            share, shape = explained(at)
+            if share > best[0]:
+                best = share, line + float(at[0]) * step, float(np.exp(at[1])), shape
+        return best
+
+    def _beside_tails_over(self, index: int, half: int):
+        """A function of (steps from the line, log damping) giving the (share, unit shape) of a
+        mode there over the `half` lines either side, and the step in Hz.
+
+        The tails are a mass line and a stiffness line of each record's own
+        (`_outside_terms`), in phase and in quadrature, since a complex mode's
+        tail has both. The share is of the energy left without them, for the
+        one shape that explains most. Each channel counts at its standing over
+        the band.
+        """
+        line = float(self.frequencies[index])
+        trust = 1.0 if self._trust is None else self._trust[None, :, None]
+        lines = np.arange(max(index - half, 0), min(index + half + 1, len(self.frequencies)))
+        residual = self.residual_matrix()[lines] * trust
+        tails = self._outside_terms(lines)
+        q, _ = np.linalg.qr(_stacked(np.hstack([tails, 1j * tails])))
+        block = _stacked(residual.reshape(len(lines), -1))
+        block = block - q @ (q.T @ block)
+        total = float(np.sum(block ** 2))
+        step = max(half // 8, 1) * self._spacing(index)
+        nothing = 0.0, np.zeros(residual.shape[1])
+
+        def explained(at):
+            frequency, damping = line + at[0] * step, float(np.exp(at[1]))
+            if (total <= 0.0 or frequency <= 0.0 or abs(at[0]) > 2.0
+                    or not 1e-4 <= damping <= 0.5):
+                return nothing
+            basis = _stacked(self._basis({'frequency': frequency, 'damping': damping},
+                                         self.omega[lines]))
+            size = np.linalg.norm(basis)
+            basis = basis - q @ (q.T @ basis)
+            own, triangle = np.linalg.qr(basis)
+            if np.abs(np.diag(triangle)).min() <= 1e-9 * size:
+                return nothing          # the mode is one of the tails over these lines
+            parts = own.T @ block
+            residues = parts[0] if len(parts) == 1 else parts[0] + 1j * parts[1]
+            u, s, _vh = np.linalg.svd(residues.reshape(residual.shape[1:]), full_matrices=False)
+            return float(s[0]) ** 2 / total, u[:, 0]
+
+        return explained, step
 
     @property
     def find_note(self) -> str:
@@ -1293,6 +1469,54 @@ class ModalFitSession:
         before = float(np.sum(np.abs(self._indicated(residual) * root) ** 2))
         after = float(np.sum(np.abs(self._indicated(residual - term) * root) ** 2))
         return 1.0 - after / before if before > 0.0 else 0.0
+
+    #: the least size of a singular value of the residue at a peak, over the
+    #: largest, that counts as a mode there (`_accounted_for`). On simulated
+    #: FRFs of close modes, real and complex, a mode still to be fitted beside
+    #: fitted ones mostly gave 0.17 or more. What a fit left behind mostly gave
+    #: about 0.05, and under 0.18. At 0.17 more real modes were turned away
+    #: where twenty lay close, and at 0.08 more of what fits leave was offered.
+    COUNT_SHARE = 0.1
+
+    def _accounted_for(self, frequency: float, damping: float) -> bool:
+        """Whether the confirmed modes beside a peak are already as many as
+        the measurement shows there, so the peak is what their fits left.
+
+        The first mode fitted of a close pair is a little off, and
+        subtracting it leaves a peak with a shape of its own, which explains
+        itself well enough to pass for a mode. So the modes whose half-power
+        widths reach this one's are put back, and one pole is fitted to the
+        lines of the peak with a residue free to be any matrix. The residue
+        of one mode has rank one, so its singular values of `COUNT_SHARE` or
+        more count the modes. Counting modes at a peak by the rank of its
+        residue is from the algorithm of mode isolation (reference 8).
+
+        The count cannot pass the number of references or responses, so where
+        that many modes are confirmed it says nothing, and the answer is False.
+        Two modes much closer than a bandwidth whose shapes are nearly alike at
+        the references also count as one, so the second is not offered; the
+        cursor can still be put there by hand.
+        """
+        beside = [mode for mode in self.modes
+                  if abs(frequency - mode['frequency'])
+                  <= self._claim(mode) + damping * frequency]
+        if not beside or len(beside) >= min(len(self.responses), len(self.references)):
+            return False
+        nearest = int(np.argmin(np.abs(self.frequencies - frequency)))
+        reach = max(damping * frequency, 2.0 * self._spacing(nearest))
+        near = np.abs(self.frequencies - frequency) <= reach
+        near[nearest] = True
+        omega = self.omega[near]
+        shown = self.residual_matrix()[near].copy()
+        for mode in beside:
+            shown += np.einsum('fc,cjk->fjk', self._basis(mode, omega), self._mode_flat(mode))
+        if self._trust is not None:
+            shown *= self._trust[None, :, None]
+        basis = _stacked(self._basis({'frequency': frequency, 'damping': damping}, omega))
+        parts = np.linalg.lstsq(basis, _stacked(shown.reshape(len(omega), -1)), rcond=None)[0]
+        residue = parts[0] if len(parts) == 1 else parts[0] + 1j * parts[1]
+        sizes = np.linalg.svd(residue.reshape(shown.shape[1:]), compute_uv=False)
+        return int(np.count_nonzero(sizes >= self.COUNT_SHARE * sizes[0])) <= len(beside)
 
     #: how much of a residual peak's direction may lie in the confirmed
     #: modes' span before the peak is theirs. The threshold has to sit
@@ -1376,27 +1600,22 @@ class ModalFitSession:
                and mode['damping'] * mode['frequency'] < 0.5 * self._spacing(index)
                for mode in self.modes):
             return False
-        covering = [mode['shape'][:len(self.responses)]
-                    for mode in self.modes
-                    if abs(here - mode['frequency'])
-                    <= self._claim(mode)]
-        basis = np.array([shape for shape in covering
-                          if np.vdot(shape, shape).real > 0.0]).T
-        if basis.size == 0:
+        covering = [mode for mode in self.modes
+                    if abs(here - mode['frequency']) <= self._claim(mode)]
+        rows = 1.0 if self._trust is None else self._trust[:, None]
+        u, s, _vh = np.linalg.svd(self.residual_matrix()[index] * rows)
+        held = self._in_span(u[:, 0], covering)
+        if held is None:
             # adopted modes with no shape on these DOFs: nothing to
             # compare, so the frequency exclusion stands
             return False
-        rows = 1.0 if self._trust is None else self._trust[:, None]
-        u, s, _vh = np.linalg.svd(self.residual_matrix()[index] * rows)
         measured = float(np.linalg.svd(self.matrix[index] * rows,
                                        compute_uv=False)[0])
         if not s[0] >= self.NEIGHBOR_FLOOR * measured:
             return False
         if s[0] >= self.REMAINDER * measured:
             return True
-        q, _ = np.linalg.qr(basis * rows)
-        return float(np.linalg.norm(q.conj().T @ u[:, 0]) ** 2) \
-            < self.RIDGE_FRACTION
+        return held < self.RIDGE_FRACTION
 
     def move_to(self, frequency: float, damping: bool = True) -> None:
         """Move the pending mode to `frequency`, in Hz, where the cursor is.
@@ -1981,6 +2200,9 @@ class ModalFitSession:
         weights, each response channel's equations are weighted by its
         coherence weight.
 
+        Each mode's phase collinearity is then read again
+        (`_read_collinearity`), free of its neighbors.
+
         Any preview is dropped. Each mode keeps the pole it was confirmed
         at as its pick (`pick`), which is what `confirmed` holds, so taking
         a refined mode back or replaying the fit still finds it.
@@ -2065,6 +2287,7 @@ class ModalFitSession:
                     for r, fitted in zip(members, shapes):
                         self.modes[r].update(fitted)
         self.modes.sort(key=lambda entry: entry['frequency'])
+        self._read_collinearity()
         # the caches stamp on the frequencies and dampings, which may not
         # have changed — the shapes did, so the residual is stale and must
         # be dropped by hand or the plot goes on drawing the unrefined world
@@ -2074,6 +2297,45 @@ class ModalFitSession:
         self._qmif = {}
         self.preview = None
         return count
+
+    def _read_collinearity(self) -> None:
+        """Read each refined mode's phase collinearity (`phase_collinearity`) again.
+
+        A complex mode's is that of its shape. A real mode's shape has none to read, so the
+        modes of its cluster are given complex residues, solved together at their refined poles
+        on the measurement less the other modes, with a mass line and a stiffness line for the
+        modes outside the band (`_outside_terms`), and the number is that of the first left
+        singular vector of the mode's residues. Where the lines are no more than the unknowns
+        of a record the solve would fit any phases, and the mode keeps the number it had.
+        """
+        # Confirm reads it at one line of the residual, where a close neighbor not yet taken
+        # out, or taken out with an error, turns the phases. On 40 simulated structures with
+        # two real modes half a bandwidth apart that gave 0.89 for the lower of the two, and
+        # 0.90 where the damping coupled a pair whose true value is 0.80. Reading the refined
+        # modes one at a time at their lines left the coupled pair at 0.95.
+        responses, references = len(self.responses), len(self.references)
+        if self.complex_modes:
+            for mode in self.modes:
+                mode['mpc'] = phase_collinearity(mode['shape'][:responses])
+            return
+        bands = self._bands()
+        for members in self._clusters(bands):
+            lines, background, basis, _prior = self._cluster(members, bands)
+            terms = np.concatenate([basis, self._outside_terms(lines)], axis=1)
+            if len(lines) <= terms.shape[1]:
+                continue
+            target = self.matrix[lines] - background
+            if self.weights is None:
+                solved = np.linalg.lstsq(terms, target.reshape(len(lines), -1), rcond=None)[0]
+                residues = solved.reshape(-1, responses, references)
+            else:
+                root = np.sqrt(self.weights[lines])
+                residues = np.stack([
+                    np.linalg.lstsq(terms * root[:, j, None], target[:, j] * root[:, j, None],
+                                    rcond=None)[0] for j in range(responses)], axis=1)
+            for r, matrix in zip(members, residues):
+                self.modes[r]['mpc'] = phase_collinearity(
+                    np.linalg.svd(matrix, full_matrices=False)[0][:, 0])
 
     def _cluster(self, members, bands):
         """(lines, background, basis, prior) of the modes at `members`: the lines their
@@ -2136,7 +2398,7 @@ class ModalFitSession:
         # better by more than rounding, as a cluster's poles must be
         if moved >= score - 1e-9:
             return None
-        return frequency, damping, shaped | {'mpc': fitted['mpc']}
+        return frequency, damping, shaped
 
     def _ladder(self, lines, background, basis, prior, poles,
                 rungs=(0.0, 0.01, 0.05, 0.2, None), refit=True):

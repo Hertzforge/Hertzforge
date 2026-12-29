@@ -560,3 +560,18 @@ def test_a_long_record_is_checked_with_little_beside_its_comparison(layout, geom
     comparison = np.asarray(check.comparison.ordinate).nbytes
     assert comparison == 2 * rows.nbytes
     assert peak < 2.0 * comparison, f'{peak / comparison:.2f} x the comparison'
+
+
+def test_a_node_with_a_blank_coordinate_is_left_out_as_one_the_geometry_does_not_hold(
+        layout, measured):
+    nodes = [node for node in layout.nodes if node != 100]
+    without = rc.rigid_check(measured, layout.geometry(nodes), BAND)
+    blanked = layout.geometry()
+    blanked.set_node_coordinate(blanked.node_id.tolist().index(100), 2, None)
+    found = rc.rigid_check(measured, blanked, BAND)
+    assert [one.dof for one in found.channels] == [one.dof for one in without.channels]
+    assert 'at a node with blank coordinates, and left out: 100X+' in found.notes
+    for node in layout.nodes:
+        blanked.set_node_coordinate(blanked.node_id.tolist().index(node), 0, None)
+    with pytest.raises(ValueError, match='coordinates of every channel.s node are blank'):
+        rc.rigid_check(measured, blanked, BAND)
