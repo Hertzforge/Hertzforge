@@ -245,6 +245,9 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     # identity and issue: the identification block first, the end mark
     # last, and the printed page's margins (`report/identity.py`)
     identity = 'report_identity' in active
+    from .identity import joined_overlays
+
+    joined = identity and joined_overlays(report)
     # the test requirement: its words and its result table, and the
     # pass/fail box read from it (or labeled a screening)
     required = 'test_requirement' in active
@@ -333,8 +336,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
 
             built = build_article_model(block, objects, object_groups)
         else:
-            built = _build_block(_captioned(block) if captions else block,
-                                 objects, us, object_groups)
+            given = _captioned(block) if captions else block
+            if joined and block.get('mode') == 'pair':
+                given = {**given, 'joined': True}
+            built = _build_block(given, objects, us, object_groups)
             if required and block.get('kind') == 'verdict':
                 from .requirement import verdict as requirement_verdict
 
@@ -693,6 +698,18 @@ def _decimate(x, y, budget=None):
     cx, cy = peak_decimate(np.asarray(x), np.asarray(y),
                            MAX_POINTS_PER_CURVE if budget is None else int(budget))
     return _compacted(cx), _compacted(cy)
+
+
+def _own_edges(source, x):
+    """The bin edges a density is drawn flat between, on its lines `x`: the
+    object's own, not midpoints between centers. An octave band's center is
+    the geometric mean of its edges, so midpoints miss them by several
+    percent of a band. The JS cannot work these out: it never sees
+    `bandwidth`."""
+    own = getattr(source, 'bin_edges', None)
+    widths = own() if own is not None and getattr(
+        source, 'bandwidth', None) is not None else None
+    return bin_edges(x, widths)
 
 
 def _decimate_steps(x, y, edges, budget):
@@ -2223,6 +2240,11 @@ def _plot_block(block, source, objects, us):
         quiet = np.asarray(floor_object.display_ordinate(
             us, [j for _i, j, _d, _q in shared])).real
         logy = source.log_scaled()
+        # flat across each bin, as either density is drawn alone; a
+        # report issued with the points joined is drawn as it was issued
+        # (`identity.joined_overlays`)
+        edges = (_own_edges(source, x) if not block.get('joined')
+                 and drawing_shape(source) == 'steps' else None)
 
         thinned = [0, 0]
 
@@ -2239,11 +2261,17 @@ def _plot_block(block, source, objects, us):
                                  np.log10(np.maximum(y, 1e-300)), np.nan)
             if not np.isfinite(y).any():
                 return None
-            cx, cy = _decimate(x, y)
+            kept = None
+            if edges is not None and len(x) > MAX_POINTS_PER_CURVE:
+                cx, cy, kept = _decimate_steps(x, y, edges, MAX_POINTS_PER_CURVE)
+            else:
+                cx, cy = _decimate(x, y)
             thinned[:] = [max(thinned[0], len(x)), max(thinned[1], len(cx))]
             built_curve = {'label': label, 'color': position,
                            'x': (cx if len(cx) != len(x) else None),
                            'y': _finite(cy)}
+            if kept is not None:
+                built_curve['edges'] = _finite(kept)
             if dashed:
                 built_curve['dash'] = True
             return built_curve
@@ -2277,6 +2305,8 @@ def _plot_block(block, source, objects, us):
                  'xlabel': f'frequency [{us.label_text("frequency")}]',
                  'ylabel': _axis_text(source, us, shared[0][0]),
                  'curves': curves}
+        if edges is not None:
+            built.update(steps=True, edges=_finite(edges))
         thinning = _thinned_note(thinned[1], thinned[0])
         if thinning:
             built['note'] = thinning
@@ -2567,14 +2597,7 @@ def _plot_block(block, source, objects, us):
     rounded_x = _compacted(x)
     full_edges = None
     if shape == 'steps':
-        # the object's *own* edges, not midpoints between centers: an
-        # octave band's center is the geometric mean of its edges, so
-        # midpoints miss them by several percent of a band. The JS
-        # cannot work these out — it never sees `bandwidth`.
-        own = getattr(source, 'bin_edges', None)
-        widths = own() if own is not None and getattr(
-            source, 'bandwidth', None) is not None else None
-        full_edges = bin_edges(x, widths)
+        full_edges = _own_edges(source, x)
     curves = []
     thinned_from = thinned_to = 0
     for position, i in enumerate(wanted):

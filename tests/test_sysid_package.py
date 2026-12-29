@@ -471,6 +471,38 @@ def test_the_densities_overlay_per_quantity_and_pair_by_channel():
         'the acceleration channels only, each with its ambient dashed'
 
 
+@pytest.mark.parametrize('budget', [100_000, 60])
+def test_overlaid_densities_are_drawn_flat_across_their_bins(monkeypatch, budget):
+    """Two densities overlaid were each joined point to point, where either alone is drawn flat
+    across its bins. Both the exported page (the curve's `steps`, else the block's, over the
+    curve's edges) and the app step them, whole and thinned, each peak across its own bin."""
+    from hertzforge import report
+    from hertzforge.core.data import Psd
+    from hertzforge.report.views import _plot
+
+    monkeypatch.setattr(report, 'MAX_POINTS_PER_CURVE', budget)
+    f = np.arange(1.0, 401.0)
+    level = 1.0 + np.random.default_rng(3).random((2, f.size))
+    level[0, 122], level[1, 301] = 50.0, 80.0
+    loud, quiet = (Psd(f, level * scale, response_dof=['1Z+', '2Z+'],
+                       ordinate_dim='acceleration**2/frequency', ordinate_unit='m/s**2')
+                   for scale in (1.0, 1e-4))
+    (built,) = report._build_block(
+        {'kind': 'plot', 'mode': 'pair', 'source': 'L', 'floor': 'Q', 'caption': ''},
+        {'L': loud, 'Q': quiet}, hertzforge.SI, []),
+    drawn = _plot(built, 'L')['series']
+    assert len(built['curves']) == len(drawn) == 4
+    for k, (curve, line) in enumerate(zip(built['curves'], drawn, strict=True)):
+        assert curve.get('steps', built.get('steps')) is True, 'the exported page joins the points'
+        assert line['shape'] == 'steps'
+        edges = np.asarray(curve.get('edges') or built['edges'], dtype=float)
+        assert (len(curve['y']) < f.size) == (budget < f.size)
+        assert edges.size == len(curve['y']) + 1 and (np.diff(edges) > 0).all()
+        assert edges[0] == 0.5 and edges[-1] == 400.5
+        top = int(np.argmax(curve['y']))
+        assert edges[top] <= (122.5, 301.5)[k // 2] < edges[top + 1]
+
+
 def test_a_silent_channel_is_not_a_legend_entry():
     """The ambient recording of a drive channel is exactly zero — the
     shaker was off — and zero has no place on a log axis. A legend
