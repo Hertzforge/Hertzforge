@@ -757,7 +757,8 @@ def _settings(transport_delay_samples: int, noise_rms: float) -> None:
 def _rows(table: ChannelTable) -> tuple[list[PlantRow], list[PlantRow]]:
     """(drives, outputs) of `table`, each in table order, read as the
     control service is sent it: the enabled Drive rows, in volts, and
-    every other enabled row, of any type its unit is a unit of."""
+    every other enabled row but a reference, of any type its unit is a
+    unit of."""
     from ..io.run_convert import rows_from_channel_table
 
     if not table.has_controller_settings:
@@ -777,6 +778,9 @@ def _rows(table: ChannelTable) -> tuple[list[PlantRow], list[PlantRow]]:
             raise ValueError(f'channel {number} has no node or direction, and a '
                              "structure's rows are found by them")
         dof = f'{node}{direction}'
+        if row['role'] == 'reference':
+            # the drive read back, as in `modal_plant`: the simulator answers it itself
+            continue
         if row['role'] == 'drive':
             if row['units'] != 'V':
                 raise ValueError(f'channel {number} is a drive in {row["units"]}; '
@@ -1132,8 +1136,8 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         one or the other.
     table : ChannelTable
         The test's channel table. Its enabled Drive rows are the
-        plant's drives and its other enabled rows the outputs, each in
-        table order.
+        plant's drives and its other enabled rows but its references
+        the outputs, each in table order.
     force_per_volt : float or sequence of float, optional
         The force a volt of drive puts on the structure, in
         `force_unit`: one value for every drive, or one for each in

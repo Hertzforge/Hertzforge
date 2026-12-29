@@ -29,6 +29,7 @@ from hertzforge.core.plant import (
     FrfPlant,
     ModalPlant,
     frf_plant,
+    modal_plant,
 )
 from hertzforge.io.run_convert import rows_from_channel_table
 from hertzforge.units import si_factor
@@ -280,6 +281,21 @@ def test_frfs_the_plant_cannot_be_built_from_are_refused_by_their_cause(frf, set
         return
     with pytest.raises(ValueError, match=message):
         _plant(frf(), **settings)
+
+
+@pytest.mark.parametrize('quantity, unit', [('voltage', 'V'), ('force', 'lbf')])
+def test_a_reference_row_is_an_output_of_neither_plant(quantity, unit):
+    """A drive read back is answered by the simulator itself. The FRF plant asked the FRFs for
+    a voltage at 1X, and refused a table the modal plant takes."""
+    table = _table(role=['response', 'response', 'reference', 'monitor', 'monitor'],
+                   channel_type=['acceleration', 'acceleration', quantity, '', ''],
+                   unit=['g', 'm/s^2', unit, 'V', 'V'])
+    modal = modal_plant(_shapes(), table, force_per_volt=PER_VOLT, force_unit='lbf',
+                        maximum_frequency=2000.0)
+    played = _plant(table=table)
+    assert [row.dof for row in played.outputs] == ['2X+', '3X-']
+    assert played.outputs == modal.outputs
+    assert np.array_equal(played.matrix, _plant().matrix[:, :2])
 
 
 def test_the_tables_own_refusals_are_the_modal_plants():
