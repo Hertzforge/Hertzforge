@@ -353,7 +353,7 @@ def test_the_bar_counts_the_modes_through_every_batch(unfactorable, monkeypatch)
 
 
 def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable):
-    """The app's Solve Modes says the modes came from the iterative solve
+    """The app's Solve Modes says the modes came from the iterative solve,
     how far each converged and that one could have been missed, and the
     mode table carries a Residual column; a direct solve has none of it."""
     from test_solve_modes import _plate_geometry
