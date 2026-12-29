@@ -2099,7 +2099,7 @@ A suggestion is made at once, so the pending mode already has a
 frequency and damping. `fit.find` moves the pending mode to the most prominent peak left in the
 residual CMIF between `low` and `high` in Hz, the frequencies on screen (the whole range when left
 out), that is a mode: a mode fitted there explains at least 0.4 of the residual over its half-power
-width, and the confirmed modes beside it are fewer than the measurement shows there. The zoom is the search band. When none of the peaks tried is a mode, a weak mode that shows no
+width, and the confirmed modes beside it are fewer than the measurement shows there. Against one reference, or with one response, one mode is offered at a peak, and `find_note` says so when nothing else is left. The zoom is the search band. When none of the peaks tried is a mode, a weak mode that shows no
 peak of its own beside the tails of the others is looked for. When there is none either it goes to the most
 prominent peak all the same, and the state's `find_note` says so. `fit.move` puts the cursor at `frequency`, within the measured
 range, and searches the damping there; `fit.damping` holds the damping at a fraction of critical

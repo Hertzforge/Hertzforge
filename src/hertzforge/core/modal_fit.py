@@ -1226,15 +1226,24 @@ class ModalFitSession:
                     and s1[i] >= s1[i - 1] and s1[i] >= s1[i + 1]
                     and (free[i] or self._another_mode_at(i))]
         self._doubt = None
-        found = None
+        found, refused = None, False
         if interior:
             measured = self._measured_curve()
             rank = prominence(s1, interior, prominence_window(int(np.count_nonzero(inside))))
             ranked = [interior[k] for k in np.argsort(-rank, kind='stable')]
             index = ranked[0]
             holding = [i for i in ranked if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
-            for i in holding[:self.FIND_TRIES]:
+            tries = 0
+            for i in holding:
+                if tries == self.FIND_TRIES:
+                    break
                 tried = self.search(i)
+                if self._one_column and self._accounted_for(*tried):
+                    # not one of the tries: against one reference what the strong modes leave
+                    # filled all five on a measured structure, and a real mode was never reached
+                    refused = True
+                    continue
+                tries += 1
                 if (self._share_explained(*tried) >= self.MODE_SHARE
                         and self._beside_tails(i)[0] >= self.TAIL_SHARE
                         and not self._accounted_for(*tried)):
@@ -1259,6 +1268,10 @@ class ModalFitSession:
         if found is None:
             note = (f'No peak left from {low:g} to {high:g} Hz looks like a mode; '
                     'the cursor is on the most prominent.')
+            if refused:
+                one = 'reference' if len(self.references) == 1 else 'response'
+                note += (f' With one {one} a close pair shows as one peak, and a second mode '
+                         'there is not offered: put the cursor on it and confirm it by hand.')
             self._doubt = (frequency, self.indicator, self._residual_stamp, note)
         return self.pending['frequency'], self.pending['damping']
 
@@ -1478,6 +1491,12 @@ class ModalFitSession:
     #: where twenty lay close, and at 0.08 more of what fits leave was offered.
     COUNT_SHARE = 0.1
 
+    @property
+    def _one_column(self) -> bool:
+        """Whether the FRFs have one reference or one response, so that every
+        residue has rank one."""
+        return min(len(self.responses), len(self.references)) == 1
+
     def _accounted_for(self, frequency: float, damping: float) -> bool:
         """Whether the confirmed modes beside a peak are already as many as
         the measurement shows there, so the peak is what their fits left.
@@ -1493,6 +1512,9 @@ class ModalFitSession:
 
         The count cannot pass the number of references or responses, so where
         that many modes are confirmed it says nothing, and the answer is False.
+        With one reference, or one response, it can never tell a second mode
+        from what the first one left, and the answer is True: one mode is
+        offered at a peak, and the cursor can be put there by hand for another.
         Two modes much closer than a bandwidth whose shapes are nearly alike at
         the references also count as one, so the second is not offered; the
         cursor can still be put there by hand.
@@ -1500,6 +1522,12 @@ class ModalFitSession:
         beside = [mode for mode in self.modes
                   if abs(frequency - mode['frequency'])
                   <= self._claim(mode) + damping * frequency]
+        if beside and self._one_column:
+            # On measured FRFs against one reference 8 of 32 modes offered were
+            # repeats. What one mode fitted again leaves does not tell them from
+            # real pairs either: 0.5 to 8 % of the peak for repeats, and 0.4 to
+            # 21 % for the pairs of simulated structures.
+            return True
         if not beside or len(beside) >= min(len(self.responses), len(self.references)):
             return False
         nearest = int(np.argmin(np.abs(self.frequencies - frequency)))

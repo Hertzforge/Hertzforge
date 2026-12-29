@@ -185,18 +185,65 @@ def test_what_the_first_fit_of_a_close_pair_leaves_is_not_a_third_mode(seed, noi
     assert beside == pytest.approx([300.0, 306.0], rel=3e-3)
 
 
-@pytest.mark.parametrize(('seed', 'references'), [(3, 1), (5, 1), (6, 2)])
-def test_close_modes_are_offered_with_few_references(seed, references):
-    """Three modes half a bandwidth apart. One or two references show no more than that many
-    modes at a peak, so once as many are fitted the count says nothing of the next."""
-    frf = _frf((35.0, 200.0, 202.0, 204.0, 330.0, 560.0), seed, 0.01)
-    records = [i for i, dof in enumerate(frf.reference_dof) if dof in DRIVES[:references]]
+def test_close_modes_are_offered_with_two_references():
+    """Three modes half a bandwidth apart. Two references show no more than two modes at a
+    peak, so once two are fitted the count says nothing of the third, and it is offered: only
+    one reference holds a peak to one mode."""
+    frf = _frf((35.0, 200.0, 202.0, 204.0, 330.0, 560.0), 6, 0.01)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof in DRIVES[:2]]
     session = ModalFitSession(frf, records=records)
     _loop(session)
     for _ in range(3):
         session.refine_residues()
     assert [mode['frequency'] for mode in session.modes] == pytest.approx(
         [200.0, 202.0, 204.0, 330.0], rel=1e-3)
+
+
+def _one_reference(frequencies, seed):
+    """A session on the FRFs against the first drive point alone, with 1 % noise."""
+    frf = _frf(frequencies, seed, 0.01)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof == DRIVES[0]]
+    return ModalFitSession(frf, records=records)
+
+
+@pytest.mark.parametrize('seed', [1, 5])
+def test_one_reference_offers_each_mode_once(seed):
+    """Against one reference every residue has rank one, so what the first fit of a close pair
+    left passed for a third mode, 0.2 Hz from the first."""
+    session = _one_reference((35.0, 200.0, 202.0, 330.0, 560.0), seed)
+    assert len(_loop(session)) == 3
+    before = dict(session.pending)
+    assert session.suggest(modes_only=True) is None, 'the loop ended by itself'
+    assert session.pending == before and session.find_note == ''
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(
+        [200.0, 202.0, 330.0], rel=1e-3)
+
+
+def test_with_one_reference_a_second_mode_is_confirmed_by_hand():
+    """A pair a quarter of a bandwidth apart is offered as one mode against one reference. The
+    cursor put on the other still fits it."""
+    session = _one_reference((35.0, 200.0, 201.0, 330.0, 560.0), 1)
+    assert sorted(_loop(session)) == pytest.approx([200.0, 330.0], rel=1e-3)
+    session.suggest()
+    assert 'With one reference a close pair shows as one peak' in session.find_note
+    session.move_to(201.0)
+    session.confirm()
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(
+        [200.0, 201.0, 330.0], rel=1e-3)
+
+
+def test_a_peak_refused_for_one_reference_is_not_one_of_the_tries(monkeypatch):
+    """What strong modes leave can be the most prominent of all, and a real mode behind it is
+    still reached: here with a single try, each of the four pairs is offered."""
+    monkeypatch.setattr(ModalFitSession, 'FIND_TRIES', 1)
+    pairs = (100.0, 102.0, 200.0, 202.0, 300.0, 302.0, 400.0, 402.0)
+    found = _loop(_one_reference((35.0, *pairs, 560.0), 10))
+    near = [min(abs(f - g) for g in found) for f in pairs]
+    assert len(found) == 5 and max(near) < 2.5
 
 
 def _shifted(seed, shift):
@@ -238,6 +285,7 @@ def test_find_mode_says_when_nothing_left_looks_like_a_mode():
         return session.find_note
 
     assert told().startswith('No peak left from 100 to 300 Hz looks like a mode')
+    assert 'one reference' not in session.find_note, 'there are three'
     session.fit_pending()
     assert session.find_note, 'fitting where the cursor is does not move it'
     session.move_to(200.0)
