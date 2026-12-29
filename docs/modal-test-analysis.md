@@ -101,6 +101,12 @@ references than there are fitted modes at the peak. Two modes much closer than a
 shapes nearly alike at the references, can count as one. When a mode is known to be there, put
 the cursor on it and confirm it by hand.
 
+With one reference a close pair shows as one peak, and the count cannot tell a second mode
+there from what the fit of the first one left. Find Mode does not offer a second mode inside a
+peak that is already fitted, and its note says so once nothing else is left. Put the cursor on the peak and confirm the
+second mode by hand, then use Refine to fit the two together. More than one reference in the
+test is the better answer when close modes are expected.
+
 ## The Shapes A Fit Publishes
 
 A shape set holds one value per DOF and mode, and a mode's residue between a response and a
