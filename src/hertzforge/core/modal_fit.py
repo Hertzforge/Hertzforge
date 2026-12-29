@@ -1231,10 +1231,16 @@ class ModalFitSession:
             for i in holding:
                 if tries == self.FIND_TRIES:
                     break
+                # Against one reference a peak refused is not one of the tries: what the strong
+                # modes leave filled all five on a measured structure, and a real mode was never
+                # reached. The width read off the peak refuses most of them, and a fit is made
+                # only where it does not: a fit at each made a press take 2 s.
+                if self._one_column and self._accounted_for(
+                        float(self.frequencies[i]), self._read_damping(i)):
+                    refused = True
+                    continue
                 tried = self.search(i)
                 if self._one_column and self._accounted_for(*tried):
-                    # not one of the tries: against one reference what the strong modes leave
-                    # filled all five on a measured structure, and a real mode was never reached
                     refused = True
                     continue
                 tries += 1
@@ -1792,6 +1798,11 @@ class ModalFitSession:
         height = float(self._displayed(np.array([reading.height]),
                                        unit_system)[0])
         return replace(reading, height=height)
+
+    def _read_damping(self, index: int) -> float:
+        """The damping a search at this line starts from: the half-power
+        width of the residual there, within what a search may answer."""
+        return float(np.clip(self._half_power(self._search_cmif(), index), 1e-4, 0.5))
 
     def _half_power(self, s1, index):
         """Damping from the half-power points around a CMIF peak.
@@ -2969,9 +2980,8 @@ class ModalFitSession:
         # more per search, against a residual whose SVD costs far more.
         line = float(self.frequencies[index])
         df = self._spacing(index)
-        seed = (float(damping) if damping
-                else self._half_power(self._search_cmif(), index))
-        seed = float(np.clip(seed, 1e-4, 0.5))
+        seed = (float(np.clip(float(damping), 1e-4, 0.5)) if damping
+                else self._read_damping(index))
         widest = min(seed * 4.0, 0.5)
         cost = self._residual_cost(index, widest)
 
