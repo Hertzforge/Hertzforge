@@ -588,6 +588,23 @@ mod tests {
         r
     }
 
+    /// Wait until no lock is left on a series that was put down. On macOS a program that another
+    /// test starts has a copy of every open file until it has begun, and the lock with it.
+    fn let_go(folder: &Path) {
+        let file = File::options()
+            .write(true)
+            .open(folder.join(IN_USE))
+            .unwrap();
+        let started = std::time::Instant::now();
+        while let Err(e) = file.try_lock() {
+            assert!(matches!(e, TryLockError::WouldBlock), "{e}");
+            assert!(started.elapsed().as_secs() < 10, "still locked");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // By name: closed, it would stay locked for as long as such a copy is open.
+        file.unlock().unwrap();
+    }
+
     fn line(r: &mut SeriesRecord) -> Result<(), String> {
         r.append("saved", json!({}), 1.0)
     }
@@ -632,12 +649,14 @@ mod tests {
         let r = record("held-first");
         let (folder, path) = (r.folder.clone(), r.folder.join(RECORD));
         drop(r);
+        let_go(&folder);
         hold(&path, u32::MAX);
         let e = InUse::take(&folder).unwrap_err();
         assert_eq!(e.reason, "record_unreadable");
         assert!(e.message.contains("os error 32"), "{}", e.message);
         assert_eq!(left(&path), u32::MAX - 1, "it was tried once");
         hold(&path, 0);
+        let_go(&folder);
         InUse::take(&folder).unwrap();
         std::fs::remove_dir_all(&folder).ok();
     }
@@ -724,6 +743,7 @@ mod tests {
         drop(r);
         assert!(InUse::take(&folder).is_err());
         drop(kept);
+        let_go(&folder);
         InUse::take(&folder).unwrap();
         std::fs::remove_dir_all(&folder).ok();
     }

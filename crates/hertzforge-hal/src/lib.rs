@@ -411,6 +411,8 @@ pub trait Backend: Send {
     ///
     /// `Ok(false)` when the station was stopped, which is what this does unless a backend
     /// says otherwise. A run ends in [`Backend::stop`], after a pause too.
+    ///
+    /// What it answered goes to [`delay_lost`] before the next play.
     fn pause(&mut self) -> Result<bool, HalError> {
         self.stop().map(|()| false)
     }
@@ -553,6 +555,27 @@ pub fn raised_cosine(start: f32, ms: f64, rate: f64) -> Vec<f32> {
             (f64::from(start) * w) as f32
         })
         .collect()
+}
+
+/// Why the next play of a run would not be heard as late as the last one, from what
+/// [`Backend::pause`] answered after it. The run is not to play on: nobody has measured the
+/// delay it would be heard at, and starting the station anew hides what ended it.
+///
+/// `None` where the pause kept the delay, and on a station that does not hold the drive
+/// itself ([`Backend::held_ahead`]). That one is started anew for every play, so its answer
+/// says nothing of the delay.
+pub fn delay_lost(station: &dyn Backend, paused: &Result<bool, HalError>) -> Option<HalError> {
+    if station.held_ahead(1) == 0 {
+        return None;
+    }
+    let why = match paused {
+        Ok(true) => return None,
+        Ok(false) => "it was stopped".to_string(),
+        Err(e) => e.to_string(),
+    };
+    Some(HalError::Io(format!(
+        "the output was not held in a pause, and how late it is heard next is not known: {why}"
+    )))
 }
 
 /// A boxed backend IS a backend.

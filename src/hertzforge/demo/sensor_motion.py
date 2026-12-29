@@ -15,7 +15,8 @@ own axes, each mode's response to the forces computed in time
     from hertzforge.demo import sensor_motion
 
     project = sensor_motion.project()
-    project.geometry_from_motion('BARC Random', known='BARC Sensors (true)')
+    made = project.geometry_from_motion('BARC Random')
+    project.align_layout(made, 'BARC Sensors (true)')
 
 `project()` makes one test with all twelve drives running, which moves
 the BARC in all six rigid motions. `project(sensor_motion.AXIS_TESTS)`
@@ -24,7 +25,7 @@ three rigid motions apiece: none of them places the sensors alone, and
 the three together do.
 
 The true positions are kept in the project as 'BARC Sensors (true)', to
-check a result against and to give as the known geometry.
+check a result against and to align one to.
 """
 
 from __future__ import annotations

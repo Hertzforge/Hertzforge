@@ -91,3 +91,7 @@ required-features = ["service"]
 [[test]]
 name = "combined_level_step"
 required-features = ["service"]
+
+[[test]]
+name = "lost_pause"
+required-features = ["service"]

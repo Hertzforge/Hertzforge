@@ -7,7 +7,8 @@ What is pinned: a brick's volume and mass; rigid motions strain nothing,
 distorted or not; a constant strain is exact on a distorted brick (the
 patch test the incompatible modes were given Taylor's form to pass); a
 bar of bricks one element deep bends like the beam element, which a
-plain trilinear brick cannot do; a plate of bricks one element thick
+plain trilinear brick cannot do; one flat brick through a thin plate
+deflects as the plate does; a plate of bricks one element thick
 vibrates like the plate element; the rotations only solids touch are
 grounded; dense and sparse agree; a solid block builds from a geometry
 and comes back out of one.
@@ -215,25 +216,32 @@ def _brick_plate(n, side=1.0, thickness=0.01):
     return bricks
 
 
+#: the same plate as a solid 1/100 as thick as it is wide, lambda^2 of its first
+#: six elastic modes by a Ritz solution in products of Legendre polynomials to
+#: degree 12, worked apart from this code: thickness takes 0.02 to 0.2 percent
+#: off the thin plate's table (2026-12-28)
+FREE_SQUARE_SLAB = [13.4439, 19.5890, 24.2595, 34.7402, 34.7402, 61.0259]
+
+
 def test_a_plate_of_bricks_matches_the_classical_values():
-    """The brick held to the published free-plate table directly, not
-    only to the plate element (Brandon, 2026-10-11): six rigid modes and
-    the elastic ones from above, closing on the table as the mesh is
-    refined. Measured: 0.4/0.5/0.8/1.8/1.8/2.3 percent at 16 x 16,
-    0.05/0.2/0.3/0.4/0.4/0.9 at 24 x 24."""
-    from test_fem import FREE_SQUARE_PLATE, plate_lambdas
+    """The brick held to the free plate's own frequencies, not only to the
+    plate element (Brandon, 2026-10-11): six rigid modes and the elastic
+    ones from above, closing as the mesh is refined. Measured:
+    0.3/0.5/0.7/0.7/0.7/2.3 percent at 16 x 16, 0.2/0.2/0.3/0.3/0.3/1.0
+    at 24 x 24."""
+    from test_fem import plate_lambdas
 
     coarse = _brick_plate(16).eigensolution(num_modes=12)
     assert int(np.sum(coarse.frequency == 0.0)) == 6
     coarse = plate_lambdas(coarse, 1.0, 0.01, ALUMINUM, 6)
-    for computed, exact, room in zip(coarse, FREE_SQUARE_PLATE,
-                                     (1.01, 1.01, 1.01, 1.025, 1.025, 1.03)):
+    for computed, exact, room in zip(coarse, FREE_SQUARE_SLAB,
+                                     (1.004, 1.01, 1.01, 1.01, 1.01, 1.03)):
         assert exact <= computed <= exact * room, (
-            f'lambda^2 {computed:.3f} against the classical {exact}')
+            f'lambda^2 {computed:.3f} against {exact}')
     fine = plate_lambdas(_brick_plate(24).eigensolution(num_modes=12),
                          1.0, 0.01, ALUMINUM, 6)
-    assert np.all((FREE_SQUARE_PLATE <= fine) & (fine < coarse)), fine
-    assert np.all(fine <= np.array(FREE_SQUARE_PLATE) * 1.01), fine
+    assert np.all((FREE_SQUARE_SLAB <= fine) & (fine < coarse)), fine
+    assert np.all(fine <= np.array(FREE_SQUARE_SLAB) * 1.012), fine
 
 
 def test_dense_and_sparse_agree_on_solids():
@@ -255,6 +263,76 @@ def test_a_solid_is_refused_flat_inverted_or_rigid():
         model.add_solid(range(1, 9), fem.RIGID)
     with pytest.raises(ValueError, match='eight, six, four or ten'):
         model.add_solid(range(1, 6), ALUMINUM)
+
+
+def _thin_sheet(kind, thickness, across=8):
+    """A free square sheet 1 m wide, one solid through its thickness."""
+    if kind == 'hex':
+        return _brick_plate(across, thickness=thickness)
+    model = Model()
+    ticks, layers = 2 * across + 1, 3
+    node = {}
+    for k in range(layers):
+        for j in range(ticks):
+            for i in range(ticks):
+                node[i, j, k] = len(node) + 1
+    used = set()
+    solids = []
+    for j in range(across):
+        for i in range(across):
+            corner = np.array([2 * i, 2 * j, 0])
+            # six tetrahedra about the brick's diagonal, one per order of
+            # the axes, which meet their neighbors' edges
+            for order in ((0, 1, 2), (1, 2, 0), (2, 0, 1), (0, 2, 1), (2, 1, 0), (1, 0, 2)):
+                at = [corner]
+                for axis in order:
+                    at.append(at[-1] + 2 * np.eye(3, dtype=int)[axis])
+                if np.linalg.det(np.array(at[1:]) - at[0]) < 0:
+                    at[2], at[3] = at[3], at[2]
+                mids = [(at[a] + at[b]) // 2 for a, b in
+                        ((0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3))]
+                solids.append([node[tuple(int(v) for v in p)] for p in at + mids])
+    for solid in solids:
+        used.update(solid)
+    for (i, j, k), n in node.items():
+        if n in used:
+            model.add_node(n, i / (ticks - 1), j / (ticks - 1), thickness * k / (layers - 1))
+    for solid in solids:
+        model.add_solid(solid, ALUMINUM)
+    return model
+
+
+@pytest.mark.parametrize('kind, thickness, solver', [
+    ('tet10', 1e-3, 'dense'), ('tet10', 1e-3, 'sparse'),
+    ('hex', 3e-4, 'dense'), ('hex', 3e-4, 'sparse'),
+    # past what the dense solve can resolve
+    ('hex', 1e-4, 'sparse')])
+def test_a_very_thin_sheet_of_solids_keeps_its_bending_modes(kind, thickness, solver):
+    """Its bending is a part in 1e13 of the stiffness its elements hold
+    moved whole, and its first modes were given as 0 Hz. Six are rigid,
+    and the rest fall with the thickness, as a sheet's do."""
+    thick = _thin_sheet(kind, 3e-3).eigensolution(num_modes=8, solver='dense').frequency
+    thin = _thin_sheet(kind, thickness).eigensolution(num_modes=8, solver=solver).frequency
+    assert int(np.sum(thin == 0.0)) == 6
+    # a coarse mesh stiffens as it thins, so the scaling is loose
+    ratio = thin[6:] / thick[6:] / (thickness / 3e-3)
+    assert np.all((ratio > 0.9) & (ratio < 1.6)), ratio
+
+
+def test_a_very_thin_sheets_static_deflection_holds_its_first_modes():
+    """The deflection under a force is the sum of every bending mode's, so
+    it is at least the first ones' own; taken as rigid, those were left
+    out of it."""
+    model = _thin_sheet('tet10', 1e-3)
+    shapes = model.eigensolution(num_modes=10, solver='dense')
+    drive = f'{model.node_ids[0]}Z+'
+    row = list(shapes.coordinate).index(drive)
+    elastic = shapes.frequency > 0.0
+    assert int(np.sum(elastic)) == 4
+    held = np.sum(shapes.shape_matrix[elastic, row] ** 2
+                  / (2 * np.pi * shapes.frequency[elastic]) ** 2)
+    whole = float(model.static_deflections([drive])[row, 0])
+    assert held < whole < 1.5 * held
 
 
 def test_inertia_on_a_node_only_solids_touch_is_refused():
@@ -304,3 +382,89 @@ def test_a_node_nothing_touches_is_grounded_not_refused():
     shapes = rebuilt.eigensolution(num_modes=8)
     assert shapes.frequency == pytest.approx(reference)
     assert int(np.sum(shapes.frequency == 0.0)) == 6, 'no extra free body'
+
+
+@pytest.mark.parametrize('n, lowest', [(4, 0.99), (8, 0.998)])
+def test_one_flat_brick_through_a_thin_plate_deflects_as_the_plate(n, lowest):
+    """A simply supported square plate of thickness 1/200 of its side under
+    its own weight: 0.00406 q a^4 / D at the middle. On a quarter of it,
+    4x4 bricks gave 0.41 of that with Wilson's modes alone."""
+    side, thickness = 2.0, 0.01
+    model = _brick_plate(n, side=side / 2, thickness=thickness)
+    at = {node: np.array(model.position(node)) for node in model.node_ids}
+    fixed = []
+    for node, (x, y, z) in at.items():
+        # the outer edges held on the lower face; the inner ones are symmetry's
+        if (x == 0.0 or y == 0.0) and z == 0.0:
+            fixed.append(f'{node}Z+')
+        if x == 0.0:
+            fixed.append(f'{node}Y+')
+        if y == 0.0:
+            fixed.append(f'{node}X+')
+        if x == side / 2:
+            fixed.append(f'{node}X+')
+        if y == side / 2:
+            fixed.append(f'{node}Y+')
+    middle = next(node for node, p in at.items() if tuple(p) == (side / 2, side / 2, thickness))
+    # the deflection at the middle under a load everywhere is, by
+    # reciprocity, the sum of the deflection everywhere under one there
+    static = model.static_deflections([f'{middle}Z+'], fixed=sorted(set(fixed)))[:, 0]
+    dof = {name: row for row, name in enumerate(model.dof_strings())}
+    pressure = 1.0
+    share = pressure * (side / 2 / n) ** 2 / 4
+    loaded = 0.0
+    for node, (x, y, z) in at.items():
+        if z == thickness:
+            cells = (1 if x in (0.0, side / 2) else 2) * (1 if y in (0.0, side / 2) else 2)
+            loaded += share * cells * static[dof[f'{node}Z+']]
+    rigidity = ALUMINUM.youngs_modulus * thickness ** 3 / (12 * (1 - ALUMINUM.poissons_ratio ** 2))
+    exact = 0.00406235 * pressure * side ** 4 / rigidity
+    assert lowest < loaded / exact < 1.01
+
+
+def test_a_brick_has_six_motions_that_strain_nothing_and_no_more():
+    """The internal strains take stiffness away, and must not take away so
+    much that a seventh motion is free; and whichever corner a brick is
+    listed from, it is the same brick."""
+    rng = np.random.default_rng(3)
+    turned = [1, 2, 3, 0, 5, 6, 7, 4]
+    tipped = [0, 4, 5, 1, 3, 7, 6, 2]
+    for shape in ((1, 1, 1), (1, 1, 0.02), (1, 0.05, 0.05)):
+        for distort in (0.0, 0.2):
+            xyz = (CUBE / 0.01 + rng.uniform(-distort, distort, CUBE.shape)) * shape
+            stiffness, _mass = _hex_matrices(ALUMINUM, xyz)
+            values = np.linalg.eigvalsh(stiffness)
+            assert np.all(np.abs(values[:6]) < 1e-12 * values[-1])
+            assert values[6] > 1e-9 * values[-1]
+            for order in (turned, tipped):
+                rows = np.array([[3 * n, 3 * n + 1, 3 * n + 2] for n in order]).ravel()
+                again, _mass = _hex_matrices(ALUMINUM, xyz[order])
+                assert np.abs(again - stiffness[np.ix_(rows, rows)]).max() \
+                    < 1e-10 * np.abs(stiffness).max()
+
+
+def test_a_skewed_brick_still_bends():
+    """One parallelogram brick deep, a cantilever 30 times as long as it
+    is deep, of six bricks leaning 45 degrees, bends to 0.62 of the beam:
+    what the internal strains are chosen over shears read on the
+    midplanes for, which leave it 0.08."""
+    length, depth, thick, lean = 6.0, 0.2, 0.1, 0.2
+    model = Model()
+    ids = {}
+    for k in range(2):
+        for j in range(2):
+            for i in range(7):
+                x = float(i)
+                if 0 < i < 6:
+                    x += lean * (j - 0.5)
+                ids[i, j, k] = model.add_node(len(ids) + 1, x, depth * j, thick * k)
+    for i in range(6):
+        model.add_solid([ids[i, 0, 0], ids[i + 1, 0, 0], ids[i + 1, 1, 0], ids[i, 1, 0],
+                         ids[i, 0, 1], ids[i + 1, 0, 1], ids[i + 1, 1, 1], ids[i, 1, 1]], ALUMINUM)
+    fixed = [f'{ids[0, j, k]}{axis}+' for j in range(2) for k in range(2) for axis in 'XYZ']
+    tip = [f'{ids[6, j, k]}Y+' for j in range(2) for k in range(2)]
+    static = model.static_deflections(tip, fixed=fixed)
+    dof = {name: row for row, name in enumerate(model.dof_strings())}
+    moved = np.mean([static[dof[t]].mean() for t in tip])
+    inertia = thick * depth ** 3 / 12
+    assert 0.55 < moved / (length ** 3 / (3 * ALUMINUM.youngs_modulus * inertia)) < 1.0

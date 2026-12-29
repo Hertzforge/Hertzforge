@@ -1250,7 +1250,8 @@ impl MimoMixedService {
         self.step = None;
         self.synth = None;
         self.ident_rec = None;
-        self.park();
+        // The run is over, so no play follows one whose delay is lost.
+        let _ = self.park();
         self.state = MimoMixedState::Ended;
         self.end = Some(RunEnd {
             name: "start_refused",
@@ -1306,11 +1307,15 @@ impl MimoMixedService {
             .held_ahead(self.actual.map_or(1, |a| a.block_frames))
     }
 
-    /// Park: the station's tasks stop with nothing playing.
-    pub(crate) fn park(&mut self) {
-        self.held = self.backend.pause().unwrap_or(false);
+    /// Park: the station's tasks stop with nothing playing. Why the next play would be heard
+    /// after another delay than the last one, if it would.
+    pub(crate) fn park(&mut self) -> Option<MimoMixedError> {
+        let paused = self.backend.pause();
+        let lost = hertzforge_hal::delay_lost(self.backend.as_ref(), &paused);
+        self.held = paused.unwrap_or(false);
         self.engine = None;
         self.parked = true;
+        lost.map(|e| MimoMixedError::Plant(e.to_string()))
     }
 
     /// One bounded batch of engine ticks under `catch_unwind`. `Ok(false)`

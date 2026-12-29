@@ -511,6 +511,29 @@ fn a_paused_output_is_ended_by_a_stop_an_abort_and_a_lost_module() {
     });
 }
 
+/// An output that ends after a play's last block has been read has ended before the pause. The
+/// pause names what ended it: taken for a stop, the station would be started anew, and heard
+/// after another delay than the run has measured.
+///
+/// RED-MUTATION: have `pause` answer `Ok(false)` for an output that was not playing.
+#[test]
+fn a_pause_of_an_output_that_was_lost_names_what_ended_it() {
+    for (lost, says) in [
+        (Fault::DropGenerator(1), "ao1"),
+        (Fault::DropStream(1), "ai1"),
+    ] {
+        let (_w, on) = modules(1, |_| {});
+        let mut b = configured(&on, &[(0, 1)], &[(0, 1)]).unwrap();
+        pulse(&mut b);
+        on[0].inject(lost);
+        wait_for_stops(&on);
+        let why = b.pause().unwrap_err().to_string();
+        assert!(why.contains(says), "{lost:?}: {why}");
+        assert!(b.poll_status().faulted, "{lost:?}");
+        assert_eq!(on[0].output_of(1).last(), Some(&0.0), "{lost:?}");
+    }
+}
+
 /// A record that has been written to its end, and ends at zero, is over and not late. What
 /// comes after its silence has begun would be heard later than the run counts it.
 ///

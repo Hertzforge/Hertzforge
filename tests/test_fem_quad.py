@@ -4,10 +4,11 @@ Rectangles only until a student's free-meshed circuit board needed more:
 1,111 of its 11,489 quads off square, the worst by 49 degrees. The
 general element is MITC4 in its covariant form. It has to be the
 rectangle's element on a rectangle (the old formulation is kept below,
-verbatim, as the reference), strain nothing in rigid motion, pass the
-membrane and bending patch tests on a distorted patch, and keep a thin
-free plate's frequencies on a distorted mesh where a locking element
-would not.
+verbatim, as the reference, for everything but bending in the plate's own
+plane, where that element locked), strain nothing in rigid motion, pass
+the membrane and bending patch tests on a distorted patch, bend in its
+own plane as a beam does, and keep a thin free plate's frequencies on a
+distorted mesh where a locking element would not.
 """
 
 from __future__ import annotations
@@ -146,8 +147,101 @@ def test_a_rectangle_is_the_rectangles_element(a, b, t):
     xy = np.array([(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)])
     k, m = _quad_matrices(ALUMINUM, t, xy)
     k0, m0 = _rectangle_matrices(ALUMINUM, t, a, b)
-    assert np.allclose(k, k0, rtol=0, atol=1e-11 * abs(k0).max())
     assert np.allclose(m, m0, rtol=0, atol=1e-11 * abs(m0).max())
+    # the bending in its own plane is the one thing that differs: with
+    # the corners' two patterns of it taken out, the stiffness is the
+    # reference's
+    bends = np.zeros((24, 2))
+    for axis in (0, 1):
+        bends[axis::6, axis] = (0.5, -0.5, 0.5, -0.5)
+    others = np.eye(24) - bends @ bends.T
+    assert np.allclose(others @ k @ others, others @ k0 @ others, rtol=0,
+                       atol=1e-11 * abs(k0).max())
+
+
+def _in_plane_bending(xy, axis):
+    """The corner values of unit curvature in a rectangle's own plane, its
+    fibers along `axis`: each fiber stretches with its distance from the
+    middle, and the drilling rotation is the one the corners describe."""
+    x, y = (xy - xy.mean(axis=0)).T
+    u = np.zeros(24)
+    u[axis::6] = x * y
+    u[5::6] = -x / 2.0 if axis == 0 else y / 2.0
+    return u
+
+
+@pytest.mark.parametrize(('a', 'b'), [(1.0, 1.0), (1.0, 0.2), (0.2, 1.0), (3.0, 0.1)])
+def test_a_rectangle_bends_in_its_own_plane_as_a_beam_does(a, b):
+    """One element under a constant curvature in its own plane holds the
+    energy of the beam it is, E I L / 2 for a unit curvature, whatever its
+    proportions. The bilinear membrane alone held (1 + (1 - nu) (a/b)^2 / 2)
+    / (1 - nu^2) of it, 340 times too much at thirty to one."""
+    t = 0.01
+    xy = np.array([(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)])
+    k, _m = _quad_matrices(ALUMINUM, t, xy)
+    for axis, (length, depth) in enumerate([(a, b), (b, a)]):
+        u = _in_plane_bending(xy, axis)
+        beam = ALUMINUM.youngs_modulus * t * depth ** 3 / 12.0 * length / 2.0
+        assert u @ k @ u / 2.0 == pytest.approx(beam, rel=1e-9)
+
+
+@pytest.mark.parametrize('xy', [
+    [(0.0, 0.0), (1.0, 0.0), (1.3, 1.0), (0.0, 1.0)],
+    [(0.0, 0.0), (2.0, 0.3), (1.6, 1.4), (-0.2, 0.9)],
+])
+def test_a_quad_is_the_same_from_whichever_corner_it_is_listed(xy):
+    xy = np.array(xy)
+    k, _m = _quad_matrices(ALUMINUM, 0.01, xy)
+    for first in (1, 2, 3):
+        turned, _m = _quad_matrices(ALUMINUM, 0.01, np.roll(xy, -first, axis=0))
+        back = np.roll(np.arange(24), 6 * first)
+        assert np.allclose(turned[np.ix_(back, back)], k, rtol=0, atol=1e-11 * abs(k).max())
+
+
+def _strip(length, depth, thickness, along, across, orientation):
+    """A flat strip of plates, `across` elements deep, in the plane the
+    first two rows of `orientation` give."""
+    model = fem.Model('strip')
+    for j in range(across + 1):
+        for i in range(along + 1):
+            model.add_node(1 + j * (along + 1) + i,
+                           *(np.array([length * i / along, depth * j / across, 0.0]) @ orientation))
+    for j in range(across):
+        for i in range(along):
+            n = 1 + j * (along + 1) + i
+            model.add_plate((n, n + 1, n + along + 2, n + along + 1), ALUMINUM, thickness)
+    return model
+
+
+def test_a_cantilever_one_plate_deep_bends_in_its_own_plane():
+    """MacNeal and Harder's straight cantilever, 6 x 0.2 x 0.1, as six
+    plates: the load in the plates' own plane deflects the tip by beam
+    theory's 0.1081 within 1 %. The bilinear membrane gave 9 % of it."""
+    material = Material('unit', 1e7, 1.0, 0.3)
+    model = fem.Model('cantilever')
+    for i in range(7):
+        model.add_node(1 + i, float(i), 0.0, 0.0)
+        model.add_node(11 + i, float(i), 0.2, 0.0)
+    for i in range(6):
+        model.add_plate((1 + i, 2 + i, 12 + i, 11 + i), material, 0.1)
+    deflection = model.static_deflections(['7Y+', '17Y+'], fixed=['1', '11'])
+    rows = [model.dof_strings().index(dof) for dof in ('7Y+', '17Y+')]
+    tip = deflection[rows].sum(axis=1).mean() / 2.0
+    assert tip == pytest.approx(0.1081, rel=0.01)
+
+
+def test_a_free_strip_vibrates_in_its_own_plane_as_a_free_beam():
+    """The first two bending modes in the plane of a slender free strip two
+    plates deep, against the free Euler-Bernoulli beam, in a plane oblique
+    to the axes: the box walls and ribs a shell model is made of."""
+    length, depth, thickness = 1.0, 0.02, 0.1
+    turn = np.linalg.qr(np.random.default_rng(3).standard_normal((3, 3)))[0]
+    shapes = _strip(length, depth, thickness, 25, 2, turn).eigensolution(num_modes=12)
+    # the strip is thicker than it is deep, so its lowest modes are these
+    root = np.sqrt(69e9 * depth ** 2 / 12.0 / 2700.0)
+    beam = np.array([4.730041, 7.853205]) ** 2 / length ** 2 * root / (2.0 * np.pi)
+    elastic = shapes.frequency[shapes.frequency > 0.0][:2]
+    assert np.allclose(elastic, beam, rtol=0.01), (elastic, beam)
 
 
 def _rigid_motions(xy):
@@ -251,12 +345,14 @@ def test_the_bending_patch_test():
     assert _residual_at_the_interior(model, stiffness, field) < 1e-8
 
 
+#: lambda^2 of the free square plate, for a Poisson's ratio of 0.3
 FREE_SQUARE_PLATE = [13.468, 19.596, 24.271, 34.801, 34.801, 61.093]
 
 
 def _distorted_plate(mesh, thickness, side=1.0, shake=0.3, seed=1):
     """The free square plate meshed `mesh` x `mesh` with every interior
     node moved up to `shake` of a cell at random: quads of every shape."""
+    material = Material('plate', 69e9, 2700.0, 0.3)
     rng = np.random.default_rng(seed)
     h = side / mesh
     model = fem.Model('distorted')
@@ -270,14 +366,14 @@ def _distorted_plate(mesh, thickness, side=1.0, shake=0.3, seed=1):
     for j in range(mesh):
         for i in range(mesh):
             n = 1 + j * (mesh + 1) + i
-            model.add_plate((n, n + 1, n + mesh + 2, n + mesh + 1), ALUMINUM,
+            model.add_plate((n, n + 1, n + mesh + 2, n + mesh + 1), material,
                             thickness)
     return model
 
 
 def _lambdas(model, side, thickness):
     shapes = model.eigensolution(num_modes=12)
-    d = 69e9 * thickness ** 3 / (12.0 * (1.0 - 0.33 ** 2))
+    d = 69e9 * thickness ** 3 / (12.0 * (1.0 - 0.3 ** 2))
     elastic = shapes.frequency[shapes.frequency > 0.0][:6]
     return shapes, (elastic * 2 * math.pi * side ** 2
                     * math.sqrt(2700.0 * thickness / d))

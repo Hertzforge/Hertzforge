@@ -7809,7 +7809,7 @@
     ]
   },
   "analysis": {
-    "interface": "1.9",
+    "interface": "2.0",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -8380,6 +8380,26 @@
           "near",
           "low",
           "high"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.align_layout",
+        "workspace": "geometry",
+        "params": [
+          "layout",
+          "known",
+          "model",
+          "tolerance",
+          "mirror",
+          "slides",
+          "x",
+          "y",
+          "z",
+          "seen",
+          "handle",
+          "slide_by",
+          "keep"
         ],
         "min_level": 1
       },
@@ -9515,20 +9535,11 @@
           "source",
           "low",
           "high",
-          "known",
           "span",
           "mirror",
-          "model",
           "records",
           "more",
           "more_records",
-          "slides",
-          "x",
-          "y",
-          "z",
-          "seen",
-          "handle",
-          "slide_by",
           "keep"
         ],
         "min_level": 1
