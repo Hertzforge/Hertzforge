@@ -233,7 +233,8 @@ def relative_residuals(shifted: Any, mass: Any, sigma: float, vectors: np.ndarra
         return values, (np.linalg.norm(k_v - m_v * values, axis=0)
                         / np.linalg.norm(a_v, axis=0))
 
-    if columns is None:
+    # no columns, as the rigid motions of a held model, make no slices
+    if columns is None or not vectors.shape[1]:
         return measured(vectors)
     parts = columns.each(measured, vectors)
     return (np.concatenate([values for values, _r in parts]),
