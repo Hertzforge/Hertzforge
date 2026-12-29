@@ -184,7 +184,7 @@ def sine_dofs(grouped: Any) -> list[str]:
 def sine_lines(spec: Any, tone: str, levels: list[Any], dofs: list[str] | None = None
                ) -> tuple[list[dict], str | None]:
     """The flat reading of one tone: each level of it at each control
-    channel (measured), over the tone's requirement and its warning and
+    channel (measured), over the tone's requirement and its alarm and
     abort limits from `spec` when there is one; (lines, amplitude unit).
     `dofs` restricts the channels drawn, as picks in the tree do."""
     lines: list[dict] = []

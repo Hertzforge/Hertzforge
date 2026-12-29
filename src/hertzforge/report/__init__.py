@@ -2617,7 +2617,7 @@ def _plot_block(block, source, objects, us):
         # is a geometric mean, so the rounded copy of the *same* grid
         # compared unequal. The curve then carried an `x` and no
         # `edges`, and the page reads that as "on its own grid, edges
-        # unknown" — which dropped the warning and abort zones off
+        # unknown" — which dropped the alarm and abort zones off
         # their steps (Brandon, 2026-09-21). Compared like with like.
         curves.append({'label': source.record_label(i),
                        'x': (_finite(_decades(cx, logx))
@@ -3098,7 +3098,7 @@ def _overlay_block(block, objects, us, object_groups=None):
 
 
 #: the zones a response must not be in, as the app shades them: between
-#: warning and abort in warm, past abort in hot, read the same way above
+#: alarm and abort in warm, past abort in hot, read the same way above
 #: the target and below it. `None` means the edge of the plot — the zone
 #: past abort has no far side.
 LIMIT_ZONES = (

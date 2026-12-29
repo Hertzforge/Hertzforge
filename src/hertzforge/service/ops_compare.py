@@ -131,7 +131,7 @@ def _count_row(values: list[float], beyond: Any, where: str, notes: int,
 
 def spec_spectra(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.spec_spectra`: one channel of a measured PSD over its
-    specification and the specification's warning and abort limits, the
+    specification and the specification's alarm and abort limits, the
     PSD scaled by the comparison's scale, with the channel's numbers
     (`compliance.compare`) and the run's verdict over every channel
     (`compliance.verdict`)."""
@@ -898,7 +898,7 @@ def srs_points(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.srs_points`: one measured shock spectrum judged point by
     point against its requirement's tolerance band under the rule the
     test plan names (`compliance.srs_tolerance`), the bands its own
-    warning and abort limits unless typed: the Points Rule
+    alarm and abort limits unless typed: the Points Rule
     reading."""
     from hertzforge.core.compliance import (
         log_interpolate,
