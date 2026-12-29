@@ -931,7 +931,7 @@ impl MimoSineService {
             .map_err(idf)?;
         let resp = if real_time {
             let r = self.play_ident(&probe, DRAIN_BLOCKS * block, Some(StartPhase::Probe))?;
-            self.park();
+            self.park()?;
             r
         } else {
             self.play_ident(&probe, 0, Some(StartPhase::Identification))?
@@ -964,7 +964,7 @@ impl MimoSineService {
             None
         };
         let resp = self.play_ident(&rows, DRAIN_BLOCKS * block, shot_start)?;
-        self.park();
+        self.park()?;
         let frames_ahead = self.starts.last().map_or(0, StationStart::frames_ahead);
         let lag = ident::measure_lag(&rows, &resp, n);
         let held = self.held_ahead();
@@ -1021,9 +1021,18 @@ impl MimoSineService {
         Ok(())
     }
 
-    fn park(&mut self) {
-        self.held = self.backend.pause().unwrap_or(false);
+    /// Park the station between two plays. A station that lost the delay in it ends the run:
+    /// started anew, it would be heard after another delay than the law is told, and
+    /// [`Self::check_start`] counts only the frames ahead, which are the same.
+    fn park(&mut self) -> Result<(), ServiceError> {
+        let paused = self.backend.pause();
+        let lost = hertzforge_hal::delay_lost(self.backend.as_ref(), &paused);
+        self.held = paused.unwrap_or(false);
         self.parked = true;
+        let Some(lost) = lost else { return Ok(()) };
+        let _ = self.backend.emergency_stop();
+        self.state = ServiceState::Ended(Outcome::Station);
+        Err(ServiceError::Station(lost.to_string()))
     }
 
     /// What the law is built with: the identification, the reference and the

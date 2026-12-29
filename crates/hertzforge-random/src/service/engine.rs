@@ -862,7 +862,7 @@ pub struct PlantLoop {
     gap_stop: Option<StopReason>,
     /// Why the delay measured before the last pause is not the next start's, when it is
     /// not: the next segment is refused its start.
-    delay_lost: Option<String>,
+    delay_lost: Option<HalError>,
     /// Whether the last segment ended in a trip or a fault: no gap feed follows one.
     last_segment_stopped: bool,
     /// Drive frames the station has accepted since the output last started from cold.
@@ -1444,12 +1444,8 @@ impl PlantLoop {
     pub fn pause(&mut self) {
         let _ = self.halt_feeder();
         let paused = self.backend.pause();
-        if self.output_primed && self.held_ahead() > 0 {
-            self.delay_lost = match paused {
-                Ok(true) => None,
-                Ok(false) => Some("it was stopped".into()),
-                Err(e) => Some(e.to_string()),
-            };
+        if self.output_primed {
+            self.delay_lost = hertzforge_hal::delay_lost(self.backend.as_ref(), &paused);
         }
         self.mark_drive_discontinuity();
     }
@@ -1839,10 +1835,7 @@ impl PlantLoop {
             // After the arm, which says it when somebody asked for the end.
             let start_r = match self.delay_lost.take() {
                 None => self.backend.start(),
-                Some(why) => Err(HalError::Io(format!(
-                    "the output was not held in a pause, and how late it is heard next is not \
-                     known: {why}"
-                ))),
+                Some(why) => Err(why),
             };
             // A cold start the station refused plays nothing. Read on, it would end as a
             // clean segment of no frames, and the next one would start the station anew as

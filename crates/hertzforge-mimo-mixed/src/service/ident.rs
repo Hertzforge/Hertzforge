@@ -224,8 +224,10 @@ impl MimoMixedService {
             }
         }
         self.ident_rec = None;
-        self.park();
-        Ok(())
+        match self.park() {
+            None => Ok(()),
+            Some(lost) => Err(self.fail_run(lost)),
+        }
     }
 
     /// The controls' in-band level against the reference, dB.
