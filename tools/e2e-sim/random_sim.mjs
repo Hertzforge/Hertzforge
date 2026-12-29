@@ -38,10 +38,11 @@
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -67,18 +68,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -93,19 +82,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 // ---- the service, directly ---------------------------------------------------------------------
@@ -188,7 +164,7 @@ async function shot(page, name) {
 }
 
 /** Every check of the data source: the simulator is never shown as LIVE. */
-async function simBadge(page, where) {
+async function neverLive(page, where) {
 	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
 	check(`${where}: the screen names the simulator`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
@@ -363,7 +339,7 @@ try {
 	check('station: the simulator is in use', true, await text(a, 'station-current'));
 	await tid(a, 'configure-back').click();
 	await until(a, 'the setup again', async (p) => tid(p, 'tab-station').isVisible());
-	await simBadge(a, 'station');
+	await neverLive(a, 'station');
 
 	// Channel table: one control input (1 g reads as 1 V, abort at 1.0 g), one drive (1 V range).
 	// A row for each of the simulator's eight inputs and its output: the service's control and drive rows on, the rest off.
@@ -452,7 +428,7 @@ try {
 	check('Proceed to Run: the Run step, on the Control page with its two plots', (await pageName(a)) === 'Control' && (await tid(a, 'page-view').getAttribute('data-plots')) === '2', `${await pageName(a)}, ${await tid(a, 'page-view').getAttribute('data-plots')} plots`);
 	await verb(a, 'act-arm');
 	await until(a, 'armed', async (p) => (await stateOf(p)) === 'armed');
-	await simBadge(a, 'armed');
+	await neverLive(a, 'armed');
 	await shot(a, '04-armed');
 	await tid(a, 'flow-setup').click();
 	await until(a, 'back at the setup', async (p) => (await tid(p, 'tab-station').isVisible()) && (await p.locator('[data-testid="run-view"]').count()) === 0);
@@ -609,7 +585,7 @@ try {
 	await waitFor('-6 dB', async () => (await settledLevel(a)) === -6, 20_000);
 	check('Go to level -6 dB', true);
 	await a.waitForTimeout(4000); // a few control loops at the new level, for the picture
-	await simBadge(a, 'driving');
+	await neverLive(a, 'driving');
 	await shot(a, '06-manual-ladder-live');
 
 	await tid(a, 'act-stop').click();
@@ -729,7 +705,7 @@ try {
 	check('observer: Proceed is not offered to a screen without control', (await tid(b, 'review-proceed').isDisabled()));
 	await tid(a, 'review-proceed').click();
 	await until(b, 'the observer to see the run drive', async (p) => (await stateOf(p)) === 'running' && (await panes(p, 'pl-1')) > 0, 60_000);
-	await simBadge(b, 'observer, driving');
+	await neverLive(b, 'observer, driving');
 
 	// The controlling screen opens its Limits page in a window of its own, for another monitor.
 	await choosePage(a, 'Limits');
@@ -826,7 +802,7 @@ try {
 	const waited = (Date.now() - t0) / 1000;
 	check('the run ends in the safe stop after the orphan window', (await outcomeOf(b)) === 'safe_stop', `outcome ${await outcomeOf(b)}, ${waited.toFixed(1)} s after the countdown showed`);
 	check('the end is shown in words', /Nobody Held Control/.test(await text(b, 'run-end')));
-	await simBadge(b, 'after the safe stop');
+	await neverLive(b, 'after the safe stop');
 	await shot(b, '12-safe-stop');
 } catch (err) {
 	failed = err;

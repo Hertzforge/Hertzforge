@@ -32,31 +32,15 @@
 //!   re-synthesis, servo, per-bin shape trim) OFF the tick path and hands the next
 //!   segment's pre-synthesized drive to a fresh [`PlaybackStep`].
 //!
-//! ### Why this shape - the engine constraints found during bring-up (integrator notes)
+//! ### Why this shape
 //!
-//! 1. ~~**`SimBackend` latches ONE drive value per block.**~~ **RETIRED 2026-07-25.**
-//!    `SimBackend::write_drive` used to keep only the last frame it was handed while
-//!    `read_input` applied that single value across the whole block, so at
-//!    `frames_per_tick = N > 1` the plant saw 1 of every N drive samples
-//!    (zero-order-held) and a broadband random drive was decimated by N. The Sim now
-//!    BUFFERS the full per-frame drive stream and consumes one frame per generated sample
-//!    frame, so any block size streams every drive sample. This loop still requests one
-//!    frame per tick, but for a different and still-true reason - see
-//!    [`hertzforge_engine::SIM_NATURAL_BLOCK_FRAMES`]: the segment accounting here is in
-//!    SAMPLES and is handed to the engine as `max_ticks`, so keeping the two units equal
-//!    is what makes the response bit-comparable against driving the sim directly
-//!    (`tests`: the engine response equals the direct-sim response to 1e-2).
-//! 2. **`SchedulingHealth` aborts a HostClosesLoop run on a per-tick compute overrun,**
-//!    and the compute budget is the tick period (`frames_per_tick / fs`), which is NOT
-//!    configurable through `EngineConfig`. A Welch PSD / FRF inside `process` overruns a
-//!    1-sample tick by orders of magnitude. Keeping the block DSP OUT of `process` (the
-//!    segment design) is what keeps every tick within budget. **This one stands.**
-//!
-//! Constraint 2 is an honest property of the current engine skeleton, recorded as an
-//! integrator follow-up, not worked around by faking anything: the control loop is
-//! genuinely closed around the engine's per-sample read -> process -> write -> plant
-//! path, and every sample flows through the real ring, timebase, watchdog, output
-//! contract, and capture sink.
+//! 1. The loop asks the engine for one frame a tick. The segment accounting is in
+//!    samples and is handed to the engine as `max_ticks`, so the two units stay equal
+//!    (see [`hertzforge_engine::SIM_NATURAL_BLOCK_FRAMES`]).
+//! 2. The engine stops a run whose tick overruns its compute budget. The block DSP is
+//!    kept out of `process` for that reason, as it must be on hardware. The budget is
+//!    the tick period unless [`EngineConfig::compute_budget`] sets another; this
+//!    harness relaxes it, because it runs flat out and wall-clock time says nothing.
 //!
 //! What is exercised of the real engine: the SPSC raw ring, the `Timebase`
 //! (device-counter epoch/gap/wrap), the `AbortWatchdog` on the raw ring, the per-tick
@@ -439,9 +423,8 @@ impl RandomController {
     /// Measure the control-channel PSD over a segment's response and return
     /// `(psd, inband_err_db, inband_rms_g)`.
     pub fn measure(&self, response: &[f64]) -> (Vec<f64>, Option<f64>, Option<f64>) {
-        let (freqs, psd) = psd_welch(response, self.cfg.fs_hz, self.cfg.nfft, self.cfg.overlap);
+        let (_, psd) = psd_welch(response, self.cfg.fs_hz, self.cfg.nfft, self.cfg.overlap);
         let (lo, hi) = self.cfg.band_bins();
-        let _ = freqs;
         if psd.len() < hi {
             return (psd, None, None);
         }

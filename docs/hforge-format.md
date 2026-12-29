@@ -314,7 +314,8 @@ Present only where they mean something:
 
     dsets   reference_dof     records that have a reference (FRF, coherence)
             block             which repeat a record is, for stacked captures
-            limit_<name>      a specification's warning and abort lines
+            limit_<name>      a specification's alarm (`warning_*`) and
+                              abort lines
             bandwidth         band widths, where the bins are not the
                               midpoints between lines (octave bands)
             statistical_dof   a PSD's statistical degrees of freedom,
@@ -585,7 +586,7 @@ bands `alarm_below_db`, `alarm_above_db`, `abort_below_db` and
                          dsets: response_dof, tone_order
                          tones/<k>/: attrs name, start_time; dsets
                          frequency, amplitude, phase, segment_type,
-                         segment_rate, and any warning or abort limits
+                         segment_rate, and any alarm or abort limits
                          (the file's own breakpoints, per tone)
     sine_levels/         attrs: sine_cycles (when set), source (as in
                          `shapes/`)

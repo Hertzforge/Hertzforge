@@ -66,7 +66,7 @@ event threads; a request whose paths are not checked within 5 s is refused `seat
 
 Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
 site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not
-honoured, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
+honored, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
 "problem","by":null}` (`clients` a count; never a fingerprint or the hash). Each change the service
 reads while the run's record is open is an entry of the same `kind` and `data`, its text beginning
 "agent seat changed:". The `seat.setting` text
@@ -76,14 +76,14 @@ changed setting.
 ### Analysis Agent Listener
 
 The analysis service has an agent listener of its own, read from the same seat setting file with
-the same rules: off while the file is missing, not honoured when the file or its folder breaks
+the same rules: off while the file is missing, not honored when the file or its folder breaks
 the ownership and access rules (or is enabled with no password file), read every 2 s, and never
 written. It listens on the setting's `listen` host at the next port (`127.0.0.1:8795` by
 default), with TLS 1.3 alone, the station's certificate, and a client certificate accepted only
 when its SHA-256 fingerprint is installed; the same limits on handshakes apply. Turning the seat
 off closes the listener and every agent connection; removing a client, or reinstalling it under
 another name or ceiling, closes that client's connections. The people's listener is unchanged.
-On Windows the analysis service does not read the folder's access list, so it honours no setting
+On Windows the analysis service does not read the folder's access list, so it honors no setting
 there and never listens for agents.
 
 The analysis service holds no seat of its own; it asks the control service. For each agent
@@ -377,8 +377,8 @@ hidden: a time comparison's traces are titled with the station drawn.
 ```
 
 `role` sets the line style so no meaning rests on color alone: measured solid, reference
-dashed, tolerance and abort thin solid at the edges of the zones they shade, limit dash-dot-dot,
-drive thin solid. `limit` is a
+dashed, tolerance (an alarm limit) dashed and thinner, abort dotted, both over the zones they
+bound, limit dash-dot-dot, drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
 
@@ -1132,17 +1132,14 @@ analysis's kinds of work: `signals` (recordings and what is read straight off th
 model) or `specify`. An operation's `modules` lists the kinds of work it serves: its own
 `workspace`, or more when several need it. The shell has one analysis module, on the rail as
 Analysis, and its action table offers every operation whose `modules` names any of the analysis's
-kinds; until 2026-11-17 each kind was a module of its own with only its operations. The lists are
-kept so the split can be made again.
+kinds.
 Every operation runs on the connection's own project, and `op.run` is refused while no project
 is open. Its result carries the project's summary beside the views, `{"views":[...],"project"}`,
 and the project counts as modified when the operation added an object. The operations are the
 core's verbs (Waterfall, Compute PSDs, Compute FRFs, Fit Modes, Mode Shapes and the rest); the
 shell shows a tool only when the project holds something it runs on ("tools follow the data"). A
 view drawn by a verb that adds an object offers no in-view choice, since choosing would run the
-verb again. Until 2026-11-05 the service also offered a catalog of built-in datasets (the plate
-runs and three finite element models) with operations of their own; those are now example
-projects downloaded from hertzforge.com and opened like any other file.
+verb again. Example projects are downloaded from hertzforge.com and opened like any other file.
 
 ## Methods
 
@@ -1591,7 +1588,7 @@ PSD's envelope), a channel table on a geometry marks its channels, two shape set
 measurement beside its requirement gives the comparison's spectra, two PSDs overlay. A selection with
 no joint reading shows each object on its own, and `note` says what was left out. The views come in the
 connection's display units, as an operation's do. `prefs` is how the window reads data, kept across
-selections: `limits` (the warning and abort limits of a specification drawn on its 2-D plot, each as the specification is drawn, role `tolerance` for a warning and `abort` for an abort; true when absent, offered as `limits` when a selected object carries any; `project.plot` takes the same as a param), `flat` (the plot in place of the stage for a whole data
+selections: `limits` (the alarm and abort limits of a specification drawn on its 2-D plot, each as the specification is drawn, role `tolerance` for an alarm and `abort` for an abort; true when absent, offered as `limits` when a selected object carries any; `project.plot` takes the same as a param), `flat` (the plot in place of the stage for a whole data
 object) and `component` (`magnitude`, `real`, `imag`
 or `phase` of complex data) and `line`, the frequency in Hz the stage's operating shape or envelope is
 read at (null for the loudest line), and `quantity`, the quantity a data object's stage draws when its

@@ -23,7 +23,7 @@ the agent box reaches the station. The protocol side is in `schema/PROTOCOL.md`,
 | `seat_notify_secrets.json` | each notification channel's secrets: a webhook's URL and its header's value, an email account's password; made by `add-notify`, owned by the account that ran `sudo` (as the station key is) and readable by it alone (mode 0600) |
 
 No file is off. The control service reads the setting when it starts and every 2 seconds after,
-and honours it only when all of these hold; otherwise the seat is off and the service says why:
+and honors it only when all of these hold; otherwise the seat is off and the service says why:
 
 - On macOS and Linux, `seat.json` and its folder are owned by root and cannot be written by their
   group or by others, and `seat.json` is a plain file, not a link.
@@ -241,7 +241,7 @@ is valid to the year 4096 and is not renewed.
 An agent that is to write is asked for twice whether it holds the seat: when its request arrives, and
 again when its work begins and as each file is about to take its place. A request that waited while a
 person took the seat back writes nothing and is refused. On Windows the analysis service does not yet read the
-folder's access list, so it does not honour the setting and never listens for agents there.
+folder's access list, so it does not honor the setting and never listens for agents there.
 
 ## In the Run Records
 

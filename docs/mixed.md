@@ -64,7 +64,7 @@ applies the setup and shows the run.
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table
 is shared with every test type. The run controls on the table's
 enabled control rows and drives on its first enabled drive row. Rows are picked by their number, and

@@ -158,7 +158,7 @@ def test_the_verbs_a_script_starts_with_are_documented(verb):
 
 
 def test_the_exported_functions_document_their_parameters_and_result():
-    """The surface `docs/architecture.md` names is what `__all__`
+    """The surface `docs/documentation.md` names is what `__all__`
     exports *and* the public methods on those classes; every test above
     walks methods on `ENFORCED` classes only, so a function exported at
     the top level was never checked, and twenty of the twenty-two that
