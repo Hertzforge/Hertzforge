@@ -288,6 +288,19 @@ def test_a_quad8s_mesh_size_is_its_shortest_edge_not_a_bricks():
     assert geo.align_reach() == pytest.approx(0.5)
 
 
+def test_geometries_of_different_size_are_unequal():
+    """Two and three nodes, and one and two coordinate systems, raised a broadcast error in place
+    of False."""
+    two, three = (hertzforge.Geometry(node_id=range(1, n + 1), node_xyz=np.eye(3)[:n],
+                                      length_unit='m') for n in (2, 3))
+    assert two != three
+    assert three != two
+    turned = hertzforge.Geometry(node_id=range(1, 4), node_xyz=np.eye(3), length_unit='m',
+                                 cs_id=[1, 2], cs_name=['a', 'b'], cs_type=[0, 0],
+                                 cs_matrix=np.zeros((2, 4, 3)))
+    assert turned != three
+
+
 def test_equality_reads_what_a_native_save_keeps(tmp_path):
     """Two geometries alike but for an element group's name, properties
     or family, a part's solids, a mate, the view, a sensor's choice or

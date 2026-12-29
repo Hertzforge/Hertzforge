@@ -1035,7 +1035,7 @@ def rescale(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rescale`: some or all of a time history's records times a
     factor, typed or the recorded sensitivity over the correct one
     (`Project.rescale`). Without `keep`, the picked records drawn as
-    recorded and rescaled, the rescaled dashed in each one's colour, and
+    recorded and rescaled, the rescaled dashed in each one's color, and
     the factor, how many records it applies to and the largest value
     before and after; with it, `<name> Rescaled` added. With several
     histories picked (`more`) the first is previewed, and Apply adds a

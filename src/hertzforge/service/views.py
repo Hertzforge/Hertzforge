@@ -33,7 +33,7 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     `shape` is how the points mean to be drawn (schema/PROTOCOL.md, Views);
     'steps' needs `edges`, one more than there are values. `follows` makes
     the curve a follower of the view's series at that index: a model's
-    prediction of that measurement, drawn dashed in its colour. `color`
+    prediction of that measurement, drawn dashed in its color. `color`
     (#rrggbb) draws the curve in that color instead of its role's.
     `autoscale` False leaves the curve out of the y range the plot sets
     itself: a model's prediction is drawn on the range its measurements

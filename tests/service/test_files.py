@@ -255,6 +255,16 @@ def test_export_asks_for_its_own_units_and_not_the_text_imports():
     assert units.default == 'display' and [o.value for o in units.options] == ['display', 'si']
 
 
+@pytest.mark.parametrize('format, name', [('unv', 'A.UNV'), ('matlab', 'A.MAT'), ('escdf', 'A.H5')])
+def test_an_export_to_a_name_in_capitals_keeps_it(tmp_path, format, name):
+    """`A.MAT` became `A.MAT.mat`."""
+    state, _ = projects.import_file(None, {'path': str(PLATE / 'geometry.unv'),
+                                           'units': {'length_unit': 'mm'}})
+    run(state.project, 'project.save_as', object='geometry', format=format,
+        path=str(tmp_path / name), units='si')
+    assert [each.name for each in tmp_path.iterdir()] == [name]
+
+
 def test_a_foreign_file_is_written_in_the_units_asked_for(tmp_path, validate):
     state, _ = projects.import_file(None, {'path': str(PLATE / 'geometry.unv'),
                                            'units': {'length_unit': 'mm'}})

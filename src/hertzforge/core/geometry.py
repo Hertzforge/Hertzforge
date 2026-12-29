@@ -3335,7 +3335,9 @@ class Geometry:
             'node_id', 'node_def_cs', 'node_disp_cs', 'node_color',
             'cs_id', 'cs_type',
             'elem_id', 'elem_type', 'elem_color', 'elem_group', 'group_id'))
-        arrays = (np.allclose(self.node_xyz, other.node_xyz)
+        arrays = (self.node_xyz.shape == other.node_xyz.shape
+                  and self.cs_matrix.shape == other.cs_matrix.shape
+                  and np.allclose(self.node_xyz, other.node_xyz)
                   and np.allclose(self.cs_matrix, other.cs_matrix))
         ragged = (len(self.elem_conn) == len(other.elem_conn)
                   and all(np.array_equal(a, b) for a, b in

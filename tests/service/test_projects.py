@@ -122,6 +122,15 @@ def test_saving_needs_a_project_and_somewhere_to_write(tmp_path):
         projects.save(projects.new({}), {'path': str(tmp_path / 'old.vdyn')})
 
 
+@pytest.mark.parametrize('name', ['old.vdyn', 'OLD.VDYN'])
+def test_a_project_from_an_older_file_asks_where_to_save(tmp_path, name):
+    """A plain save has no file to write to, whatever the case of the older file's suffix."""
+    state = projects.new({})
+    state.project.file = str(tmp_path / name)
+    with pytest.raises(ProtocolError, match='needs "path"'):
+        projects.save(state, {})
+
+
 def test_bad_params_are_bad_requests():
     for call, params in [(projects.open_file, {}), (projects.open_file, {'path': ''}),
                          (projects.new, {'title': ''})]:

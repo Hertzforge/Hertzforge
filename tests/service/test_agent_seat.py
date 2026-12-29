@@ -30,7 +30,7 @@ pytestmark = [
     pytest.mark.skipif(shutil.which('openssl') is None,
                        reason='openssl is needed to make the test certificates'),
     pytest.mark.skipif(sys.platform == 'win32',
-                       reason='the analysis service honours no seat setting on Windows'),
+                       reason='the analysis service honors no seat setting on Windows'),
 ]
 
 
@@ -172,7 +172,7 @@ def test_a_good_setting_is_on(seat, certificates):
     ('password_readable', 'can be read by its group or by others'),
     ('bad_fingerprint', 'not 64 lowercase hex digits'),
 ])
-def test_a_setting_that_breaks_the_rules_is_not_honoured(seat, certificates, fault, said):
+def test_a_setting_that_breaks_the_rules_is_not_honored(seat, certificates, fault, said):
     paths = seat
     if fault == 'file_group_writable':
         os.chmod(seat.file, 0o664)

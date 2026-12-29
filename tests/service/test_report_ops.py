@@ -452,6 +452,13 @@ def test_a_report_saved_as_a_template_generates_again(project, tmp_path, validat
         run(project, 'project.generate_from_template', template=str(tmp_path / 'none.hftemplate'))
 
 
+def test_a_template_named_in_capitals_keeps_its_name(project, tmp_path):
+    """`A.HFTEMPLATE` became `A.HFTEMPLATE.hftemplate`."""
+    run(project, 'project.export_report_template', report='Report',
+        path=str(tmp_path / 'A.HFTEMPLATE'))
+    assert [each.name for each in tmp_path.iterdir()] == ['A.HFTEMPLATE']
+
+
 # ---- reports from runs -----------------------------------------------------------------
 
 def test_a_run_gets_the_report_its_type_calls_for(project, tmp_path, validate):
