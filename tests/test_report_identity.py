@@ -283,6 +283,7 @@ def test_issue_records_the_revision_and_says_issued():
                      'sha256': hashlib.sha256(PDF).hexdigest(),
                      'content': ri.content_hash(page_now),
                      'form': ri.FORM,
+                     'overlays': ri.STEPPED,
                      'file': 'R-0037.pdf'}
     from hertzforge.report.viewer import page_text
 
