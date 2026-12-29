@@ -1173,7 +1173,7 @@ class Project(dict):
         large = ({name: kind for name, (kind, size)
                   in object_sizes(local).items()
                   if size >= REFERENCE_FROM_BYTES}
-                 if local.endswith('.hforge') and not received else {})
+                 if local.lower().endswith('.hforge') and not received else {})
         # the file's checksum before anything is added: a file that
         # cannot be hashed (gone since it was read) refuses the import
         # whole rather than leave objects the index cannot trace.
@@ -9690,7 +9690,7 @@ class Project(dict):
         from .core.wording import count_of
         from .io.escdf_objects import SUFFIXES
 
-        if not str(path).endswith(('.mat', *SUFFIXES)):
+        if not str(path).lower().endswith(('.mat', *SUFFIXES)):
             return []
         out = []
         if files := len(self.data_index.records()):
@@ -13966,7 +13966,7 @@ class Project(dict):
         from .io.native import hforge_path
 
         text = str(path)
-        exchanged = text.endswith(('.mat', *SUFFIXES))
+        exchanged = text.lower().endswith(('.mat', *SUFFIXES))
         if compress and exchanged:
             raise ValueError('compress applies to a .hforge file; the .mat and '
                              'ESCDF writers do not compress')
@@ -13998,7 +13998,7 @@ class Project(dict):
             self._say([*atomic.clean(target), *(
                 [f'{os.path.basename(target)} does not hold ' + '; '.join(left) + '. Save the '
                  'project as .hforge to keep all of it'] if left else [])])
-            if text.endswith('.mat'):
+            if text.lower().endswith('.mat'):
                 export_file(self, text, before=ready, **options)
             elif exchanged:
                 # by name: the writer's own suffix is `.h5`, and picking by
@@ -14128,7 +14128,7 @@ class Project(dict):
         # another's work
         known = atomic.held(where)
         loaded = (import_file(str(path))
-                  if str(path).endswith(('.mat', *SUFFIXES))
+                  if str(path).lower().endswith(('.mat', *SUFFIXES))
                   else load(str(path)))
         if isinstance(loaded, Project):
             for name in [each for each in loaded if shown_name(each) != each]:

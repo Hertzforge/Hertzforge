@@ -31,7 +31,7 @@ import numpy as np
 
 from ..core.geometry import Geometry, pen_up_runs, to_global, to_local
 from ..units import si_factor
-from .plain_numpy import PlainNpz
+from .plain_numpy import PlainNpz, suffixed
 from .sniffing import npz_has
 
 
@@ -186,5 +186,6 @@ def save(geometry: Geometry, path: str | os.PathLike, unit_system: UnitSystem | 
     element['connectivity'] = _connectivity(
         [geometry.elem_conn[i] for i in kept])
 
-    np.savez(path, node=node, coordinate_system=cs, traceline=traceline,
-             element=element)
+    with open(suffixed(path, '.npz'), 'wb') as file:
+        np.savez(file, node=node, coordinate_system=cs, traceline=traceline,
+                 element=element)

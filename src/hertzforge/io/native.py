@@ -2199,14 +2199,14 @@ def _saver_for(obj):
 
 
 def hforge_path(path: str | os.PathLike) -> str:
-    """`path` with `.hforge` added when it does not end in it. A `.vdyn`
-    path is refused: `.vdyn` files are opened, never written."""
+    """`path` with `.hforge` added when it does not end in it, in capitals or
+    not. A `.vdyn` path is refused: `.vdyn` files are opened, never written."""
     path = str(path)
-    if path.endswith('.vdyn'):
+    if path.lower().endswith('.vdyn'):
         raise ValueError(
             f'{path}: Hertzforge saves .hforge files. A .vdyn file opens, '
             'and saving it again writes .hforge.')
-    return path if path.endswith(SUFFIX) else path + SUFFIX
+    return path if path.lower().endswith(SUFFIX) else path + SUFFIX
 
 
 def save(obj: Any, path: str | os.PathLike, compress: bool = False) -> None:

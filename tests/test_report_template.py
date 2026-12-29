@@ -48,6 +48,17 @@ def test_a_report_round_trips_as_a_template(tmp_path):
         report_template.load(other)
 
 
+def test_a_template_named_in_capitals_is_a_template(templates):
+    templates.mkdir(parents=True)
+    path = templates / 'HOUSE.HFTEMPLATE'
+    report_template.save(Report('House Style', [{'kind': 'text', 'text': '# Ours'}]), path)
+    assert report_template.is_template_path(path) and report_template.sniff(path)
+    assert report_template.saved_templates() == [('HOUSE', path)]
+    as_json = templates / 'HOUSE.JSON'
+    as_json.write_text(path.read_text(encoding='utf-8'), encoding='utf-8')
+    assert report_template.sniff(as_json)
+
+
 def test_the_project_exports_and_imports_it(project, tmp_path):
     source = hertzforge.Project()
     for name, obj in project.items():

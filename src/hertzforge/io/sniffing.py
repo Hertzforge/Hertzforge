@@ -38,7 +38,7 @@ def npz_has(path: str | os.PathLike, keys: Iterable[str]) -> bool:
     runs on any file that is dropped or listed, before anyone has asked
     for it to be read.
     """
-    if not str(path).endswith('.npz'):
+    if not str(path).lower().endswith('.npz'):
         return False
     try:
         import numpy as np

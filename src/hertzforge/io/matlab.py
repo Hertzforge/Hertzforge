@@ -303,7 +303,7 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
         tree[SYSTEM] = unit_system.name
     _check_size(tree)
     path = str(path)
-    if not path.endswith(SUFFIX):
+    if not path.lower().endswith(SUFFIX):
         path += SUFFIX
     with replacing(path, before) as partial:
         savemat(partial, tree, appendmat=False, do_compression=True,
