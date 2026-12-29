@@ -14,7 +14,7 @@ from hertzforge.core.data import SIM, Psd, Specification
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.core.environment import Environment
 from hertzforge.core.sine import SineSweepSpecification, SineTone
-from hertzforge.record import find_chrome
+from hertzforge.record import RecordError, find_chrome
 from hertzforge.report.lab_pages import ENTRIES, NOT_SPECIFIED, WORDS, find
 from hertzforge.report.views import page_blocks
 from hertzforge.service.ops_report import OPERATIONS
@@ -232,8 +232,11 @@ def test_the_shaker_is_asked_for_three_sigma_of_the_specification():
                                               'Test Requirements')
 
 
-@pytest.mark.skipif(find_chrome() is None, reason='printing needs Chrome')
 def test_it_prints_on_two_pages(tmp_path):
+    try:
+        find_chrome()
+    except RecordError as error:
+        pytest.skip(str(error))
     project = derived()
     path = tmp_path / 'sheet.pdf'
     project.export_report_pdf(made_of(project, axis='Z', moving_mass=20.0), str(path))
