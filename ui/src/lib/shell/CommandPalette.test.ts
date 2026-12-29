@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { TEST_TYPES } from '$lib/acquire/testTypes.svelte';
+import { WORKSPACES } from '$lib/app/workspaces';
+import CommandPalette from './CommandPalette.svelte';
 import { fuzzyMatch, listRank } from './fuzzy';
 
 describe('the search box', () => {
@@ -22,5 +25,26 @@ describe('the search box', () => {
 		expect(board).toBeLessThan(rank('Report of a Test Series'));
 		expect(board).toBeGreaterThan(rank('Reconnect Services'));
 		expect(board).toBeGreaterThan(rank('Slide Coordinate System'));
+	});
+
+	it('starts no run that no screen shows: a simulation is started on the test screens in Simulate', () => {
+		const verb = { visible: true, reason: null };
+		// everything a command asks before it is offered says yes, so one that is listed is listed as ready
+		const app = {
+			paletteOpen: true,
+			specifyShown: true,
+			catalog: null,
+			control: { isOpen: true },
+			analysis: { isOpen: true },
+			sim: { canStart: true, runState: 'idle', profile: null, values: {} },
+			tests: { types: TEST_TYPES, canChoose: () => true },
+			workspaces: WORKSPACES,
+			acquire: { connected: true, isController: true, actions: { abort: verb, stop: verb, apply: verb, arm: verb, start: verb, proceed: verb, reset: verb } }
+		};
+		const rows = [...render(CommandPalette as never, { props: { app } as never }).body.matchAll(/palette-row-([\w:-]+)/g)].map((m) => m[1]);
+		expect(rows).toContain('ws:simulate');
+		expect(rows).toContain('random:start');
+		// the commands that act: each is the shell's own, or a run's whose screen is in Acquire & Control
+		expect(rows.filter((id) => /^act:/.test(id) && !/^act:(new-project|retry|update|theme-\w+)$/.test(id))).toEqual([]);
 	});
 });
