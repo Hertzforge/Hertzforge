@@ -123,8 +123,7 @@ def _curve(name: str, role: Any, data: Any, x: np.ndarray, y: np.ndarray,
             first, last = drawn[[0, -1]]
             values, edges = values[first:last + 1], edges[first:last + 2]
         return v.series(name, role, 0.5 * (edges[:-1] + edges[1:]), values, 'steps', edges)
-    kept = np.isfinite(x) & np.isfinite(y)
-    return v.series(name, role, x[kept], y[kept])
+    return v.drawable(name, role, x, y)
 
 
 def _limit_lines(data: Any, records: list[int], project: Any = None, of: str = '') -> list[dict]:

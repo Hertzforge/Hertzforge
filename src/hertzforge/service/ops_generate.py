@@ -42,6 +42,7 @@ from .ops_sine_shock import (
 from .parsing import parse_optional_picks
 from .protocol import refused, refusing
 from .screened_samples import unbroken
+from .spec_lines import positive
 from .waterfalls import unit_text, waterfall_view
 
 FREQUENCY = v.axis('Frequency', 'Hz', 'log')
@@ -193,8 +194,7 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
         f = np.asarray(drawn.abscissa, dtype=float)
         def flat(psd: Any, k: int, name: str, role: str) -> dict:
             # a density, flat across its bins; a bin with nothing above zero a gap
-            level = np.real(np.asarray(psd.ordinate[k])).astype(float)
-            return v.shaped(name, role, psd, f, np.where(level > 0.0, level, np.nan))
+            return v.shaped(name, role, psd, f, positive(np.real(np.asarray(psd.ordinate[k]))))
 
         lines = []
         for k in range(drawn.num_records):

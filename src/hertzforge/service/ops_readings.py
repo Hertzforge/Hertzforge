@@ -186,9 +186,7 @@ def _overload_trace(history: Any, channel: Any, title: str) -> dict:
 
     arrays = waterfall_arrays(history, [channel.record], unit_system=hz.SI,
                               exponents=False, component='real')
-    x, y = arrays['curves'][0]
-    kept = np.isfinite(x) & np.isfinite(y)
-    x, y = x[kept], y[kept]
+    x, y = v.drawable_points(*arrays['curves'][0])
     lines = [v.series(channel.label, 'measured', x, y)]
     ends = np.array([x[0], x[-1]]) if x.size else np.zeros(2)
     if channel.has_range:

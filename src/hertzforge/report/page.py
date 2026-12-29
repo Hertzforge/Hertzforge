@@ -748,8 +748,7 @@ const LIMIT_INK = { tolerance: '#9a6a00', abort: '#c0392b' };
 function plotBlock(block, into) {
   /* `into`: a cell of a grid figure to draw in, rather than a section
      of the page's own — the same figure, smaller, with the pan/zoom
-     hint left to the grid's caption (a cell is not a section: edit
-     mode maps sections to blocks by position) */
+     hint left to the grid's caption */
   const s = into || document.createElement('section');
   if (!into) root.appendChild(s);
   const canvas = document.createElement('canvas'); s.appendChild(canvas);

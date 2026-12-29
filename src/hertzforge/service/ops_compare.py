@@ -1171,15 +1171,15 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = [v.row('Verdict', f'{words}: {result.describe()}', None, status),
             v.row('Whole-record RMS error', _db(result.rms_error), '%', 'info')]
     for segment in result.segments:
-        verdict = {True: 'pass', False: 'fail', None: 'warn'}[segment.passed]
-        rows.append(v.row(segment.label, segment.describe(), None, verdict))
+        rows.append(v.row(segment.label, segment.describe(), None,
+                          _SEGMENT_STATUS[segment.passed]))
         rows.append(v.row(f'{segment.label}: share of the record', _db(segment.share), '%',
                           'info'))
         rows.append(v.row(f'{segment.label}: RMS error', _db(segment.rms_error), '%',
                           'info'))
         for check in segment.checks:
             rows.append(v.row(f'{segment.label}: {check.reading}', check.describe(), None,
-                              {True: 'pass', False: 'fail', None: 'warn'}[check.passed]))
+                              _SEGMENT_STATUS[check.passed]))
     return [plot, difference,
             v.reading(f'Segments of {dof}, {run_name} against {ref_name}', rows)]
 

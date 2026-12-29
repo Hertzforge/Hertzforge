@@ -323,8 +323,8 @@ class _TlsBridge(asyncio.Protocol):
         peer = transport.get_extra_info('peername') or ('?', 0)
         self.peer = f'{peer[0]}:{peer[1]}'
         if not self.listener.gate.admit(_canonical(str(peer[0]))):
-            log.warning('agent connection from %s refused: %s handshakes are pending', self.peer,
-                        'too many')
+            log.warning('agent connection from %s refused: too many handshakes are pending',
+                        self.peer)
             transport.abort()
             return
         self.held = True
