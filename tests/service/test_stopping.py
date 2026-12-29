@@ -19,15 +19,16 @@ from .test_server import Client as Wire
 
 pytestmark = pytest.mark.skipif(os.name == 'nt', reason='signals are sent as POSIX sends them')
 
-#: the service's own entry point on a disk that takes this long for each copy, in seconds
+#: the service's own entry point on a disk that takes this long for each copy, in seconds; the
+#: file is there once that time has passed, so a copy that is not there is still being written
 SLOW = '''
 import sys, time
 from hertzforge.service import recovery
 from hertzforge.service.__main__ import main
 write = recovery.write_copy
 def slowly(project, path):
-    write(project, path)
     time.sleep(float(sys.argv[1]))
+    write(project, path)
 recovery.write_copy = slowly
 sys.exit(main(['--port', '0']))
 '''
