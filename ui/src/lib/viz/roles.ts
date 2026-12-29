@@ -163,8 +163,8 @@ export function traceColor(hex: string | null | undefined): { id: string; words:
 }
 
 /**
- * The dash patterns a line may be given, with their words. Dotted and dash-dot are written out
- * here and not taken from a role: the limits that once drew them are thin solid lines now.
+ * The dash patterns a line may be given, with their words. Dotted and dash-dot are the
+ * named patterns, whichever role is drawn in them.
  */
 export const DASH_STYLES = {
 	solid: { dash: ROLE_STYLES.measured.dash, words: 'solid' },
