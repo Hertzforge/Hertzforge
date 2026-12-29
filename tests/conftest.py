@@ -57,6 +57,20 @@ def pytest_configure(config):
     workermanage.unserialize_warning_message = one_at_a_time
 
 
+@pytest.fixture(scope='session', autouse=True)
+def _a_test_machine_may_stall():
+    """A sound file is not refused because the machine stopped for a while.
+
+    A hosted machine has stood still for 18 s with every test on it, and the
+    check a file gets first gives up after 15. A check that hangs is tested
+    in a process of its own, with a wait of its own."""
+    from hertzforge.io import apart
+
+    kept, apart.STALLED = apart.STALLED, 120.0
+    yield
+    apart.STALLED = kept
+
+
 def pytest_runtest_setup(item):
     """A wall-clock bound says nothing beside other workers on the same cores: run alone, as
     CI does (`-m timing`), or not at all."""
