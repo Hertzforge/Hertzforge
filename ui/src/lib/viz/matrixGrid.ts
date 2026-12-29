@@ -142,7 +142,7 @@ export interface CellData {
 	marks?: { x0: number; x1: number; kind: 'over' | 'under' }[];
 }
 
-/** Bin edges for values on `x`, halfway between neighbours (geometrically on a log axis). */
+/** Bin edges for values on `x`, halfway between neighbors (geometrically on a log axis). */
 export function edgesFromCenters(x: NumericArray, log: boolean): Float64Array {
 	const n = x.length;
 	const e = new Float64Array(n + 1);
@@ -452,7 +452,7 @@ export function curveValueAt(cv: CellCurve, f: number): number | null {
 	if (!n || !(f > 0)) return null;
 	let best = -1;
 	let dist = Infinity;
-	// x ascends: bisect, then compare the two neighbours on a log scale.
+	// x ascends: bisect, then compare the two neighbors on a log scale.
 	let lo = 0;
 	let hi = n - 1;
 	while (hi - lo > 1) {

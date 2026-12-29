@@ -186,7 +186,7 @@ export interface SeatSettingNote {
 	siteCeiling: number;
 	/** How many agent clients are installed. */
 	clients: number | null;
-	/** Why a setting file is not honoured, or null. */
+	/** Why a setting file is not honored, or null. */
 	problem: string | null;
 }
 

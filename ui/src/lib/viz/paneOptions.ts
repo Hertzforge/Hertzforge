@@ -47,14 +47,14 @@ export function translucent(color: string, alpha: number): string {
 	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-/** A vertical line over the curves at `x`, labelled at its top. */
+/** A vertical line over the curves at `x`, labeled at its top. */
 export interface MarkLine {
 	x: number;
 	label: string;
 	dash: readonly number[];
 }
 
-/** A marked point on a curve, labelled beside it. */
+/** A marked point on a curve, labeled beside it. */
 export interface MarkPoint {
 	x: number;
 	y: number;

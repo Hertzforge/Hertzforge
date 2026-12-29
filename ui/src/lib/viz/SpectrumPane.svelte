@@ -270,7 +270,7 @@
 
 	/**
 	 * Per-series style, with measured series stepping through the blue family and followers dashed;
-	 * then the caller's looks, which keep a dash or a marker beside any colour they give.
+	 * then the caller's looks, which keep a dash or a marker beside any color they give.
 	 */
 	const styled = $derived.by(() => {
 		const looks = seriesLooks(view.series);

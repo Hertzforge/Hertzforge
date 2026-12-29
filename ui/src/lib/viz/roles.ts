@@ -92,7 +92,7 @@ function stopColor(t: number): string {
 /**
  * The two colors a plot of two lines compares them in: viridis' fifth and ninth of its eleven
  * stops, far apart in lightness as well as hue, so they read apart with any color vision and in
- * grayscale. The fourth stop, not the third: the third's dark blue was lost on the dark theme's
+ * grayscale. The fifth stop, not the fourth: the fourth's dark blue was lost on the dark theme's
  * background. The same on either theme, so a comparison looks the same wherever it is read.
  */
 export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor(0.8)];
@@ -140,9 +140,9 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' |
 export const PICKED = '#e69f00';
 
 /**
- * Colours a person may give a line: the Okabe and Ito set, chosen to stay apart under the common
- * colour-vision deficiencies. Each has a name for the menu and the legend, and a line given one
- * keeps its dash and its marker, so colour is never the only cue.
+ * Colors a person may give a line: the Okabe and Ito set, chosen to stay apart under the common
+ * color-vision deficiencies. Each has a name for the menu and the legend, and a line given one
+ * keeps its dash and its marker, so color is never the only cue.
  */
 export const TRACE_COLORS: readonly { id: string; words: string; hex: string }[] = [
 	{ id: 'orange', words: 'Orange', hex: '#e69f00' },
@@ -155,7 +155,7 @@ export const TRACE_COLORS: readonly { id: string; words: string; hex: string }[]
 	{ id: 'gray', words: 'Gray', hex: '#999999' }
 ];
 
-/** The palette entry for a colour, matched without regard to case; undefined when it is not one. */
+/** The palette entry for a color, matched without regard to case; undefined when it is not one. */
 export function traceColor(hex: string | null | undefined): { id: string; words: string; hex: string } | undefined {
 	const h = hex?.toLowerCase();
 	return h ? TRACE_COLORS.find((c) => c.hex === h) : undefined;

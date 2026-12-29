@@ -74,7 +74,7 @@ describe('marker places', () => {
 	});
 });
 
-describe('the colours a line may be given', () => {
+describe('the colors a line may be given', () => {
 	it('are named, distinct and matched without regard to case', () => {
 		const hexes = TRACE_COLORS.map((c) => c.hex);
 		expect(new Set(hexes).size).toBe(hexes.length);
