@@ -8,7 +8,7 @@ resolver = "2"
 members = ["crates/*", "modules/*", "laws/*", "crates/hertzforge-law-host/guests/*"]
 
 [workspace.package]
-version = "0.1.55"
+version = "0.1.56"
 edition = "2021"
 license = "MIT"
 
