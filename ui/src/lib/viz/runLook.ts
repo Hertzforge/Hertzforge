@@ -95,6 +95,26 @@ function edgeOf(s: Series, side: 'high' | 'low'): { x: number[]; y: (number | nu
 	return { x, y };
 }
 
+/**
+ * The runs of points a zone is shaded over, each of two or more: where every edge the zone has is
+ * a number, and one a log axis can place.
+ */
+export function zoneRuns(zone: Zone, logX: boolean, logY: boolean): number[][] {
+	const usable = (edge: (number | null)[] | null, i: number) => {
+		if (!edge) return true;
+		const v = edge[i];
+		return v !== null && Number.isFinite(v) && (!logY || v > 0);
+	};
+	const runs: number[][] = [];
+	let run: number[] = [];
+	zone.x.forEach((x, i) => {
+		if (x !== null && (!logX || x > 0) && usable(zone.upper, i) && usable(zone.lower, i)) run.push(i);
+		else if (run.length) (runs.push(run), (run = []));
+	});
+	if (run.length) runs.push(run);
+	return runs.filter((r) => r.length > 1);
+}
+
 const sameX = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /**

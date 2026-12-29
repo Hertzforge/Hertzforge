@@ -15,7 +15,7 @@
  */
 
 import { bandedView, LINES_ALPHA } from './bandView';
-import { limitZones, type Zone } from './runLook';
+import { limitZones, zoneRuns, type Zone } from './runLook';
 import { packedCoherence, packedElement } from '$lib/protocol/mimo';
 import type { NumericArray, Role, SdmView, SpectrumView } from '$lib/protocol/types';
 import { binValueAt } from './steps';
@@ -497,34 +497,20 @@ export interface PreparedCell {
 export function zonePolygons(z: Zone, rect: Rect, xr: Range, yr: Range): Float32Array[] {
 	const px = (f: number) => rect.x + frac(f, xr) * rect.w;
 	const py = (v: number) => rect.y + rect.h - Math.min(1.02, Math.max(-0.02, frac(v, yr))) * rect.h;
-	const usable = (edge: (number | null)[] | null, i: number) => {
-		if (!edge) return true;
-		const v = edge[i];
-		return v !== null && Number.isFinite(v) && (!yr.log || v > 0);
-	};
-	const runs: number[][] = [];
-	let run: number[] = [];
-	z.x.forEach((x, i) => {
-		if (x !== null && x > 0 && usable(z.upper, i) && usable(z.lower, i)) run.push(i);
-		else if (run.length) (runs.push(run), (run = []));
+	return zoneRuns(z, true, yr.log).map((r) => {
+		const out = new Float32Array(4 * r.length);
+		let k = 0;
+		for (const i of r) {
+			out[k++] = px(z.x[i] as number);
+			out[k++] = z.upper ? py(z.upper[i] as number) : rect.y;
+		}
+		for (let j = r.length - 1; j >= 0; j--) {
+			const i = r[j];
+			out[k++] = px(z.x[i] as number);
+			out[k++] = z.lower ? py(z.lower[i] as number) : rect.y + rect.h;
+		}
+		return out;
 	});
-	if (run.length) runs.push(run);
-	return runs
-		.filter((r) => r.length > 1)
-		.map((r) => {
-			const out = new Float32Array(4 * r.length);
-			let k = 0;
-			for (const i of r) {
-				out[k++] = px(z.x[i] as number);
-				out[k++] = z.upper ? py(z.upper[i] as number) : rect.y;
-			}
-			for (let j = r.length - 1; j >= 0; j--) {
-				const i = r[j];
-				out[k++] = px(z.x[i] as number);
-				out[k++] = z.lower ? py(z.lower[i] as number) : rect.y + rect.h;
-			}
-			return out;
-		});
 }
 
 /** Everything a frame of the grid draws, in pixels: what the canvas strokes, and what is timed. */

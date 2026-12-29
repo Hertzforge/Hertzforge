@@ -31,7 +31,7 @@
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
-	import { limitKey, MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount } from './runLook';
+	import { limitKey, MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount, zoneRuns } from './runLook';
 	import { markerIndices, minorSplits, panBy, PLOT_KEYS_SAID, plotKey, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, roleWords, seriesLooks, type MarkerShape } from './roles';
 	import { widthName } from './bandView';
@@ -971,22 +971,9 @@
 	function fillBand(u: uPlot, band: NonNullable<SpectrumView['bands']>[number], alpha: number) {
 		const ctx = u.ctx;
 		const { top, height } = u.bbox;
-		const usable = (values: (number | null)[] | null, i: number) => {
-			if (!values) return true;
-			const value = values[i];
-			return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
-		};
-		const runs: number[][] = [];
-		let run: number[] = [];
-		band.x.forEach((x, i) => {
-			if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
-			else if (run.length) (runs.push(run), (run = []));
-		});
-		if (run.length) runs.push(run);
 		const at = (values: (number | null)[] | null, i: number, fallback: number) =>
 			values ? u.valToPos(values[i] as number, 'y', true) : fallback;
-		for (const indices of runs) {
-			if (indices.length < 2) continue;
+		for (const indices of zoneRuns(band, logX, logY)) {
 			ctx.beginPath();
 			indices.forEach((i, k) => {
 				const x = u.valToPos(band.x[i] as number, 'x', true);
