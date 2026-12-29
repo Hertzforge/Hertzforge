@@ -38,8 +38,13 @@ export interface SeriesOverride {
 	z?: number;
 }
 
-/** A `#rrggbb` or `#rgb` color at `alpha` opacity; any other color as it is. */
+/**
+ * A color at `alpha` opacity, written as a theme color or a curve's own is: `#rrggbb`, `#rgb` or
+ * `rgb()`, its parts apart by spaces or commas. Any other color as it is.
+ */
 export function translucent(color: string, alpha: number): string {
+	const parts = /^\s*rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)\s*$/i.exec(color);
+	if (parts) return `rgba(${parts[1]}, ${parts[2]}, ${parts[3]}, ${alpha})`;
 	const hex = color.trim().replace(/^#/, '');
 	const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
 	if (!/^[0-9a-f]{6}$/i.test(full)) return color;
