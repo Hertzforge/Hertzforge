@@ -148,9 +148,11 @@ try {
 		await picker.selectOption(found.value);
 		await waitFor(`the form of ${title}`, async () => (await text('form-title')) === title);
 	};
+	/** A field of the form, by the name its operation gives it. */
+	const param = (name) => tid(`param-${name}`);
 	/** Fill in one field of the form, whatever it is drawn as. */
 	const fill = async (name, value) => {
-		const field = tid(`param-${name}`);
+		const field = param(name);
 		await field.waitFor({ state: 'visible' });
 		const kind = await field.evaluate((el) => (el.matches('select') ? 'select' : el.matches('input[type="checkbox"]') ? 'switch' : el.matches('input, textarea') ? 'text' : 'choices'));
 		if (kind === 'select') await field.selectOption(value);
@@ -181,7 +183,7 @@ try {
 		const choices = tid('param-records-choices');
 		if (!(await choices.evaluate((el) => el.open))) await choices.locator('summary').click();
 		await tid('param-records-all').click();
-		const held = (await tid('param-records').inputValue()).split('\n');
+		const held = (await param('records').inputValue()).split('\n');
 		check('the field matrices are offered, and nothing else', held.join() === matrices.filter((each) => each.startsWith('Flight')).join(), held.join());
 	};
 	const applied = (title) => pressed('specify-apply', title);
@@ -227,7 +229,7 @@ try {
 	check('before it is made, what each band could use is shown', /Suggested/.test(shown), shown.slice(0, 200));
 	await pictured('map_suggested');
 	await tid('take-bands').click();
-	const taken = await tid('param-bands').inputValue();
+	const taken = await param('bands').inputValue();
 	check('the bands suggested go in the form with one press', /^[\d.]+-[\d.]+: \w+(\n[\d.]+-[\d.]*: \w+)+$/.test(taken), taken);
 	await pictured('map_bands_taken');
 	const ofTaken = await previewed('Make Map to Component');
