@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from types import SimpleNamespace
@@ -279,16 +280,25 @@ def maps_behind(objects: Mapping[str, Any], record: DerivationRecord) -> tuple[l
         objects.get(name), cm.ComponentMap))])), through
 
 
-def errors(held: cm.ComponentMap, name: str, low: float, high: float,
-           steps: Iterable[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
-    """What is known of a map's error from `low` to `high` Hz, an octave at a time of each of its bands.
+def axis_of(objects: Mapping[str, Any], record: DerivationRecord | None) -> str:
+    """The one axis a derivation's levels are along; '' where they are of several."""
+    life = None if record is None else objects.get(record.aliases.get(record.environment, record.environment))
+    return ((getattr(life, 'rests_on', None) or {}).get('axis') or {}).get('axis', '')
 
-    Each is a dict of `map`, `low`, `high`, `route`; the last check against each lab test, `check_median_db`
-    and `check_worst_db` over the check points with `check_at` and `checked_with`; `left_out_db`, the worst
-    gauge with it left out, and `left_out_at`; `share`, the least of any record's motion the band carries; `gain`, how
-    much an error at the gauges is raised at the target it is raised most at, `gain_at`; `allowed_db`, the
-    error the check allowed; and `measured_db`, the larger of the two errors measured. None where nothing
-    says."""
+
+def errors(held: cm.ComponentMap, name: str, low: float, high: float,
+           steps: Iterable[Mapping[str, Any]] = (), axis: str = '') -> list[dict[str, Any]]:
+    """What is known of a map's error from `low` to `high` Hz, an octave at a time of each of its bands;
+    along one `axis` where a check has a point there.
+
+    Each is a dict of `map`, `low`, `high`, `route`, `axis`; the last check against each lab test,
+    `check_median_db` and `check_worst_db` over the check points with `check_at` and `checked_with`, how far
+    the map read over the lab test there, `check_over_db`, and over all of those points, `check_mean_db`;
+    `left_out_db`, the worst gauge with it left out, and `left_out_at`; `share`, the least of any record's
+    motion the band carries; `gain`, how much an error at the gauges is raised at the target it is raised
+    most at, `gain_at`; `allowed_db`, the error the check allowed; `measured_db`, the larger of the two
+    errors measured, with `measured_at` and `measured_over_db`; and `anywhere_db`, the largest at any point
+    and direction where that is another, with `anywhere_at`. None where nothing says."""
     shares = [each for step in steps for entry in step.get('quality', ())
               for each in entry.get('share_of_the_field', ()) if each['share'] is not None]
     out = []
@@ -297,39 +307,68 @@ def errors(held: cm.ComponentMap, name: str, low: float, high: float,
         if start >= top:
             continue
         for a, b in cm.octaves(start, top):
-            out.append(_error_in(held, name, band, a, b, shares))
+            out.append(_error_in(held, name, band, a, b, shares, axis))
     return out
 
 
+def _along(name: str | None, axis: str) -> bool:
+    """Whether a point is a translation along an axis; any is with none asked."""
+    return not axis or re.search(rf'(?<!R){axis}[+-]?$', str(name)) is not None
+
+
+def _of_check(band: Mapping[str, Any], axis: str) -> dict[str, Any]:
+    """The median and the worst error of a band of a check along an axis, and which way the map read."""
+    points = [each for each in band.get('points') or () if each['rms_db'] is not None]
+    points = [each for each in points if _along(each['point'], axis)] or points
+    if not points:
+        return {'median': band.get('median_db'), 'worst': band['worst_db'], 'at': band['worst_point'],
+                'over': None, 'mean': None}
+    worst = max(points, key=lambda each: each['rms_db'])
+    return {'median': float(np.median([each['rms_db'] for each in points])), 'worst': worst['rms_db'],
+            'at': worst['point'], 'over': worst['mean_db'],
+            'mean': float(np.mean([each['mean_db'] for each in points]))}
+
+
 def _error_in(held: cm.ComponentMap, name: str, band: Mapping[str, Any], low: float, high: float,
-              shares: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+              shares: Sequence[Mapping[str, Any]], axis: str) -> dict[str, Any]:
     def here(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         return [each for each in rows if min(each['high'], high) - max(each['low'], low)
                 > 1e-6 * high and each.get('route', band['route']) == band['route']]
 
-    checks = [(check, each) for check, rows in held._checks_here(low, high) for each in here(rows)
-              if each['worst_db'] is not None]
-    worst = max(checks, key=lambda each: each[1]['worst_db'], default=None)
+    checks = [(check, each, _of_check(each, axis)) for check, rows in held._checks_here(low, high)
+              for each in here(rows) if each['worst_db'] is not None]
+    worst = max(checks, key=lambda each: each[2]['worst'], default=None)
     alone = band['conditions'].get('left_out_check') or {}
     raised = {target: gain for target, gain in (
         band['conditions'].get('gain_at') or band['conditions'].get('noise_raised') or {}).items()
         if gain is not None and cm.quantity_of(target) == 'acceleration'}
     carried = [each['share'] for each in here(shares)]
     most = max(raised, key=lambda each: raised[each], default=None)
-    measured = [each for each in (worst and worst[1]['worst_db'], alone.get('worst_db'))
-                if each is not None]
-    allowed = [each for each in (*(check['allowed_db'] for check, _band in checks),
+    of = worst[2] if worst else {}
+    # (its size, where, how far the map read over what was measured)
+    own = [each for each in ((of.get('worst'), of.get('at'), of.get('over')),
+                             (alone.get('worst_db'), alone.get('worst_gauge'), None)) if each[0] is not None]
+    every = [*own, *((each['worst_db'], each['worst_point'], None) for _check, each, _own in checks)]
+    # an error along another axis stands in only where there is none along this one
+    most_of = max([each for each in own if _along(each[1], axis)] or own, key=lambda each: each[0],
+                  default=(None, None, None))
+    anywhere = max(every, key=lambda each: each[0], default=(None, None, None))
+    if anywhere[0] == most_of[0]:
+        anywhere = (None, None, None)
+    allowed = [each for each in (*(check['allowed_db'] for check, _band, _own in checks),
                                  alone.get('allowed_db')) if each]
-    return {'map': name, 'low': float(low), 'high': float(high), 'route': band['route'],
-            'check_median_db': max((each['median_db'] for _check, each in checks
-                                    if each.get('median_db') is not None), default=None),
-            'check_worst_db': worst and worst[1]['worst_db'],
-            'check_at': worst and worst[1]['worst_point'],
+    return {'map': name, 'low': float(low), 'high': float(high), 'route': band['route'], 'axis': axis,
+            'check_median_db': max((each['median'] for _check, _band, each in checks
+                                    if each['median'] is not None), default=None),
+            'check_worst_db': of.get('worst'), 'check_at': of.get('at'),
+            'check_over_db': of.get('over'), 'check_mean_db': of.get('mean'),
             'checked_with': worst and worst[0]['with']['name'],
             'left_out_db': alone.get('worst_db'), 'left_out_at': alone.get('worst_gauge'),
             'share': min(carried, default=None),
             'gain': None if most is None else raised[most], 'gain_at': most,
-            'allowed_db': min(allowed, default=None), 'measured_db': max(measured, default=None)}
+            'allowed_db': min(allowed, default=None), 'measured_db': most_of[0],
+            'measured_at': most_of[1], 'measured_over_db': most_of[2],
+            'anywhere_db': anywhere[0], 'anywhere_at': anywhere[1]}
 
 
 def added_behind(steps: Sequence[Mapping[str, Any]], name: str) -> list[dict[str, float | None]]:
@@ -366,20 +405,69 @@ def finding(rows: Sequence[Mapping[str, Any]], bands: Sequence[Mapping[str, Any]
     if not short:
         return None
     worst = max(short, key=lambda each: each['measured_db'] - each['given_db'])
-    where, given = spans_said(short), worst['given_db']
-    what = (f'the map to the component was off by up to {worst["measured_db"]:.3g} dB, '
-            f'{cm.span_said(worst["low"], worst["high"])}')
-    then = (f'and the allowance for it there is {given:.3g} dB' if given > 0.0 else
-            'and no allowance was added for it')
+    given, axis = worst['given_db'], worst['axis'] if _along(worst['measured_at'], worst['axis']) else ''
+    said = [_band_said(each) for each in _bands_of(short)]
+    most = max((each for each in short if each['anywhere_db'] is not None),
+               key=lambda each: each['anywhere_db'], default=None)
+    if most is not None:
+        said.append(f'At any point and direction it was off by up to {most["anywhere_db"]:.3g} dB, at '
+                    f'{most["anywhere_at"]}, in {cm.span_said(most["low"], most["high"])}.')
     return SpecifyFinding.of(
         'expansion_not_allowed_for', record_name=worst['map'], bands=tuple(runs(short)),
-        measured=worst['measured_db'], unit='dB', measure='measured error of the map, at worst',
+        measured=worst['measured_db'], unit='dB',
+        measure='measured error of the map' + (f' along {axis}' if axis else '') + ', at worst',
         limit=given, facts={'allowance': [[each['low'], each['high'], each['decibels']] for each in bands]},
-        effect=('The allowance added is less than that' if given > 0.0 else 'No allowance was added for it')
-        + ', and the levels may be low by the difference. An error at a check point or at a gauge left out '
-          'is not the error at the component, which nothing measured in the field.',
-        details={'sheet': f'In {where} {what}, {then}. The error of a map is a bias of one structure, and '
-                          'neither the statistic nor the margin stands for it.'})
+        effect=('The allowance added is less than that.' if given > 0.0 else
+                'No allowance was added for it.') + _low_said(short)
+        + ' An error at a check point or at a gauge left out is not the error at the component, which '
+          'nothing measured in the field.',
+        details={'sheet': f'{" ".join(said)} The error of a map is a bias of one structure, and neither the '
+                          'statistic nor the margin stands for it.'})
+
+
+def _bands_of(short: Sequence[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
+    """The rows of one map that touch and have one allowance, together."""
+    out: list[list[Mapping[str, Any]]] = []
+    for each in sorted(short, key=lambda one: (one['map'], one['low'])):
+        last = out[-1][-1] if out else None
+        if last and (last['map'], last['high'], last['given_db']) == (
+                each['map'], each['low'], each['given_db']):
+            out[-1].append(each)
+        else:
+            out.append([each])
+    return out
+
+
+def _way(over: float) -> str:
+    return f'{abs(over):.3g} dB {"high" if over > 0.0 else "low"}'
+
+
+def _band_said(rows: Sequence[Mapping[str, Any]]) -> str:
+    """One band of the sheet's sentence: its error, which way the map read, and its allowance."""
+    worst = max(rows, key=lambda each: each['measured_db'])
+    axis = f' along {worst["axis"]}' if worst['axis'] and _along(worst['measured_at'], worst['axis']) else ''
+    over, mean, given = worst['measured_over_db'], worst['check_mean_db'], worst['given_db']
+    said = (f'In {cm.span_said(rows[0]["low"], rows[-1]["high"])} the map to the component was off by up to '
+            f'{worst["measured_db"]:.3g} dB{axis}'
+            + (f', at {worst["measured_at"]}' if worst['measured_at'] else ''))
+    if over is not None:
+        said += f', where it read {_way(over)} on average'
+        if mean is not None and f'{mean:.3g}' != f'{over:.3g}':
+            said += f' ({_way(mean)} over the points compared)'
+    said += (f'; the allowance for it there is {given:.3g} dB.' if given > 0.0 else
+             '; no allowance was added for it.')
+    return said + ('' if over is None or over >= 0.0 else
+                   f' The levels there may be low by {"the difference" if given > 0.0 else "as much"}.')
+
+
+def _low_said(short: Sequence[Mapping[str, Any]]) -> str:
+    """Where the levels may be low: where the map read low, and where nothing says which way it read."""
+    low = [each for each in short if (each['measured_over_db'] or 0.0) < 0.0]
+    unsaid = [each for each in short if each['measured_over_db'] is None]
+    return ((f' The map read low in {spans_said(low)}, and the levels there may be low by the difference.'
+             if low else '')
+            + (f' Whether the map read high or low in {spans_said(unsaid)} is not known.' if unsaid else '')
+            + ('' if low or unsaid else ' The map read high at the worst point of each band.'))
 
 
 def of_record(objects: Mapping[str, Any], record: DerivationRecord) -> SpecifyFinding | None:
@@ -395,7 +483,8 @@ def of_record(objects: Mapping[str, Any], record: DerivationRecord) -> SpecifyFi
     if not spans:
         return None
     low, high = min(each[0] for each in spans), max(each[1] for each in spans)
-    return finding([row for name in names for row in errors(objects[name], name, low, high, steps)], [])
+    return finding([row for name in names for row in errors(
+        objects[name], name, low, high, steps, axis_of(objects, record))], [])
 
 
 def span_of(obj: Any) -> tuple[float, float] | None:
@@ -452,6 +541,6 @@ def ladder_of(objects: Mapping[str, Any], record: DerivationRecord, name: str) -
         return []
 
 
-__all__ = ['ADDS', 'STEP', 'added_behind', 'bands_up', 'decibels_at', 'errors', 'finding', 'ladder_of',
+__all__ = ['ADDS', 'STEP', 'added_behind', 'axis_of', 'bands_up', 'decibels_at', 'errors', 'finding', 'ladder_of',
            'least_in', 'maps_behind', 'of_record', 'on_draft', 'on_history', 'on_lines', 'on_tones', 'said',
            'span_of', 'typed']

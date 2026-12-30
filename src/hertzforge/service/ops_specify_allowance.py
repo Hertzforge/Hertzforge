@@ -66,7 +66,8 @@ def _errors(project: Any, record: DerivationRecord | None, name: str
     if record is None or span is None:
         return [], []
     names, steps = ea.maps_behind(project, record)
-    return [row for each in names for row in ea.errors(project[each], each, *span, steps)], names
+    axis = ea.axis_of(project, record)
+    return [row for each in names for row in ea.errors(project[each], each, *span, steps, axis)], names
 
 
 def _number(value: float | None, form: str = '.3g') -> str:
@@ -79,12 +80,13 @@ def _error_table(rows: Sequence[Mapping[str, Any]], names: Sequence[str],
     several = len(names) > 1
     return v.table('Measured Error of the Map', (
         *(['Map'] if several else []), 'Band', 'Route', 'Lab Check, Median [dB]', 'Lab Check, Worst [dB]',
-        'At', 'Gauge Left Out, Worst [dB]', 'Share of the Field Carried', 'Gain on Gauge Error',
+        'At', 'Map Over Lab There, Mean [dB]', 'Gauge Left Out, Worst [dB]', 'Share of the Field Carried',
+        'Gain on Gauge Error',
         *(['Allowance [dB]'] if bands else [])), [
         [*([each['map']] if several else []), cm.span_said(each['low'], each['high']),
          cm.ROUTES[each['route']], _number(each['check_median_db']), _number(each['check_worst_db']),
-         each['check_at'] or '', _number(each['left_out_db']), _number(each['share'], '.2f'),
-         _number(each['gain']),
+         each['check_at'] or '', _number(each['check_over_db'], '+.3g'), _number(each['left_out_db']),
+         _number(each['share'], '.2f'), _number(each['gain']),
          *([f'{ea.least_in(bands, each["low"], each["high"]):.3g}'] if bands else [])] for each in rows])
 
 
@@ -213,6 +215,9 @@ def add_expansion_allowance(project: Any, params: Any) -> list[dict]:
         notes.append(f'nothing was measured of the error of {first_few(names, "maps")} in the band of '
                      f'{name}: check it against a lab test, or give a modal band a check matrix')
     else:
+        if rows[0]['axis']:
+            notes.append(f'the check\'s errors are of its points along {rows[0]["axis"]}, which these levels '
+                         'are of, where it has any')
         notes.append(_NOT_A_BOUND)
     table = [_error_table(rows, names, bands)] if rows else []
     known = v.row('Measured error of the map, at worst', 'Not known' if error is None else error,

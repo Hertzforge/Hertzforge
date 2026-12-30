@@ -299,6 +299,36 @@ def test_an_error_nobody_allowed_for_is_said_once_with_its_numbers(flown):  # no
     assert more in flown and severity_of(KIND, KINDS[KIND][3]) == 'look' and not KINDS[KIND][3]
 
 
+def by_point(p, *bands):
+    """A check of the map whose bands hold each point's rms error and the mean of it, as a real one does."""
+    checked(p)
+    p['Map'].checks[-1]['bands'] = [
+        {'low': low, 'high': high, 'route': 'rigid', 'holds': False,
+         'worst_db': max(rms for rms, _mean in of.values()), 'worst_point': max(of, key=lambda one: of[one][0]),
+         'median_db': 2.0, 'points': [{'point': point, 'rms_db': rms, 'mean_db': mean}
+                                      for point, (rms, mean) in of.items()]}
+        for low, high, of in bands]
+
+
+def test_an_allowance_is_held_against_the_error_along_its_own_axis_a_band_at_a_time(flown):  # noqa: F811
+    by_point(flown, (20.0, 40.0, {'4X+': (1.0, 1.0), '4Z+': (4.0, -3.5)}),
+             (40.0, 80.0, {'4X+': (3.0, 1.0), '4Z+': (2.0, 1.0)}),
+             (80.0, 200.0, {'4X+': (11.86, 2.46), '4Z+': (5.95, 4.0), '3Z+': (1.0, -1.0)}))
+    profile, where = along(flown)
+    done(flown, ADD, specification=profile, allowance='20-40: 3\n40-80: 6\n80-200: 5', **BASIS, **where)
+    (one,) = looks(flown)
+    low, high, *rest = one.sheet.split('. ')
+    # the band under 40 Hz read low, and the one from 80 Hz high: each has its own error and allowance
+    assert low == ('In 20 to 40 Hz the map to the component was off by up to 4 dB along Z, at 4Z+, where it read '
+                   '3.5 dB low on average; the allowance for it there is 3 dB')
+    assert high == 'The levels there may be low by the difference'
+    assert rest[0] == ('In 80 to 200 Hz the map to the component was off by up to 5.95 dB along Z, at 4Z+, where '
+                       'it read 4 dB high on average (1.5 dB high over the points compared); the allowance for '
+                       'it there is 5 dB')
+    assert rest[1].startswith('At any point and direction it was off by up to 11.9 dB, at 4X+')
+    assert 'may be low' not in '. '.join(rest) and 'read low in 20 to 40 Hz' in one.effect
+
+
 def test_an_error_the_check_allowed_is_no_look(flown):  # noqa: F811
     checked(flown, worst=2.5)
     along(flown)
