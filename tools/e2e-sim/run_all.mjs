@@ -35,6 +35,7 @@ const SCRIPTS = [
 	['mimo_sine_mock', 'mimo_sine_mock.mjs', []],
 	['mimo_twr_mock', 'mimo_twr_mock.mjs', []],
 	['landing_mock', 'landing_mock.mjs', []],
+	['tests_mock', 'tests_mock.mjs', []],
 	['panes_mock', 'panes_mock.mjs', p],
 	['switches', 'switches_sim.mjs', []],
 	['random', 'random_sim.mjs', []],
@@ -59,6 +60,7 @@ const SCRIPTS = [
 	['mimo_shock_abort_key', 'mimo_shock_sim.mjs', ['--abort-key']],
 	...['random', 'sine', 'shock', 'srs', 'twr', 'mixed', 'mimo_random', 'explorer', 'recorder']
 		.map((m) => [`opens_${m}`, 'run_opens.mjs', ['--module', m, ...p]]),
+	['tests', 'tests_sim.mjs', p],
 	['series', 'series_sim.mjs', p],
 	['article_model_page', 'article_model_page.mjs', p],
 	['model_finder', 'model_finder_sim.mjs', p]

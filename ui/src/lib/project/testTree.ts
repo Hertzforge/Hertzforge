@@ -156,7 +156,7 @@ export const placesOf = (rows: TreeRow[]): Map<string, { place: string; test: st
 	for (const r of rows) {
 		if (r.row === 'section') section = r.key;
 		// a run in no test is a folder of its own
-		else if (r.row === 'object') out.set(r.name, { place: r.under.at(-1) ?? section, test: r.under[0] ?? null });
+		else if (r.row === 'object') out.set(r.name, { place: r.under.at(-1) ?? section, test: r.under[0] ?? (r.as === 'run' ? runKey(r.name) : null) });
 	}
 	return out;
 };

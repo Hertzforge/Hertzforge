@@ -1,0 +1,339 @@
+// The project's tests over the real services: a project made on the landing page, then Random, Sine and
+// Classical Shock applied and run on the simulator, driven through the installed Chrome as an operator
+// drives them, with every check made on the screen, on the run folders and on the saved project.
+//
+//   npm --prefix tools/e2e-sim ci
+//   node tools/e2e-sim/tests_sim.mjs [--exe <sds-control>] [--python <python with hertzforge installed>]
+//                                    [--shots <dir>] [--headed]
+//
+// Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service and
+// the analysis service (loopback, free ports, one new temporary data folder) and the shell's dev
+// server, and stops all three. Not part of `npm --prefix ui test`.
+//
+// 1. New Project: its file is made at once, and it names the operator.
+// 2. Each test: Apply Setup saves the setup and its channel table in a test of the project; the run
+//    (Sine is aborted, the others go to their end) adds itself to that test with how it ended and SIM
+//    in words, and the operator is still on its run screen. The project is Unsaved, and its file is
+//    not written to.
+// 3. A reload: the same tree. Save, and the saved file has all of it when it is opened again.
+// 4. Open in Analysis shows the run the project has, and adds nothing.
+// 5. The analysis service is stopped, a run is made and the page reloaded: the run waits, and is in
+//    its project once the service is back and the project is open.
+
+import { chromium } from 'playwright-core';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const args = process.argv.slice(2);
+const flag = (name) => {
+	const i = args.indexOf(name);
+	return i >= 0 ? args[i + 1] : undefined;
+};
+const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-tests-sim'));
+fs.mkdirSync(SHOTS, { recursive: true });
+const { shot, shots } = screenshots(SHOTS, 'tests_sim');
+const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-tests-sim-'));
+const DATA_ROOT = path.join(SCRATCH, 'data');
+const PROJECTS = path.join(SCRATCH, 'projects');
+for (const dir of [DATA_ROOT, PROJECTS]) fs.mkdirSync(dir);
+
+// ---- processes --------------------------------------------------------------------------------
+const children = [];
+const stopAll = () => {
+	for (const c of children) if (c.exitCode === null) c.kill('SIGTERM');
+};
+process.on('exit', stopAll);
+process.on('SIGINT', () => process.exit(130));
+
+function start(name, cmd, argv, opts = {}) {
+	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+	const log = [];
+	const keep = (b) => {
+		log.push(b.toString());
+		if (log.length > 200) log.shift();
+	};
+	child.stdout.on('data', keep);
+	child.stderr.on('data', keep);
+	child.on('exit', (code) => {
+		if (code !== 0 && code !== null) console.error(`${name} exited ${code}\n${log.join('')}`);
+	});
+	children.push(child);
+	return { child, log };
+}
+
+// ---- checks -----------------------------------------------------------------------------------
+const results = [];
+function check(name, ok, detail = '') {
+	results.push({ name, ok, detail });
+	console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+	if (!ok) throw new Error(`check failed: ${name} ${detail}`);
+}
+const tid = (page, id) => page.locator(`[data-testid="${id}"]`).first();
+const attr = (page, id, name) => tid(page, id).getAttribute(name);
+const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
+const until = (page, what, fn, ms) => waitFor(what, () => fn(page), ms);
+const field = (page, id) => page.locator(`input[data-testid="${id}"], select[data-testid="${id}"], textarea[data-testid="${id}"], [data-testid="${id}"] input`).first();
+async function fill(locator, value) {
+	await locator.fill(String(value));
+	await locator.blur();
+}
+const fillId = (page, id, value) => fill(field(page, id), value);
+const section = (page, id) => tid(page, `tab-${id}`).click();
+const ready = (page, id) => until(page, 'the setup checked clean', async (p) => (await attr(p, id, 'data-ready')) === 'true', 45_000);
+const outcomeOf = (page) => attr(page, 'run-state', 'data-outcome');
+const hash = (page) => new URL(page.url()).hash;
+
+/** The runs of the tree as it says them: each test's name, then its runs. */
+const runsSaid = (page) => page.locator('.row.test, .row.run').evaluateAll((rows) => rows.map((r) => r.innerText.replace(/\s+/g, ' ').trim().replace(/ (\d\d-\d\d )?\d{1,2}:\d\d$/, '')));
+const objects = async (page) => Number(/(\d+) object/.exec(await text(page, 'project-panel'))?.[1] ?? 0);
+
+// ---- the tests --------------------------------------------------------------------------------
+// Each: its screen, the name its test is given, its shortest setup, and how its run is ended.
+const TESTS = [
+	{
+		screen: 'random', name: 'Random', arm: true, ends: 'Complete',
+		async setup(a) {
+			await section(a, 'station');
+			await fill(a.locator('#ch-0-sens'), 1000);
+			await fill(a.locator('#ch-0-range'), 5);
+			await fill(a.locator('#ch-1-range'), 1);
+			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
+			await tid(a, 'table-apply').click();
+			await until(a, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')));
+			await section(a, 'test');
+			for (let n = await a.locator('[data-testid^="bp-row-"]').count(); n > 2; n--) await a.getByRole('button', { name: `Remove row ${n}`, exact: true }).click();
+			await fill(a.locator('#bp-0-f'), 20);
+			await fill(a.locator('#bp-0-v'), '2e-5');
+			if (await tid(a, 'bp-1-psd').count()) await tid(a, 'bp-1-psd').click();
+			await fill(a.locator('#bp-1-f'), 2000);
+			await fill(a.locator('#bp-1-v'), '2e-5');
+			await fill(a.locator('#acq-fs'), 12800);
+			await a.locator('#acq-npts').selectOption('2048');
+			await fill(a.locator('#acq-navg'), 4);
+			await section(a, 'schedule');
+			await tid(a, 'schedule-auto').click();
+			await fill(a.locator('#lv-0-dw'), 2);
+			await fill(a.locator('#lv-1-dw'), 2);
+			await fill(a.locator('#lv-full'), 4);
+			await section(a, 'control');
+			if (await tid(a, 'ctl-review').isChecked()) await tid(a, 'ctl-review').uncheck({ force: true });
+			await fill(a.locator('#ctl-pre-max'), 0.2);
+			await section(a, 'limits');
+			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
+		}
+	},
+	{
+		screen: 'sine', name: 'Sine', aborts: true, ends: 'Aborted',
+		async setup(a) {
+			await section(a, 'limits');
+			await fillId(a, 'sine-drive-ceiling', 2);
+			await fillId(a, 'sine-drive-abort', 3);
+			await section(a, 'profile');
+			await tid(a, 'sine-profile-paste').fill('freq_hz, accel_g\n20, 0.5\n2000, 0.5\n');
+			await tid(a, 'sine-profile-read-text').click();
+			await until(a, 'the pasted rows', async (p) => /Read 2 rows/.test(await text(p, 'sine-profile-imported')), 20_000);
+			await ready(a, 'sine-ready');
+		}
+	},
+	{
+		screen: 'shock', name: 'Classical Shock', ends: 'Complete',
+		async setup(a) {
+			await section(a, 'pulse');
+			await fillId(a, 'shock-amplitude', 1);
+			await section(a, 'identification');
+			await tid(a, 'shock-id-nfft').selectOption('8192');
+			await section(a, 'limits');
+			// 1 g takes the simulator 2.107 V
+			await fillId(a, 'shock-drive-ceiling', 2.5);
+			await fillId(a, 'shock-drive-abort', 3);
+			await section(a, 'pulse');
+			await ready(a, 'shock-ready');
+		}
+	}
+];
+
+const verb = async (a, id) => {
+	const b = tid(a, id);
+	await until(a, `${id} offered`, async () => (await b.isVisible()) && (await b.isEnabled()) && (await b.getAttribute('aria-disabled')) !== 'true', 30_000);
+	await b.click();
+};
+/** The run started, and carried to its end or aborted once it drives. */
+async function run(a, t) {
+	if (t.arm) {
+		await verb(a, 'act-arm');
+		await until(a, 'armed', async (p) => (await attr(p, 'run-state', 'data-state')) === 'armed');
+	}
+	await verb(a, 'act-start');
+	const proceed = tid(a, 'review-proceed');
+	await until(a, `the ${t.name} run to end`, async () => {
+		if (await outcomeOf(a)) return true;
+		if ((await proceed.count()) && (await proceed.isVisible()) && (await proceed.getAttribute('aria-disabled')) !== 'true') await proceed.click().catch(() => {});
+		else if (t.aborts && (await attr(a, 'run-state', 'data-state')) === 'running') await tid(a, 'act-abort').click().catch(() => {});
+		return false;
+	}, 240_000);
+}
+
+// ---- the services -----------------------------------------------------------------------------
+let exe = flag('--exe');
+if (!exe) {
+	console.log('building the control service (release)');
+	execFileSync('cargo', ['build', '--release', '-q', '-p', 'sds-control', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+	const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
+	exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
+}
+const env = { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT };
+const [controlPort, analysisPort, shellPort] = [await freePort(), await freePort(), await freePort()];
+const control = start('sds-control', exe, ['--port', String(controlPort)], { env });
+await waitFor('the control service', () => control.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+async function analysis() {
+	const { child } = start('analysis', PYTHON, ['-m', 'hertzforge', 'serve', '--port', String(analysisPort)], { env });
+	await waitFor('the analysis service', () => new Promise((resolve) => {
+		const s = net.connect(analysisPort, '127.0.0.1', () => (s.end(), resolve(true)));
+		s.on('error', () => resolve(false));
+	}), 60_000);
+	return child;
+}
+let served = await analysis();
+start('shell', process.execPath, [path.join(ROOT, 'ui', 'node_modules', 'vite', 'bin', 'vite.js'), 'dev', '--host', '127.0.0.1', '--port', String(shellPort), '--strictPort'], { cwd: path.join(ROOT, 'ui') });
+await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok);
+const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${controlPort}/&analysis=ws://127.0.0.1:${analysisPort}/&theme=light`;
+console.log(`control ${controlPort}, analysis ${analysisPort}, data ${DATA_ROOT}, shell ${URL_}`);
+
+const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !args.includes('--headed') });
+let failed = null;
+let a = null;
+const wrong = [];
+/** The page is up, both services with it. */
+const connected = async (analysisToo = true) => {
+	await until(a, 'the control service on the page', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open');
+	if (analysisToo) await until(a, 'the analysis service on the page', async (p) => (await attr(p, 'conn-analysis', 'data-status')) === 'open');
+};
+const takeControl = async () => {
+	await until(a, 'the session', async (p) => ['observer', 'controller'].includes(await attr(p, 'session-role', 'data-role')));
+	if ((await attr(a, 'session-role', 'data-role')) !== 'controller') await tid(a, 'claim').click();
+	await until(a, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
+};
+const reload = async () => {
+	await a.waitForTimeout(500);
+	await a.reload();
+};
+try {
+	a = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage();
+	a.on('pageerror', (e) => wrong.push(String(e)));
+	a.on('dialog', (d) => void d.accept());
+
+	// ---- 1. the project ---------------------------------------------------------------------------
+	await a.goto(URL_);
+	await tid(a, 'landing').waitFor({ timeout: 60_000 });
+	await connected();
+	await tid(a, 'landing-new').click();
+	await fillId(a, 'project-form-name', 'Bracket Qual');
+	await fillId(a, 'project-form-folder', PROJECTS);
+	await fillId(a, 'project-form-operator', 'Bench operator');
+	await tid(a, 'project-form-submit').click();
+	const file = path.join(PROJECTS, 'Bracket Qual.hforge');
+	await until(a, 'the project', async (p) => /^Bracket Qual/.test(await text(p, 'project-select')));
+	check('New Project makes its file at once', fs.existsSync(file), file);
+	const made = fs.statSync(file).mtimeMs;
+
+	// ---- 2. the tests -----------------------------------------------------------------------------
+	for (const t of TESTS) {
+		await tid(a, 'rail-acquire').click();
+		if (!(await tid(a, 'test-type-chooser').isVisible())) await tid(a, 'test-type-back').click();
+		await tid(a, `test-type-${t.screen}`).click();
+		await takeControl();
+		await t.setup(a);
+		await verb(a, 'act-apply');
+		await until(a, `the ${t.name} setup saved in the project`, async (p) => (await text(p, 'setup-in-project')) === `${t.name}, saved in Bracket Qual`, 30_000);
+		await openPane(a, 'project');
+		const folder = a.locator('.row.test').filter({ hasText: t.name });
+		check(`${t.name}: Apply Setup makes the test, with its setup and table`, (await folder.count()) === 1 && (await tid(a, 'project-tree').innerText()).includes('Setup'), await text(a, 'setup-in-project'));
+		await tid(a, 'proceed-to-run').click();
+		await run(a, t);
+		await until(a, 'what became of the run', async (p) => /Added to|Not Added/.test(await text(p, 'run-in-project')), 60_000);
+		const said = await text(a, 'run-in-project');
+		check(`${t.name}: the run adds itself to its test`, said.startsWith(`Added to ${t.name} as Run 1.`), said);
+		check(`${t.name}: the operator is still on the run screen`, hash(a).startsWith(`#acquire/${t.screen}`) && (await tid(a, 'run-in-project').isVisible()), hash(a));
+		await openPane(a, 'project');
+		const rows = await runsSaid(a);
+		check(`${t.name}: the tree says how it ended, and that it was simulated`, rows[rows.findIndex((r) => r.startsWith(t.name)) + 1] === `Run 1 ${t.ends} SIM`, rows.join(' | '));
+		await shot(a, `ended_${t.screen}`);
+	}
+	check('the project is not saved by any of it', /Unsaved/.test(await text(a, 'project-select')) && fs.statSync(file).mtimeMs === made);
+
+	// ---- 3. reload, save, reload --------------------------------------------------------------------
+	const tree = await runsSaid(a);
+	const count = await objects(a);
+	await reload();
+	await connected();
+	await until(a, 'the project after the reload', async (p) => (await objects(p)) === count, 60_000);
+	await openPane(a, 'project');
+	check('after a reload the tree is the same, and no run was added again', JSON.stringify(await runsSaid(a)) === JSON.stringify(tree), (await runsSaid(a)).join(' | '));
+	await a.keyboard.press('ControlOrMeta+s');
+	await until(a, 'the save', async (p) => !/Unsaved/.test(await text(p, 'project-select')), 60_000);
+	check('Save writes the file', fs.statSync(file).mtimeMs > made);
+
+	// ---- 4. open in analysis --------------------------------------------------------------------
+	// a page that is loaded again with no run live opens at the chooser
+	await tid(a, 'test-type-shock').click();
+	if (!(await tid(a, 'act-open-analysis').isVisible())) await tid(a, 'flow-run').click();
+	await until(a, 'the run screen', async (p) => tid(p, 'act-open-analysis').isVisible(), 30_000);
+	await tid(a, 'act-open-analysis').click();
+	await until(a, 'Analysis', async (p) => !hash(p).startsWith('#acquire'), 60_000);
+	const picked = await a.locator('[data-testid^="object-"][aria-selected="true"]').count();
+	check('Open in Analysis picks the run the project has, and adds nothing', picked > 1 && (await objects(a)) === count, `${picked} picked, ${await objects(a)} objects`);
+	await shot(a, 'analysis');
+
+	// ---- 5. a run with the analysis service stopped -----------------------------------------------
+	await tid(a, 'rail-acquire').click();
+	await takeControl();
+	await verb(a, 'act-reset');
+	const stopped = new Promise((resolve) => served.once('exit', resolve));
+	served.kill();
+	await stopped;
+	await until(a, 'the service gone from the page', async (p) => (await attr(p, 'conn-analysis', 'data-status')) !== 'open', 30_000);
+	const last = TESTS.at(-1);
+	await run(a, last);
+	await until(a, 'why the run waits', async (p) => /Not Added/.test(await text(p, 'run-in-project')), 30_000);
+	check('with the analysis service stopped the run says why it is not added, and is safe', /The analysis service is not answering\. The run is safe in its folder/.test(await text(a, 'run-in-project')), await text(a, 'run-in-project'));
+	await shot(a, 'waits');
+	await reload();
+	await connected(false);
+	served = await analysis();
+	await connected();
+	const recent = a.locator('[data-testid="landing-recent-open"], [data-testid="project-select"]').first();
+	await recent.waitFor({ timeout: 60_000 });
+	await until(a, 'the project open again', async (p) => {
+		if ((await p.locator('[data-testid="project-select"]').count()) && /^Bracket Qual/.test(await text(p, 'project-select'))) return true;
+		if (await p.locator('[data-testid="landing-recent-open"]').count()) await p.locator('[data-testid="landing-recent-open"]').first().click().catch(() => {});
+		else {
+			await p.goto(URL_);
+			await p.waitForTimeout(2000);
+		}
+		return false;
+	}, 60_000);
+	await until(a, 'the run that waited', async (p) => (await runsSaid(p)).at(-1) === 'Run 2 Complete SIM', 60_000);
+	check('once the service is back and the project is open, the run is added to its test', true, (await runsSaid(a)).join(' | '));
+	check('and once only', (await runsSaid(a)).length === tree.length + 1);
+	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 4, fs.readdirSync(DATA_ROOT).join(', '));
+	await shot(a, 'tree_at_the_end');
+	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
+} catch (e) {
+	failed = e;
+	console.error(e);
+	if (a) await shot(a, 'failed').catch(() => {});
+} finally {
+	await browser.close();
+	stopAll();
+}
+const n = results.filter((r) => r.ok).length;
+console.log(`\n${n} of ${results.length} checks passed${failed ? '; stopped on a failure' : ''}. ${shots.length} screenshots in ${SHOTS}`);
+process.exit(failed ? 1 : 0);

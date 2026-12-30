@@ -88,6 +88,9 @@ describe('the link brackets', () => {
 		// what one test holds is in its folder, which says as much
 		expect(cut(['Setup', 'Inputs', 'PSD'])).toEqual([]);
 		expect(cut(['Setup', 'Inputs', 'PSD'], 'Qual')).toEqual([[['Setup'], true], [['Inputs', 'PSD'], false]]);
+		// a run's own group has the name of its folder, which its row says as Run 1
+		const own = (rows_: string[]) => pieces(spans([{ members: rows_, role: null, name: '2026_random_r-1' }], rows), at, new Set(rows), new Set(['2026_random_r-1'])).length;
+		expect([own(['Inputs', 'PSD']), own(['Inputs', 'PSD', 'Bracket'])]).toEqual([0, 2]);
 		expect(cut(['Inputs', 'PSD', 'Bracket', 'Fixture'], '', 'Basis')).toEqual([[['Inputs', 'PSD'], true], [['Bracket', 'Fixture'], false]]);
 		// a member under a closed run has no row to be beside
 		expect(cut(['Inputs', 'Bracket', 'Fixture'], '', null, ['Setup', 'Bracket', 'Fixture'])).toEqual([[['Bracket', 'Fixture'], true]]);

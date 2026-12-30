@@ -26,7 +26,7 @@ function shelf(): Storage {
 /** A window: its own state and page, over a service and a store the test may share with another window. */
 function window_({ project = new MockProject(), storage = shelf(), page = 'one', controls = true } = {}) {
 	const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
-	const it_ = { away: false, refuse: null as string | null, controls, confirmed: true, key: 'typed' };
+	const it_ = { away: false, refuse: null as string | null, controls, confirmed: true, key: 'typed', unfinished: 0 };
 	const asked: [string, Record<string, unknown>][] = [];
 	const questions: string[] = [];
 	(app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown> = {}) => {
@@ -34,6 +34,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		asked.push([method, params]);
 		if (method === 'project.actions') return { table: { kinds: [], rows: [], more: [] } };
 		if (method === it_.refuse) throw new RequestError('refused', 'it cannot be read.', method);
+		if (method === 'runs.delete') return { complete: it_.unfinished-- <= 0 };
 		return structuredClone(await project.methods[method]?.(params, {} as never)) ?? {};
 	};
 	Object.defineProperty(app.analysis, 'isOpen', { get: () => !it_.away });
@@ -46,6 +47,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		page,
 		keyOf: () => it_.key,
 		filesOf: (() => ({ host: { protocol: () => 'sds/1', table: () => ({ rows: null }), rows: () => [{ index: 0 }, { index: 1 }], title: () => 'Draft' }, origin: { recorded: { kind: 'typed' } } })) as never,
+		pause: async () => {},
 		confirm: async (question: string) => (questions.push(question), it_.confirmed)
 	});
 	(app as { projectTests: ProjectTests }).projectTests = tests;
@@ -177,6 +179,26 @@ describe('a run that ends', () => {
 		expect(runsOf(w.app, 'mock-x')).toHaveLength(4);
 		expect([w.app.workspace, w.app.project.selection.objects, w.app.project.summary!.modified]).toEqual(['acquire', [], true]);
 		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4. The project is not saved yet.' });
+	});
+
+	it('is read once the control service has finished its folder, and not before; nothing is deleted to learn it', async () => {
+		const w = window_();
+		await w.open();
+		w.set.unfinished = 3;
+		w.live();
+		await w.end();
+		const order = w.asked.filter(([m]) => /^runs|add_run/.test(m));
+		expect(order.map(([m]) => m)).toEqual([...Array(4).fill('runs.delete'), 'project.add_run']);
+		for (const [, params] of order.slice(0, 4)) expect(params).toEqual({ folder: FOLDER, dry_run: true, not_live: true });
+	});
+
+	it('is added all the same where its folder never says that it ended', async () => {
+		const w = window_();
+		await w.open();
+		w.set.unfinished = Infinity;
+		w.live();
+		await w.end();
+		expect([w.count('runs.delete'), w.count('project.add_run')]).toEqual([80, 1]);
 	});
 
 	it('is added to an empty project, and never opened in place of it', async () => {

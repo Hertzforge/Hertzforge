@@ -93,6 +93,7 @@ describe('the tree by test', () => {
 		const at = placesOf(treeRows(SMALL));
 		expect(at.get('R1')).toEqual({ place: testKey('a'), test: testKey('a') });
 		expect(at.get('R1 PSD')).toEqual({ place: runKey('R1'), test: testKey('a') });
+		expect([at.get('R9')!.test, at.get('R9 PSD')!.test]).toEqual([runKey('R9'), runKey('R9')]);
 		expect(at.get('Bracket')).toEqual({ place: 'section:Geometry and Models', test: null });
 	});
 });

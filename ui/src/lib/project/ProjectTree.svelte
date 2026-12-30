@@ -39,7 +39,7 @@
 	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
 	import { markedBy, markedRun } from '$lib/viz/pick';
-	import { canDragOut } from './files';
+	import { baseName, canDragOut } from './files';
 
 	interface Props {
 		app: AppState;
@@ -563,7 +563,8 @@
 		pieces(
 			spans(p.summary?.links, [...rowOf.keys()], new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))),
 			at,
-			new Set(order)
+			new Set(order),
+			new Set([...(p.summary?.tests ?? []).flatMap((t) => t.runs), ...(p.summary?.runs ?? [])].flatMap((r) => (r.run_folder ? [baseName(r.run_folder)] : [])))
 		)
 	);
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
@@ -832,7 +833,7 @@
 			{:else}
 				<span class="twist blank"></span>
 			{/if}
-			{#if run}<Icon name="play" size={11} />{:else}<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : undefined} />{/if}
+			{#if run || o.kind === 'test_setup'}<Icon name={run ? 'play' : 'tool'} size={11} />{:else}<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : undefined} />{/if}
 			{#if p.renaming === o.name}
 				<input
 					class="field mono rename"

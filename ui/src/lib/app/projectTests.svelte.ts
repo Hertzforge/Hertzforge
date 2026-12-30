@@ -37,6 +37,9 @@ const WAITING = 'hertzforge.runs.waiting.v1';
 const SAVED = 'hertzforge.tests.saved.v1';
 /** As many tests as are remembered by what was last saved in them. */
 const REMEMBERED = 60;
+/** How long a run's folder is given to be finished once its run has ended, and how often it is asked for. */
+const FINISH_MS = 20_000;
+const ASK_MS = 250;
 
 /** The project a run was made in, for a run that waits: it goes into no other by itself. */
 interface Home {
@@ -102,6 +105,7 @@ export interface ProjectTestsOptions {
 	filesOf?: typeof setupFilesOf;
 	keyOf?: (app: AppState, module: SetupModule) => string;
 	confirm?: typeof confirmFirst;
+	pause?: (ms: number) => Promise<void>;
 }
 
 export class ProjectTests implements RunInProject {
@@ -125,6 +129,7 @@ export class ProjectTests implements RunInProject {
 	private readonly filesOf: typeof setupFilesOf;
 	private readonly keyOf: (app: AppState, module: SetupModule) => string;
 	private readonly confirm: typeof confirmFirst;
+	private readonly pause: (ms: number) => Promise<void>;
 	/** One change of the project at a time, in the order they were asked for. */
 	private last: Promise<unknown> = Promise.resolve();
 	private owed = new Map<SetupModule, Owed>();
@@ -138,6 +143,7 @@ export class ProjectTests implements RunInProject {
 		this.filesOf = options.filesOf ?? setupFilesOf;
 		this.keyOf = options.keyOf ?? ((of, module) => hostFor(of, module).key());
 		this.confirm = options.confirm ?? confirmFirst;
+		this.pause = options.pause ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
 		this.places = this.read<Partial<Record<TestModule, string>>>(PLACES, {});
 		this.saved = this.read<Record<string, string>>(SAVED, {});
 		this.waiting = this.stored();
@@ -395,12 +401,32 @@ export class ProjectTests implements RunInProject {
 		return this.ready && this.app.project.busy === null && this.adding === null && (this.owed.size > 0 || this.waiting.some((r) => r.state === 'waiting' && this.inHome(r) && (r.page === this.page || this.app.acquire.isController)));
 	}
 
+	/**
+	 * Return once the folder of a run that ended says so. The control service tells of the end first and
+	 * then finishes the files, and a run read in between is one that did not end. The dry run of a
+	 * deletion is how the services tell it: it deletes nothing. A folder that never says it, or that
+	 * cannot be asked about, is added as it is, and says so itself.
+	 */
+	private async finished(folder: string): Promise<void> {
+		for (let waited = 0; waited < FINISH_MS; waited += ASK_MS) {
+			try {
+				const { complete } = await this.app.analysis.request<{ complete?: boolean }>('runs.delete', { folder, dry_run: true, not_live: true });
+				if (complete !== false) return;
+			} catch (err) {
+				if (isAway(err)) throw err;
+				return;
+			}
+			await this.pause(ASK_MS);
+		}
+	}
+
 	private async add(run: WaitingRun): Promise<void> {
 		const { folder } = run;
 		this.adding = folder;
 		const id = run.test ?? this.at(run.module)?.id;
 		const test = this.all.find((t) => t.id === id);
 		try {
+			await this.finished(folder);
 			const res = await this.app.project.addRun(folder, test ? { test: test.id } : {});
 			this.dropped(folder);
 			const module = this.all.find((t) => t.id === res.test)?.module;
@@ -479,7 +505,9 @@ export class ProjectTests implements RunInProject {
 		return this.inTurn(async () => {
 			let run = more ? null : this.runIn(folder);
 			if (!run) {
-				const test = this.waiting.find((r) => sameFolder(r.folder, folder))?.test ?? null;
+				const waits = this.waiting.find((r) => sameFolder(r.folder, folder));
+				if (waits) await this.finished(folder);
+				const test = waits?.test ?? null;
 				const res = await this.app.project.addRun(folder, test && this.all.some((t) => t.id === test) ? { test } : {});
 				this.dropped(folder);
 				this.told();
