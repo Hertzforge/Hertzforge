@@ -2354,7 +2354,7 @@ page itself from `report.views`, and a click on a block there asks `report.edito
 `title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `no_issue` why it cannot be
 issued yet and where that is put right, null when it can be asked for; `issued`, left out of a report
 of nothing issued, each issued specification it is of, with its `specification`, `revision`, `by` whom
-and `when` it was issued, in words, so that the shell does not offer to issue it; `blocks` how many it has;
+and `when` it was issued, in words, which the shell says beside Issue: that one issues the report; `blocks` how many it has;
 `insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
 `block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
 either its `text` (a text block; `special` names a skeleton section, check or requirement block,

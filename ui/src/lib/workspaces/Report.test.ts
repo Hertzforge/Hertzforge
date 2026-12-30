@@ -17,19 +17,29 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '
 const part = (html: string, testid: string) => html.split(`data-testid="${testid}"`)[1] ?? '';
 
 describe('what a report can be done with', () => {
-	it('does not offer Issue on one that cannot be issued, and says where to turn that on', async () => {
+	it('offers Issue on a report of nothing issued, and says nothing of who issued it', async () => {
 		const can = (await opened()).html();
+		expect(can).toContain('data-testid="report-issue"');
 		expect(part(can, 'report-issue').split('>')[0]).not.toContain('aria-disabled="true"');
+		expect(can).not.toContain('report-specification-issued');
+	});
+	it('does not offer Issue on one that cannot be issued, and says where to turn that on', async () => {
 		const cannot = (await opened({ no_issue: 'Identity and issue is off. Turn it on with Report Features.' })).html();
 		expect(part(cannot, 'report-issue').split('>')[0]).toContain('aria-disabled="true"');
 		expect(text(part(cannot, 'report-no-issue').split('</p>')[0])).toContain('It cannot be issued yet. Identity and issue is off. Turn it on with Report Features.');
 	});
-	it('says who issued the specification it is of and when, and does not offer Issue', async () => {
-		const no_issue = 'Identity and issue is off. Turn it on with Report Features.';
-		const html = (await opened({ no_issue, issued: [{ specification: 'Ascent Level', revision: 'B', by: 'A. Person', when: '2026-12-24 10:24 UTC' }] })).html();
-		expect(text(part(html, 'report-specification-issued').split('</p>')[0])).toContain('Ascent Level, revision B, was issued by A. Person on 2026-12-24 10:24 UTC.');
-		expect(html).not.toContain('data-testid="report-issue"');
+	it('says who issued the specification it is of and when, and still offers to issue the report', async () => {
+		const issued = [{ specification: 'Ascent Level', revision: 'B', by: 'A. Person', when: '2026-12-24 10:24 UTC' }];
+		const said = 'Ascent Level, revision B, was issued by A. Person on 2026-12-24 10:24 UTC.';
+		const html = (await opened({ issued })).html();
+		expect(text(part(html, 'report-specification-issued').split('</p>')[0])).toContain(said);
+		expect(html).toContain('data-testid="report-issue"');
+		expect(part(html, 'report-issue').split('>')[0]).not.toContain('aria-disabled="true"');
 		expect(html).not.toContain('It cannot be issued yet');
+		// and where the report cannot be, both are said
+		const cannot = (await opened({ issued, no_issue: 'Identity and issue is off.' })).html();
+		expect(text(part(cannot, 'report-specification-issued').split('</p>')[0])).toContain(said);
+		expect(text(part(cannot, 'report-no-issue').split('</p>')[0])).toContain('Identity and issue is off.');
 	});
 	it('says the reason as a sentence, and offers Issue where the service gives none', async () => {
 		const at = 'It has no identity to be issued under: turn on Identity and issue with Report Features in the Report workspace';
