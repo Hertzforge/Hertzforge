@@ -29,7 +29,7 @@
 
 <style>
 	.more {
-		margin: 0 0 var(--sp-1);
+		margin: var(--sp-1) 0;
 		color: var(--text-2);
 	}
 </style>

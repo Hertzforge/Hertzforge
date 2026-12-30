@@ -34,6 +34,7 @@ const SCRIPTS = [
 	['mimo_shock_protocol', 'mimo_shock_protocol.mjs', [], true],
 	['mimo_sine_mock', 'mimo_sine_mock.mjs', []],
 	['mimo_twr_mock', 'mimo_twr_mock.mjs', []],
+	['panes_mock', 'panes_mock.mjs', p],
 	['switches', 'switches_sim.mjs', []],
 	['random', 'random_sim.mjs', []],
 	['sine', 'sine_sim.mjs', []],

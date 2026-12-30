@@ -165,7 +165,7 @@ try {
 	/** Run one of the project's own actions, Import or Open, from the action table. */
 	const act = async (name) => {
 		await tid(page, 'project-select').click();
-		await page.locator('aside.actions').getByText(name, { exact: true }).first().click();
+		await page.locator('[data-pane="actions"]').getByText(name, { exact: true }).first().click();
 	};
 	const connected = () => waitFor('the analysis service in the shell', async () => (await tid(page, 'conn-analysis').getAttribute('data-status')) === 'open');
 
@@ -259,7 +259,7 @@ try {
 	check('and says that the level did not find the resonance itself', jumped.includes('Its own peak was not found at this level, so the movement is read from the response around it.'));
 	check('as the table does', /1 1 -5\.7 dB Not found at this level/.test(await text(page, 'model-resonances')) || (await count(page, 'model-mode-missing')) === 1);
 	check('with what it can mean', (await text(page, 'model-not-found')).startsWith('Not found: resonance 1 at level 1. There it moved too far to follow, flattened out or left the band.'));
-	const folded = async () => [await tid(page, 'project-tree-back').isVisible(), await tid(page, 'action-table-back').isVisible()].join();
+	const folded = async () => [await tid(page, 'pane-open-project').isVisible(), await tid(page, 'pane-open-actions').isVisible()].join();
 	for (const [width, height] of [[1440, 900], [1100, 700]]) {
 		await page.setViewportSize({ width, height });
 		await tid(page, 'model-tracks').scrollIntoViewIfNeeded();
@@ -280,16 +280,16 @@ try {
 	}
 	const wide = await page.locator('main.shown').evaluate((el) => el.getBoundingClientRect().width);
 	check('the page has the screen at 1100', wide > 900, `${wide}`);
-	await tid(page, 'project-tree-back').focus();
+	await tid(page, 'pane-open-project').focus();
 	await page.keyboard.press('Enter');
 	const focus = () => page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
 	await waitFor('the tree', () => tid(page, 'object-Example Bracket Model').isVisible());
-	check('the tree opens by the keyboard, which goes to what folds it', (await focus()) === 'project-tree-away', await focus());
+	check('the tree opens by the keyboard, which goes to what folds it', (await focus()) === 'pane-fold-project', await focus());
 	await shot(page, 'tree_open_1100');
-	await tid(page, 'project-tree-away').focus();
+	await tid(page, 'pane-fold-project').focus();
 	await page.keyboard.press('Enter');
 	await waitFor('the tree folded', async () => (await folded()) === 'true,true');
-	check('and folds by it, which comes back to what opens it', (await focus()) === 'project-tree-back', await focus());
+	check('and folds by it, which comes back to what opens it', (await focus()) === 'pane-open-project', await focus());
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await waitFor('the tree at the full width', async () => (await folded()) === 'false,false');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));

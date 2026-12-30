@@ -47,7 +47,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort } from './harness.mjs';
+import { freePort, openPane } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -418,6 +418,7 @@ try {
 		await p.waitForTimeout(300);
 	};
 	await tab('article')(light);
+	await openPane(light, 'summary');
 	check('with no design named the screen says what is left, and does not apply', /Article & Setup: 1 error/.test(await text(light, 'mf-ready')) && (await attr(light, 'proceed-to-run', 'aria-disabled')) === 'true', await text(light, 'mf-ready'));
 	for (const p of [light, dark]) {
 		await tab('article')(p);
@@ -474,6 +475,7 @@ try {
 	await tid(light, 'mf-why-widened_dips').fill('Its dips are known from an earlier survey');
 	await tid(light, 'mf-confirm-widened_dips').click();
 	await until(light, 'the protection off', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'false', 10_000);
+	await openPane(light, 'summary');
 	check('a protection turned off is said in words, with who and why', /Off/.test(await text(light, 'mf-protection-widened_dips')) && /earlier survey/.test(await text(light, 'mf-protection-widened_dips')) && /Off: Widened Dips/.test(await text(light, 'mf-summary-protections')), await text(light, 'mf-protection-widened_dips'));
 	await tid(light, 'mf-raise').click();
 	await tid(light, 'mf-raise-percent').fill('80');
