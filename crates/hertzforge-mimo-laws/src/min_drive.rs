@@ -208,7 +208,9 @@ impl MimoControlLaw for MinimumDriveLaw {
             .inner
             .as_mut()
             .ok_or_else(|| LawError("iterate was called before seed".into()))?;
-        let out = inner.iterate(inputs.frf, inputs.response)?.outputs(true);
+        let out = inner
+            .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
+            .outputs(true);
         Ok(self.with_target_diagnostics(out))
     }
 }
@@ -217,7 +219,7 @@ impl BuiltinMimoLaw for MinimumDriveLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "minimum drive",
-            version: "1.3.0",
+            version: "1.4.0",
             author: "Hertzforge",
             summary: "Takes the cross terms of the reference from the drive that needs the least \
                       power to produce its autospectra: on each line the drive minimizing the \

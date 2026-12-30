@@ -177,7 +177,9 @@ impl MimoControlLaw for BuzzMatchedLaw {
             .inner
             .as_mut()
             .ok_or_else(|| LawError("iterate was called before seed".into()))?;
-        Ok(inner.iterate(inputs.frf, inputs.response)?.outputs(true))
+        Ok(inner
+            .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
+            .outputs(true))
     }
 }
 
@@ -185,7 +187,7 @@ impl BuiltinMimoLaw for BuzzMatchedLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "buzz-test matched",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge",
             summary: "Keeps the specified autospectra and takes each pair's coherence and \
                       phase from the identification response, the structure's own response to \
