@@ -13,7 +13,7 @@ const project = (over: Partial<ProjectSummary>): ProjectSummary => ({ title: 'Br
 
 const named = (rows: TreeRow[]) => rows.filter((r): r is ObjectRow => r.row === 'object').map((r) => r.name);
 /** The tree as it reads, a line a row, indented by what it stands under. */
-const reads = (rows: TreeRow[]) => rows.map((r) => ' '.repeat(r.under.length) + (r.row === 'section' ? `[${r.title}]` : r.row === 'test' ? r.test.name : r.row === 'object' ? (r.label ?? r.name) : r.row === 'also' ? `${r.label} = ${r.name}` : r.row === 'left' ? `left ${r.left.name}` : 'note'));
+const reads = (rows: TreeRow[]) => rows.map((r) => ' '.repeat(r.under.length) + (r.row === 'section' ? `[${r.title}]` : r.row === 'test' ? r.test.name : r.row === 'object' ? (r.label ?? r.short ?? r.name) : r.row === 'also' ? `${r.label} = ${r.short ?? r.name}` : r.row === 'left' ? `left ${r.left.name}` : 'note'));
 
 const SMALL = project({
 	objects: [
@@ -39,6 +39,27 @@ describe('the tree by test', () => {
 			'[Data]', 'Loose FRF',
 			'[Other]', 'A Thing'
 		]);
+	});
+
+	it('names a result under its run without the number that only keeps it apart from another run\'s', () => {
+		const objects = ['R1', 'R2', 'R3'].map((n) => object(n, 'run_record')).concat(
+			['Control PSD', 'Control PSD (2)', 'Control PSD (3)', 'Control PSD (4)', 'Drive PSD (7)', 'control_psd', 'control_psd (2)', 'Loose PSD', 'Loose PSD (2)'].map((n) => object(n, 'psd')),
+			['Random Setup', 'Random Setup (2)'].map((n) => object(n, 'test_setup'))
+		) as never;
+		const rows = treeRows(project({
+			objects,
+			tests: [
+				test('a', { setup: 'Random Setup', runs: [run('R1', ['Control PSD']), run('R2', ['Control PSD (2)', 'Drive PSD (7)', 'control_psd (2)']), run('R3', ['Control PSD (3)', 'Control PSD (4)'])] }),
+				test('b', { setup: 'Random Setup (2)' }), test('c', { setup: 'Random Setup (2)' })
+			]
+		}));
+		const under = (record: string) => rows.flatMap((r) => (r.row === 'object' && r.under.includes(runKey(record)) ? [r.short ?? r.name] : []));
+		expect(under('R1')).toEqual(['Control PSD']);
+		// (7) keeps it apart from nothing here: it is the name's own. Both of R2's control PSDs read the same in words
+		expect(under('R2').sort()).toEqual(['Control PSD (2)', 'Drive PSD (7)', 'control_psd (2)']);
+		// two of one run would read alike
+		expect(under('R3')).toEqual(['Control PSD (3)', 'Control PSD (4)']);
+		expect(reads(rows).slice(-6)).toEqual(['Test c', ' Setup = Random Setup', '[Data]', 'control_psd', 'Loose PSD', 'Loose PSD (2)']);
 	});
 
 	it('shows under a closed test or run nothing, and everything once all are open', () => {

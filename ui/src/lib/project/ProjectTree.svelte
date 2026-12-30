@@ -769,7 +769,7 @@
 			{/if}
 		</div>
 	{:else if r.row === 'also'}
-		<p class="aside-row" style="--in: 1" data-testid="also-{r.key}">{r.label}: {alsoSaid(r)}</p>
+		<p class="aside-row" style="--in: 1" data-testid="also-{r.key}" title={nameSaid(r.name)}>{r.label}: {alsoSaid(r)}</p>
 	{:else if r.row === 'note'}
 		<p class="aside-row" style="--in: 1">{r.text}</p>
 	{:else if r.row === 'left'}
@@ -865,8 +865,10 @@
 				{@render dots(o, said, on)}
 			{:else}
 				<!-- a long name takes a second line, cut in the middle so its end is always read; the row in focus shows it whole -->
-				{@const long = nameParts(said)}
-				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name" class:called={!!r.label} title={r.label ? nameSaid(o.name) : undefined}>{said}</span>{/if}
+				{@const shown = r.short ? nameSaid(r.short) : said}
+				{@const long = nameParts(shown)}
+				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name" class:called={!!r.label} title={r.label ? nameSaid(o.name) : undefined}>{shown}</span>{/if}
+				{#if r.short}<span class="visually-hidden">{said.slice(shown.length)}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
 				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}

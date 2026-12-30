@@ -32,6 +32,8 @@ export interface ObjectRow {
 	as: 'setup' | 'table' | 'run' | null;
 	/** What the row is called where that is not the object's own name. */
 	label?: string;
+	/** A run's result, named without the number that only keeps it apart from another run's in the project. */
+	short?: string;
 	/** The test it stands under, and the run its row is or stands under. */
 	test?: ProjectTest;
 	run?: ProjectRun;
@@ -43,6 +45,7 @@ export interface AlsoRow {
 	key: string;
 	label: string;
 	name: string;
+	short?: string;
 	under: string[];
 }
 /** Time histories left in the run's folder: no object of the project until they are brought in. */
@@ -75,6 +78,9 @@ const ELSE = 'Other';
 const SECTION_OF = new Map<string, string>(SECTIONS.flatMap((s) => s.kinds.map((k) => [k, s.title] as const)));
 export const sectionOf = (kind: string): string => SECTION_OF.get(kind) ?? ELSE;
 
+/** A name without the number the project puts after one it has already (`Control PSD (5)`). */
+const bare = (name: string): string => name.replace(/ \(\d+\)$/, '');
+
 /** The keys a test's folder and a run's row are kept open or closed by. */
 export const testKey = (id: string): string => `test:${id}`;
 export const runKey = (record: string): string => `run:${record}`;
@@ -101,6 +107,11 @@ export function treeRows(summary: ProjectSummary | null | undefined): TreeRow[] 
 	for (const test of tests) for (const name of [test.setup, test.table]) claim(name, test.name);
 	for (const [test, runs] of [...tests.map((t) => [t, t.runs] as const), [null, loose] as const]) for (const run of runs) claim(run.record, test?.name ?? 'Runs in No Test');
 
+	const alike = new Map<string, number>();
+	for (const name of held.keys()) alike.set(bare(name), (alike.get(bare(name)) ?? 0) + 1);
+	/** The name without its number, where the project has another of that name: a number that keeps nothing apart is the name's own. */
+	const short = (name: string): string => (alike.get(bare(name))! > 1 ? bare(name) : name);
+
 	const out: TreeRow[] = [];
 	const shown = new Set<string>();
 	const heading = (title: string) => out.push({ row: 'section', key: `section:${title}`, title, under: [] });
@@ -114,7 +125,11 @@ export function treeRows(summary: ProjectSummary | null | undefined): TreeRow[] 
 		}
 		const within = has ? [...under, key] : under;
 		const results = treeOrder(run.objects.filter((name) => claim(name, run.record)).map((name) => held.get(name)!), summary.links);
-		for (const o of results) out.push({ row: 'object', key: `object:${o.name}`, name: o.name, depth: depth + 1, as: null, test, run, under: within });
+		const reads = results.map((o) => nameSaid(short(o.name)));
+		results.forEach((o, i) => {
+			const only = short(o.name) !== o.name && reads.indexOf(reads[i]) === reads.lastIndexOf(reads[i]);
+			out.push({ row: 'object', key: `object:${o.name}`, name: o.name, depth: depth + 1, as: null, ...(only ? { short: short(o.name) } : {}), test, run, under: within });
+		});
 		for (const left of run.left) out.push({ row: 'left', key: `left:${run.record}:${left.name}`, depth: depth + 1, run, left, under: within });
 	};
 
@@ -124,7 +139,7 @@ export function treeRows(summary: ProjectSummary | null | undefined): TreeRow[] 
 		out.push({ row: 'test', key: testKey(test.id), test, under: [] });
 		for (const [as, name, label] of [['setup', test.setup, 'Setup'], ['table', test.table, 'Channel Table']] as const) {
 			if (name === null || !held.has(name)) continue;
-			if (shown.has(name)) out.push({ row: 'also', key: `also:${test.id}:${as}`, label, name, under });
+			if (shown.has(name)) out.push({ row: 'also', key: `also:${test.id}:${as}`, label, name, ...(short(name) !== name ? { short: short(name) } : {}), under });
 			else {
 				shown.add(name);
 				out.push({ row: 'object', key: `object:${name}`, name, depth: 1, as, label, test, under });
@@ -201,4 +216,4 @@ export function sizeSaid(bytes: number): string {
 export const leftSaid = (left: LeftStream): string => `${lengthSaid(left.seconds)}, ${left.channels} ${left.channels === 1 ? 'channel' : 'channels'}, ${sizeSaid(left.bytes)}`;
 
 /** Where a test's setup or table that is not its own row stands, in words. */
-export const alsoSaid = (row: AlsoRow): string => `the same as ${nameSaid(row.name)} above`;
+export const alsoSaid = (row: AlsoRow): string => `the same as ${nameSaid(row.short ?? row.name)} above`;

@@ -43,6 +43,19 @@ describe('the tree of a project with tests', () => {
 		expect(rows(drawn(app))).not.toContain('Random Setup');
 	});
 
+	it('shows a result under its run without the number the project gave it, which the tooltip, a screen reader and the rename box have', async () => {
+		const app = await qual();
+		const mine = (body: string) => body.slice(body.indexOf('data-testid="object-control_psd (2)"')).split('role="treeitem"')[0];
+		for (const r of app.project.summary!.tests!.flatMap((t) => t.runs)) toggle(runKey(r.record));
+		app.project.pick(['control_psd (2)']);
+		const row = mine(drawn(app));
+		expect(row).toMatch(/^[^>]*title="control_psd \(2\)"/);
+		expect(row).toMatch(/<span class="name[^>]*>Control PSD<\/span>\s*<span class="visually-hidden">\s*\(2\)<\/span>/);
+		expect(row).toContain('aria-label="Control PSD (2) menu"');
+		app.project.renaming = 'control_psd (2)';
+		expect(mine(drawn(app))).toContain('aria-label="New name for Control PSD (2)"');
+	});
+
 	it('says of a run how it ended, and SIM or HARDWARE, in words', async () => {
 		const words = said(drawn(await qual()));
 		for (const each of [/Run 1 Aborted SIM/, /Run 2 Stopped SIM/, /Run 3 Complete SIM/, /Run 1 Complete HARDWARE/, /Shipping Survey Complete HARDWARE/]) expect(words).toMatch(each);
