@@ -91,7 +91,9 @@ project pane, the agent's activity and the Run Log give way to it, in two steps:
 
 What a person folded and sized is not touched, and it is back when there is room. An edge that is dragged
 or moved with the arrow keys stops where the workspace is at its least. `givesWay` in `panes.svelte.ts`
-is the rule. A new pane beside every workspace goes in `GIVES_WAY`.
+is the rule. A new pane beside every workspace goes in `GIVES_WAY`. A pane asked for that finds no room
+even with the others folded stays a strip, and the frame says how much wider the window has to be
+(`panes.noRoom`).
 
 Two windows, or the Simulate frame and its window, hold one record: a pane folded or sized in one is so
 in the other.
@@ -141,6 +143,8 @@ opened:
   Configure, and while the Run Log fills the window.
 - A menu opens beside whatever is marked `data-ends`, never over it (`acquire/screen/place.ts`). Mark
   what holds a new Stop or Abort so.
+- A box that stays open beside a live run, as Hand Off does, stands clear of them too, and is made less
+  high where no place on the window is (`standBeside` in `place.ts`).
 - A dialog that asks for an answer covers the page until it is answered.
 
 Command or Control with the period key aborts from anywhere, whatever is folded or open.

@@ -9,7 +9,7 @@
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
 	import Dismiss from './Dismiss.svelte';
-	import { panes } from './pane/panes.svelte';
+	import { MENU_ICONS, PANES, panes } from './pane/panes.svelte';
 	import Section from './pane/Section.svelte';
 	import { keptAt, latestOfEach, sameWork } from './notices';
 
@@ -23,6 +23,13 @@
 	const down = $derived(!a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
 	/** The project pane says what was refused, where it is on show; folded, by hand or by itself, its strip has room for a mark alone. The box a file is asked for in says its own. */
 	const unheard = $derived(!!p.error && !p.asking && !p.lost && (panes.folded('project') || app.logFills));
+	/** Seconds of waiting after which the work a project is held up by is said not to end by itself. */
+	const LONG = 20;
+	/** What is being brought back, once the service says it waits; and where it says nothing at all, after a while. */
+	const bringing = $derived(p.bringing && (p.bringing.title || p.bringing.waited >= 5) ? p.bringing : null);
+	const long = (s: number) => (s < 90 ? `${s} s` : `${Math.round(s / 60)} min`);
+	/** The package menu folded to its icons gives this much; nothing where it is folded already. */
+	const menuGives = $derived(panes.shut('menu') ? 0 : PANES.menu.size - MENU_ICONS);
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
 	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, are in a section to open. */
@@ -73,6 +80,19 @@
 				This page keeps trying by itself{a.retryInMs > 0 ? `, next in ${Math.ceil(a.retryInMs / 1000)} s` : ''}. If it does not come back, start Hertzforge again and leave this page open.
 			</span>
 			<span class="acts"><button class="btn sm" onclick={() => a.retryNow()}>Try Now</button></span>
+		</div>
+	{/if}
+	{#if bringing}
+		{@const b = bringing}
+		<div class="notice" role="status" data-testid="notice-bringing">
+			{#if b.title}
+				<strong>{called(b.title)} is being brought back.</strong>
+				<span>{b.doing ? `${b.doing} is` : 'Work is'} still running on it, and it opens here once that is done. Nothing else can be opened until then.{#if b.waited >= LONG}{' '}It has taken {long(b.waited)} so far, and may not end. You can go on without it: {b.unsaved ? 'the work that was not saved before this step is kept, and is offered to you to restore.' : 'nothing in it was unsaved before this step.'}{/if}</span>
+				{#if b.waited >= LONG}<span class="acts"><button class="btn sm" data-testid="go-on-without" onclick={() => void p.goOn()}>Go On Without It</button></span>{/if}
+			{:else}
+				<strong>Looking for the project of this page.</strong>
+				<span>The analysis service has not answered yet. Nothing can be opened until it does.</span>
+			{/if}
 		</div>
 	{/if}
 	{#if p.lost}
@@ -134,6 +154,14 @@
 				{/if}
 				<button class="btn ghost sm" onclick={() => (p.changedFile = null)}>Cancel</button>
 			</span>
+		</div>
+	{/if}
+	{#if panes.noRoom}
+		{@const { id, short } = panes.noRoom}
+		<div class="notice" role="status" data-testid="notice-no-room">
+			<strong>There is no room to open {PANES[id].title}.</strong>
+			<span>{menuGives >= short ? 'Fold the package menu, or make' : 'Make'} the window at least {short} px wider. What is under way here keeps its room.</span>
+			<span class="acts"><Dismiss onclick={() => (panes.noRoom = null)} /></span>
 		</div>
 	{/if}
 	{#if unheard}

@@ -119,6 +119,9 @@ const STATES = [
 	['a plot fills the page', ({ screen }) => screen.toggleMaximize(screen.page.panels[0].id), 'panels'],
 	['the Controls menu open', ({ press }) => press('dock-menu'), 'dock'],
 	['the Run card menu open', ({ press }) => press('dock-card-menu-run'), 'dock'],
+	['the Hand Off panel open', ({ agent, handOff }) => (agent(), handOff())],
+	['the Hand Off panel open, controls at the bottom', ({ screen, agent, handOff }) => (screen.setDockSide('bottom'), agent(), handOff()), 'dock'],
+	['the Hand Off panel open, then the project and the log', ({ app, keep, agent, handOff }) => (agent(), handOff(), setTimeout(() => (keep({}, ['project']), (app.runLog.shown = true)), 60))],
 	['the Controls menu open, project and log too', ({ app, keep, press }) => (keep({}, ['project']), (app.runLog.shown = true), press('dock-menu')), 'dock']
 ].map(([name, act, needs = '']) => ({ name, act: act.toString(), needs }));
 
@@ -236,7 +239,7 @@ try {
 							if ('maximized' in views) views.maximized = null;
 							Object.assign(views.dock, JSON.parse(first));
 						}
-						for (const pop of document.querySelectorAll('.pop')) pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+						for (const pop of document.querySelectorAll('.pop, [data-agent="hand-off"]')) pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 						panes.kept = {};
 						panes.set('project', true);
 						return new Promise((done) => requestAnimationFrame(() => {
@@ -246,7 +249,9 @@ try {
 								for (const pane of open) panes.set(pane, false);
 							};
 							const press = (testid) => document.querySelector(`[data-testid="${testid}"]`).click();
-							new Function(`return ${body}`)()({ app, panes, screen: views, store: held, keep, press, agent: () => seat({ enabled: true, ceiling: 3 }) });
+							// the button comes with the seat, a frame after it
+							const handOff = () => setTimeout(() => document.querySelector('[data-agent="hand-off-open"]')?.click(), 30);
+							new Function(`return ${body}`)()({ app, handOff, panes, screen: views, store: held, keep, press, agent: () => seat({ enabled: true, ceiling: 3 }) });
 							done();
 						}));
 					}
@@ -256,9 +261,13 @@ try {
 			for (const { name, act, needs } of STATES) {
 				if (!(await page.evaluate((needs) => globalThis.__reach.has[needs], needs))) continue;
 				await page.evaluate((body) => globalThis.__reach.act(body), act);
-				await page.waitForTimeout(120);
+				await page.waitForTimeout(name.includes('Hand Off') ? 500 : 120);
 				// a state that did not come about proves nothing
 				if (name.startsWith('agent activity')) check(`${id} ${width}: ${name}, and it is there`, (await page.locator('[data-pane="agent"]').count()) === 1);
+				if (name.includes('Hand Off') && (await page.locator('[data-agent="hand-off-open"]').count())) {
+					const box = page.locator('[data-agent="hand-off"]');
+					check(`${id} ${width}: ${name}, and it is there, whole on the window`, (await box.count()) === 1 && (await box.evaluate((e) => ((r) => r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height > 200)(e.getBoundingClientRect()))));
+				}
 				const found = await reached(page);
 				const ok = check(`${id} ${width}: ${name}`, found.stop.length > 0 && found.abort.length > 0, `Stop by ${found.stop.join(', ') || 'none'}; Abort by ${found.abort.join(', ') || 'none'}`);
 				if ((!ok && shots.length < 40) || name === flag('--picture')) await shot(page, `${id}_${width}_${name.replace(/\W+/g, '_')}`);

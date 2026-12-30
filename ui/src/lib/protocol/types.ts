@@ -1408,6 +1408,7 @@ export const CONTROL_TOPICS = {
 export type RefusalReason =
 	| 'file_changed'
 	| 'format_leaves_out'
+	| 'bringing_back'
 	| 'voids_signature'
 	| 'bad_params'
 	| 'not_controller'

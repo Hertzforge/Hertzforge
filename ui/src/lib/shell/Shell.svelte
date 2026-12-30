@@ -80,7 +80,7 @@
 
 	let opening = $state<string[]>([]);
 	$effect(() => {
-		if (!opening.length || !app.analysis.isOpen || !app.project.summary) return;
+		if (!opening.length || !app.analysis.isOpen || app.project.bringing || !app.project.summary) return;
 		const paths = opening;
 		opening = [];
 		void app.project.openPaths(paths);
