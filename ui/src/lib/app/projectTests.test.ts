@@ -515,6 +515,54 @@ describe('a run that ends', () => {
 		await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
 	});
 
+	it('is not over because another window has not heard of it yet', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const other = window_({ storage, page: 'two', controls: false });
+		await first.open();
+		await other.open(DECK);
+		other.runs.random = { isLive: false, run: { state: 'completed', record: { folder: '/data/an earlier run' } } };
+		first.live();
+		await other.tick();
+		first.live();
+		expect([first.tests.waiting[0].state, first.count('project.add_run'), first.count('runs.delete')]).toEqual(['live', 0, 0]);
+		await first.end();
+		expect(first.count('project.add_run')).toBe(1);
+	});
+
+	it('of a station that is gone is not called live for good: its folder tells of its end, or a person does', async () => {
+		const storage = shelf();
+		const before = window_({ storage, page: 'before' });
+		await before.open();
+		(before.app.config as { controlUrl: string }).controlUrl = 'ws://127.0.0.1:9';
+		before.live();
+		before.close();
+		const w = window_({ storage, page: 'one' });
+		await w.open(DECK);
+		w.set.unfinished = 1;
+		await w.tick();
+		expect(w.tests.held.map((r) => [r.state, w.tests.isUnseen(r)])).toEqual([['live', true]]);
+		await w.tick();
+		expect(w.tests.held.map((r) => r.state)).toEqual(['waiting']);
+		expect(w.count('project.add_run')).toBe(0);
+	});
+
+	it('and never finished its folder is added where a person says so', async () => {
+		const storage = shelf();
+		const before = window_({ storage, page: 'before' });
+		await before.open();
+		(before.app.config as { controlUrl: string }).controlUrl = 'ws://127.0.0.1:9';
+		before.live();
+		before.close();
+		const w = window_({ storage, page: 'one' });
+		await w.open();
+		w.set.unfinished = Infinity;
+		await w.tick();
+		expect(w.tests.held.map((r) => w.tests.whyWaits(r))).toEqual(['Its folder does not say that it has ended. It is added here once it does.']);
+		await w.tests.again(FOLDER);
+		expect([w.count('project.add_run'), w.tests.waiting[0].early]).toEqual([1, true]);
+	});
+
 	it('of a station no open window is on, as the Simulate frame\'s once it is closed, is added once its folder is finished', async () => {
 		const project = new MockProject(), storage = shelf();
 		const frame = window_({ project, storage, page: 'frame' });

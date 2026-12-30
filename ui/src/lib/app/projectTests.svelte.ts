@@ -196,6 +196,7 @@ export class ProjectTests implements RunInProject {
 		if (!this.storage || typeof window === 'undefined') return;
 		window.addEventListener('storage', (e) => e.key === WAITING && this.sync());
 		void globalThis.navigator?.locks?.request(LOCK + this.page, () => new Promise<void>(() => {})).catch(() => {});
+		void this.look();
 		setInterval(() => void this.look(), LOOK_MS);
 	}
 
@@ -399,7 +400,8 @@ export class ProjectTests implements RunInProject {
 				else delete this.started[screen];
 				const live = store.isLive ? (run.record?.folder ?? null) : null;
 				next = next.map((r) => {
-					if (r.state !== 'live' || r.screen !== screen || r.at !== this.station || (store.isLive && (!live || sameFolder(live, r.folder)))) return r;
+					// another window may not have heard yet that a run began: the one that started it says when it ended
+					if (r.state !== 'live' || r.screen !== screen || r.at !== this.station || !this.isMine(r) || (store.isLive && (!live || sameFolder(live, r.folder)))) return r;
 					ended.push(r.folder);
 					return { ...r, state: 'waiting' as const };
 				});
@@ -444,6 +446,10 @@ export class ProjectTests implements RunInProject {
 	private isGone(run: WaitingRun): boolean {
 		return !!this.there && !this.there.includes(run.page);
 	}
+	/** Its window is gone, and it ran on a control service that no screen here hears: only its folder can say that it ended. */
+	isUnseen(run: WaitingRun): boolean {
+		return run.state === 'live' && run.at !== this.station && run.page !== this.page && this.isGone(run);
+	}
 	/** A run is added by the window that started it, whoever ended it, and by another only once that one is gone. */
 	private isMine(run: WaitingRun): boolean {
 		return run.page === this.page || this.isGone(run);
@@ -456,7 +462,7 @@ export class ProjectTests implements RunInProject {
 
 	/** What a person is told of here: runs that were refused, that are not in the project whole, or that wait for another project. */
 	get held(): WaitingRun[] {
-		return this.waiting.filter((r) => this.adding !== r.folder && (r.state === 'live' ? !!r.home && !this.inHome(r) : this.whyWaits(r) !== null));
+		return this.waiting.filter((r) => this.adding !== r.folder && (r.state === 'live' && !this.isUnseen(r) ? !!r.home && !this.inHome(r) : this.whyWaits(r) !== null));
 	}
 	/** The run waits for a project that is not the one open now. */
 	isAway(run: WaitingRun): boolean {
@@ -472,6 +478,7 @@ export class ProjectTests implements RunInProject {
 		if (!this.app.analysis.isOpen) return 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.';
 		if (!run.home) return this.summary && run.page !== this.page ? 'It was not started from a window here, so its project is not known. The run is safe in its folder.' : null;
 		if (this.summary && !this.inHome(run)) return `It was made in ${this.homeSaid(run)}, which is not the project open now, and waits for it. The run is safe in its folder.`;
+		if (run.state === 'live') return 'Its folder does not say that it has ended. It is added here once it does.';
 		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
 		return run.early ? NOT_FINISHED : null;
 	}
@@ -526,13 +533,11 @@ export class ProjectTests implements RunInProject {
 				if (there.join() !== this.there?.join()) this.there = there;
 			}
 			this.see();
+			for (const run of this.waiting) if (this.isUnseen(run) && this.app.analysis.isOpen && (await this.isFinished(run.folder))) this.set(run.folder, { state: 'waiting' });
 			await this.settle();
 			await this.inTurn(async () => {
 				for (const run of this.waiting) {
-					if (!this.free || !this.inHome(run) || !this.isMine(run)) continue;
-					// a station no window here is on tells of no end: the folder does
-					const unseen = run.state === 'live' && run.at !== this.station && run.page !== this.page;
-					if (!(run.state === 'waiting' && run.early) && !unseen) continue;
+					if (run.state !== 'waiting' || !run.early || !this.free || !this.inHome(run) || !this.isMine(run)) continue;
 					if (await this.isFinished(run.folder)) await this.add(run);
 				}
 			});
@@ -645,7 +650,7 @@ export class ProjectTests implements RunInProject {
 		const now = this.home;
 		await this.inTurn(async () => {
 			const run = this.waiting.find((r) => r.folder === folder);
-			if (!run || run.state === 'live' || !now || !this.ready) return;
+			if (!run || (run.state === 'live' && !this.isUnseen(run)) || !now || !this.ready) return;
 			this.set(folder, { state: 'waiting', why: undefined, page: this.page, ...(this.inHome(run) ? {} : { home: now, test: null, early: false }) });
 			if (this.isOpenAs(now, this.home!)) await this.add(run);
 		});

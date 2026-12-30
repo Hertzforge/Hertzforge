@@ -23,7 +23,7 @@
 	const groups = $derived.by(() => {
 		const by = new Map<string, WaitingRun[]>();
 		for (const r of held) if (tests.isAway(r)) by.set(r.home!.file ?? r.home!.opened, [...(by.get(r.home!.file ?? r.home!.opened) ?? []), r]);
-		return [...by].map(([key, runs]) => ({ key, runs, name: tests.homeSaid(runs[0]), file: runs[0].home!.file, ended: runs.filter((r) => r.state !== 'live'), live: runs.some((r) => r.state === 'live') }));
+		return [...by].map(([key, runs]) => ({ key, runs, name: tests.homeSaid(runs[0]), file: runs[0].home!.file, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
 	});
 	async function addAll(runs: WaitingRun[]) {
 		for (const run of runs) await tests.again(run.folder);
@@ -50,7 +50,7 @@
 		<p class="cdesc mono">{run.folder}</p>
 		<div class="starts">
 			{#if !run.early && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
-			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take it off this list. The run stays in its folder." onclick={() => tests.letGo(run.folder)}>Leave Out</button>
+			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take it off this list. The run stays in its folder{run.early ? ', and in the project as it is' : ''}." onclick={() => tests.letGo(run.folder)}>{run.early ? 'Leave As It Is' : 'Leave Out'}</button>
 		</div>
 	</div>
 {/each}
