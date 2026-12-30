@@ -475,7 +475,7 @@ def _basis(band: Mapping[str, Any]) -> str:
         return {'model': 'a model', 'test': 'a modal test'}.get(held.get('shapes_from'), 'mode shapes')
     if band['route'] == 'predicted':
         return f'a model, {held["read"]}'
-    return f'a lab run, {held["read"]}'
+    return f'a {"simulated " if cm.of_simulated(band) else ""}lab run, {held["read"]}'
 
 
 #: why a map says little of a pyroshock, whatever the record: nothing was measured to say it

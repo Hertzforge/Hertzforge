@@ -71,6 +71,7 @@ from ..core.environment import (
     form_of,
     how_mapped,
     issued_object,
+    of_a_model,
 )
 from ..core.limit_words import pair_word
 from ..core.mission import (
@@ -224,6 +225,41 @@ def _is(mark: str, entry: Mapping[str, Any]) -> bool | None:
     return entry.get(mark)
 
 
+def _has_prediction(entry: Mapping[str, Any], made: Sequence[Any],
+                    objects: Mapping[str, Any]) -> bool | None:
+    """Whether a source, or what a step read that made `made`, puts a model's prediction in a
+    specification. What a map to a component gave is held as a model's, since no gauge measured it
+    there, and has one only where a route was a model's or the system's record it was mapped from
+    has one; a map puts in what its routes to `made` are. None where neither is known."""
+    mapped = entry.get('mapped') or {}
+    obj = objects.get(entry.get('object') or entry['name'])
+    if type(obj).__name__ == 'ComponentMap' and all(each is not None for each in made):
+        of = [of_a_model(how) for each in made if by_a_map(how := how_mapped(each))]
+        return True if True in of else None if None in of else False
+    how = mapped.get('reached') or ('' if obj is None or content_hash(obj) != entry['sha256']
+                                    else how_mapped(obj))
+    if not by_a_map(how):
+        said = _is('predicted', entry)
+        return said if said is not None else _system_says(
+            objects, entry.get('object') or entry['name'], entry['sha256'])
+    if of_a_model(how) is not False:
+        return of_a_model(how)
+    return _system_says(objects, mapped['record'], mapped['sha256']) if mapped else None
+
+
+def _system_says(objects: Mapping[str, Any], name: str, sha256: str) -> bool | None:
+    """Whether a record of this content, or the matrix one was reduced to before it was mapped, is a
+    model's prediction by the environments that list it; None where none does."""
+    sources = [source for each in objects.values() if isinstance(each, Environment)
+               for event in each.events for source in event['sources']]
+    of = {(name, sha256), *((source['mapped']['record'], source['mapped']['sha256'])
+                            for source in sources
+                            if source.get('mapped') and source['mapped']['matrix'] == name)}
+    said = [_has_prediction(source, (), objects) if source.get('mapped') else _is('predicted', source)
+            for source in sources if (source['object'], source['sha256']) in of]
+    return True if True in said else None if None in said or not said else False
+
+
 def _without_data(record: DerivationRecord, entry: Mapping[str, Any]) -> bool:
     """Whether what a step read holds no data, so that it is neither measured nor simulated: a
     geometry, a channel table, a tailoring policy, a component or a region
@@ -279,6 +315,14 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
     read |= {record.aliases.get(name, name) for name in read}
     elsewhere = {name for link in chain for step in link['steps'] for name in step['read']}
     all_say = all(step['reads'] for step in steps)
+
+    def carries(mark: str, entry: Mapping[str, Any],
+                produced: Sequence[Mapping[str, Any]] = ()) -> bool | None:
+        if mark != 'predicted' or objects is None:
+            return _is(mark, entry)
+        return _has_prediction(entry, [objects.get(record.aliases.get(each['name'], each['name']))
+                                       for each in produced], objects)
+
     out: dict[str, dict[str, list[str]]] = {}
     for mark in MARKS:
         found = simulated if mark == 'simulated' else ()
@@ -294,14 +338,14 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
                 if (entry['name'], entry['sha256']) not in first:
                     continue            # a step before made it: what that step read says it
                 entry = {**life.get((entry['name'], entry['sha256']), {}), **entry}
-                said = entry['name'] in found or _is(mark, entry)
+                said = entry['name'] in found or carries(mark, entry, step['produced'])
                 if said:
                     held.append(entry['name'])
                 elif said is None and not (mark == 'simulated' and _without_data(record, entry)):
                     silent.append(entry['name'])
                     unknown.append(f'{_said(entry["name"])} does not say')
         for source in listed:
-            said = source['object'] in found or _is(mark, source)
+            said = source['object'] in found or carries(mark, source)
             if said and source['object'] in read:
                 held.append(source['object'])
             elif said and all_say and source['object'] not in elsewhere:

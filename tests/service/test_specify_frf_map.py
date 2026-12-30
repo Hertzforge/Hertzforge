@@ -8,6 +8,7 @@ import copy
 
 import numpy as np
 import pytest
+from issue_checks import accept_no_check
 
 from hertzforge import Project
 from hertzforge.core import component_map as cm
@@ -18,6 +19,7 @@ from hertzforge.core.data import HARDWARE, SIM, Frf, TimeHistory
 from hertzforge.core.derivation import DerivationRecord, open_findings
 from hertzforge.core.drive_prediction import through
 from hertzforge.core.environment import PREDICTED, how_mapped, marks_of
+from hertzforge.report import derivation as told
 
 from .specify_states import RECORD, ask, done, state
 from .test_specify_mimo import (
@@ -146,6 +148,34 @@ def test_the_mark_says_whose_frfs_and_a_models_are_never_called_measured(
     (rests,) = [each for each in found(last(held)) if each.kind == 'rests_on_frf_map']
     assert words in rests.details['sheet'] and '6 forces' in rests.details['sheet']
     assert ('a model\'s prediction' in rests.details['sheet']) is (route == 'predicted')
+
+
+@pytest.mark.parametrize('listed', [True, False], ids=['a source mapped', 'a step that maps'])
+@pytest.mark.parametrize('whose, said', [('the lab', 'none'), ('a model', '**in it**')])
+def test_a_field_record_through_a_measured_map_puts_no_models_prediction_in_the_test(
+        held, whose, said, listed):
+    if whose == 'a model':
+        held['Lab FRFs'].comment = [f'{PREDICTED}: of the bar'] * held['Lab FRFs'].num_records
+    done(held, 'add_environment_source', environment='Life', event='Cruise', source='Flight',
+         source_class='field')
+    made(held, 'Way')
+    if listed:
+        done(held, 'derive_for_component', environment='Life', map='Way', keep=True)
+        name, record = next((name, each) for name, each in held.items()
+                            if isinstance(each, DerivationRecord) and name != 'Record')
+        source = next(each['object'] for each in held[record.environment].event('Cruise')['sources']
+                      if each['mapped']['record'] == 'Flight')
+    else:
+        mapped(held, 'Way')
+        name, source = 'Record', last(held)['produced'][0]['name']
+    (limit,) = done(held, 'combine_sources', derivation=name, source=source, records='1',
+                    statistic='envelope', keep=True)
+    done(held, 'shape_profile', derivation=name, limit=limit, max_breakpoints=8, keep=True)
+    accept_no_check(held)
+    done(held, 'issue_derivation', derivation=name, by='A. Person', with_open=True)
+    (row,) = [line for block in told.sheet_report(held).blocks
+              for line in block.get('text', '').splitlines() if line.startswith('| Data in it')]
+    assert f'Model predictions: {said} |' in row
 
 
 def test_the_routes_are_said_before_a_map_is_made(held):

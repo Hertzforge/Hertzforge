@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hertzforge.core.data import HARDWARE
+from hertzforge.core.data import HARDWARE, SIM
 
 from .specify_states import ask, done
 from .test_specify_frf_map import MADE, held  # noqa: F401 (a fixture)
@@ -160,6 +160,15 @@ def test_a_shock_through_a_map_of_another_level_is_a_look_and_a_rigid_one_is_not
     (level,) = [each for each in found(step) if each.kind == 'map_level_not_the_shocks']
     assert level.severity == 'look' and not level.person_only
     assert 'a lab run, Fine FRFs' in level.details['sheet'] and level.record_name == 'Shock 1'
+    # a run that says it is simulated is called so
+    service['Fine FRFs'].source = SIM
+    done(service, 'make_component_map', **{**MADE, 'frfs': 'Fine FRFs', 'name': 'Of Simulated',
+                                           'bands': 'measured'})
+    done(service, 'start_derivation', environment='Service', event='Release', name='Again')
+    done(service, 'map_to_component', source='Shock 1', map='Of Simulated', derivation='Again')
+    (level,) = [each for each in found(service['Again'].steps[-1])
+                if each.kind == 'map_level_not_the_shocks']
+    assert 'a simulated lab run, Fine FRFs' in level.details['sheet']
     # random with tones is no shock, though its record has a marked window
     done(service, 'make_component_map', **{**MADE, 'name': 'Body', 'geometry': 'Bar', 'bands': 'rigid'})
     done(service, 'start_derivation', environment='Service', event='Release', name='By Hand')

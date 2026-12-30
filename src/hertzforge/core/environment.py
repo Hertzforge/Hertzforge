@@ -256,6 +256,18 @@ def by_a_map(how: str) -> bool:
     return how.startswith(ROUTE_MARKS)
 
 
+def of_a_model(how: str) -> bool | None:
+    """Whether a map to a component, in the words of `how_mapped`, put a model's own numbers in the
+    record: by a model's FRFs or a model's shapes in any band. None where the shapes of a band do
+    not say whose they are. The other routes rest on measurement, on geometry or on what was
+    stated, and carry what the record holds."""
+    said = routes_said(how)
+    if any(words in each for each in said for words in ("a model's FRFs", '(model shapes)')):
+        return True
+    return None if any('(shapes of no stated origin)' in each or each.startswith(EXPANDED)
+                       for each in said) else False
+
+
 def routes_said(how: str) -> list[str]:
     """The words of each route in what `how_mapped` or a mark says, one to a band."""
     return re.split(f', (?={"|".join(ROUTE_MARKS)})', how)
