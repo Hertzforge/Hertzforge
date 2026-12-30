@@ -58,6 +58,8 @@ KEEP = Param('keep', 'Make it (else show it)', 'boolean', default=False)
 
 #: what is done with a record
 NEW, AGAIN, STANDS, LEFT, CANNOT = 'Map', 'Map again', 'As it is', 'Left', 'Cannot be mapped'
+#: a lab test of the system, which checks a map: nothing is to be done with it
+NOT_ONE = 'Not mapped'
 #: the rule of the order, as the form says it
 _ORDER = ('Map first, then derive: each record is mapped, and the statistics are taken at the '
           'component')
@@ -179,8 +181,10 @@ def _line(project: Any, held: cm.ComponentMap, by: str, own: str, event: str,
           source: Mapping[str, Any], came: tuple[str, list[str]], mine: Mapping[str, Any] | None,
           passed: set[str], there: str, tried: bool, kind: str) -> _Line:
     record = source['object']
+    if source['class'] == 'lab':
+        return _Line(event, record, NOT_ONE, why='A lab test checks a map, and is not a field record')
     if source['class'] != 'field':
-        kind = {'lab': 'A lab test checks a map', 'model': 'A model\'s result is no record',
+        kind = {'model': 'A model\'s result is no record',
                 'table': 'A table holds no cross spectra'}[source['class']]
         return _Line(event, record, CANNOT, why=f'{kind}, and is not a field record')
     line = _Line(event, record, CANNOT, product=mine['object'] if mine else '')
@@ -556,7 +560,7 @@ def _empty(project: Any, system: str, lines: Sequence[_Line]) -> list[dict]:
     """The events that nothing is mapped for."""
     return [v.row('Made empty', f'{event["name"]}: none of its records can be mapped, and it is '
                   'made with no source', None, 'warn') for event in project[system].events
-            if not any(each.event == event['name'] and each.done != CANNOT for each in lines)]
+            if not any(each.event == event['name'] and each.done not in (CANNOT, NOT_ONE) for each in lines)]
 
 
 def _heading(project: Any, system: str, by: str) -> list[dict]:
@@ -600,7 +604,7 @@ def _shown(project: Any, system: str, by: str, own: str, name: str) -> list[dict
 
 def _none(lines: Sequence[_Line], system: str) -> None:
     """Refuse where there is no number to give: no record can be mapped."""
-    if any(each.done != CANNOT for each in lines):
+    if any(each.done not in (CANNOT, NOT_ONE) for each in lines):
         return
     why = '; '.join(f'{each.event}, {each.record}: {each.why}' for each in lines[:6])
     more = f'; and {count_of(len(lines) - 6, "other")}' if len(lines) > 6 else ''

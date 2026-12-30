@@ -165,8 +165,23 @@ def test_what_cannot_be_mapped_is_listed_with_what_to_do_and_the_rest_go_ahead(s
     assert raw['What Is Done'] == 'Cannot be mapped' and 'compute its cross spectra' in raw[
         'Why, or What to Do']
     assert '3X+' in held['Climb', 'Short']['Why, or What to Do']
-    assert 'is not a field record' in held['Cruise', 'Bench']['Why, or What to Do']
     assert 'Descent: none of its records can be mapped' in said.said
+    # the lab test is not meant to be mapped: it is in the table, and no warning counts it
+    bench = held['Cruise', 'Bench']
+    assert bench['What Is Done'] == 'Not mapped' and 'is not a field record' in bench['Why, or What to Do']
+    cannot = sum(each['What Is Done'] == 'Cannot be mapped' for each in held.values())
+    (row,) = [each for view in said.views for each in view.get('rows', ())
+              if isinstance(each, dict) and each.get('label') == 'Cannot be mapped']
+    assert cannot == 3 and row['value'].startswith('3 records')
+
+
+def test_an_event_of_lab_tests_alone_is_refused_since_no_field_record_can_be_mapped(system):
+    done(system, 'new_environment', title='Bay', name='Bay')
+    done(system, 'add_environment_event', environment='Bay', event='Test', kind='random', duration_s=60.0,
+         occurrences=1)
+    done(system, 'add_environment_source', environment='Bay', event='Test', source='Bench', source_class='lab')
+    said = ask(system, DERIVE, environment='Bay', map='Map', keep=True)
+    assert said.kind == 'refused' and 'A lab test checks a map' in said.said
 
 
 def test_it_is_shown_before_anything_is_made_and_the_run_does_what_was_shown(system):
@@ -211,7 +226,7 @@ def test_it_is_held_by_a_file_and_follows_a_rename(system, tmp_path):
     assert back[OWN].event('Climb')['original']['event'] == 'Ascent'
     assert sources(back, 'Cruise')['Second']['mapped']['map'] == 'Way'
     said = derive(back, environment='Service', map='Way')
-    assert {each['What Is Done'] for each in rows(said)} == {'As it is', 'Cannot be mapped'}
+    assert {each['What Is Done'] for each in rows(said)} == {'As it is', 'Cannot be mapped', 'Not mapped'}
     back.rename('Box', 'Unit')
     assert back[OWN].rests_on['component']['name'] == 'Unit'
 
