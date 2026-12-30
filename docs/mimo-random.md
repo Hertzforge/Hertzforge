@@ -335,7 +335,10 @@ MIMO laws are listed apart, and a single-output law is refused here.
   The two limits change the drive a little, and the line's drive is then scaled down if the change
   would raise a predicted response. A drive direction the drive does not excite on a line keeps the
   FRF it had. A law that corrects its drive from the measured error starts from the updated FRF each
-  loop and then applies its correction. The controller itself keeps identification's FRF for its
+  loop and then applies its correction. The closed-loop pseudo-inverse and the laws that share its
+  loop correct by the difference between the response measured and the response the updated FRF
+  predicts for the drive that was on, so they do not raise the drive against the two limits. The
+  controller itself keeps identification's FRF for its
   own limits and predictions, and that is the FRF the Drives and FRF page shows during the run.
 
   An imported law can be run with Update only if it measures the FRF from the loops' spectra; the

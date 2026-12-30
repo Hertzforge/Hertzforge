@@ -744,7 +744,7 @@ MIMO_SETUP = {
     'backend': {'kind': 'sim'},
 }
 
-MIMO_LAW_REF = {'id': 'pinv_closed', 'name': 'pseudo-inverse, closed loop', 'version': '1.2.0',
+MIMO_LAW_REF = {'id': 'pinv_closed', 'name': 'pseudo-inverse, closed loop', 'version': '1.3.0',
                 'sha256': None}
 
 MIMO_SHAPE = {'controls': 2, 'drives': 2, 'space': 'physical', 'dofs': None, 'shape': 'square',
@@ -806,7 +806,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
      'world': 'mimo',
      'builtin': True,
      'name': 'pseudo-inverse, closed loop',
-     'version': '1.2.0',
+     'version': '1.3.0',
      'author': 'Hertzforge',
      'summary': 'Starts from the regularized pseudo-inverse drive, then each loop corrects a '
                 "lower-triangular factor of the reference from the measured error (Smallwood's "

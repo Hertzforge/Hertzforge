@@ -80,11 +80,15 @@ def said_in(value, within=''):
             yield from said_in(each, within)
 
 
+#: the start of a record's checksum, as a sheet prints it: `6019309744e0` is no number
+DIGEST = re.compile(r'`[0-9a-f]{12}`')
+
+
 def faults(words, names=()):
     """The bad patterns in the words, each with what it was found in."""
     found = []
     for text in words:
-        read = text
+        read = DIGEST.sub('it', text)
         for name in sorted(names, key=len, reverse=True):
             read = read.replace(name, 'it')
         for fault, pattern in BAD.items():
@@ -108,6 +112,12 @@ def of_the_record(project):
             yield from (each.words, each.action, each.effect)
     for block in told.derivation_blocks(project):
         yield from said_in(str(block.get('text', '')).splitlines())
+
+
+def test_the_start_of_a_checksum_is_not_read_as_a_number():
+    """Some checksums are digits about one e, and those must not fail the wording by chance."""
+    assert faults(['Its record begins `6019309744e0`.']) == []
+    assert [fault for fault, *_ in faults(['It is `6e0` over 6019309744e0 cycles.'])] == ['an exponent']
 
 
 @pytest.mark.parametrize('op', sorted(OPERATIONS))
@@ -217,7 +227,7 @@ def more_faults(words, names, units, exact=()):
     for text in dict.fromkeys(words):
         if SEAL.search(text):
             continue
-        read = text
+        read = DIGEST.sub('it', text)
         for name in names:
             read = read.replace(name, 'it')
         plain = read
