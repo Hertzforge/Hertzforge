@@ -98,6 +98,22 @@ def test_equal_coherent_motion_in_three_axes_is_4p8_db_over_each_along_its_direc
         assert each.coherence == pytest.approx(0.0, abs=1e-12)
 
 
+def test_the_strongest_direction_is_one_real_direction_for_the_whole_band():
+    """Two axes a quarter turn apart go round, and no direction is over either. Nor is one where X moves
+    on every other line and Y on those between."""
+    for each in sa.left_out(moving(X=1.0, Y=1.0j)):
+        assert each.strongest_db == pytest.approx(0.0, abs=1e-9)
+        assert each.coherence == pytest.approx(1.0)
+    turns = np.zeros((LINES.size, 6, 6))
+    turns[::2, 0, 0] = turns[1::2, 1, 1] = 1.0
+    apart = sa.Interface.from_motions(LINES, turns, tc.MOTIONS, SQUARE)
+    for each in sa.left_out(apart):
+        assert each.strongest_db == pytest.approx(0.0, abs=1e-9)
+    # an eighth of a turn apart: the largest of 1 and 1 +- cos 45 degrees, by hand
+    (first, *_rest) = sa.left_out(moving(X=1.0, Y=np.exp(0.25j * np.pi)))
+    assert first.strongest_db == pytest.approx(10.0 * np.log10(1.0 + np.cos(np.pi / 4)))
+
+
 def test_points_that_move_against_each_other_have_nothing_a_rigid_motion_holds():
     # two points on the X axis, one going out as the other does: no rigid motion stretches the line
     apart = at_points({'A': (0.3, 0.0, 0.0), 'B': (-0.3, 0.0, 0.0)}, [1, 0, 0, -1, 0, 0])

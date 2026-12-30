@@ -418,9 +418,10 @@ def left_out(held: Interface, rigid_by_map: Sequence[tuple[float, float]] = ()) 
 
     A share is of power summed over the band. The rotations' is of the sum of what the rotations do
     alone and what the translations do alone, which is the points' whole motion where the reference
-    point is their center. The strongest direction is the largest eigenvalue of the translations'
-    3 x 3 matrix: for equal and fully coherent motion in three axes it is 3 times the level of each,
-    10 log10(3) = 4.8 dB.
+    point is their center. The strongest direction is the largest eigenvalue of the real part of the
+    translations' 3 x 3 matrix summed over the band: for equal and fully coherent motion in phase in
+    three axes it is 3 times the level of each, 10 log10(3) = 4.8 dB, and for two axes a quarter turn
+    apart it is no more than either.
     """
     f, widths = held.frequencies, _widths(held.frequencies)
     turned, moved, bent = held.rotations_share(), held.translations(), held.not_rigid()
@@ -441,7 +442,8 @@ def _together(s: np.ndarray, widths: np.ndarray
     levels = own.T @ widths
     if not levels.max() > 0:
         return None, None, None
-    along = np.maximum(np.linalg.eigvalsh(s)[:, -1], 0.0) @ widths
+    # along a direction n the level is n' Re(S) n, and one direction holds for the whole band
+    along = np.linalg.eigvalsh(np.einsum('kij,k->ij', np.real(s), widths))[-1]
     found = []
     for i, j in ((0, 1), (0, 2), (1, 2)):
         both = own[:, i] * own[:, j]

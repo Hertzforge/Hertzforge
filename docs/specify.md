@@ -1797,7 +1797,7 @@ none has a pass:
 | Line | What It Says |
 |---|---|
 | Rotations | The share of the interface points' power that the three rotations carry: what they do alone, over that and what the translations do alone |
-| Axes run apart | The largest coherence between two of the translations, and how far the motion along its strongest direction is above the largest single-axis level. For equal and fully coherent motion in three axes that is 10 log10(3) = 4.8 dB |
+| Axes run apart | The largest coherence between two of the translations, and how far the motion along its strongest direction, one direction for the whole band, is above the largest single-axis level. For equal and fully coherent motion in phase in three axes that is 10 log10(3) = 4.8 dB. Two axes a quarter turn apart go round, and no direction is over either |
 | Not rigid | The share of the interface's motion no rigid motion holds. Not known where the record is six motions, where the points have no more channels than rigid motions, and in a band a rigid-body map reached |
 | Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed here: it takes the component on its fixture, and is done at Check. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |
 
