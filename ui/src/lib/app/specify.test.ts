@@ -589,6 +589,65 @@ describe('from one form or derivation to another', () => {
 	});
 });
 
+describe('a component in the Specify workspace', () => {
+	const history = (name: string) => ({ name, kind: 'time_history', records: 3, groups: [] });
+	const matrix = (name: string) => ({ ...psd(name), records: 9 });
+	const RECORDS = { name: 'records', label: 'Field records', type: 'string', multiline: true, default: '' };
+	const form = (id: string, ...params: unknown[]) => ({ id: `project.${id}`, title: id, params });
+	const became = (...rows: string[][]) => STAGES.map((view) => ((view as { columns: string[] }).columns[1] === 'Of' ? table(['Object', 'Of', 'Class', 'Step'], ...rows) : view));
+
+	it('offers the matrices of the field to hold a map against, with no time history and no run of the lab', async () => {
+		const forms = ['make_component_map', 'check_component_map'].map((id) => form(id, RECORDS));
+		const { app, s } = await make(project(life, history('Flight 1'), history('Flight 2'), matrix('Field CPSDs'), matrix('Lab CPSDs'), psd('Model'), record('Record')), undefined, became(['Field CPSDs', 'Flight 1', 'field', '1'], ['Lab CPSDs', 'Flight 2', 'lab', '1']));
+		app.catalog = { operations: [...ops, ...forms] } as never;
+		for (const each of forms) {
+			s.openOp(each.id);
+			expect(s.choices.records).toMatchObject({ heading: 'Field matrices of the event', options: [{ value: 'Field CPSDs' }] });
+		}
+	});
+
+	it('offers no time history where records are asked for by their numbers', async () => {
+		const DAMAGE = form('damage_test', { ...RECORDS, label: 'Their record numbers, a line each' });
+		const { app, s } = await make(project(life, history('Flight 1'), record('Record')));
+		app.catalog = { operations: [...ops, DAMAGE] } as never;
+		s.openOp(DAMAGE.id);
+		expect(s.choices.records).toBeUndefined();
+	});
+
+	it('maps a time history of any number of records, and no spectrum without its cross terms', async () => {
+		const APPLY = form('map_to_component', enumOf('source', 'objects:psd|time_history', { label: 'Field matrix or time history, at the gauges' }), { name: 'more', label: 'And these', type: 'string', default: '' });
+		const { app, s } = await make(project(life, history('Flight 1'), matrix('Flight 2'), { ...psd('Model'), records: 3 }, record('Record')));
+		app.catalog = { operations: [...ops, APPLY] } as never;
+		s.openOp(APPLY.id);
+		expect(s.readable.map((each) => each.object)).toEqual(['Flight 1', 'Flight 2']);
+		expect(s.readsHistories).toBe(true);
+	});
+
+	it('says what stood of a source of the event, and lists no other object', async () => {
+		const STOOD = form('state_stood', enumOf('source', 'objects:psd'));
+		const { app, s } = await make(project(...FULL, record('Record')));
+		app.catalog = { operations: [...ops, STOOD] } as never;
+		s.openOp(STOOD.id);
+		expect(s.formParams[0].options?.map((o) => o.value)).toEqual(['Flight 1', 'Flight 2', 'Model']);
+	});
+
+	it('stays on what is said of the component at Sources, and goes to Combine once its records are mapped', async () => {
+		const DECLARE = form('declare_component', { name: 'name', label: 'Name', type: 'string', default: '' });
+		const MAPPED = form('derive_for_component', ENVIRONMENT);
+		const stages = STAGES.map((view, i) => (i ? view : table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'Done', '', 'project.add_environment_source, project.declare_component, project.derive_for_component', ''], ['Combine', 'Not started', '', `${DERIVE}, project.derive_single_axis`, ''])));
+		const before = [...FULL, record('Record')];
+		const { app, s } = await make(project(...before), (sent) => ({ views: [], project: project(...before, sent.op === MAPPED.id ? { ...life, name: 'Life at Box' } : { name: 'Box', kind: 'component', groups: [] }) }), stages);
+		app.catalog = { operations: [...ops, DECLARE, MAPPED] } as never;
+		s.pickStage(0);
+		s.openOp(DECLARE.id, { name: 'Box' });
+		await s.run();
+		expect([s.runError, s.opId]).toEqual([null, DECLARE.id]);
+		s.openOp(MAPPED.id);
+		await s.run();
+		expect([s.runError, s.environment?.name, s.stages[s.stage].name]).toEqual([null, 'Life at Box', 'Combine']);
+	});
+});
+
 describe('the Specify workspace', () => {
 	it('sends a derivation only the values a person changed, on the sources measured', async () => {
 		// `test_environment_ops.py` runs these params and reads who chose each off the record

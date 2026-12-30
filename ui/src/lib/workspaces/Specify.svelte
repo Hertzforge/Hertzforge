@@ -491,7 +491,7 @@
 	}
 
 	/** What the sources ticked are to the form: one form for every matrix ticked, where it reads matrices one by one. */
-	const legend = $derived(s.readsMatrices ? 'Matrices read, all by this one form' : 'Sources read');
+	const legend = $derived(s.readsMatrices && !s.readsHistories ? 'Matrices read, all by this one form' : 'Sources read');
 	/** The issued specification whose tests are listed. */
 	let testsOf = $state<string | null>(null);
 

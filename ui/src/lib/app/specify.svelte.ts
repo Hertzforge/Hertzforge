@@ -96,6 +96,13 @@ const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
+const STOOD = 'project.state_stood';
+const DERIVE_COMPONENT = 'project.derive_for_component';
+const SINGLE_AXIS = 'project.derive_single_axis';
+/** What is said of a component at Sources, one after another: the form stays, for the next record or the next map. */
+const OF_COMPONENT = new Set(['project.declare_component', STOOD, 'project.declare_region', 'project.make_component_map', 'project.check_component_map']);
+/** The forms whose `records` are matrices of the field, and not time histories. */
+const HOLD_AGAINST_FIELD = new Set(['project.make_component_map', 'project.check_component_map']);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
@@ -508,6 +515,12 @@ export class SpecifyState {
 		return this.readsSeveral && /matri/i.test(this.op?.params.find((p) => p.name === 'source')?.label ?? '');
 	}
 
+	/** The form reads time histories as well as matrices: a map takes either. */
+	get readsHistories(): boolean {
+		const source = this.op?.params.find((p) => p.name === 'source');
+		return !!source && objectKinds(source).includes('time_history');
+	}
+
 	/** The event's sources, and what Screen and Reduce made of them, that the operation can read. */
 	get readable(): LifeEvent['sources'] {
 		const kinds = this.op?.params.find((p) => p.name === 'source');
@@ -518,7 +531,7 @@ export class SpecifyState {
 			return of && b.object !== b.of ? [{ ...of, object: b.object }] : [];
 		});
 		// what a step made can be a source of the event in its own right too: it is read once
-		const reads = (object: ProjectObject | undefined) => !!object && taken.includes(object.kind) && (!this.readsMatrices || object.records === undefined || this.isMatrix(object));
+		const reads = (object: ProjectObject | undefined) => !!object && taken.includes(object.kind) && (!this.readsMatrices || object.records === undefined || object.kind === 'time_history' || this.isMatrix(object));
 		return [...sources, ...made.filter((m) => !sources.some((s) => s.object === m.object))].filter((s) => reads(this.objects.find((o) => o.name === s.object)));
 	}
 
@@ -674,7 +687,7 @@ export class SpecifyState {
 	/** A name that has to be one the event or its derivation holds, as a choice of those. */
 	private byName(p: ParamDescriptor): ParamDescriptor {
 		const list = (names: string[]) => ({ ...p, type: 'enum' as const, options: names.map((name) => ({ value: name, label: name })) });
-		if ((this.opId === REMOVE_SOURCE && p.name === 'name') || (this.opId === CHANGED_SOURCE && p.name === 'source')) return list((this.event?.sources ?? []).map((each) => each.object));
+		if ((this.opId === REMOVE_SOURCE && p.name === 'name') || ([CHANGED_SOURCE, STOOD].includes(this.opId ?? '') && p.name === 'source')) return list((this.event?.sources ?? []).map((each) => each.object));
 		if (this.opId === SET_ORIGIN && p.name === 'name') return list((this.event?.sources ?? []).map((each) => each.object).filter((name) => this.saysNoOrigin(name)));
 		// a revision is not compared with itself
 		if (this.opId === COMPARE && p.name === 'before') return { ...p, options: p.options?.filter((o) => o.value !== this.values.revision).map((o) => (o.value === '' ? { ...o, label: 'The revision before it' } : o)) };
@@ -725,8 +738,11 @@ export class SpecifyState {
 			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Sources of the event, and what was made of them', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
-				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
-				if (held.length) out.records = { many: true, heading: 'Time histories of the event', options: held.map((name) => ({ value: name, label: name })) };
+				const matrices = HOLD_AGAINST_FIELD.has(this.opId ?? '');
+				// a run of the lab test is not the field the map is held against
+				const from = [...(this.event?.sources ?? []), ...this.read.became].filter((each) => !matrices || each.class !== 'lab');
+				const held = [...new Set(from.map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && (matrices ? this.isMatrix(o) : !/record numbers/i.test(p.label) && o.kind === 'time_history')));
+				if (held.length) out.records = { many: true, heading: matrices ? 'Field matrices of the event' : 'Time histories of the event', options: held.map((name) => ({ value: name, label: name })) };
 			} else if ((p.name === 'records' || p.name === 'source_records') && read.length) out[p.name] = { many: true, heading: `Records of ${read[0].name}`, options: read[0].records.map((one) => ({ value: String(one.number), label: one.label })) };
 		}
 		return out;
@@ -2616,7 +2632,7 @@ export class SpecifyState {
 			}
 			// the form keeps what it was run with, on the same objects, so Apply again is the same step
 			// again; at Sources it opens on what the event still lacks, and past an issue on what is next
-			if (op.id === ACCEPT || op.id === ISSUE || (this.stage === 0 && res.project && JSON.stringify(res.project.objects) !== JSON.stringify(this.objects))) this.opId = null;
+			if (op.id === ACCEPT || op.id === ISSUE || (this.stage === 0 && !OF_COMPONENT.has(op.id) && res.project && JSON.stringify(res.project.objects) !== JSON.stringify(this.objects))) this.opId = null;
 			else if (this.op === op) this.held = new Set(this.formParams.map((p) => p.name));
 			const anew = EACH_TIME[op.id];
 			if (anew && this.op === op) {
@@ -2634,6 +2650,9 @@ export class SpecifyState {
 			this.byStage = false;
 			const screen = op.id === START ? this.stages.findIndex((each) => each.operations.includes(SCREEN_DATA) || each.name === 'Screen') : -1;
 			if (screen > 0) [this.stage, this.opId] = [screen, null];
+			// the component's own environment has its records mapped already: what is next is the limit over them
+			const combine = op.id === DERIVE_COMPONENT && life ? this.stages.findIndex((each) => each.operations.includes(SINGLE_AXIS)) : -1;
+			if (combine > 0) [this.stage, this.opId] = [combine, null];
 			if (res.project) this.app.project.apply(res.project);
 			else void this.refresh();
 			if (renamed) this.app.project.clickObject(renamed, this.objects.map((o) => o.name));

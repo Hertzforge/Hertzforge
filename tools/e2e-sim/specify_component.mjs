@@ -175,6 +175,14 @@ try {
 		await idle();
 		return text('specify-result');
 	};
+	/** Take every field matrix the form offers, from the choices under it: no run of the lab, no time history. */
+	const offeredMatrices = async () => {
+		const choices = tid('param-records-choices');
+		if (!(await choices.evaluate((el) => el.open))) await choices.locator('summary').click();
+		await tid('param-records-all').click();
+		const held = (await tid('param-records').inputValue()).split('\n');
+		check('the field matrices are offered, and nothing else', held.join() === matrices.filter((each) => each.startsWith('Flight')).join(), held.join());
+	};
 	const applied = (title) => pressed('specify-apply', title);
 	const previewed = (title) => pressed('specify-preview', title);
 
@@ -210,8 +218,9 @@ try {
 
 	// ---- 2 ----
 	await open('Make Map to Component');
-	const map = { name: 'Box to Bench', component: 'Bench', region: 'Box Gauges', geometry: 'Box', give: 'interface_points', shapes: 'Model Shapes', shapes_of: 'model', nearest: 8, frfs: 'Lab Run 1 H1 FRFs', records: matrices.join('\n') };
+	const map = { name: 'Box to Bench', component: 'Bench', region: 'Box Gauges', geometry: 'Box', give: 'interface_points', shapes: 'Model Shapes', shapes_of: 'model', nearest: 8, frfs: 'Lab Run 1 H1 FRFs' };
 	await filled(map);
+	await offeredMatrices();
 	await pictured('map_form');
 	const shown = await previewed('Make Map to Component');
 	check('before it is made, what each band could use is shown', /Suggested/.test(shown), shown.slice(0, 200));
@@ -223,7 +232,8 @@ try {
 	await pictured('map_made');
 
 	await open('Check Map Against the Lab Test');
-	await filled({ map: 'Box to Bench', against: 'Lab Run 2', fitted_on: 'Lab Run 1 CPSDs', records: matrices.join('\n') });
+	await filled({ map: 'Box to Bench', against: 'Lab Run 2', fitted_on: 'Lab Run 1 CPSDs' });
+	await offeredMatrices();
 	await pictured('check_form');
 	const checked = await applied('Check Map Against the Lab Test');
 	check('the check gives its error by band', /By Band/.test(checked), checked.slice(0, 200));

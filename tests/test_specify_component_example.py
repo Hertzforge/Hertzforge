@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from hertzforge.core.data import SIM
+from hertzforge.figure import reading_views
 from hertzforge.report import derivation as told
 from hertzforge.report import from_system, sheet_lists, system_lines
 
@@ -66,6 +67,17 @@ def test_one_axis_is_issued_from_the_flights_and_every_number_is_marked_simulate
     final = project[results['final']]
     assert list(final.response_dof) == ['Z+']
     assert final.abscissa[0] == 20.0 and final.abscissa[-1] == 1000.0
+
+
+def test_a_map_opens_on_the_matrix_of_each_record_and_not_on_the_record_it_was_reduced_from(one_axis):
+    example, session, _results = one_axis
+    views = reading_views('project.derivation_stages', session.project,
+                          derivation=example.made_up.REDUCED)
+    ticked = {row[0]: row[1].split('\n') for each in views if each['view'] == 'table'
+              and [str(column) for column in each['columns']] == ['Operation', 'Sources'] for row in each['rows']}
+    reduced = {f'{name} Screened CPSDs' for name in (*example.made_up.FLIGHTS, example.made_up.FIRST_RUN)}
+    for operation in ('map_to_component', 'expand_field'):
+        assert set(ticked[f'project.{operation}']) == {*reduced, example.made_up.LAB}, operation
 
 
 def test_the_map_of_one_axis_was_checked_by_the_operation_and_is_near_the_motion_there(one_axis):
