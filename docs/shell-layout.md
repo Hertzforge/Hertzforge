@@ -73,6 +73,10 @@ person had it when the screen is left. A pane the person opens there stays open 
 of this is stored. The project pane folds this way while a run screen is on show, and the Summary where
 the channel table beside it would be cut short.
 
+What a person must read before a run is never only in a pane that folds by itself. The Summary's strip
+counts the errors, and anything else that keeps a test from running is said above the setup's sections,
+as Model Finder says that it runs only on the simulator.
+
 ## The room a screen has
 
 The panes take their width from the workspace, so the width of the window says little about the room a
