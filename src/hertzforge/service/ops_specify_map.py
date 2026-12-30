@@ -1179,6 +1179,48 @@ def _map_rows(made: cm.ComponentMap) -> list[dict]:
           for each in made.bands if (said := made.past(each)))]
 
 
+def map_views(project: Any, name: str) -> list[dict]:
+    """A saved map to look at: its bands, each last check of it, the share of each field record that
+    is still in the project, and what stood in the component's place."""
+    from .ops_specify_component import _component_views
+    from .ops_specify_map_check import _tables
+
+    held: cm.ComponentMap = project[name]
+    role = held.read('component')
+    of = role['name'] if role else ''
+    changed = held.changed_since(project)
+    rows = [*([v.row('Component', of, None, 'info')] if of else ()), *_map_rows(held),
+            *([v.row('Changed since it was made', ', '.join(changed), None, 'warn')] if changed else ())]
+    checks = []
+    for lab, check in {each['with']['name']: each for each in held.checks}.items():
+        rows += [v.row(f'Checked against {lab}', check['verdict'], None,
+                       'pass' if check['status'] == 'passed' else 'warn'),
+                 v.row('What that check rests on', check['rests_on'], None,
+                       'warn' if check['own_data'] or check['chosen_on_it'] else 'info')]
+        checks += [{**each, 'title': f'Against {lab}: {each["title"]}'} for each in _tables(check)
+                   if each['title'] == 'By Band']
+    if not held.checks:
+        rows.append(v.row('Checked', 'Not checked against a lab test', None, 'warn'))
+    stood = [each for each in _component_views(project, of) if each['view'] == 'table'] \
+        if of in project else []
+    return [v.reading(name, rows), _band_table(held), *checks, *_share_table(_shares_held(project, held)),
+            *stood]
+
+
+def _shares_held(project: Any, held: cm.ComponentMap) -> dict[str, list[dict[str, Any]]]:
+    """The share of each field matrix a map was made with, those that are in the project and have
+    every gauge it reads."""
+    from .ops_specify_map_check import _read
+
+    out = {}
+    for name in mimo._named_once(mimo._lines(str(held.made_with.get('records') or ''))):
+        if name in project:
+            field = _read(project, name, 'records')
+            if set(held.inputs) <= set(field.dofs):
+                out[name] = held.shares(field.f, field.at(held.inputs))
+    return out
+
+
 def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.make_component_map`: the routes for these gauges and, with bands typed, the map."""
     agent = acting.agent()

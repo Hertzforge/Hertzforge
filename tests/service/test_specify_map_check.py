@@ -12,6 +12,7 @@ from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.environment import how_mapped
 from hertzforge.core.geometry import Geometry
+from hertzforge.service import show
 
 from .specify_clients import Client
 from .specify_states import RECORD, ask, done, state
@@ -245,6 +246,22 @@ def test_a_check_is_held_by_the_map_through_a_file_and_a_rename(feet):
         ComponentMap.from_dict(odd, held.arrays())
     feet.rename('Bends', 'Shaker Run')
     assert feet['Two'].checks[0]['with']['name'] == 'Shaker Run'
+
+
+def test_a_saved_map_opens_with_its_bands_and_its_last_check_against_each_lab_test(feet):
+    def opened():
+        views, notes = show._alone(feet, 'Two', [])
+        assert not notes
+        return {each['title']: each['rows'] for each in views}
+    rows = {row['label']: row['value'] for row in opened()['Two']}
+    assert rows['Checked'] == 'Not checked against a lab test' and rows['Component'] == 'Box'
+    assert [row[:2] for row in opened()['Bands']] == [['20 to 100 Hz', 'Rigid body'], ['100 to 200 Hz', 'Rigid body']]
+    checked(feet, against=bends(feet, 2.0))
+    held = opened()
+    assert [row[-1] for row in held['Against Bends: By Band']] == [
+        {True: 'Yes', False: 'No'}[each['holds']] for each in feet['Two'].checks[-1]['bands']]
+    rows = {row['label']: row['value'] for row in held['Two']}
+    assert '6.02 dB at 4Z+' in rows['Checked against Bends'] and 'Checked' not in rows
 
 
 def test_what_a_check_found_goes_with_the_map_and_stops_nothing(feet):

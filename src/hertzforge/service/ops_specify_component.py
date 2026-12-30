@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from hertzforge.core.component import STOOD, STOOD_SAID, Component, place_of
+from hertzforge.core.component import STOOD, STOOD_SAID, Component, Region, place_of
 from hertzforge.core.environment import Environment
 from hertzforge.core.wording import count_of, when_said
 
@@ -62,8 +62,11 @@ def _points(text: str, geometry: str, param: Param) -> list[dict[str, Any]]:
 
 
 def _place(project: Any, point: Mapping[str, Any]) -> str:
-    """Where a point of a component is, in words."""
-    at = _at(place_of(point, project), _in_meters(project, [point]))
+    """Where a point of a component is, in words; that its node is gone, where it is."""
+    try:
+        at = _at(place_of(point, project), _in_meters(project, [point]))
+    except ValueError as error:
+        return f'Not placed: {error}'
     return at if 'xyz' in point else f'Node {point["node"]} of {point["geometry"]}, {at}'
 
 
@@ -83,8 +86,11 @@ def _component_views(project: Any, name: str) -> list[dict]:
     """A component as its project holds it: its points and what is not known of it, and what stood
     in its place."""
     held: Component = project[name]
-    middle = '' if held.reference is not None or not held.interface else ', ' + _at(
-        held.reference_point(project), _in_meters(project, held.interface))
+    try:
+        middle = '' if held.reference is not None or not held.interface else ', ' + _at(
+            held.reference_point(project), _in_meters(project, held.interface))
+    except ValueError:      # a point that is not placed, which its own row says
+        middle = ''
     rows = [
         *([v.row('Title', held.title, None, 'info')] if held.title else ()),
         *(v.row(f'Interface: {each["label"]}', _place(project, each), None, 'info')
@@ -182,15 +188,20 @@ def declare_region(project: Any, params: dict[str, Any]) -> list[dict]:
         raise bad_request('a region names at least one channel', of_param('channels'))
     with core_refusals():
         added = project.new_region(params['name'].strip(), channels, params['notes'])
-    region = project[added]
+    return _region_views(project, added, params['source'])
+
+
+def _region_views(project: Any, name: str, source: str = '') -> list[dict]:
+    """A region as its project holds it: its channels, and which of them a `source` has."""
+    region: Region = project[name]
     rows = [v.row('Channels', count_of(len(region.channels), 'channel'), None, 'info'),
             v.row('Named', ', '.join(region.channels), None, 'info'),
             *([v.row('Notes', region.notes, None, 'info')] if region.notes else ())]
-    if params['source']:
-        found = region.select(project[params['source']], params['source'])
-        rows.append(v.row(f'In {params["source"]}', found.said or 'Every channel of the region',
+    if source:
+        found = region.select(project[source], source)
+        rows.append(v.row(f'In {source}', found.said or 'Every channel of the region',
                           None, 'warn' if found.missing else 'info'))
-    return [v.reading(added, rows)]
+    return [v.reading(name, rows)]
 
 
 OPERATIONS = all_whole((

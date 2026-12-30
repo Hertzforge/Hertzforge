@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core.environment import content_hash
-from hertzforge.service import typed_units
+from hertzforge.service import show, typed_units
 from hertzforge.service.protocol import ProtocolError
 
 from .specify_states import ask, done, state
@@ -118,6 +118,30 @@ def test_a_field_is_mapped_from_the_gauges_of_its_region(field):  # noqa: F811
     step = last(field)
     assert [each['name'] for each in step['reads']][-1] == 'Skin'
     assert step['quality'][0]['channels'] == gauges[:-2]
+
+
+def test_a_component_and_a_region_picked_in_the_tree_show_what_they_hold():
+    project, _names = state('component')
+    done(project, 'state_stood', source='Flight 1', stood='component', component='Box',
+         environment='Life', event='Cruise')
+    project.new_region('Face', ['1X+', '2Z+'], 'the near side')
+    views, notes = show._alone(project, 'Box', [])
+    said = {row['label']: str(row['value']) for row in views[0]['rows']}
+    assert not notes and any(each.startswith('Interface: ') for each in said)
+    assert 'Reference point' in said and 'Mass' in said
+    assert ['Life', 'Cruise', 'Flight 1', 'the component itself'] in [row[:4] for row in views[1]['rows']]
+    (region,), notes = show._alone(project, 'Face', [])
+    assert not notes and [row['value'] for row in region['rows']] == ['2 channels', '1X+, 2Z+', 'the near side']
+
+
+def test_a_component_whose_geometry_is_gone_still_opens_and_says_so():
+    project, _names = state('table')
+    (box,) = done(project, 'declare_component', name='Box', geometry='Fixture', interface_points='Foot: 2')
+    project.remove('Fixture')
+    views, _notes = show._alone(project, box, [])
+    said = {row['label']: str(row['value']) for row in views[0]['rows']}
+    assert said['Interface: Foot'].startswith('Not placed: ')
+    assert 'not in the project' in said['Interface: Foot'], said
 
 
 def test_a_region_with_no_channel_in_the_source_is_refused_with_both_lists(table):  # noqa: F811
