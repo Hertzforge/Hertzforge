@@ -1523,6 +1523,7 @@ export type RefusalReason =
 	| 'file_changed'
 	| 'file_exists'
 	| 'format_leaves_out'
+	| 'bringing_back'
 	| 'voids_signature'
 	| 'bad_params'
 	| 'not_controller'

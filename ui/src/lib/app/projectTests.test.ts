@@ -161,6 +161,110 @@ describe('Apply Setup', () => {
 	});
 });
 
+describe('a run that ends while the connection to the analysis service is broken', () => {
+	/** A window whose service gives each connection a blank project of its own, and keeps the one of a connection that broke until the page claims it. */
+	async function broken() {
+		const w = window_();
+		const { app, project } = w;
+		const claim = { gate: Promise.resolve(), gone: false };
+		const real = project.methods['project.claim'];
+		project.methods['project.claim'] = async (params, conn) => {
+			await claim.gate;
+			return claim.gone ? { project: null } : real(params, conn);
+		};
+		const drop = () => {
+			w.set.away = true;
+			(project as unknown as { open: ProjectSummary | null }).open = null;
+		};
+		const back = () => {
+			w.set.away = false;
+			app.analysis.opens += 1;
+		};
+		back();
+		await app.project.connected();
+		await w.open();
+		const inTree = () => (app.project.summary?.tests ?? []).flatMap((t) => t.runs).filter((r) => sameFolder(r.run_folder ?? '', FOLDER)).length;
+		return { ...w, claim, drop, back, inTree };
+	}
+
+	it('is not added before the page has its project back, and then is, to that project and once', async () => {
+		const w = await broken();
+		w.live();
+		w.drop();
+		await w.end();
+		expect(w.tests.waiting.map((r) => r.state)).toEqual(['waiting']);
+		let answer = () => {};
+		w.claim.gate = new Promise((resolve) => (answer = resolve));
+		w.back();
+		// the page still shows the project of the connection before, and this one has not named itself
+		expect([w.app.project.summary?.title, w.tests.due]).toEqual(['Bracket Qual', false]);
+		await w.tests.settle();
+		const claimed = w.app.project.connected();
+		expect(w.tests.due).toBe(false);
+		await w.tests.settle();
+		expect(w.count('project.add_run')).toBe(0);
+		expect(w.tests.waiting).toHaveLength(1);
+		answer();
+		await claimed;
+		expect(w.tests.due).toBe(true);
+		await w.tests.settle();
+		await w.tests.settle();
+		expect([w.count('project.add_run'), w.inTree(), w.tests.waiting.length, w.app.project.summary?.title]).toEqual([1, 1, 0, 'Bracket Qual']);
+	});
+
+	it('holds a setup applied meanwhile for that project too', async () => {
+		const w = await broken();
+		w.drop();
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.back();
+		await w.tests.settle();
+		expect(w.count('project.apply_setup')).toBe(0);
+		await w.app.project.connected();
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.app.project.summary?.title]).toEqual([1, 'Bracket Qual']);
+	});
+
+	it('waits too when the connection breaks and comes back while its folder is being finished', async () => {
+		const w = await broken();
+		w.live();
+		const real = w.app.analysis.request.bind(w.app.analysis);
+		let claimed: Promise<void> | null = null;
+		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			const res = await real(method, params);
+			if (method === 'runs.delete' && !claimed) {
+				w.drop();
+				w.back();
+				let answer = () => {};
+				w.claim.gate = new Promise((resolve) => (answer = resolve));
+				claimed = w.app.project.connected();
+				setTimeout(answer, 5);
+			}
+			return res;
+		};
+		await w.end();
+		await claimed;
+		expect([w.count('project.add_run'), w.tests.waiting.length]).toEqual([0, 1]);
+		await w.tests.settle();
+		expect([w.count('project.add_run'), w.inTree(), w.tests.waiting.length]).toEqual([1, 1, 0]);
+	});
+
+	it('stays in the list, and out of a blank project, where the service no longer holds the one it was made in', async () => {
+		const w = await broken();
+		w.live();
+		w.drop();
+		await w.end();
+		w.claim.gone = true;
+		w.back();
+		await w.app.project.connected();
+		await w.tests.settle();
+		expect([w.count('project.add_run'), w.tests.held.length]).toEqual([0, 1]);
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.add_run'), w.inTree(), w.tests.waiting.length]).toEqual([1, 1, 0]);
+	});
+});
+
 describe('a run that ends', () => {
 	it('goes to the test it ran in, once, and nothing leaves the screen', async () => {
 		const w = window_();

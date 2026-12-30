@@ -134,6 +134,8 @@ describe('before the service has said whether a project was open', () => {
 		w.app.project.summary = null;
 		w.app.analysis.status = ready ? 'open' : 'connecting';
 		w.app.analysis.opens = ready ? 1 : 0;
+		// as `start` does before it connects
+		w.app.project.expect();
 		const claim: { answer?: (project: unknown) => void; fail?: (why: RequestError) => void } = {};
 		w.service.methods['project.claim'] = () => new Promise((resolve, reject) => ((claim.answer = (project) => resolve({ project })), (claim.fail = reject)));
 		return { ...w, claim };
@@ -147,7 +149,7 @@ describe('before the service has said whether a project was open', () => {
 			const html = page(Awaited);
 			for (const id of OFFERS) expect(html, id).not.toContain(id);
 			expect(html).not.toContain('<button');
-			expect(words(html)).toMatch(ready ? /^Looking for the project that was open here\./ : /^The analysis service is starting\./);
+			expect(words(html)).toMatch(ready ? /^Looking for the project of this page\./ : /^The analysis service is starting\./);
 			const bar = page(FileBar);
 			for (const id of ['project-new', 'project-open', 'project-import']) expect(tag(bar, id), id).toMatch(/ disabled(?=[ =>])/);
 		}
@@ -164,9 +166,9 @@ describe('before the service has said whether a project was open', () => {
 		await app.project.newProject();
 		await app.project.restore('a');
 		await app.project.dropFiles([new File(['x'], 'a.hforge')]);
-		await expect(app.project.addRun('/data/run')).rejects.toThrow(/has not said yet/);
+		void app.project.addRun('/data/run');
 		expect([verbs(), app.project.form, app.project.asking]).toEqual([['project.claim'], null, null]);
-		expect(app.project.error).toMatch(/^The analysis service has not said yet whether a project was open here\./);
+		expect(app.project.error).toMatch(/^The project of this page is still being brought back, and nothing can be opened in its place/);
 	});
 
 	it('becomes the landing page once the claim says there is none', async () => {
@@ -178,7 +180,7 @@ describe('before the service has said whether a project was open', () => {
 		service.methods['project.new'] = () => { throw new MockError('refused', 'no'); };
 		claim.answer!(null);
 		await done;
-		expect([app.project.summary, app.project.awaited, app.landing.page]).toEqual([null, false, 'landing']);
+		expect([app.project.summary, app.project.bringing, app.landing.page]).toEqual([null, null, 'landing']);
 	});
 
 	it('gives way to the project that comes back, unsaved work with it', async () => {
@@ -191,16 +193,21 @@ describe('before the service has said whether a project was open', () => {
 		expect(verbs()).not.toContain('project.new');
 	});
 
-	it.each(['timeout', 'disconnected'] as const)('takes a claim that got no answer (%s) for no answer: it starts no project, and the next connection asks again', async (code) => {
+	it('takes a claim that got no answer for no answer: it starts no project, and asks again', async () => {
 		const { app, claim, verbs } = loading();
-		const done = app.project.connected();
+		void app.project.connected();
 		await vi.waitFor(() => expect(claim.fail).toBeDefined());
-		claim.fail!({ code, message: 'no response' } as never);
-		await done;
-		expect([app.landing.page, verbs()]).toEqual(['awaited', ['project.claim']]);
+		// a service that was silent is asked again on the same connection
+		claim.fail!(new RequestError('timeout', 'no response', 'project.claim'));
+		await vi.waitFor(() => expect(verbs()).toEqual(['project.claim', 'project.claim']));
+		expect(app.landing.page).toBe('awaited');
+		// and one whose connection broke, on the next
+		claim.fail!(new RequestError('disconnected', 'gone', 'project.claim'));
+		await new Promise((resolve) => setTimeout(resolve));
+		expect([app.landing.page, app.project.bringing !== null, verbs().length]).toEqual(['awaited', true, 2]);
 		app.analysis.opens += 1;
 		void app.project.connected();
-		await vi.waitFor(() => expect(verbs()).toEqual(['project.claim', 'project.claim']));
+		await vi.waitFor(() => expect(verbs()).toEqual(['project.claim', 'project.claim', 'project.claim']));
 	});
 
 	it('keeps the project a page still shows when a claim gets no answer', async () => {
@@ -208,9 +215,20 @@ describe('before the service has said whether a project was open', () => {
 		app.project.summary = { ...service.now, title: 'Bracket', modified: true };
 		const done = app.project.connected();
 		await vi.waitFor(() => expect(claim.fail).toBeDefined());
-		claim.fail!({ code: 'timeout', message: 'no response' } as never);
+		claim.fail!(new RequestError('disconnected', 'gone', 'project.claim'));
 		await done;
 		expect([app.project.summary?.title, app.project.lost]).toEqual(['Bracket', null]);
+	});
+
+	it('has one notice of it: what the frame says of the project brought back, this page does not say again', async () => {
+		const { app, page } = loading();
+		const both = () => [words(page(Awaited)), words(page(FrameNotices))];
+		void app.project.connected();
+		expect(both()).toEqual(['Looking for the project of this page.', '']);
+		(app.project as unknown as { claim: unknown }).claim = { title: 'Survey', doing: 'Import', unsaved: true, waited: 25 };
+		const [here, frame] = both();
+		expect(here).toBe('');
+		expect(frame).toMatch(/^Survey is being brought back\. .* Go On Without It$/);
 	});
 
 	it('leaves the test screens within reach of a service that does not answer', () => {

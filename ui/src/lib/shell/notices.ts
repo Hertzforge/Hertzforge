@@ -24,3 +24,8 @@ export function latestOfEach<T extends { file: string; title: string; agent?: st
 		return !seen.has(project) && !!seen.add(project);
 	});
 }
+
+/** Whether the frame's notice says that a project is being brought back: once the service says it waits, and where it says nothing at all, after a while. */
+export function saysBringing(b: { title: string; waited: number } | null | undefined): boolean {
+	return !!b && (b.title !== '' || b.waited >= 5);
+}

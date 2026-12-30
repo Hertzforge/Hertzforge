@@ -4,14 +4,16 @@ kept for the page to claim when it connects again (`project.claim`)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 from pathlib import Path
 
 import pytest
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
-from hertzforge.service import frames, projects, server, station_saves
+from hertzforge.service import frames, projects, recovery, server, station_saves
 from hertzforge.service.server import Service, start
 
 PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
@@ -280,7 +282,7 @@ def test_a_hand_over_waits_for_the_work_in_progress_and_leaves_one_connection_on
             while not under_way.is_set():
                 await asyncio.sleep(0.01)
             claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
-            while not before.wanted:
+            while not service.claims["page-1"]:
                 await asyncio.sleep(0.01)
             # asked after the claim, and waiting behind it
             late = [asyncio.create_task(call(each, 'project.import',
@@ -337,7 +339,7 @@ def test_a_page_that_ends_in_the_middle_of_its_work_is_taken_back_once_that_is_d
                 await old.close(code)
                 await ended(service, 1)
             claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
-            while not (before.wanted or ended_first):
+            while not (service.claims["page-1"] or ended_first):
                 await asyncio.sleep(0.01)
             await old.close(code)
             await asyncio.sleep(0.1)
@@ -357,16 +359,267 @@ def test_a_claim_that_ends_as_it_waits_loses_nothing():
             again = await connect(url, max_size=None)
             await again.recv()
             claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
-            while not before.wanted:
+            while not service.claims["page-1"]:
                 await asyncio.sleep(0.01)
             again.transport.abort()
             await ended(service, 1)
-            while before.wanted:
+            while service.claims["page-1"]:
                 await asyncio.sleep(0.01)
         claim.cancel()
         assert service.pages['page-1'] is before and not service.kept
         assert 'Time History' in names(await call(old, 'project.import',
                                                   {'path': str(PLATE / 'modal.nc4')}, 5))
         await old.close()
+
+    served(body)
+
+
+class Page:
+    """A page's connection, its requests answered in any order and its events kept."""
+
+    def __init__(self, socket):
+        self.socket, self.events, self.waiting, self.last = socket, [], {}, 100
+        self.reading = asyncio.create_task(self.read())
+
+    @classmethod
+    async def at(cls, url):
+        socket = await connect(url, max_size=None)
+        await socket.recv()
+        return cls(socket)
+
+    async def read(self):
+        with contextlib.suppress(ConnectionClosed):
+            async for frame in self.socket:
+                message = frames.decode(frame)
+                if message['type'] == 'event':
+                    self.events.append(message)
+                else:
+                    self.waiting.pop(message['id']).set_result(message)
+
+    def ask(self, method, params=None):
+        self.last += 1
+        answer = self.waiting[self.last] = asyncio.get_running_loop().create_future()
+        frame = frames.encode_text({'type': 'request', 'id': self.last, 'method': method,
+                                    'params': params or {}})
+
+        async def sent():
+            await self.socket.send(frame)
+            return await answer
+        return asyncio.create_task(sent())
+
+    async def told(self, topic='project.waiting'):
+        return (await until(lambda: [e for e in self.events if e['topic'] == topic]))[-1]['data']
+
+
+async def until(ready):
+    for _ in range(1000):
+        found = ready()
+        if found:
+            return found
+        await asyncio.sleep(0.01)
+    raise AssertionError('it did not come')
+
+
+@pytest.fixture
+def slow(monkeypatch, tmp_path):
+    """An import that stops in the middle of its work until it is let go on."""
+    monkeypatch.setattr(recovery, '_folder', lambda: str(tmp_path / 'recovery'))
+    under_way, go_on, real = threading.Event(), threading.Event(), projects.import_file
+
+    def held(*args, **kwargs):
+        if go_on.is_set() or not Path(args[1]['path']).name.startswith('modal'):
+            return real(*args, **kwargs)
+        under_way.set()
+        assert go_on.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(projects, 'import_file', held)
+    yield under_way, go_on
+    go_on.set()
+
+
+async def at_work(url, service, under_way):
+    """A page with work that is not saved, its copy written, in the middle of an import."""
+    socket = await opened(url, 'page-1')
+    await service.copies_written()
+    project = service.pages['page-1'].project
+    assert project.modified
+    await socket.send(frames.encode_text({'type': 'request', 'id': 50, 'method': 'project.import',
+                                          'params': {'path': str(PLATE / 'modal.nc4')}}))
+    await until(under_way.is_set)
+    return socket, project
+
+
+@pytest.mark.parametrize('ended_first', [True, False])
+@pytest.mark.parametrize('method', ['project.open', 'project.new'])
+def test_nothing_takes_the_place_of_a_project_that_is_still_being_brought_back(
+        slow, tmp_path, method, ended_first):
+    """A page that reloads in the middle of its work has no project to show and nothing to ask
+    about: a file opened then replaced the project as it came back, and dropped the copy of it."""
+    under_way, go_on = slow
+
+    async def body(url, service):
+        other = tmp_path / 'other.hforge'
+        async with connect(url, max_size=None) as socket:
+            await socket.recv()
+            await call(socket, 'project.import', {'path': str(PLATE / 'random.nc4')})
+            assert 'error' not in await call(socket, 'project.save', {'path': str(other)}, 2)
+        await ended(service)
+        old, project = await at_work(url, service, under_way)
+        copies = list((tmp_path / 'recovery').glob('*.json'))
+        assert len(copies) == 1
+        if ended_first:
+            await old.close(1001)
+            await ended(service)
+        page = await Page.at(url)
+        claim = page.ask('project.claim', {'session': 'page-1'})
+        # at once, with the claim barely sent, and again as it waits
+        params = {'path': str(other)} if method == 'project.open' else {}
+        first = page.ask(method, params)
+        told = await page.told()
+        assert told == {'title': project.project.name, 'doing': 'Import', 'unsaved': True}
+        refused = await asyncio.wait_for(page.ask(method, params), 5)
+        assert refused['error']['code'] == 'refused'
+        assert refused['error']['reason'] == 'bringing_back'
+        assert 'being brought back' in refused['error']['message']
+        assert not claim.done()
+        go_on.set()
+        assert 'Time History' in names(await claim)
+        assert (await first)['error']['reason'] == 'bringing_back'
+        assert service.pages['page-1'].project is project and project.modified
+        await service.copies_written()
+        assert list((tmp_path / 'recovery').glob('*.json')) == copies
+        # the page has it now, and what it asks from here on is its own choice
+        assert 'error' not in await page.ask(method, params)
+        await old.close()
+        await page.socket.close()
+
+    served(body)
+
+
+def test_a_page_that_asks_for_nothing_kept_is_not_held(tmp_path):
+    """Requests sent straight after a claim with nothing to bring back are answered as they come."""
+
+    async def body(url, service):
+        page = await Page.at(url)
+        claim, new = page.ask('project.claim', {'session': 'page-1'}), page.ask('project.new')
+        assert (await claim)['result'] == {'project': None}
+        assert 'error' not in await new
+        assert not page.events
+        await page.socket.close()
+
+    served(body)
+
+
+def test_a_project_a_claim_waits_for_is_found_by_the_pages_next_one(slow, monkeypatch):
+    """The second reload in the middle of one piece of work found nothing under the page's name,
+    and the time the project is held ran on while a claim waited for it."""
+    under_way, go_on = slow
+    monkeypatch.setattr(server, 'RELOAD_S', 0.3)
+
+    async def body(url, service):
+        old, project = await at_work(url, service, under_way)
+        await old.close(1001)
+        await ended(service)
+        page = await Page.at(url)
+        page.ask('project.claim', {'session': 'page-1'})
+        await page.told()
+        assert list(service.kept) == ['page-1'], 'found under its name as it is waited for'
+        assert not recovery.found(), 'and offered to no other page'
+        await asyncio.sleep(0.5)
+        service.let_go()
+        assert list(service.kept) == ['page-1'], 'not let go while a claim waits'
+        await page.socket.close(1001)
+        await ended(service)
+        service.let_go()
+        assert list(service.kept) == ['page-1'], 'its time starts again as the claim ends'
+        assert [copy['title'] for copy in recovery.found()] == [project.project.name]
+        # two at once: the second comes before the service has seen the first go
+        second, third = await Page.at(url), await Page.at(url)
+        second.ask('project.claim', {'session': 'page-1'})
+        await second.told()
+        last = third.ask('project.claim', {'session': 'page-1'})
+        await third.told()
+        go_on.set()
+        assert 'Time History' in names(await last)
+        assert service.pages['page-1'].project is project and not service.kept
+        await second.socket.close(1001)
+        await third.socket.close()
+        await ended(service)
+
+    served(body)
+
+
+def test_a_project_put_back_is_let_go_after_its_time(slow, monkeypatch):
+    under_way, go_on = slow
+    monkeypatch.setattr(server, 'RELOAD_S', 0.0)
+
+    async def body(url, service):
+        old, _ = await at_work(url, service, under_way)
+        lock = service.pages['page-1']._project_lock
+        page = await Page.at(url)
+        page.ask('project.claim', {'session': 'page-1'})
+        await page.told()
+        await page.socket.close(1001)
+        await old.close(1001)
+        await ended(service)
+        await asyncio.sleep(0.02)
+        service.let_go()
+        assert not service.kept
+        go_on.set()
+        await until(lambda: not lock.work)
+
+    served(body)
+
+
+@pytest.mark.parametrize('ended_first', [True, False])
+def test_a_page_goes_on_without_a_project_whose_work_does_not_end(slow, ended_first):
+    """Its unsaved work is offered as any other left behind is, up to the work that never ended."""
+    under_way, go_on = slow
+
+    async def body(url, service):
+        old, project = await at_work(url, service, under_way)
+        lock = service.pages['page-1']._project_lock
+        if ended_first:
+            await old.close(1001)
+            await ended(service)
+        page = await Page.at(url)
+        claim = page.ask('project.claim', {'session': 'page-1'})
+        await page.told()
+        went = await asyncio.wait_for(page.ask('project.claim', {'session': 'page-1',
+                                                                 'without': True}), 5)
+        assert names(went) == []
+        assert (await claim)['result'] == {'project': None}
+        now = service.pages['page-1']
+        assert now.project is not project and not len(now.project.project)
+        assert 'error' not in await asyncio.wait_for(page.ask('project.new'), 5)
+        if not ended_first:
+            await old.close(1001)
+            await ended(service, 1)
+            await service.copies_written()
+        assert service.pages['page-1'] is now
+        (copy,) = (await asyncio.wait_for(page.ask('project.recovery'), 5))['result']['copies']
+        back = await asyncio.wait_for(page.ask('project.recover', {
+            'id': copy['id'], 'action': 'restore'}), 10)
+        assert 'Time History' in names(back)
+        go_on.set()
+        await until(lambda: not lock.work)
+        await page.socket.close()
+
+    served(body)
+
+
+def test_a_page_that_goes_on_as_its_project_arrives_has_it():
+    async def body(url, service):
+        old = await opened(url, 'page-1')
+        await old.close(1001)
+        await ended(service)
+        page = await Page.at(url)
+        assert 'Time History' in names(await page.ask('project.claim', {'session': 'page-1'}))
+        again = await page.ask('project.claim', {'session': 'page-1', 'without': True})
+        assert 'Time History' in names(again), 'there was nothing left to wait for'
+        assert 'Time History' in names(await page.ask('project.claim', {'session': 'page-1'})), \
+            'a page that asks again, having heard no answer, is told what it has'
+        await page.socket.close()
 
     served(body)

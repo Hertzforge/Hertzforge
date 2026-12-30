@@ -2101,6 +2101,10 @@ const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surface
 /** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
 export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
+const UNSAID: Bringing = { title: '', doing: '', unsaved: false, waited: 0 };
+
+const STILL = 'is still being brought back, and nothing can be opened in its place until it is here. Nothing was done.';
+
 /** The work a service kept from a session that ended without a save (`project.recovery`). */
 export interface Recovery {
 	id: string;
@@ -2130,15 +2134,21 @@ export interface ProjectGiven {
 	details: Omit<ProjectDetails, 'article_said'>;
 }
 
-/** How long the service is given to say which project this page had: as long as it keeps one. */
-const CLAIM_MS = 600_000;
-
-const AWAITED = 'The analysis service has not said yet whether a project was open here. Projects can be started and opened once it has.';
-
 /** Why a form of the project's was refused, and the file that is there already where that is why. */
 export interface FormRefused {
 	words: string;
 	taken?: string;
+}
+
+/** A project the service has yet to give back to this page: what is still running on it is finished first. */
+export interface Bringing {
+	/** Its name; blank until the service says that it waits. */
+	title: string;
+	/** What it waits for, as the service names it ("Import"); blank where that has no name. */
+	doing: string;
+	unsaved: boolean;
+	/** How long this page has waited, in seconds. */
+	waited: number;
 }
 
 export class ProjectState {
@@ -2146,7 +2156,26 @@ export class ProjectState {
 	/** How many times another project took the place of the one open: two may name everything alike. */
 	replaced = 0;
 	/** What is being done, in words ("Importing modal.nc4"), or null. */
-	busy = $state<string | null>(null);
+	get busy(): string | null {
+		return this.doing ?? (this.bringing ? (this.bringing.title ? `Bringing back ${this.bringing.title}` : 'Looking for the project of this page') : null);
+	}
+	set busy(doing: string | null) {
+		this.doing = doing;
+	}
+	private doing = $state<string | null>(null);
+	/**
+	 * Set from the page's start until the service says what project it has (`connected`), and again on
+	 * each new connection: nothing opens or is added until then, for it would take the place of work
+	 * this page does not show, or go with a project that is about to be replaced. The one state of it:
+	 * the landing page, the file acts, the notice and the runs that wait all go by it.
+	 */
+	get bringing(): Bringing | null {
+		// a connection this page has not named itself on yet
+		return this.claim ?? (this.claimedOn >= 0 && this.app.analysis.isOpen && this.claimedOn !== this.app.analysis.opens ? UNSAID : null);
+	}
+	private claim = $state.raw<Bringing | null>(null);
+	private broughtOrNot: (() => void)[] = [];
+	private withoutIt = false;
 	progress = $state.raw<ProjectProgress | null>(null);
 	error = $state<string | null>(null);
 	/** The object whose units are being declared, and its tables. */
@@ -2155,8 +2184,6 @@ export class ProjectState {
 	selection = $state.raw<Selection>(EMPTY);
 	/** The connection (`Client.opens`) the page last named itself on (`connected`). */
 	private claimedOn = -1;
-	/** The service has said which project this page had open, or that it had none. */
-	private claimSaid = $state(false);
 	/** The objects whose rows are open in the tree. */
 	expanded = $state.raw<Set<string>>(new Set());
 	/** What each open object holds, as the service last answered. */
@@ -2218,6 +2245,32 @@ export class ProjectState {
 		app.analysis.on('project.progress', (data) => {
 			if (this.busy) this.progress = data as unknown as ProjectProgress;
 		});
+		app.analysis.on('project.waiting', (data) => {
+			if (this.claim) this.claim = { ...this.claim, ...(data as unknown as Omit<Bringing, 'waited'>) };
+		});
+	}
+
+	/** The page is about to ask for its project: until it is told, it has none to show and offers no other. */
+	expect(): void {
+		this.claim = UNSAID;
+	}
+
+	/** Return once the page has the project it works on. */
+	async back(): Promise<void> {
+		if (this.bringing) await new Promise<void>((resolve) => this.broughtOrNot.push(resolve));
+	}
+
+	/** `back`, before `method` puts something in the project. A service that is away is said at once: what waits in the client is sent as the connection opens, before the page has its project back. */
+	async here(method: string): Promise<void> {
+		if (this.app.analysis.isOpen) await this.back();
+		if (!this.app.analysis.isOpen) throw new RequestError('offline', 'The analysis service is not connected.', method);
+	}
+
+	/** Whether a file act has to wait for the project of this page, which is then said. */
+	private heldUp(): boolean {
+		if (!this.bringing) return false;
+		this.error = `${this.bringing.title || 'The project of this page'} ${STILL}`;
+		return true;
 	}
 
 	/** A new summary from the service: the tree and Analyze's object choices follow. */
@@ -2333,6 +2386,7 @@ export class ProjectState {
 	 * imported into it. Stops at the first refusal and says why.
 	 */
 	async openPaths(paths: string[]): Promise<void> {
+		if (this.heldUp()) return;
 		await this.openInOrder(openingOrder(paths));
 	}
 
@@ -2341,6 +2395,7 @@ export class ProjectState {
 	 * what `opensOnDrop` names opens: a data file is added to the project already open.
 	 */
 	async dropPaths(paths: string[]): Promise<void> {
+		if (this.heldUp()) return;
 		const empty = this.empty;
 		await this.openInOrder(openingOrder(paths, (path) => opensOnDrop(path, empty)));
 	}
@@ -2350,25 +2405,9 @@ export class ProjectState {
 		await this.importPaths(imports);
 	}
 
-	/**
-	 * The service has not yet said whether this page had a project open, which it says only once the
-	 * work in progress on it is done. Nothing is offered or sent meanwhile that starts or opens a
-	 * project: it would take the place of that one, unsaved work with it, and nobody asked. The one
-	 * place that says so: the landing page, the file acts and `send` go by it.
-	 */
-	get awaited(): boolean {
-		return !this.summary && !this.claimSaid && this.app.analysis.status !== 'offline';
-	}
-
 	/** Why no file act can be done now, or null. */
 	get fileOff(): string | null {
-		return !this.app.analysis.isOpen ? 'The analysis service is not connected.' : this.awaited ? AWAITED : this.busy !== null ? 'The project is busy.' : null;
-	}
-
-	/** Refuse an act that would start, open or fill a project while one may still come back, and say so. */
-	private refusedAwaited(): boolean {
-		if (this.awaited) this.error = AWAITED;
-		return this.awaited;
+		return !this.app.analysis.isOpen ? 'The analysis service is not connected.' : this.bringing ? 'The project of this page is still being brought back.' : this.busy !== null ? 'The project is busy.' : null;
 	}
 
 	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
@@ -2382,6 +2421,7 @@ export class ProjectState {
 	 * contents (`sendFile`) and the service reads its copy. Stops at the first refusal and says why.
 	 */
 	async dropFiles(files: File[]): Promise<void> {
+		if (this.heldUp()) return;
 		const empty = this.empty;
 		const opens = files.find((file) => opensOnDrop(file.name, empty)) ?? null;
 		if (opens) {
@@ -2395,6 +2435,7 @@ export class ProjectState {
 
 	/** Import files chosen in the browser, by their contents, under their own names; stops at the first refusal. */
 	async importFiles(files: File[]): Promise<boolean> {
+		if (this.heldUp()) return false;
 		return !(await this.eachOf(files, (file) => file.name, (file) => this.received(file, 'Importing', 'project.import'))).length;
 	}
 
@@ -2408,7 +2449,6 @@ export class ProjectState {
 
 	/** One dropped file sent by its contents, then opened or imported by its upload. */
 	private async received(file: File, doing: string, method: string): Promise<boolean> {
-		if (this.refusedAwaited()) return false;
 		this.busy = `Sending ${file.name}`;
 		this.progress = null;
 		this.error = null;
@@ -2437,6 +2477,7 @@ export class ProjectState {
 
 	/** Open a project file in place of the project; false when the person keeps working instead. */
 	async open(path: string): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (this.summary?.modified && !(await askToReplace(this.summary.title, baseName(path)))) return false;
 		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
 		if (ok) {
@@ -2453,7 +2494,7 @@ export class ProjectState {
 	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
 	async addRun(path: string, more: { test?: string; histories?: 'all' } = {}): Promise<AddedRun> {
-		if (this.awaited) throw new RequestError('refused', AWAITED, 'project.add_run');
+		await this.here('project.add_run');
 		const mine = this.busy === null;
 		if (mine) {
 			this.busy = more.histories ? 'Bringing in the time histories' : 'Adding the run to the project';
@@ -2507,7 +2548,8 @@ export class ProjectState {
 		return this.call(doing, method, params, false);
 	}
 
-	importFile(path: string, units?: Record<string, string>): Promise<boolean> {
+	async importFile(path: string, units?: Record<string, string>): Promise<boolean> {
+		if (this.heldUp()) return false;
 		return this.imported(`Importing ${baseName(path)}`, baseName(path), units ? { path, units } : { path });
 	}
 
@@ -2606,6 +2648,7 @@ export class ProjectState {
 
 	/** Take back a copy the service kept, in place of the project. */
 	async restore(id: string): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
 		const agent = this.recovery.find((copy) => copy.id === id)?.agent || null;
 		const ok = await this.call('Restoring the work', 'project.recover', { id, action: 'restore' });
@@ -2632,6 +2675,7 @@ export class ProjectState {
 
 	/** An empty project in place of this one, after asking when this one has unsaved changes. */
 	async newProject(): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
 		return this.call('Starting a project', 'project.new', {}, false);
 	}
@@ -2648,7 +2692,7 @@ export class ProjectState {
 
 	/** Show one of the project's forms, unless a run is live: nothing is asked over one. */
 	showForm(form: 'new' | 'details' | 'name'): void {
-		if (this.refusedAwaited()) return;
+		if (this.heldUp()) return;
 		if (this.app.tests.live) {
 			if (form === 'name') this.saveWaits = true;
 			this.error = form === 'new' ? 'A run is live. A new project can be started once it has ended.' : form === 'details' ? 'A run is live. The project details can be changed once it has ended.' : 'The project has no name yet. It is asked for, and the project saved, once the run has ended.';
@@ -2665,6 +2709,7 @@ export class ProjectState {
 
 	/** A new project as its form gives it, in place of this one, after asking when this one has unsaved changes. With a folder its file is made at once. */
 	async create(given: ProjectGiven): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
 		const { title, folder, units, details } = given;
 		const ok = await this.call(`Making ${title.trim()}`, 'project.new', { title: title.trim(), details, ...(units ? { units } : {}), ...(folder.trim() ? { folder: folder.trim() } : {}) }, false);
@@ -2754,7 +2799,8 @@ export class ProjectState {
 
 	/**
 	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
-	 * project the service kept when the connection before broke off. A project the tree shows that
+	 * project the service kept when the connection before broke off, once nothing runs on it any
+	 * more; until then the page says so and opens nothing (`bringing`). A project the tree shows that
 	 * the service no longer holds (it was restarted, or the page was away too long) is said to be
 	 * gone, and the connection's empty project takes its place.
 	 */
@@ -2763,29 +2809,37 @@ export class ProjectState {
 		const opened = this.app.analysis.opens;
 		if (opened === this.claimedOn) return;
 		this.claimedOn = opened;
+		this.claim = UNSAID;
 		if (this.app.config.embed && this.app.config.projectOf) return this.join();
 		const had = this.summary;
-		if (!had) this.claimSaid = false;
+		this.withoutIt = false;
+		const from = Date.now();
+		let answered = false;
+		const clock = setInterval(() => {
+			if (this.claim) this.claim = { ...this.claim, waited: Math.round((Date.now() - from) / 1000) };
+		}, 1000);
 		try {
-			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION }, { timeoutMs: CLAIM_MS });
+			const project = await this.claimed(opened);
+			// the connection broke before the answer: the next one asks, and the page still waits
+			if (project === undefined) return;
+			answered = true;
 			void this.readRecovery();
-			if (res.project && this.summary === had) {
-				this.apply(res.project);
-				this.claimSaid = true;
-				if (had) this.kept = res.project.title;
+			if (project) {
+				this.apply(project);
+				if (had) this.kept = project.title;
 				return;
 			}
-		} catch (err) {
-			// no answer is not the answer that there is no project: the next connection asks again
-			if (err instanceof RequestError && ['timeout', 'disconnected', 'offline'].includes(err.code)) return;
-			// the first open or import says what is wrong
+		} finally {
+			clearInterval(clock);
+			if (answered && this.claimedOn === opened) this.brought();
 		}
-		this.claimSaid = true;
 		if (had && this.summary === had) {
-			this.lost = { title: had.title, file: had.file, unsaved: had.modified };
+			if (!this.withoutIt) {
+				this.lost = { title: had.title, file: had.file, unsaved: had.modified };
+				this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
+			}
 			this.selection = EMPTY;
 			this.summary = null;
-			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
 		}
 		if (this.summary) return;
 		try {
@@ -2793,6 +2847,41 @@ export class ProjectState {
 			if (!this.summary) this.apply(res.project);
 		} catch {
 			// the first open or import says what is wrong
+		}
+	}
+
+	/** The page has the project it works on, or knows that there was none. */
+	private brought(): void {
+		this.claim = null;
+		for (const go of this.broughtOrNot.splice(0)) queueMicrotask(go);
+		if (this.error?.endsWith(STILL)) this.error = null;
+	}
+
+	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */
+	private async claimed(opened: number): Promise<ProjectSummary | null | undefined> {
+		for (;;) {
+			try {
+				return (await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION })).project;
+			} catch (err) {
+				if (this.app.analysis.opens !== opened) return undefined;
+				if (!(err instanceof RequestError)) return null;
+				if (err.code === 'disconnected' || err.code === 'offline') return undefined;
+				// a service that was silent may hold it all the same, and is asked again; what
+				// else it says, the first open or import says too
+				if (err.code !== 'timeout') return null;
+			}
+		}
+	}
+
+	/** Begin with an empty project in place of one whose work does not end. What was not saved in it is kept, and offered as `recovery`. */
+	async goOn(): Promise<void> {
+		if (!this.bringing) return;
+		this.withoutIt = true;
+		try {
+			await this.app.analysis.request('project.claim', { session: PAGE_SESSION, without: true });
+		} catch (err) {
+			this.withoutIt = false;
+			this.error = message(err);
 		}
 	}
 
@@ -2810,6 +2899,7 @@ export class ProjectState {
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.join', { session: this.app.config.projectOf });
 			this.apply(res.project, false);
+			this.brought();
 		} catch {
 			// the window's page is not connected yet: it says so again when its project changes
 		}
@@ -2852,11 +2942,11 @@ export class ProjectState {
 	 * own machine (`hertzforge` with no command), and where it shows none the top bar asks for a path.
 	 */
 	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as', browse = false): Promise<void> {
+		if (this.heldUp()) return;
 		if (what === 'new') {
 			this.showForm('new');
 			return;
 		}
-		if (this.refusedAwaited()) return;
 		// the first save of a project nobody named asks for its name
 		if ((what === 'save' || what === 'save-as') && this.unnamed) {
 			this.showForm('name');
@@ -3283,7 +3373,6 @@ export class ProjectState {
 
 	/** `call`, with the answer: null when it was refused, the refusal shown. */
 	private async send<T extends { project: ProjectSummary }>(doing: string, method: string, params: Record<string, unknown>, show = true): Promise<T | null> {
-		if (this.refusedAwaited()) return null;
 		this.busy = doing;
 		this.progress = null;
 		this.error = null;
@@ -3964,6 +4053,7 @@ export class AppState {
 		this.mimoMixedViews.watch();
 		this.mimoTwrViews.watch();
 		this.playbackViews.watch();
+		if (!this.config.popout) this.project.expect();
 		this.analysis.connect();
 		if (this.config.control) this.control.connect();
 	}

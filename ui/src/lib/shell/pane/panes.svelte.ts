@@ -165,7 +165,15 @@ export class PanesState {
 	/** The panes on show, folded or not, for the command palette. */
 	readonly drawn = new SvelteSet<PaneId>();
 	/** The width there is for the panes of `GIVES_WAY` and the package between them; the shell measures it. */
-	room = $state(Infinity);
+	get room(): number {
+		return this.across;
+	}
+	set room(px: number) {
+		this.across = px;
+		// one that found its room since is not said to want it when it gives way again
+		if (this.asked && !this.squeezed.includes(this.asked)) this.asked = null;
+	}
+	private across = $state(Infinity);
 	/** What a pane can still grow by before the package beside it is at its least, set by whoever lays the two out. */
 	readonly spare: Partial<Record<PaneId, () => number>> = {};
 	/** The pane a person opened or sized last. */
@@ -173,8 +181,20 @@ export class PanesState {
 	private readonly squeezed = $derived.by(() => {
 		const beside = GIVES_WAY.filter((id) => this.drawn.has(id));
 		const open = beside.filter((id) => !this.shut(id));
-		return givesWay(this.room, open, beside.length - open.length, this.last);
+		return givesWay(this.across, open, beside.length - open.length, this.last);
 	});
+
+	/** A pane a person asked for that found no room at all, and how many CSS pixels are missing; set to null to put it away. */
+	private asked = $state<PaneId | null>(null);
+	get noRoom(): { id: PaneId; short: number } | null {
+		const id = this.asked;
+		if (!id || !this.squeezed.includes(id)) return null;
+		const strips = GIVES_WAY.filter((each) => each !== id && this.drawn.has(each)).length;
+		return { id, short: Math.ceil(WORK_LEAST + strips * STRIP + PANES[id].min - this.room) };
+	}
+	set noRoom(_: null) {
+		this.asked = null;
+	}
 
 	constructor(
 		private readonly local: Storage | null = storage('localStorage'),
@@ -219,10 +239,12 @@ export class PanesState {
 	/** Fold or open it. While a screen has it folded, only for as long as that screen is on show. One opened where there is no room for it takes another's. */
 	set(id: PaneId, folded: boolean): void {
 		if (!folded) this.last = id;
-		if (this.shut(id) === folded) return;
-		const now = this.tucked[id];
-		if (now) this.tucked = { ...this.tucked, [id]: { ...now, opened: !folded } };
-		else this.keep(id, { folded });
+		if (this.shut(id) !== folded) {
+			const now = this.tucked[id];
+			if (now) this.tucked = { ...this.tucked, [id]: { ...now, opened: !folded } };
+			else this.keep(id, { folded });
+		}
+		this.asked = !folded && this.squeezed.includes(id) ? id : null;
 	}
 
 	/** Size it, no further than the package beside it can give (`spare`): `drawn` is what it is drawn at now. */

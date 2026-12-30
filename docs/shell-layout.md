@@ -33,10 +33,12 @@ to the workspaces.
 
 A page that is loaded again may have a project, with work that is not saved, and the service gives it
 back only once the work in progress on it is done. Until the service has said whether there is one,
-`ProjectState.awaited` is true: a line stands where the landing page would (`shell/Awaited.svelte`),
-New, Open and Import are off, and nothing that starts or opens a project is sent. A claim that gets no
-answer is not taken for an answer. Where the service does not answer at all, the test screens can still
-be gone to.
+`ProjectState.bringing` is set, from the page's start and again on each new connection. It is the one
+state of this, and everything goes by it: the landing page does not come (`shell/Awaited.svelte` stands
+in its place), New, Open and Import are off, nothing that starts, opens or fills a project is sent, and
+the frame says it in one notice (`shell/FrameNotices.svelte`) with, after a while, Go On Without It. A
+claim that gets no answer is not taken for an answer: it is sent again. Where the service does not
+answer at all, the test screens can still be gone to.
 
 `app/landing.svelte.ts` decides when it is shown. It is not shown when a file was opened from the
 desktop, when a run is live, when the address names a workspace, in Simulate's frame, or in a display
@@ -128,7 +130,9 @@ project pane, the agent's activity and the Run Log give way to it, in two steps:
 
 What a person folded and sized is not touched, and it is back when there is room. An edge that is dragged
 or moved with the arrow keys stops where the workspace is at its least. `givesWay` in `panes.svelte.ts`
-is the rule. A new pane beside every workspace goes in `GIVES_WAY`.
+is the rule. A new pane beside every workspace goes in `GIVES_WAY`. A pane asked for that finds no room
+even with the others folded stays a strip, and the frame says how much wider the window has to be
+(`panes.noRoom`).
 
 Two windows, or the Simulate frame and its window, hold one record: a pane folded or sized in one is so
 in the other.
@@ -162,7 +166,9 @@ Anything a workspace makes goes into the project, where the tree shows it.
 table, and its runs in time order, each with how it ended and SIM or HARDWARE in words, and with its
 results under it. After the tests come the runs in no test, the specifications, the geometry and
 models, the reports, and a named section for each other kind. Every object of the project is in the
-tree exactly once, which `project/testTree.test.ts` holds it to. A new kind of object needs a section
+tree exactly once, which `project/testTree.test.ts` holds it to. A run's results are shown without the
+number that only keeps a name apart in the project (`Control PSD (5)`), unless two of the same run would
+then read alike. The tooltip, the rename box and a screen reader have the whole name. A new kind of object needs a section
 there, or it lands in Other.
 
 ## Tests in the project
@@ -179,8 +185,9 @@ first, in the words `project.test_holds` gives.
   person stays on the run screen, where a short line says it was added, or why not. A run is never
   opened in place of the project. The project is then Unsaved, and is not saved by itself.
 - **When the analysis service is away** the run waits in a list kept in the browser's storage, which a
-  reload does not lose, and it is added once the service and the project are back. The run is safe in
-  its folder all the while.
+  reload does not lose, and it is added once the service and the project are back. A new connection has
+  an empty project of its own until this page's is given back, and nothing that waits is sent before
+  that. The run is safe in its folder all the while.
 - **Long time histories** stay in the run folder. They are listed under the run with their length and
   size, and Bring In puts them all into the project.
 
@@ -210,6 +217,8 @@ opened:
   Configure, and while the Run Log fills the window.
 - A menu opens beside whatever is marked `data-ends`, never over it (`acquire/screen/place.ts`). Mark
   what holds a new Stop or Abort so.
+- A box that stays open beside a live run, as Hand Off does, stands clear of them too, and is made less
+  high where no place on the window is (`standBeside` in `place.ts`).
 - A dialog that asks for an answer covers the page until it is answered.
 
 Command or Control with the period key aborts from anywhere, whatever is folded or open.

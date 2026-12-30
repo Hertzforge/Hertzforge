@@ -126,19 +126,21 @@ try {
 	check('a reload does not come back to the landing page', (await page.locator('[data-testid="landing"]').count()) === 0);
 	await page.context().close();
 	// the service takes its time to say whether this page had a project open
-	const slow = { more: '&mock_claim=5000' };
+	const slow = { more: '&mock_claim=8000' };
 	page = await opened(slow);
 	await tid(page, 'awaited').waitFor();
 	check('until the service says whether a project was open, the landing page is not there', (await page.locator('[data-testid="landing"]').count()) === 0, await words(page, 'awaited'));
 	await waitFor('the analysis service', async () => /Looking for the project/.test(await words(page, 'awaited')));
 	check('and New, Open and Import are off', (await tid(page, 'project-new').isDisabled()) && (await tid(page, 'project-open').isDisabled()) && (await tid(page, 'project-import').isDisabled()));
+	await tid(page, 'notice-bringing').waitFor({ timeout: 15_000 });
+	check('a wait that lasts is said once, by the frame', (await words(page, 'awaited')) === '', await words(page, 'notice-bringing'));
 	await shot(page, 'awaited_dark');
 	await tid(page, 'landing').waitFor({ timeout: 15_000 });
 	check('once it says there was none, the landing page comes', (await page.locator('[data-testid="awaited"]').count()) === 0 && !(await tid(page, 'landing-open').isDisabled()));
 	await page.context().close();
 	page = await opened({ ...slow, hash: '#acquire' });
-	await tid(page, 'project-awaited').waitFor();
-	check('an address with a package says so in the project pane, with New and Open off', (await tid(page, 'project-new').isDisabled()) && (await tid(page, 'panel-open').isDisabled()), await words(page, 'project-awaited'));
+	await tid(page, 'notice-bringing').waitFor({ timeout: 15_000 });
+	check('an address with a package says it in the same notice, with New and Open off', (await tid(page, 'project-new').isDisabled()) && (await tid(page, 'panel-open').isDisabled()), await words(page, 'notice-bringing'));
 	await page.context().close();
 	page = await opened({ theme: 'light' });
 	await tid(page, 'landing').waitFor();

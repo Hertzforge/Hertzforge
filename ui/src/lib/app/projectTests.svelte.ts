@@ -367,7 +367,8 @@ export class ProjectTests implements RunInProject {
 		return null;
 	}
 	private get ready(): boolean {
-		return this.app.analysis.isOpen && this.summary !== null;
+		// a connection has a blank project of its own until this page has its project back on it: what is sent before that goes with the blank one
+		return this.app.analysis.isOpen && this.app.project.bringing === null && this.summary !== null;
 	}
 
 	private inTurn<T>(act: () => Promise<T> | T): Promise<T> {
@@ -427,6 +428,8 @@ export class ProjectTests implements RunInProject {
 		const test = this.all.find((t) => t.id === id);
 		try {
 			await this.finished(folder);
+			// the connection may have broken meanwhile, and be back with a project of its own: `due` calls again
+			if (!this.ready || !this.inHome(run)) return;
 			const res = await this.app.project.addRun(folder, test ? { test: test.id } : {});
 			this.dropped(folder);
 			const module = this.all.find((t) => t.id === res.test)?.module;
@@ -503,6 +506,7 @@ export class ProjectTests implements RunInProject {
 	 */
 	async bring(folder: string, more = false): Promise<string[]> {
 		return this.inTurn(async () => {
+			if (this.app.analysis.isOpen) await this.app.project.back();
 			let run = more ? null : this.runIn(folder);
 			if (!run) {
 				const waits = this.waiting.find((r) => sameFolder(r.folder, folder));
@@ -525,6 +529,7 @@ export class ProjectTests implements RunInProject {
 	// ---- what a person does with a test ---------------------------------------------------------
 
 	private async make(module: TestModule, name?: string): Promise<string> {
+		await this.app.project.here('project.new_test');
 		const res = await this.app.analysis.request<{ test: string; project: ProjectSummary }>('project.new_test', { module, ...(name ? { name } : {}) });
 		this.app.project.apply(res.project, false);
 		this.place(module, res.test);

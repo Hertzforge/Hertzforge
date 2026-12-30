@@ -4,6 +4,7 @@
 	 * site's ceiling and the client's own), the scope, and where the agent must stop for a person.
 	 * Opened from the seat chip by the person who holds the seat.
 	 */
+	import { standBeside } from '$lib/acquire/screen/place';
 	import { trapFocus } from '$lib/shell/trapFocus';
 	import type { AgentSeatState, SeatHandOffParams, SeatScope, SeatStopOn } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';
@@ -14,7 +15,7 @@
 		open: boolean;
 		/**
 		 * Modal, with a scrim, only while no run is live. During a run the dialog is not modal and
-		 * has no scrim, so the first click on Abort is never taken by it.
+		 * has no scrim, so the first click on Abort is never taken by it, and it stands clear of both.
 		 */
 		modal?: boolean;
 		/** The connected agent clients, when the service lists them; otherwise the name is typed. */
@@ -69,7 +70,7 @@
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="scrim" data-agent="hand-off-scrim" onclick={close}></div>
 		{/if}
-		<div class="dialog" class:free={!modal} role="dialog" aria-modal={modal ? 'true' : 'false'} aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" use:trapFocus={{ close, loose: !modal }}>
+		<div class="dialog" role="dialog" aria-modal={modal ? 'true' : 'false'} aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" use:trapFocus={{ close, loose: !modal }} use:standBeside={!modal}>
 			<h2 id="handoff-title">Hand the Seat to an Agent</h2>
 			<p class="lead">The agent drives within the level and scope you choose. You can take the seat back at any time, in one click.</p>
 
@@ -149,10 +150,9 @@
 		box-shadow: var(--shadow-pop);
 	}
 
-	/* Not modal (a run is live): below the run screen's header, so Abort there stays in view. */
-	.dialog.free {
-		top: 96px;
-		max-height: calc(100vh - 120px);
+	/* Where the box is less high than what is in it, it scrolls. */
+	.dialog > :global(*) {
+		flex: none;
 	}
 
 	h2 {

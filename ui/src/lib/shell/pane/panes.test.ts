@@ -190,6 +190,24 @@ describe('a window with no room for its panes', () => {
 		expect([panes.folded('project'), panes.folded('runlog')]).toEqual([false, true]);
 	});
 
+	it('says where there is no room for one at all, how much is missing, and no longer once there is', () => {
+		const p = new PanesState(store(), null);
+		p.drawn.add('project').add('runlog');
+		p.room = WORK_LEAST + 2 * STRIP;
+		expect(p.noRoom, 'nobody asked for one').toBeNull();
+		p.set('runlog', false);
+		expect(p.folded('runlog')).toBe(true);
+		expect(p.noRoom).toEqual({ id: 'runlog', short: PANES.runlog.min - STRIP });
+		p.room += PANES.runlog.min - STRIP;
+		expect(p.folded('runlog')).toBe(false);
+		expect(p.noRoom).toBeNull();
+		p.room = WORK_LEAST + 2 * STRIP;
+		expect(p.noRoom, 'it stood, and gave way since').toBeNull();
+		p.set('runlog', false);
+		p.noRoom = null;
+		expect(p.noRoom, 'put away').toBeNull();
+	});
+
 	it('lets an edge go no further than the package beside it can give', () => {
 		const panes = new PanesState(store(), null);
 		panes.spare.project = () => 25;

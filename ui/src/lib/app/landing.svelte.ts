@@ -31,7 +31,7 @@ export class LandingState {
 	/** What stands in place of the packages: the landing page, or before it the wait for the project that may have been open. */
 	get page(): 'landing' | 'awaited' | null {
 		if (!this.waiting || this.app.tests.live) return null;
-		if (this.app.project.awaited) return 'awaited';
+		if (this.app.project.bringing && !this.app.project.summary) return 'awaited';
 		return this.app.project.empty ? 'landing' : null;
 	}
 

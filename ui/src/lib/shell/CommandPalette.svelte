@@ -87,7 +87,7 @@
 				subtitle: 'A new project in place of this one',
 				keywords: 'new empty blank start project file',
 				icon: 'dataset',
-				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.project.awaited ? app.project.fileOff : null,
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.project.bringing ? 'The project of this page is still being brought back' : null,
 				run: () => app.project.showForm('new')
 			},
 			{

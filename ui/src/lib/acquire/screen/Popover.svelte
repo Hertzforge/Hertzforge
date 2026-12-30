@@ -5,7 +5,7 @@
 	 * to its button. Arrow keys move between menu items.
 	 */
 	import { onMount, tick, type Snippet } from 'svelte';
-	import { KEPT_CLEAR, placed as placeOf } from './place';
+	import { keptClear, placed as placeOf } from './place';
 	import './screen.css';
 
 	interface Props {
@@ -33,8 +33,7 @@
 		const r = anchor.getBoundingClientRect();
 		const w = el.offsetWidth;
 		const h = el.offsetHeight;
-		const clear = [...document.querySelectorAll(KEPT_CLEAR)].map((each) => each.getBoundingClientRect()).filter((each) => each.width && each.height);
-		const to = placeOf(r, w, h, { width: window.innerWidth, height: window.innerHeight }, clear, align === 'end', up);
+		const to = placeOf(r, w, h, { width: window.innerWidth, height: window.innerHeight }, keptClear(), align === 'end', up);
 		// Where the engine holds fixed boxes in the workspace (a size container, in an older WebKit) and
 		// not in the window, its corner is taken off: what is placed is where the box is seen.
 		const box = el.getBoundingClientRect();

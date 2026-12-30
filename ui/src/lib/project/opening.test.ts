@@ -13,8 +13,6 @@ function state(modified: boolean | null, objects: { name: string }[] = []) {
 	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
 	const project = new ProjectState(app as unknown as AppState);
 	project.apply = vi.fn();
-	// the service has said that this page had no project: until it has, nothing is opened
-	(project as unknown as { claimSaid: boolean }).claimSaid = true;
 	if (modified !== null) project.summary = summary(modified, objects) as unknown as ProjectState['summary'];
 	return { project, sent: () => request.mock.calls.map(([method, params]) => [method, params.path]) };
 }
@@ -181,7 +179,6 @@ describe('a question an import asks first', () => {
 		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
 		const project = new ProjectState(app as unknown as AppState);
 		project.apply = vi.fn();
-		(project as unknown as { claimSaid: boolean }).claimSaid = true;
 		return { project, sent: () => request.mock.calls.map(([, params]) => params) };
 	}
 

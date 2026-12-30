@@ -225,8 +225,6 @@
 		{:else}
 			<p class="muted">Empty. Import a file, or drop one on the window.</p>
 		{/if}
-	{:else if p.awaited}
-		<p class="muted" role="status" data-testid="project-awaited">{app.analysis.isOpen ? 'Looking for the project that was open here. This can take a while when work on it is still in progress.' : 'The analysis service is not connected. The project comes back once it is.'}</p>
 	{:else if !p.asking && !p.busy}
 		<p class="muted">Open a project or import your own files. In the desktop app, drop them on the window.</p>
 	{/if}

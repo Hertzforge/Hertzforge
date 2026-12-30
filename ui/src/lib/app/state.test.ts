@@ -1353,6 +1353,7 @@ describe('a finished run opened in Analysis', () => {
 			return {};
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
 		app.project.summary = start;
 		app.workspace = 'acquire';
 		return { app, sent, answers };
@@ -2467,6 +2468,123 @@ describe('the analysis service connecting again', () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	/** A claim that waits for work in progress until it is answered. */
+	function waiting() {
+		let answer: (claimed: unknown) => void = () => {};
+		const made = reconnecting((method) => (method === 'project.claim' ? new Promise((resolve) => (answer = resolve)) : method === 'project.recovery' ? { copies: [] } : { project: empty, added: [] }));
+		const { app } = made;
+		const says = (data: Record<string, unknown>) => (app.analysis as unknown as { handlers: Map<string, Set<(d: unknown) => void>> }).handlers.get('project.waiting')?.forEach((each) => each(data));
+		const asked = () => made.sent.map(([method]) => method);
+		return { ...made, says, asked, answer: (claimed: unknown) => answer(claimed) };
+	}
+
+	it('says the project is being brought back and what for, and opens nothing in its place until it is', async () => {
+		const { app, asked, says, answer } = waiting();
+		const p = app.project;
+		const done = p.connected();
+		expect(p.bringing, 'from the first').not.toBeNull();
+		expect(p.busy, 'what waits on a busy project waits on this').not.toBeNull();
+		says({ title: 'Plate', doing: 'Import', unsaved: true });
+		expect(p.bringing).toMatchObject({ title: 'Plate', doing: 'Import', unsaved: true });
+		expect(p.busy).toBe('Bringing back Plate');
+		const file = new File(['x'], 'other.hforge');
+		const acts: [string, () => Promise<unknown>][] = [
+			['New', () => p.fileAct('new')],
+			['Open', () => p.fileAct('open', true)],
+			['Import', () => p.fileAct('import')],
+			['the palette', () => p.newProject()],
+			['a recent file', () => p.open('/d/other.hforge')],
+			['a desktop file', () => p.openPaths(['/d/other.hforge'])],
+			['a dropped path', () => p.dropPaths(['/d/other.hforge', '/d/more.nc4'])],
+			['a dropped file', () => p.dropFiles([file])],
+			['files sent', () => p.importFiles([file])],
+			['a kept copy', () => p.restore('a')]
+		];
+		for (const [name, act] of acts) {
+			p.error = null;
+			await act();
+			expect(asked(), name).toEqual(['project.claim']);
+			expect(p.error, name).toContain('Plate is still being brought back');
+			expect(p.asking, name).toBeNull();
+		}
+		answer({ project: kept });
+		await done;
+		expect([p.bringing, p.busy, p.error]).toEqual([null, null, null]);
+		expect(p.summary?.title).toBe('Plate');
+	});
+
+	it('adds a finished run once the project is back, and to that one', async () => {
+		const { app, sent, answer } = waiting();
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		const done = app.project.connected();
+		const added = app.project.addRun('/runs/1');
+		await Promise.resolve();
+		expect(sent.map(([method]) => method)).toEqual(['project.claim']);
+		answer({ project: kept });
+		await done;
+		await added;
+		expect(sent.filter(([method]) => method.startsWith('project.add') || method === 'project.new')).toEqual([['project.add_run', { path: '/runs/1' }]]);
+	});
+
+	it('shows what the claim brings whatever came before its answer', async () => {
+		const { app, answer } = waiting();
+		const done = app.project.connected();
+		app.project.apply(empty);
+		answer({ project: kept });
+		await done;
+		expect(app.project.summary?.title).toBe('Plate');
+	});
+
+	it('goes on without a project whose work does not end, and calls it neither lost nor gone', async () => {
+		const { app, sent, answer, says } = waiting();
+		app.project.summary = kept;
+		const done = app.project.connected();
+		says({ title: 'Plate', doing: 'Import', unsaved: true });
+		// the service answers the claim that waited with nothing, and then the page's word
+		const claimed = app.analysis.request;
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			if (!params.without) return claimed(method, params);
+			sent.push([method, params]);
+			answer({ project: null });
+			return { project: empty };
+		});
+		await app.project.goOn();
+		await done;
+		expect(sent.map(([method, params]) => [method, params.without])).toEqual([['project.claim', undefined], ['project.claim', true], ['project.recovery', undefined], ['project.new', undefined]]);
+		expect(sent[1][1].session).toBe(sent[0][1].session);
+		expect(app.project.summary).toBe(empty);
+		expect(app.project.lost).toBeNull();
+		expect(app.project.error).toBeNull();
+	});
+
+	it('asks again when the service was silent, and starts nothing in the place of what it may hold', async () => {
+		let claims = 0;
+		const { app, sent } = reconnecting((method) => {
+			if (method !== 'project.claim') return { project: empty };
+			if (++claims < 3) throw new RequestError('timeout', 'silent', method);
+			return { project: kept };
+		});
+		await app.project.connected();
+		expect(claims).toBe(3);
+		expect(sent.some(([method]) => method === 'project.new')).toBe(false);
+		expect(app.project.summary?.title).toBe('Plate');
+	});
+
+	it('leaves the claim to the next connection when this one broke', async () => {
+		const { app, sent } = reconnecting((method) => {
+			if (method === 'project.claim') {
+				app.analysis.opens += 1;
+				throw new RequestError('disconnected', 'gone', method);
+			}
+			return { project: empty };
+		});
+		app.project.summary = kept;
+		await app.project.connected();
+		expect(sent.map(([method]) => method)).toEqual(['project.claim']);
+		expect(app.project.summary).toBe(kept);
+		expect(app.project.lost).toBeNull();
 	});
 
 	it('starts with the empty project when nothing was open', async () => {
