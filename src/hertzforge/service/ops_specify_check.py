@@ -257,6 +257,15 @@ def take_back_assumption(project: Any, params: dict[str, Any]) -> list[dict]:
     takes back only what an agent added."""
     name = params['derivation']
     record = _open_for_lines(project, name)
+    agent = acting.agent()
+    if agent is not None:
+        with core_refusals():
+            held = record.sheet_lines[record._line_at(params['line'])]
+        if held['by']['by'] != 'agent':
+            raise refused(f'a person added that line to the sheet, and an agent takes back only '
+                          f'what an agent added; agent "{agent}" may not. Tell the person: which '
+                          'line you would take back and why, and that they do it with Take Back '
+                          'Assumption or Known Difference', 'person_only')
     said = _edited(project, name, 'take_back_sheet_line', params['line'], _who_adds(params))
     return [v.reading(name, [v.row('Taken back', said, None, 'info')]), _added_now(name, record)]
 

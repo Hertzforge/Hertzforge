@@ -1377,6 +1377,16 @@ class DerivationRecord:
         """
         self._open()
         who = self._adds(by, 'taking a line back names the person who does it')
+        at = self._line_at(line)
+        if who['by'] == 'agent' and self._sheet_lines[at]['by']['by'] != 'agent':
+            raise Needs('a person added that line, and an agent takes back only what an agent '
+                        'added', 'line')
+        held = self._sheet_lines.pop(at)
+        self._history.append({'what': 'line_taken_back', 'by': who, 'at': now(), 'line': held})
+        return str(held['text'])
+
+    def _line_at(self, line: int | str) -> int:
+        """Which of the lines that were added is meant, by its words or its number from 1."""
         if not self._sheet_lines:
             raise Needs('no line was added to the list, so there is none to take back. What the '
                         'findings say themselves stays on it', 'line')
@@ -1387,12 +1397,7 @@ class DerivationRecord:
         if at is None:
             raise Needs(f'{count_of(len(self._sheet_lines), "line", verb="were")} added, numbered '
                         f'from 1, and none is {said!r}', 'line')
-        if who['by'] == 'agent' and self._sheet_lines[at]['by']['by'] != 'agent':
-            raise Needs('a person added that line, and an agent takes back only what an agent '
-                        'added', 'line')
-        held = self._sheet_lines.pop(at)
-        self._history.append({'what': 'line_taken_back', 'by': who, 'at': now(), 'line': held})
-        return str(held['text'])
+        return at
 
     @staticmethod
     def _adds(by: str | Mapping[str, Any], missing: str) -> dict[str, Any]:

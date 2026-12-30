@@ -13,11 +13,13 @@ from hertzforge.core.derivation import DerivationRecord
 from hertzforge.report import derivation as told
 from hertzforge.report import sheet_lists, system_lines
 
+from .specify_clients import Client
 from .specify_states import ask, done, state
 from .test_specify_allowance import along, checked, looks
 from .test_specify_component_test import axes, compared
 from .test_specify_mimo import GAUGES
 from .test_specify_modal_map import made
+from .test_specify_persons_notch import refused_to
 from .test_specify_single_axis import (  # noqa: F401  (two fixtures)
     _flown,
     derivation,
@@ -187,6 +189,24 @@ def test_a_line_is_taken_back_with_both_acts_kept_and_a_persons_only_by_a_person
         ('line_taken_back', {'by': 'person', 'name': 'C. Person'}, 'The bay was empty.')]
     again = DerivationRecord.from_json(record.to_json())
     assert again.sha256 == record.sha256 and again.history == record.history
+
+
+def test_an_agent_is_told_that_a_persons_line_is_a_persons_to_take_back_and_so_in_a_revision():
+    p, names = state('listed')
+    asked = {'line': '1', 'derivation': 'Record'}
+    helper = Client(p, 'Helper')
+    then = p['Record'].sha256
+    refused_to(helper.op('take_back_assumption', **asked))
+    # its number and its words are one line, and a line that is not there is still said to be missing
+    refused_to(helper.op('take_back_assumption', **{**asked, 'line': 'The bay was empty.'}))
+    none = helper.op('take_back_assumption', **{**asked, 'line': '2'})
+    assert not none.ok and none.error.get('reason') != 'person_only'
+    assert p['Record'].sha256 == then
+    # the next revision carries the line, and who added it
+    issue(p, names['spec'], {'derivation': 'Record'})
+    p.add('Next', p['Record'].revise(0))
+    refused_to(Client(p, 'Helper').op('take_back_assumption', **{**asked, 'derivation': 'Next'}))
+    assert [each['text'] for each in p['Next'].sheet_lines] == ['The bay was empty.']
 
 
 @pytest.mark.parametrize('given, said', [
