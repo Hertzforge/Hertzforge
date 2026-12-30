@@ -68,7 +68,7 @@
 	};
 </script>
 
-<aside class="pane {spec.side}" class:folded class:fill bind:this={pane} bind:offsetWidth={wide} bind:offsetHeight={high} style:--size={panes.css(id)} aria-label={label ?? spec.title} data-pane={id} data-testid={testid ?? `pane-${id}`} data-folded={folded}>
+<aside class="pane {spec.side}" class:folded class:fill bind:this={pane} bind:offsetWidth={wide} bind:offsetHeight={high} style:--size={panes.css(id)} style:--least="{spec.min}px" style:--gives={panes.gives(id)} aria-label={label ?? spec.title} data-pane={id} data-testid={testid ?? `pane-${id}`} data-folded={folded}>
 	{#if folded}
 		<button class="strip" data-testid="pane-open-{id}" aria-expanded="false" aria-label="Open {spec.title}{mark ? `, ${mark.words}` : ''}" title="Open {spec.title}{mark ? `: ${mark.words}` : ''}" onclick={() => set(false)}>
 			<Arrow to={from} />
@@ -88,7 +88,7 @@
 			aria-valuemax={spec.max}
 			title="Drag to size; double-click for the default size"
 			data-testid="pane-edge-{id}"
-			use:edge={{ across, forward: spec.side === 'left', from: size, to: (px) => panes.resize(id, px), reset: () => panes.restore(id) }}
+			use:edge={{ across, forward: spec.side === 'left', from: size, to: (px) => panes.resize(id, px, size()), reset: () => panes.restore(id) }}
 		></div>{/if}
 		<div class="bar">
 			<h2 class="eyebrow">{spec.title}</h2>

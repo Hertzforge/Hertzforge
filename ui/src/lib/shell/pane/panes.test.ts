@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { keyStep, LONG_STEP, STEP } from './edge';
-import { PANES, PANES_KEY, PanesState, type PaneId, type PaneSpec } from './panes.svelte';
+import { GIVES_WAY, givesWay, PANES, PANES_KEY, PanesState, STRIP, WORK_LEAST, type PaneId, type PaneSpec } from './panes.svelte';
 
 /** A browser's storage, as far as the panes use it. */
 function store(held: Record<string, string> = {}): Storage {
@@ -118,6 +118,90 @@ describe('the edge of a pane', () => {
 		expect([keyStep('ArrowRight', false, true, true), keyStep('ArrowRight', false, true, false), keyStep('ArrowLeft', true, true, true)]).toEqual([STEP, -STEP, -LONG_STEP]);
 		expect([keyStep('ArrowUp', false, false, false), keyStep('ArrowDown', true, false, true)]).toEqual([STEP, LONG_STEP]);
 		expect([keyStep('ArrowUp', false, true, true), keyStep('Enter', false, true, true)]).toEqual([null, null]);
+	});
+});
+
+describe('two windows on one record', () => {
+	/** A window's storage event, as the browser gives it to every other window. */
+	const windowOf = () => {
+		const heard: ((e: { key: string | null }) => void)[] = [];
+		return { addEventListener: (_: string, f: never) => void heard.push(f), say: (key: string | null) => heard.forEach((f) => f({ key })) };
+	};
+
+	it('keeps the size the other gave a pane when this one folds it, and the fold when this one sizes it', () => {
+		const local = store();
+		const [one, other] = [new PanesState(local, null, null), new PanesState(local, null, null)];
+		other.resize('runlog', 700);
+		one.set('runlog', true);
+		expect(JSON.parse(local.getItem(PANES_KEY)!).runlog).toEqual({ size: 700, folded: true });
+		other.resize('runlog', 720);
+		expect(JSON.parse(local.getItem(PANES_KEY)!).runlog).toEqual({ size: 720, folded: true });
+	});
+
+	it('follows what the other folds and sizes, and nothing else that is stored', () => {
+		const local = store();
+		const there = windowOf();
+		const [one, other] = [new PanesState(local, null, there as never), new PanesState(local, null, null)];
+		other.set('project', true);
+		other.resize('project', 333);
+		there.say('hertzforge.units');
+		expect([one.folded('project'), one.size('project')]).toEqual([false, null]);
+		there.say(PANES_KEY);
+		expect([one.folded('project'), one.size('project')]).toEqual([true, 333]);
+	});
+});
+
+describe('a window with no room for its panes', () => {
+	const all = [...GIVES_WAY];
+	const least = (ids: readonly PaneId[]) => ids.reduce((sum, id) => sum + PANES[id].min, 0);
+
+	it('folds the project first, then the agent\'s activity, then the Run Log, and no more than it must', () => {
+		const full = WORK_LEAST + least(all);
+		expect(givesWay(Infinity, all, 0, null)).toEqual([]);
+		expect(givesWay(full, all, 0, null)).toEqual([]);
+		expect(givesWay(full - 1, all, 0, null)).toEqual(['project']);
+		expect(givesWay(full - PANES.project.min + STRIP - 1, all, 0, null)).toEqual(['project', 'agent']);
+		expect(givesWay(0, all, 0, null)).toEqual(['project', 'agent', 'runlog']);
+		expect(givesWay(full - 1, all, 0, 'project'), 'the one asked for last goes last').toEqual(['agent']);
+		expect(givesWay(WORK_LEAST + PANES.runlog.min, ['runlog'], 1, null), 'a strip takes room too').toEqual(['runlog']);
+	});
+
+	it('folds them for the time being: nothing is stored, and they are back when there is room', () => {
+		const local = store();
+		const panes = new PanesState(local, null);
+		for (const id of ['project', 'runlog'] as const) {
+			panes.drawn.add(id);
+			panes.resize(id, PANES[id].max);
+		}
+		const held = local.getItem(PANES_KEY);
+		panes.room = WORK_LEAST + PANES.runlog.min + PANES.project.min - 1;
+		expect([panes.folded('project'), panes.isTucked('project'), panes.shut('project'), panes.folded('runlog')]).toEqual([true, true, false, false]);
+		expect(local.getItem(PANES_KEY)).toBe(held);
+		panes.room = 3000;
+		expect([panes.folded('project'), panes.size('project'), panes.size('runlog')]).toEqual([false, PANES.project.max, PANES.runlog.max]);
+	});
+
+	it('opens the one a person asks for in another\'s place', () => {
+		const panes = new PanesState(store(), null);
+		for (const id of ['project', 'runlog'] as const) panes.drawn.add(id);
+		panes.room = WORK_LEAST + PANES.runlog.min + STRIP;
+		expect([panes.folded('project'), panes.folded('runlog')]).toEqual([true, false]);
+		panes.set('project', false);
+		expect([panes.folded('project'), panes.folded('runlog')]).toEqual([false, true]);
+	});
+
+	it('lets an edge go no further than the package beside it can give', () => {
+		const panes = new PanesState(store(), null);
+		panes.spare.project = () => 25;
+		panes.resize('project', 500, 280);
+		expect(panes.size('project')).toBe(305);
+		panes.spare.project = () => 0;
+		panes.resize('project', 640);
+		expect(panes.size('project'), 'what is drawn is not known: nothing to add to').toBe(640);
+		panes.resize('project', 400, 305);
+		expect(panes.size('project'), 'an edge that cannot move leaves the size kept for a wider window').toBe(640);
+		panes.resize('project', 240, 305);
+		expect(panes.size('project'), 'narrower is always free').toBe(240);
 	});
 });
 

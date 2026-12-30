@@ -2,13 +2,14 @@
 	/**
 	 * What the frame has to say over any workspace: that the analysis service is gone, and what became
 	 * of the work when it returned; work kept from a session that ended without a save; a file act
-	 * refused where the project's own panel is not on show; and who is at the station, asked once.
+	 * refused while the project's own pane is not on show; and who is at the station, asked once.
 	 */
 	import { projectName } from '$lib/project/names';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
 	import Dismiss from './Dismiss.svelte';
+	import { panes } from './pane/panes.svelte';
 	import Section from './pane/Section.svelte';
 	import { keptAt, latestOfEach, sameWork } from './notices';
 
@@ -20,8 +21,8 @@
 	const p = $derived(app.project);
 	const a = $derived(app.analysis);
 	const down = $derived(!a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
-	/** The panel that shows a file act's refusal is the analysis module's; its box shows its own. */
-	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
+	/** The project pane says what was refused, where it is on show; folded, by hand or by itself, its strip has room for a mark alone. The box a file is asked for in says its own. */
+	const unheard = $derived(!!p.error && !p.asking && !p.lost && (panes.folded('project') || app.logFills));
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
 	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, are in a section to open. */

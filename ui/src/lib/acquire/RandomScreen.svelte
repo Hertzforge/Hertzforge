@@ -28,6 +28,7 @@
 	import RunRecord from '$lib/acquire/record/RunRecord.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
 	import SetupSummary from '$lib/acquire/SetupSummary.svelte';
+	import { endsSeen } from '$lib/acquire/screen/endsSeen.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import type { AcquireTab } from '$lib/acquire/store.svelte';
 	import SetupFileBar from '$lib/acquire/setupFiles/SetupFileBar.svelte';
@@ -148,7 +149,7 @@
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	/** Stop and Abort stay in reach: in the header whenever a live run's Run card is out of view. */
-	const endsInHeader = $derived(acq.isLive && !(running && display.cardInView('run')));
+	const endsInHeader = $derived(acq.isLive && !(running && display.cardInView('run') && endsSeen.now));
 	/** What the state chip says on hover: how the run ended, why it holds, or what the next step waits on. */
 	const reason = $derived.by(() => {
 		const run = acq.run;

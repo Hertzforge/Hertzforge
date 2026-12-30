@@ -214,7 +214,7 @@
 		<span class="place">{words.place}</span>
 		<strong class="state" class:running={log?.status.outcome === 'running'}>{words.state}</strong>
 		<span class="since num">{sinceWords(log?.status, now)}</span>
-		<button class="btn sm holds" class:on={rl.holdsShown} aria-pressed={rl.holdsShown} disabled={!log} onclick={() => (rl.holdsShown = !rl.holdsShown)}
+		<button class="btn sm holds" class:on={rl.holdsShown} aria-expanded={rl.holdsShown} disabled={!log} onclick={() => (rl.holdsShown = !rl.holdsShown)}
 			title="Show the holds: what the log asks to be answered before the test goes on">Holds: {log?.holds.length ?? 0}</button>
 	</div>
 	{#if notes.length}<p class="notice" role="alert">{notes.join('\n')}</p>{/if}

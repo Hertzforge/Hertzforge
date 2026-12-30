@@ -177,7 +177,7 @@
 						<button class="btn" data-testid="series-watch" onclick={() => tests.choose('mimo_random')} title="The run's own screen. The top bar comes back here.">Watch the Run</button>
 					{/if}
 					<p class="says" data-testid="series-stop-words">{barWords(series.state, series.stopping, !!status && !status.takes.includes('load'))}</p>
-					<div class="ends">
+					<div class="ends" data-ends>
 						<button class="btn stop" class:off={!!stopWhy} aria-disabled={!!stopWhy} title={stopWhy ?? undefined} data-testid="series-stop-act" onclick={() => !stopWhy && series.stop()}>
 							<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
 							<span class="two"><span>Stop the Series</span><small>Ramps down</small></span>

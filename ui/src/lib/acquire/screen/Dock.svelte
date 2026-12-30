@@ -33,6 +33,8 @@
 	// ---- the edge ---------------------------------------------------------------------------
 	let draft = $state<number | null>(null);
 	const size = $derived(draft ?? dock.size);
+	/** What it is drawn at, which is less than its size where the page beside it is at its least. */
+	const drawn = () => (dock.side === 'bottom' ? el?.offsetHeight : el?.offsetWidth) || dock.size;
 
 	function edgeDown(e: PointerEvent) {
 		if (e.button !== 0) return;
@@ -40,7 +42,7 @@
 		const el = e.currentTarget as HTMLElement;
 		el.setPointerCapture(e.pointerId);
 		const from = dock.side === 'bottom' ? e.clientY : e.clientX;
-		const start = dock.size;
+		const start = drawn();
 		const move = (ev: PointerEvent) => {
 			const by = from - (dock.side === 'bottom' ? ev.clientY : ev.clientX);
 			draft = Math.min(bounds.max, Math.max(bounds.min, start + by));
@@ -62,7 +64,7 @@
 		const by = grow[e.key];
 		if (by === undefined) return;
 		e.preventDefault();
-		screen.setDockSize(dock.size + (e.shiftKey ? by * 4 : by));
+		screen.setDockSize(drawn() + (e.shiftKey ? by * 4 : by));
 	}
 
 	// ---- reordering -------------------------------------------------------------------------
@@ -271,11 +273,13 @@
 
 	.dock.right {
 		width: var(--size);
+		max-width: 100%;
 		padding-left: 6px;
 	}
 
 	.dock.bottom {
 		height: var(--size);
+		max-height: 100%;
 		padding-top: 6px;
 	}
 

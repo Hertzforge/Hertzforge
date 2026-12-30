@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import FrameNotices from '$lib/shell/FrameNotices.svelte';
 import Dismiss from '$lib/shell/Dismiss.svelte';
 import { keptAt, sameWork } from '$lib/shell/notices';
+import { panes } from '$lib/shell/pane/panes.svelte';
 
-const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string }) =>
+const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string; logFills?: boolean }) =>
 	render(FrameNotices, {
 		props: {
 			app: {
 				workspace: over.workspace ?? 'specify',
+				logFills: over.logFills ?? false,
 				analysis: { isOpen: true, status: 'open', opens: 1, attempts: 1, retryInMs: 0, ...over.analysis },
 				project: { summary: { title: 'Survey' }, busy: null, error: null, asking: null, lost: null, kept: null, recovery: [], changedFile: null, ...over.project },
 				person: { asked: true, changing: false, name: 'Sam', ...over.person }
@@ -91,10 +93,19 @@ describe('what the frame says', () => {
 		expect(sameWork([copy, { ...copy, id: 'c' }, other, { ...copy, id: 'd', agent: '' }], copy).map((each) => each.id)).toEqual(['a', 'c']);
 	});
 
-	it('says a refusal where no panel does, and only there', () => {
-		expect(text({ project: { error: 'No such file.' } })).toContain('No such file.');
-		expect(text({ project: { error: 'No such file.' }, workspace: 'signals' })).toBe('');
-		expect(text({ project: { error: 'No such file.', asking: 'open' } })).toBe('');
+	it('says a refusal wherever the project pane is folded, by hand or by itself, and only there', () => {
+		const refused = { project: { error: 'No such file.' } };
+		for (const workspace of ['signals', 'acquire']) {
+			expect(text({ ...refused, workspace }), 'the open pane says it').toBe('');
+			panes.set('project', true);
+			expect(text({ ...refused, workspace })).toContain('No such file.');
+			expect(text({ project: { error: 'No such file.', asking: 'open' }, workspace }), 'the box a file is asked for in says it').toBe('');
+			panes.set('project', false);
+			panes.tuck('project', 'a run', true);
+			expect(text({ ...refused, workspace })).toContain('No such file.');
+			panes.tuck('project', 'a run', false);
+		}
+		expect(text({ ...refused, logFills: true }), 'the Run Log in the pane\'s place').toContain('No such file.');
 	});
 
 	it('gives the ways on where the file changed under the project', () => {

@@ -49,6 +49,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 class Simulation {
 	flags = $state.raw<SimulationFlags>(NO_FLAGS);
 	report = $state.raw<SimulationReport>(NOTHING);
+	/** The window: a run screen is what the frame shows, so the project folds itself as it does in Acquire & Control. */
+	runShowing = $state(false);
 	/** Counts the flaggings taken, so a setup screen is seeded once from each. */
 	stamp = $state(0);
 	/** The flagging each module's setup screen was last seeded from. */

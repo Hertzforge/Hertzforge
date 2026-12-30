@@ -92,14 +92,14 @@ describe('the one state between a setup and its run', () => {
 	it('says what the station lacks beside a setup that is ready', () => {
 		const of = (startNeeds: string[]) => flowNoteOf({ ...host(), startNeeds }, TABS, FREE, null);
 		expect(of(['Choose the structure.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. Start waits: Choose the structure.' });
-		expect(of(['Choose the structure.', 'Set the rate.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. 2 things hold Start, each listed with what to do.' });
+		expect(of(['Choose the structure.', 'Set the rate.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. Start waits for 2 things: 1. Choose the structure. 2. Set the rate.' });
 	});
 
-	it('says how many things hold Start once the service has the setup, as Start does', () => {
+	it('names every thing that holds Start once the service has the setup too: the Summary that lists them can be folded', () => {
 		const reason = '2 things hold Start, each listed with what to do.';
 		const start = { visible: true, enabled: false, reason };
-		const held = { ...host({ setup: 'applied' }, 'configured'), startNeeds: ['a', 'b'] };
-		expect(flowNoteOf({ ...held, actions: { ...held.actions, start } }, TABS, FREE, null).text).toBe(`The service holds this setup. ${reason}`);
+		const held = { ...host({ setup: 'applied' }, 'configured'), startNeeds: ['Choose the structure.', 'Set the rate.'] };
+		expect(flowNoteOf({ ...held, actions: { ...held.actions, start } }, TABS, FREE, null).text).toBe('The service holds this setup. Start waits for 2 things: 1. Choose the structure. 2. Set the rate.');
 	});
 
 	it('says Start waits for a stored model not loaded, and why, in the words the model has for it', () => {

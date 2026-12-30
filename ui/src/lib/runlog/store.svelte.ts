@@ -13,7 +13,7 @@ const INITIALS_KEY = 'hertzforge.runlog.initials';
 const SHOWN_KEY = 'hertzforge.runlog.shown';
 
 /** What the proposed entries say when this connection's project holds no run record. */
-export const NO_RUNS = "This window's project holds no run record. Open the project that holds the run here (Whole Window shows the workspace), then Refresh.";
+export const NO_RUNS = "This window's project holds no run record. Open the project that holds the run here (where the Run Log fills the window, Fill the Window in its menu brings the project back), then Refresh.";
 
 /** How long typing rests before a live form is read again, in ms. */
 const PREVIEW_REST_MS = 120;

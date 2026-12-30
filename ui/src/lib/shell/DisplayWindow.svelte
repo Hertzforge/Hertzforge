@@ -9,6 +9,7 @@
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
 	import RunView from '$lib/acquire/RunView.svelte';
+	import { endsSeen } from '$lib/acquire/screen/endsSeen.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import MimoRunView from '$lib/acquire/mimo/views/MimoRunView.svelte';
 	import ShockRunView from '$lib/acquire/shock/ShockRunView.svelte';
@@ -166,9 +167,9 @@
 		</div>
 	</header>
 	{#if randomRun}
-		<ScreenHeader {acq} name="Random" {abortKeys} compact ends={acq.isLive && !display.cardInView('run')} />
+		<ScreenHeader {acq} name="Random" {abortKeys} compact ends={acq.isLive && !(display.cardInView('run') && endsSeen.now)} />
 	{:else}
-		<ScreenHeader acq={framedHost} name={testName} {abortKeys} compact ends={framedHost.isLive && !framedScreen.cardInView('run')} />
+		<ScreenHeader acq={framedHost} name={testName} {abortKeys} compact ends={framedHost.isLive && !(framedScreen.cardInView('run') && endsSeen.now)} />
 	{/if}
 	<div class="body">
 		{#if mimoRun}

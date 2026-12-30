@@ -68,6 +68,7 @@
 <style>
 	.rail {
 		display: flex;
+		flex: none;
 		flex-direction: column;
 		width: var(--rail-width);
 		min-height: 0;

@@ -88,6 +88,7 @@
 	$effect(() => {
 		const hear = (e: MessageEvent) => {
 			if (e.origin !== location.origin || e.source !== frame?.contentWindow) return;
+			if (e.data?.hertzforge === 'simulation-run') simulation.runShowing = e.data.showing === true;
 			if (e.data?.hertzforge === 'simulation') simulation.report = e.data.report as SimulationReport;
 			if (e.data?.hertzforge === 'simulation-ready') {
 				post({ hertzforge: 'project' });

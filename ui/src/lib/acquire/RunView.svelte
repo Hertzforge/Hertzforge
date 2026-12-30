@@ -215,14 +215,15 @@
 <style>
 	.live {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		/* the controls keep their size while the page beside them has its least */
+		grid-template-columns: minmax(170px, 1fr) minmax(0, auto);
 		height: 100%;
 		min-height: 0;
 	}
 
 	.live.bottom {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-rows: minmax(100px, 1fr) minmax(0, auto);
 	}
 
 	.area {

@@ -83,7 +83,7 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableEdit,
 	TableView,
 	View,
-	Workspace, MatrixView } from '$lib/protocol/types';
+	SeatRequest, Workspace, MatrixView } from '$lib/protocol/types';
 import { asSentence, putRight, refusedFields } from '$lib/forms/told';
 import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
@@ -3075,7 +3075,7 @@ export class ProjectState {
 			this.apply(res.project);
 			if (show) {
 				// any other workspace goes to the analysis; nothing leaves the screen of a live run
-				if (!STUDIES.has(this.app.workspace) && !this.app.runOnScreen) this.app.workspace = ANALYSIS;
+				if (!STUDIES.has(this.app.workspace) && !this.app.atRun) this.app.workspace = ANALYSIS;
 				this.app.analyze.selectProject();
 			}
 			return res;
@@ -3536,16 +3536,43 @@ export class AppState {
 		};
 	}
 
-	/** The live run is the screen on show, so the top bar need not offer it. */
-	get runOnScreen(): boolean {
+	/** The run log fills the window, and every package is behind it. */
+	get logFills(): boolean {
+		return this.runLog.shown && !this.runLog.windowed && this.runLog.alone && !panes.shut('runlog');
+	}
+
+	/** The live run is the screen a person is at. */
+	get atRun(): boolean {
 		const live = this.tests.live;
 		return live !== null && this.workspace === 'acquire' && this.tests.screen === live;
+	}
+
+	/** The live run's screen is on show, so the top bar need not offer the run and its Stop and Abort. */
+	get runOnScreen(): boolean {
+		return this.atRun && !this.logFills;
+	}
+
+	/** What an agent asks for that no pane on show says: its activity stands beside a test's screen, and can be folded there. */
+	get requestsUnseen(): SeatRequest[] {
+		const shown = this.workspace === 'acquire' && this.tests.type(this.tests.screen as TestTypeId) !== undefined && !this.logFills && !panes.folded('agent');
+		return shown ? [] : this.acquire.agent.pending;
+	}
+
+	/** To the pane where an agent's request is answered, open and beside a test's screen: the live run's, else the last one shown, else the one asked for. */
+	showRequest(): void {
+		this.runLog.alone = false;
+		this.go('acquire');
+		if (this.tests.type(this.tests.screen as TestTypeId) === undefined) {
+			const asked = this.acquire.agent.pending[0]?.runs[0]?.module as TestTypeId | undefined;
+			this.tests.choose(this.tests.live ?? this.tests.last ?? asked ?? 'random');
+		}
+		panes.set('agent', false);
 	}
 
 	/** A test's run is what is on show: its Run step, or the screen of the run that is live. */
 	get runShowing(): boolean {
 		if (this.workspace !== 'acquire') return false;
-		if (this.runOnScreen) return true;
+		if (this.atRun) return true;
 		const screen = this.tests.screen;
 		if (screen === 'random') return this.acquire.tab === 'live';
 		const store = screen ? this.runs[screen as keyof RunStores] : undefined;
@@ -3706,6 +3733,7 @@ export class AppState {
 
 	/** The live run's screen, from anywhere in the shell (the top bar's run pill). */
 	showRun(): void {
+		this.runLog.alone = false;
 		this.tests.showRun();
 		this.go('acquire');
 	}
