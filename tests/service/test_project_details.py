@@ -230,3 +230,14 @@ def test_an_agent_needs_prepare_to_write_a_new_project_file(tmp_path, monkeypatc
         assert agent_levels.level_of('project.new', {key: 'x'}) == agent_levels.PREPARE
     outside = Client(Project('T'), 'Helper').ask('project.new', title='T', folder='/usr/nowhere')
     assert not outside.ok
+
+
+@pytest.mark.parametrize('stops', [RuntimeError, KeyboardInterrupt, ValueError])
+def test_a_new_project_that_fails_in_any_way_leaves_no_file_and_no_folder(tmp_path, monkeypatch, stops):
+    def fails(*_args, **_how):
+        raise stops('stopped')
+
+    monkeypatch.setattr(projects, 'save', fails)
+    with pytest.raises(stops):
+        project_files.new({'title': 'New', 'path': str(tmp_path / 'made' / 'New')})
+    assert not os.listdir(tmp_path)

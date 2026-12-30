@@ -8,7 +8,9 @@ import collections
 import json
 import os
 import shutil
+import threading
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import h5py
 import numpy as np
@@ -427,73 +429,174 @@ def test_projects_that_hold_a_runs_histories_by_reference_still_find_them(tmp_pa
     assert contents(second)['inputs'] != held['inputs']
 
 
-# ---- only the run, and all or nothing ------------------------------------------------------------
+# ---- only the run --------------------------------------------------------------------------------
 
-def test_only_the_objects_of_the_run_come_from_a_file_with_more_in_it(tmp_path):
+def test_only_the_run_comes_where_its_file_was_saved_with_more_in_it(tmp_path):
     folder, other = golden(tmp_path), golden(tmp_path, 'sine')
     mine = Project.open(folder)
     mine.add_run(other)
     mine.new_test('random', 'Mine')
-    records = project_tests.records_in(mine)
-    # the other run first, as its record then is
     mine.save(mine.file)
-    with_more = Project.open(folder)
-    assert len(records) == 2 and with_more.file == run_convert.default_output(folder)
     project = Project('Bench')
-    added = project.add_run(folder)
+    added = add_quietly(project, folder)
     assert [project[name].run_uid for name in project_tests.records_in(project)] == ['golden-random']
     assert (added['made_test'], [test['name'] for test in project.tests]) == (True, ['Random'])
     assert 'inputs' in project
 
 
-def test_a_file_a_person_took_a_history_out_of_is_not_the_whole_run(tmp_path):
-    folder = golden(tmp_path)
-    mine = Project.open(folder)
-    mine.remove('drives')
-    mine.compute_psds('inputs')
-    mine.add_run(golden(tmp_path, 'sine'))      # another run's histories are not this one's
-    mine.save(mine.file)
-    held = files(folder)['random.hforge']
-    project = Project('Bench')
-    with pytest.warns(UserWarning, match='random.hforge does not hold all the run holds now'):
-        project.add_run(folder)
-    assert sorted(histories(project)) == ['drives', 'inputs']
-    assert files(folder)['random.hforge'] == held
+# ---- a file a person saved is never read as the run ----------------------------------------------
 
-
-def test_a_file_a_person_saved_is_read_for_its_run(tmp_path):
-    folder = golden(tmp_path)
-    mine = Project.open(folder)
-    mine['inputs'].comment[0] = 'Mounted on the lid'
-    mine.save(mine.file)
-    before = files(folder)
-    project = Project('Bench')
-    project.add_run(folder)
-    assert files(folder) == before and project['inputs'].comment[0] == 'Mounted on the lid'
-
-
-def test_a_file_with_no_record_of_the_run_is_not_taken_for_it(tmp_path):
-    folder = golden(tmp_path)
-    mine = Project.open(folder)
-    mine.remove('Run Record')
-    mine.save(mine.file)
-    held = files(folder)['random.hforge']
-    project = Project('Bench')
+def add_quietly(project, folder, **how):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        project.add_run(folder)
-    assert len(project_tests.records_in(project)) == 1 and files(folder)['random.hforge'] == held
+        return project.add_run(folder, **how)
 
+
+def changed(name):
+    def change(mine):
+        mine[name].ordinate = 3.0 * np.asarray(mine[name].ordinate)
+    return change
+
+
+def cut(mine):
+    whole = mine['inputs']
+    mine['inputs'] = type(whole)(whole.abscissa[:1000], 3.0 * whole.ordinate[:, :1000],
+                                 whole.response_dof)
+
+
+SAVED = {'a result changed': changed('response_psd'), 'a history cut short': cut,
+         'a history taken out': lambda mine: mine.remove('drives'),
+         'its record taken out': lambda mine: mine.remove('Run Record')}
+
+
+def saved_by_a_person(folder, change):
+    """The run's own file as a person left it, who opened the run and saved it."""
+    mine = Project.open(folder)
+    change(mine)
+    mine.save(mine.file)
+    return os.path.basename(mine.file)
+
+
+@pytest.mark.parametrize('how', SAVED)
+def test_what_a_person_saved_is_not_taken_for_the_run(tmp_path, how):
+    recorded = contents(Project.open(golden(tmp_path, called='recorded/random')))
+    folder = golden(tmp_path)
+    file = saved_by_a_person(folder, SAVED[how])
+    held = files(folder)[file]
+    project = Project('Bench')
+    with pytest.warns(UserWarning, match=r'random.hforge may hold saved work, and is kept as it '
+                                         r'is: .* is in random \(2\).hforge'):
+        project.add_run(folder)
+    assert set(contents(project).values()) == set(recorded.values())
+    assert files(folder)[file] == held
+    assert project.add_run(folder)['was'] == 'already'
+
+
+@pytest.mark.parametrize('how', SAVED)
+def test_a_long_run_whose_file_a_person_saved_leaves_its_histories(tmp_path, long, monkeypatch, how):
+    folder = golden(tmp_path)
+    recorded = run_convert.without_histories(folder)[1]
+    saved_by_a_person(folder, SAVED[how])
+    before = files(folder)
+    # a full disk is no matter to what writes nothing
+    monkeypatch.setattr(run_convert.shutil, 'disk_usage', lambda _at: Usage(10**12, 10**12, 0))
+    project = Project('Bench')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        added = project.add_run(folder)
+    assert added['left'] == recorded and not histories(project) and files(folder) == before
+    assert project.add_run(folder)['was'] == 'already'
+
+
+def test_a_project_with_less_than_the_run_recorded_is_told_what_was_left(tmp_path, long):
+    folder = golden(tmp_path)
+    saved_by_a_person(folder, cut)
+    project = Project.open(folder)              # the saved file itself, on purpose
+    mine = contents(project)['inputs']
+    added = project.add_run(folder)
+    assert [(each['name'], each['frames']) for each in added['left']] == [
+        (each['name'], each['frames']) for each in run_convert.without_histories(folder)[1]
+        if each['name'] == 'inputs']
+    add_quietly(project, folder, histories='all')
+    recorded = contents(Project.open(golden(tmp_path, called='recorded/random')))['inputs']
+    assert contents(project)['inputs'] == mine and contents(project)['inputs (2)'] == recorded
+    assert project.add_run(folder)['was'] == 'already' and not run_of(project).get('left')
+
+
+def test_what_a_person_saved_changes_nothing_of_a_run_that_is_in(tmp_path):
+    folder = golden(tmp_path)
+    project = Project('Bench')
+    project.add_run(folder, histories='none')
+    before = contents(project)
+    saved_by_a_person(folder, changed('response_psd'))
+    added = add_quietly(project, folder, histories='all')
+    now = contents(project)
+    assert {name: now[name] for name in before} == before
+    assert set(now) - set(before) == set(added['added']) == {'inputs', 'drives'}
+
+
+def test_histories_asked_for_later_bring_nothing_else(tmp_path, monkeypatch):
+    """As where another build converts a result in another way than the one that added the run."""
+    folder = golden(tmp_path)
+    project = Project('Bench')
+    project.add_run(folder, histories='none')
+    before = contents(project)
+    built = run_convert._built
+
+    def otherwise(run, *args, **how):
+        out = built(run, *args, **how)
+        out.objects['response_psd'].comment[0] = 'Converted another way'
+        return out
+
+    monkeypatch.setattr(run_convert, '_built', otherwise)
+    assert project.add_run(folder, histories='all')['added'] == ['inputs', 'drives']
+    assert {name: contents(project)[name] for name in before} == before
+
+
+def test_every_opening_names_the_other_files_that_may_hold_saved_work(tmp_path):
+    folder = unfinished(tmp_path)
+    Project.open(folder)
+    ends(folder)
+    with pytest.warns(UserWarning, match='does not hold all the run holds now'):
+        assert os.path.basename(Project.open(folder).file) == 'run (2).hforge'
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        Project.open(folder)                    # the first is as it was converted
+    mine = Project.open(run_convert.default_output(folder))
+    mine['inputs'].comment[0] = 'Mounted on the lid'
+    mine.save(mine.file)
+    for _again in range(2):
+        with pytest.warns(UserWarning, match='^run.hforge in the same run folder may hold saved work'):
+            assert os.path.basename(Project.open(folder).file) == 'run (2).hforge'
+    with pytest.warns(UserWarning, match='^run.hforge in the same run folder may hold saved work'):
+        Project('Bench').import_file(folder)
+
+
+def test_runs_added_at_once_are_each_added(tmp_path, monkeypatch):
+    folders = [golden(tmp_path, called=name) for name in ('a', 'b')]
+    both, write = threading.Barrier(2, timeout=20), native.save_test_into
+
+    def writes(*args, **how):
+        both.wait()                             # with the files of both open
+        return write(*args, **how)
+
+    monkeypatch.setattr(native, 'save_test_into', writes)
+    with ThreadPoolExecutor(2) as pool:
+        added = list(pool.map(lambda folder: Project('Bench').add_run(folder, histories='none'),
+                              folders))
+    assert [each['was'] for each in added] == ['added', 'added']
+
+
+# ---- all or nothing ------------------------------------------------------------------------------
 
 def test_a_run_that_cannot_be_added_changes_nothing(tmp_path, monkeypatch):
     project = Project('Bench')
     project.add_run(golden(tmp_path))
     project.new_test('sine')
     before = shape(project), contents(project), list(project.journal), len(project.data_index)
-    monkeypatch.setattr(project_tests, 'of_the_run', lambda _brought, _uid: [])
-    with pytest.raises(ValueError, match='holds no record of the run in'):
-        project.add_run(golden(tmp_path, 'sine'))
-    monkeypatch.undo()
+    with pytest.raises(ValueError, match='table.json'):
+        project.add_run(golden(tmp_path, 'sine', 'damaged', table=None))
+    golden(tmp_path, 'sine')
 
     def fails(self, *_args):
         assert len(project_tests.records_in(self)) == 2

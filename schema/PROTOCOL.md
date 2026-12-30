@@ -1232,7 +1232,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `article_model.exposure` | `{"path"}` or `{"object"}` | `{"content_hash","source","rows","total_s","lower_bound","level_reference"}` |
 | `article_model.directions` | `{"path"}` or `{"object"}` | `{"content_hash","source","levels"}` |
 | `article_model.timeline` | `{"path","ledger"?}` or `{"object"}` | `{"content_hash","source","newer","verdict","verdict_words","own","checks","used","copies"}` |
-| `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
+| `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted","project_files"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
 
@@ -2018,13 +2018,16 @@ folder, and a folder that cannot be converted, are refused in words with nothing
 
 `histories` says whether the run's time histories come in with the rest. They are converted to a file in the run
 folder, which takes about two and a half times what the run recorded. `auto`, where it is not given, brings
-them in where they take 256 MiB at most together, or where the run was converted already; longer ones, and any the
+them in where they take 256 MiB at most together, or where a file beside the run is just as this run was converted; longer ones, and any the
 disk has no room for, are left in the folder, nothing of them is written, and the run lists them in `left`. `all` brings
 them in whatever they take, and `none` leaves them. The same run added again with `all` is `updated`: the
 histories join its objects, and nothing else of the project changes. A conversion that would leave less than
 256 MiB free on the disk is refused before it writes, with the size it needs and the size free. A converted file
 is never written over: where the run has more since, what it holds now goes in a new file beside it.
-`project.open` and `project.import` of a run folder bring in all of it.
+What comes in is what the run recorded, from its folder or from a file that is just as it was converted. A
+file a person saved there is not read, and stays as it is; opening or importing it brings in what they saved.
+`project.open` and `project.import` of a run folder bring in all of it, from the newest file that holds it, and `notes`
+names any other file of the run that may hold saved work, each time.
 
 `project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, what another test uses
 and the setup or the table the test was only started from. It never deletes a run folder.
@@ -2480,8 +2483,11 @@ it resolves them (`docs/run-folder.md`): `path`; `source`, `environment` when
 `HERTZFORGE_DATA_ROOT` names it and `default` otherwise (the desktop app starts both services with
 the variable set to the folder it keeps, so there it is `environment`); `exists`; and while it
 exists, `writable`, whether a file can be made in it now, with `reason` when not. `runs.delete`
-deletes a run's folder and its converted project file (`<run name>.hforge` inside it) and answers
-what went; with `dry_run` it makes every check, deletes nothing and answers what would go, which
+deletes a run's folder and the project files it was converted to inside it (`<run name>.hforge`,
+`<run name> (2).hforge` and on), and answers what went: `project_file` the first of them by its name,
+there or not (`project_file_exists`), and `project_files` every one that is there, `{"path","saved"}`,
+`saved` true where a person may have saved work in it (an earlier build's conversion does not say, so it is
+true too). A confirmation names each, and says which may hold saved work; with `dry_run` it makes every check, deletes nothing and answers what would go, which
 is what a confirmation names. It is refused (`refused`, the message saying why, nothing deleted)
 for a folder that is not inside the data folder or is the data folder itself, one reached through
 a link or junction, one that holds no `run.json` of the run folder schema, one with a link or

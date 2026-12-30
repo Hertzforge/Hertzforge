@@ -92,6 +92,7 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -179,8 +180,9 @@ def _memory_file() -> h5py.File:
     import h5py
 
     # the core driver with no backing store is an HDF5 file that never
-    # touches disk; the name is a label
-    return h5py.File('hertzforge.mat', 'w', driver='core',
+    # touches disk; the name is one of its own, since HDF5 opens no second
+    # file of one name at a time
+    return h5py.File(f'mat-{uuid.uuid4().hex}', 'w', driver='core',
                      backing_store=False)
 
 

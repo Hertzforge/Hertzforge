@@ -13,6 +13,7 @@ from test_project_tests import GOLDEN, RUNS, _grown, another, golden, setup_of
 
 from hertzforge import Project
 from hertzforge.core.test_setup import TestSetup
+from hertzforge.io import run_convert
 from hertzforge.service import agent_levels, bring_in, project_tests, projects
 from hertzforge.service.protocol import ProtocolError
 
@@ -251,3 +252,15 @@ def test_every_module_has_a_run_here():
     from hertzforge.core.test_setup import MODULES
 
     assert set(RUNS.values()) == set(MODULES) and os.path.isdir(GOLDEN)
+
+
+def test_opening_a_run_folder_names_the_file_that_may_hold_saved_work(tmp_path):
+    folder = golden(tmp_path)
+    first = Project.open(folder)
+    first.save(first.file)
+    run_convert.convert(folder)
+    client = Client(Project('Bench'))
+    for method in ('project.open', 'project.import'):
+        said = client.ask(method, path=folder).result
+        assert any(note.startswith('random.hforge in the same run folder may hold saved work')
+                   for note in said['notes']), said['notes']

@@ -108,7 +108,7 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
                           'name or another folder, or open that file', 'file_exists',
                           {'path': path}) from None
         projects.save(state, {'path': path}, given.get('display_units') or shown_in)
-    except (ProtocolError, OSError) as error:
+    except BaseException as error:                  # one that is cancelled too
         if isinstance(error, ProtocolError) and error.reason == 'file_exists':
             raise
         if claimed and os.path.getsize(path) == 0:
@@ -118,6 +118,8 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
                 os.rmdir(each)
             except OSError:
                 break                           # it was not made, or something else is in it now
+        if not isinstance(error, (ProtocolError, OSError)):
+            raise
         why = (error.strerror if isinstance(error, OSError) else str(error)) or str(error)
         raise refused(f'{name} could not be written in {folder}: {why}. Choose another folder',
                       detail={'path': path}) from None

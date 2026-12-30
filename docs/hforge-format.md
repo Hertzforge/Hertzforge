@@ -1054,10 +1054,11 @@ module of the control service writes one for every run, as
 
 `hertzforge.io.run_convert.convert` (and `hertzforge convert-run
 FOLDER [-o OUTPUT]`) writes it as an ordinary project file, by default
-`<run name>.hforge` inside the folder. Opening or importing the folder,
-or its `run.json`, opens or imports that file, converting first when
-there is none or the manifest was written after it (for a run whose
-manifest does not say it is complete, any file of the run). The project holds,
+`<run name>.hforge` inside the folder, or `<run name> (2).hforge` and on where
+that is there. An OUTPUT that a person may have saved is refused, and nothing is
+written: name another file. Opening or importing the folder,
+or its `run.json`, opens or imports the newest of those files, converting first when
+there is none that holds what the run wrote (`docs/run-folder.md`). The project holds,
 in this order, all in one object group named for the run:
 
 - `Channel Table`, a `channel_table/` with the controller's columns.
