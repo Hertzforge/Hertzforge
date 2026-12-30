@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -1262,6 +1263,23 @@ def test_a_part_that_bends_is_a_finding(table):
     (finding,) = [e for e in found(last(table)) if e.kind == 'rigid_fit']
     assert finding.record_name == 'Bent' and '3Z+' in finding.channel_name
     assert finding.person_only and finding.bands[0][0] == 105.0
+
+
+def test_a_part_that_bends_holds_no_reference_and_no_issue_and_the_sheet_says_how_much(table):
+    from hertzforge.report import derivation as told
+
+    table.add('Bent', rigid(bent='3Z+')[0])
+    table['Life'].add_source('Cruise', 'Bent', table['Bent'], 'field')
+    made_by(table, TABLE, states='6dof', **{**FIT, 'source': 'Bent'})
+    # nobody accepts the misfit: with the box ticked it is issued, and nobody is asked for it again
+    accept_no_check(table)
+    run(table, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person')
+    sheet = '\n'.join(block.get('text', '') for block in told.sheet_report(table).blocks)
+    assert ('treats the points of Bent as one rigid part from 20 to 200 Hz. They do not all move as '
+            'one: the rigid misfit at the gauges is over its limit at 20 of 37 lines') in sheet
+    assert re.search(r'at worst is [\d.]+ percent of their mean autospectrum against 10 percent, at '
+                     r'\d+ Hz on 3Z\+\.', sheet)
+    assert 'Over the limit' in sheet and 'since it takes them as one rigid part' in sheet
 
 
 def test_six_sensors_cannot_check_themselves(table):

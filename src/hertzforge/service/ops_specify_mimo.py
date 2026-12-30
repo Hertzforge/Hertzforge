@@ -916,8 +916,9 @@ def _of_core(found: Mapping[str, Any], record: str, details: Mapping[str, Any] |
         bands=tuple((float(a), float(b)) for a, b in where.get('bands') or ()),
         measured=measured, limit=None if measured is None else limit, measure=measure, unit=unit,
         effect=found['effect'][0].upper() + found['effect'][1:] + '.',
-        details={'where': where, 'size': size, **({'pairs': size['pairs']} if pairs else {}),
-                 **(details or {})}, facts=facts, **said)
+        details={'where': where, 'size': size,
+                 **({'sheet': found['sheet']} if 'sheet' in found else {}),
+                 **({'pairs': size['pairs']} if pairs else {}), **(details or {})}, facts=facts, **said)
 
 
 def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[SpecifyFinding]:
@@ -2334,8 +2335,8 @@ def rigid_said(table: tc.TableReference) -> dict[str, Any]:
         over = few_said([hertz(low, high) for low, high in bands], NAMED)
         out['words'] = (
             f'Over the limit: {size / share:.2g} times {limit}, at {hertz(at)} on {gauge}. '
-            f'Over it from {over}: a table specification cannot represent these points there. '
-            'Specify at the control points, or limit the band')
+            f'Over it from {over}: a table specification cannot represent these points there, since it '
+            'takes them as one rigid part. Specify at the control points, or limit the band')
     out['words'] += '. ' + NOT_WHERE_NO_GAUGE.removesuffix('.')
     return out
 

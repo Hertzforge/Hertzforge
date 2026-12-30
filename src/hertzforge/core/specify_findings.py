@@ -221,6 +221,8 @@ SEVERITY_OF: dict[str, str] = {
     'level_conditioned': 'look',
     'waveform_outside_band': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
+    # points taken as one rigid part that do not move as one: the sheet says by how much
+    'rigid_fit': 'look',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
     # a map to a component: what its use rests on, which stops nothing

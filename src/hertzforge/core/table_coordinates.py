@@ -607,6 +607,13 @@ class FitQuality:
                       f'autospectrum at {at:g} Hz, on {self.gauges[gauge]}, so the reference does '
                       'not describe what the gauges measured there. '
                       + NOT_WHERE_NO_GAUGE.removesuffix('.'),
+            'sheet': f'The reference in table coordinates treats the points of {self.label} as '
+                     f'one rigid part from {self.frequencies[0]:g} to '
+                     f'{self.frequencies[-1]:g} Hz. They do not all move as one: the '
+                     f'{RIGID_MISFIT.lower()} is over its limit at {int(failing.sum())} of '
+                     f'{held.size} lines, and at worst is {100.0 * relative[line, gauge]:.3g} '
+                     f'percent of their mean autospectrum against {100.0 * (1.0 - share):.3g} '
+                     f'percent, at {at:g} Hz on {self.gauges[gauge]}.',
             'default_action': 'limit_fit_band' if band else 'specify_at_gauges',
             'actions': actions,
             'person_only': True}

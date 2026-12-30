@@ -206,7 +206,9 @@ def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motio
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
     assert f'At {results["system"].at_beam[0]} the test would be under the level of' in assumed
-    assert '3 accepted by a person' in said
+    # the feet bend: the reference is issued with that open, and the sheet says it of each flight
+    assert '0 accepted by a person' in said
+    assert assumed.count('as one rigid part from 20 to 1000 Hz. They do not all move as one') == 3
     way_there = way(session, results['final'])
     assert len(rows(way_there, 'The Check Against a Lab Test')) == 6
     assert {row['Field Record'] for row in rows(way_there, 'Share of the Field That the Map Carries')} == {

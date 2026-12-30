@@ -68,7 +68,7 @@ def _line(each: Mapping[str, Any], alike: bool) -> str:
     is one beside another that says the same thing with the numbers of another record, so it names
     its own."""
     after = []
-    if alike and len(each['records']) == 1:
+    if alike and len(each['records']) == 1 and each['records'][0] not in each['sheet']:
         after.append(f'Of {exactly(each["records"][0])}')
     if len(each['records']) > 1:
         names = few_said(map(exactly, each['records']), NAMED)

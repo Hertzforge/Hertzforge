@@ -32,9 +32,6 @@ FEET = 'Bench Feet'
 #: an example of the choices a program makes, and not a recommendation: the exponent of the
 #: damage, the time on test for the life of the event, and the margin
 EXPONENT, TEST_S, MARGIN_DB = 4.0, 600.0, 3.0
-#: why the reference is kept over the whole band, in the words of the person who accepts it
-ACCEPTED = ('The feet bend with the box, and a table cannot make them. The six motions are the best a '
-            'table gives, and the response at the beam says what that leaves out')
 #: what the example adds to the sheet in its own words
 ASSUMED = ('No allowance was added for the map, since the lab test\'s second run agreed with it within '
            '1 dB at every point')
@@ -59,11 +56,7 @@ def six_motions(session: Session, environment: str, system: System) -> dict[str,
     session.run('compare_component_test', derivation=record, specification=reference,
                 frfs=made_up.FIXTURE, field=limits, **times)
     session.run('check_feasibility', derivation=record, specification=reference, **one_axis.STATION)
-    session.run('open_findings', derivation=record)
-    not_rigid = [row[2] for row in session.table('open_findings', 'Open findings')
-                 if row[2].startswith('Part not rigid')]
-    session.run('accept_derivation_finding', derivation=record, finding='\n'.join(not_rigid),
-                by=ENGINEER, text=ACCEPTED)
+    # the feet bend with the box, which no table can make: a look, and the sheet says by how much
     session.run('add_assumption', derivation=record, text=ASSUMED, by=ENGINEER)
     session.run('issue_derivation', derivation=record, specification=reference, name=TEST_NAME,
                 with_open=True, by=ENGINEER)

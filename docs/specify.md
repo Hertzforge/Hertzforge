@@ -1314,7 +1314,7 @@ can be used.
 
 | Finding | What clears it |
 |---|---|
-| Part not rigid | Limit the band, leave a gauge out, specify at the gauges, or accept the fit. The share asked for is 0.9, this project's own |
+| Part not rigid | A look: the reference is made all the same, and the sheet says that the gauges are taken as one rigid part, by how much they are not and where that is worst. Limit the band, leave a gauge out, specify at the gauges, or issue it as it is. The share asked for is 0.9, this project's own |
 | Rigid fit nothing checks, Gauge nothing checks | Add gauges, or accept it. Six sensors fit six motions exactly, so nothing is left to check them with |
 | Motions poorly resolved, Motions not resolved | Leave them free or add gauges. The condition number allowed is 25, this project's own. A reference point far from the gauges is found too, where it raises their noise in a translation over 16 times, also this project's own: take a nearer point, or spread the gauges |
 | Limited motion held only if asked, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is held only where the setup asks for it |
@@ -2570,8 +2570,8 @@ derivation report and the project (about 190 MB) there.
 | `examples/specify_component/derive_six_motions.py` | The same flights mapped to the component's feet and to a point on its beam. The six motions of the interface with their coherence, as a table's reference; a ceiling for the point on the beam; and the response the test would give there, beside the field's |
 
 Neither waits for a clean answer. The first adds less than the worst error the check found, in one band at one
-point, and the sheet says so. In the second the feet bend, which no table can make: the analyst accepts the
-rigid fit in words, and the sheet says that the test would leave the beam about 13 dB under the field from 160 to
+point, and the sheet says so. In the second the feet bend, which no table can make: the sheet
+says by how much they miss one rigid part, and that the test would leave the beam about 13 dB under the field from 160 to
 320 Hz along X and Y. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
 
 In a made-up job the motion at the component is known, so each example also prints how far the mapped flights are

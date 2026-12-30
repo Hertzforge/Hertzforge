@@ -126,8 +126,8 @@ map takes each record from the gauges to the component, and the stages then work
 
 - Give the best estimate the data supports, and say what it rests on. What is found about the map is a look or
   a note: it does not stop the work, and the specification sheet lists each as an assumption or a known difference.
-  Read them to the person all the same. A finding of the stages after it can still hold the issue, such as
-  *Part not rigid* for a table.
+  Read them to the person all the same. *Part not rigid*, for a table, is a look too. A finding of the stages
+  after it can still hold the issue, such as *Level over the caps*.
 - Never say what stood in the component's place in a flight or a lab test (`project.state_stood`): it is a
   person's to state, and the service refuses you. Where a finding says it is not stated, ask.
 - You may not state a level in a map. If no route reaches a band, ask the person for one and its basis.

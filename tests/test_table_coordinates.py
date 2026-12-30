@@ -123,8 +123,8 @@ def test_a_gauge_on_a_part_that_bends_is_named_and_the_band_stops_there():
     own = np.real(record.matrix[1:, k, k])
     assert np.allclose(quality.explained[above, k], 1 - pii ** 2 * 200.0 / own[above])
     (finding,) = made.findings
-    assert set(finding) == {'kind', 'where', 'size', 'effect', 'default_action', 'actions',
-                            'person_only'}
+    assert set(finding) == {'kind', 'where', 'size', 'effect', 'sheet', 'default_action',
+                            'actions', 'person_only'}
     assert finding['where']['gauge'] == '3Z+' and finding['where']['bands'] == [(105.0, 200.0)]
     assert finding['size']['band_held'] == (5.0, 100.0)
     assert finding['default_action'] == 'limit_fit_band'
