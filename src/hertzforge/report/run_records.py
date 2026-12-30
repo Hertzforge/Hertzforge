@@ -323,6 +323,20 @@ def _end(record: Any) -> dict[str, Any]:
     return dict(end) if isinstance(end, Mapping) else {}
 
 
+def ended_in_words(record: Any) -> str:
+    """How a run ended, as its record says it: 'completed: Test complete.'"""
+    end, outcome = _end(record), record.outcome
+    if not outcome:
+        return 'did not end cleanly: the run record holds no end'
+    words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
+    message = str(end.get('message') or '').strip()
+    left_out = end.get('left_out')  # what the end broke off, which gave no reading
+    if isinstance(left_out, Mapping) and left_out.get('message'):
+        message = f'{message} {left_out["message"]}'.strip()
+    return (f'{words}: {message}' if message else words) + (
+        '; the emergency stop was issued' if end.get('emergency_stop') is True else '')
+
+
 def _plural(n: int, one: str, many: str) -> tuple[int, str]:
     return n, one if n == 1 else many
 
@@ -404,17 +418,7 @@ def facts(record: Any, events: Sequence[Event] | None = None) -> RunFacts:
     if level_db is None and levels:
         level_db = levels[-1][1]
     outcome = record.outcome
-    if outcome:
-        words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
-        message = str(end.get('message') or '').strip()
-        left_out = end.get('left_out')  # what the end broke off, which gave no reading
-        if isinstance(left_out, Mapping) and left_out.get('message'):
-            message = f'{message} {left_out["message"]}'.strip()
-        outcome_text = f'{words}: {message}' if message else words
-        if end.get('emergency_stop') is True:
-            outcome_text += '; the emergency stop was issued'
-    else:
-        outcome_text = 'did not end cleanly: the run record holds no end'
+    outcome_text = ended_in_words(record)
     counts: list[tuple[int, str]] = []
     summary = (record.end or {}).get('summary') if record.end else None
     if isinstance(summary, Mapping):

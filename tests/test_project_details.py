@@ -201,10 +201,10 @@ def test_a_glance_reads_the_name_and_counts_the_runs(tmp_path):
     project.import_file(unfinished_run(str(tmp_path / 'two')))
     project.name = 'Two Runs'
     path = project.save(str(tmp_path / 'p.hforge'))
-    assert native.glance(path) == {'title': 'Two Runs', 'runs': 2}
+    assert native.glance(path) == {'title': 'Two Runs', 'runs': 2, 'tests': None}
     other = tmp_path / 'notes.txt'
     other.write_text('no project')
-    assert native.glance(other) == {'title': None, 'runs': None}
+    assert native.glance(other) == {'title': None, 'runs': None, 'tests': None}
 
 
 def test_the_run_of_a_project_is_shown_with_them(tmp_path):

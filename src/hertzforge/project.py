@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import numpy as np
 
 from .core import made_from as origins_of
-from .core import project_details
+from .core import project_details, project_tests
 from .core.article_model import ArticleModel
 from .core.band_cover import MEAN_SQUARE as _FIELD_BAND_RULE
 from .core.calibration import CalibrationCheck
@@ -82,8 +82,10 @@ from .core.tailoring import TailoringPolicy
 from .core.test_series import TestSeries
 from .core.test_setup import TestSetup
 from .core.validate import NotFound
+from .core.wording import count_of
 from .names import display_name
 from .report.features import FeatureSelection
+from .units import UNKNOWN
 
 # An object group: the objects declared to belong together, and what the
 # group is — 'Basis', or None for every other group. One field says it
@@ -682,6 +684,8 @@ class Project(dict):
             and of a rendered report.
         details: The test article, the operator and the notes, each only
             where one was given (`set_details`).
+        tests: The tests the project holds, each with its setup, its channel
+            table and its runs in time order (`new_test`, `add_run`).
     """
 
     if TYPE_CHECKING:
@@ -758,7 +762,8 @@ class Project(dict):
                  | None = None,
                  projections: Iterable[Mapping[str, Any]] | None = None,
                  made_from: Mapping[str, list[dict[str, Any]]] | None = None,
-                 details: Mapping[str, Any] | None = None
+                 details: Mapping[str, Any] | None = None,
+                 tests: Iterable[Mapping[str, Any]] | None = None
                  ) -> None:
         super().__init__(objects or {})
         self.name: str = str(name)
@@ -852,6 +857,8 @@ class Project(dict):
         #: wrote in the file is kept with them
         self.details: dict[str, Any] = {name: value for name, value in dict(details or {}).items()
                                         if value}
+        #: the tests as they are kept (`core.project_tests`): what `tests` reads
+        self._tests: list[dict[str, Any]] = project_tests.held(tests)
         #: what each file was agreed not to hold (`left_out_of`), by path: not asked twice
         self.agreed_left_out: dict[str, list[str]] = {}
         #: this sitting's acts, each a runnable line of Python — what
@@ -881,7 +888,9 @@ class Project(dict):
             head += f'  [{self.project_type}]'
         article = project_details.article_said(self.details)
         said = [f'  {title}: {words}' for title, words in (
-            ('Test article', article), ('Operator', self.details.get('operator'))) if words]
+            ('Test article', article), ('Operator', self.details.get('operator')),
+            ('Tests', ', '.join(f'{test["name"]} ({count_of(len(test["runs"]), "run")})'
+                                for test in self.tests))) if words]
         head = '\n'.join([head, *said])
         if not self:
             return head + '\n  (empty)'
@@ -962,6 +971,8 @@ class Project(dict):
             project.
         """
         unique = self._unique(name)
+        if unique not in self:                          # a test may name one that went
+            project_tests.forget(self._tests, {unique})
         self[unique] = obj
         self._remade = self._remade - {unique}          # the next of this name stands beside it
         # a recipe kept under a removed name is not this object's
@@ -1165,10 +1176,18 @@ class Project(dict):
         list of str
             The names of every object added, in the order added.
         """
+        return self._bring_in(path, received, named_for_file, options)
+
+    def _bring_in(self, path: str | os.PathLike, received: bool = False,
+                  named_for_file: bool | Literal['each'] = False,
+                  options: Mapping[str, Any] | None = None, joining: bool = False) -> list[str]:
+        """`import_file`'s work. `joining`, what the file holds joins this project, even an empty
+        one, which stays what it is: its name, its type, its units and its details are its own."""
         from .io import import_file as read
         from .io import project_type_of, run_convert, run_folder, wav
         from .io.native import REFERENCE_FROM_BYTES, object_sizes
 
+        options = options or {}
         converted = run_folder.folder_of(path) is not None
         if received and converted:
             raise ValueError(f'{os.path.basename(str(path))} is a control run\'s; a run '
@@ -1177,7 +1196,7 @@ class Project(dict):
             # a control run's folder is imported as the project file it
             # converts to, so a large stream is held by reference to it
             path = run_convert.converted(path)
-        was_empty = not self
+        was_empty = not self and not joining
         result = read(str(path), **options)
         local = os.path.abspath(os.path.expanduser(str(path)))
         # a large object read from another .hforge stays there: the
@@ -1203,7 +1222,8 @@ class Project(dict):
                 self.hold_by_reference(name, Reference(
                     local, inside, large[inside], checksum[0], checksum[1],
                     state[1]))
-        self.project_type = project_type_of(str(path)) or self.project_type
+        if not joining:
+            self.project_type = project_type_of(str(path)) or self.project_type
         there = frozenset(self)
         if isinstance(result, Project):
             # a name the file's environments and derivations hold for an object it does not
@@ -1233,6 +1253,8 @@ class Project(dict):
             self.object_groups += remap_links(
                 result.object_groups, mapping,
                 {group['role'] for group in self.object_groups if group['role']})
+            project_tests.adopted(self._tests, result._tests, mapping, {
+                name for name in result.unresolved if name not in self})
             if was_empty:
                 self.name = result.name or self.name
                 self.display_units = result.display_units
@@ -1423,6 +1445,7 @@ class Project(dict):
                      if isinstance(obj, Geometry)), None)
         self._prune_links()
         self._prune_provenance()
+        project_tests.forget(self._tests, set(names))
         for pair in [pair for pair in self.projections if set(pair) & set(names)]:
             del self.projections[pair]
 
@@ -1526,6 +1549,7 @@ class Project(dict):
         self._before_brought = {new if name == old else name: held.renamed(old, new)
                                 for name, held in self._before_brought.items()}
         self.data_index.rename_object(old, new)
+        project_tests.renamed(self._tests, old, new)
         for pair, held in list(self.projections.items()):
             if old in pair:
                 del self.projections[pair]
@@ -5764,7 +5788,6 @@ class Project(dict):
         """Raise ValueError, before anything is allocated, for an expansion
         that would take more memory than one operation may."""
         from .core.memory import most_bytes, refuse_over
-        from .core.wording import count_of
 
         dofs, lines = len(shapes.coordinate), len(data.abscissa)
         each = 16.0 if np.iscomplexobj(data.stored) else 8.0
@@ -5788,7 +5811,6 @@ class Project(dict):
     def _said_expanded(self, source: str, shapes: str, result: DataArray) -> None:
         """Mark what was expanded through a set as the prediction it is, and
         state its unit where the way there and back settles it."""
-        from .units import UNKNOWN
 
         result.comment = [f'{PREDICTED}: {EXPANDED}{shapes}: {each}' for each in result.comment]
         made = self.provenance.get(source) or {}
@@ -9738,6 +9760,426 @@ class Project(dict):
         if display_units is not None:
             self.shown_in(display_units or None)
 
+    # ---- tests -------------------------------------------------------------
+
+    @property
+    def tests(self) -> list[dict[str, Any]]:
+        """The tests the project holds, as they are now.
+
+        Each is a dict: its `id`, which stays when it is renamed, `name`,
+        `module` (one of `core.test_setup.MODULES`, or 'series'), the names
+        of its `setup` and its channel `table`, None for one it has not, its
+        `runs` in time order, and `kept`. Each run gives the name of its
+        `record` and of the `objects` that came with it or were computed from
+        them.
+
+        A file saved before projects held tests says which setup some of its
+        runs came from, and those are gathered here, with `kept` False until
+        the project's tests are changed. Changing what this returns changes
+        nothing: `new_test`, `rename_test`, `remove_test`, `apply_setup` and
+        `add_run` do.
+        """
+        return project_tests.all_of(self)[0]
+
+    @property
+    def runs_in_no_test(self) -> list[dict[str, Any]]:
+        """The runs of the project in none of its `tests`, in time order,
+        each as a test lists it."""
+        return project_tests.all_of(self)[1]
+
+    def _journal_test(self, line: str) -> None:
+        """Journal a change of the project's tests, where it is no part of
+        another call. A test is named in it: its id is this session's own."""
+        if not self._journal_depth:
+            self.journal.append(line)
+
+    def new_test(self, module: str, name: str | None = None, setup: str | None = None,
+                 table: str | None = None) -> str:
+        """Add a test to the project, to hold its setup, its channel table
+        and its runs (New Test).
+
+        Parameters
+        ----------
+        module : str
+            What it is run with, one of `hertzforge.core.test_setup.MODULES`,
+            or 'series' for a test series.
+        name : str, optional
+            What to call it. Defaults to the module's name, 'Random'.
+        setup, table : str, optional
+            A saved setup and a channel table of the project to start it
+            from, by name.
+
+        Returns
+        -------
+        str
+            The test's name, numbered when another test has it.
+        """
+        tests, _loose = project_tests.to_keep(self)
+        test = project_tests.made(tests, project_tests.check_module(module),
+                                  shown_name(file_text(name)) if name else None)
+        if setup is not None:
+            setup = self.name_of(setup)
+            held = self[setup]
+            if not isinstance(held, TestSetup):
+                raise NotFound(f'the project has no setup named {setup!r}')
+            project_tests.check_setup(test, held)
+            test['setup'] = setup
+        if table is not None:
+            test['table'] = project_tests.check_table(self, self.name_of(table))
+        self._tests = [*tests, test]
+        self._journal_test(f'project.new_test({module!r}, name={test["name"]!r}'
+                           + (f', setup={test["setup"]!r}' if setup is not None else '')
+                           + (f', table={test["table"]!r}' if table is not None else '') + ')')
+        return test['name']
+
+    def rename_test(self, test: str, name: str) -> str:
+        """Give a test another name. Its setup, its table and its runs keep
+        theirs.
+
+        Parameters
+        ----------
+        test : str
+            The test, by its name or its id.
+        name : str
+            The name to give it. One another test has is refused with
+            ValueError.
+
+        Returns
+        -------
+        str
+            The name it has now.
+        """
+        tests, _loose = project_tests.to_keep(self)
+        held = project_tests.find(tests, test)
+        name = shown_name(file_text(str(name))).strip()
+        if not name:
+            raise ValueError('a test\'s name cannot be empty')
+        if any(each['name'] == name for each in tests if each is not held):
+            raise ValueError(f'another test is named {name!r}')
+        if name != held['name']:
+            was, held['name'] = held['name'], name
+            self._tests = tests
+            self._journal_test(f'project.rename_test({was!r}, {name!r})')
+        return name
+
+    def test_holds(self, test: str) -> list[str]:
+        """What `remove_test` would remove: the test's setup and table,
+        unless another test uses them, and what its runs gave.
+
+        Parameters
+        ----------
+        test : str
+            The test, by its name or its id.
+
+        Returns
+        -------
+        list of str
+            The names of those objects. Nothing is changed.
+        """
+        return project_tests.holds(self, test)[1]
+
+    def remove_test(self, test: str) -> list[str]:
+        """Remove a test and what it holds from the project (`test_holds`).
+        The folders its runs were recorded in are never deleted.
+
+        Parameters
+        ----------
+        test : str
+            The test, by its name or its id.
+
+        Returns
+        -------
+        list of str
+            The names of the objects removed.
+        """
+        entry, goes, _stays = project_tests.holds(self, test)
+        self.check_no_issue_parted(goes)
+        tests, _loose = project_tests.to_keep(self)
+        with self.journal_as(None):
+            self.remove(*goes)
+        project_tests.forget(tests, set(goes))
+        self._tests = [each for each in tests if each['id'] != entry['id']]
+        self._journal_test(f'project.remove_test({entry["name"]!r})')
+        return goes
+
+    def apply_setup(self, setup: TestSetup | Mapping[str, Any], test: str | None = None,
+                    channels: Sequence[Mapping[str, Any]] | None = None,
+                    environments: Mapping[str, Any] | None = None) -> str:
+        """Give a test the setup, and the channel table, it is run with now.
+
+        The test's own setup and table are changed in place, or made the
+        first time. Runs already made keep what they ran with, which each
+        run's record holds. A setup or a table that another test uses too
+        stays as it is, and this test is given its own.
+
+        Parameters
+        ----------
+        setup : TestSetup or mapping
+            The setup, or what `TestSetup.as_dict` gives.
+        test : str, optional
+            The test, by its name or its id. A new one is made for the
+            setup's module when omitted.
+        channels : sequence of mapping, optional
+            The channel table as the control service's rows. The table stays
+            as it is when omitted.
+        environments : mapping, optional
+            The table's control loops by name. They stay as they are when
+            omitted.
+
+        Returns
+        -------
+        str
+            The test's name.
+
+        Raises
+        ------
+        ValueError
+            For a setup of another module than the test's. Nothing is
+            changed.
+        """
+        from .io.run_convert import environment_to_json
+        from .io.tables import channel_table_of_rows
+
+        setup = setup if isinstance(setup, TestSetup) else TestSetup.from_dict(setup)
+        tests, _loose = project_tests.to_keep(self)
+        if test is None:
+            held = project_tests.made(tests, setup.module)
+            tests.append(held)
+        else:
+            held = project_tests.find(tests, test)
+        project_tests.check_setup(held, setup)
+        given: list[tuple[str, Any, str]] = [('setup', setup, 'Setup')]
+        if channels is not None:
+            present = self.get(held['table'] or '')
+            loops = environments
+            if loops is None and isinstance(present, ChannelTable):
+                loops = {key: environment_to_json(env)
+                         for key, env in present.environments.items()}
+            given.append(('table', channel_table_of_rows(list(channels), loops), 'Channel Table'))
+        elif environments is not None:
+            raise ValueError('a table\'s control loops are given with its channels')
+        own = {key: held[key] in self and len(project_tests.users(tests, held[key])) == 1
+               for key, _obj, _what in given}
+        changed = [(key, obj, what) for key, obj, what in given
+                   if held[key] not in self or self[held[key]] != obj]
+        self.check_not_issued(*(held[key] for key, _obj, _what in changed if own[key]))
+        with self.journal_as(None):
+            for key, obj, what in changed:
+                if own[key]:
+                    self[held[key]] = obj
+                else:
+                    held[key] = self.add(f'{held["name"]} {what}', obj)
+        if changed or test is None:
+            self._tests = tests
+            self._journal_test(''.join((
+                f'project.apply_setup({setup.as_dict()!r}',
+                f', test={held["name"]!r}' if test is not None else '',
+                f', channels={list(channels)!r}' if channels is not None else '',
+                f', environments={dict(environments)!r}' if environments is not None else '',
+                ')')))
+        return held['name']
+
+    def add_run(self, path: str | os.PathLike, test: str | None = None,
+                progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+        """Add a run to a test of the project, from the folder it was
+        recorded in (Add Run). The project keeps its name and its units, an
+        empty one too, and the run folder stays where it is.
+
+        A run is known by its `run_uid`, so one added twice is one run:
+        nothing changes when the project has all its folder holds, and what
+        came from it is brought up to date in place when the folder has more.
+        How it ended, when, and whether it was simulated are what its record
+        says; a run that did not end cleanly is added like any other.
+
+        Without `test`, the run goes to the test whose setup it ran, or whose
+        setup was made from it, or that holds a run of the same
+        configuration, and otherwise to a new test named for its module.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            The run folder, or its `run.json`.
+        test : str, optional
+            The test it belongs to, by its name or its id. A run already in
+            another test moves to it.
+        progress : callable, optional
+            Called as ``progress(done, total)`` while the run is converted,
+            and again while it is read.
+
+        Returns
+        -------
+        dict
+            `test`, the name of the test it is in; `record`, the name of its
+            run record; `added`, the names of what came in, or was brought up
+            to date; `was`, 'added', 'updated' or 'already'; `moved`, whether
+            the project's tests changed for it; `made_test`, whether the test
+            is new; and `by`, what put it there: 'told', 'setup', 'origin',
+            'run' or 'module', or 'held' where it was there before.
+
+        Raises
+        ------
+        ValueError
+            For a path that is no run folder, a folder that cannot be
+            converted, and a test of another module. Nothing is changed.
+        """
+        from .io import run_convert, run_folder
+
+        folder = run_folder.folder_of(path)
+        if folder is None:
+            raise ValueError(f'{path} is not a run folder: it holds no run.json that a control '
+                             'run wrote')
+        manifest = run_folder.manifest_of(folder)
+        before, _loose = project_tests.to_keep(self)
+        if test is not None:
+            project_tests.check_run(project_tests.find(before, test),
+                                    str(manifest.get('test') or ''))
+        file = run_convert.converted(folder, progress)
+        there = self._held_run(str(manifest.get('run_uid') or ''), file)
+        kept, self._tests = self._tests, copy.deepcopy(before)
+        placed = None
+        try:
+            with self.journal_as(None):
+                if there is None:
+                    added = self._bring_in(file, options={'progress': progress}, joining=True)
+                    record = next(name for name in added if isinstance(self[name], RunRecord))
+                    was = 'added'
+                else:
+                    record, added = there, self._brought_up_to_date(there, folder, file, progress)
+                    was = 'updated' if added else 'already'
+            placed = self._place_run(record, added, before, test, there is not None)
+        finally:
+            if placed is None or was == 'already' and not placed['moved']:
+                self._tests = kept
+        if was != 'already' or placed['moved']:
+            self._journal_test(f'project.add_run({str(path)!r}'
+                               + (f', test={placed["test"]!r}' if test is not None else '') + ')')
+        return {'record': record, 'added': added, 'was': was, **placed}
+
+    def _held_run(self, run_uid: str, file: str) -> str | None:
+        """The record of the run the project has already, by its identity, or for one that has none
+        by the file it came from."""
+        if run_uid:
+            return next((name for name in project_tests.records_in(self)
+                         if self[name].run_uid == run_uid), None)
+        return next((name for entry in self.data_index if entry.path
+                     and os.path.realpath(entry.path) == os.path.realpath(file)
+                     for name in entry.objects if isinstance(self.get(name), RunRecord)), None)
+
+    def _brought_up_to_date(self, record: str, folder: str, file: str,
+                            progress: Callable[[int, int], None] | None) -> list[str]:
+        """What a run folder has now in place of what the project had from it; the names, [] where
+        it has nothing more. `file` is what the folder converts to."""
+        from .io import import_file as read
+        from .io import run_folder
+
+        tests, loose = project_tests.to_keep(self)
+        run = next(run for run in (*(run for test in tests for run in test['runs']), *loose)
+                   if run['record'] == record)
+        came = [name for name in run['objects'] if name in self and name not in self.provenance]
+        entry = next((entry for entry in self.data_index if record in entry.objects), None)
+        updated: list[str] = []
+        if (entry is None or (entry.size, entry.sha256) != digest_file(file)) and \
+                project_tests.has_more(read(file).values(), [self[name] for name in came],
+                                       self[record]):
+            updated = self._brought_again(record, came, file, progress)
+        # what judges a run may say so in its log once it has ended and been converted
+        log = run_folder.log_of(folder)
+        if len(log) > len(self[record].log):
+            held = copy.copy(self[record])
+            held.log = log
+            self[record] = held
+            updated = updated or [record]
+        return updated
+
+    def _brought_again(self, record: str, came: Sequence[str], file: str,
+                       progress: Callable[[int, int], None] | None) -> list[str]:
+        """A run's file read again in place of the objects `came` from it before, and the loops'
+        rows made of it as it was read in place of those made then."""
+        rows = [name for name, made in self.provenance.items()
+                if made.get('verb') == 'transform_responses' and made.get('source') in came]
+        brought = self._bring_in(file, options={'progress': progress}, joining=True)
+        read = [name for name in brought if name not in self.provenance]
+        updated = [*self._in_its_place(came, read),
+                   *self._in_its_place(rows, [name for name in brought if name not in read])]
+        group = next((group for group in self.object_groups if record in group['members']), None)
+        if group is not None:                   # what is new in the file joins what was there
+            for other in self.object_groups:
+                if other is not group:
+                    other['members'] = [name for name in other['members'] if name not in updated]
+            group['members'] = list(dict.fromkeys([*group['members'], *updated]))
+            self._prune_links()
+        return updated
+
+    def _in_its_place(self, names: Sequence[str], added: Sequence[str], same: bool = True
+                      ) -> list[str]:
+        """Put each object a file gave now in place of the one of its kind that came from the file
+        before, in the order the file has them; the names of what the file gave, as they are then.
+        `same` is whether its numbers are read as they were, so that a unit stated of them holds."""
+        pairs = list(project_tests.paired(self, names, added))
+        self.check_not_issued(*(old for old, _new in pairs if old is not None))
+        out = []
+        for old, new in pairs:
+            if old is None:
+                out.append(new)
+                continue
+            was, now = self[old], self[new]
+            if getattr(was, 'source', None) and not getattr(now, 'source', None):
+                now.source = was.source         # what a person said of it is said of it still
+            silent = [k for k, dim in enumerate(now.ordinate_dim) if dim == UNKNOWN] \
+                if same and isinstance(now, DataArray) else []
+            if silent and was.reference_dof is None and was.num_records == now.num_records \
+                    and list(was.response_dof) == list(now.response_dof):
+                now.define_units({k: was.ordinate_unit[k] or None for k in silent})
+            for held in (self.provenance, self.made_from, self.references,
+                         self._reference_prints, self.unresolved):
+                held.pop(old, None)
+                if new in held:
+                    held[old] = held.pop(new)
+            for record in self.provenance.values():
+                retarget_record(record, {new: old})
+            self.data_index.forget_objects([old])
+            self.data_index.rename_object(new, old)
+            before, self._remade = self._remade, frozenset({old})
+            line = f'project[{old!r}] = project[{new!r}]; project.remove({new!r})'
+            try:
+                with self.journal_as(None if self._journal_depth else line):
+                    self[old] = now
+                    self.remove(new)
+            finally:
+                self._remade = before
+            out.append(old)
+        return out
+
+    def _place_run(self, record: str, added: Sequence[str], before: Sequence[Mapping[str, Any]],
+                   test: str | None, held: bool) -> dict[str, Any]:
+        """Put a run in its test and keep the project's tests, which were `before`; where it is,
+        what put it there, and whether one `held` before was somewhere else."""
+        tests, loose = project_tests.to_keep(self)
+        home = next((each for each in tests
+                     if any(run['record'] == record for run in each['runs'])), None)
+        run = next(run for run in (home['runs'] if home else loose) if run['record'] == record)
+        was_in = next((each['id'] for each in before
+                       if any(run['record'] == record for run in each['runs'])), None)
+        if test is not None:
+            goes, by = project_tests.find(tests, test), 'told'
+        elif home is not None:
+            goes = home
+            by = 'held' if was_in else project_tests.why_in(self, home, self[record])
+        elif (other := project_tests.ran_before(self, tests, self[record])) is not None:
+            goes, by = other, 'run'
+        else:
+            goes, by = project_tests.made(tests, self[record].test), 'module'
+            tests.append(goes)
+        if goes is not home:
+            if home is not None:
+                home['runs'].remove(run)
+            goes['runs'].append(run)
+        run['objects'] = list(dict.fromkeys([*run['objects'], *added]))
+        there = {each['id'] for each in before}
+        self._tests = [each for each in tests if each['runs'] or each['id'] in there]
+        return {'test': goes['name'], 'moved': held and was_in != goes['id'],
+                'made_test': goes['id'] not in there, 'by': by}
+
     def left_out_of(self, path: str | os.PathLike) -> list[str]:
         """What the project holds that a file at `path` would not, in
         words: a `.mat` or an ESCDF file has no place for the data index,
@@ -9754,7 +10196,6 @@ class Project(dict):
         list of str
             One phrase a kind of thing left out.
         """
-        from .core.wording import count_of
         from .io.escdf_objects import SUFFIXES
 
         if not str(path).lower().endswith(('.mat', *SUFFIXES)):
@@ -9937,6 +10378,7 @@ class Project(dict):
         names = tuple(self.name_of(n) for n in names)
         merged = merge_objects([self[n] for n in names])
         self._carry_label(merged, names)
+        homes = project_tests.homes(self._tests, names)
         group = self.object_group_of(names[0]) or []
         # the merged object rests on every file its parts were read from
         held = DataIndex([entry for entry in self.data_index
@@ -9947,6 +10389,7 @@ class Project(dict):
         rest = [member for member in group if member in self]
         if rest:
             self.link(added, *rest)
+        project_tests.stands_in(self._tests, homes, added)
         return added
 
     def export(self, name: str, path: str | os.PathLike,
@@ -14178,7 +14621,7 @@ class Project(dict):
                   data_index=self.data_index.records(), compress=compress,
                   references={**kept, **self.unresolved}, before=before,
                   display_units=self.display_units, made_from=self.made_from,
-                  details=self.details)
+                  details=self.details, tests=self._tests)
 
     def _say(self, notes: Sequence[str]) -> None:
         """Say what opening or saving a file found beside it: a warning in a

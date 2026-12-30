@@ -1555,16 +1555,21 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
     return Conversion(target, list(objects), lacked)
 
 
-def converted(path: str | os.PathLike) -> str:
+def converted(path: str | os.PathLike,
+              progress: Callable[[int, int], None] | None = None) -> str:
     """The project file of the run folder `path` names, converting the
     folder when it has none yet, or when its manifest was written after
-    the file (the run went on, or ended, after a conversion). A file
-    converted since is opened as it is, edits and all.
+    the file (the run went on, or ended, after a conversion). So is one
+    that did not end cleanly when anything of the run was written after the
+    file: nothing marks its last sample. A file converted since is opened as
+    it is, edits and all.
 
     Parameters
     ----------
     path : str or os.PathLike
         The run folder, or its `run.json`.
+    progress : callable, optional
+        What `convert` calls, where the folder is converted.
 
     Returns
     -------
@@ -1580,7 +1585,19 @@ def converted(path: str | os.PathLike) -> str:
     if folder is None:
         raise run_folder.RunFolderError(f'{path} is not a run folder')
     target = default_output(folder)
-    manifest = os.path.join(folder, run_folder.MANIFEST)
-    if not os.path.isfile(target) or os.path.getmtime(manifest) > os.path.getmtime(target):
-        convert(folder, target)
+    if not os.path.isfile(target) or _written(folder) > os.path.getmtime(target):
+        convert(folder, target, progress)
     return target
+
+
+def _written(folder: str) -> float:
+    """When the run in a folder last wrote what it is converted from: its manifest, which is the
+    last thing a run that ends writes, and for one that did not end, any file of it."""
+    manifest = os.path.join(folder, run_folder.MANIFEST)
+    if run_folder.manifest_of(folder).get('complete'):
+        return os.path.getmtime(manifest)
+    own = [manifest, *(os.path.join(folder, name) for name in ('log.jsonl', 'end.json'))]
+    for part in ('streams', 'results', 'instruments'):
+        for where, _folders, files in os.walk(os.path.join(folder, part)):
+            own += [os.path.join(where, name) for name in files]
+    return max(os.path.getmtime(each) for each in own if os.path.isfile(each))

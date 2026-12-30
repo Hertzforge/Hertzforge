@@ -240,6 +240,23 @@ def folder_of(path: str | os.PathLike) -> str | None:
     return folder if str(schema).startswith(SCHEMA_NAME + '/') else None
 
 
+def manifest_of(folder: str) -> dict[str, Any]:
+    """What a run folder's `run.json` says, and nothing else read. Raises
+    `RunFolderError` for one that is not a manifest this reader reads."""
+    with reading(folder, 'a run folder', RunFolderError):
+        held = _json(os.path.join(folder, MANIFEST), 'the manifest (run.json)')
+        if not isinstance(held, dict):
+            raise RunFolderError(f'{folder}: run.json is not a JSON object')
+        _schema_number(held, folder)
+        return held
+
+
+def log_of(folder: str) -> list[dict[str, Any]]:
+    """The entries of a run folder's log as it is now, in order."""
+    with reading(folder, 'a run folder', RunFolderError):
+        return _log(os.path.join(folder, 'log.jsonl'), [])
+
+
 def _json(path: str, what: str) -> Any:
     try:
         return read_json(path, f'{path}: {what}', RunFolderError)
@@ -476,10 +493,7 @@ def read(path: str | os.PathLike) -> RunFolder:
 
 
 def _read(folder: str) -> RunFolder:
-    manifest = _json(os.path.join(folder, MANIFEST), 'the manifest (run.json)')
-    if not isinstance(manifest, dict):
-        raise RunFolderError(f'{folder}: run.json is not a JSON object')
-    _schema_number(manifest, folder)
+    manifest = manifest_of(folder)
     source = manifest.get('source')
     if source not in SOURCES:
         said = 'has no source label' if source in (None, '') else f'has the source {source!r}'

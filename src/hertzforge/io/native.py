@@ -2406,11 +2406,21 @@ def object_sizes(path: str | os.PathLike) -> dict[str, tuple[str, int]]:
         return {} if kind is None else {'': (kind, stored(f[kind]))}
 
 
+def _tests_in(f: h5py.File) -> list[dict[str, Any]] | None:
+    """The project's tests as the file keeps them, None for a file saved before it did."""
+    if 'tests' not in f:
+        return None
+    import json
+
+    raw = f['tests'][()]
+    return json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+
+
 def glance(path: str | os.PathLike) -> dict[str, Any]:
     """What a project file says it is, with no object loaded: its `title`
-    and how many `runs` (run records) it holds. Both are None for a file that
-    holds no project, or is of another format, which would have to be read to
-    say.
+    and how many `runs` (run records) and `tests` it holds. `tests` is None
+    for a file that keeps none, and all are None for one that holds no
+    project, or is of another format, which would have to be read to say.
 
     Raises
     ------
@@ -2419,7 +2429,7 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
     """
     import h5py
 
-    out: dict[str, Any] = {'title': None, 'runs': None}
+    out: dict[str, Any] = {'title': None, 'runs': None, 'tests': None}
     if not h5py.is_hdf5(path):
         return out
     with open_hdf5(path) as f:
@@ -2429,7 +2439,9 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
             raise ValueError(f'it was written by a newer Hertzforge (schema '
                              f'{int(f.attrs[STAMP])}; this build reads up to {SCHEMA_VERSION})')
         kinds = [str(group.attrs['kind']) for group in f['objects'].values()]
-        return {'title': str(f.attrs['test_name']), 'runs': kinds.count('run_record')}
+        tests = _tests_in(f)
+        return {'title': str(f.attrs['test_name']), 'runs': kinds.count('run_record'),
+                'tests': None if tests is None else len(tests)}
 
 
 def _write_reference(group: h5py.Group, reference: Reference,
@@ -2530,7 +2542,8 @@ def save_test(path: str | os.PathLike, name: str,
               before: Callable[[str], None] | None = None,
               display_units: str | None = None,
               made_from: Mapping[str, Any] | None = None,
-              details: Mapping[str, Any] | None = None) -> None:
+              details: Mapping[str, Any] | None = None,
+              tests: Sequence[Mapping[str, Any]] | None = None) -> None:
     """Save a whole test, every named object, to one .hforge file.
 
     Objects go in numbered groups with the name as an attribute, so a
@@ -2554,7 +2567,8 @@ def save_test(path: str | os.PathLike, name: str,
     it takes the place of the old one, and stops that by raising
     (`io.atomic.replacing`). `display_units` names the unit system the project
     was shown in when it was saved, to show it in again. `details` is what
-    the project says of its article and its operator (`Project.details`).
+    the project says of its article and its operator (`Project.details`),
+    and `tests` its tests, each with its runs (`Project.tests`).
     """
     import h5py
 
@@ -2562,7 +2576,7 @@ def save_test(path: str | os.PathLike, name: str,
           h5py.File(partial, 'w') as f, compressed(compress)):
         save_test_into(f, name, objects, active_geometry, project_type,
                        object_groups, provenance, data_index, references, projections,
-                       display_units, made_from, details)
+                       display_units, made_from, details, tests)
 
 
 def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
@@ -2575,7 +2589,8 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
                    projections: Sequence[Mapping[str, Any]] | None = None,
                    display_units: str | None = None,
                    made_from: Mapping[str, Any] | None = None,
-                   details: Mapping[str, Any] | None = None) -> None:
+                   details: Mapping[str, Any] | None = None,
+                   tests: Sequence[Mapping[str, Any]] | None = None) -> None:
     """`save_test` into an open, empty HDF5 file (see `save_into`).
     References are written relative to the folder the file is in."""
     references = dict(references or {})
@@ -2625,6 +2640,12 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
         import h5py
 
         f.create_dataset('details', data=json.dumps(dict(details)),
+                         dtype=h5py.string_dtype('utf-8'))
+    if tests:
+        # the project's tests by the names of their objects, written only when there is one
+        import h5py
+
+        f.create_dataset('tests', data=json.dumps(list(tests)),
                          dtype=h5py.string_dtype('utf-8'))
     container = f.create_group('objects')
     folder = (os.path.dirname(os.path.abspath(f.filename))
@@ -2802,6 +2823,7 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
         if 'details' in f:
             raw = f['details'][()]
             details = json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+        tests = _tests_in(f)
         for each in ('test_name', 'active_geometry', 'project_type'):
             _words_in(f.attrs, each, 'the project')
         project = Project(f.attrs['test_name'], objects,
@@ -2812,7 +2834,7 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                           provenance=json.loads(f.attrs['provenance']),
                           data_index=indexed,
                           projections=json.loads(f.attrs.get('projections', '[]')),
-                          made_from=made_from, details=details)
+                          made_from=made_from, details=details, tests=tests)
         project.shown_in(f.attrs.get('display_units'))
         if VDYN_STAMP in f.attrs:
             _group_histories_by_origin(project, list(objects))

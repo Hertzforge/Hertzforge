@@ -147,6 +147,33 @@ otherwise):
                       so. A key a reader does not know is kept with the
                       project and written again
 
+A project that holds tests has one dataset at the root (absent
+otherwise):
+
+    tests             JSON, one string: [{"id", "name", "module",
+                      "setup", "table", "runs": [{"record", "objects"},
+                      ...]}, ...], in the order the tests were made.
+                      "id" stays through a rename; "module" is a
+                      control module's name, or "series"; "setup" and
+                      "table" are names of a test setup and a channel
+                      table under objects/, or null; "record" is the
+                      name of a run's record and "objects" the names
+                      that came in with it, the record among them. How
+                      a run ended, its source and its times are in its
+                      record and are not copied here. Every name is of
+                      an object of the file, held whole or by
+                      reference. A key a reader does not know is kept
+                      and written again
+
+The list is of its own, and not of object_groups, because a group's
+members are drawn and computed together, an object is in one group, and
+linking two groups makes them one. A reader older than this one opens
+the file with every object and no tests, and drops the list when it
+saves. A file with no list is not rewritten to have one: its runs are
+gathered as it is read, those that ran the configuration of a test setup
+saved in the project under that setup, by its name, and the list is
+written once the project's tests are changed and it is saved.
+
 A project whose data index holds anything also has one dataset at the
 root (absent otherwise):
 
@@ -996,7 +1023,8 @@ module of the control service writes one for every run, as
 FOLDER [-o OUTPUT]`) writes it as an ordinary project file, by default
 `<run name>.hforge` inside the folder. Opening or importing the folder,
 or its `run.json`, opens or imports that file, converting first when
-there is none or the manifest was written after it. The project holds,
+there is none or the manifest was written after it (for a run whose
+manifest does not say it is complete, any file of the run). The project holds,
 in this order, all in one object group named for the run:
 
 - `Channel Table`, a `channel_table/` with the controller's columns.

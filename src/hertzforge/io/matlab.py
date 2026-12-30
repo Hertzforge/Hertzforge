@@ -296,7 +296,7 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
                                   project_type=obj.project_type,
                                   object_groups=obj.object_groups, provenance=obj.provenance,
                                   display_units=obj.display_units, made_from=obj.made_from,
-                                  details=obj.details)
+                                  details=obj.details, tests=obj._tests)
         else:
             native.save_into(shown(obj), f)
         tree = _tree_out(f)
