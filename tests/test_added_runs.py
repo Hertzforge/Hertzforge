@@ -649,8 +649,8 @@ def test_what_was_removed_of_a_run_that_was_opened_stays_out(tmp_path, how, hist
     folder = golden(tmp_path)
     project = got(folder, how, tmp_path)
     before = contents(project)
-    with pytest.warns(UserWarning, match='This project had drives, control_psd with the run and has '
-                                         'not now, so they were not brought in again'):
+    with pytest.warns(UserWarning, match='This project had drives, control_psd with the run and no '
+                                         'longer has them under those names, so they were not'):
         added = project.add_run(folder, histories=histories)
     assert contents(project) == before and not added['left'] and not added['added']
     with warnings.catch_warnings():
@@ -670,12 +670,14 @@ def test_a_run_taken_out_whole_of_the_project_it_was_opened_as_comes_in_again(tm
 
 
 def test_a_long_history_removed_of_a_run_that_was_opened_is_not_listed_as_left(tmp_path, long):
+    """Told with no sample read: no file beside the run is as it was converted."""
     folder = golden(tmp_path)
-    project = got(folder, 'saved elsewhere', tmp_path)
-    before = contents(project)
-    with pytest.warns(UserWarning, match='This project had drives, control_psd with the run'):
+    project = got(folder, 'saved to its own file', tmp_path)
+    before, there = contents(project), files(folder)
+    with pytest.warns(UserWarning, match='This project had control_psd, drives with the run and no '
+                                         'longer has them'):
         assert not project.add_run(folder)['left']
-    assert contents(project) == before
+    assert contents(project) == before and files(folder) == there
 
 
 def test_what_a_run_that_was_opened_has_since_is_brought_in_and_said(tmp_path):
@@ -694,7 +696,7 @@ def test_what_a_run_that_was_opened_has_since_is_brought_in_and_said(tmp_path):
         warnings.simplefilter('always')
         added = project.add_run(folder)
     said = ' | '.join(str(each.message) for each in caught)
-    assert 'This project had drives, response_psd with the run and has not now' in said
+    assert 'This project had drives, response_psd with the run and no longer has them' in said
     assert ('Specification, control_psd came in from the run: this project had none, and whether '
             'they were removed from it is not known') in said, said
     assert {'Specification', 'control_psd'} <= set(added['added'])

@@ -10237,8 +10237,10 @@ class Project(dict):
             else:
                 beside[name] = 'changed' if origin['is'] else ''
         if gone:
-            notes.append(f'This project had {", ".join(gone)} with the run and has not now, so '
-                         f'{"it was" if len(gone) == 1 else "they were"} not brought in again')
+            # removed, merged, or renamed and changed since: which is not known
+            notes.append(f'This project had {", ".join(gone)} with the run and no longer has '
+                         + ('it under that name, so it was' if len(gone) == 1
+                            else 'them under those names, so they were') + ' not brought in again')
         if new and run.get('record') and 'origins' not in run:
             notes.append(f'{", ".join(new)} came in from the run: this project had none, and whether '
                          f'{"it was" if len(new) == 1 else "they were"} removed from it is not known')
