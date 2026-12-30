@@ -135,6 +135,88 @@ def test_recent_files_are_described_without_being_loaded(tmp_path, validate, mon
     assert older['exists'] and older['problem'] == '' and older['tests'] is None
 
 
+@pytest.mark.parametrize('name, held, words', [
+    ('empty.hforge', b'', 'The file is empty.'),
+    ('empty.unv', b'', 'The file is empty.'),
+    ('words.hforge', b'Some notes', 'it is not a Hertzforge file, though its name ends in .hforge'),
+    ('picture.PNG', b'\x89PNG\r\n', 'This is not a project. Its kind: PNG image (.png).'),
+    ('folder', None, 'This is a folder, and no control run recorded it.')])
+def test_what_is_no_project_says_what_it_is(tmp_path, validate, name, held, words):
+    path = tmp_path / name
+    if held is None:
+        path.mkdir()
+    else:
+        path.write_bytes(held)
+    answer = project_files.describe({'paths': [str(path)]})
+    validate(answer, 'projectDescribeResult')
+    said, = answer['files']
+    assert words in said['problem'] and said['exists'] and said['title'] is None
+
+
+def test_a_file_hertzforge_did_not_write_says_so(tmp_path):
+    import h5py
+
+    with h5py.File(tmp_path / 'other.hforge', 'w') as f:
+        f['x'] = 1
+    said, = project_files.describe({'paths': [str(tmp_path / 'other.hforge')]})['files']
+    assert 'it holds nothing Hertzforge wrote' in said['problem']
+
+
+def test_a_file_of_many_objects_is_described_without_going_through_them(tmp_path):
+    import h5py
+
+    from hertzforge.core.test_setup import TestSetup
+    from hertzforge.io import native
+
+    project = Project('Many')
+    for k in range(native.MOST_GLANCED + 1):
+        project.add(f'S{k}', TestSetup('random', {'k': k}))
+    project.new_test('random')
+    path = project.save(str(tmp_path / 'many.hforge'))
+    assert native.glance(path) == {'title': 'Many', 'runs': 0, 'tests': 1}
+    # one an earlier build saved does not say, and it is not gone through to find out
+    with h5py.File(path, 'r+') as f:
+        del f.attrs[native.COUNTS]
+        for group in f['objects'].values():
+            del group.attrs['kind']
+    assert native.glance(path) == {'title': 'Many', 'runs': None, 'tests': 1}
+
+
+def test_a_format_a_project_is_not_kept_in_is_refused_in_words(tmp_path):
+    answer, = (got[-1] for got in asyncio.run(_exchange([
+        ('project.new', {'title': 'T', 'path': str(tmp_path / 'old.vdyn')})])))
+    assert answer['error']['code'] != 'internal'
+    assert 'Hertzforge saves .hforge files' in answer['error']['message']
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_file_that_comes_to_be_there_meanwhile_is_not_written_over(tmp_path, monkeypatch):
+    made = project_files._made
+
+    def and_another(folder):
+        out = made(folder)
+        (tmp_path / 'Bench.hforge').write_bytes(b'theirs')
+        return out
+    monkeypatch.setattr(project_files, '_made', and_another)
+    with pytest.raises(ProtocolError, match='already has a file named'):
+        project_files.new({'title': 'Bench', 'folder': str(tmp_path)})
+    assert (tmp_path / 'Bench.hforge').read_bytes() == b'theirs'
+
+
+def test_of_two_that_ask_for_one_file_at_once_one_has_it(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(k):
+        try:
+            return project_files.new({'title': f'P{k}', 'path': str(tmp_path / 'one')}).project.name
+        except ProtocolError as error:
+            return error.reason
+    with ThreadPoolExecutor(8) as pool:
+        got = sorted(pool.map(ask, range(8)))
+    assert got.count('file_exists') == 7
+    assert Project.open(str(tmp_path / 'one.hforge')).name in got
+
+
 def test_too_many_files_or_none_are_refused():
     for paths in (None, 'a', [''], ['a'] * (project_files.MOST_DESCRIBED + 1)):
         with pytest.raises(ProtocolError):

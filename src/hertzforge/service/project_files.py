@@ -6,6 +6,7 @@ read without loading one (`project.describe`). schema/PROTOCOL.md, Projects, has
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Mapping
 from typing import Any
 
@@ -17,6 +18,9 @@ from .protocol import ProtocolError, bad_request, core_refusals, refused
 
 #: how many files `project.describe` reads in one request
 MOST_DESCRIBED = 100
+
+#: files a test's record carries beside its data, which open as no project
+NO_DATA = ('.md', '.pdf', '.docx', '.png', '.jpg', '.jpeg', '.html')
 
 
 def details_of(project: Any) -> dict[str, str]:
@@ -56,8 +60,9 @@ def _where(params: Mapping[str, Any], title: str) -> str | None:
         if not isinstance(given, str) or not given.strip():
             raise bad_request(f'project.new "{key}" is a place on the analysis service\'s machine')
         place = os.path.abspath(os.path.expanduser(given))
-        return hforge_path(place if key == 'path' else os.path.join(
-            place, projects._file_name(title, 'Project') + '.hforge'))
+        with core_refusals():                   # a format a project is not kept in
+            return hforge_path(place if key == 'path' else os.path.join(
+                place, projects._file_name(title, 'Project') + '.hforge'))
     return None
 
 
@@ -79,7 +84,7 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
     given = _given(params, 'project.new')
     title = params.get('title')
     if title is None and isinstance(params.get('path'), str):
-        title = os.path.splitext(os.path.basename(hforge_path(params['path'].strip())))[0]
+        title = os.path.splitext(os.path.basename(params['path'].strip()))[0]
     state = projects.new({} if title is None else {'title': title})
     with core_refusals():
         state.project.set_details(**given)
@@ -87,14 +92,25 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
     if path is None:
         return state
     name, folder = os.path.basename(path), os.path.dirname(path)
-    if os.path.lexists(path):
-        raise refused(f'{folder} already has a file named {name}. Give the project another name '
-                      'or another folder, or open that file', 'file_exists', {'path': path})
     made: list[str] = []
+    claimed = False
     try:
         made = _made(folder)
+        # the name is taken in the one step that finds it free, so of two that ask at once one is
+        # refused, and a file that comes to be there meanwhile is not written over
+        try:
+            with open(path, 'xb'):
+                claimed = True
+        except FileExistsError:
+            raise refused(f'{folder} already has a file named {name}. Give the project another '
+                          'name or another folder, or open that file', 'file_exists',
+                          {'path': path}) from None
         projects.save(state, {'path': path}, given.get('display_units') or shown_in)
     except (ProtocolError, OSError) as error:
+        if isinstance(error, ProtocolError) and error.reason == 'file_exists':
+            raise
+        if claimed and os.path.getsize(path) == 0:
+            os.unlink(path)
         for each in made:
             try:
                 os.rmdir(each)
@@ -131,6 +147,7 @@ def describe(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _described(given: str) -> dict[str, Any]:
+    from hertzforge.io import format_of
     from hertzforge.io.native import glance
     from hertzforge.io.run_folder import folder_of
 
@@ -147,7 +164,13 @@ def _described(given: str) -> dict[str, Any]:
     out.update(exists=True, changed_unix=held.st_mtime)
     if folder_of(path) is not None:             # a control run opens as a project of that one run
         return {**out, 'title': os.path.basename(folder_of(path)), 'runs': 1}
+    if stat.S_ISDIR(held.st_mode):
+        return {**out, 'problem': 'This is a folder, and no control run recorded it.'}
     out['size'] = held.st_size
+    if not held.st_size:
+        return {**out, 'problem': 'The file is empty.'}
+    if path.lower().endswith(NO_DATA):
+        return {**out, 'problem': f'This is not a project. Its kind: {format_of(path)}.'}
     try:
         return {**out, **glance(path)}
     except Exception as error:  # noqa: BLE001 - whatever a damaged file raises is said of it
