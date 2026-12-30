@@ -92,6 +92,20 @@ def test_a_field_record_mapped_in_the_derivation_itself_is_a_field_source_on_the
     assert '2 field records' in row
 
 
+def test_the_report_gives_the_rms_of_a_response_limit_its_unit(_flown):  # noqa: F811
+    p = copy.deepcopy(_flown)
+    (where,) = [{'derivation': name} for name, each in p.items() if type(each).__name__ == 'DerivationRecord'
+                and each.environment == OWN]
+    (first, *more) = [each['object'] for each in p[OWN].event('Cruise')['sources']]
+    read = {'source': first, 'more': '\n'.join(more), **where}
+    (name,) = done(p, 'derive_reference_matrix', **read, **SAME)
+    done(p, 'response_limits', **read, limited='1Z+')
+    issue(p, name, where)
+    (row,) = [line for each in told.specification_blocks(p, name)
+              for line in each.get('text', '').splitlines() if line.startswith('| `1Z+` | `Ceiling` |')]
+    assert ':acceleration' in row.split('|')[3]
+
+
 def test_each_field_record_is_followed_down_by_name_and_hash(limited):  # noqa: F811
     p, name, where = limited
     issue(p, name, where)

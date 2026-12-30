@@ -37,6 +37,9 @@ CEILING = Param('limited', 'Points with a ceiling (DOFs, one to a line)', 'strin
 WATCHED = Param('watched', 'Points only watched (DOFs, one to a line)', 'string', default='',
                 multiline=True, required_when='no point has a ceiling')
 HELD = {'limited': 'Ceiling', 'watched': 'Watched'}
+#: the name a record keeps an rms under, which says its unit to the report
+RMS_IN = {'acceleration': 'rms_m_per_s2', 'velocity': 'rms_m_per_s', 'displacement': 'rms_m',
+          'force': 'rms_n'}
 
 
 def _points(params: Mapping[str, Any], channels: Sequence[str]) -> dict[str, str]:
@@ -104,7 +107,8 @@ def response_limits(project: Any, params: dict[str, Any]) -> list[dict]:
         step.note = NOT_ENFORCED
         whose = _whose(project, names)
         f = combined.frequencies
-        said = {dof: {'held': held[dof], 'rms': row['rms'] * unit, 'limit': row['limit'],
+        said = {dof: {'held': held[dof], RMS_IN[params['quantity']]: row['rms'] * unit,
+                      'limit': row['limit'],
                       'whose': whose} for dof, row in zip(held, rows, strict=True)}
         findings = [*band_ends.shared(project, names)[1], *mimo._of_mapped(project, names),
                     *mimo._stated_for_many('limit_rebuild', params, records)]
