@@ -1190,7 +1190,9 @@ def map_views(project: Any, name: str) -> list[dict]:
     of = role['name'] if role else ''
     changed = held.changed_since(project)
     rows = [*([v.row('Component', of, None, 'info')] if of else ()), *_map_rows(held),
-            *([v.row('Changed since it was made', ', '.join(changed), None, 'warn')] if changed else ())]
+            *([v.row('Changed since it was made', ', '.join(changed), None, 'warn')] if changed else ()),
+            *(v.row('Rests on what is out of date', f'{each}: {why}', None, 'warn')
+              for each, why in held.out_of_date(project).items())]
     checks = []
     for lab, check in {each['with']['name']: each for each in held.checks}.items():
         rows += [v.row(f'Checked against {lab}', check['verdict'], None,

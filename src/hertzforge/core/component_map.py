@@ -1235,10 +1235,30 @@ class ComponentMap:
     def changed_since(self, objects: Mapping[str, Any]) -> list[str]:
         """The objects it was made from, or a check of it was made with, that are not in the
         project as they were, each once."""
-        held = [*self.made_from, *(each for check in self.checks
-                                   for each in (check['with'], check['fitted_on']) if each)]
-        return list(dict.fromkeys(each['name'] for each in held if each['name'] not in objects
+        return list(dict.fromkeys(each['name'] for each in self._behind() if each['name'] not in objects
                                   or content_hash(objects[each['name']]) != each['sha256']))
+
+    def out_of_date(self, objects: Mapping[str, Any]) -> dict[str, str]:
+        """{name: why} of the objects it was made from, or a check of it was made with, that are as
+        they were and are out of date themselves: FRFs whose recording changed and that nobody
+        computed again. Making the map again changes nothing until they are."""
+        from .derivation import stale_in
+
+        behind = getattr(objects, 'stale_behind', lambda _names: {})
+        out: dict[str, str] = {}
+        for name in dict.fromkeys(each['name'] for each in self._behind()):
+            if name not in objects:
+                continue
+            said = [why if each == name else f'{each}, which it was computed from, is out of date: {why}'
+                    for each, why in behind([name]).items()] or stale_in(objects, name)
+            if said:
+                out[name] = said[0].rstrip('.')
+        return out
+
+    def _behind(self) -> list[dict[str, str]]:
+        """Each object read by the map or by a check of it."""
+        return [*self.made_from, *(each for check in self.checks
+                                   for each in (check['with'], check['fitted_on']) if each)]
 
     def add_check(self, check: Mapping[str, Any]) -> None:
         """Hold a check of the map against a measurement (`project.check_component_map`). It is part

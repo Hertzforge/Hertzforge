@@ -13909,30 +13909,66 @@ class Project(dict):
         An object whose source is gone, or whose provenance records no
         state to compare, is not reported.
         """
-        out = {}
         # one source's digest for all that was computed from it
         values: dict[tuple[str, str], str | None] = {}
-        for name, record in self.provenance.items():
-            if name not in self or record.get('source') not in self:
+        said = {name: self._stale_reason(name, values) for name in self.provenance}
+        return {name: reason for name, reason in said.items() if reason}
+
+    def _stale_reason(self, name: str, values: dict[tuple[str, str], str | None]) -> str:
+        """The reason `stale` gives for one object, '' for one it does not report; `values` keeps
+        the digests of sources already read."""
+        record = self.provenance.get(name) or {}
+        if name not in self or record.get('source') not in self:
+            return ''
+        now = self._analysis_state(record['source'], record['verb'],
+                                   record.get('params'))
+        was = record.get('state')
+        if was is None or now is None:
+            return ''
+        if _state_tuple(now) != _state_tuple(was):
+            return _state_story(was, now)
+        if record.get('source_print') is not None:
+            key = (record['source'], record['verb'])
+            if key not in values:
+                values[key] = self._source_values(*key)
+            if values[key] not in (None, record['source_print']):
+                return "its source's values have changed"
+        elif record.get('others_print') is not None:
+            others = self._others_values(record['source'], record['verb'],
+                                         record.get('params') or {})
+            if others not in (None, record['others_print']):
+                return "the values of one of its sources have changed"
+        return ''
+
+    def stale_behind(self, names: Iterable[Any]) -> dict[str, str]:
+        """`stale` of these objects and of what each was computed from, back to
+        the first record, and of nothing else in the project.
+
+        Parameters
+        ----------
+        names : iterable of str
+            The objects.
+
+        Returns
+        -------
+        dict
+            {name: reason} for each of them, and each object behind one, that is
+            out of date.
+        """
+        values: dict[tuple[str, str], str | None] = {}
+        out: dict[str, str] = {}
+        waiting, seen = [str(each) for each in names], set()
+        while waiting:
+            name = waiting.pop(0)
+            if name in seen:
                 continue
-            now = self._analysis_state(record['source'], record['verb'],
-                                       record.get('params'))
-            was = record.get('state')
-            if was is None or now is None:
-                continue
-            if _state_tuple(now) != _state_tuple(was):
-                out[name] = _state_story(was, now)
-            elif record.get('source_print') is not None:
-                key = (record['source'], record['verb'])
-                if key not in values:
-                    values[key] = self._source_values(*key)
-                if values[key] not in (None, record['source_print']):
-                    out[name] = "its source's values have changed"
-            elif record.get('others_print') is not None:
-                others = self._others_values(record['source'], record['verb'],
-                                             record.get('params') or {})
-                if others not in (None, record['others_print']):
-                    out[name] = "the values of one of its sources have changed"
+            seen.add(name)
+            reason = self._stale_reason(name, values)
+            if reason:
+                out[name] = reason
+            source = (self.provenance.get(name) or {}).get('source')
+            if source:
+                waiting.append(source)
         return out
 
     def refresh_refusal(self, name: Any) -> str:

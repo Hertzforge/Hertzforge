@@ -14,7 +14,8 @@ from hertzforge.core import component_map as cm
 from hertzforge.core import frf_map as fm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component_map import ComponentMap
-from hertzforge.core.data import HARDWARE, SIM, Frf
+from hertzforge.core.data import HARDWARE, SIM, Frf, TimeHistory
+from hertzforge.core.derivation import DerivationRecord, open_findings
 from hertzforge.core.drive_prediction import through
 from hertzforge.core.environment import PREDICTED, how_mapped, marks_of
 
@@ -457,6 +458,43 @@ def test_deriving_for_the_component_shows_the_share_of_each_record_before_and_af
         assert len(of['Gust']) == 3 and max(of['Gust']) < 0.6, of
         assert 'Field motion the map does not carry' in said.said
         assert cm.SHARE_IS_NOT_PROOF in said.said
+
+
+def test_a_recording_changed_behind_the_maps_frfs_is_told_until_they_are_computed_again(held):
+    """The recording of a lab run changes and its FRFs are left as they were: the hash of what the map
+    was made from is the same, and the project knows the FRFs are out of date."""
+    rate, count = 8192.0, 16384
+    rng = np.random.default_rng(8)
+    dofs = [*GAUGES, *CONTROLS]
+    run = TimeHistory(np.arange(count) / rate, rng.normal(size=(len(dofs) + 2, count)),
+                      response_dof=[*dofs, *TWO],
+                      ordinate_dim=['acceleration'] * len(dofs) + ['force'] * 2)
+    run.source = SIM
+    held.add('Bench Run', run)
+    frfs = held.compute_frfs('Bench Run', 'H1')
+    made(held, frfs=frfs)
+    life = in_an_event(held, 'Flight')
+    given = {'map': 'Measured', 'keep': True}
+    assert ask(held, 'derive_for_component', environment=life, name='Of the Box', **given).kind == 'ok'
+    (record,) = [each for each in held.values() if isinstance(each, DerivationRecord)
+                 and each.environment == 'Of the Box']
+
+    def told():
+        own = held['Of the Box']
+        return [each.finding for each in open_findings(held, record, own, own.event('Cruise'))
+                if each.kind == 'mapped_since']
+
+    assert not told() and not held['Measured'].out_of_date(held)
+    held['Bench Run'].ordinate = np.asarray(held['Bench Run'].ordinate) * 1.5
+    assert held.stale() == {frfs: 'its source\'s values have changed'} == held['Measured'].out_of_date(held)
+    assert not held['Measured'].changed_since(held)
+    (words,) = told()
+    assert f'{frfs}, which Measured was made from or checked with, is out of date itself' in words
+    said = ask(held, 'derive_for_component', environment='Of the Box', **given)
+    assert said.kind == 'ok' and 'compute it again' in said.said and told(), 'no map made again clears it'
+    held.refresh(frfs)
+    assert not held['Measured'].out_of_date(held) and 'changed' in told()[0]
+    assert ask(held, 'derive_for_component', environment='Of the Box', **given).kind == 'ok' and not told()
 
 
 # ---- from a run's responses alone ---------------------------------------------------------------

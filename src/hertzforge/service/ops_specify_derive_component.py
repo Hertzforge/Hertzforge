@@ -628,6 +628,9 @@ def derive_for_component(project: Any, params: dict[str, Any]) -> list[dict]:
         left += not_run
         for said, into in zip(_map_up_to_date(project, by), (done, left), strict=True):
             into += said
+    left += [f'{each}, which {by} was made from or checked with, is out of date itself ({why}): compute '
+             'it again, and bring this up to date again'
+             for each, why in project[by].out_of_date(project).items()]
     with core_refusals():
         lines = _planned(project, system, by, own)
         _none(lines, system)

@@ -296,6 +296,9 @@ def since_mapped(objects: Mapping[str, Any], environment: Environment, event: Ma
             out.append((f'{each}, which {name} was made from or checked with, '
                         + ('changed' if each in objects else 'is not in the project'),
                         content_hash(objects[each]) if each in objects else ''))
+        out += [(f'{each}, which {name} was made from or checked with, is out of date itself ({why}): '
+                 'it is computed again first', content_hash(objects[each]))
+                for each, why in objects[name].out_of_date(objects).items()]
     stale_maps: set[str] = set()
     for source in mapped:
         said = source['mapped']
