@@ -145,8 +145,9 @@ room goes in `acquire/SideScroll.svelte`, which scrolls it and says so.
 One click selects, in every workspace, by the rules of selection in `AGENTS.md`. A selection computes
 only what the workspace on show draws. A double-click opens in every workspace, Analysis included: a
 setup in its test screen, a run or a data object in Analysis, a report in Report. While a run is live
-nothing opened from the tree leaves the run screen, arms or applies, and a line under the tree says so. `AppState.openFromTree` decides it. An object is renamed
-with F2 or from its row's menu, which the picked row has at its end and a right click opens.
+nothing opened from the tree leaves the run screen, arms or applies, and a line under the tree says so.
+`AppState.openFromTree` decides it. An object is renamed with F2 or from its row's menu, which the
+picked row has at its end and a right click opens.
 
 Anything a workspace makes goes into the project, where the tree shows it.
 
