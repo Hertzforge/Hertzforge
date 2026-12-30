@@ -445,8 +445,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         # a source of another event of the life is of the class the step says that event gave it
         said['class'] = said.get('class') or next((
             entry['class'] for entry in quality if entry['record'] == name and entry.get('class')
-        ), None)
-        obj = (objects or {}).get(record.aliases.get(name, name))
+        ), None) or ('model' if said.get('predicted') and name not in roles else None)
+        obj =(objects or {}).get(record.aliases.get(name, name))
         same = obj is not None and content_hash(obj) == sha256
         shares = [entry['share_used'] for entry in quality
                   if entry['record'] == name and entry.get('share_used') is not None]
