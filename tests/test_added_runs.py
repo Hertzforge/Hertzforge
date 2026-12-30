@@ -318,6 +318,32 @@ def test_an_object_changed_here_is_kept_and_the_new_data_comes_beside_it(tmp_pat
     assert contents(project)['inputs'] == before and len(histories(project)) == 3
 
 
+def test_a_run_opened_as_a_project_before_it_ended_keeps_what_was_there(tmp_path):
+    """Whether a person changed it since is not known, so nothing is written over."""
+    folder = unfinished(tmp_path)
+    Project.open(folder).save(tmp_path / 'bench.hforge')
+    project = Project.open(tmp_path / 'bench.hforge')
+    before = contents(project)
+    ends(folder)
+    with pytest.warns(UserWarning, match='inputs may have been changed in this project, so it is kept'):
+        assert project.add_run(folder)['was'] == 'updated'
+    now, whole = contents(project), contents(Project.open(folder))
+    assert now['inputs'] == before['inputs'] and now['inputs (2)'] == whole['inputs']
+    assert len(project_tests.records_in(project)) == 1
+
+
+def test_what_was_computed_from_a_history_brought_up_to_date_is_stale(tmp_path):
+    folder = unfinished(tmp_path)
+    project = Project('Bench')
+    project.add_run(folder)
+    psd = project.compute_psds('inputs')
+    held = contents(project)[psd]
+    assert not project.stale()
+    ends(folder)
+    project.add_run(folder)
+    assert contents(project)[psd] == held and list(project.stale()) == [psd]
+
+
 def test_a_record_changed_here_is_kept(tmp_path):
     folder = unfinished(tmp_path)
     project = Project('Bench')

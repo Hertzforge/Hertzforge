@@ -67,7 +67,8 @@ _BY_OUTCOME = {
 
 #: each state a run ends in, as a person reads it
 STATES = {'complete': 'Complete', 'stopped': 'Stopped', 'aborted': 'Aborted',
-          'stopped_by_service': 'Stopped by the Service', 'did_not_end': 'Did Not End', 'did_not_start': 'Did Not Start', 'other': 'Ended'}
+          'stopped_by_service': 'Stopped by the Service', 'did_not_end': 'Did Not End',
+          'did_not_start': 'Did Not Start', 'other': 'Ended'}
 
 
 def module_name(module: str) -> str:

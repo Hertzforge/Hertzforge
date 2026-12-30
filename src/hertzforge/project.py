@@ -10024,6 +10024,11 @@ class Project(dict):
         are asked for: the same run added again with `histories` 'all' brings
         them in beside what is there, which stays as it is.
 
+        An object a person changed is kept, with what the run holds now
+        beside it, and one a person removed or merged is not brought back; a
+        warning says so. What was computed from an object that was brought up
+        to date is stale, as after any change of its source (`stale`).
+
         Without `test`, the run goes to the test whose setup it ran, or whose
         setup was made from it, or that holds a run of the same
         configuration, and otherwise to a new test named for its module.
@@ -10218,7 +10223,7 @@ class Project(dict):
                 notes.append(f'{origin["name"]} was changed in this project and is kept as it is. '
                              'The run folder holds a newer one')
             else:
-                beside[name] = 'changed'
+                beside[name] = 'changed' if origin['is'] else ''
         comes = {*new, *place, *beside}
         lacks = {stream for name, (samples, streams) in found.waiting.items()
                  if self._lacks(origins.get(name), samples) for stream in streams}
@@ -10235,8 +10240,11 @@ class Project(dict):
                     self._put_in_place(old, came)
                     came = old
                 elif name in beside:
-                    notes.append(f'{origins[name]["name"]} was {beside[name]} in this project and is '
-                                 f'kept as it is. What the run holds now is in {came}')
+                    old = origins[name]['name']
+                    notes.append((f'{old} was {beside[name]} in this project and is kept as it is. '
+                                  if beside[name] else f'{old} may have been changed in this '
+                                  'project, so it is kept as it is. ')
+                                 + f'What the run holds now is in {came}')
                 # another name can change what names it, and never a recording, which is long
                 origins[name] = {'name': came, 'is': now[name] if isinstance(
                     self[came], TimeHistory) else project_tests.content(self[came])}
