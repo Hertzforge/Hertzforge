@@ -80,14 +80,14 @@ describe('the tree of a project with tests', () => {
 		const app = await qual();
 		const run = { folder: '/data/a run', screen: 'random' as const, module: 'random' as const, test: null, home: { opened: 'x', file: '/Projects/Other.hforge', title: 'Other' }, page: '', at: '', state: 'waiting' as const };
 		app.projectTests.waiting = [run];
-		expect(said(drawn(app))).toMatch(/1 run made in Other waits for it\. \/data\/a run Open Other Add to This Project Leave Out/);
+		expect(said(drawn(app))).toMatch(/1 run made in Other waits for it\. a run Open Other Add to This Project Leave Out/);
 		app.projectTests.waiting = [run, { ...run, folder: '/data/b run' }];
-		expect(said(drawn(app))).toMatch(/2 runs made in Other wait for it\. \/data\/a run \/data\/b run Open Other Add to This Project Leave Out/);
+		expect(said(drawn(app))).toMatch(/2 runs made in Other wait for it\. a run b run Open Other Add to This Project Leave Out/);
 		// one that is live says where it goes, and one of this project's own why it is not in it
 		app.projectTests.waiting = [{ ...run, state: 'live' }];
-		expect(said(drawn(app))).toMatch(/The run that is live was started in Other\. It is added there once it has ended\. \/data\/a run Open Other (?!Add|Leave)/);
+		expect(said(drawn(app))).toMatch(/The run that is live was started in Other\. It is added there once it has ended\. a run Open Other (?!Add|Leave)/);
 		app.projectTests.waiting = [{ ...run, home: { ...app.project.summary!, opened: app.project.summary!.opened! }, state: 'refused', why: 'It cannot be read.' }];
-		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It cannot be read\. \/data\/a run Try Again Leave Out/);
+		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It cannot be read\. a run Try Again Leave Out/);
 	});
 
 	it('gives every row its level, and nothing stands in the tree that is no row of it', async () => {
@@ -146,7 +146,7 @@ describe('the run controls', () => {
 	it('say the test the run is in, and what became of the run', () => {
 		const line = (over: Partial<RunInProject>) => {
 			setRunInProject({ testLine: () => 'Random, X Axis, saved in Bracket Qual', runLine: () => null, ...over });
-			return said(html(TestLine, { host: {} }));
+			return html(TestLine, { host: {} }).replace(/<[^>]*>/g, '');
 		};
 		expect(line({})).toContain('Random, X Axis, saved in Bracket Qual');
 		expect(line({ runLine: () => ({ tone: 'warn', text: 'It cannot be read.', again: { label: 'Try Again', act: () => {} } }) })).toMatch(/Not Added\. It cannot be read\. Try Again/);

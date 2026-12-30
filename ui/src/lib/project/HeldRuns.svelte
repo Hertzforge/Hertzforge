@@ -6,6 +6,7 @@
 	 */
 	import type { WaitingRun } from '$lib/app/projectTests.svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import { baseName } from './files';
 
 	interface Props {
 		app: AppState;
@@ -35,7 +36,7 @@
 	<div class="offer" role="group" aria-label="Runs made in {name}" data-testid="run-held">
 		{#if ended.length}<p>{ended.length} {ended.length === 1 ? 'run' : 'runs'} made in {name} {ended.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{#if live}<p>The run that is live was started in {name}. It is added there once it has ended.</p>{/if}
-		{#each runs as run (run.folder)}<p class="cdesc mono">{run.folder}</p>{/each}
+		{#each runs as run (run.folder)}<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>{/each}
 		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length === 1 ? 'the run' : 'the runs'} to another project.</p>{/if}
 		<div class="starts">
 			{#if file}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
@@ -47,7 +48,7 @@
 {#each alone as run (run.folder)}
 	<div class="offer" data-testid="run-held">
 		<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not {run.early ? 'complete in' : 'in'} the project. {tests.whyWaits(run)}</p>
-		<p class="cdesc mono">{run.folder}</p>
+		<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>
 		<div class="starts">
 			{#if !run.early && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
 			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take it off this list. The run stays in its folder{run.early ? ', and in the project as it is' : ''}." onclick={() => tests.letGo(run.folder)}>{run.early ? 'Leave As It Is' : 'Leave Out'}</button>

@@ -20,7 +20,7 @@
 {#if test || told}
 	<div class="told" role="status" data-testid="run-in-project" data-tone={told?.tone}>
 		{#if told}
-			<p>{#if told.tone === 'warn'}<strong>Not Added.</strong> {/if}{told.text}</p>
+			<p>{#if told.tone === 'warn'}<strong>Not Added.</strong>{' '}{/if}{told.text}</p>
 			{#if told.again}<button type="button" class="btn sm" data-testid="run-add-again" onclick={told.again.act}>{told.again.label}</button>{/if}
 		{/if}
 	</div>
