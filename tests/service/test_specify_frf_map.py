@@ -414,7 +414,8 @@ def test_the_split_suggested_goes_by_the_share(held, power, routes, beside):
     whole = made(held, 'Split', **{k: v for k, v in given.items() if k != 'name'})
     got = [each['route'] for each in whole.bands]
     assert list(dict.fromkeys(got)) == list(dict.fromkeys(routes))
-    assert whole.bands[0]['low'] == 0.0 and whole.bands[-1]['high'] is None
+    # to the last line of the field record that is named
+    assert whole.bands[0]['low'] == 0.0 and whole.bands[-1]['high'] == held['Gust'].abscissa[-1]
     assert ('neither it nor this route is preferred' in shown.said.lower()) is beside
     assert ('As good a choice here' in shown.said) is beside
     if power > 1.0:                             # octaves of 0.53, 0.25 and 0.48, taken as one band

@@ -10,6 +10,7 @@ import itertools
 import numpy as np
 import pytest
 
+from hertzforge.core import component_map as cm
 from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.data import HARDWARE
 from hertzforge.core.environment import how_mapped, marks_of
@@ -29,10 +30,10 @@ def made(p, name, **given):
     return p[added]
 
 
-def whole(held):
-    """Whether the bands cover every line from 0 Hz with nothing between them."""
+def whole(held, end=None):
+    """Whether the bands cover every line from 0 Hz to the `end` of the data with nothing between them."""
     spans = [(each['low'], each['high']) for each in held.bands]
-    return spans[0][0] == 0.0 and spans[-1][1] is None and all(
+    return spans[0][0] == 0.0 and spans[-1][1] == end and all(
         a[1] == b[0] for a, b in itertools.pairwise(spans))
 
 
@@ -43,12 +44,14 @@ def routes(held):
 def test_the_split_suggested_is_made_in_one_act_and_leaves_no_line_empty(bar):  # noqa: F811
     p = bar
     held = made(p, 'Split', bands='suggested', **CHECKED)
-    assert whole(held) and routes(held) == ['rigid', 'modal', 'nearest']
+    assert whole(held, FIELD_F[-1]) and routes(held) == ['rigid', 'modal', 'nearest']
     assert [each['chosen'] for each in held.bands] == [{'by': 'default'}] * len(held.bands)
     assert all(each['why'] for each in held.bands)
     # the rigid body to the share of the first mode for a model nobody has checked
     first = p['Bar Modes'].frequency[p['Bar Modes'].frequency > 1.0].min()
-    assert held.bands[0]['high'] == pytest.approx(0.31 * first)
+    assert 0.99 * 0.31 * first < held.bands[0]['high'] <= 0.31 * first
+    edges = [each['high'] for each in held.bands[:-1]]
+    assert len(edges) > 3 and all(float(f'{each:.3g}') == each for each in edges)
     # mode shapes to where the check stops passing, and no farther
     status = [each['conditions']['left_out_check']['status'] for each in held.bands
               if each['route'] == 'modal']
@@ -165,12 +168,31 @@ def test_mode_shapes_are_not_suggested_past_the_last_of_them(bar):  # noqa: F811
     """With no check to stop them, they go to the last mode, and the nearest gauge goes on."""
     held = made(bar, 'Open', bands='suggested', **SHAPED)
     assert routes(held) == ['rigid', 'modal', 'nearest'] and whole(held)
-    assert held.bands[-1]['low'] == pytest.approx(float(bar['Bar Modes'].frequency.max()))
+    top = float(bar['Bar Modes'].frequency.max())
+    assert 0.99 * top < held.bands[-1]['low'] <= top
     want = response(bar['Bar Modes'], CONTROLS)
     bar.add('Wide', psd_of(FIELD_F, response(bar['Bar Modes'], GAUGES), GAUGES))
     (name,) = done(bar, 'map_to_component', source='Wide', map='Open', **RECORD)
     off = 10.0 * np.log10(levels(matrix_of(bar[name], len(CONTROLS))) / levels(want))
     assert np.sqrt((off[FIELD_F < 1700.0] ** 2).mean()) < 3.0, 'in dB, simulated'
+
+
+@pytest.mark.parametrize('hz, edge', [
+    (60.2728, 60.2), (2571.39, 2570.0), (120.0, 120.0), (0.98765, 0.987), (999.99, 999.0), (0.0, 0.0)])
+def test_an_edge_has_three_figures_and_is_never_past_what_supports_it(hz, edge):
+    assert cm.edge_under(hz) == pytest.approx(edge) and cm.edge_under(hz) <= hz
+
+
+@pytest.mark.parametrize('route, given', [('modal', SHAPED), ('rigid', {**BOX, 'first_mode': 9000.0})])
+def test_the_last_band_suggested_ends_where_the_field_records_do(bar, route, given):  # noqa: F811
+    """The shapes go to 4086 Hz and the field record named to 3000 Hz."""
+    held = made(bar, 'To the End', bands='suggested', records='Field', **given)
+    assert whole(held, FIELD_F[-1]) and held.bands[-1]['route'] == route
+    shown = ask(bar, 'make_component_map', records='Field', **given).said
+    assert f'-{FIELD_F[-1]:.6g}: {route}' in shown
+    # and a span somebody typed the end of is theirs
+    typed = made(bar, 'Theirs', bands='100-3500: suggested', records='Field', **given)
+    assert typed.bands[-1]['high'] == 3500.0
 
 
 def test_the_state_the_requests_are_tried_on_takes_the_suggestion():

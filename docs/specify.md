@@ -1456,7 +1456,8 @@ says why, so that a matrix is whole at every line.
 and above them the nearest gauge as it is, or the zone's level where no gauge can stand for a target. Mode shapes
 stop at the last mode, where a fit does not resolve, where they lose a target, and, with a matrix of the event
 to check them with, where leaving a gauge out does not pass. FRFs, where they are named, go on from there by the share of the
-field they carry. No part of the span is left empty. `suggested` on a
+field they carry. No part of the span is left empty. An edge between two routes has three figures and is never past
+what supports the band under it, and the last band ends where the field records named, or the matrix checked with, do. `suggested` on a
 line of its own, beside bands typed, fills only what they leave. A band typed is never changed, and the map
 records which bands were suggested and why. A map split by a check records that check, so it is no longer an
 independent one.

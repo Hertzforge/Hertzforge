@@ -925,6 +925,22 @@ def _gaps(asked: Sequence[Mapping[str, Any]], typed: Sequence[Mapping[str, Any]]
     return out
 
 
+def _data_end(project: Any, params: Mapping[str, Any]) -> float | None:
+    """The last line of the field matrices named, or of the one a modal band is checked with: where a
+    split of a span with no upper end stops, since past it there is nothing to map. None without any."""
+    from .ops_specify_map_check import _read
+
+    names = mimo._named_once(mimo._lines(params['records'])) or [params['check']]
+    ends = [float(_read(project, name, 'records').f[-1]) for name in names if name in project]
+    return max(ends, default=None)
+
+
+def _to_the_end(spans: Sequence[tuple[float, float | None]], end: float | None
+                ) -> list[tuple[float, float | None]]:
+    """The spans to suggest for, one with no upper end up to the `end` of the data."""
+    return [(low, end if high is None and end is not None and low < end else high) for low, high in spans]
+
+
 def _suggested(params: Mapping[str, Any], layout: _Layout, modal: _Modal,
                elastic: cm.Elastic | None, spans: Sequence[tuple[float, float | None]],
                by_share: cm.ByShare | None = None) -> list[cm.Proposed]:
@@ -1266,8 +1282,8 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             held_to, off = [], [error]
         records, unread = _records(project, params, frfs.at.gauges if frfs.at else (),
                                    'the share of it a map by FRFs carries')
-        suggested = _suggested(params, layout, modal, elastic, _gaps(
-            asked if typed_bands else [{'low': 0.0, 'high': None}], bands),
+        suggested = _suggested(params, layout, modal, elastic, _to_the_end(_gaps(
+            asked if typed_bands else [{'low': 0.0, 'high': None}], bands), _data_end(project, params)),
             _by_share(params, frfs, layout.targets, records))
         by_lines = {each['route'] for each in bands} & set(_BY_LINES)
         two_runs = _two_runs(project, params, layout) if not typed_bands or by_lines - {'lab'} else []

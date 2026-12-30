@@ -1978,12 +1978,21 @@ class ByShare(NamedTuple):
     share: Callable[[float, float], tuple[float | None, str]]
 
 
-def octaves(low: float, high: float) -> list[tuple[float, float]]:
+def edge_under(hz: float) -> float:
+    """A frequency to three significant figures and never above it, for the edge of a band a person
+    reads and types: past the frequency is past what supports the band."""
+    if not (hz > 0.0 and math.isfinite(hz)):
+        return hz
+    step = 10.0 ** (math.floor(math.log10(hz)) - 2)
+    return float(f'{math.floor(hz / step * (1.0 + 1e-12)) * step:.3g}')
+
+
+def octaves(low: float, high: float, edge: Callable[[float], float] = float) -> list[tuple[float, float]]:
     """A band an octave at a time from its lower end, a last part under half an octave kept with
-    the one before it."""
+    the one before it. `edge` gives an edge between two of them as it is to read."""
     edges = [float(low)]
     while edges[-1] > 0.0 and edges[-1] * 2.0 * math.sqrt(2.0) <= high * (1.0 + 1e-12):
-        edges.append(2.0 * edges[-1])
+        edges.append(edge(2.0 * edges[-1]))
     return list(pairwise([*edges, float(high)]))
 
 
@@ -1999,7 +2008,8 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
     octave where it carries enough of the field; and in what is left the nearest gauge as it
     is, or the zone's level where no gauge can stand for every target. Where the share is between the
     two limits, or not known, the last route is taken with the map `beside` it. The last has no condition, so
-    no part is left empty while the region has a gauge.
+    no part is left empty while the region has a gauge. An edge between two routes has three figures
+    (`edge_under`); the ends of the span, and of the FRFs, are as they are.
 
     Parameters
     ----------
@@ -2022,6 +2032,7 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
     if by_nearest is not None and len(by_nearest.missed) <= len(by_zone.missed):
         last, route = by_nearest, 'nearest'
     top = math.inf if high is None else high
+    rigid_to = 0.0 if elastic is None else edge_under(elastic.holds_to)
     out: list[Proposed] = []
     at, reasons = low, []
     if by_rigid is None:
@@ -2032,7 +2043,7 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
     elif elastic is None:
         reasons.append('the first elastic mode is not known, so how far up the rigid body holds is '
                        'not either: type an estimate of it')
-    elif at < elastic.holds_to:
+    elif at < rigid_to:
         reach = by_rigid.conditions.get('reach')
         why = (f'the rigid body, up to {elastic.share:.2f} of the first elastic mode ('
                f'{hertz(elastic.hz)}, {elastic.said}). In simulation four spread triaxial gauges '
@@ -2041,15 +2052,15 @@ def suggest(low: float, high: float | None, *, elastic: Elastic | None, by_direc
             '' if reach is None or reach <= REACH_STUDIED else
             f'; the interface is {reach:.2g} times the gauges\' spread away, and past '
             f'{REACH_STUDIED:g} the simulated evidence is from one family of structures only')
-        end = min(elastic.holds_to, top)
+        end = min(rigid_to, top)
         out.append(Proposed(at, high if end == top else end, 'rigid', why, by_rigid))
         at = end
-    if at < top and modal_top > at:
-        end = min(modal_top, top)
+    if at < top and edge_under(modal_top) > at:
+        end = min(edge_under(modal_top), top)
         # under the band the rigid body would have had, one band; above it an octave at a time
-        first = min(elastic.holds_to, end) if elastic is not None and at < elastic.holds_to else at
+        first = min(rigid_to, end) if at < rigid_to else at
         for a, b in [*([(at, first)] if first > at else ()),
-                     *(octaves(first, end) if first < end else ())]:
+                     *(octaves(first, end, edge_under) if first < end else ())]:
             one = modal_at(a, b)
             stopped = one if isinstance(one, str) else _not_supported(one, last)
             if stopped:
@@ -2102,7 +2113,7 @@ def _weighed(low: float, high: float | None, by_share: ByShare | None, last: Rea
         return [(low, high, None, none, False)]
     out: list[tuple[float, float | None, float | None, str, bool]] = []
     was = None
-    for a, b in octaves(start, end):
+    for a, b in octaves(start, end, edge_under):
         share, why = by_share.share(a, b)
         kind = (0 if share is None else 1 if share >= SHARE_HIGH else 2 if share >= SHARE_LOW else 3, why)
         if kind == was:
