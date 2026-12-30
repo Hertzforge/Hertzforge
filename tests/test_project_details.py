@@ -1,5 +1,5 @@
 """What a project says of its article, its operator and its units: kept in its file by addition,
-said again by a replayed session, and given by a report where a run's own record says neither."""
+said again by a replayed session, and its article given by a report where a run's record has none."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import html
 import json
 import re
 import shutil
+import threading
 from pathlib import Path
 
 import h5py
@@ -17,6 +18,7 @@ from run_folders import random_run, unfinished_run
 from hertzforge import Project
 from hertzforge.core import project_details
 from hertzforge.core.report import Report
+from hertzforge.core.test_setup import TestSetup
 from hertzforge.io import native
 from hertzforge.report import identity, render_html
 from hertzforge.report.run_records import NOT_RECORDED
@@ -227,3 +229,25 @@ def test_a_report_names_only_members_an_earlier_build_reads(tmp_path):
     name = project.generate_report('random')
     text = ' '.join(block.get('text', '') for block in project[name].blocks)
     assert 'Record.run_operator}}' in text and 'Record.article}}' in text
+
+
+def test_a_damaged_file_that_cannot_be_glanced_at_keeps_no_other_from_being_read(tmp_path):
+    path = str(tmp_path / 'damaged.hforge')
+    project = Project('Bench')
+    project.add('Setup', TestSetup('random', {}))
+    project.save(path)
+    with h5py.File(path, 'r+') as f:
+        del f['objects'][min(f['objects'])].attrs['kind']
+    with pytest.raises(KeyError) as kept:          # the error is held, and what it stopped with it
+        native.glance(path)
+    read = threading.Event()
+
+    def another():
+        with h5py.File(path, 'r'):
+            read.set()
+
+    threading.Thread(target=another, daemon=True).start()
+    try:
+        assert read.wait(10)
+    finally:
+        del kept
