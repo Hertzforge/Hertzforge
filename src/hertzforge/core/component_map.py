@@ -1320,7 +1320,28 @@ class ComponentMap:
         of them a stop; `name` is the map's in the project. `details['sheet']` of each is the
         sentence for a specification's assumptions and known differences."""
         return [*self._of_checks(name, low, top), *self._of_cover(name, low, top),
-                *self._of_bands(name, low, top)]
+                *self._of_gaps(name, low, top), *self._of_bands(name, low, top)]
+
+    def gaps(self) -> list[tuple[float, float]]:
+        """The spans between two bands that no band takes, Hz."""
+        return [(below['high'], above['low']) for below, above in pairwise(self.bands)
+                if above['low'] > below['high']]
+
+    def _of_gaps(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
+        """The use of a map across a span between two of its bands."""
+        from .map_check import spans_said
+
+        # a source that begins or ends in one has nothing drawn across it
+        gone = [(a, b) for a, b in self.gaps() if (low is None or low < a) and (top is None or top > b)]
+        if not gone:
+            return []
+        said = spans_said([{'low': a, 'high': b} for a, b in gone])
+        return [SpecifyFinding.of(
+            'band_with_no_route', record_name=name, bands=tuple(gone),
+            effect='The level there is drawn between the bands beside it, and nothing measured or modeled '
+                   'gives it. A resonance there would not show.',
+            details={'sheet': f'The map to the component has no route in {said}. The level there is drawn '
+                              'between the bands beside it, and nothing measured or modeled gives it.'})]
 
     def _of_cover(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
         """What no lab test showed of the use of the map: at the component at all, or past its band."""
@@ -1462,8 +1483,14 @@ class ComponentMap:
                     limit=REACH_STUDIED, effect='What is known of the error past this reach is from '
                     'one family of structures, in simulation.',
                     details={'sheet': (
-                        f'The interface is {reach:.2g} times the gauges\' spread from them, farther '
-                        'than both families of structures studied in simulation.')}))
+                        f'The interface is {reach:.2g} times the gauges\' spread from them. Past '
+                        f'{REACH_STUDIED:g} only one family of structures was simulated.')}))
+            if cut := held.get('cut'):
+                words = (f'The band {span_said(*cut["asked"])} was asked of what holds '
+                         f'{span_said(*cut["holds"])}, so the map gives nothing in the rest of it')
+                out.append(SpecifyFinding.of(
+                    'band_cut_to_data', **place, facts={'asked': cut['asked'], 'holds': cut['holds']},
+                    effect=f'{words}.', details={'sheet': f'{words}.'}))
             if each['route'] in LEVEL_ALONE:
                 what = ('the highest level of the region\'s gauges, with no coherence between '
                         'targets' if each['route'] == 'zone' else 'the level of the nearest gauge')

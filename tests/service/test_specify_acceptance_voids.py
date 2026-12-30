@@ -66,6 +66,8 @@ VOIDS = {
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
+    'band_with_no_route': 'record bands',
+    'band_cut_to_data': 'record bands asked holds',
     'history_stops_below_band': 'record measured limit bands from stops_at',
     'history_starts_above_band': 'record measured bands routes',
     'map_level_not_the_shocks': 'record bands of',
@@ -291,7 +293,11 @@ STEPS = {
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
     ),
+    'test_specify_component_map': (
+        'test_a_span_no_band_takes_is_a_row_of_the_map_and_is_said_of_what_it_made',
+    ),
     'test_specify_frf_map': (
+        'test_nothing_is_given_past_the_lines_and_the_band_that_meets_it_takes_them',
         'test_with_fewer_gauges_than_forces_the_map_is_made_and_says_what_it_is_stretched_by',
         'test_a_low_share_is_a_look_and_a_high_one_a_note_that_proves_nothing',
         'test_with_no_gauge_to_spare_the_share_is_not_judged',

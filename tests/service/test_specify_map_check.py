@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from hertzforge.core import table_coordinates as tc
-from hertzforge.core.component_map import ComponentMap
+from hertzforge.core.component_map import ComponentMap, rigid_error
 from hertzforge.core.environment import how_mapped
 from hertzforge.core.geometry import Geometry
 from hertzforge.service import show
@@ -295,6 +295,11 @@ def test_what_the_use_of_a_map_rests_on_is_in_the_step(bar):
     assert {'rigid_band_past', 'rigid_reach_past_studied', 'modal_band_not_checked',
             'map_check_failed', 'map_checked_on_own_data', 'map_chosen_on_check'} <= set(held)
     assert not any(each.person_only or each.severity == 'blocking' for each in held.values())
+    # the sheet and the map's own table say one thing of how far the interface is
+    far = 'only one family of structures was simulated'
+    assert far in held['rigid_reach_past_studied'].details['sheet'] and far in str(
+        [each['conditions'] and rigid_error(each['conditions']) for each in bar['Modal'].bands
+         if each['route'] == 'rigid'])
     past = held['rigid_band_past']
     # the first mode is the model's own, which moves with the element it is solved with
     first = bar['Bar Modes'].frequency[bar['Bar Modes'].frequency > 1.0].min()

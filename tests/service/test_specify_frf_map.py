@@ -291,6 +291,14 @@ def test_nothing_is_given_past_the_lines_and_the_band_that_meets_it_takes_them(h
     assert [(each['low'], each['high'], each['route']) for each in both.bands] == [
         (0.0, 600.0, 'rigid'), (600.0, 2000.0, 'measured'), (2000.0, None, 'nearest')]
     assert mapped(held, 'Both').abscissa.size == FIELD_F.size
+    # what was asked and cut is said, and neither what goes on in another band nor a route with no end typed
+    made(held, 'Cut', frfs='Short', bands='700-2400: measured')
+    mapped(held, 'Cut')
+    (cut,) = [each for each in found(last(held)) if each.kind == 'band_cut_to_data']
+    assert cut.severity == 'note' and '700 to 2400 Hz was asked of what holds 600 to 2000 Hz' in \
+        cut.details['sheet']
+    assert not [each for one in (alone, both) for each in one.findings('Any')
+                if each.kind == 'band_cut_to_data']
     # a person said where a stated level holds, so it does not go on
     stated = made(held, 'Stated', frfs='Short', basis='As the last test',
                   bands='500-2400: measured\n2400-: stated 0.01 g^2/Hz')

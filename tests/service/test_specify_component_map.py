@@ -302,6 +302,23 @@ def test_a_band_that_cannot_be_read_one_way_is_refused(bands, basis, said):
     assert answer.kind == 'refused' and said in answer.said, answer.said
 
 
+def test_a_span_no_band_takes_is_a_row_of_the_map_and_is_said_of_what_it_made():
+    p, _names = state('map')
+    said = table_said(p, bands='20-60: rigid\n100-200: nearest', give='interface_points', name='Apart', keep=True)
+    rows = next(each['rows'] for each in said.views if each.get('title') == 'Bands')
+    assert [row[:2] for row in rows] == [
+        ['20 to 60 Hz', 'Rigid body'], ['60 to 100 Hz', 'None'], ['100 to 200 Hz', 'Nearest gauge']]
+    made = mapped(p, map='Apart')
+    assert not ((p[made].abscissa > 60.0) & (p[made].abscissa < 100.0)).any()
+    (gap,) = [each for each in found(last(p)) if each.kind == 'band_with_no_route']
+    assert gap.severity == 'look' and gap.bands == ((60.0, 100.0),)
+    assert 'no route in 60 to 100 Hz. The level there is drawn between the bands beside it' in \
+        gap.details['sheet']
+    # nothing is drawn across it where a source ends in it, and two bands that meet leave none
+    assert 'band_with_no_route' not in {each.kind for each in p['Apart'].findings('Apart', 20.0, 80.0)}
+    assert not p['Map'].gaps()
+
+
 def test_a_level_typed_in_another_unit_is_the_same_level():
     p, _names = state('map')
     for name, level in (('A', '0.01 g^2/Hz'), ('B', f'{0.01 * G ** 2!r} (m/s^2)^2/Hz'),

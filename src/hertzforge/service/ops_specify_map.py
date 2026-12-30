@@ -727,6 +727,9 @@ def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs, lab: _Held) -> list[
                 said.append(f'{name} holds {cm.span_said(*span)}: {beyond} that the '
                             f'{cm.ROUTES[bands[other]["route"]].lower()} band goes on')
             else:
+                if now:                         # an end that was typed
+                    cut = each.setdefault('cut', {'asked': [each['low'], each['high']], 'holds': [*span]})
+                    cut['asked'][end == 'high'] = now
                 said.append(f'{name} holds {cm.span_said(*span)}: what a record has {beyond} '
                             'that is left out, unless another band takes it')
     return said
@@ -1032,7 +1035,7 @@ def _made(project: Any, params: Mapping[str, Any], layout: _Layout, bands: list[
         # one suggested is the package's choice, whoever asked for the suggestion
         band = {**{key: value for key, value in each.items() if key != 'reached'},
                 'chosen': {'by': 'default'} if 'reached' in each else who['bands'],
-                'conditions': one.conditions}
+                'conditions': {**one.conditions, **({'cut': each['cut']} if 'cut' in each else {})}}
         if each['route'] != 'stated':
             of = whole[each['route']]
             if each['route'] == 'lab':
@@ -1187,6 +1190,9 @@ def _band_table(made: cm.ComponentMap) -> dict:
         span = cm.span_said(each['low'], each['high'])
         rows.append([span[0].upper() + span[1:], cm.ROUTES[each['route']],
                      ' and '.join(map(cm.term_said, each['stated'])), rests])
+        rows += [[cm.span_said(a, b), 'None', '',
+                  'No route: the level there is drawn between the bands beside it']
+                 for a, b in made.gaps() if a == each['high']]
     return v.table('Bands', ('Band', 'Route', 'Level Stated', 'What It Rests On'), rows)
 
 
