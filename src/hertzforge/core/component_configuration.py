@@ -146,16 +146,20 @@ def _differs(objects: Mapping[str, Any], component: Component, called: str, map_
     out = []
     for theirs, whats in apart.items():
         known = NOT_STATED not in (*theirs, *stood) and theirs != tuple(stood)
-        field = f'in {first_few(mine, "field records")} it was {said(stood)}'
-        words = (f'In the place of {called}, for {" and ".join(whats)}, was {said(theirs)}, and {field}'
-                 if NOT_STATED not in theirs else
-                 f'What stood in the place of {called} for {" and ".join(whats)} is not stated, and '
-                 f'{field if NOT_STATED not in stood else "neither is it for " + first_few(mine, "field records")}')
+        records = first_few(mine, 'field records')
+        # what nobody stated of the map is of the map alone, and one finding however many records it is
+        # applied to: what stood in theirs would make one of it for each
+        alone = NOT_STATED in theirs and NOT_STATED not in stood
+        words = (f'In the place of {called}, for {" and ".join(whats)}, was {said(theirs)}, and in {records} '
+                 f'it was {said(stood)}' if NOT_STATED not in theirs else
+                 f'What stood in the place of {called} for {" and ".join(whats)} is not stated'
+                 + (', so whether it is what stood there in the field records is not known' if alone else
+                    f', and neither is it for {records}'))
         then = ('A map holds for the structure as it was, and what stands there changes how the structure '
                 'moves at its resonances and at the component\'s')
         out.append(SpecifyFinding.of(
             'component_differs', record_name=map_name,
-            facts={'map_with': list(theirs), 'field_with': list(stood), 'rests_on': whats},
+            facts={'map_with': list(theirs), 'field_with': [] if alone else list(stood), 'rests_on': whats},
             effect=f'{words}. {then}.' + ('' if known else ' State it for each data set where it is known.'),
             details={'known_difference': known,
                      'sheet': f'{"Known difference. " if known else ""}{words}. {then}.'}))

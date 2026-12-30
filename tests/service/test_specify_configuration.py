@@ -73,7 +73,19 @@ def test_what_nobody_stated_is_said_as_not_stated_and_never_as_the_same(tested):
     stood(tested, 'Run 2', 'component')
     looks(tested, DIFFERS)
     said = [each['details']['sheet'] for each in held(tested, DIFFERS)]
-    assert any('is not stated, and in Run 2 it was the component itself' in each for each in said)
+    assert any('is not stated, so whether it is what stood there in the field records is not known' in each
+               for each in said)
+
+
+def test_what_nobody_stated_of_a_map_is_one_finding_however_many_records_it_is_applied_to(tested):
+    """The mode shapes of a model have nothing stated; each flight that is mapped has."""
+    for name in ('Table', 'Run 2'):
+        stood(tested, name, 'component')
+    looks(tested, DIFFERS)
+    # the other event's record has nothing stated, and is told apart
+    each = [one['details'] for one in held(tested, DIFFERS) if 'neither is it' not in one['details']['sheet']]
+    assert len(each) == 2 and each[0]['sheet'] == each[1]['sheet'] and each[0]['facts'] == each[1]['facts']
+    assert len([one for one in still_open(tested, 'Cruise') if one.kind == DIFFERS]) == 1
 
 
 def test_the_same_in_both_is_no_finding_and_two_that_differ_are_a_known_difference(tested):
