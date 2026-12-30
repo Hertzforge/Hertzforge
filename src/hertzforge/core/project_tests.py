@@ -476,19 +476,6 @@ def content(obj: Any) -> str:
     return content_hash(obj)
 
 
-def of_the_run(brought: Any, run_uid: str) -> list[str]:
-    """The objects of one run in a project read from the file beside it, which a person may have
-    put more in; [] where it holds no record of that run."""
-    records = [name for name in records_in(brought) if brought[name].run_uid == run_uid]
-    if not records:
-        return []
-    tests, loose = to_keep(brought)
-    run = next(run for run in (*(run for test in tests for run in test['runs']), *loose)
-               if run['record'] == records[0])
-    held = {*run['objects'], records[0]}
-    return [name for name in brought if name in held]
-
-
 def origins_of(project: Any, run: Mapping[str, Any], brought: Mapping[str, Any],
                waiting: Mapping[str, int], same: bool) -> dict[str, dict[str, Any]]:
     """What each object of a run is in the run, by its name there: `name`, what the project calls

@@ -991,6 +991,8 @@ export interface RunDeletePlan {
 	/** Whether its `run.json` says the run ended cleanly; false only when asked with `not_live`. */
 	complete?: boolean;
 	deleted: boolean;
+	/** Every project file the run was converted to; `saved` where a person may have saved work in it. Name each in the question. */
+	project_files?: { path: string; saved: boolean }[];
 }
 
 /** What a project says it is of (`project.new`, `project.set_details`), each '' where nobody said. */

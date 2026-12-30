@@ -484,22 +484,30 @@ gives it as the run's "Against its tolerances" line.
   changed since.
 - **Adding to a project.** `project.add_run` puts the run in a test of the project that is
   open. Its record, its table, its specifications and its results are read from the folder, and
-  its time histories come in when they take 256 MiB or less converted, or when the run was
-  converted already; longer ones are left in the folder, with nothing written, and the
+  its time histories come in when they take 256 MiB or less converted, or when a file beside
+  the run is just as this run was converted; longer ones are left in the folder, with nothing written, and the
   run lists them until they are asked for. The folder stays where it is and is not changed but
   for its project file. A run that did not end cleanly is added too, and says so.
 - **The project file.** A run is converted to `<run name>.hforge` in its folder. That file is
   never written over: a person may have saved it since, and other projects may hold its
   histories by reference. When the run has written more since, or a run is added to a project
-  and that file was saved without some of its time histories, what the run holds now is converted
+  and that file is not just as it was converted, what the run holds now is converted
   to `<run name> (2).hforge` beside it, and so on, and the reader says so. Only the files the
   run itself writes are looked at, its log apart. A conversion that would leave less than 256 MiB free on the disk is refused before it
-  writes, and one that fails leaves no file.
+  writes, and one that fails leaves no file. What is added is what the run recorded: a file a person saved is not read for it. Open or
+  import that file to use what was saved in it. Opening the run folder opens the newest file
+  that holds the whole run, and a note names any other that may hold saved work, each time.
+- **Files kept beside each other.** Nothing removes an older conversion: each takes as much
+  of the disk as the run's time histories do, until the run is deleted or a person deletes the
+  file. Before deleting one, be sure that no project holds its histories by reference: that
+  project would no longer find them. A file an earlier Hertzforge converted does not say that it
+  is as it was converted, so it counts as one a person may have saved.
 - **Showing.** Wherever the shell names a run (the Run card's recording line, a
   finished run's end line, a run record picked in the project), Show Folder
   opens the folder in the file manager (the desktop app) beside Copy Folder Path.
-- **Deleting.** Delete Run removes the run folder and its project file
-  together, after a confirmation that names both paths. The analysis service
+- **Deleting.** Delete Run removes the run folder and every project file the run was
+  converted to together. What it would remove (`runs.delete` with `dry_run`) lists each file and
+  whether it may hold saved work, for the confirmation to name. The analysis service
   deletes it (`runs.delete`, `hertzforge.io.data_folder`), the one place a run
   is deleted, and refuses, deleting nothing, a folder outside the data folder
   or the data folder itself, one reached through a link, one that is not a run
@@ -1464,8 +1472,10 @@ run chosen and no group the Basis, a report is of the most recent run its
 template reports, and lists the others. A project converted before
 recordings were framed over their time at full level says so in its Random,
 Mixed Mode or MIMO Random report. `hertzforge convert-run FOLDER`, from a
-terminal, converts the run again and replaces the project file made from it,
-including any edits made in it: save a copy first if the project was edited.
+terminal, converts the run again to a new file beside those that are there. With `-o` it
+writes the file named, and replaces one that is just as it was converted. It refuses a file that a person
+may have saved, or that is anything else: give `-o` another name, or leave `-o` out,
+or move that file away first.
 
 The run's log is not written into a run log (`.hflog`): each entry is
 offered to the log keeper as a proposed entry, and only an accepted one is

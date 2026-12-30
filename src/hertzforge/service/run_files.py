@@ -80,7 +80,9 @@ def delete(params: Mapping[str, Any], open_files: Iterable[str]) -> dict[str, An
         raise ProtocolError('refused', f'the run was not wholly deleted: {error}') from None
     return {'folder': plan.folder, 'project_file': plan.project_file,
             'project_file_exists': plan.project_file_exists, 'complete': plan.complete,
-            'deleted': not dry_run}
+            'deleted': not dry_run,
+            'project_files': [{'path': path, 'saved': path in plan.saved}
+                              for path in plan.project_files]}
 
 
 def request(method: str, params: Any, open_files: Iterable[str]) -> dict[str, Any]:

@@ -657,13 +657,13 @@ class Selection:
 class _RunRead(NamedTuple):
     """What a run folder gave (`Project.add_run`): the file it was read from, its converted one or
     its `run.json`; the project read; the streams whose histories were left, as a run lists them;
-    the samples and the streams of each of those histories; and whether histories came in that take
-    more than are brought in unasked."""
+    the samples and the streams of each history the run has, by its name; and whether histories
+    came in that take more than are brought in unasked."""
 
     path: str
     project: Project
     left: list[dict[str, Any]]
-    waiting: dict[str, tuple[int, Sequence[str]]]
+    histories: dict[str, tuple[int, Sequence[str]]]
     whole: bool = False
 
 
@@ -10024,6 +10024,10 @@ class Project(dict):
         are asked for: the same run added again with `histories` 'all' brings
         them in beside what is there, which stays as it is.
 
+        What comes in is what the run recorded: a project file that a person
+        saved in the run folder is not read for it. Open or import that file
+        to use it.
+
         An object a person changed is kept, with what the run holds now
         beside it, and one a person removed or merged is not brought back; a
         warning says so. What was computed from an object that was brought up
@@ -10043,8 +10047,9 @@ class Project(dict):
         histories : {'auto', 'all', 'none'}, optional
             Whether the time histories come in. 'auto' brings them in when
             they take no more than `run_convert.HISTORIES_UP_TO_BYTES`
-            together and the disk has room, or when the run was converted
-            already; 'all' always, and 'none' never. Those that are in stay.
+            together and the disk has room, or when a file beside the run is
+            just as it was converted; 'all' always, and 'none' never. Those
+            that are in stay.
         progress : callable, optional
             Called as ``progress(done, total)`` while the run is converted,
             and again while it is read.
@@ -10109,8 +10114,10 @@ class Project(dict):
                 added, keeps = [], {key: run[key] for key in ('origins', 'left', 'left_in')
                                     if key in run}
             else:
-                found = self._read_run(folder, uid, histories, progress)
-                added, keeps = self._run_brought(run, found)
+                found = self._read_run(folder, histories, progress)
+                # where the run itself has no more, only what was left of it comes
+                added, keeps = self._run_brought(run, found, {
+                    each['name'] for each in run.get('left', [])} if run.get('state') == now else None)
                 whole = found.whole
             if keeps.get('left'):
                 keeps['left_in'] = folder
@@ -10144,47 +10151,33 @@ class Project(dict):
 
         return bool(run.get('left')) and (histories == 'all' or histories == 'auto' and (
             sum(each['bytes'] for each in run['left']) <= run_convert.HISTORIES_UP_TO_BYTES
-            or run_convert.current(folder, adding=True) is not None))
+            or run_convert.current(folder, recorded=True) is not None))
 
-    def _read_run(self, folder: str, run_uid: str, histories: str,
+    def _read_run(self, folder: str, histories: str,
                   progress: Callable[[int, int], None] | None) -> _RunRead:
-        """What a run folder gives now, with its time histories or with what was left of them, and
-        nothing else a person put in the project file beside it."""
+        """What a run recorded, with its time histories or with what was left of them: read from
+        its folder, or from a file that is as it was converted. One a person saved is not read."""
         from .io import import_file as read
         from .io import run_convert, run_folder
-        from .io.native import run_file_says
         from .io.notes import ImportNote
 
-        file = run_convert.current(folder, adding=True) if histories == 'auto' else None
-        if histories != 'all' and file is None:
-            project, left, waiting = run_convert.without_histories(folder)
-            if histories == 'auto' and sum(
-                    each['bytes'] for each in left) <= run_convert.HISTORIES_UP_TO_BYTES:
-                try:
-                    file = run_convert.converted(folder, progress, adding=True)
-                except run_convert.NoRoomError as error:
-                    warnings.warn(f'The time histories were left in the run folder: {error}',
-                                  ImportNote, stacklevel=5)
-            if file is None:
-                return _RunRead(os.path.join(folder, run_folder.MANIFEST), project, left, waiting)
-        file = file or run_convert.converted(folder, progress, adding=True)
-        project = read(file, progress=progress)
-        names = project_tests.of_the_run(project, run_uid)
-        if names and run_file_says(file)[0] is None and sum(
-                isinstance(project[name], TimeHistory) and name not in project.provenance
-                for name in names) < len(run_convert.without_histories(folder)[2]):
-            # a person saved it without some of the run's histories
-            file = run_convert.converted_anew(folder, progress)
-            project = read(file, progress=progress)
-            names = project_tests.of_the_run(project, run_uid)
-        if not names:
-            raise ValueError(f'{file} holds no record of the run in {folder}, so what is the '
-                             'run\'s cannot be told. Move that file out of the run folder and add '
-                             'the run again')
-        project.remove(*(name for name in project if name not in names))
-        project._tests = []
-        return _RunRead(file, project, [], {},
-                        os.path.getsize(file) > run_convert.HISTORIES_UP_TO_BYTES)
+        project, left, held = run_convert.without_histories(folder)
+        size = sum(each['bytes'] for each in left)
+        file = None
+        if histories == 'all' or histories == 'auto' and (
+                size <= run_convert.HISTORIES_UP_TO_BYTES
+                or run_convert.current(folder, recorded=True) is not None):
+            try:
+                file = run_convert.converted_as_recorded(folder, progress)
+            except run_convert.NoRoomError as error:
+                if histories == 'all':
+                    raise
+                warnings.warn(f'The time histories were left in the run folder: {error}',
+                              ImportNote, stacklevel=5)
+        if file is None:
+            return _RunRead(os.path.join(folder, run_folder.MANIFEST), project, left, held)
+        return _RunRead(file, read(file, progress=progress), [], held,
+                        size > run_convert.HISTORIES_UP_TO_BYTES)
 
     def _held_run(self, run_uid: str, folder: str) -> str | None:
         """The record of the run the project has already, by its identity, or for one that has none
@@ -10199,20 +10192,24 @@ class Project(dict):
                      and os.path.realpath(said) == os.path.realpath(folder)
                      for name in entry.objects if isinstance(self.get(name), RunRecord)), None)
 
-    def _run_brought(self, run: Mapping[str, Any], found: _RunRead
-                     ) -> tuple[list[str], dict[str, Any]]:
+    def _run_brought(self, run: Mapping[str, Any], found: _RunRead,
+                     streams: Collection[str] | None = None) -> tuple[list[str], dict[str, Any]]:
         """Bring in what a run's folder gives that the project has not: what is new in it, and what
         changed since, in the place of what came before. An object a person changed is kept as it
-        is, with what the run holds now beside it, and one a person removed or merged stays so. The
-        names of what came in, and what the run keeps of it: its `origins` and what was `left`."""
+        is, with what the run holds now beside it, and one a person removed or merged stays so.
+        `streams`, where given, are the only ones anything comes in of. The names of what came in,
+        and what the run keeps of it: its `origins` and what was `left`."""
         from .io.notes import ImportNote
 
         now = {name: project_tests.content(obj) for name, obj in found.project.items()}
         origins = project_tests.origins_of(
-            self, run, found.project, found.waiting, self._read_from(found.path, run))
+            self, run, found.project, found.histories, self._read_from(found.path, run))
         new, place, notes = [], [], []
         beside: dict[str, str] = {}
         for name, held in now.items():
+            if streams is not None and not any(
+                    each in streams for each in found.histories.get(name, (0, ()))[1]):
+                continue
             origin = origins.get(name)
             if origin is None:
                 new.append(name)
@@ -10233,8 +10230,8 @@ class Project(dict):
             else:
                 beside[name] = 'changed' if origin['is'] else ''
         comes = {*new, *place, *beside}
-        lacks = {stream for name, (samples, streams) in found.waiting.items()
-                 if self._lacks(origins.get(name), samples) for stream in streams}
+        lacks = {stream for name, (samples, of) in found.histories.items()
+                 if self._lacks(origins.get(name), samples) for stream in of}
         left = [each for each in found.left if each['name'] in lacks]
         tables = [name for name in run['objects'] if isinstance(self.get(name), ChannelTable)]
         added = []
@@ -14871,12 +14868,13 @@ class Project(dict):
         from .io import atomic, import_file, load, run_convert, run_folder
         from .io.escdf_objects import SUFFIXES
 
+        said: list[str] = []
         if run_folder.folder_of(path) is not None:
             # a control run's folder opens as the project file it
             # converts to, which is where the project saves
-            path = run_convert.converted(path)
+            path = run_convert.converted(path, notes=said)
         where = os.path.abspath(os.path.expanduser(str(path)))
-        notes = atomic.clean(where)
+        notes = [*said, *atomic.clean(where)]
         # as it is before the read: whatever changes it from here on is
         # another's work
         known = atomic.held(where)

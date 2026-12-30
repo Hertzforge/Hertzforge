@@ -94,6 +94,7 @@ import datetime as _dt
 import functools
 import os
 import shutil
+import uuid
 import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1451,7 +1452,7 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
     state = run_folder.state(folder) if folder is not None else ''
     run = run_folder.read(path)
     target = native.hforge_path(output if output is not None else free_output(run.path))
-    if os.path.lexists(target) and not _is_conversion(target):
+    if os.path.lexists(target) and may_hold_work(target):
         raise run_folder.RunFolderError(
             f'{target} is not a file a run was converted to, or was saved since, and is not '
             'written over. Convert the run to another file')
@@ -1461,12 +1462,13 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
     return Conversion(target, list(built.objects), built.lacked)
 
 
-def _is_conversion(path: str) -> bool:
-    """Whether a file is what a conversion wrote, and nobody saved it since."""
+def may_hold_work(path: str) -> bool:
+    """Whether a project file in a run folder may hold work a person saved: any but one that says
+    it is as it was converted. An earlier build's conversion does not say, nor does a damaged file."""
     try:
-        return native.run_file_says(path)[0] is not None
+        return native.run_file_says(path)[0] is None
     except (OSError, ValueError, KeyError):
-        return False
+        return True
 
 
 @dataclass
@@ -1538,7 +1540,8 @@ def without_histories(path: str | os.PathLike) -> tuple[Any, list[dict[str, Any]
     built = _built(run, None, histories=False)
     objects = {name: obj for name, obj in built.objects.items() if name not in built.histories}
     # a file in memory, so what is read is what the converted file would give
-    with h5py.File('run.hforge', 'w', driver='core', backing_store=False) as f:
+    # of a name of its own, since HDF5 opens no second file of one name at a time
+    with h5py.File(f'run-{uuid.uuid4().hex}', 'w', driver='core', backing_store=False) as f:
         native.save_test_into(f, **_saved(run, objects))
         project = native.load_from(f, path=run.path)
     sizes = {name: sum(held.get(name, 0) for held in built.histories.values())
@@ -1691,13 +1694,13 @@ def _built(run: run_folder.RunFolder, progress: Callable[[int, int], None] | Non
     return _Built(objects, named, lacked)
 
 
-def current(folder: str, adding: bool = False) -> str | None:
+def current(folder: str, recorded: bool = False) -> str | None:
     """The newest project file beside a run that holds all the run wrote, None where there is none.
 
     A conversion says which state of the folder it is of. A file a person saved since, or an
     earlier build converted, does not: it is taken where it holds the run, as ended as the folder
-    says it is, and is no older than what the run last wrote. `adding`, one that holds no record of
-    the run is not taken either, since what is the run's cannot be told in it."""
+    says it is, and is no older than what the run last wrote. For what the run itself `recorded`
+    it never is, since what a person changed in it cannot be told."""
     state = ''
     manifest = run_folder.manifest_of(folder)
     uid, ended = str(manifest.get('run_uid') or ''), bool(manifest.get('complete'))
@@ -1710,21 +1713,23 @@ def current(folder: str, adding: bool = False) -> str | None:
             state = state or run_folder.state(folder)
             if mark == state:
                 return path
-        elif (runs.get(uid) is ended or not runs and not adding) and \
+        elif not recorded and (runs.get(uid) is ended or not runs) and \
                 run_folder.last_written(folder) <= os.path.getmtime(path):
             return path
     return None
 
 
 def converted(path: str | os.PathLike,
-              progress: Callable[[int, int], None] | None = None, adding: bool = False) -> str:
-    """The project file a run folder converts to, converted now only when
+              progress: Callable[[int, int], None] | None = None,
+              notes: list[str] | None = None) -> str:
+    """The project file a run folder opens as, converted now only when
     no file beside it holds what the run wrote (`current`).
 
     A file that is there is never written over: a person may have saved it
     since, and other projects may hold its histories by reference. A run
     that has more than it is converted to a file numbered beside it, and
-    a note says so.
+    a note says so. A note names any other file of the run that may hold
+    saved work, each time.
 
     Parameters
     ----------
@@ -1733,8 +1738,8 @@ def converted(path: str | os.PathLike,
     progress : callable, optional
         Called as ``progress(blocks written, blocks in all)`` while the
         run is converted; not called when the file is already there.
-    adding : bool, optional
-        Whether the run is to be told from anything else the file holds.
+    notes : list of str, optional
+        Where the notes go for a caller that says them; warnings when omitted.
 
     Returns
     -------
@@ -1750,19 +1755,46 @@ def converted(path: str | os.PathLike,
     folder = run_folder.folder_of(path)
     if folder is None:
         raise run_folder.RunFolderError(f'{path} is not a run folder')
-    return current(folder, adding) or converted_anew(folder, progress)
+    say = _say if notes is None else notes.append
+    before = run_folder.project_files(folder)
+    file = current(folder)
+    if file is None:
+        file = convert(folder, None, progress).path
+        if before:
+            say(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
+                f'kept as it is: what the run holds now is in {os.path.basename(file)}')
+    if others := [each for each in before if each != file and may_hold_work(each)]:
+        say(f'{_names(others)} in the same run folder may hold saved work, which is not in what '
+            f'was opened ({os.path.basename(file)}). Open {"it" if len(others) == 1 else "them"} '
+            'to see that work')
+    return file
 
 
-def converted_anew(folder: str, progress: Callable[[int, int], None] | None = None) -> str:
-    """A new project file of a run folder, beside those that do not hold all of it, which a note
-    says are kept as they are."""
+def converted_as_recorded(folder: str, progress: Callable[[int, int], None] | None = None) -> str:
+    """The project file with what a run recorded, and nothing a person did to it: one that is as it
+    was converted, or a new one beside those that are not, which a note names."""
+    if (file := current(folder, recorded=True)) is not None:
+        return file
     before = run_folder.project_files(folder)
     file = convert(folder, None, progress).path
-    if before:
-        warnings.warn(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
-                      f'kept as it is: what the run holds now is in {os.path.basename(file)}',
-                      ImportNote, stacklevel=2)
+    if saved := [each for each in before if may_hold_work(each)]:
+        _say(f'{_names(saved)} may hold saved work, and {"is" if len(saved) == 1 else "are"} kept '
+             f'as {"it is" if len(saved) == 1 else "they are"}: what the run recorded is in '
+             f'{os.path.basename(file)}')
+    elif before:
+        _say(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
+             f'kept as it is: what the run holds now is in {os.path.basename(file)}')
     return file
+
+
+def _names(paths: Sequence[str]) -> str:
+    """Files by name in a sentence, in the order they were made."""
+    names = [os.path.basename(path) for path in reversed(paths)]
+    return ' and '.join(filter(None, (', '.join(names[:-1]), names[-1])))
+
+
+def _say(note: str) -> None:
+    warnings.warn(note, ImportNote, stacklevel=4)
 
 
 def free_output(folder: str | os.PathLike) -> str:

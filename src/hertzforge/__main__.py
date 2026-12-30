@@ -53,9 +53,11 @@ def main(argv: list[str] | None = None) -> int:
     convert = commands.add_parser(
         "convert-run",
         help="convert a run folder into a .hforge project file "
-             "(<run name>.hforge inside the folder unless -o names another)")
+             "(<run name>.hforge inside the folder, numbered where one is there, "
+             "unless -o names another)")
     convert.add_argument("folder", help="the run folder, or the run.json inside it")
-    convert.add_argument("-o", "--output", help="the project file to write")
+    convert.add_argument("-o", "--output", help="the project file to write; one that "
+                                                  "may hold saved work is refused")
     export = commands.add_parser(
         "export-animation",
         help="write a geometry's animation, drawn by the app's own 3-D view with its "
