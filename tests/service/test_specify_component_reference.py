@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hertzforge.core import component_map as cm
 from hertzforge.core import component_reference as cr
 from hertzforge.core.data import HARDWARE, Specification
 from hertzforge.core.specify_findings import KINDS, severity_of
@@ -59,7 +60,22 @@ def test_each_band_has_the_motions_of_its_route():
     by_frfs = {'route': 'measured', 'matrix': None, 'conditions': {
         'forces': ['1Z+', '2Z+', '3Z+'], 'by_octave': [{'rank': [2, 3]}, {'rank': [1, 2]}]}}
     assert cr.motions(by_frfs) == (3, '3 forces')
-    assert cr.motions({**band, 'route': 'nearest'}) is None
+    assert cr.motions({**band, 'route': 'zone'}) is None
+
+
+def test_two_points_that_take_one_gauge_have_a_coherence_that_is_the_maps():
+    near = {'low': 20.0, 'high': 500.0, 'route': 'nearest', 'matrix': [[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]}
+    link = cm.ComponentMap('points', ['1X+', '2X+'], ['11X+', '12X+', '13X+'], [near])
+    assert cr.motions(link.bands[0]) == (2, 'the nearest gauges, each as it is')
+    got = link.apply(np.array([100.0]), np.eye(2)[None]).density[0]
+    assert abs(got[0, 1]) ** 2 / (got[0, 0] * got[1, 1]) == pytest.approx(1.0)
+    (note,) = [each for each in link.findings('Map', 20.0, 500.0) if each.kind == 'rests_on_level_alone']
+    assert '11X+, 12X+ take one gauge, 1X+' in note.details['sheet']
+    assert 'coherence of 1' in note.details['sheet'] and '13X+' not in note.details['sheet']
+    apart = cm.ComponentMap('points', ['1X+', '2X+'], ['11X+', '13X+'], [
+        {**near, 'matrix': [[1.0, 0.0], [0.0, 1.0]]}])
+    assert not any('coherence' in each.details['sheet'] for each in apart.findings('Map', 20.0, 500.0)
+                   if each.kind == 'rests_on_level_alone')
 
 
 # ---- a notch the shape fills --------------------------------------------------------------------

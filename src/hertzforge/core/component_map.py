@@ -1426,13 +1426,17 @@ class ComponentMap:
             if each['route'] in LEVEL_ALONE:
                 what = ('the highest level of the region\'s gauges, with no coherence between '
                         'targets' if each['route'] == 'zone' else 'the level of the nearest gauge')
+                shared = [] if each['route'] == 'zone' else self._sharing(each)
+                alike = '' if not shared else (
+                    f' {" and ".join(shared)}, so the coherence of 1 between them there is from the map '
+                    'and was not measured.')
                 out.append(SpecifyFinding.of(
                     'rests_on_level_alone', **place, facts={'route': each['route']},
                     effect=f'The component takes {what} there. How the structure carries the motion '
-                    'from the gauges to the component is not in it.',
+                    f'from the gauges to the component is not in it.{alike}',
                     details={'sheet': (
                         f'The component\'s levels, {said}, are taken as {what}: no map of the '
-                        'structure between them was used there.')}))
+                        f'structure between them was used there.{alike}')}))
             if each['route'] in BY_FRFS:
                 out += self._of_frfs(each, said, place)
             if each['route'] == 'lab':
@@ -1447,6 +1451,12 @@ class ComponentMap:
                             f'The component\'s motion, {said}, is from mode shapes: '
                             f'{check_said(held)}.')}))
         return out
+
+    def _sharing(self, band: Mapping[str, Any]) -> list[str]:
+        """The targets that take one gauge as it is, in words, for each gauge more than one takes."""
+        takes = np.abs(np.asarray(band['matrix'])) > 0
+        return [f'{first_few([self.targets[k] for k in np.flatnonzero(column)], "points")} take one gauge, {gauge}'
+                for gauge, column in zip(self.inputs, takes.T, strict=True) if column.sum() > 1]
 
     def _of_frfs(self, band: Mapping[str, Any], said: str, place: Mapping[str, Any]
                  ) -> list[SpecifyFinding]:

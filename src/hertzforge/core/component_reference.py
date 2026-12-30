@@ -42,15 +42,18 @@ _HZ = re.compile(r'\s*(?:hz)?\s*', re.IGNORECASE)
 
 def motions(band: Mapping[str, Any]) -> tuple[int, str] | None:
     """(how many independent motions a band of a map gives its targets, what they are of), or None for a
-    band that takes levels alone or a gauge as it is."""
+    band that takes levels alone or a gauge where it is. The nearest gauge gives as many as there are
+    gauges taken: two targets that take one move as one."""
     route = band['route']
     if route in cm.BY_FRFS:
         held = band['conditions']
         forces = len(held['forces'])
         return cm.rank_of(held)[1], (count_of(forces, 'force') if forces else 'the run it is from')
-    if route not in ('rigid', 'modal') or band.get('matrix') is None:
+    if route not in ('rigid', 'modal', 'nearest') or band.get('matrix') is None:
         return None
     rank = int(np.linalg.matrix_rank(np.asarray(band['matrix'], dtype=float)))
+    if route == 'nearest':
+        return rank, 'the nearest gauges, each as it is'
     return rank, 'one rigid body' if route == 'rigid' else count_of(band['conditions']['mode_count'], 'mode')
 
 

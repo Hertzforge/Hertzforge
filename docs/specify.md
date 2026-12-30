@@ -1652,7 +1652,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
-| Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |
+| Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level. Where several points take one gauge it names them, as the coherence of 1 between them is from the map | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
 | Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
 | Lab gauges stand in for the field | A look: one unit, one test, and nothing checks it at the component | Another route in that band, or use it as it is |
@@ -1669,7 +1669,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Map made at another level than the data | A look: the lab test that checked the map was more than 6 dB from the field record at the gauges they share, this project's own size | A check with another run, or use it as it is |
 | Outside the band the lab test covered | A look: the bands where the map is used past its lab test, or more than a tenth past the first and last mode of a test's shapes (this project's own size) | Another route in that band, or use it as it is |
 | Map not checked at the component | A look: no lab test checked the map at a point of the component in the band it is used in | A check with a lab test, or use it as it is |
-| Coherence set by the map, not the data | A look, on a reference made from mapped matrices: it has more controls than the map has independent motions in a band. A rigid band gives six at most, a modal band its modes, a band by FRFs its forces | Fewer controls, the levels with no cross terms, or use it as it is |
+| Coherence set by the map, not the data | A look, on a reference made from mapped matrices: it has more controls than the map has independent motions in a band. A rigid band gives six at most, a modal band its modes, a band by FRFs its forces, the nearest gauge as many as there are gauges taken | Fewer controls, the levels with no cross terms, or use it as it is |
 
 What was in the component's place is stated for each source of an event, with the mass of a simulator where
 it is known. Two that are stated and differ are a known difference, which the finding's sentence for the
