@@ -169,9 +169,10 @@ PILE_RATIO = 5.0
 #: (reference 1)
 SPIKE_SIGMAS = 4.0
 
-#: the chance that a Gaussian record with nothing wrong is reviewed for a
-#: spike. Four standard deviations alone flags six samples of every
-#: hundred thousand. This project's own.
+#: the chance that Gaussian records with nothing wrong are reviewed for a
+#: spike anywhere among the channels screened together. Four standard
+#: deviations alone flags six samples of every hundred thousand. This
+#: project's own.
 SPIKE_CHANCE = 0.01
 
 #: a mean, or a slow trend, is reported from this share of the standard
@@ -860,18 +861,21 @@ def _scales(read: Callable[[int, int], np.ndarray], size: int, block: int
 
 def check_spikes(history: TimeHistory, mask: TimeMask | None = None, *,
                  block: int | None = None, sigmas: float = SPIKE_SIGMAS,
-                 chance: float | None = SPIKE_CHANCE,
+                 chance: float | None = SPIKE_CHANCE, tests: int | None = None,
                  record: int = 0, name: str = '') -> Checked:
     """Samples far outside the record around them, for review.
 
     Each sample is held against the robust scale of its neighborhood
     (`local_scale`, over `block` samples; one second by default). The
-    limit is `sigmas`, raised for a long record to the level a Gaussian
-    record of its length passes with a probability of `chance`: a million
-    samples hold about 63 beyond four standard deviations with nothing
-    wrong. `chance=None` holds every record to `sigmas` as it stands.
-    `details` gives the count beyond `sigmas` either way, beside the
-    count a Gaussian record would hold.
+    limit is `sigmas`, raised to the level that `tests` Gaussian channels
+    of its length, screened together with this one's among them, pass
+    anywhere with a probability of `chance`: a million samples hold about
+    63 beyond four standard deviations with nothing wrong, and a chance
+    given to each channel would flag one in twelve clean records of 18
+    channels. `tests` is the channels of `history` by default.
+    `chance=None` holds every record to `sigmas` as it stands. `details`
+    gives the count beyond `sigmas` either way, beside the count a
+    Gaussian record would hold.
 
     The mask returned marks the spikes; `screen` does not apply it. A
     spike may be real, and only a person can say.
@@ -884,6 +888,9 @@ def check_spikes(history: TimeHistory, mask: TimeMask | None = None, *,
         raise ValueError('the spike limit is above zero')
     if chance is not None and not 0.0 < float(chance) < 1.0:
         raise ValueError('a chance is between 0 and 1')
+    tests = history.num_records if tests is None else int(tests)
+    if tests < 1:
+        raise ValueError('at least one channel is tested')
     out = TimeMask.empty(read.mask.samples, read.rate, history.num_records,
                          read.mask.start)
     found = []
@@ -897,7 +904,7 @@ def check_spikes(history: TimeHistory, mask: TimeMask | None = None, *,
             read.mask.samples, block)
         limit = float(sigmas)
         if chance is not None:
-            limit = max(limit, float(norm.isf(float(chance) / (2.0 * n))))
+            limit = max(limit, float(norm.isf(float(chance) / (2.0 * n * tests))))
         spikes, largest, beyond = None, 0.0, 0
         for first, stop, row, ok in read.blocks(i):
             index = np.minimum(np.arange(first, stop) // length, center.size - 1)
@@ -3535,9 +3542,10 @@ def _screened(history: TimeHistory, mask: TimeMask, *, known: TimeMask | None,
                           **where).findings
     ticker.tick()
     if signal != 'transient':
-        for check in (check_spikes, check_kurtosis):
-            found += check(history, event, **where).findings
-            ticker.tick()
+        found += check_spikes(history, event, tests=tests, **where).findings
+        ticker.tick()
+        found += check_kurtosis(history, event, **where).findings
+        ticker.tick()
     if signal in LEVEL_HOLDS:
         found += check_steady(history, event, tests=tests, **where).findings
         found = _of_one_cause(found)
@@ -3625,9 +3633,9 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
     lowest_frequency, top_frequency : float, optional
         The band of interest, in Hz.
     tests : int, optional
-        How many channel records are tested for a steady level together, of
-        which these are some; by default the channels of these.
-        `check_steady` allows for the number.
+        How many channel records are tested for spikes and for a steady level
+        together, of which these are some; by default the channels of these.
+        `check_spikes` and `check_steady` allow for the number.
     flat, jump : optional
         As `check_missing` and `time_mask.grid_from_times` take them.
     progress : callable, optional

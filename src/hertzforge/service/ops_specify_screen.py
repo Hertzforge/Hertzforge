@@ -324,7 +324,7 @@ def screen_record(history: TimeHistory, name: str, signal: str, *, highest: floa
                   lowest_frequency=lowest if lowest > 0.0 else None, tests=tests,
                   progress=progress)
     placed, mask, used = said.records[0], said.masks[0], said.averagings[0]
-    findings = _as_held(said.findings, placed, mask, signal)
+    findings = _as_held(said.findings, placed, mask, signal, tests)
     rate = None if mask is None else mask.sample_rate
     if rate is not None and highest > rate / 5.0:
         raise refused(f'a shock response spectrum of {name} is read to a fifth of its sample '
@@ -345,10 +345,11 @@ def screen_record(history: TimeHistory, name: str, signal: str, *, highest: floa
 
 
 def _as_held(found: Sequence[SpecifyFinding], history: TimeHistory, mask: TimeMask | None,
-             signal: str) -> list[dict[str, Any]]:
-    """Findings as a screen keeps them, a spike with every sample of it."""
-    marks = (check_spikes(history, mask).mask if any(each.kind == 'spike' for each in found)
-             else None)
+             signal: str, tests: int | None) -> list[dict[str, Any]]:
+    """Findings as a screen keeps them, a spike with every sample of it past the limit it was
+    found at."""
+    marks = (check_spikes(history, mask, tests=tests).mask
+             if any(each.kind == 'spike' for each in found) else None)
     return [kept.finding_as_held(_narrowed(each, signal), **(
         {'runs': [[r.first, r.stop] for r in marks.runs(each.channel)]}
         if each.kind == 'spike' else {})) for each in found]
@@ -746,7 +747,7 @@ def _pairs(text: str, name: str, labels: Sequence[str]) -> list[tuple[int, int]]
 
 
 def _tested_together(project: Any, derivation: str, names: Sequence[str]) -> int:
-    """How many channel records a derivation tests for a steady level, in this step or another:
+    """How many channel records a derivation tests for spikes and a steady level, in this step or another:
     those of every time history of its event, and of the records named."""
     event = _event(project, derivation)
     listed = [] if event is None else [each['object'] for each in event['sources']]
@@ -1377,7 +1378,7 @@ class _Work:
                if not (each.kind == 'few_averages' and reframed)]
         called = next((each['record_name'] for each in self.held['findings']), self.name)
         self.held['findings'] += _as_held([replace(each, record_name=called) for each in new],
-                                          self.history, self.mask, self.signal)
+                                          self.history, self.mask, self.signal, asked.get('tests'))
         if quiet:
             left = {each['channel'] for each in self.held['findings']
                     if each['kind'] == 'noise_floor' and each['action']}

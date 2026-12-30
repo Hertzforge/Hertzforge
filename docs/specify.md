@@ -266,7 +266,7 @@ and who took it, and the share of the record left valid.
 
 | Default | Value | Basis |
 |---|---|---|
-| Spike | Beyond 4 standard deviations, raised with record length so a clean record has a 1 % chance of being flagged | 4 is published (IES-RP 012.1); the rise is this project's own |
+| Spike | Beyond 4 standard deviations, raised with the record's length and with how many channels and records are screened together, so that clean Gaussian records have at most a 1 % chance of a flag anywhere among them | 4 is published (IES-RP 012.1); the rise is this project's own |
 | Clipping | A peak at 95 % of the range; random data clipped inside 1.5 standard deviations is rejected | Published (IES-RP 012.1) |
 | Clipping with no range stated | A pile of samples in a thin layer at the extreme | This project's own |
 | Noise floor | 10 dB for a density, 6 dB for a shock spectrum | Published (IES-RP 012.1) |
