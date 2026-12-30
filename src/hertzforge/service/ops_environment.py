@@ -170,12 +170,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
 def who_chose(params: Resolved, name: str) -> str:
     """Who chose a param of the operation running: 'person', 'agent' or 'default', as its step
     says or will say. In a replay it is as the step was recorded."""
+    return choice_of(params, name)['by']
+
+
+def choice_of(params: Resolved, name: str) -> dict[str, Any]:
+    """The same, with the name of who chose it where there is one (`core.canonical.choice`)."""
     replayed = being_replayed()
     if replayed is not None:
         held = replayed.record.steps[replayed.step]['chosen']
     else:
         held = {**chosen_by([name], params.given), **_BY_RULES.get()[1]}
-    return held.get(name, choice('default'))['by']
+    return held.get(name, choice('default'))
 
 
 class Step:
@@ -1672,16 +1677,21 @@ def _choices(record: DerivationRecord, kind: str) -> list[list[str]]:
     """Every value of a record's steps and who chose it, a row each. The word is in capitals as
     the workspace shows it: an agent's choice a person approved is `APPROVED`. The param's own
     name, and `Value` as the param holds it, are for a form that is opened on what a step was run
-    with; `Shown` is the value for a person."""
+    with; `Shown` is the value for a person. A damage-weighted sum of before its hold was a figure
+    has a row for the 3 dB it was held at, so that a form opened on it holds it there too."""
+    from hertzforge.core.reference_matrix import hold_recorded
+
     rows = []
     for k, step in enumerate(record.steps):
-        params = _params_of(step['operation'])
-        for name, chosen in step['chosen'].items():
+        params, now = _params_of(step['operation']), hold_recorded(step['params'])
+        values = {**now, **step['params']}
+        for name, chosen in {**step['chosen'], **{
+                each: choice('default') for each in now if each not in step['params']}}.items():
             asked = params.get(name)
-            if asked is not None and asked.unasked(kind, step['params'][name]):
+            if asked is not None and asked.unasked(kind, values[name]):
                 continue
             approved = chosen.get('approved_by')
-            value = step['params'][name]
+            value = values[name]
             rows.append([str(k + 1), param_label(step['operation'], name),
                          value if isinstance(value, str) else json.dumps(value),
                          'APPROVED' if approved else chosen['by'].upper(),

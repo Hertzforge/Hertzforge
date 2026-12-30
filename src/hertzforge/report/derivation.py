@@ -1811,7 +1811,7 @@ _READS_OF_STATISTIC = {
 _UNREAD_BY_METHOD = {
     'annex': ('statistic', *sorted(_OF_STATISTIC)),
     'limit_rebuild': ('combine_by', 'exponent', 'service_seconds', 'test_seconds', 'margin_db',
-                      'lift_cap', 'level_raise')}
+                      'lift_cap', 'hold_db', 'level_raise')}
 #: what sets a level by a method with no statistic, in words: by the operation (or the method of
 #: `method`, whatever the operation), the param that says how the records or the events were
 #: combined and what each value of it is. One a step records and nothing here knows is printed as

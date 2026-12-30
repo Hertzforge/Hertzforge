@@ -515,7 +515,6 @@ def test_a_sum_far_over_the_events_damage_is_a_look(project):
     names = [f'Leg {k}' for k in range(3)]
     for k, name in enumerate(names):
         project.add(name, alike(project[names[k - 1] if k else 'Run 1']))
-    # a test longer than the service is not held by the 3 dB cap
     given = {**SAME, 'exponent': 7.5, 'source': names[0], 'more': '\n'.join(names[1:]),
              'combine_by': 'damage_weighted', 'weights': '1, 1, 1'}
     made_by(project, ANNEX, **{**given, 'test_seconds': 600.0})
@@ -537,15 +536,108 @@ def test_a_record_with_no_exposure_is_refused_until_one_is_typed(project):
     assert 'Cruise 10 s, Model 50 s' in notes and 'Cruise lasts 10 min in all' in notes
 
 
-def test_the_damage_weighted_sum_is_held_to_the_caps_and_says_what_it_delivers(project):
-    given = {**SAME, 'source': 'Run 1', 'more': 'Run 2', 'combine_by': 'damage_weighted'}
-    made_by(project, ANNEX, **{**given, 'margin_db': 6.0})
-    (held,) = [each for each in found(last(project)) if each.kind == 'cap_held']
-    assert len(held.details['channels']) == held.effect.count('dB is delivered') == 3
+SUM = {**SAME, 'source': 'Run 1', 'more': 'Run 2', 'combine_by': 'damage_weighted', 'margin_db': 6.0,
+       'events': 'Cruise, Climb: 60'}
+
+
+def level_over_highest(p, added):
+    """The most any line of a sum of `SUM` stands above the highest measured, in dB."""
+    highest = np.max([np.real(np.einsum('kii->ki', each.matrix))
+                      for each in records_of(p, 'Run 1', 'Run 2')], axis=0)
+    return 10 * np.log10((np.real(p[added].ordinate[[0, 4, 8]].T) / G ** 2 / highest).max())
+
+
+def lines_of_the_sheet(p, added):
+    from hertzforge.report import derivation as told
+
+    return '\n'.join(each.get('text', '') for each in told.sheet_report(p, added).blocks)
+
+
+def test_the_damage_weighted_sum_is_not_held_unless_a_hold_is_entered(project):
+    """What the maintainer chose: too low a test can end in a failure in the field, so the sum
+    stands as it is, and the sheet says how far over the highest measured level that is."""
+    added, _views = made_by(project, ANNEX, **SUM)
+    step = last(project)
+    assert step['params']['hold_db'] is None and level_over_highest(project, added) > 5.0
+    (said,) = [each for each in found(step) if each.kind == 'sum_not_held']
+    assert not {'cap_held', 'cap_lifted', 'sum_held'} & set(kinds(step))
+    assert said.severity == 'note' and said.effect == said.details['sheet']
+    assert said.effect.count('dB above its highest measured level over the band') == 3
+    assert 'a sum of 2 events' in said.effect and rm.OVER_TEST in said.effect
     with pytest.raises(ProtocolError, match='no more than 4'):
-        made_by(project, ANNEX, **{**given, 'test_seconds': 0.01})
-    with pytest.raises(ProtocolError, match='acceptance'):
-        made_by(project, ANNEX, **given, lift_cap=True)
+        made_by(project, ANNEX, **{**SUM, 'test_seconds': 0.01})
+    assert replay(project, project['Record'], ran(project))['identical']
+    assert said.effect in reported(project) and said.effect in lines_of_the_sheet(project, added)
+
+
+@pytest.mark.parametrize('hold', [0.0, 1.5, 3.0])
+def test_a_hold_is_the_figure_a_person_entered_and_the_sheet_says_so(project, hold):
+    added, _views = made_by(project, ANNEX, **SUM, hold_db=hold)
+    step = last(project)
+    assert level_over_highest(project, added) == pytest.approx(hold, abs=1e-6)
+    (held,) = [each for each in found(step) if each.kind == 'sum_held']
+    assert held.severity == 'look' and 'sum_not_held' not in kinds(step)
+    assert len(held.details['channels']) == held.effect.count('dB is delivered') == 3
+    sheet = held.details['sheet']
+    assert f'is held at {hold:g} dB above the highest measured level, entered by ' in sheet
+    assert 'held at 3 dB, 5 to 17 percent' in sheet
+    assert ('simulated at 3 dB only' in sheet) == (hold != 3.0)
+    assert replay(project, project['Record'], ran(project))['identical']
+    assert sheet in reported(project) and sheet in lines_of_the_sheet(project, added)
+
+
+@pytest.mark.parametrize(('hold', 'said'), [(-1.0, 'the least it takes is 0 dB'), (np.inf, 'finite|number')])
+def test_a_hold_that_is_no_figure_is_refused(project, hold, said):
+    with pytest.raises(ProtocolError, match=said):
+        made_by(project, ANNEX, **SUM, hold_db=hold)
+
+
+def test_the_cap_of_the_annex_is_not_the_sums_to_lift(project):
+    """Asked for with a sum it is said to be unused, and needs nobody's acceptance."""
+    made_by(project, ANNEX, **SUM, lift_cap=True)
+    assert 'sum_not_held' in kinds(last(project))
+
+
+def as_recorded_before(p, lifted=False):
+    """The last step made what one was when every sum was held at 3 dB, and had no figure. The
+    reference it is written from, built again."""
+    step = p['Record']._steps[-1]
+    del step['params']['hold_db'], step['chosen']['hold_db']
+    if lifted:
+        step['params']['lift_cap'] = True
+    assert 'hold_db' not in last(p)['params'] and last(p)['params']['lift_cap'] == lifted
+    built, _read, _notes = mimo.BUILDERS[ANNEX](p, {**last(p)['params'], 'derivation': 'Record'})
+    return built
+
+
+def test_a_sum_recorded_before_the_hold_was_a_figure_replays_held_at_3_db(project, tmp_path):
+    added, _views = made_by(project, ANNEX, **SUM, hold_db=rm.CAP_DB)
+    built = as_recorded_before(project)
+    assert ' was held to 3 dB above its highest measured level' in ' '.join(built.notes)
+    assert replay(project, project['Record'], ran(project))['identical']
+    # and is written, and opened in its form, as it was made
+    run(project, WRITE, derivation='Record', specification=added, folder=str(tmp_path / 'out'))
+    (row,) = [row for row in env._choices(project['Record'], projects.kind_of(project[added]))
+              if 'hold_db' in row]
+    assert 'DEFAULT' in row and '3.0' in row
+    # a source that changed is taken again at the same hold, which nobody is said to have entered
+    project['Run 2'].ordinate[:] *= 1.5
+    run(project, 'project.bring_up_to_date', derivation='Record', keep=True)
+    step = last(project)
+    assert step['params']['hold_db'] == rm.CAP_DB and step['chosen']['hold_db']['by'] == 'default'
+    (said,) = [each for each in found(step) if each.kind == 'sum_held']
+    assert 'held at 3 dB' in said.effect and 'entered by nobody' in said.effect
+    assert level_over_highest(project, step['produced'][0]['name']) == pytest.approx(3.0, abs=1e-6)
+
+
+def test_a_sum_let_past_the_cap_before_replays_past_it_as_accepted(project):
+    added, _views = made_by(project, ANNEX, **SUM)
+    project['Record'].accept(mimo.cap_acceptance(['Run 1', 'Run 2']), 'A. Person',
+                             'The margin of the article was shown by analysis.')
+    built = as_recorded_before(project, lifted=True)
+    assert 'shown by analysis' in built.settings['accept_above_cap']
+    assert 'accepted' in ' '.join(built.notes) and level_over_highest(project, added) > 5.0
+    assert replay(project, project['Record'], ran(project))['identical']
 
 
 def test_a_limit_is_not_made_of_a_damage_weighted_sum(table):
@@ -584,8 +676,9 @@ def test_the_sum_is_suggested_where_the_average_is_found_low_in_damage(project):
     before, steps = list(project), len(project['Record'].steps)
     said = mimo.suggest_combination(project, form)
     assert said['value'] == 'damage_weighted'
-    for words in ('1.24 dB low', '2.21 dB over', 'not the procedure', 'Before the caps'):
+    for words in ('1.24 dB low', '2.21 dB over', 'not the procedure', 'not held'):
         assert words in said['reason'], words
+    assert 'the caps' not in said['reason']
     alike = mimo.suggest_combination(project, {**form, 'more': ''})
     assert alike['value'] == 'annex' and 'not low in damage' in alike['reason']
     assert 'at each control taken alone' in alike['reason'] and 'coherence' not in alike['reason']
@@ -613,6 +706,23 @@ def test_the_sum_is_suggested_where_the_average_is_found_low_in_damage(project):
         assert asyncio.run(connection.project_request(param.suggest, form)) == said
     finally:
         connection.service.close()
+
+
+def test_the_average_is_still_suggested_where_the_cap_alone_makes_the_two_alike(project):
+    """Compressed so far that the cap holds the average and would hold the sum: the pick is what it
+    was when both were held, and the reason says how much higher the sum is now that it is not."""
+    louder(project, 'Run 1')
+    form = {'source': 'Run 1', 'more': 'Louder', 'exponent': 7.5, 'derivation': 'Record',
+            'service_seconds': 2400.0, 'test_seconds': 20.0}
+    said = mimo.suggest_combination(project, form)
+    assert said['value'] == 'annex', said
+    assert 'dB cap the damage-weighted sum would be no higher there' in said['reason']
+    assert 'Not held, as it is made unless you enter a hold, it is ' in said['reason']
+    # and from a step, with nothing given
+    made_by(project, ANNEX, **{**SAME, 'exponent': 7.5, 'service_seconds': 2400.0, 'test_seconds': 20.0},
+            source='Run 1', more='Louder', combine_by='annex')
+    again = mimo.suggest_combination(project, {'source': 'Run 1', 'derivation': 'Record'})
+    assert again['value'] == 'annex' and 'Not held, as it is made' in again['reason']
 
 
 def test_a_cap_accepted_without_a_reason_stays(project):

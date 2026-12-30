@@ -477,7 +477,9 @@ not applied.
 | Event held out of the Gaussian test | Specify the event by itself, by replication, or fold it in with a reason and a name |
 | Cross terms repaired, Pair set to zero | Kept as they are. Read how far the coherence moved. The pairs set to zero are one finding, which names the first few and how many there are |
 | Reference levels no several-shaker test holds | A look: lines more than 60 dB under the highest level of their own control are likely the noise of the record. Derive it again over no more than the band the record was excited in, or keep it |
-| Held to the 3 dB cap | Holds. One finding names the controls it holds. **Above the 3 dB cap, accepted** says that a person went past it |
+| Held to the 3 dB cap | Holds, for the annex's average. One finding names the controls it holds. **Above the 3 dB cap, accepted** says that a person went past it |
+| Sum not held above the highest measured | A note, on the sheet: how far each control of a damage-weighted sum stands above its highest measured level, and the over-test to expect of a sum of several events. Nothing to clear. Enter a hold to keep it lower |
+| Sum held above the highest measured | A look, on the sheet: the hold entered, who entered it, what it took off each control and what that can cost. It is a note where no control reached the hold. Leave the hold blank for a sum that is not held |
 | Average low in damage | Nothing blocks. Combine the records by their damage-weighted sum, add margin, or derive the loud records on their own. It needs a look above 0.5 dB over the band, this project's own |
 | Records disagree on coherence | Nothing blocks. The records of one event are more than 0.3 apart in the coherence of a pair of controls, the largest less the smallest, this project's own size. The finding names the pairs, the lines and how many records. The reference has the coherence of their average. Records of few averages differ by scatter alone, so read it beside their averages; add records, or keep it (Hertzforge Journal 2026-027) |
 | Tone at one level at every control | Nothing blocks. A tone was larger at one control than at another, and is written at one level at all of them, so the others see more than the event gave them. The finding says how much more. A person asked for it in Lift Tones, or the tones were lifted at one control and laid on a floor of several, or it is a narrow band, which has one level over the floor it lies on. For sines, lift them at every control with each its own level |
@@ -1172,7 +1174,7 @@ each one's own current matrices, whichever derivation made them. An event with
 no time is refused. Suggest offers the sum where the average is found low in damage.
 
 - It is not the procedure of Annex E.
-- Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less
+- Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less
   narrowband damage at any one linear response than running each event with its own matrix in the same setup.
   It does not make up for a mounting that differs from the field's. Each event is taken by its average, and an
   exponent under 2 is refused.
@@ -1182,10 +1184,18 @@ no time is refused. Suggest offers the sum where the average is found low in dam
   hundredth.
 - In the simulated study named above it did not under-test where the base motion was met. A laboratory's drive
   estimate can still leave parts of the structure short under any rule.
-- Held at the 3 dB cap it can be under the damage-equivalent level, and the result
+- It is not held above the highest measured level: too low a test can end in a failure in the field, so it is left
+  to over-test. The sheet and the report say how far each control stands above its highest measured level, and what
+  over-test to expect.
+- **Hold at this many dB above the highest measured level** holds it, over the band and at each line. Blank is not
+  held. 3 dB is the annex's own figure for its average, and is not filled in; 0 holds the sum to the highest
+  measured level itself. The sheet and the report say the figure and who entered it.
+- Held it can be under the damage-equivalent level, and the result
   gives what was asked for and what is delivered at each control. A pair set to zero or a repair can do the same.
-  The cap takes away what the sum is chosen for. In simulation, with the cap, 5 to 17 percent of missions had
-  a part of the structure over 1 dB short, and a mean error near zero can hide it.
+  A hold takes away what the sum is chosen for. In simulation, held at 3 dB, 5 to 17 percent of missions had
+  a part of the structure over 1 dB short, and a mean error near zero can hide it. No other figure was simulated.
+- A derivation recorded before the hold was a figure was held at 3 dB, or let past that as accepted. It replays and
+  is brought up to date so.
 - Its excess grows with the number of events of similar level: for N equal events it is N^(1 - 2/b) in density.
   In simulation the excess in stress was about 1 to 1.5 dB at two events of equal level, 2 to 3 dB at four, 4 to
   5.5 dB at ten and 5 to 7.5 dB at twenty.
@@ -1194,8 +1204,7 @@ no time is refused. Suggest offers the sum where the average is found low in dam
   exponent of 7.5, come out 2.21 dB over the average, where Miner's rule asks for 1.24 dB.
 - The excess stated is a difference in level at the controls and not the excess in stress in the structure. In
   simulation it tended to read higher than that excess, over 1 dB high in 16 to 42 percent of missions.
-- The 3 dB cap and the coherence rules hold it as they hold the average; where the cap acts, the level asked for
-  and the level delivered are both reported. No event's density is raised more than 4 times.
+- The coherence rules act on it as they act on the average. No event's density is raised more than 4 times.
 
 Whichever is chosen, the step and the report give the dB between the two for each channel, over the band and at
 the worst line, and how far each is over the damage-equivalent level as delivered, its margin included. That level is exact

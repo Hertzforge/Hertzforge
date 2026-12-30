@@ -37,13 +37,13 @@ IDLE = {
     'condition_shocks': ({}, {'most_missing': 7.0}),
     'replicate_shock': ({}, {'highest': 300.0}),
     'replication_reference': ({}, {'scale_reason': 'As agreed', 'filter_order': 6}),
-    'derive_reference_matrix': ({'more': ''}, {'events': 'Cruise'}),
+    'derive_reference_matrix': ({'more': ''}, {'events': 'Cruise', 'hold_db': 1.5}),
     'derive_limit_rebuild': ({'statistic': 'envelope'},
                              {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8}),
     'response_limits': ({'statistic': 'envelope'},
                         {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8}),
     'derive_table_reference': ({}, {'k': 3.5, 'sigma_db': 4.0, 'coverage': 0.9, 'confidence': 0.8,
-                                    'events': 'Cruise'}),
+                                    'events': 'Cruise', 'hold_db': 1.5}),
     'reference_from_levels': ({'cross': 'none'}, {
         'frfs': 'Lab FRFs', 'measured': 'Run 1', 'low_level': 'Run 1',
         'drive_levels': '1, 2', 'unmet': 'none',
@@ -99,6 +99,8 @@ def test_every_param_with_a_rule_is_tried():
                      # a count of modes goes with a factor, the exponent with a limit: below
                      **{op: tried[op] | {'nearest'}
                         for op in ('expand_field', 'choose_gauges_and_controls')},
+                     # the annex's cap is lifted for its average, and a sum has none: below
+                     'derive_reference_matrix': tried['derive_reference_matrix'] | {'lift_cap'},
                      'derive_table_reference': tried['derive_table_reference'] | {
                          'exponent', 'service_seconds', 'test_seconds', 'margin_db', 'lift_cap'}}
 
@@ -136,6 +138,17 @@ def test_a_setting_the_choice_does_read_is_not_said_to_be_unused():
                                    ('distribution_free', 'confidence', 0.8)):
         sent = operation.resolve({**params, 'statistic': statistic, name: value}, objects=kinds(project))
         assert unused(operation, sent) == []
+
+
+@pytest.mark.parametrize('op', ['derive_reference_matrix', 'derive_table_reference'])
+def test_a_sum_has_no_cap_to_lift_and_the_average_no_hold(op):
+    project, params = asked(op)
+    operation = OPERATIONS[op]
+    for by, read, idle in (('damage_weighted', 'hold_db', 'Go past'), ('annex', 'lift_cap', 'Hold at')):
+        sent = operation.resolve({**params, 'combine_by': by, 'lift_cap': True, 'hold_db': 1.5},
+                                 objects=kinds(project))
+        said = ' '.join(unused(operation, sent))
+        assert idle in said and words_of(op, read) not in said
 
 
 def test_a_limit_of_table_levels_takes_no_exponent_and_says_so():

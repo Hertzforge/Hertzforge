@@ -48,6 +48,13 @@ _OF_THE_LEVELS = {key: Taken(
 _ONE_EVENT = Taken(lambda params: bool(params['more'].strip())
                    or params.get('combine_by') == 'damage_weighted',
                    'one matrix has nothing to be weighed against')
+#: what each way of combining records is held by, which the other does not read
+_HELD_BY = {
+    'lift_cap': Taken(lambda params: params['combine_by'] != 'damage_weighted',
+                      'the 3 dB cap is the annex\'s, on its average, and a damage-weighted sum has none '
+                      'to go past'),
+    'hold_db': Taken(_one_of('combine_by', 'damage_weighted'),
+                     'only a damage-weighted sum is held at a figure entered')}
 _MODES = {'nearest': Taken(_one_of('rule', 'nearest'), 'only the nearest modes take a count'),
           'factor': Taken(_one_of('rule', 'factor'), 'only modes within a factor take one')}
 _DRIVES = ('independent_drives', 'minimum_drive')
@@ -119,13 +126,14 @@ TAKES: dict[str, dict[str, Taken]] = {
         'scale_reason': Taken(lambda params: params['scale'] != 1.0, 'the reference is not scaled'),
         'filter_order': Taken(lambda params: params['high_pass'] > 0.0 or params['low_pass'] > 0.0,
                               'no filter was asked for')},
-    'project.derive_reference_matrix': {'events': _ONE_EVENT},
+    'project.derive_reference_matrix': {'events': _ONE_EVENT, **_HELD_BY},
     'project.derive_limit_rebuild': _LIMIT,
     'project.response_limits': _LIMIT,
     'project.derive_table_reference': {
         **_OF_THE_LEVELS, 'events': _ONE_EVENT,
-        **dict.fromkeys(('exponent', 'service_seconds', 'test_seconds', 'margin_db', 'lift_cap'),
-                        _BY_EXPONENT)},
+        **dict.fromkeys(('exponent', 'service_seconds', 'test_seconds', 'margin_db'), _BY_EXPONENT),
+        **{key: Taken(lambda params, when=held.when: params['method'] == 'annex' and when(params),
+                      f'the levels are a limit, or {held.said}') for key, held in _HELD_BY.items()}},
     'project.reference_from_levels': {
         'frfs': Taken(_one_of('cross', *_DRIVES, 'buzz_test'),
                       'only a fill by drives or the buzz test reads FRFs'),

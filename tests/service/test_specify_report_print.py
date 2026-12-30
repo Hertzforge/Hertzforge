@@ -147,7 +147,7 @@ def density(count, lines, seed, simulated=True, apart=False):
     return out
 
 
-def several(count, lines=40, **given):
+def several(count, lines=40, service_seconds=600.0, **given):
     """A reference matrix of so many controls, issued from two runs."""
     p = Project(f'Matrix {count}')
     done(p, 'new_environment', name='Life')
@@ -159,7 +159,7 @@ def several(count, lines=40, **given):
              source_class='field')
     done(p, 'start_derivation', environment='Life', event='Cruise', name='Record')
     made = done(p, 'derive_reference_matrix', source='Run 1', more='Run 2', exponent=7.0,
-                service_seconds=600.0, test_seconds=60.0, margin_db=3.0, derivation='Record')[0]
+                service_seconds=service_seconds, test_seconds=60.0, margin_db=3.0, derivation='Record')[0]
     accept_no_check(p)
     answer = ask(p, 'issue_derivation', with_open=True, specification=made, by='A. Person', derivation='Record')
     assert answer.kind == 'ok', answer.said
@@ -367,7 +367,9 @@ def test_what_a_reading_of_each_channel_says_alike_is_said_once():
 
 def test_a_reading_that_is_the_same_for_every_channel_is_one_line():
     """24 rows of nought were a page of a report of 24 controls."""
-    said = '\n'.join(lines_of(several(6)))
+    # as long on test as in service: the cap takes nothing off the average, and the sum of one event
+    # is the average
+    said = '\n'.join(lines_of(several(6, service_seconds=60.0)))
     assert '#### Damage weighted sum over annex, Step 1\n\nThe same for all 6, `1Z+` to `6Z+`: ' \
         in said
     # one that differs keeps its rows, under the name of the one it is called after

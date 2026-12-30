@@ -33,6 +33,7 @@ from hertzforge.core.derivation import (
     what_stands,
 )
 from hertzforge.core.environment import CHANGED, CLASSES, MISSING, Environment
+from hertzforge.core.reference_matrix import hold_recorded
 from hertzforge.core.specify_findings import first_few
 from hertzforge.core.wording import count_of
 
@@ -727,7 +728,8 @@ def current_params(project: Any, record: DerivationRecord, step: Mapping[str, An
         name = held if now is None else now[0]
         called[held] = record.aliases.get(name, name)
     out = {}
-    for key, value in params.items():
+    # a damage-weighted sum of before its hold was a figure keeps the 3 dB it was held at
+    for key, value in {**params, **hold_recorded(params)}.items():
         if isinstance(value, str) and value:
             value = '\n'.join(called.get(line.strip(), line) for line in value.split('\n'))
         out[key] = value
@@ -745,6 +747,8 @@ def _run_again(project: Any, name: str, record: DerivationRecord, op_id: str,
         given = with_these(given, new)
     values = op.resolve({**given, 'derivation': name},
                         objects={each: projects.kind_of(obj) for each, obj in project.items()})
+    # a hold its step was made with and does not name, nobody chose
+    values = values.unsent_all(hold_recorded(step['params']).keys() - step['params'].keys())
     if at is not None and (new or any(each.state == LEFT for each in what_stands(project, record)[at])):
         # of other sources than it was, what nobody chose is worked out as it is the first time
         values = values.unsent_all([key for key, each in step['chosen'].items()

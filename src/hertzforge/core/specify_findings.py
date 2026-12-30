@@ -223,6 +223,8 @@ SEVERITY_OF: dict[str, str] = {
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
     # points taken as one rigid part that do not move as one: the sheet says by how much
     'rigid_fit': 'look',
+    # a damage-weighted sum as it is made where no hold was entered
+    'sum_not_held': 'note',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
     # a map to a component: what its use rests on, which stops nothing
@@ -281,7 +283,7 @@ OF_EVERY_RECORD = frozenset((
     'tolerance_interval_wanted', 'few_records', 'coherence_disagrees', 'tone_phase_assumed',
     'tone_level_shared', 'tones_undecided', 'tones_assumed', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
     'levels_out_of_reach', 'low_level_unusable', 'cross_terms_repaired', 'pair_zeroed',
-    'cap_held', 'cap_lifted', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
+    'cap_held', 'cap_lifted', 'sum_not_held', 'sum_held', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
     'motions_poorly_resolved', 'motions_unresolved', 'limits_refused_by_controller',
     'limit_in_side_file', 'transformation_reader', 'model_band_failed', 'model_band_in_part',
     'model_band_unchecked', 'fit_poorly_conditioned', 'gain_not_judged',
@@ -476,6 +478,10 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'cap_lifted': ('Above the 3 dB cap, accepted', 'accept_excess', ('hold_cap',), False),
     'average_low_in_damage': ('Average low in damage', 'keep', ('change_levels',), False),
     'sum_high_in_damage': ('Sum high in damage', 'keep', ('change_levels',), False),
+    # a damage-weighted sum against the highest measured level; `details['sheet']` of each is its
+    # sentence for a specification's sheet
+    'sum_not_held': ('Sum not held above the highest measured', 'keep', ('change_levels',), False),
+    'sum_held': ('Sum held above the highest measured', 'keep', ('change_levels',), False),
     'coherence_disagrees': ('Records disagree on coherence', 'keep', ('add_records',), False),
     'tone_level_shared': ('Tone at one level at every control', 'keep', ('change_levels',),
                           False),

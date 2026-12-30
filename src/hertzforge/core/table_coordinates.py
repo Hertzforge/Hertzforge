@@ -972,7 +972,7 @@ def _entered(reference: ReferenceMatrix, levels: Mapping[str, Any] | None,
     # a rule's note of one level starts with its name
     notes = [note for note in reference.notes
              if not note.startswith(tuple(f'{m} {said}' for m in given
-                                          for said in ('was held to', 'stands more than')))]
+                                          for said in ('was held to', 'stands ')))]
     for m, value in given.items():
         k = reference.channels.index(m)
         value = np.asarray(value, dtype=float)

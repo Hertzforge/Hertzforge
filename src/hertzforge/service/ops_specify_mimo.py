@@ -7,7 +7,7 @@ module reads the project's objects into it, records each step (`ops_environment.
 what it reports into findings (`core.specify_findings`) in the step's quality, and marks the
 results: simulated when any source is, and a model's prediction where one was used.
 
-A choice that goes past a rule (a level over the 3 dB cap, a motion the sensors resolve poorly, a
+A choice that goes past a rule (a level over the annex's 3 dB cap, a motion the sensors resolve poorly, a
 band checked in part, cross terms that are only approximate) is made by a param, and allowed only
 when a person has accepted it by name in the derivation (`_accepted`)."""
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -25,6 +26,7 @@ from hertzforge.core import field_to_lab as ftl
 from hertzforge.core import fingerprint
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
+from hertzforge.core.acts import PERSON
 from hertzforge.core.compliance import rms
 from hertzforge.core.component_map import REACHED_WORDS, ComponentMap
 from hertzforge.core.component_reference import coherence
@@ -81,7 +83,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param, Resolved
 from .made_names import after, of_several
 from .op_progress import hook, ticker
-from .ops_environment import INSIDE, ORIGIN, step_of
+from .ops_environment import INSIDE, ORIGIN, choice_of, step_of
 from .ops_specify import listed_sources, unlisted
 from .ops_specify_random import stated_for_many
 from .parsing import parse_numbers
@@ -165,7 +167,13 @@ SERVICE = Param('service_seconds', 'Time in service (0: what the environment rec
 TEST = Param('test_seconds', 'Time on test', 'number', unit='s', min=0.0, required_when=(
     'the annex\'s method is used: there is no default, and 0 is refused'))
 MARGIN = Param('margin_db', 'Margin', 'number', unit='dB', min=0.0, max=30.0, step=0.5)
-LIFT = Param('lift_cap', 'Go past the 3 dB cap, as accepted', 'boolean', default=False)
+#: the annex's cap, on its time-weighted average alone
+LIFT = Param('lift_cap', 'Go past the 3 dB cap, as accepted', 'boolean', default=False,
+             shown_with=('combine_by', '', 'annex'))
+#: the sum's own, a figure and not a default: a step without it was held at 3 dB (`_hold_rule`)
+HOLD = Param('hold_db', 'Hold at this many dB above the highest measured level (blank: not held; the '
+             'annex\'s own cap: 3)', 'number', default=None, unit='dB', min=0.0, step=0.5,
+             shown_with=('combine_by', 'damage_weighted'))
 #: nothing is preselected: the choice changes the level, and it is only asked where there are events
 #: to combine
 COMBINE_BY = Param('combine_by', 'Records combined by', 'enum', default='', options=(
@@ -922,9 +930,73 @@ def _of_core(found: Mapping[str, Any], record: str, details: Mapping[str, Any] |
                  **({'pairs': size['pairs']} if pairs else {}), **(details or {})}, facts=facts, **said)
 
 
-def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[SpecifyFinding]:
+def _entered_by(params: Resolved) -> str:
+    """Who entered the hold of a damage-weighted sum, as its sentence has it."""
+    chosen = choice_of(params, 'hold_db')
+    if chosen['by'] == 'default':
+        return 'as every such sum was when the step was first made, and entered by nobody'
+    name = str(chosen.get('name') or '').strip()
+    if chosen['by'] == 'agent':
+        return f'entered by the agent {name}'.rstrip()
+    return f'entered by {name or PERSON}'
+
+
+def _sum_against_highest(ref: rm.ReferenceMatrix, record: str, entered: str) -> list[SpecifyFinding]:
+    """How a damage-weighted sum stands against the highest measured level, for the specification's
+    sheet: not held, with how far each channel is over it and what the sum over-tests by; or held at
+    a figure, with who entered that, what it took and what it can cost. A caution, which stops
+    nothing. None for a sum a person let past the cap when every one was held at it, which
+    `cap_lifted` says."""
+    if ref.method != 'damage_weighted' or not ref.levels or ref.settings.get('accept_above_cap'):
+        return []
+    hold, rows = rm.hold_of(ref.settings), ref.levels
+    stands = few_said([f'{row["channel"]} stands {rm.above_highest(row)}' for row in rows], NAMED, '; ')
+    channels = [{'channel': row['channel'], 'over_db': row['over_highest_db'],
+                 'worst_line_db': row['worst_line_over_highest_db'],
+                 'worst_line_hz': row['worst_line_over_highest_hz'],
+                 'asked_db': row['compression_db'] + row['margin_db'],
+                 'delivered_db': row['overall_change_db'], 'lines': row['lines_held_by_cap'],
+                 'overall': row['held_by_overall_cap']} for row in rows]
+    facts = {'channels': [row['channel'] for row in rows], 'hold_db': hold,
+             'over_db': [row['over_highest_db'] for row in rows],
+             'lines_db': [row['worst_line_over_highest_db'] for row in rows]}
+    if hold is None:
+        events = rm.events_of(ref.records)
+        said = f'The damage-weighted sum is not held above the highest measured level: {stands}. ' + (
+            f'It is a sum of {events} events, and is expected to over-test. Its excess '
+            f'{rm.OVER_TEST}.' if events > 1 else
+            'It is of one event, so nothing is added to it by summing.')
+        return [_finding(
+            'sum_not_held', record, channel_name=first_few(facts['channels']), facts=facts,
+            measured=max(facts['over_db']), unit='dB',
+            measure='above the highest measured, over the band', effect=said,
+            details={'channels': channels, 'events': events, 'sheet': said})]
+    held = [row for row in rows if row['held_by_overall_cap'] or row['lines_held_by_cap']]
+    at = f'at {hold:g} dB above the highest measured level, {entered}'
+    if not held:
+        said = f'The damage-weighted sum was to be held {at}. No channel reached that, so nothing was taken off.'
+        return [_finding('sum_held', record, channel_name='', severity='note', facts=facts,
+                         effect=said, details={'channels': channels, 'sheet': said})]
+    short = []
+    for row in held:
+        over = row['damage_weighted_over_equivalent_db']
+        short.append(f'{row["channel"]}: {row["compression_db"] + row["margin_db"]:.2f} dB over the '
+                     f'average is asked for over the band, and {row["overall_change_db"]:.2f} dB is '
+                     f'delivered, {abs(over):.2f} dB {"under" if over < 0 else "over"} the '
+                     'damage-equivalent level')
+    said = (f'The damage-weighted sum is held {at}, over the band and at each line. '
+            f'{few_said(short, NAMED, "; ")}. {rm.hold_takes(hold).strip()}')
+    return [_finding(
+        'sum_held', record, channel_name=first_few([row['channel'] for row in held]), facts=facts,
+        measured=max(row['compression_db'] + row['margin_db'] for row in held), unit='dB',
+        measure='asked for over the average', effect=said, details={'channels': channels, 'sheet': said})]
+
+
+def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '', entered: str = ''
+                  ) -> list[SpecifyFinding]:
     """Every repair, the pairs set to zero, the caps and the core's findings of a reference, `fill`
-    the way its cross terms were filled when only its levels were known. `record` names every
+    the way its cross terms were filled when only its levels were known, `entered` who entered the
+    hold of a damage-weighted sum (`_entered_by`). `record` names every
     record it was made of, so that a finding of the whole is not read as one of its first. What
     one rule did to many channels or pairs is one finding that names them, with each in its
     details."""
@@ -964,30 +1036,27 @@ def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[
                                 'outside_bands': each.outside_bands}
                                for pair, each in zip(pairs, ref.zeroed, strict=True)]}))
     reason = ref.settings.get('accept_above_cap')
-    held = [row for row in ref.levels
-            if row.get('held_by_overall_cap') or row.get('lines_held_by_cap')]
+    out += _sum_against_highest(ref, record, entered)
+    held = [row for row in ref.levels if ref.method == 'annex'
+            and (row['held_by_overall_cap'] or row['lines_held_by_cap'])]
     if held:
         asked = [row['compression_db'] + row['margin_db'] for row in held]
-        of = 'compression' if ref.method == 'annex' else 'sum'
         said = []
         for row, by in zip(held, asked, strict=True):
-            over = row['annex_over_equivalent_db' if ref.method == 'annex'
-                       else 'damage_weighted_over_equivalent_db']
+            over = row['annex_over_equivalent_db']
             said.append(f'{row["channel"]}: {by:.2f} dB over the average is asked for over the '
                         f'band, and {row["overall_change_db"]:.2f} dB is delivered, '
                         f'{abs(over):.2f} dB {"under" if over < 0 else "over"} the '
                         'damage-equivalent level')
         out.append(_finding(
             'cap_held', record, channel_name=first_few([row['channel'] for row in held]),
-            facts={'channels': [row['channel'] for row in held], 'rule': of, 'levels': [
-                [by, row['overall_change_db'],
-                 row['annex_over_equivalent_db' if ref.method == 'annex' else
-                     'damage_weighted_over_equivalent_db']]
+            facts={'channels': [row['channel'] for row in held], 'rule': 'compression', 'levels': [
+                [by, row['overall_change_db'], row['annex_over_equivalent_db']]
                 for row, by in zip(held, asked, strict=True)]},
             measured=max(asked), unit='dB', measure='asked for over the average',
             effect=f'{"Its level is" if len(held) == 1 else "Their levels are"} held to '
                    f'{rm.CAP_DB:g} dB above the highest measured, over the band or at some of its '
-                   f'lines, and so carry less than the {of} and margin asked for. '
+                   'lines, and so carry less than the compression and margin asked for. '
                    f'{few_said(said, NAMED, "; ")}.',
             details={'channels': [{'channel': row['channel'], 'asked_db': by,
                                    'delivered_db': row['overall_change_db'],
@@ -1012,13 +1081,17 @@ def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[
 
 
 def _not_said(notes: Sequence[str], findings: Sequence[SpecifyFinding]) -> list[str]:
-    """The notes but for those a finding says already: what the cap did to each channel is one
-    finding that lists them, and the core notes it a channel at a time."""
-    if not any(each.kind in ('cap_held', 'cap_lifted') for each in findings):
+    """The notes but for those a finding says already: how each channel stands against its highest
+    measured level is one finding that lists them, and the core notes it a channel at a time."""
+    if not any(each.kind in ('cap_held', 'cap_lifted', 'sum_held', 'sum_not_held') for each in findings):
         return list(notes)
-    by_channel = (f'was held to {rm.CAP_DB:g} dB above its highest measured level',
-                  f'stands more than {rm.CAP_DB:g} dB above its highest measured level')
-    return [note for note in notes if not any(words in note for words in by_channel)]
+    return [note for note in notes if not _BY_CHANNEL.search(note)]
+
+
+#: a note of one channel against its highest measured level; that a limited motion's ceiling is not
+#: held no finding says
+_BY_CHANNEL = re.compile(r'was held to [\d.e+-]+ dB above its highest measured level'
+                         r'|^(?!ceiling: ).*stands .* its highest measured level')
 
 
 def _before_mapping(project: Any, name: str, effect: str) -> SpecifyFinding:
@@ -1270,10 +1343,26 @@ def _apart(ref: rm.ReferenceMatrix) -> dict[str, Any]:
             'over_the_damage_equivalent_level': over} if held else {}
 
 
+def _alike(ref: rm.ReferenceMatrix) -> dict[str, Any]:
+    """The same of the sum were it held as the annex's level is, which Suggest reads of a step
+    (`_combination_for`): whether the sum itself is any higher, whatever the cap took off the
+    average. Empty for any method but the annex's."""
+    held = {row['channel']: _rounded(row['sum_held_alike_over_annex_db'])
+            for row in ref.levels if 'sum_held_alike_over_annex_db' in row}
+    return {'sum_held_alike_over_annex_db': held} if held else {}
+
+
+def _held_words(ref: rm.ReferenceMatrix) -> str:
+    """What held a level below what was asked for, in words: the annex's cap, or a sum's hold."""
+    if ref.method != 'damage_weighted':
+        return f'the {rm.CAP_DB:g} dB cap'
+    return f'the hold at {rm.hold_of(ref.settings) or 0.0:g} dB above the highest measured level'
+
+
 def _sum_excess(ref: rm.ReferenceMatrix, events: Sequence[Any]) -> dict[str, Any]:
     """What the damage-weighted sum of several events costs, as a step's quality holds it and the
     sheet prints it: the largest excess over the level that does the events' damage of any control,
-    as it is delivered after the cap and less the margin asked for, and with that margin. Empty for any other method, and for one event, which is not summed with another."""
+    as it is delivered, after any hold and less the margin asked for, and with that margin. Empty for any other method, and for one event, which is not summed with another."""
     if ref.method != 'damage_weighted' or len(events) < 2:
         return {}
     over = {row['channel']: rm.excess_in_damage(row) for row in ref.levels
@@ -1294,7 +1383,7 @@ def _sum_excess(ref: rm.ReferenceMatrix, events: Sequence[Any]) -> dict[str, Any
         f'damage at {channel}'
         + (f', the most of {count_of(len(over), "control")}' if len(over) > 1 else '')
         + ', over the band'
-        + (f', after the {rm.CAP_DB:g} dB cap' if capped else '')
+        + (f', after {_held_words(ref)}' if capped else '')
         + (f' and less the {margin:g} dB margin asked for: {abs(whole):.2f} dB '
            f'{"under" if whole < 0 else "over"} it with that margin' if margin else '')
         + f'. It is {rm.EXCESS_IS}'}}
@@ -1414,7 +1503,7 @@ def margin_delivered(ref: rm.ReferenceMatrix, asked: float | None) -> dict[str, 
     """The margin asked for and what each channel was given of it, over the band: over the
     damage-equivalent level where the records say what that is, else over the level with its
     compression and no margin. `least_db` and `least_at` are the least of any channel, `over` what
-    it is over, `held_by_cap` the channels the cap held, and `words` a sentence. Empty for a method
+    it is over, `held_by_cap` the channels the annex's cap or a sum's hold held, and `words` a sentence. Empty for a method
     with no margin."""
     rows = [row for row in ref.levels if 'overall_change_db' in row and 'margin_db' in row]
     if asked is None or not rows:
@@ -1432,7 +1521,7 @@ def margin_delivered(ref: rm.ReferenceMatrix, asked: float | None) -> dict[str, 
     apart = abs(given[least] - asked) > 0.005
     words = f'{asked:g} dB asked' + (
         f', {given[least]:.2f} dB delivered over {over} at {least}, the least of any channel'
-        + (f': the {rm.CAP_DB:g} dB cap held {first_few(held)}' if held else '')
+        + (f': {_held_words(ref)} held {first_few(held)}' if held else '')
         if apart else ' and delivered')
     return {'margin': {'asked_db': float(asked), 'delivered_db': given, 'least_db': given[least],
                        'least_at': least, 'over': over, 'held_by_cap': held, 'words': words}}
@@ -1463,7 +1552,8 @@ def _cross_rules(params: Mapping[str, Any]) -> dict[str, Any]:
 
 def _annex_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
     """The annex method's settings, its compression within the factor of 4 on the density that
-    holds on every path, and its cap lifted only as accepted."""
+    holds on every path, and its cap lifted only as accepted; or those of the damage-weighted sum,
+    which takes the same and a hold of its own (`_hold_rule`)."""
     for key, what in (('exponent', 'a fatigue exponent'), ('test_seconds', 'a time on test')):
         if not params[key] > 0:
             raise Needs(f'the annex\'s method needs {what} above zero; there is no default',
@@ -1477,13 +1567,34 @@ def _annex_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -
         least = params['service_seconds'] / CAP['asd'] ** (params['exponent'] / 2.0)
         raise ValueError(f'the compression raises the density {factor:.3g} times, and no more '
                          f'than {CAP["asd"]:g} is taken; test for at least {lasting(least)}')
-    reason = ''
-    if params['lift_cap']:
-        held = _accepted(project, params, cap_acceptance(names), reason=True)
-        reason = f'{held["text"].strip()} ({held["by"]})'
     return {'exponent': params['exponent'], 'service_seconds': params['service_seconds'],
             'test_seconds': params['test_seconds'], 'margin_db': params['margin_db'],
-            'accept_above_cap': reason}
+            **(_hold_rule(project, params, names) if _method_of(params) == 'damage_weighted' else
+               {'accept_above_cap': _past_the_cap(project, params, names)})}
+
+
+def _past_the_cap(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> str:
+    """Why a level may go past the 3 dB cap, as a person accepted it; '' where it may not."""
+    if not params['lift_cap']:
+        return ''
+    held = _accepted(project, params, cap_acceptance(names), reason=True)
+    return f'{held["text"].strip()} ({held["by"]})'
+
+
+def _hold_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
+    """What a damage-weighted sum is held at: the figure entered, and nothing where it is blank.
+
+    A step recorded before the hold was a figure has no `hold_db`. A replay fills a param its step
+    does not have with the form's default, which is not what the step did, so the record itself is
+    asked: such a sum was held at the annex's 3 dB, unless a person had accepted going past it, and
+    is made again so."""
+    replayed = being_replayed()
+    recorded = params if replayed is None else replayed.record.steps[replayed.step]['params']
+    if 'hold_db' in recorded:
+        return {'hold_db': params['hold_db']}
+    if recorded.get('lift_cap'):
+        return {'accept_above_cap': _past_the_cap(project, params, names)}
+    return {'hold_db': rm.hold_of(recorded)}
 
 
 def _limit_rule(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -1522,7 +1633,7 @@ def _preset_of(params: Mapping[str, Any], method: str) -> list[tuple[str, str, d
             'repair': 'reduced', 'cap_db': rm.CAP_DB})
     elif method == 'damage_weighted':
         published = ('Damage-Weighted Sum of the Records', TIME_FACTOR, {
-            'combine_by': method, 'cap_db': rm.CAP_DB, 'most_on_the_density': CAP['asd']})
+            'combine_by': method, 'most_on_the_density': CAP['asd']})
     else:
         published = ('Limit rebuild: ' + PROPOSAL, '',
                      {key: params[key] for key in ('statistic', 'coverage', 'confidence')})
@@ -1561,7 +1672,7 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
                     *coherence(project, names, ref.channels, *_ends(ref)),
-                    *_of_reference(ref, ', '.join(names)), *shared, *left,
+                    *_of_reference(ref, ', '.join(names), entered=_entered_by(params)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
@@ -1584,7 +1695,7 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
         playable = realizable_said(ref)
         margin = margin_delivered(ref, None if method == 'limit_rebuild' else params['margin_db'])
         _quality(step, findings, notes, names[0], records, _adders(params, len(names)),
-                 cross_terms=ref.cross_terms, **_shortfalls(ref), **_apart(ref), **excess,
+                 cross_terms=ref.cross_terms, **_shortfalls(ref), **_apart(ref), **_alike(ref), **excess,
                  **_agreement(ref), **margin, realizable=playable,
                  **({'one_record': names[0]} if len(names) == len(records) == 1 else {}),
                  **({'events_counted': events} if events else {}))
@@ -1642,9 +1753,12 @@ def _combination_for(project: Any, params: Mapping[str, Any]) -> dict[str, Any] 
         apart = next((entry['damage_weighted_sum_over_annex'] for entry in step['quality']
                       if 'damage_weighted_sum_over_annex' in entry), {})
         over_db = apart.get(worst['channel_name'], {}).get('over_the_band_db')
-        if over_db is not None and over_db < _NO_HIGHER_DB:
+        # a step made when every sum was held has the one figure, which is of both held
+        alike = next((entry['sum_held_alike_over_annex_db'] for entry in step['quality']
+                      if 'sum_held_alike_over_annex_db' in entry), {}).get(worst['channel_name'], over_db)
+        if alike is not None and alike < _NO_HIGHER_DB:
             return {'value': 'annex', 'reason': _why_not_summed(
-                worst['measured'], worst['channel_name'], worst['details']['size']['over'])}
+                worst['measured'], worst['channel_name'], worst['details']['size']['over'], over_db)}
         return {'value': 'damage_weighted', 'reason': _why_summed(
             worst['measured'], worst['channel_name'], worst['details']['size']['over'])}
     form = {'more': '', 'quantity': QUANTITY.default, 'weights': '', 'adders': '', 'averages': '',
@@ -1672,23 +1786,30 @@ def _combination_for(project: Any, params: Mapping[str, Any]) -> dict[str, Any] 
                 + (f' {rm.AVERAGE_ALIKE}.' if several else '')}
     worst = max(low, key=lambda each: each['size']['shortfall_db'])
     row = next(each for each in ref.levels if each['channel'] == worst['where']['channel'])
-    if row['damage_weighted_over_annex_db'] < _NO_HIGHER_DB:
+    if row['sum_held_alike_over_annex_db'] < _NO_HIGHER_DB:
         return {'value': 'annex', 'reason': _why_not_summed(
-            worst['size']['shortfall_db'], row['channel'], worst['size']['over'])}
+            worst['size']['shortfall_db'], row['channel'], worst['size']['over'],
+            row['damage_weighted_over_annex_db'])}
     return {'value': 'damage_weighted', 'reason': _why_summed(
         worst['size']['shortfall_db'], row['channel'], worst['size']['over'])
         + f' On that channel it is {row["damage_weighted_over_annex_db"]:.2f} dB over the annex\'s '
           'level over the band.'}
 
 
-#: under this the damage-weighted sum gives no more than the annex's average, as rounded for a step
+#: under this the damage-weighted sum gives no more than the annex's average, as rounded for a step,
+#: both held to the annex's cap
 _NO_HIGHER_DB = 0.005
 
 
-def _why_not_summed(low_db: float, channel: str, over: str) -> str:
-    return (f'The annex\'s time-weighted average reads {low_db:.2f} dB low in damage at {channel}, '
-            f'over {over}, but the damage-weighted sum is no higher there: it averages the records '
-            'of one event too. Add margin, or derive the loud records on their own.')
+def _why_not_summed(low_db: float, channel: str, over: str, sum_db: float) -> str:
+    low = (f'The annex\'s time-weighted average reads {low_db:.2f} dB low in damage at {channel}, '
+           f'over {over}, but ')
+    if sum_db < _NO_HIGHER_DB:
+        return (low + 'the damage-weighted sum is no higher there: it averages the records '
+                'of one event too. Add margin, or derive the loud records on their own.')
+    return (low + f'held at the annex\'s {rm.CAP_DB:g} dB cap the damage-weighted sum would be no higher '
+            f'there. Not held, as it is made unless you enter a hold, it is {sum_db:.2f} dB higher over the '
+            'band: choose it where too low a test is the worse error.')
 
 
 def _why_summed(low_db: float, channel: str, over: str) -> str:
@@ -2463,9 +2584,10 @@ def _overall_of(table: tc.TableReference, motion: str) -> str:
     return f'{said}, which is {digits(level * si_factor(unit))} rad/s² rms'
 
 
-def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
-    """What the fit, the layout and the way the reference is carried leave to settle."""
-    out = _of_reference(table.reference, record)
+def _of_table(table: tc.TableReference, record: str, entered: str) -> list[SpecifyFinding]:
+    """What the fit, the layout and the way the reference is carried leave to settle; `entered` is
+    `_of_reference`'s."""
+    out = _of_reference(table.reference, record, entered=entered)
     for each in table.findings:
         more: dict[str, Any] = {}
         if each['kind'] == 'motions_poorly_resolved' and 'condition' in each['size']:
@@ -2528,7 +2650,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
                     *coherence(project, names, ref.channels, *_ends(ref)),
-                    *_of_table(table, ', '.join(names)), *shared, *left,
+                    *_of_table(table, ', '.join(names), _entered_by(params)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
@@ -2554,7 +2676,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  cross_terms=ref.cross_terms, condition=float(table.fit.scaled_condition), resolved=list(table.fit.resolved),
                  limited=list(table.ceilings),
                  ceilings={motion: {'rms': rms(ref.frequencies, level) * si_factor(table.units[motion])}
-                           for motion, level in table.ceilings.items()}, **_shortfalls(ref), **_apart(ref), **excess,
+                           for motion, level in table.ceilings.items()}, **_shortfalls(ref), **_apart(ref), **_alike(ref), **excess,
                  **_agreement(ref))
         _presets(step, *_preset_of(params, method),
                  _own(params, 'rigid_share', 'condition_limit'))
@@ -3607,8 +3729,10 @@ _SUM_HELP = (rm.COMBINE_READING + ' No way of combining several events is chosen
              'averaged first, so the answer does not depend on how many were taken. Each event\'s '
              'whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the '
              'results are summed. ' + rm.DAMAGE_WEIGHTED + '. ' + rm.PUBLISHED_ALTERNATIVE
-             + '. The 3 dB cap and the coherence rules hold it too, and no event\'s density is '
-             'raised more than 4 times. Either way, the result gives for each channel the dB '
+             + '. The annex\'s 3 dB cap is not applied to it. To hold it, enter how many dB above the '
+             'highest measured level it may stand: blank is not held, 3 is the annex\'s own figure for its '
+             'average, and the sheet says the figure and who entered it. The coherence rules act on it too, '
+             'and no event\'s density is raised more than 4 times. Either way, the result gives for each channel the dB '
              'between the two and the dB of each over the level that does the events\' damage. '
              'That level is exact for one control taken alone; no single matrix gives it for '
              'every combination of controls, so the sum is a bound.')
@@ -3620,7 +3744,7 @@ _PHASE_HELP = ('Where the records\' phases differ, the averaged matrix shows les
 _ORDER_HELP = ('Where the control points are not where the gauges were, map each record\'s matrix '
                'to them first (Map Field to Control Points, listed at Reduce), and give '
                'the mapped ones here.')
-_LIFT_HELP = ('Going past the cap needs a person\'s acceptance with a reason, recorded in the '
+_LIFT_HELP = ('Going past the annex\'s cap on its average needs a person\'s acceptance with a reason, recorded in the '
               'derivation first.')
 
 #: said of both ways to a reference over records
@@ -3653,7 +3777,7 @@ OPERATIONS = all_whole((
                 'by the outline of MIL-STD-810H Method 527.2 Annex E. ' + _ANNEX_HELP + ' '
                 + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP + ' ' + _PHASE_HELP + ' ' + _LIFT_HELP + ' '
                 + _ORDER_HELP,
-        params=(*_READ, COMBINE_EVENTS, EVENTS, COMBINE_BY, EXPONENT, SERVICE, TEST, MARGIN, LIFT, *_CROSS_RULES, INSIDE),
+        params=(*_READ, COMBINE_EVENTS, EVENTS, COMBINE_BY, EXPONENT, SERVICE, TEST, MARGIN, LIFT, HOLD, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_reference_matrix,
         previews=True, preview_reads=preview_reads, cheaper=_CHEAPER),
     Operation(
@@ -3702,7 +3826,7 @@ OPERATIONS = all_whole((
                 + ' A component\'s own interface motions, as a map gives them, are taken as they '
                   'are, rotations with them: leave the geometry and the reference point blank.',
         params=(FIRST, MORE, COMBINE_EVENTS, REGION, _IF_SENSORS, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
-                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT,
+                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT, HOLD,
                 replace(STATISTIC, shown_with=('method', 'limit_rebuild')), *_LIMIT[1:], WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_table_reference,

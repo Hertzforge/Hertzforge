@@ -79,7 +79,7 @@ _ELSEWHERE = frozenset((
     'level_db', 'source', 'service_duration_unit', 'area_added_db', 'limit_area_read',
     'band_rule', 'damage_added_db', 'damage_b', 'damage_q', 'damage_read_from', 'reads_as', 'steady_tests',
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
-    'sum_excess', 'left_out_check', 'peaks_over_s', 'to_ends', 'takes_agreed_class', 'level_kept',
+    'sum_excess', 'sum_held_alike_over_annex_db', 'left_out_check', 'peaks_over_s', 'to_ends', 'takes_agreed_class', 'level_kept',
     'share_of_the_field', 'against_the_lab_test', 'waveform_mapped_hz', 'against_the_mapped_matrix',
     'mapped_tones', 'tone_width_percent', 'strongest_tones', 'expansion_allowance',
     'expansion_errors', 'expansion_maps', 'component_test'))
