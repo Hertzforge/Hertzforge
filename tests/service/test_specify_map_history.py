@@ -213,6 +213,16 @@ def test_a_history_that_stops_at_a_gap_says_where_a_waveform_is_given_again(betw
     assert ('gives nothing from there to 300 Hz' in sheet) != bool(between)
 
 
+def test_a_mark_names_no_band_the_record_has_no_line_of():
+    link = cm.ComponentMap('points', ['1X+'], ['2X+'], [
+        {'low': low, 'high': high, 'route': route, 'matrix': [[1.0]]}
+        for low, high, route in ((20.0, 60.0, 'nearest'), (60.0, 1000.0, 'rigid'))])
+    assert link.reached(1000.0, 60.0) == 'reached by a rigid-body map 60 to 1000 Hz'
+    assert link.reached(60.0, 60.0) == 'reached by a rigid-body map 60 Hz'
+    assert link.reached(60.0, 20.0).count('reached by') == 2, 'a record that ends on the line has it'
+    assert not [each for each in link.findings('Map', 60.0, 1000.0) if each.kind == 'rests_on_level_alone']
+
+
 def test_what_cannot_be_mapped_is_said_with_what_to_do(bar):
     mixed = ask(bar, 'map_to_component', source='Event', more='Flight', map='Fine', **RECORD)
     assert mixed.kind == 'refused' and 'in a step each' in mixed.said

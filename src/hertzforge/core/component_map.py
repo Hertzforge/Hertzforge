@@ -1221,6 +1221,14 @@ class ComponentMap:
                 f'{hertz(min(ends))}: {min(ends) / limit:.2f} times that, '
                 f'{min(ends) / self.elastic.hz:.2f} of the first elastic mode')
 
+    def _holds(self, band: Mapping[str, Any], start: float, end: float | None) -> bool:
+        """Whether a band gives anything from `start` to `end` Hz: where the two are one line, whether
+        the line is its own and not that of the band it meets there."""
+        if end is None or end != start:
+            return end is None or end > start
+        k = int(self.band_of([start])[0])
+        return k >= 0 and self.bands[k] is band
+
     def reached(self, top: float | None = None, low: float | None = None) -> str:
         """Which route reached each band, for the mark of what the map made of a source from `low`
         to `top` Hz; '' where every band is direct, whose values are the gauges' own."""
@@ -1228,7 +1236,7 @@ class ComponentMap:
         for each in self.bands:
             start = max(each['low'], low or 0.0)
             end = min((x for x in (each['high'], top) if x is not None), default=None)
-            if each['route'] in REACHED_WORDS and (end is None or end >= start):
+            if each['route'] in REACHED_WORDS and self._holds(each, start, end):
                 words = reached_words(each)
                 if each['route'] == 'stated' and all('factor' in term for term in each['stated']):
                     words = 'a stated factor'
@@ -1247,7 +1255,7 @@ class ComponentMap:
         for each in self.bands:
             start = max(each['low'], low or 0.0)
             end = min((x for x in (each['high'], top) if x is not None), default=None)
-            if each['route'] == 'modal' and (end is None or end >= start):
+            if each['route'] == 'modal' and self._holds(each, start, end):
                 said.append(f'{span_said(start, end)} {check_said(each["conditions"])}')
         return '; '.join(said)
 
@@ -1419,7 +1427,7 @@ class ComponentMap:
         for each in self.bands:
             start = max(each['low'], low or 0.0)
             end = min((x for x in (each['high'], top) if x is not None), default=None)
-            if end is not None and end < start:
+            if not self._holds(each, start, end):
                 continue
             said, held = span_said(start, end), each['conditions']
             place = {'record_name': name, 'bands': () if end is None else ((start, end),)}
