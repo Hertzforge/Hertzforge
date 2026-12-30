@@ -214,7 +214,8 @@ SEVERITY_OF: dict[str, str] = {
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
     # a map to a component: what its use rests on, which stops nothing
     'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
-    'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
+    'rigid_band_past': 'look', 'rigid_band_not_judged': 'note',
+    'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
     'rests_on_level_alone': 'note', 'routes_disagree': 'look',
     'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
     'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
@@ -505,6 +506,8 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'routes_disagree': ('Two routes disagree', 'keep', ('map_by_another_route',), False),
     'rigid_band_past': ('Rigid body used past the band suggested', 'keep',
                         ('map_by_another_route',), False),
+    'rigid_band_not_judged': ('Rigid body used with no elastic mode known', 'keep',
+                              ('map_by_another_route', 'check_with_another_run'), False),
     'rigid_reach_past_studied': ('Rigid body reaches past what was studied', 'keep',
                                  ('add_gauges',), False),
     'rests_on_level_alone': ('Rests on the level of gauges elsewhere', 'keep',

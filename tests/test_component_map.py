@@ -172,6 +172,9 @@ def test_a_rigid_band_past_its_suggested_end_is_said_and_never_refused():
     unknown = one_band(matrix)
     assert 'not judged' in unknown.past(unknown.bands[0])
     assert unknown.apply(F, seen(motions(), layout())).frequency.size == F.size
+    (said,) = [each for each in unknown.findings('Map', 5.0, 90.0) if each.kind == 'rigid_band_not_judged']
+    assert said.severity == 'note' and 'was not judged' in said.details['sheet']
+    assert not [each for each in typed.findings('Map', 5.0, 90.0) if each.kind == 'rigid_band_not_judged']
 
 
 @pytest.mark.parametrize('change, said', [

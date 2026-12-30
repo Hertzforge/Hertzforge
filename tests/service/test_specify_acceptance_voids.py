@@ -62,6 +62,7 @@ VOIDS = {
     'map_checked_on_own_data': 'record checked_with',
     'map_chosen_on_check': 'record checked_with',
     'rigid_band_past': 'record measured limit bands',
+    'rigid_band_not_judged': 'record bands',
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',

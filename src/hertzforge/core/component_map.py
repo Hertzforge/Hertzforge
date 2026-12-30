@@ -1422,6 +1422,12 @@ class ComponentMap:
                         'data\'s.')}))
         return out
 
+    def _seen_at_component(self, low: float, high: float | None) -> bool:
+        """Whether a lab test was held against the map at the component over all of a band."""
+        return high is not None and any(
+            check['points'] and min(each['low'] for each in here) <= low
+            and max(each['high'] for each in here) >= high for check, here in self._checks_here(low, high))
+
     def _of_bands(self, name: str, low: float | None, top: float | None) -> list[SpecifyFinding]:
         out = []
         for each in self.bands:
@@ -1440,6 +1446,14 @@ class ComponentMap:
                     details={'sheet': (
                         f'The interface is taken to move as one rigid body with the gauges, {said}, '
                         f'past the {hertz(limit)} suggested by the first elastic mode.')}))
+            if each['route'] == 'rigid' and self.elastic is None and not self._seen_at_component(start, end):
+                out.append(SpecifyFinding.of(
+                    'rigid_band_not_judged', **place, effect='No first elastic mode was given, so nothing '
+                    'says how far up the structure moves as one. Past it a rigid body can be far off.',
+                    details={'sheet': (
+                        f'The interface is taken to move as one rigid body with the gauges, {said}. The '
+                        'first elastic mode of the structure is not known, so how far up that holds was '
+                        'not judged.')}))
             reach = held.get('reach') if each['route'] == 'rigid' else None
             if reach is not None and reach > REACH_STUDIED:
                 out.append(SpecifyFinding.of(

@@ -1651,6 +1651,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
+| Rigid body used with no elastic mode known | A note: no first elastic mode was given, and no lab test checked the band at the component, so how far up a rigid body holds was not judged | The first elastic mode in Make Map to Component, or a check with a lab test |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level. Where several points take one gauge it names them, as the coherence of 1 between them is from the map | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
