@@ -11,17 +11,21 @@ import { readConfig } from '$lib/app/config';
 import { AppState } from '$lib/app/state.svelte';
 import { ANALYSIS } from '$lib/app/workspaces';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { MockProject } from '$lib/protocol/mock/project';
+import { MOCK_RECENTS, MockProject } from '$lib/protocol/mock/project';
 import type { ProjectSummary } from '$lib/protocol/types';
 import { moduleOf, ProjectTests, sameFolder, screenFor } from './projectTests.svelte';
 
 const QUAL = '/Projects/Bracket/Bracket Qual.hforge';
+const DECK = MOCK_RECENTS[1].path;
 const FOLDER = '/data/20260301-091400_random_r-0100';
 
 function shelf(): Storage {
 	const held = new Map<string, string>();
 	return { getItem: (k: string) => held.get(k) ?? null, setItem: (k: string, v: string) => void held.set(k, v), removeItem: (k: string) => void held.delete(k) } as unknown as Storage;
 }
+
+/** The windows open now on each store: what a browser's locks tell. */
+const openOn = new WeakMap<Storage, Set<string>>();
 
 /** A window: its own state and page, over a service and a store the test may share with another window. */
 function window_({ project = new MockProject(), storage = shelf(), page = 'one', controls = true } = {}) {
@@ -42,7 +46,10 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	app.catalog = { operations: [] } as never;
 	const runs = Object.fromEntries(['random', 'sine', 'shock', 'srs', 'mimo_random'].map((id) => [id, { isLive: false, run: null as unknown }])) as Record<string, { isLive: boolean; run: unknown }>;
 	vi.spyOn(app, 'runs', 'get').mockReturnValue(runs as unknown as RunStores);
+	const there = openOn.get(storage) ?? new Set<string>();
+	openOn.set(storage, there.add(page));
 	const tests = new ProjectTests(app, {
+		pages: async () => [...there],
 		storage,
 		page,
 		keyOf: () => it_.key,
@@ -64,7 +71,11 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	};
 	const count = (method: string) => asked.filter(([m]) => m === method).length;
 	const sent = (method: string) => asked.filter(([m]) => m === method).at(-1)?.[1];
-	return { app, tests, project, storage, asked, questions, runs, open, live, end, count, sent, set: it_ };
+	/** The window is closed, or loaded again under another name. */
+	const close = () => there.delete(page);
+	/** What a window does every little while. */
+	const tick = () => tests.look();
+	return { app, tests, project, storage, asked, questions, runs, open, live, end, count, sent, close, tick, set: it_ };
 }
 const runsOf = (app: AppState, id: string) => app.project.summary!.tests!.find((t) => t.id === id)!.runs;
 
@@ -265,6 +276,139 @@ describe('a run that ends while the connection to the analysis service is broken
 	});
 });
 
+describe('a run belongs to the project that was open in the window that started it', () => {
+	const ran = (app: AppState) => [...(app.project.summary?.tests ?? []).flatMap((t) => t.runs), ...(app.project.summary?.runs ?? [])].filter((r) => sameFolder(r.run_folder ?? '', FOLDER)).length;
+	const heldBy = (w: ReturnType<typeof window_>) => w.tests.held.map((r) => [r.folder, r.home?.title ?? null]);
+
+	it('and goes to no other that is opened as it runs, which says where it waits', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		w.tests.see();
+		await w.end();
+		expect([w.count('project.add_run'), ran(w.app), heldBy(w)]).toEqual([0, 0, [[FOLDER, 'Bracket Qual']]]);
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+	});
+
+	it.each(['ended first', 'opened first'])('through a service that is started again as it runs, whose empty project does not get it (%s)', async (order) => {
+		const w = window_();
+		await w.open();
+		w.live();
+		// what the page has on a service that was started again: a project of its own, with no name
+		w.app.project.apply(((await w.project.methods['project.new']({}, {} as never)) as { project: ProjectSummary }).project);
+		w.tests.see();
+		if (order === 'opened first') await w.open();
+		await w.end();
+		if (order === 'ended first') {
+			expect([w.count('project.add_run'), heldBy(w)]).toEqual([0, [[FOLDER, 'Bracket Qual']]]);
+			await w.open();
+			await w.tests.settle();
+		}
+		expect([w.count('project.add_run'), ran(w.app), w.app.project.summary?.title]).toEqual([1, 1, 'Bracket Qual']);
+	});
+
+	it('when that window is closed and another, with another project, takes control', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		await first.open();
+		first.live();
+		first.close();
+		const next = window_({ storage, page: 'two', controls: false });
+		await next.open(DECK);
+		next.live();
+		// said before control is taken, and while it is live
+		expect(heldBy(next)).toEqual([[FOLDER, 'Bracket Qual']]);
+		next.set.controls = true;
+		next.live();
+		await next.end();
+		await next.tick();
+		expect([next.count('project.add_run'), heldBy(next)]).toEqual([0, [[FOLDER, 'Bracket Qual']]]);
+		await next.open();
+		await next.tick();
+		expect([next.count('project.add_run'), ran(next.app), next.tests.waiting]).toEqual([1, 1, []]);
+	});
+
+	it.each(['another window', 'a script'])('when %s takes control and ends it: the window that started it adds it', async (who) => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const then = window_({ storage, page: 'two', controls: false });
+		await first.open();
+		await then.open(DECK);
+		for (const w of [first, then]) w.live();
+		first.set.controls = false;
+		vi.spyOn(first.app.acquire, 'session', 'get').mockReturnValue({ controller: { present: true } } as never);
+		then.set.controls = who === 'another window';
+		for (const w of [then, first]) w.live();
+		for (const w of [then, first]) await w.end();
+		await then.tick();
+		expect([first.count('project.add_run'), then.count('project.add_run'), ran(first.app), ran(then.app)]).toEqual([1, 0, 1, 0]);
+		expect(window_({ storage, page: 'three' }).tests.waiting).toEqual([]);
+	});
+
+	it('and not to one opened while its folder is being finished', async () => {
+		const w = window_();
+		await w.open();
+		const real = w.app.analysis.request.bind(w.app.analysis);
+		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			const res = await real(method, params);
+			if (method === 'runs.delete') await w.open(DECK);
+			return res;
+		};
+		w.live();
+		await w.end();
+		expect([w.count('project.add_run'), ran(w.app), heldBy(w)]).toEqual([0, 0, [[FOLDER, 'Bracket Qual']]]);
+	});
+
+	it('and a run it refused is not tried again on another by the words Try Again', async () => {
+		const w = window_();
+		await w.open();
+		w.set.refuse = 'project.add_run';
+		w.live();
+		await w.end();
+		w.set.refuse = null;
+		await w.open(DECK);
+		expect(w.tests.runLine(w.runs.random)?.again?.label).toBe('Add to This Project');
+		// pressed, the run is this project's from then on
+		await w.tests.again(FOLDER);
+		expect([w.count('project.add_run'), ran(w.app), w.app.project.summary?.title]).toEqual([2, 1, 'Deck Survey']);
+	});
+
+	it('by whatever name it is saved and called meanwhile, and not in the one it was a copy of', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		const save = async (path: string) => w.app.project.apply(((await w.project.methods['project.save']({ path }, {} as never)) as { project: ProjectSummary }).project);
+		await save('/Projects/Bracket/Bracket Qual B.hforge');
+		w.app.project.apply(((await w.project.methods['project.retitle']({ title: 'Bracket B' }, {} as never)) as { project: ProjectSummary }).project);
+		w.tests.see();
+		await w.open();
+		await w.end();
+		expect([w.count('project.add_run'), heldBy(w)]).toEqual([0, [[FOLDER, 'Bracket B']]]);
+		await w.open('/Projects/Bracket/Bracket Qual B.hforge');
+		await w.tests.settle();
+		expect([w.count('project.add_run'), ran(w.app)]).toEqual([1, 1]);
+	});
+
+	it('though it was never saved: the copy the service kept of it is that project', async () => {
+		const w = window_();
+		w.app.project.apply(((await w.project.methods['project.new']({ title: 'Rig' }, {} as never)) as { project: ProjectSummary }).project);
+		w.live();
+		const opened = w.app.project.summary!.opened!;
+		// the service was started again, and offers what it kept
+		w.app.project.apply(((await w.project.methods['project.new']({}, {} as never)) as { project: ProjectSummary }).project);
+		await w.end();
+		expect([w.count('project.add_run'), heldBy(w)]).toEqual([0, [[FOLDER, 'Rig']]]);
+		w.app.project.recovery = [{ id: 'kept-1', title: 'Rig', file: '', at: '', said: '', opened } as never];
+		(w.app.project as unknown as { mayDiscard: () => Promise<boolean> }).mayDiscard = async () => true;
+		expect(await w.app.project.restore('kept-1')).toBe(true);
+		await w.tests.settle();
+		expect([w.count('project.add_run'), ran(w.app)]).toEqual([1, 1]);
+	});
+});
+
 describe('a run that ends', () => {
 	it('goes to the test it ran in, once, and nothing leaves the screen', async () => {
 		const w = window_();
@@ -279,7 +423,7 @@ describe('a run that ends', () => {
 		await w.end();
 		w.tests.see();
 		await w.tests.settle();
-		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x' }]);
+		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened }]);
 		expect(runsOf(w.app, 'mock-x')).toHaveLength(4);
 		expect([w.app.workspace, w.app.project.selection.objects, w.app.project.summary!.modified]).toEqual(['acquire', [], true]);
 		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4. The project is not saved yet.' });
@@ -296,13 +440,36 @@ describe('a run that ends', () => {
 		for (const [, params] of order.slice(0, 4)) expect(params).toEqual({ folder: FOLDER, dry_run: true, not_live: true });
 	});
 
-	it('is added all the same where its folder never says that it ended', async () => {
+	it('is added as it is where its folder takes long to be finished, says so, and is added again once it is', async () => {
 		const w = window_();
 		await w.open();
 		w.set.unfinished = Infinity;
 		w.live();
 		await w.end();
 		expect([w.count('runs.delete'), w.count('project.add_run')]).toEqual([80, 1]);
+		const late = 'Its folder is not finished yet. How it ended is put right here once it is.';
+		expect(w.tests.runLine(w.runs.random)).toMatchObject({ tone: 'pass', text: expect.stringContaining(late) });
+		expect(w.tests.held.map((r) => w.tests.whyWaits(r))).toEqual([late]);
+		// however long that takes, each look asks once, and it is kept through a reload
+		for (let n = 0; n < 3; n++) await w.tick();
+		expect([w.count('runs.delete'), w.count('project.add_run'), w.tests.due]).toEqual([83, 1, false]);
+		const after = window_({ project: w.project, storage: w.storage, page: 'one' });
+		after.app.project.apply(w.app.project.summary!);
+		await after.tick();
+		expect([after.count('project.add_run'), after.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('says that it waits where the analysis service has not answered since the page was loaded, and goes to the first project the page has', async () => {
+		const w = window_();
+		w.set.away = true;
+		w.live();
+		await w.end();
+		expect([w.tests.testLine(w.runs.random), w.tests.runLine(w.runs.random)?.text]).toEqual([null, 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.']);
+		w.set.away = false;
+		await w.open();
+		w.tests.see();
+		await w.tests.settle();
+		expect(w.count('project.add_run')).toBe(1);
 	});
 
 	it('is added to an empty project, and never opened in place of it', async () => {
@@ -315,32 +482,55 @@ describe('a run that ends', () => {
 		expect(w.app.project.summary!.tests!.map((t) => [t.name, t.runs.length])).toEqual([['Random', 1]]);
 	});
 
-	it('is the window\'s that holds control, and no other window adds it', async () => {
-		const project = new MockProject(), storage = shelf();
-		const holds = window_({ project, storage, page: 'one' });
-		const looks = window_({ project, storage, page: 'two', controls: false });
-		await holds.open();
-		await looks.open();
-		for (const w of [holds, looks]) w.live();
-		for (const w of [looks, holds]) await w.end();
-		await looks.tests.settle();
-		expect([holds.count('project.add_run'), looks.count('project.add_run')]).toEqual([1, 0]);
-	});
-
-	it('goes with the control where another window took it as the run went on', async () => {
+	it('is added once where two windows have its project open: by the one that started it, whoever has the control by then', async () => {
 		const project = new MockProject(), storage = shelf();
 		const first = window_({ project, storage, page: 'one' });
 		const then = window_({ project, storage, page: 'two', controls: false });
 		await first.open();
-		await then.open();
+		then.app.project.apply(first.app.project.summary!);
 		for (const w of [first, then]) w.live();
 		first.set.controls = false;
-		vi.spyOn(first.app.acquire, 'session', 'get').mockReturnValue({ controller: { present: true } } as never);
 		then.set.controls = true;
-		then.live();
-		for (const w of [first, then]) await w.end();
-		await first.tests.settle();
-		expect([first.count('project.add_run'), then.count('project.add_run'), first.tests.waiting]).toEqual([0, 1, []]);
+		for (const w of [then, first]) w.live();
+		await then.end();
+		await then.tick();
+		expect(then.count('project.add_run')).toBe(0);
+		await first.end();
+		await then.tick();
+		expect([first.count('project.add_run'), then.count('project.add_run'), then.tests.waiting]).toEqual([1, 0, []]);
+	});
+
+	it('is noted from its start, and asked about where no window here started it', async () => {
+		const w = window_({ controls: false });
+		await w.open();
+		w.live();
+		expect(w.tests.waiting).toEqual([]);
+		w.set.controls = true;
+		w.live();
+		await w.end();
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.held.length]).toEqual([0, 1]);
+		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was not started from a window here, so its project is not known. The run is safe in its folder.', again: { label: 'Add to This Project' } });
+		w.tests.runLine(w.runs.random)!.again!.act();
+		await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
+	});
+
+	it('of a station no open window is on, as the Simulate frame\'s once it is closed, is added once its folder is finished', async () => {
+		const project = new MockProject(), storage = shelf();
+		const frame = window_({ project, storage, page: 'frame' });
+		await frame.open();
+		(frame.app.config as { controlUrl: string }).controlUrl = 'ws://127.0.0.1:9';
+		frame.live();
+		frame.close();
+		const w = window_({ project, storage, page: 'one' });
+		w.app.project.apply(frame.app.project.summary!);
+		w.runs.random = { isLive: false, run: { state: 'idle' } };
+		w.set.unfinished = 1;
+		await w.tick();
+		// its own station has nothing to do with it, and the folder is not finished
+		expect([w.count('project.add_run'), w.tests.waiting[0].state]).toEqual([0, 'live']);
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]);
 	});
 
 	it('that nobody is told of is not added: a page that opens after it ended knows nothing of it', async () => {
@@ -361,14 +551,14 @@ describe('a run that ends', () => {
 		before.set.away = true;
 		await before.end();
 		expect(before.tests.runLine(before.runs.random)).toEqual({ tone: 'warn', text: 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.' });
-		// the page is loaded again: another page of the same window's storage
-		const after = window_({ project, storage, page: 'three' });
+		// the page is loaded again, under the name it had
+		const after = window_({ project, storage, page: 'one' });
 		expect(after.tests.waiting.map((r) => [r.folder, r.state])).toEqual([[FOLDER, 'waiting']]);
 		expect(after.tests.due).toBe(false);
 		after.app.project.apply(before.app.project.summary!);
 		expect(after.tests.due).toBe(true);
 		await after.tests.settle();
-		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x' }, []]);
+		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: after.app.project.summary!.opened }, []]);
 		// and the next page has nothing to do
 		expect(window_({ project, storage, page: 'four' }).tests.waiting).toEqual([]);
 	});
@@ -378,7 +568,7 @@ describe('a run that ends', () => {
 		const before = window_({ project, storage, page: 'one' });
 		await before.open();
 		before.live();
-		const after = window_({ project, storage, page: 'two' });
+		const after = window_({ project, storage, page: 'one' });
 		await after.open();
 		after.live();
 		await after.end();
@@ -408,10 +598,10 @@ describe('a run that ends', () => {
 		w.set.away = true;
 		await w.end();
 		w.set.away = false;
-		w.app.project.apply({ ...w.app.project.summary!, file: '/Projects/Other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
+		w.app.project.apply({ ...w.app.project.summary!, opened: 'another', file: '/Projects/Other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
 		await w.tests.settle();
 		expect([w.count('project.add_run'), w.tests.due]).toEqual([0, false]);
-		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was run in Bracket Qual, which is not the project open now. The run is safe in its folder.', again: { label: 'Add to This Project' } });
+		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was made in Bracket Qual, which is not the project open now, and waits for it. The run is safe in its folder.', again: { label: 'Add to This Project' } });
 		w.tests.letGo(FOLDER);
 		expect(w.tests.held).toEqual([]);
 	});
@@ -447,6 +637,41 @@ describe('Open in Analysis', () => {
 });
 
 describe('a test of the project', () => {
+	it('is not removed, nor anything asked, while a run is live', async () => {
+		const w = window_();
+		await w.open();
+		const test = w.app.project.summary!.tests![0];
+		const live = vi.spyOn(w.app.tests, 'live', 'get').mockReturnValue('random');
+		expect([await w.tests.remove(test), w.questions, w.app.project.error]).toEqual([false, [], 'A run is live, and nothing is asked over it. The test can be removed once it has ended.']);
+		// nor over one that started as the service was asked
+		live.mockReturnValue(null);
+		const asked = w.tests.remove(test);
+		live.mockReturnValue('random');
+		expect([await asked, w.questions, w.count('project.remove_test')]).toEqual([false, [], 0]);
+		live.mockReturnValue(null);
+		expect(await w.tests.remove(test)).toBe(true);
+	});
+
+	it('is made for a series as soon as it can be, where it could not be as the series was loaded', async () => {
+		const w = window_();
+		await w.open();
+		w.set.away = true;
+		await w.tests.seriesLoaded('Qual Series');
+		expect(w.tests.setupTold.series?.text).toMatch(/no test for it yet: the analysis service is not answering/);
+		w.set.away = false;
+		expect(w.tests.due).toBe(true);
+		await w.tests.settle();
+		expect([w.tests.at('series')?.name, w.tests.setupTold.series, w.tests.due]).toEqual(['Qual Series', undefined, false]);
+		// refused, it is not asked for over and over, and is once the project is another
+		w.set.refuse = 'project.new_test';
+		await w.tests.seriesLoaded('Second Series');
+		expect([w.count('project.new_test'), w.tests.due]).toEqual([2, false]);
+		w.set.refuse = null;
+		w.app.project.apply({ ...w.app.project.summary! });
+		await w.tests.settle();
+		expect(w.tests.at('series')?.name).toBe('Second Series');
+	});
+
 	it('is started from the tree on its own screen, under a name of its own', async () => {
 		const w = window_();
 		await w.open();

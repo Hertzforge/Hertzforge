@@ -217,3 +217,9 @@ export const leftSaid = (left: LeftStream): string => `${lengthSaid(left.seconds
 
 /** Where a test's setup or table that is not its own row stands, in words. */
 export const alsoSaid = (row: AlsoRow): string => `the same as ${nameSaid(row.short ?? row.name)} above`;
+
+/** Which run a test's setup was changed after, where the one shown is not the one that run ran. */
+export function changedSince(test: ProjectTest): string | null {
+	const at = test.changed_since ? test.runs.findIndex((r) => r.record === test.changed_since) : -1;
+	return at < 0 ? null : `changed since Run ${at + 1}`;
+}

@@ -219,6 +219,13 @@ def _ran(record: RunRecord, module: str, config: Mapping[str, Any]) -> bool:
         config)
 
 
+def ran(project: Mapping[str, Any], test: Mapping[str, Any], record: str) -> bool:
+    """Whether a run ran the setup its test has now. One whose record keeps no configuration does not
+    say, and counts as having."""
+    setup, run = project[test['setup']], project[record]
+    return not run.config or not isinstance(setup, TestSetup) or _ran(run, setup.module, setup.config)
+
+
 def _made_from(setup: Any, record: RunRecord) -> bool:
     return (isinstance(setup, TestSetup) and setup.module == record.test
             and setup.origin['kind'] == 'run' and bool(record.run_uid)

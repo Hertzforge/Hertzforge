@@ -25,7 +25,7 @@
 	import { nameParts } from './names';
 	import { holdsSaid, nameSaid } from './runNames';
 	import { pieces, spans, ticks } from './brackets';
-	import { alsoSaid, leftSaid, placesOf, rowsShown, runKey, runSource, runTime, testKey, treeRows, type ObjectRow } from './testTree';
+	import { alsoSaid, changedSince, leftSaid, placesOf, rowsShown, runKey, runSource, runTime, testKey, treeRows, type ObjectRow } from './testTree';
 	import { treeOpen } from './treeOpen.svelte';
 	import { draggedElements, movesInto } from './elementDrag';
 	import { landsBefore, reordered } from './order';
@@ -621,11 +621,11 @@
 </script>
 
 <!-- what a row of a geometry lists, one a row: each is marked by a click, with its list's link -->
-{#snippet entries(name: string, kind: Listed, holder: { kind: string; id: string | number }, ids: number[], label: (id: number, i: number) => string, glyph: string, depth: number, more: string)}
+{#snippet entries(name: string, kind: Listed, holder: { kind: string; id: string | number }, ids: number[], label: (id: number, i: number) => string, glyph: string, depth: number, more: string, level: number)}
 	{@const on = new Set(marked(partLink(kind, name)))}
 	<div class="entries" role="group" data-testid="{kind}-{name}{holder.kind === 'group' ? `-${holder.id}` : ''}">
 		{#each ids as id, i (id)}
-			<div class="sub" class:picked={on.has(id)} style="--depth: {depth}" role="treeitem" aria-selected={on.has(id)} tabindex="-1" data-testid="{kind}-{name}-{id}"
+			<div class="sub" class:picked={on.has(id)} style="--depth: {depth}" role="treeitem" aria-level={level + depth} aria-selected={on.has(id)} tabindex="-1" data-testid="{kind}-{name}-{id}"
 				onpointerdown={kind === 'elements' ? (e) => elementDown(e, name, id) : undefined} onpointermove={kind === 'elements' ? elementMove : undefined} onpointerup={kind === 'elements' ? elementUp : undefined}
 				onclick={(e) => !elementDragged && clickListed(name, kind, holder, id, mods(e), ids)} onkeydown={(e) => e.key === 'Enter' && clickListed(name, kind, holder, id, {}, ids)}>
 				<Glyph name={glyph} of="child" parent="geometry" size={14} />
@@ -637,8 +637,8 @@
 {/snippet}
 
 <!-- the modes a solve did not reach, picked with the modes as the index after the last -->
-{#snippet residualRow(name: string, index: number, range: number[][] | undefined)}
-	<div class="sub" class:picked={picked(name, index)} role="treeitem" aria-selected={picked(name, index)} tabindex="-1" data-testid="residual-{name}"
+{#snippet residualRow(name: string, index: number, range: number[][] | undefined, level: number)}
+	<div class="sub" class:picked={picked(name, index)} role="treeitem" aria-level={level} aria-selected={picked(name, index)} tabindex="-1" data-testid="residual-{name}"
 		title="The flexibility of the modes the solve did not reach, from the model. Picked with the modes, or with the object picked whole, it is included."
 		onclick={(e) => p.clickRecord(name, index, mods(e), range)} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(name, index)}>
 		<Glyph name="mode" of="child" parent="shape_set" size={14} />
@@ -675,7 +675,7 @@
 	/>
 {/snippet}
 
-{#snippet solidRows(name: string, solids: SolidRow[], depth: number, within: number | null = null)}
+{#snippet solidRows(name: string, solids: SolidRow[], depth: number, level: number, within: number | null = null)}
 	{#each solids as solid (solid.id)}
 		<div
 			class="sub"
@@ -684,6 +684,7 @@
 			class:place-solid-end={solidPlace?.within === within && solidPlace.name === name && solidPlace.before === null && solid === solids[solids.length - 1]}
 			style="--depth: {depth}"
 			role="treeitem"
+			aria-level={level + depth}
 			aria-selected={partPicked(name, 'solid', solid.id)}
 			tabindex="-1"
 			data-testid="solid-{name}-{solid.id}"
@@ -700,7 +701,7 @@
 			<Glyph name={solidIcon(solid.kind)} of="child" parent="geometry" size={14} />
 			{#if naming(name, 'solid', solid.id)}{@render subField(solid.label, solid.label)}{:else}<span class="label">{solid.label}</span>{/if}
 		</div>
-		{#if solid.children.length}{@render solidRows(name, solid.children, depth + 1, solid.id)}{/if}
+		{#if solid.children.length}{@render solidRows(name, solid.children, depth + 1, level, solid.id)}{/if}
 	{/each}
 {/snippet}
 
@@ -740,12 +741,12 @@
 	{/if}
 	{#each rows as r (r.key)}
 	{#if r.row === 'section'}
-		<h3 class="tree-section" data-testid="tree-section">{r.title}</h3>
+		<div class="tree-section" role="treeitem" aria-level={1} aria-selected={false} tabindex="-1" data-testid="tree-section">{r.title}</div>
 	{:else if r.row === 'test'}
 		{@const test = r.test}
 		{@const shut = !treeOpen.isOpen(r.key)}
 		{@const on = p.testPicked === test.id}
-		<div class="row test" class:on role="treeitem" aria-selected={on} aria-expanded={!shut} tabindex="0" data-testid="test-{test.id}" title="{test.name}, {moduleTitle(test.module)}. Double-click to open its screen." onclick={() => namingTest !== test.id && p.pickTest(test.id)} ondblclick={() => namingTest !== test.id && app.openTestFromTree(test.id)} onkeydown={(e) => testKeys(e, test)} oncontextmenu={(e) => testContext(e, test)}>
+		<div class="row test" class:on role="treeitem" aria-level={2} aria-selected={on} aria-expanded={!shut} tabindex="0" data-testid="test-{test.id}" title="{test.name}, {moduleTitle(test.module)}. Double-click to open its screen." onclick={() => namingTest !== test.id && p.pickTest(test.id)} ondblclick={() => namingTest !== test.id && app.openTestFromTree(test.id)} onkeydown={(e) => testKeys(e, test)} oncontextmenu={(e) => testContext(e, test)}>
 			<button class="twist" class:open={!shut} aria-label={shut ? `Open ${test.name}` : `Close ${test.name}`} tabindex="-1" data-testid="expand-test-{test.id}" onclick={(e) => { e.stopPropagation(); treeOpen.toggle(r.key); }} ondblclick={(e) => e.stopPropagation()}>
 				<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>
@@ -769,11 +770,11 @@
 			{/if}
 		</div>
 	{:else if r.row === 'also'}
-		<p class="aside-row" style="--in: 1" data-testid="also-{r.key}" title={nameSaid(r.name)}>{r.label}: {alsoSaid(r)}</p>
+		<div class="aside-row" style="--in: 1" role="treeitem" aria-level={3} aria-selected={false} tabindex="-1" data-testid="also-{r.key}" title={nameSaid(r.name)}>{r.label}: {alsoSaid(r)}</div>
 	{:else if r.row === 'note'}
-		<p class="aside-row" style="--in: 1">{r.text}</p>
+		<div class="aside-row" style="--in: 1" role="treeitem" aria-level={3} aria-selected={false} tabindex="-1">{r.text}</div>
 	{:else if r.row === 'left'}
-		<div class="left" style="--in: {r.depth}" data-testid={r.key}>
+		<div class="left" style="--in: {r.depth}" role="treeitem" aria-level={r.depth + 2} aria-selected={false} tabindex="-1" data-testid={r.key}>
 			<span class="left-name">{nameSaid(r.left.name)}, left in the run folder</span>
 			<span class="left-size">{leftSaid(r.left)}</span>
 			<button type="button" class="btn sm" data-testid="bring-in-{r.run.record}" aria-label="Bring In {nameSaid(r.left.name)} of {r.run.title || 'the run'}" title="Bring in every time history left in this run's folder" disabled={p.busy !== null || !app.analysis.isOpen} onclick={() => void app.projectTests.bringIn(r.run)}>Bring In</button>
@@ -790,13 +791,15 @@
 		{@const folder = folderAt.get(o.name)}
 		{@const inFolder = folderOf.get(o.name)}
 		{@const group = groupAt.get(o.name)}
+		<!-- the sections are the first level, a test or an object in one the second -->
+		{@const level = r.depth + 2 + (inFolder ? 1 : 0)}
 		{#if group}
-			<p class="group-words" data-testid="group-words" title="Objects linked with one another, joined by the bracket: an act on one finds what it needs among the others. Drag a row out to unlink it.">{group.words}</p>
+			<p class="group-words" role="none" data-testid="group-words" title="Objects linked with one another, joined by the bracket: an act on one finds what it needs among the others. Drag a row out to unlink it.">{group.words}</p>
 		{/if}
 		{#if folder}
 			{@const shut = closedFolders.has(folder.key)}
 			{@const whole = groupIsPicked(p.selection, folder.members)}
-			<div class="row folder" style="--in: {r.depth}" class:on={whole} class:drop={dropOn === folder.members[0]} role="treeitem" aria-selected={whole} aria-expanded={!shut} aria-label="{folderLabel(folder)}, {folder.members.length} time histories" tabindex="0" data-testid="folder-{folder.key}" data-folder-of={folder.members[0]} title="{folder.members.length} time histories. Click to pick them all, Cmd-click another group to compare the two sets, double-click to name the group." onclick={(e) => folderClick(e, folder)} onkeydown={(e) => folderKey(e, folder)} ondblclick={() => startFolderName(folder)}>
+			<div class="row folder" style="--in: {r.depth}" class:on={whole} class:drop={dropOn === folder.members[0]} role="treeitem" aria-level={r.depth + 2} aria-selected={whole} aria-expanded={!shut} aria-label="{folderLabel(folder)}, {folder.members.length} time histories" tabindex="0" data-testid="folder-{folder.key}" data-folder-of={folder.members[0]} title="{folder.members.length} time histories. Click to pick them all, Cmd-click another group to compare the two sets, double-click to name the group." onclick={(e) => folderClick(e, folder)} onkeydown={(e) => folderKey(e, folder)} ondblclick={() => startFolderName(folder)}>
 				<button class="twist" class:open={!shut} aria-label={shut ? `Open ${folderLabel(folder)}` : `Close ${folderLabel(folder)}`} tabindex="-1" data-testid="expand-folder-{folder.key}" onclick={(e) => { e.stopPropagation(); toggleFolder(folder); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</button>
@@ -825,7 +828,7 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:run={!!run} style="--in: {r.depth}" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? (run ? [run.said, ...run.missing].join(' ') : o.name)} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => app.openFromTree(o.name)} oncontextmenu={(e) => rowContext(e, o)}>
+		<div class="row" class:run={!!run} style="--in: {r.depth}" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-level={level} aria-selected={on} aria-expanded={opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? (run ? [run.said, ...run.missing].join(' ') : o.name)} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => app.openFromTree(o.name)} oncontextmenu={(e) => rowContext(e, o)}>
 			{#if opens}
 				<button class="twist" class:open aria-label={open ? `Close ${said}` : `Open ${said}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); twist(o); }} ondblclick={(e) => e.stopPropagation()}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -873,6 +876,8 @@
 				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
 				{#if r.as === 'setup'}
+					{@const since = r.test ? changedSince(r.test) : null}
+					{#if since}<span class="mark" data-testid="setup-changed" title="The setup was changed after that run. Each run's record holds the setup it ran.">{since}</span>{/if}
 					<span class="holds" data-testid={r.test?.id === openHere ? 'open-here' : undefined}>{r.test?.id === openHere ? 'open here' : ''}</span>
 				{:else}
 					<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
@@ -892,7 +897,7 @@
 					{#each kids.parts as part (part.id)}
 						{@const lists = !!part.ids?.length || !!part.rows?.length}
 						{@const listed = lists && listsOpen.includes(listKey(o.name, 'part', part.id))}
-						<div class="sub" class:picked={partPicked(o.name, 'part', part.id)} role="treeitem" aria-selected={partPicked(o.name, 'part', part.id)} aria-expanded={lists ? listed : undefined} tabindex="-1" data-testid="part-{o.name}-{part.id}" onclick={() => clickSub(o.name, 'part', part.id)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'part', part.id)}>
+						<div class="sub" class:picked={partPicked(o.name, 'part', part.id)} role="treeitem" aria-level={level + 1} aria-selected={partPicked(o.name, 'part', part.id)} aria-expanded={lists ? listed : undefined} tabindex="-1" data-testid="part-{o.name}-{part.id}" onclick={() => clickSub(o.name, 'part', part.id)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'part', part.id)}>
 							{#if lists}
 								<button class="twist inner" class:open={listed} aria-label={listed ? `Close the ${part.label.toLowerCase()} of ${o.name}` : `List the ${part.label.toLowerCase()} of ${o.name}`} tabindex="-1" data-testid="expand-{part.id}-{o.name}" onclick={(e) => { e.stopPropagation(); toggleList(listKey(o.name, 'part', part.id)); }}>
 									<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -902,19 +907,19 @@
 							<span class="label">{part.label} ({part.count})</span>
 						</div>
 						{#if listed && part.id === 'nodes' && part.ids}
-							{@render entries(o.name, 'nodes', { kind: 'part', id: part.id }, part.ids, (id) => `Node ${id}`, 'nodes', 1, part.count > part.ids.length ? `${part.count - part.ids.length} more not listed: they are in the nodes' table (Edit).` : '')}
+							{@render entries(o.name, 'nodes', { kind: 'part', id: part.id }, part.ids, (id) => `Node ${id}`, 'nodes', 1, part.count > part.ids.length ? `${part.count - part.ids.length} more not listed: they are in the nodes' table (Edit).` : '', level + 1)}
 						{:else if listed && part.rows}
 							{@const rows = part.rows}
-							{@render entries(o.name, 'systems', { kind: 'part', id: part.id }, part.ids ?? [], (_id, i) => rows[i], part.id, 1, '')}
+							{@render entries(o.name, 'systems', { kind: 'part', id: part.id }, part.ids ?? [], (_id, i) => rows[i], part.id, 1, '', level + 1)}
 						{/if}
 					{/each}
 					{#each kids.families as family (family.id)}
-						<div class="sub" class:picked={partPicked(o.name, 'family', family.id)} role="treeitem" aria-selected={partPicked(o.name, 'family', family.id)} tabindex="-1" data-testid="family-{o.name}-{family.id}" onclick={() => clickSub(o.name, 'family', family.id)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'family', family.id)}>
+						<div class="sub" class:picked={partPicked(o.name, 'family', family.id)} role="treeitem" aria-level={level + 1} aria-selected={partPicked(o.name, 'family', family.id)} tabindex="-1" data-testid="family-{o.name}-{family.id}" onclick={() => clickSub(o.name, 'family', family.id)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'family', family.id)}>
 							<Glyph name={family.id} of="child" parent="geometry" empty={!family.count} size={14} />
 							<span class="label" class:dim={!family.count}>{family.label} ({family.count})</span>
 						</div>
 						{#each family.groups as group (group.id)}
-							<div class="sub" class:picked={partPicked(o.name, 'group', group.id)} class:drop={elementDrop === `${o.name}|${group.id}`} style="--depth: 1" role="treeitem" aria-selected={partPicked(o.name, 'group', group.id)} tabindex="-1" data-testid="group-{o.name}-{group.id}" data-group-of="{o.name}|{group.id}" onclick={(e) => clickSub(o.name, 'group', group.id, mods(e), kids.families.flatMap((f) => f.groups.map((g) => g.id)))} ondblclick={() => startSub(o.name, 'group', group.id, group.label)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'group', group.id, group.label), () => clickSub(o.name, 'group', group.id))}>
+							<div class="sub" class:picked={partPicked(o.name, 'group', group.id)} class:drop={elementDrop === `${o.name}|${group.id}`} style="--depth: 1" role="treeitem" aria-level={level + 2} aria-selected={partPicked(o.name, 'group', group.id)} tabindex="-1" data-testid="group-{o.name}-{group.id}" data-group-of="{o.name}|{group.id}" onclick={(e) => clickSub(o.name, 'group', group.id, mods(e), kids.families.flatMap((f) => f.groups.map((g) => g.id)))} ondblclick={() => startSub(o.name, 'group', group.id, group.label)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'group', group.id, group.label), () => clickSub(o.name, 'group', group.id))}>
 								{#if group.elements?.length}
 									{@const shown = listsOpen.includes(listKey(o.name, 'group', group.id))}
 									<button class="twist inner" class:open={shown} aria-label={shown ? `Close the elements of ${group.label}` : `List the elements of ${group.label}`} tabindex="-1" data-testid="expand-group-{o.name}-{group.id}" onclick={(e) => { e.stopPropagation(); toggleList(listKey(o.name, 'group', group.id)); }}>
@@ -925,22 +930,22 @@
 								{#if naming(o.name, 'group', group.id)}{@render subField(group.label, group.label)}{:else}<span class="label">{group.label} ({group.count})</span>{/if}
 							</div>
 							{#if group.elements?.length && listsOpen.includes(listKey(o.name, 'group', group.id))}
-								{@render entries(o.name, 'elements', { kind: 'group', id: group.id }, group.elements, (id) => `Element ${id}`, family.id, 2, group.count > group.elements.length ? `${group.count - group.elements.length} more not listed: they are in the group's table (Edit).` : '')}
+								{@render entries(o.name, 'elements', { kind: 'group', id: group.id }, group.elements, (id) => `Element ${id}`, family.id, 2, group.count > group.elements.length ? `${group.count - group.elements.length} more not listed: they are in the group's table (Edit).` : '', level + 1)}
 							{/if}
 						{/each}
 					{/each}
-					<div class="sub" class:picked={partPicked(o.name, 'solids', 0)} role="treeitem" aria-selected={partPicked(o.name, 'solids', 0)} tabindex="-1" data-testid="solids-{o.name}" title="Shapes to build parts from, before they are meshed" onclick={() => clickSub(o.name, 'solids', 0)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'solids', 0)}>
+					<div class="sub" class:picked={partPicked(o.name, 'solids', 0)} role="treeitem" aria-level={level + 1} aria-selected={partPicked(o.name, 'solids', 0)} tabindex="-1" data-testid="solids-{o.name}" title="Shapes to build parts from, before they are meshed" onclick={() => clickSub(o.name, 'solids', 0)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'solids', 0)}>
 						<Glyph name="solid_block" of="child" parent="geometry" size={14} />
 						<span class="label" class:dim={!kids.solids.length}>Solids ({kids.solids.length})</span>
 					</div>
-					{@render solidRows(o.name, kids.solids, 1)}
+					{@render solidRows(o.name, kids.solids, 1, level + 1)}
 					{#if kids.mates.length}
-						<div class="sub" class:picked={partPicked(o.name, 'mates', 0)} role="treeitem" aria-selected={partPicked(o.name, 'mates', 0)} tabindex="-1" data-testid="mates-{o.name}" onclick={() => clickSub(o.name, 'mates', 0)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'mates', 0)}>
+						<div class="sub" class:picked={partPicked(o.name, 'mates', 0)} role="treeitem" aria-level={level + 1} aria-selected={partPicked(o.name, 'mates', 0)} tabindex="-1" data-testid="mates-{o.name}" onclick={() => clickSub(o.name, 'mates', 0)} onkeydown={(e) => e.key === 'Enter' && clickSub(o.name, 'mates', 0)}>
 							<Glyph name="mates" of="child" parent="geometry" size={14} />
 							<span class="label">Mated Surfaces ({kids.mates.length})</span>
 						</div>
 						{#each kids.mates as mate (mate.id)}
-							<div class="sub" class:picked={partPicked(o.name, 'mate', mate.id)} style="--depth: 1" role="treeitem" aria-selected={partPicked(o.name, 'mate', mate.id)} tabindex="-1" data-testid="mate-{o.name}-{mate.id}" onclick={() => clickSub(o.name, 'mate', mate.id)} ondblclick={() => startSub(o.name, 'mate', mate.id, mate.name)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mate', mate.id, mate.name), () => clickSub(o.name, 'mate', mate.id))}>
+							<div class="sub" class:picked={partPicked(o.name, 'mate', mate.id)} style="--depth: 1" role="treeitem" aria-level={level + 2} aria-selected={partPicked(o.name, 'mate', mate.id)} tabindex="-1" data-testid="mate-{o.name}-{mate.id}" onclick={() => clickSub(o.name, 'mate', mate.id)} ondblclick={() => startSub(o.name, 'mate', mate.id, mate.name)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mate', mate.id, mate.name), () => clickSub(o.name, 'mate', mate.id))}>
 								<Glyph name="mates" of="child" parent="geometry" size={14} />
 								{#if naming(o.name, 'mate', mate.id)}{@render subField(mate.name, mate.name)}{:else}<span class="label">{mate.label}</span>{/if}
 							</div>
@@ -1009,12 +1014,12 @@
 						</table>
 					</div>
 					{#if kids.residual}
-						{@render residualRow(o.name, kids.icons.length, undefined)}
+						{@render residualRow(o.name, kids.icons.length, undefined, level + 1)}
 					{/if}
 				{:else if kids.kind === 'modes'}
 					{@const order = [...kids.modes.map((m) => m.index - 1), ...(kids.residual ? [kids.modes.length] : [])]}
 					{#each kids.modes as mode (mode.index)}
-						<div class="sub" class:picked={picked(o.name, mode.index - 1)} role="treeitem" aria-selected={picked(o.name, mode.index - 1)} tabindex="-1" data-testid="mode-{o.name}-{mode.index}" onclick={(e) => p.clickRecord(o.name, mode.index - 1, mods(e), column(order))} ondblclick={() => startSub(o.name, 'mode', mode.index, mode.description)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mode', mode.index, mode.description), () => p.clickRecord(o.name, mode.index - 1))}>
+						<div class="sub" class:picked={picked(o.name, mode.index - 1)} role="treeitem" aria-level={level + 1} aria-selected={picked(o.name, mode.index - 1)} tabindex="-1" data-testid="mode-{o.name}-{mode.index}" onclick={(e) => p.clickRecord(o.name, mode.index - 1, mods(e), column(order))} ondblclick={() => startSub(o.name, 'mode', mode.index, mode.description)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mode', mode.index, mode.description), () => p.clickRecord(o.name, mode.index - 1))}>
 							<Glyph name="mode" of="child" parent="shape_set" size={14} />
 							<span class="label mono">M{mode.index}</span>
 							<span class="num">{mode.frequency.toPrecision(5)} Hz</span>
@@ -1024,18 +1029,18 @@
 						</div>
 					{/each}
 					{#if kids.residual}
-						{@render residualRow(o.name, kids.modes.length, column(order))}
+						{@render residualRow(o.name, kids.modes.length, column(order), level + 1)}
 					{/if}
 				{:else if kids.kind === 'channels'}
 					{#each kids.channels as channel, i (i)}
-						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-selected={picked(o.name, i)} tabindex="-1" data-testid="channel-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.channels.map((_, k) => k)))} ondblclick={() => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity))} onkeydown={(e) => subKey(e, () => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity)), () => p.clickRecord(o.name, i))}>
+						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-level={level + 1} aria-selected={picked(o.name, i)} tabindex="-1" data-testid="channel-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.channels.map((_, k) => k)))} ondblclick={() => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity))} onkeydown={(e) => subKey(e, () => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity)), () => p.clickRecord(o.name, i))}>
 							<Glyph name={channel.quantity} of="record" parent="channel_table" size={14} />
 							{#if naming(o.name, 'channel', i)}{@render subField(`channel ${i + 1}`, channel.dof)}{:else}<span class="label mono">{channel.dof || `channel ${i + 1}`}</span>{/if}
 						</div>
 					{/each}
 				{:else if kids.kind === 'photos'}
 					{#each kids.photos as photo, i (i)}
-						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-selected={picked(o.name, i)} tabindex="-1" data-testid="photo-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.photos.map((_, k) => k)))} ondblclick={() => startPartRename(o.name, i, photo)} onkeydown={(e) => { if (e.key === 'Enter') p.clickRecord(o.name, i); else if (e.key === 'F2') { e.stopPropagation(); startPartRename(o.name, i, photo); } }}>
+						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-level={level + 1} aria-selected={picked(o.name, i)} tabindex="-1" data-testid="photo-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.photos.map((_, k) => k)))} ondblclick={() => startPartRename(o.name, i, photo)} onkeydown={(e) => { if (e.key === 'Enter') p.clickRecord(o.name, i); else if (e.key === 'F2') { e.stopPropagation(); startPartRename(o.name, i, photo); } }}>
 							<Glyph name="photos" size={14} />
 							{#if p.renamingPart?.name === o.name && p.renamingPart.index === i}
 								<input
@@ -1060,7 +1065,7 @@
 					{/each}
 				{:else if kids.kind === 'matches'}
 					{#each kids.matches as match, i (i)}
-						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-selected={picked(o.name, i)} tabindex="-1" data-testid="match-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.matches.map((_, k) => k)))} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(o.name, i)}>
+						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-level={level + 1} aria-selected={picked(o.name, i)} tabindex="-1" data-testid="match-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.matches.map((_, k) => k)))} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(o.name, i)}>
 							<Glyph name="mode" of="child" parent="matched_modes" size={14} />
 							<span class="label mono">M{match.first} to M{match.second}</span>
 							<span class="num dim">MAC {match.mac.toFixed(3)}</span>
@@ -1068,7 +1073,7 @@
 					{/each}
 				{:else if kids.kind === 'items'}
 					{#each kids.items as item, i (i)}
-						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-selected={picked(o.name, i)} tabindex="-1" data-testid="item-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.items.map((_, k) => k)))} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(o.name, i)}>
+						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-level={level + 1} aria-selected={picked(o.name, i)} tabindex="-1" data-testid="item-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.items.map((_, k) => k)))} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(o.name, i)}>
 							<Glyph name={icon} size={14} />
 							<span class="label">{item.label}</span>
 							{#if item.detail}<span class="dim desc" title={item.detail}>{item.detail}</span>{/if}
@@ -1101,7 +1106,7 @@
 	<Popover anchor={testMenu.from} label="{test.name} menu" menu align="end" testid="test-menu" onclose={() => (testMenu = null)}>
 		<MenuItem label={test.setup ? 'Open Setup' : 'Open Its Screen'} testid="test-open" onclick={() => chosen(() => app.openTestFromTree(test.id))} />
 		<MenuItem label="Rename" keys="F2" disabled={p.busy !== null} reason="The project is busy." testid="test-rename" onclick={() => chosen(() => startTestName(test))} />
-		<MenuItem label="Remove Test" danger disabled={p.busy !== null} reason="The project is busy." testid="test-remove" onclick={() => chosen(() => void app.projectTests.remove(test))} />
+		<MenuItem label="Remove Test" danger disabled={app.projectTests.removeBlocked !== null} reason={app.projectTests.removeBlocked} testid="test-remove" onclick={() => chosen(() => void app.projectTests.remove(test))} />
 	</Popover>
 {/if}
 

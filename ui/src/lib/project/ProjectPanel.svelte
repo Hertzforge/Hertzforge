@@ -7,6 +7,7 @@
 	import { tick } from 'svelte';
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
+	import HeldRuns from './HeldRuns.svelte';
 	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
 	import Popover from '$lib/acquire/screen/Popover.svelte';
 	import { TEST_GROUPS, typesIn } from '$lib/acquire/testTypes.svelte';
@@ -37,10 +38,17 @@
 	});
 	/** The one object picked, where the project holds specifications an environment issued: the tests it is for. */
 	const picked = $derived(p.selection.objects.length === 1 && (p.summary?.objects ?? []).some((o) => o.events?.some((e) => e.issued.length)) ? p.selection.objects[0] : null);
-	/** What waits to be read here while the pane is folded. */
-	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : null);
 	/** The runs that ended and are not in the project, each with why. */
 	const held = $derived(p.summary ? app.projectTests.held : []);
+	/** What waits to be read here while the pane is folded. */
+	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : held.length ? { text: String(held.length), words: `${counted(held.length, 'run')} not in the project` } : null);
+	const live = $derived(!!app.tests.live);
+	/** Why an act of the project's menu is not done now, or null: what opens a box is held while a run is live, for the box would stand over Stop and Abort. */
+	const off = (act: string): string | null => {
+		if (p.fileOff) return p.fileOff;
+		if (!p.summary && (act.startsWith('save') || act === 'details')) return 'No project is open.';
+		return live && act !== 'save' ? p.overLive('This can be done') : null;
+	};
 	/** What the menu of test types hangs from, while it is open. */
 	let picking = $state<HTMLElement | null>(null);
 	const fraction = $derived(p.progress && p.progress.total > 0 ? p.progress.done / p.progress.total : null);
@@ -109,17 +117,17 @@
 
 {#snippet menu(close: () => void)}
 	{#each [['new', 'New Project'], ['open', 'Open'], ['import', 'Import'], ['save', 'Save'], ['save-as', 'Save As']] as const as [act, label] (act)}
-		<MenuItem {label} disabled={p.fileOff !== null || (act.startsWith('save') && !p.summary)} reason={p.fileOff ?? 'No project is open.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
+		<MenuItem {label} disabled={off(act) !== null} reason={off(act)} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
 	{/each}
-	<MenuItem label="Project Details" disabled={p.fileOff !== null || !p.summary} reason={p.fileOff ?? 'No project is open.'} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
+	<MenuItem label="Project Details" disabled={off('details') !== null} reason={off('details')} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
 {/snippet}
 
 {#snippet tools()}
 	{#if p.summary}
 		<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
 	{:else}
-		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={p.fileOff !== null}>Open</button>
-		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={p.fileOff !== null}>Import</button>
+		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={off('open') !== null} title={off('open')}>Open</button>
+		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={off('import') !== null} title={off('import')}>Import</button>
 	{/if}
 {/snippet}
 
@@ -172,18 +180,9 @@
 			{#if app.config.control}
 				<button type="button" class="btn sm" data-testid="new-test" aria-haspopup="menu" aria-expanded={!!picking} aria-disabled={!!app.projectTests.newBlocked} title={app.projectTests.newBlocked ?? 'Start a test in this project'} onclick={(e) => { if (!app.projectTests.newBlocked) picking = picking ? null : e.currentTarget; }}>New Test</button>
 			{/if}
-			<button type="button" class="btn ghost sm" data-testid="tree-import" disabled={!app.analysis.isOpen || p.busy !== null} onclick={() => p.fileAct('import')}>Import</button>
+			<button type="button" class="btn ghost sm" data-testid="tree-import" disabled={!app.analysis.isOpen || p.busy !== null} aria-disabled={live} title={live ? p.overLive('Files can be imported') : undefined} onclick={() => { if (!live) void p.fileAct('import'); }}>Import</button>
 		</div>
-		{#each held as run (run.folder)}
-			<div class="offer" data-testid="run-held">
-				<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not in the project. {app.projectTests.whyWaits(run)}</p>
-				<p class="cdesc mono">{run.folder}</p>
-				<div class="starts">
-					<button type="button" class="btn sm" data-testid="run-held-add" disabled={!app.analysis.isOpen || p.busy !== null} onclick={() => void app.projectTests.again(run.folder)}>{run.state === 'refused' ? 'Try Again' : 'Add to This Project'}</button>
-					<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take it off this list. The run stays in its folder." onclick={() => app.projectTests.letGo(run.folder)}>Leave Out</button>
-				</div>
-			</div>
-		{/each}
+		<HeldRuns {app} />
 		{#if specifyWork && !app.specifyShown}
 			<div class="offer" data-testid="specify-offer">
 				<p>This project holds {specifyWork}. The Specify workspace, where it is worked on, is turned off.</p>

@@ -78,8 +78,47 @@ describe('the tree of a project with tests', () => {
 
 	it('offers a run that is not in the project, with why', async () => {
 		const app = await qual();
-		app.projectTests.waiting = [{ folder: '/data/a run', screen: 'random', module: 'random', test: null, home: { file: '/Projects/Other.hforge', title: 'Other' }, page: '', state: 'waiting' }];
-		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It was run in Other, which is not the project open now\. The run is safe in its folder\. \/data\/a run Add to This Project Leave Out/);
+		const run = { folder: '/data/a run', screen: 'random' as const, module: 'random' as const, test: null, home: { opened: 'x', file: '/Projects/Other.hforge', title: 'Other' }, page: '', at: '', state: 'waiting' as const };
+		app.projectTests.waiting = [run];
+		expect(said(drawn(app))).toMatch(/1 run made in Other waits for it\. \/data\/a run Open Other Add to This Project Leave Out/);
+		app.projectTests.waiting = [run, { ...run, folder: '/data/b run' }];
+		expect(said(drawn(app))).toMatch(/2 runs made in Other wait for it\. \/data\/a run \/data\/b run Open Other Add to This Project Leave Out/);
+		// one that is live says where it goes, and one of this project's own why it is not in it
+		app.projectTests.waiting = [{ ...run, state: 'live' }];
+		expect(said(drawn(app))).toMatch(/The run that is live was started in Other\. It is added there once it has ended\. \/data\/a run Open Other (?!Add|Leave)/);
+		app.projectTests.waiting = [{ ...run, home: { ...app.project.summary!, opened: app.project.summary!.opened! }, state: 'refused', why: 'It cannot be read.' }];
+		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It cannot be read\. \/data\/a run Try Again Leave Out/);
+	});
+
+	it('gives every row its level, and nothing stands in the tree that is no row of it', async () => {
+		const app = await qual();
+		app.project.summary = { ...app.project.summary!, tests: [...app.project.summary!.tests!, { ...app.project.summary!.tests![0], id: 'empty', name: 'Empty', setup: null, table: null, runs: [] }, { ...app.project.summary!.tests![0], id: 'alike', name: 'Alike', runs: [] }] };
+		const run = app.project.summary!.tests![0].runs[2];
+		toggle(runKey(run.record));
+		const body = drawn(app);
+		const items = body.match(/<[a-z]+[^>]*role="treeitem"[^>]*>/g)!;
+		expect(items.filter((t) => !/aria-level="[1-9]"/.test(t))).toEqual([]);
+		const level = (id: string) => Number(/aria-level="(\d)"/.exec(items.find((t) => t.includes(`data-testid="${id}"`))!)?.[1]);
+		expect([level('tree-section'), level('test-mock-x'), level('object-Random Setup'), level(`object-${run.record}`), level(`object-${run.objects[0]}`), level(`left:${run.record}:${run.left[0].name}`)]).toEqual([1, 2, 3, 3, 4, 4]);
+		// each line of the tree is a row, a group of rows, or is passed over
+		const lines = body.match(/<(?:h\d|p|div)[^>]*class="[^"]*(?:tree-section|aside-row|left|group-words)[ "][^>]*>/g)!;
+		expect(lines.length).toBeGreaterThan(5);
+		expect(lines.filter((t) => !/role="(treeitem|none)"/.test(t))).toEqual([]);
+	});
+
+	it('says of a setup which run it was changed after', async () => {
+		const app = await qual();
+		const [test, ...rest] = app.project.summary!.tests!;
+		expect(drawn(app)).not.toContain('setup-changed');
+		app.project.summary = { ...app.project.summary!, tests: [{ ...test, changed_since: test.runs[1].record }, ...rest] };
+		expect(said(drawn(app))).toMatch(/Setup changed since Run 2/);
+	});
+
+	it('holds what opens a box while a run is live, with the reason', async () => {
+		const app = await qual();
+		expect(drawn(app)).toMatch(/data-testid="tree-import"[^>]*aria-disabled="false"/);
+		vi.spyOn(app.tests, 'live', 'get').mockReturnValue('random');
+		expect(drawn(app)).toMatch(/data-testid="tree-import"[^>]*aria-disabled="true"[^>]*title="A run is live, and nothing is asked over it\. Files can be imported once it has ended\."/);
 	});
 
 	it('keeps the room of the line that says why nothing opened, so that no row moves as it comes and goes', async () => {
@@ -102,6 +141,8 @@ describe('the run controls', () => {
 		expect(line({ runLine: () => ({ tone: 'warn', text: 'It cannot be read.', again: { label: 'Try Again', act: () => {} } }) })).toMatch(/Not Added\. It cannot be read\. Try Again/);
 		// a store of no project's says nothing
 		expect(line({ testLine: () => null }).trim()).toBe('');
+		// with no project from the service yet, the run still says that it waits
+		expect(line({ testLine: () => null, runLine: () => ({ tone: 'warn', text: 'The analysis service is not answering.' }) })).toMatch(/Not Added\. The analysis service is not answering\./);
 	});
 });
 

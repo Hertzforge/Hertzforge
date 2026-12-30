@@ -21,7 +21,10 @@ export const MOCK_RECENTS = [
 
 export const said = (d: ProjectDetails): string => [d.article, d.part_number && `part number ${d.part_number}`, d.serial_number && `serial number ${d.serial_number}`].filter(Boolean).join(', ');
 
-export const emptyProject = (title = 'Project'): ProjectSummary => ({ title, file: null, units: null, details: { ...NO_DETAILS }, modified: false, objects: [], tests: [], runs: [], links: [], unresolved: [] });
+let openings = 0;
+/** Another project in the place of the one open, or the same file opened again. */
+const opening = (): string => `mock-opened-${++openings}`;
+export const emptyProject = (title = 'Project'): ProjectSummary => ({ title, file: null, opened: opening(), units: null, details: { ...NO_DETAILS }, modified: false, objects: [], tests: [], runs: [], links: [], unresolved: [] });
 
 /** A project as a file of the mock's holds it. */
 interface Stored {
@@ -185,6 +188,8 @@ export class MockProject {
 		if (test.module !== setup.module) throw new MockError('refused', `${test.name} is a ${MODULE_TITLES[test.module as SetupModule]} test, and the setup is for ${MODULE_TITLES[setup.module]}`);
 		const taken = this.taken();
 		const title = MODULE_TITLES[setup.module];
+		const last = test.runs.at(-1)?.record;
+		if (last && test.setup && JSON.stringify(this.setupIn(test.setup)?.config) !== JSON.stringify(setup.config)) test.changed_since = last;
 		test.setup ??= taken(`${title} Setup`);
 		const channels = params.channels as unknown[] | undefined;
 		if (channels) test.table ??= taken(`${title} Channel Table`);
@@ -194,6 +199,7 @@ export class MockProject {
 	}
 
 	private addRun(params: Record<string, unknown>): AddedRun {
+		if (params.opened !== undefined && params.opened !== this.now.opened) throw new MockError('refused', 'The run is of another project than the one open. It was not added', 'other_project');
 		const folder = String(params.path).replace(/\/$/, '');
 		const all = (p: ProjectSummary) => [...(p.tests ?? []).flatMap((t) => t.runs.map((run) => ({ run, test: t.id }))), ...(p.runs ?? []).map((run) => ({ run, test: '' }))];
 		const here = all(this.now).find(({ run }) => run.run_folder === folder);
@@ -216,7 +222,7 @@ export class MockProject {
 		if (told && told.module !== 'series' && told.module !== module) throw new MockError('refused', `${told.name} is a ${MODULE_TITLES[told.module as SetupModule]} test, and the run is of another`);
 		const same = (this.now.tests ?? []).filter((t) => t.module === module);
 		const test = told ?? (same.length === 1 ? same[0] : this.newTest(module, ''));
-		const project = this.change({ objects: [...this.now.objects, ...objects], tests: this.withTest({ ...test, runs: [...test.runs, run] }) });
+		const project = this.change({ objects: [...this.now.objects, ...objects], tests: this.withTest({ ...test, runs: [...test.runs, run], changed_since: undefined }) });
 		return { test: test.id, record: run.record, added: run.objects, left: [], was: 'added', moved: false, made_test: !told && same.length !== 1, by: told ? 'told' : 'module', project };
 	}
 
@@ -261,7 +267,7 @@ export class MockProject {
 			const path = String(params.path);
 			const held = this.files.get(path);
 			if (!held) throw new MockError('not_found', `${path}: the file is not there`);
-			return this.put(structuredClone(held.project));
+			return this.put({ ...structuredClone(held.project), opened: opening() });
 		},
 		'project.save': (params) => {
 			const path = words(params, 'path') || this.now.file;

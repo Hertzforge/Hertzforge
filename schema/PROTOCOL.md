@@ -1168,7 +1168,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.set_details` | `{"details"?,"units"?}` | `{"project"}`: what the project says of its article and its operator (Project Details below) |
 | `project.describe` | `{"paths"}` | `{"files":[{"path","exists","title","changed_unix","size","tests","runs","problem"}...]}`: what each file of a list of recent projects is, read without loading it (Project Details below) |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project","notes"?,"recovery"?}`, `recovery` the copies of work on that file not saved, as `project.recovery` gives them |
-| `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, from the moment it did, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
+| `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","opened","saved_since","said"}...]}`: work not saved when a service or a page ended, from the moment it did, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `opened` the `opened` of the project it is of, '' where it does not say, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
 | `project.recover` | `{"id","action"}` | `{"project"}`: `restore` opens the copy, modified and bound to the file it is of, and what a person did in an agent's copy waits to be confirmed; `discard` removes it |
 | `project.station` | `{"name"}` | `{"name"}`: who is at the station, recorded with every choice and act until it is said again; '' for not named. A person's connection only |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?`, `"full_scale"?`, `"replaces"?` | `{"added":[name...],"project","ask"?,"notes"?}` |
@@ -1214,7 +1214,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
 | `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
 | `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
-| `project.add_run` | `{"path","test"?,"histories"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
+| `project.add_run` | `{"path","test"?,"histories"?,"opened"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
@@ -1565,7 +1565,10 @@ force"). Each issued revision has an object of its
 own, one issued unchanged too. An object's name need not say its revision, since a person may rename
 it; what a screen says of a revision is read here. The offers of `project.seeds` and the `origin` of
 `project.seed` name a revision by the same members; an offer that came with a run has the run's id as
-`of_run`. The project's own summary carries `saved_by`,
+`of_run`. The project's own summary carries `opened`, which names this opening of it: a save, a Save As and a rename keep
+it, and `project.open`, `project.new`, `project.recover` and a service started again give another. A recovery copy's
+`opened` is that of the project it is of. A test's `changed_since` names the record of its last run, where the
+setup it has now is not what that run ran. The summary carries `saved_by`,
 `{"agent","at","steps"}`, where an agent was the last to save its file at this station: the agent,
 when, and which steps are its own, in words.
 An article model's entry carries `refresh_of`, the hash of the model that was measured, when it is a
@@ -2024,7 +2027,8 @@ another (`moved`). With none told, `by` says why it went where it did: `held`, t
 test whose setup was made from it; `run`, the test that holds a run of the same configuration; or
 `module`, a new test named for its module (`made_test`). A run that did not end cleanly is added, and `notes` says
 what it lacks. A test takes the runs of its own module, and a series any. A path that is no run
-folder, and a folder that cannot be converted, are refused in words with nothing changed.
+folder, and a folder that cannot be converted, are refused in words with nothing changed. With `opened`, the
+`opened` of the summary of the project the run is of, it is `refused` with `reason` `other_project` where another is open by then.
 `project.progress` is published as for an import, and what an import holds by reference is held so here.
 
 `histories` says whether the run's time histories come in with the rest. They are converted to a file in the run

@@ -13,7 +13,7 @@ from hertzforge.core import project_tests
 from hertzforge.core.progress import Cancelled
 
 from . import projects
-from .protocol import ProtocolError, bad_request, core_refusals
+from .protocol import ProtocolError, bad_request, core_refusals, refused
 
 
 def listed(project: Any, run_folders: Mapping[str, str]) -> dict[str, list[dict[str, Any]]]:
@@ -21,9 +21,18 @@ def listed(project: Any, run_folders: Mapping[str, str]) -> dict[str, list[dict[
     tests, loose = project_tests.all_of(project)
     return {'tests': [{**{key: test[key] for key in ('id', 'name', 'module', 'kept', 'setup',
                                                      'table')},
+                       **_since(project, test),
                        'runs': [_run(project, run, run_folders) for run in test['runs']]}
                       for test in tests],
             'runs': [_run(project, run, run_folders) for run in loose]}
+
+
+def _since(project: Any, test: Mapping[str, Any]) -> dict[str, str]:
+    """The last run of a test, where the setup the test has now is not what it ran."""
+    if not test['setup'] or not test['runs']:
+        return {}
+    last = test['runs'][-1]['record']
+    return {} if project_tests.ran(project, test, last) else {'changed_since': last}
 
 
 def _run(project: Any, run: Mapping[str, Any], run_folders: Mapping[str, str]) -> dict[str, Any]:
@@ -162,6 +171,9 @@ def add_run(state: projects.OpenProject | None, params: Mapping[str, Any],
 
     method = 'project.add_run'
     state = projects._open(state, method)
+    if params.get('opened') not in (None, state.opened):
+        raise refused('The run is of another project than the one open. It was not added',
+                      'other_project')
     path, test = projects._path(params, method), _test(params, method, needed=False)
     histories = params.get('histories', 'auto')
     if histories not in ('auto', 'all', 'none'):

@@ -168,6 +168,40 @@ def test_a_test_is_made_applied_run_renamed_and_removed(tmp_path, validate):
     assert os.path.isfile(os.path.join(folder, 'run.json'))
 
 
+def test_an_opening_of_a_project_is_named_and_only_it_takes_a_run_of_it(tmp_path, validate):
+    folder, client = golden(tmp_path), Client(Project('Alpha'))
+    first = client.ask('project.new', title='Alpha', folder=str(tmp_path / 'p')).result['project']
+    validate(first, 'project')
+    names = {first['opened']}
+    for method, params in (('project.retitle', {'title': 'Alpha B'}), ('project.save', {}),
+                           ('project.save', {'path': str(tmp_path / 'p' / 'C.hforge')})):
+        names.add(client.ask(method, **params).result['project']['opened'])
+    assert names == {first['opened']}
+    again = client.ask('project.open', path=str(tmp_path / 'p' / 'C.hforge')).result['project']
+    beta = client.ask('project.new', title='Beta').result['project']
+    assert len({first['opened'], again['opened'], beta['opened']}) == 3
+    refused = client.ask('project.add_run', path=folder, opened=again['opened'])
+    assert (refused.error['reason'], client.ask('project.new_test', module='random')
+            .result['project']['objects']) == ('other_project', [])
+    assert client.ask('project.add_run', path=folder, opened=beta['opened']).result['was'] == 'added'
+
+
+def test_a_setup_changed_since_the_last_run_says_which_run(tmp_path, validate):
+    folder, client = golden(tmp_path), Client(Project('T'))
+    setup = setup_of(folder).as_dict()
+    test = client.ask('project.apply_setup', setup=setup).result['test']
+    added = client.ask('project.add_run', path=folder).result
+    assert 'changed_since' not in added['project']['tests'][0]
+    # who ran it and what for is the run's own, and no change of the setup
+    told = {**setup, 'config': {**setup['config'], 'operator': 'Another', 'notes': 'Again'}}
+    same = client.ask('project.apply_setup', test=test, setup=told).result['project']['tests'][0]
+    assert 'changed_since' not in same
+    new = {**setup, 'config': {**setup['config'], 'sample_rate_hz': 1.0}}
+    changed = client.ask('project.apply_setup', test=test, setup=new).result['project']
+    validate(changed, 'project')
+    assert changed['tests'][0]['changed_since'] == added['record']
+
+
 @pytest.mark.parametrize('method, params, words', [
     ('project.new_test', {'module': 'shaker'}, 'a test is of one of'),
     ('project.new_test', {'module': 'random', 'name': ' '}, 'is a name, not empty'),

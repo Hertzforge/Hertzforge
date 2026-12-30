@@ -2113,6 +2113,8 @@ export interface Recovery {
 	file: string;
 	/** When the copy was written, as the service writes a time: "2026-03-04 12:02 UTC". */
 	at: string;
+	/** Which opening of a project it is of (`ProjectSummary.opened`); blank where it does not say. */
+	opened?: string;
 	/** The agent whose changes it holds; blank for a person's work. */
 	agent?: string;
 	/** The person whose work it is, where they gave a name. */
@@ -2425,7 +2427,7 @@ export class ProjectState {
 		const empty = this.empty;
 		const opens = files.find((file) => opensOnDrop(file.name, empty)) ?? null;
 		if (opens) {
-			if (this.summary?.modified && !(await askToReplace(this.summary.title, opens.name))) return;
+			if (this.summary?.modified && (this.askedOver('Another project can be opened in its place') || !(await askToReplace(this.summary.title, opens.name)))) return;
 			if (!(await this.received(opens, 'Opening', 'project.open'))) return;
 		}
 		for (const file of files) {
@@ -2478,7 +2480,7 @@ export class ProjectState {
 	/** Open a project file in place of the project; false when the person keeps working instead. */
 	async open(path: string): Promise<boolean> {
 		if (this.heldUp()) return false;
-		if (this.summary?.modified && !(await askToReplace(this.summary.title, baseName(path)))) return false;
+		if (this.summary?.modified && (this.askedOver('Another project can be opened in its place') || !(await askToReplace(this.summary.title, baseName(path))))) return false;
 		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
 		if (ok) {
 			this.lost = null;
@@ -2493,7 +2495,7 @@ export class ProjectState {
 	 * The run a folder holds, into the project that is open, an empty one too: a run never takes the
 	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
-	async addRun(path: string, more: { test?: string; histories?: 'all' } = {}): Promise<AddedRun> {
+	async addRun(path: string, more: { test?: string; histories?: 'all'; opened?: string } = {}): Promise<AddedRun> {
 		await this.here('project.add_run');
 		const mine = this.busy === null;
 		if (mine) {
@@ -2650,12 +2652,14 @@ export class ProjectState {
 	async restore(id: string): Promise<boolean> {
 		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
-		const agent = this.recovery.find((copy) => copy.id === id)?.agent || null;
+		const copy = this.recovery.find((each) => each.id === id);
+		const agent = copy?.agent || null;
 		const ok = await this.call('Restoring the work', 'project.recover', { id, action: 'restore' });
 		if (ok) {
 			this.fromAgent = agent;
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
 			this.lost = null;
+			this.app.projectTests?.restored(copy?.opened);
 			this.pastLanding();
 		}
 		return ok;
@@ -2664,6 +2668,7 @@ export class ProjectState {
 	/** Let a copy go for good. */
 	async discardRecovery(id: string): Promise<void> {
 		const copy = this.recovery.find((each) => each.id === id);
+		if (copy && this.askedOver('The copy can be discarded')) return;
 		if (copy && !(await askFirst(`The copy of ${copy.title} holds work that was not saved. Discarding it cannot be undone.`, 'Discard', 'Discard the Copy?'))) return;
 		try {
 			await this.app.analysis.request('project.recover', { id, action: 'discard' });
@@ -2688,6 +2693,17 @@ export class ProjectState {
 	/** Whether nobody has named the project: it has no title and no file. */
 	get unnamed(): boolean {
 		return !!this.summary && projectName(this.summary.title, this.summary.file) === 'Project';
+	}
+
+	/** Why an act that asks something first is not done while a run is live. */
+	overLive(then: string): string {
+		return `A run is live, and nothing is asked over it. ${then} once it has ended.`;
+	}
+	/** Whether a question would stand over a live run: it is not asked, and the act is held with why. */
+	private askedOver(then: string): boolean {
+		if (!this.app.tests.live) return false;
+		this.error = this.overLive(then);
+		return true;
 	}
 
 	/** Show one of the project's forms, unless a run is live: nothing is asked over one. */
@@ -2906,7 +2922,7 @@ export class ProjectState {
 	}
 
 	private async mayDiscard(): Promise<boolean> {
-		return !this.summary?.modified || (await discardUnsaved(this.summary.title));
+		return !this.summary?.modified || (!this.askedOver('Another project can take its place') && (await discardUnsaved(this.summary.title)));
 	}
 
 	/** The project's own name typed over on its row. */
@@ -3252,7 +3268,7 @@ export class ProjectState {
 
 	/** Whether an act was done; one that was refused says why in the app's box, for the tree's own line may be scrolled away. */
 	private said(title: string, done: boolean): boolean {
-		if (!done && this.error && tell(title, this.error)) this.error = null;
+		if (!done && this.error && !this.app.tests.live && tell(title, this.error)) this.error = null;
 		return done;
 	}
 
@@ -3274,7 +3290,7 @@ export class ProjectState {
 			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
 		}
 		const question = deletionQuestion(names, rests, unsure, what);
-		return question === null || askFirst(question, 'Delete');
+		return question === null || (!this.askedOver('It can be deleted') && askFirst(question, 'Delete'));
 	}
 
 	/** Delete sub-items by index: records, modes, channels or photos (`project.delete_parts`). */
@@ -3366,7 +3382,7 @@ export class ProjectState {
 		try {
 			return await send({});
 		} catch (err) {
-			if (!(err instanceof RequestError) || ![err.code, err.reason].includes('voids_signature') || !(await askFirst(err.message, 'Go On'))) throw err;
+			if (!(err instanceof RequestError) || ![err.code, err.reason].includes('voids_signature') || this.app.tests.live || !(await askFirst(err.message, 'Go On'))) throw err;
 			return send({ void_signatures: true });
 		}
 	}
@@ -4053,7 +4069,10 @@ export class AppState {
 		this.mimoMixedViews.watch();
 		this.mimoTwrViews.watch();
 		this.playbackViews.watch();
-		if (!this.config.popout) this.project.expect();
+		if (!this.config.popout) {
+			this.project.expect();
+			this.projectTests.watch();
+		}
 		this.analysis.connect();
 		if (this.config.control) this.control.connect();
 	}

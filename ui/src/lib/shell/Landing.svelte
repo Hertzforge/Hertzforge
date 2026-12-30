@@ -8,6 +8,7 @@
 	import type { Recent } from '$lib/project/recent';
 	import { folderOf, holdsWords, whenSaid } from '$lib/project/recent';
 	import { refusal } from '$lib/project/FileBar.svelte';
+	import HeldRuns from '$lib/project/HeldRuns.svelte';
 	import KeptWork from '$lib/project/KeptWork.svelte';
 	import ProjectForm from '$lib/project/ProjectForm.svelte';
 	import { trapFocus } from './trapFocus';
@@ -77,6 +78,7 @@
 		{/if}
 
 		{#if ready}<KeptWork {app} card />{/if}
+		<HeldRuns {app} landing />
 
 		<div class="plain">
 			<button class="btn ghost sm" data-testid="landing-unnamed" onclick={() => { p.closeForm(); app.landing.leave(); }}>Start Without a Name</button>

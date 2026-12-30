@@ -79,6 +79,15 @@ def test_a_place_that_cannot_be_written_is_refused_and_leaves_nothing(tmp_path):
         project_files.new({'title': 'Bench', 'folder': str(tmp_path / 'file' / 'a')})
 
 
+@pytest.mark.parametrize('title', ['N' * 300, 'N' * 249])
+def test_a_name_too_long_for_the_disk_says_the_name_is(tmp_path, title):
+    with pytest.raises(ProtocolError, match='is too long for this disk. Give the project a shorter '
+                                            'name') as said:
+        project_files.new({'title': title, 'folder': str(tmp_path / 'made')})
+    assert said.value.reason == 'name_too_long'
+    assert os.listdir(tmp_path) == []
+
+
 def test_folders_made_for_a_save_that_failed_are_taken_away(tmp_path, monkeypatch):
     def full(*_args, **_kwargs):
         raise OSError(28, 'No space left on device')

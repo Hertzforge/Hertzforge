@@ -6,9 +6,12 @@
  * - Apply Setup saves the setup and the channel table there (`project.apply_setup`), once the control
  *   service has taken them. Nothing here is waited for: a save that failed is said, and the setup is
  *   applied all the same.
- * - A run this window started or steered is noted from arm on, and added to the project when it has
- *   ended (`project.add_run`), once, in the test it ran in. While the analysis service is away it
- *   waits in a list the page keeps through a reload. The project is not saved by any of this.
+ * - A run belongs to the project that was open in the window that started it, for good: by which
+ *   opening of a project that is (`ProjectSummary.opened`), and by its file. It is noted from its
+ *   start, in a list every window of this browser reads, and added when it has ended
+ *   (`project.add_run`): by the window that started it, or where that one is gone, by the next that
+ *   has the project open. No other project gets it unless a person says so there (`again`), and
+ *   until then it is said where it waits (`held`). The project is not saved by any of this.
  */
 import type { TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { workspaceForRun } from '$lib/acquire/runOpen.svelte';
@@ -37,29 +40,49 @@ const WAITING = 'hertzforge.runs.waiting.v1';
 const SAVED = 'hertzforge.tests.saved.v1';
 /** As many tests as are remembered by what was last saved in them. */
 const REMEMBERED = 60;
-/** How long a run's folder is given to be finished once its run has ended, and how often it is asked for. */
+/** How long a run's folder is given to be finished before the run is added as it is, and how often it is asked for. */
 const FINISH_MS = 20_000;
 const ASK_MS = 250;
+/** How often the runs that wait are looked over: whether the window that started one is gone, and whether a folder is finished by now. */
+const LOOK_MS = 3_000;
+const LOCK = 'hertzforge.page.';
 
-/** The project a run was made in, for a run that waits: it goes into no other by itself. */
+/** The project a run was started in. A save under another name, and a rename, change what it is called. */
 interface Home {
+	/** Which opening of it (`ProjectSummary.opened`); blank where the service does not say. */
+	opened: string;
 	file: string | null;
 	title: string;
 }
 
-/** A run this window saw live, until the project has it. */
+/** A run from its start until its project has it. */
 export interface WaitingRun {
 	folder: string;
 	screen: TestTypeId;
 	module: TestModule;
 	/** The test on screen as it ran; null leaves the place to the service. */
 	test: string | null;
-	home: Home;
-	/** The page that saw it. */
+	/** Null where its project is not known: this window had none yet, or did not start the run. */
+	home: Home | null;
+	/** The page that started it; blank where that was none of this browser's. */
 	page: string;
+	/** The control service it ran on: another one's screens say nothing of it. */
+	at: string;
 	/** `live` until it ends; `waiting` for the service, or for its own project; `refused` until it is tried again. */
 	state: 'live' | 'waiting' | 'refused';
 	why?: string;
+	/** It was added before its folder was finished, and is added again once it is. */
+	early?: boolean;
+}
+
+/** The pages of this browser that are open, by the lock each holds; null where the browser does not say. */
+async function pagesOpen(): Promise<string[] | null> {
+	try {
+		const { held } = await navigator.locks.query();
+		return (held ?? []).flatMap(({ name }) => (name?.startsWith(LOCK) ? [name.slice(LOCK.length)] : []));
+	} catch {
+		return null;
+	}
 }
 
 /** What of a test's store is read to see a run come and go. */
@@ -98,6 +121,8 @@ function storageNow(): Storage | null {
 	}
 }
 
+const NOT_FINISHED = 'Its folder is not finished yet. How it ended is put right here once it is.';
+
 export interface ProjectTestsOptions {
 	storage?: Storage | null;
 	page?: string;
@@ -106,6 +131,7 @@ export interface ProjectTestsOptions {
 	keyOf?: (app: AppState, module: SetupModule) => string;
 	confirm?: typeof confirmFirst;
 	pause?: (ms: number) => Promise<void>;
+	pages?: () => Promise<string[] | null>;
 }
 
 export class ProjectTests implements RunInProject {
@@ -130,6 +156,20 @@ export class ProjectTests implements RunInProject {
 	private readonly keyOf: (app: AppState, module: SetupModule) => string;
 	private readonly confirm: typeof confirmFirst;
 	private readonly pause: (ms: number) => Promise<void>;
+	private readonly pages: () => Promise<string[] | null>;
+	/** The pages open when it was last asked; undefined until it was. A browser that does not say leaves none: a run added twice is held once. */
+	private there = $state.raw<string[] | undefined>(undefined);
+	/** Whether this window had control as the run on each screen began: only then did it start it. */
+	private started: Partial<Record<TestTypeId, boolean>> = {};
+	/** The list as it was last read or written. */
+	private raw: string | null = null;
+	/** Storage took no write: the list lasts as long as the page. */
+	private kept = true;
+	/** The project as it was when the service last would not have something in it: it is not asked again until that changes. */
+	private stuck = $state.raw<ProjectSummary | null>(null);
+	/** A series that was loaded and has no test yet. */
+	private seriesOwed = $state<string | null>(null);
+	private looking = false;
 	/** One change of the project at a time, in the order they were asked for. */
 	private last: Promise<unknown> = Promise.resolve();
 	private owed = new Map<SetupModule, Owed>();
@@ -144,10 +184,19 @@ export class ProjectTests implements RunInProject {
 		this.keyOf = options.keyOf ?? ((of, module) => hostFor(of, module).key());
 		this.confirm = options.confirm ?? confirmFirst;
 		this.pause = options.pause ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+		this.pages = options.pages ?? pagesOpen;
 		this.places = this.read<Partial<Record<TestModule, string>>>(PLACES, {});
 		this.saved = this.read<Record<string, string>>(SAVED, {});
-		this.waiting = this.stored();
+		this.sync();
 		setRunInProject(this);
+	}
+
+	/** From the window's start: what another window does with the list is seen here, and this page can be seen to be open. */
+	watch(): void {
+		if (!this.storage || typeof window === 'undefined') return;
+		window.addEventListener('storage', (e) => e.key === WAITING && this.sync());
+		void globalThis.navigator?.locks?.request(LOCK + this.page, () => new Promise<void>(() => {})).catch(() => {});
+		setInterval(() => void this.look(), LOOK_MS);
 	}
 
 	private read<T>(key: string, none: T): T {
@@ -164,17 +213,33 @@ export class ProjectTests implements RunInProject {
 			/* storage refused: it lasts as long as the page */
 		}
 	}
-	/** The list is every window's, and each writes only what it saw: another's runs stay as they are, but for one this window took over or was done with. */
-	private setWaiting(next: WaitingRun[]): void {
-		const gone = this.waiting.filter((was) => !next.some((r) => r.folder === was.folder)).map((r) => r.folder);
-		const mine = next.filter((r) => r.page === this.page);
-		const others = this.stored().filter((r) => r.page !== this.page && !gone.includes(r.folder) && !mine.some((m) => m.folder === r.folder));
-		this.waiting = next;
-		this.write(WAITING, [...others, ...mine]);
+	/** The list as it is in the storage every window shares. */
+	private sync(): WaitingRun[] {
+		if (!this.storage || !this.kept) return this.waiting;
+		const raw = this.storage.getItem(WAITING);
+		if (raw === this.raw) return this.waiting;
+		this.raw = raw;
+		const held = this.read<WaitingRun[]>(WAITING, []);
+		this.waiting = Array.isArray(held) ? held.filter((r) => r && typeof r.folder === 'string' && typeof r.at === 'string') : [];
+		return this.waiting;
 	}
-	private stored(): WaitingRun[] {
-		const kept = this.read<WaitingRun[]>(WAITING, []);
-		return Array.isArray(kept) ? kept.filter((r) => r && typeof r.folder === 'string' && !!r.home) : [];
+	/** Change the list as it is now, whichever window wrote it last. */
+	private change(edit: (all: WaitingRun[]) => WaitingRun[]): void {
+		const was = this.sync();
+		const next = edit(was);
+		if (next === was || (next.length === was.length && next.every((r, i) => r === was[i]))) return;
+		this.waiting = next;
+		if (!this.storage || !this.kept) return;
+		const raw = JSON.stringify(next);
+		try {
+			this.storage.setItem(WAITING, raw);
+			this.raw = raw;
+		} catch {
+			this.kept = false;
+		}
+	}
+	private set(folder: string, to: Partial<WaitingRun>): void {
+		this.change((all) => all.map((r) => (r.folder === folder ? { ...r, ...to } : r)));
 	}
 
 	private get summary(): ProjectSummary | null {
@@ -289,82 +354,126 @@ export class ProjectTests implements RunInProject {
 		this.tellSetup(module, { tone: 'warn', text: 'The setup is applied. It is not in the project yet: the analysis service is not answering. It is saved there once the service is back, while this page stays up.' });
 	}
 
-	/** A series was loaded: the test of its own that its runs go to, made where the project has none of its name. */
+	/** A series was loaded: the test of its own that its runs go to, made where the project has none of its name, as soon as it can be. */
 	async seriesLoaded(name: string | null): Promise<void> {
+		this.seriesOwed = name;
 		if (!name) return;
-		await this.inTurn(async () => {
-			const here = this.all.find((t) => t.module === 'series' && t.name === name);
-			if (here) return this.place('series', here.id);
-			try {
-				await this.make('series', name);
-				this.tellSetup('series', null);
-			} catch (err) {
-				this.tellSetup('series', { tone: 'warn', text: `The series is loaded. The project has no test for it yet: ${said(err)}` });
-			}
-		});
+		this.stuck = null;
+		if (!this.ready) this.tellSetup('series', { tone: 'warn', text: 'The series is loaded. The project has no test for it yet: the analysis service is not answering. It gets one once the service is back.' });
+		await this.settle();
+	}
+	private async makeSeries(name: string): Promise<void> {
+		const here = this.all.find((t) => t.module === 'series' && t.name === name);
+		try {
+			if (here) this.place('series', here.id);
+			else await this.make('series', name);
+			this.seriesOwed = null;
+			this.tellSetup('series', null);
+		} catch (err) {
+			this.stuck = this.summary;
+			this.tellSetup('series', { tone: 'warn', text: `The series is loaded. The project has no test for it yet: ${said(err)}` });
+		}
 	}
 
 	// ---- runs that end ------------------------------------------------------------------------
 
-	/** A run is this window's to add while it holds the station's control, or where nobody does and the window saw it. */
-	private isMine(run: WaitingRun): boolean {
-		const { acquire } = this.app;
-		return acquire.isController || (run.page === this.page && !acquire.session?.controller?.present);
+	private get station(): string {
+		return this.app.config.controlUrl;
 	}
 
 	/**
-	 * Look over every test's run: one that is live is noted by the window that holds control, and one
-	 * that has ended goes to the project. Called whenever a run, the control or the project changes.
+	 * Look over every test's run: one that this window started is noted with the project open now, and
+	 * one that has ended is ready to be added. Called whenever a run, the control or the project changes.
 	 */
 	see(): void {
-		const inControl = this.app.acquire.isController;
-		const home = this.summary ? this.home : null;
-		let next = this.waiting;
-		for (const [screen, store] of Object.entries(this.app.runs) as [TestTypeId, RunSeen][]) {
-			const run = store.run;
-			// a store that has not heard from the control service says nothing of its run
-			if (!run) continue;
-			const live = store.isLive ? (run.record?.folder ?? null) : null;
-			next = next.flatMap((r) => {
-				if (r.state !== 'live' || r.screen !== screen) return [r];
-				if (store.isLive && (!live || sameFolder(live, r.folder))) {
-					// the project it ends in is the one it goes to, by whatever name that was saved meanwhile
-					const test = r.test ?? this.at(r.module)?.id ?? null;
-					return [home && (home.file !== r.home.file || home.title !== r.home.title || test !== r.test) ? { ...r, home, test } : r];
-				}
-				// another window has the station by now, and adds it
-				if (!this.isMine(r)) return r.page === this.page ? [] : [r];
-				return [{ ...r, page: this.page, home: home ?? r.home, state: 'waiting' as const }];
-			});
-			if (!live || !inControl || next.some((r) => sameFolder(r.folder, live))) continue;
-			const module = screen === 'mimo_random' && this.app.series.underWay ? 'series' : moduleOf(screen);
-			next = [...next, { folder: live, screen, module, test: this.at(module)?.id ?? null, home: this.home, page: this.page, state: 'live' }];
-		}
-		if (next.length === this.waiting.length && next.every((r, i) => r === this.waiting[i])) return;
-		const ended = next.some((r) => r.state === 'waiting' && this.waiting.some((was) => was.folder === r.folder && was.state === 'live'));
-		this.setWaiting(next);
+		const { isController } = this.app.acquire;
+		const now = this.home;
+		const ended: string[] = [];
+		this.change((all) => {
+			let next = now ? all.map((r) => this.followed(r, now)) : all;
+			for (const [screen, store] of Object.entries(this.app.runs) as [TestTypeId, RunSeen][]) {
+				const run = store.run;
+				// a store that has not heard from the control service says nothing of its run
+				if (!run) continue;
+				if (store.isLive) this.started[screen] ??= isController;
+				else delete this.started[screen];
+				const live = store.isLive ? (run.record?.folder ?? null) : null;
+				next = next.map((r) => {
+					if (r.state !== 'live' || r.screen !== screen || r.at !== this.station || (store.isLive && (!live || sameFolder(live, r.folder)))) return r;
+					ended.push(r.folder);
+					return { ...r, state: 'waiting' as const };
+				});
+				const mine = !!this.started[screen];
+				// one that is no window's here is noted once this one has it to end, and asked about then
+				if (!live || (!mine && !isController) || next.some((r) => sameFolder(r.folder, live))) continue;
+				const module = screen === 'mimo_random' && this.app.series.underWay ? 'series' : moduleOf(screen);
+				next = [...next, { folder: live, screen, module, test: mine ? (this.at(module)?.id ?? null) : null, home: mine ? now : null, page: mine ? this.page : '', at: this.station, state: 'live' }];
+			}
+			return next;
+		});
 		// the project is named once its first run is in it: the run is what it would be named for
-		if (ended) void this.settle().then(() => this.app.project.runEnded());
+		if (this.waiting.some((r) => ended.includes(r.folder) && r.page === this.page && this.inHome(r))) void this.settle().then(() => this.app.project.runEnded());
+		else if (ended.length) void this.settle();
 	}
 
-	private get home(): Home {
-		return { file: this.summary?.file ?? null, title: this.summary?.title ?? '' };
+	private get home(): Home | null {
+		const p = this.summary;
+		return p && { opened: p.opened ?? '', file: p.file, title: p.title };
 	}
-	/** The project open now is the one the run was made in: its file, or while it had none, one that has none or its name. */
+	/** The run with its project as it is called now, and with the test it is in. */
+	private followed(r: WaitingRun, now: Home): WaitingRun {
+		const mine = r.page === this.page;
+		let home = r.home;
+		// the first project this window has is the one its run was started in
+		if (!home && mine) home = now;
+		else if (home && this.isOpenAs(home, now) && (home.opened === now.opened || mine || this.isGone(r))) home = { opened: now.opened, file: now.file ?? home.file, title: now.title };
+		if (!home) return r;
+		const test = r.test ?? (mine && r.state === 'live' && this.isOpenAs(home, now) ? (this.at(r.module)?.id ?? null) : null);
+		const same = r.home && r.home.opened === home.opened && r.home.file === home.file && r.home.title === home.title;
+		return same && test === r.test ? r : { ...r, home, test };
+	}
+	/** The project open now is the one a run was started in: that opening of it, or its file opened again. */
+	private isOpenAs(home: Home, now: Home): boolean {
+		return (home.opened !== '' && home.opened === now.opened) || (home.file !== null && home.file === now.file);
+	}
 	private inHome(run: WaitingRun): boolean {
 		const now = this.home;
-		return run.home.file ? run.home.file === now.file : !now.file || now.title === run.home.title;
+		return !!run.home && !!now && this.isOpenAs(run.home, now);
 	}
-	/** The runs that wait here to be asked about: refused, or made in a project that is not the one open. */
+	/** The page that started it is open no more. */
+	private isGone(run: WaitingRun): boolean {
+		return !!this.there && !this.there.includes(run.page);
+	}
+	/** A run is added by the window that started it, whoever ended it, and by another only once that one is gone. */
+	private isMine(run: WaitingRun): boolean {
+		return run.page === this.page || this.isGone(run);
+	}
+	/** A project was restored from the copy kept of the opening `was`: what ran in that one ran in it. */
+	restored(was: string | undefined): void {
+		const now = this.home;
+		if (was && now) this.change((all) => all.map((r) => (r.home?.opened === was ? { ...r, home: { ...now, file: now.file ?? r.home.file } } : r)));
+	}
+
+	/** What a person is told of here: runs that were refused, that are not in the project whole, or that wait for another project. */
 	get held(): WaitingRun[] {
-		return this.waiting.filter((r) => r.state !== 'live' && this.adding !== r.folder && this.whyWaits(r) !== null);
+		return this.waiting.filter((r) => this.adding !== r.folder && (r.state === 'live' ? !!r.home && !this.inHome(r) : this.whyWaits(r) !== null));
+	}
+	/** The run waits for a project that is not the one open now. */
+	isAway(run: WaitingRun): boolean {
+		return !!run.home && !!this.summary && !this.inHome(run);
+	}
+	/** What a run's project is called, in a line. */
+	homeSaid(run: WaitingRun): string {
+		const name = run.home ? projectName(run.home.title, run.home.file) : '';
+		return !name || name === 'Project' ? 'a project with no name' : name;
 	}
 	/** Why a run that ended is not in the project, or null where it is on its way. */
 	whyWaits(run: WaitingRun): string | null {
-		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
 		if (!this.app.analysis.isOpen) return 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.';
-		if (this.summary && !this.inHome(run)) return `It was run in ${projectName(run.home.title, run.home.file)}, which is not the project open now. The run is safe in its folder.`;
-		return null;
+		if (!run.home) return this.summary && run.page !== this.page ? 'It was not started from a window here, so its project is not known. The run is safe in its folder.' : null;
+		if (this.summary && !this.inHome(run)) return `It was made in ${this.homeSaid(run)}, which is not the project open now, and waits for it. The run is safe in its folder.`;
+		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
+		return run.early ? NOT_FINISHED : null;
 	}
 	private get ready(): boolean {
 		// a connection has a blank project of its own until this page has its project back on it: what is sent before that goes with the blank one
@@ -377,6 +486,15 @@ export class ProjectTests implements RunInProject {
 		return turn;
 	}
 
+	/** Whether a run that ended can go into the project now. */
+	private goes(run: WaitingRun): boolean {
+		return run.state === 'waiting' && !run.early && this.inHome(run) && this.isMine(run);
+	}
+	/** Nothing else is being done with the project, and it is not the one the service would not have it in. */
+	private get free(): boolean {
+		return this.ready && this.app.project.busy === null && this.stuck !== this.summary;
+	}
+
 	/** What waits is sent, in order: setups before runs, so that a run finds its test. */
 	settle(): Promise<void> {
 		return this.inTurn(async () => {
@@ -384,64 +502,105 @@ export class ProjectTests implements RunInProject {
 				if (!this.ready) this.tellAway(owed.module);
 				else await this.saveSetup(owed);
 			}
-			// what another window has done with meanwhile is not this one's any more
-			const stored = this.stored();
-			if (this.storage) this.waiting = this.waiting.filter((r) => r.page === this.page || stored.some((each) => each.folder === r.folder));
-			for (const run of this.waiting) {
-				if (run.state !== 'waiting') continue;
-				if (!this.ready || this.app.project.busy !== null) continue;
-				// one another page saw is that page's to add, unless this one has the station
-				if (run.page !== this.page && !this.app.acquire.isController) continue;
-				if (this.inHome(run)) await this.add(run);
+			if (this.seriesOwed && this.free) await this.makeSeries(this.seriesOwed);
+			// what another window has done with meanwhile is not there any more
+			for (const { folder } of this.sync()) {
+				const run = this.waiting.find((r) => r.folder === folder);
+				if (run && this.free && this.goes(run)) await this.add(run);
 			}
 		});
 	}
 
 	/** Whether anything waits that can go now: what the shell calls `settle` by when the service is back. */
 	get due(): boolean {
-		return this.ready && this.app.project.busy === null && this.adding === null && (this.owed.size > 0 || this.waiting.some((r) => r.state === 'waiting' && this.inHome(r) && (r.page === this.page || this.app.acquire.isController)));
+		return this.adding === null && this.free && (this.owed.size > 0 || this.seriesOwed !== null || this.waiting.some((r) => this.goes(r)));
+	}
+
+	/** Look the list over: a run whose window is gone is this one's to add, and one that was added before its folder was finished is added again once it is. */
+	async look(): Promise<void> {
+		if (this.looking || !this.sync().length) return;
+		this.looking = true;
+		try {
+			if (this.waiting.some((r) => r.page !== this.page)) {
+				const there = (await this.pages()) ?? [];
+				if (there.join() !== this.there?.join()) this.there = there;
+			}
+			this.see();
+			await this.settle();
+			await this.inTurn(async () => {
+				for (const run of this.waiting) {
+					if (!this.free || !this.inHome(run) || !this.isMine(run)) continue;
+					// a station no window here is on tells of no end: the folder does
+					const unseen = run.state === 'live' && run.at !== this.station && run.page !== this.page;
+					if (!(run.state === 'waiting' && run.early) && !unseen) continue;
+					if (await this.isFinished(run.folder)) await this.add(run);
+				}
+			});
+		} catch (err) {
+			if (!isAway(err)) throw err;
+		} finally {
+			this.looking = false;
+		}
 	}
 
 	/**
-	 * Return once the folder of a run that ended says so. The control service tells of the end first and
+	 * Whether the folder of a run that ended says so. The control service tells of the end first and
 	 * then finishes the files, and a run read in between is one that did not end. The dry run of a
-	 * deletion is how the services tell it: it deletes nothing. A folder that never says it, or that
-	 * cannot be asked about, is added as it is, and says so itself.
+	 * deletion is how the services tell it: it deletes nothing. A folder that cannot be asked about is
+	 * taken as it is, and says so itself.
 	 */
-	private async finished(folder: string): Promise<void> {
-		for (let waited = 0; waited < FINISH_MS; waited += ASK_MS) {
-			try {
-				const { complete } = await this.app.analysis.request<{ complete?: boolean }>('runs.delete', { folder, dry_run: true, not_live: true });
-				if (complete !== false) return;
-			} catch (err) {
-				if (isAway(err)) throw err;
-				return;
-			}
-			await this.pause(ASK_MS);
+	private async isFinished(folder: string): Promise<boolean> {
+		try {
+			return (await this.app.analysis.request<{ complete?: boolean }>('runs.delete', { folder, dry_run: true, not_live: true })).complete !== false;
+		} catch (err) {
+			if (isAway(err)) throw err;
+			return true;
 		}
 	}
+	/** Return once it is finished, or false after a while. */
+	private async finished(folder: string): Promise<boolean> {
+		for (let waited = 0; waited < FINISH_MS; waited += ASK_MS) {
+			if (await this.isFinished(folder)) return true;
+			await this.pause(ASK_MS);
+		}
+		return false;
+	}
 
-	private async add(run: WaitingRun): Promise<void> {
-		const { folder } = run;
+	private async add({ folder }: WaitingRun): Promise<void> {
 		this.adding = folder;
-		const id = run.test ?? this.at(run.module)?.id;
-		const test = this.all.find((t) => t.id === id);
 		try {
-			await this.finished(folder);
-			// the connection may have broken meanwhile, and be back with a project of its own: `due` calls again
-			if (!this.ready || !this.inHome(run)) return;
-			const res = await this.app.project.addRun(folder, test ? { test: test.id } : {});
-			this.dropped(folder);
+			const whole = await this.finished(folder);
+			// the project may be another by now, or the run done with: `due` calls again where it still waits
+			const run = this.waiting.find((r) => r.folder === folder);
+			if (!run || !this.ready || this.app.project.busy !== null || !this.inHome(run)) return;
+			// it was added as it is, and nothing is new
+			if (run.early && !whole) return;
+			const id = run.test ?? this.at(run.module)?.id;
+			const test = this.all.find((t) => t.id === id);
+			const res = await this.app.project.addRun(folder, { ...(test ? { test: test.id } : {}), ...this.openedNow });
+			this.taken(folder, whole);
 			const module = this.all.find((t) => t.id === res.test)?.module;
 			if (module && isTestModule(module) && !this.at(module)) this.place(module, res.test);
-			this.added = { ...this.added, [folder]: this.addedSaid(res) };
+			this.added = { ...this.added, [folder]: `${this.addedSaid(res)}${whole ? '' : ` ${NOT_FINISHED}`}` };
 			this.told();
 		} catch (err) {
 			// a service that went away meanwhile: the run waits for it
-			if (!isAway(err)) this.setWaiting(this.waiting.map((r) => (r.folder === folder ? { ...r, state: 'refused' as const, why: said(err) } : r)));
+			if (isAway(err)) return;
+			// the service has another project open than this page knows of
+			if (err instanceof RequestError && err.reason === 'other_project') this.stuck = this.summary;
+			else this.set(folder, { state: 'refused', why: said(err) });
 		} finally {
 			this.adding = null;
 		}
+	}
+	/** The project a request is for, so that the service puts nothing into another. */
+	private get openedNow(): { opened?: string } {
+		return this.summary?.opened ? { opened: this.summary.opened } : {};
+	}
+	/** The project has the run: the list keeps it only while its folder is not finished. */
+	private taken(folder: string, whole: boolean): void {
+		if (whole) this.dropped(folder);
+		else this.set(folder, { state: 'waiting', early: true, page: this.page });
 	}
 
 	private addedSaid(res: AddedRun): string {
@@ -453,7 +612,7 @@ export class ProjectTests implements RunInProject {
 	}
 
 	private dropped(folder: string): void {
-		this.setWaiting(this.waiting.filter((r) => !sameFolder(r.folder, folder)));
+		this.change((all) => all.filter((r) => !sameFolder(r.folder, folder)));
 	}
 
 	private screenOfStore(store: object): TestTypeId | null {
@@ -470,17 +629,25 @@ export class ProjectTests implements RunInProject {
 		if (!folder || (store as RunSeen).isLive) return null;
 		if (this.adding && sameFolder(this.adding, folder)) return { tone: 'pass', text: 'Adding the run to the project.' };
 		const run = this.waiting.find((r) => sameFolder(r.folder, folder));
-		const why = run && this.whyWaits(run);
-		if (why) return { tone: 'warn', text: why, ...(this.ready ? { again: { label: run.state === 'refused' ? 'Try Again' : 'Add to This Project', act: () => void this.again(run.folder) } } : {}) };
+		const why = run && !(run.early && this.inHome(run)) ? this.whyWaits(run) : null;
+		if (run && why) return { tone: 'warn', text: why, ...(this.ready && !this.app.tests.live ? { again: { label: this.againSaid(run), act: () => void this.again(run.folder) } } : {}) };
 		const text = Object.entries(this.added).find(([each]) => sameFolder(each, folder))?.[1];
 		return text ? { tone: 'pass', text } : null;
 	}
 
-	/** Try a run again, or put one into the project that is open now. */
+	/** What `again` does with a run, in its button. */
+	againSaid(run: WaitingRun): string {
+		return run.home && this.inHome(run) ? 'Try Again' : 'Add to This Project';
+	}
+	/** Try a run again in its own project, or by a person's word make the project that is open now its own. */
 	async again(folder: string): Promise<void> {
+		// the project it is asked for in, and not the one open once its turn comes
+		const now = this.home;
 		await this.inTurn(async () => {
 			const run = this.waiting.find((r) => r.folder === folder);
-			if (run && this.ready) await this.add({ ...run, state: 'waiting' });
+			if (!run || run.state === 'live' || !now || !this.ready) return;
+			this.set(folder, { state: 'waiting', why: undefined, page: this.page, ...(this.inHome(run) ? {} : { home: now, test: null, early: false }) });
+			if (this.isOpenAs(now, this.home!)) await this.add(run);
 		});
 	}
 	/** The run is not wanted in the project: its folder stays. */
@@ -510,10 +677,11 @@ export class ProjectTests implements RunInProject {
 			let run = more ? null : this.runIn(folder);
 			if (!run) {
 				const waits = this.waiting.find((r) => sameFolder(r.folder, folder));
-				if (waits) await this.finished(folder);
+				if (waits?.home && !this.inHome(waits)) throw new RequestError('refused', `This run was made in ${this.homeSaid(waits)}, and waits for it. Open that project, or press Add to This Project in the project pane.`, 'project.add_run');
+				const whole = !waits || (await this.finished(folder));
 				const test = waits?.test ?? null;
-				const res = await this.app.project.addRun(folder, test && this.all.some((t) => t.id === test) ? { test } : {});
-				this.dropped(folder);
+				const res = await this.app.project.addRun(folder, { ...(test && this.all.some((t) => t.id === test) ? { test } : {}), ...this.openedNow });
+				this.taken(folder, whole);
 				this.told();
 				run = this.runs.find((r) => r.record === res.record) ?? null;
 			}
@@ -569,8 +737,18 @@ export class ProjectTests implements RunInProject {
 		return this.app.project.changeTest('Renaming the test', 'project.rename_test', { test: test.id, name: to });
 	}
 
+	/** Why no test is removed now, or null. */
+	get removeBlocked(): string | null {
+		if (this.app.tests.live) return this.app.project.overLive('The test can be removed');
+		return this.app.project.busy !== null ? 'The project is busy.' : null;
+	}
+
 	/** Remove a test, asked with what the service says goes and what stays. */
 	async remove(test: ProjectTest): Promise<boolean> {
+		if (this.removeBlocked) {
+			this.app.project.error = this.removeBlocked;
+			return false;
+		}
 		let holds: { said: string };
 		try {
 			holds = await this.app.analysis.request<{ said: string }>('project.test_holds', { test: test.id });
@@ -578,7 +756,7 @@ export class ProjectTests implements RunInProject {
 			this.app.project.error = `${test.name} was not removed: ${said(err)}`;
 			return false;
 		}
-		if (!(await this.confirm(holds.said, 'Remove Test', `Remove ${test.name}?`))) return false;
+		if (this.removeBlocked || !(await this.confirm(holds.said, 'Remove Test', `Remove ${test.name}?`))) return false;
 		return this.app.project.changeTest('Removing the test', 'project.remove_test', { test: test.id });
 	}
 

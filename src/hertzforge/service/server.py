@@ -1132,7 +1132,7 @@ class Connection:
             _only(params, ('test',), method)
             return await call(project_tests.test_holds, self.project, params)
         if method == 'project.add_run':
-            _only(params, ('path', 'test', 'histories'), method)
+            _only(params, ('path', 'test', 'histories', 'opened'), method)
             path = params.get('path')
             report = self.progress(path) if isinstance(path, str) else None
             if self.project is None:
@@ -1518,6 +1518,7 @@ class Connection:
                 self._changed = False
                 if self._project.modified and (len(self._project.project)
                                                or self._project.project.file):
+                    self._aside.opened = self._project.opened
                     await self.service.in_worker(acting.running_as, self._asker(), self._aside.write,
                                                  self._project.project)
 

@@ -112,6 +112,8 @@ class Aside:
     def __init__(self) -> None:
         self.id: str = uuid.uuid4().hex
         self.copy: str = ''
+        #: which opening of a project it is of (`OpenProject.opened`)
+        self.opened: str = ''
         self._lock: int | None = None
 
     def _line(self) -> str:
@@ -141,6 +143,7 @@ class Aside:
             known = project._known_files.get(key_of(file)) if file else None
             self._say({
                     'title': project.name, 'file': file, 'copy': copy, 'agent': agent,
+                    'opened': self.opened,
                     'by': '' if agent else str(acting.person().get('name') or ''),
                     'last': _last_step(project),
                     # the file as it was last read or saved here, so a save of the copy over
@@ -238,11 +241,11 @@ def _said(held: Mapping[str, Any]) -> str:
 def found(file: str = '') -> list[dict[str, Any]]:
     """The copies of work not saved, the latest first; of `file` alone where given. `agent` names
     the agent whose changes a copy holds, '' for a person's, `by` the person who gave a name,
-    `last_step` the step done last, and `saved_since` when the file was saved after the copy was
+    `last_step` the step done last, `opened` the opening of a project it is of, and `saved_since` when the file was saved after the copy was
     made, '' where it was not."""
     return [{'id': each['id'], 'title': each['title'], 'file': each['file'],
              'at': at_words(each['when']), 'agent': each['agent'] or '', 'by': each['by'],
-             'last_step': each['last'],
+             'last_step': each['last'], 'opened': str(each['line'].get('opened') or ''),
              'saved_since': '' if each['saved'] is None else at_words(each['saved']),
              'said': _said(each)}
             for each in _held()
@@ -288,9 +291,11 @@ def restore(params: Mapping[str, Any]) -> tuple[Any, Aside]:
     aside = Aside()
     aside.id, aside.copy = held['id'], held['copy']
     Aside.live.add(aside.id)
+    state = OpenProject(project, modified=True)
+    aside.opened = state.opened
     with contextlib.suppress(OSError):                 # this service's now, and no other's
-        aside._say(held['line'])
-    return OpenProject(project, modified=True), aside
+        aside._say({**held['line'], 'opened': state.opened})
+    return state, aside
 
 
 def discard(params: Mapping[str, Any]) -> None:

@@ -5,6 +5,7 @@ read without loading one (`project.describe`). schema/PROTOCOL.md, Projects, has
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from collections.abc import Mapping
@@ -19,6 +20,9 @@ from .protocol import ProtocolError, bad_request, core_refusals, refused
 
 #: how many files `project.describe` reads in one request
 MOST_DESCRIBED = 100
+
+#: the longest a file's name can be on the disks projects are kept on
+LONGEST = 255
 
 #: files a test's record carries beside its data, which open as no project
 NO_DATA = ('.md', '.pdf', '.docx', '.png', '.jpg', '.jpeg', '.html')
@@ -95,9 +99,10 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
     name, folder = os.path.basename(path), os.path.dirname(path)
     atomic.asked_first(path)           # before the folder and the name, which are written first
     made: list[str] = []
-    claimed = False
+    claimed = there = False
     try:
         made = _made(folder)
+        there = True
         # the name is taken in the one step that finds it free, so of two that ask at once one is
         # refused, and a file that comes to be there meanwhile is not written over
         try:
@@ -120,6 +125,10 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
                 break                           # it was not made, or something else is in it now
         if not isinstance(error, (ProtocolError, OSError)):
             raise
+        if there and (getattr(error, 'errno', None) == errno.ENAMETOOLONG
+                      or len(os.fsencode(name)) > LONGEST):
+            raise refused(f'The name {name} is too long for this disk. Give the project a shorter '
+                          'name', 'name_too_long', {'path': path}) from None
         why = (error.strerror if isinstance(error, OSError) else str(error)) or str(error)
         raise refused(f'{name} could not be written in {folder}: {why}. Choose another folder',
                       detail={'path': path}) from None

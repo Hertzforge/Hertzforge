@@ -10,11 +10,11 @@ function summary(modified: boolean, objects: { name: string }[] = []) {
 
 function state(modified: boolean | null, objects: { name: string }[] = []) {
 	const request = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({ project: summary(false) }));
-	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
+	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, tests: { live: null as string | null }, workspace: 'signals' };
 	const project = new ProjectState(app as unknown as AppState);
 	project.apply = vi.fn();
 	if (modified !== null) project.summary = summary(modified, objects) as unknown as ProjectState['summary'];
-	return { project, sent: () => request.mock.calls.map(([method, params]) => [method, params.path]) };
+	return { app, project, sent: () => request.mock.calls.map(([method, params]) => [method, params.path]) };
 }
 
 afterEach(() => {
@@ -51,6 +51,21 @@ describe('asking before a project is replaced', () => {
 describe('opening over the open project', () => {
 	beforeEach(() => {
 		vi.stubGlobal('confirm', vi.fn().mockReturnValue(false));
+	});
+
+	it('asks nothing over a live run: a project with unsaved changes stays, with why, and a saved one gives way', async () => {
+		const { app, project, sent } = state(true);
+		app.tests.live = 'random';
+		expect(await project.open('/a/other.hforge')).toBe(false);
+		await project.dropFiles([new File(['data'], 'other.hforge')]);
+		expect([sent(), vi.mocked(confirm).mock.calls]).toEqual([[], []]);
+		expect(project.error).toBe('A run is live, and nothing is asked over it. Another project can be opened in its place once it has ended.');
+		project.recovery = [{ id: 'kept', title: 'Survey', file: '', at: '', said: '' }];
+		expect([await project.restore('kept'), await project.newProject()]).toEqual([false, false]);
+		await project.discardRecovery('kept');
+		expect([sent(), vi.mocked(confirm).mock.calls, project.recovery.length]).toEqual([[], [], 1]);
+		project.summary = summary(false) as unknown as ProjectState['summary'];
+		expect(await project.open('/a/other.hforge')).toBe(true);
 	});
 
 	it('keeps a modified project when the person says so, and sends nothing', async () => {
@@ -139,7 +154,7 @@ describe('a file dropped on the window', () => {
 		const request = vi.fn(async (method: string, params: Record<string, unknown>) =>
 			method === 'project.upload' ? { upload: 'u1', received: (params.data as Uint8Array).length } : { added: ['x'], project: summary(true, work) }
 		);
-		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
+		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, tests: { live: null as string | null }, workspace: 'signals' };
 		const project = new ProjectState(app as unknown as AppState);
 		project.apply = vi.fn();
 		project.summary = summary(true, work) as unknown as ProjectState['summary'];
@@ -176,7 +191,7 @@ describe('a question an import asks first', () => {
 		const request = vi.fn(async (_method: string, params: Record<string, unknown>) =>
 			params.path === asking && !('reference_node' in params) ? { added: [], ask, project: summary(false) } : { added: ['x'], project: summary(true) }
 		);
-		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, workspace: 'signals' };
+		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, report: { leave: vi.fn() }, tests: { live: null as string | null }, workspace: 'signals' };
 		const project = new ProjectState(app as unknown as AppState);
 		project.apply = vi.fn();
 		return { project, sent: () => request.mock.calls.map(([, params]) => params) };

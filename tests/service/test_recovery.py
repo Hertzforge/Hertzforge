@@ -84,11 +84,12 @@ def test_a_project_never_saved_is_kept_under_the_data_folder_and_nowhere_else(pl
     data, home = places
 
     async def work(client):
-        await client.call('project.new', {'title': 'Bracket'})
+        opened = (await client.call('project.new', {'title': 'Bracket'}))['project']['opened']
         await an_environment(client)
         await copied(data)
+        return opened
 
-    served(work)
+    opened = served(work)
     assert files(home) == []
     held = files(data)
     assert held and all(os.path.dirname(each) == str(data / 'recovery') for each in held)
@@ -96,6 +97,7 @@ def test_a_project_never_saved_is_kept_under_the_data_folder_and_nowhere_else(pl
     async def after(client):
         (copy,) = (await client.call('project.recovery'))['copies']
         assert copy['title'] == 'Bracket' and copy['file'] == '' and 'UTC' in copy['at']
+        assert copy['opened'] == opened, 'a run started in it is known by that'
         summary = (await client.call('project.recover', {'id': copy['id'], 'action': 'restore'})
                    )['project']
         assert [each['name'] for each in summary['objects']] == ['Life'] and summary['modified']
@@ -336,6 +338,20 @@ def test_a_persons_work_is_offered_as_theirs_beside_an_agents(persons):
     copies = {copy['agent']: copy for copy in recovery.found(str(file))}
     assert set(copies) == {'', 'Helper'}
     assert copies['']['said'].startswith('Work on Bracket was not saved.')
+
+
+def test_a_copy_says_which_opening_of_a_project_it_is_of(places):
+    aside = recovery.Aside()
+    aside.opened = 'the-first'
+    aside.write(Project('Mine'))
+    aside.let_go()
+    (mine,) = recovery.found()
+    assert mine['opened'] == 'the-first'
+    state, restored = recovery.restore({'id': mine['id']})
+    assert state.opened != 'the-first'
+    restored.let_go()                    # the service ends before it is written again
+    (again,) = recovery.found()
+    assert again['opened'] == state.opened
 
 
 def test_an_agent_neither_replaces_a_recovery_copy_nor_plants_one(persons):

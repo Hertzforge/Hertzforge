@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import tempfile
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -69,6 +70,9 @@ class OpenProject:
                                                          compare=False)
     #: who last saved its file at this station (`station_saves.last`)
     saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    #: which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts
+    #: another project in its place, or opens the same file again, has another
+    opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
 
 
 def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
@@ -229,7 +233,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file, 'units': project.display_units,
+    out = {'title': project.name, 'file': project.file, 'opened': state.opened, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
            if project.active_geometry in project else None,

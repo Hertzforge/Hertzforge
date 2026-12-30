@@ -1018,6 +1018,8 @@ export interface ProjectTest {
 	/** Objects of the project, or null. */
 	setup: string | null;
 	table: string | null;
+	/** The record of its last run, where the setup it has now is not what that run ran. */
+	changed_since?: string;
 	/** In time order. */
 	runs: ProjectRun[];
 }
@@ -1105,6 +1107,8 @@ export interface DescribedFile {
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
+	/** Which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts another in its place has another. */
+	opened?: string;
 	/** The unit system the project was saved in, where its file says. */
 	units?: string | null;
 	/** What the project says of its article and its operator, '' where nobody said. */
@@ -1522,6 +1526,8 @@ export const CONTROL_TOPICS = {
 export type RefusalReason =
 	| 'file_changed'
 	| 'file_exists'
+	| 'name_too_long'
+	| 'other_project'
 	| 'format_leaves_out'
 	| 'bringing_back'
 	| 'voids_signature'

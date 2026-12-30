@@ -17,7 +17,7 @@
 </script>
 
 {#if test}<p class="test" data-testid="run-test">{test}</p>{/if}
-{#if test}
+{#if test || told}
 	<div class="told" role="status" data-testid="run-in-project" data-tone={told?.tone}>
 		{#if told}
 			<p>{#if told.tone === 'warn'}<strong>Not Added.</strong> {/if}{told.text}</p>

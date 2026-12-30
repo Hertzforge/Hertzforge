@@ -1024,6 +1024,7 @@
       "properties": {
         "title": {"type": "string"},
         "file": {"type": ["string", "null"]},
+        "opened": {"type": "string", "minLength": 1},
         "units": {"type": ["string", "null"]},
         "details": {"$ref": "#/$defs/projectDetails"},
         "modified": {"type": "boolean"},
@@ -1076,6 +1077,7 @@
         "id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1},
         "module": {"type": "string", "minLength": 1}, "kept": {"type": "boolean"},
         "setup": {"type": ["string", "null"]}, "table": {"type": ["string", "null"]},
+        "changed_since": {"type": "string", "minLength": 1},
         "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}}
       }
     },
