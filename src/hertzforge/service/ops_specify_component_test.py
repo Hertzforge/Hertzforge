@@ -175,7 +175,8 @@ def _table(rows: Sequence[ct.Beside], names: Sequence[str]) -> dict:
     return v.table('Over the Field, by Point and Band', (
         'Point', 'Band', *(f'{name} [dB]' for name in names),
         *(['Largest [dB]'] if several else []), 'Damage [dB]', 'Highest Line [dB]', 'At'), [
-        [each.point, hertz(each.low, each.high), *(_signed(each.each[name]) for name in names),
+        [each.point, hertz(each.low, each.high),
+         *(_signed(each.each[name]) if name in each.each else 'Not tested' for name in names),
          *([_signed(each.largest)] if several else []), _signed(each.damage), _signed(each.peak_db),
          hertz(each.peak_hz)] for each in rows])
 
@@ -196,7 +197,7 @@ def _curves(project: Any, tests: Sequence[ct.Predicted], field: str, points: Seq
     for point in sorted(points, key=lambda each: -far[each])[:DRAWN]:
         if far[point] < 0.0:
             continue
-        f = tests[0].frequency
+        f = ct.every_line(tests)
         level = _level_at(project[field], ct._record(project[field], point), f)
         out.append(v.spectrum(
             f'Response at {point}', mimo.FREQUENCY, v.axis('Level', 'g²/Hz', 'log'),

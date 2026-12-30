@@ -205,15 +205,19 @@ def equal_level(tests: Sequence[tuple[np.ndarray, float]], frequency: np.ndarray
     return index_density(whole, frequency, seconds, b=exponent, q=10.0)
 
 
+def every_line(tests: Sequence[Predicted]) -> np.ndarray:
+    """The lines any of the tests has."""
+    return np.unique(np.concatenate([test.frequency for test in tests]))
+
+
 def beside(tests: Sequence[Predicted], field: Any, points: Sequence[str], service: float, exponent: float
            ) -> list[Beside]:
-    """Every test held against the field at each of `points`, an octave at a time over the lines all
-    of them and the field have a level on."""
+    """Every test held against the field at each of `points`, an octave at a time, each over the lines
+    it and the field have a level on. A test does no damage on a line it does not have, and is not in
+    `each` of a band it has none in."""
     from .signals import _level_at
 
-    f = tests[0].frequency
-    for test in tests[1:]:
-        f = f[np.isin(f, test.frequency)]
+    f = every_line(tests)
     out = []
     for point in points:
         level = _level_at(field, _record(field, point), f)
@@ -221,8 +225,11 @@ def beside(tests: Sequence[Predicted], field: Any, points: Sequence[str], servic
         if here.size < 2:
             continue
         level = level[level > 0]
-        got = {test.name: test.levels[np.isin(test.frequency, here), test.points.index(point)]
-               for test in tests}
+        got, has = {}, {}
+        for test in tests:
+            has[test.name] = own = np.isin(here, test.frequency)
+            got[test.name] = np.zeros(here.size)
+            got[test.name][own] = test.levels[np.isin(test.frequency, here), test.points.index(point)]
         summed = equal_level([(got[test.name], test.seconds) for test in tests], here, service, exponent)
         widths = np.gradient(here)
         most = np.max(list(got.values()), axis=0)
@@ -231,10 +238,10 @@ def beside(tests: Sequence[Predicted], field: Any, points: Sequence[str], servic
             band = (here >= low) & ((here <= high) if k + 1 == len(ends) else (here < high))
             if not band.any():
                 continue
-            there = float((level * widths)[band].sum())
             with np.errstate(divide='ignore'):
-                each = {name: float(10.0 * np.log10((values * widths)[band].sum() / there))
-                        for name, values in {**got, '': summed}.items()}
+                each = {name: float(10.0 * np.log10((values * widths)[own].sum() / (level * widths)[own].sum()))
+                        for name, values in {**got, '': summed}.items()
+                        if (own := band & has.get(name, True)).any()}
                 lines = 10.0 * np.log10(most[band] / level[band])
             damage = each.pop('')
             which = max(each, key=each.__getitem__)
@@ -342,4 +349,5 @@ def _comparisons(objects: Mapping[str, Any], record: Any) -> Iterator[Mapping[st
 
 
 __all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'beside', 'column_of', 'compared',
-           'comparisons', 'drives_of', 'equal_level', 'findings', 'levels_of', 'predict', 'resonances']
+           'comparisons', 'drives_of', 'equal_level', 'every_line', 'findings', 'levels_of', 'predict',
+           'resonances']

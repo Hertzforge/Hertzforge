@@ -177,6 +177,22 @@ def test_three_equal_tests_do_three_times_the_damage_of_one(one, exponent):
     assert {each['Damage [dB]'] for each in table(said, 'Over the Field, by Point and Band')} == {'+0.0'}
 
 
+def test_each_test_is_compared_over_its_own_lines(one):
+    """One test of the whole band, 6 dB over the field above 200 Hz, beside one that ends there."""
+    one.add('Equal', frfs(dict.fromkeys(('X+', 'Y+'), np.ones(LINES.size, complex))))
+    one['Test'].ordinate = one['Test'].ordinate * np.where(LINES > 200.0, 4.0, 1.0)
+    short = LINES[LINES <= 200.0]
+    one.add('Test Y', level(0.04, ['Y+'], f=short, kind=Specification))
+    for first, second in (('Test', 'Test Y'), ('Test Y', 'Test')):
+        said = compared(one, specification=first, more=second, frfs='Equal', test_seconds=60.0,
+                        service_seconds=60.0)
+        rows = table(said, 'Over the Field, by Point and Band')
+        assert rows[-1]['Band'].endswith(f'{LINES[-1]:g} Hz')
+        assert float(rows[-1]['Test [dB]']) == pytest.approx(20.0 * np.log10(2.0), abs=0.05)
+        assert float(rows[-1]['Damage [dB]']) == pytest.approx(20.0 * np.log10(2.0), abs=0.05)
+        assert rows[-1]['Test Y [dB]'] == 'Not tested' and rows[0]['Test Y [dB]'] != 'Not tested'
+
+
 def axes(p, exponent=7.0, scale=1.0):
     """The three single-axis spectra of one record, beside a field at a point they each move alike."""
     single(p)

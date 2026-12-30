@@ -1917,6 +1917,7 @@ named for this comparison and are not made a part of the component, so to use ot
 The table gives each response point by octave band, in decibels over the field: each test, the largest of
 them, and their damage. **Damage** is the level that over the time in service does the damage of all the
 tests, with the exponent you give (there is no default), by the same rule as Test of Equal Damage. The
+Each test is compared over its own lines, and a band it has none in says *Not tested*. The
 largest and the damage are both shown because the tests run one after another: no response adds up from one
 axis to the next, but the wear does. Three tests that each match the field, each as long as the service, are 0 dB by the largest and
 20/b log10(3) dB by the damage, which is 1.4 dB for an exponent of 7. The time in service is the event's own
