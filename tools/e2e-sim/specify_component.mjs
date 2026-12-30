@@ -19,7 +19,8 @@
 //    checked against the second lab run.
 // 3. The component's own environment is made through the map, and one axis of it is taken.
 // 4. The limit, the profile, the allowance for the map, the margin and the check of the station.
-// 5. An assumption is added, the specification is issued with what is open, and its sheet is made.
+// 5. An assumption is added, the specification is issued with what is open, and its sheet is made:
+//    it has the caution of Screen Data, and the page says who issued it.
 //
 // A screenshot at each step: `<prefix>_<number>_<name>.png` (prefix `specify_component`).
 
@@ -87,6 +88,13 @@ const { mounts, beam, gauges, matrices } = JSON.parse(execFileSync(PYTHON, ['-c'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import derive_one_axis as job
+# one simulated flight has a spike, so that Screen Data has something to caution of
+flights = job.made_up.System.flights
+def with_a_spike(system, project):
+    flights(system, project)
+    held = project['Flight 2']
+    held.ordinate[0, 30000] += 14 * held.ordinate[0].std()
+job.made_up.System.flights = with_a_spike
 session = job.Session('Bench')
 system = job.system_records(session)
 session.project.save(sys.argv[2])
@@ -258,7 +266,7 @@ try {
 	const rests = await text('environment-rests');
 	check('it says what it rests on', /System Life.*Bench.*Box to Bench/.test(rests), rests);
 	const reached = await text('source-reached');
-	check('each mapped record says the route of each band', /rigid-body map 20 to 60 Hz.*modal map.*measured map 400 to 1000 Hz/.test(reached), reached);
+	check('each mapped record says the route of each band', /rigid-body map 20 to 60 Hz.*modal map.*measured map \(from simulated data\) 400 to 1000 Hz/.test(reached), reached);
 	await pictured('at_component');
 	await page.locator('[data-testid^="source-Flight 1"]').first().click();
 	await waitFor('the mapped record to be drawn', () => seen('selected-mark'));
@@ -359,6 +367,15 @@ try {
 	const sheet = squeezed(await page.locator('main').first().textContent());
 	check('the sheet carries the line that was added', sheet.includes('taken to load the box through its bottom corners'));
 	check('the sheet says it is simulated', /simulated/i.test(sheet));
+	check('the sheet says the spike Screen Data found, which held no issue', /In Flight 2 Screened, channel \S+ has 1 spike, [\d.]+ times the scatter around it/.test(sheet));
+	await page.getByText(/has 1 spike, /).first().scrollIntoViewIfNeeded();
+	await pictured('sheet_caution');
+	// it is issued, so the page says by whom and when, and does not offer to issue it
+	const issued = await text('report-specification-issued');
+	check('the page says who issued it and when', /^Bench Z Axis Random.*, revision A, was issued by Example Analyst on \d{4}-\d\d-\d\d \d\d:\d\d/.test(issued), issued);
+	check('and does not offer Issue', !(await seen('report-issue')));
+	await tid('report-specification-issued').scrollIntoViewIfNeeded();
+	await pictured('report_issued');
 
 	// the derivation's own report has a plot a check point, its two lines told apart by their markers
 	await tid('report-template').selectOption('specify');
