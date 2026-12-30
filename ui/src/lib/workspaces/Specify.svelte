@@ -662,6 +662,13 @@
 			{@const why = app.testFrom.whyNot(module)}
 			<p><button class="btn primary sm" data-testid="open-module" aria-disabled={!!why} onclick={() => app.testFrom.open(issued, module)}>Open {MODULE_TITLES[module]} With This</button> <span class="muted">{why ?? 'Its setup opens with this specification ready to take.'}</span></p>
 		{/if}
+		{#if testid === 'specify-result' && s.bandsShown}
+			<div data-testid="bands-shown">
+				<p><strong>Suggested Routes</strong>, each band in Hz</p>
+				<ul class="openlist">{#each s.bandsShown.split('\n') as line, i (i)}<li class="num">{line}</li>{/each}</ul>
+				<p><button class="btn sm" data-testid="take-bands" onclick={() => (s.takeBands(), void toForm('bands'))}>Use These Bands</button> <span class="muted">They go in the form, where each can be changed. Why each is suggested is in the table Suggested.</span></p>
+			</div>
+		{/if}
 		{#if testid === 'specify-result' && s.resultOld && !s.listOld}<p class="note" role="status" data-testid="result-old"><strong>The project has changed since this was run.</strong>{s.op && title.startsWith(s.op.title) ? (title === s.op.title ? ' Apply runs it again.' : ' Preview runs it again.') : ''}</p>{/if}
 		{#if testid === 'specify-result' && s.listOld}
 			<p class="note" role="status" data-testid="list-old">{#if s.listOld.asks && s.running}Listing again for the choices in the form now.{:else}<strong>For the values before your last change.</strong> <button class="btn sm" disabled={s.running} onclick={() => void runForm(true)}>Preview Again</button>{/if}</p>

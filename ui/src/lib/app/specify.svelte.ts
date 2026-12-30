@@ -15,7 +15,7 @@ import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
 import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
-import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded, readSheetLines, type SheetLine } from './specifyStages';
+import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded, readSheetLines, rowsWith, type SheetLine } from './specifyStages';
 
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
@@ -100,12 +100,13 @@ const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
 const STOOD = 'project.state_stood';
+const MAKE_MAP = 'project.make_component_map';
 const DERIVE_COMPONENT = 'project.derive_for_component';
 const SINGLE_AXIS = 'project.derive_single_axis';
 /** What is said of a component at Sources, one after another: the form stays, for the next record or the next map. */
-const OF_COMPONENT = new Set(['project.declare_component', STOOD, 'project.declare_region', 'project.make_component_map', 'project.check_component_map']);
+const OF_COMPONENT = new Set(['project.declare_component', STOOD, 'project.declare_region', MAKE_MAP, 'project.check_component_map']);
 /** The forms whose `records` are matrices of the field, and not time histories. */
-const HOLD_AGAINST_FIELD = new Set(['project.make_component_map', 'project.check_component_map']);
+const HOLD_AGAINST_FIELD = new Set([MAKE_MAP, 'project.check_component_map']);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
@@ -938,6 +939,7 @@ export class SpecifyState {
 	/** Under each field: the reason of a value suggested, until the person changes it, and what the kind picked means. */
 	get notes(): FieldNotes {
 		const out: FieldNotes = this.opId === ADD_STEP ? { ...HAND_NOTES } : this.opId === ISSUE ? { specification: { text: this.read.asks.specification?.said ? sentence(this.read.asks.specification.said) : '(none) issues the one the derivation ends in.' } } : {};
+		if (this.opId === MAKE_MAP && !String(this.values.bands ?? '').trim()) out.bands = { text: 'Preview with this blank shows what each route reaches and a route for each band, with a button that puts them here.' };
 		if (this.opId === ISSUE && this.read.asks.name?.said) out.name = { text: sentence(this.read.asks.name.said) };
 		if (this.opId === ISSUE && this.read.asks.unchanged?.said) out.unchanged = { text: sentence(this.read.asks.unchanged.said) };
 		if (this.opId === ISSUE && this.inForce.length) out.revises = { text: 'In force for this event now. Pick the one this takes the place of, or leave it and give this one a name of its own.' };
@@ -2451,6 +2453,21 @@ export class SpecifyState {
 		this.suggested = { ...this.suggested, ...Object.fromEntries(taken.map((each) => [each.name, { value: each.value, reason: each.reason }])) };
 		const left = (this.offers ?? []).filter((each) => !taken.some((one) => one === each));
 		this.offers = left.length ? left : null;
+	}
+
+	/** The bands a preview of Make Map suggests, a line each as they are typed; '' where the form takes none. Of two routes of one band, the first is the one suggested. */
+	get bandsShown(): string {
+		if (this.opId !== MAKE_MAP || !this.result) return '';
+		const bands = Map.groupBy(rowsWith(this.result.views, 'Band', 'Route', 'As Typed'), (row) => row.Band);
+		return [...bands.values()].map(([first]) => first['As Typed']).join('\n');
+	}
+	/** Put them in the form, to be changed there. */
+	takeBands(): void {
+		const value = this.bandsShown;
+		if (!value) return;
+		this.values = { ...this.values, bands: value };
+		this.edit('bands');
+		this.suggested = { ...this.suggested, bands: { value, reason: 'Change a line to change its band or its route, and Preview shows what that gives.' } };
 	}
 
 	private refuse(err: unknown): void {

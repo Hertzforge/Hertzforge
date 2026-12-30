@@ -226,6 +226,12 @@ try {
 	const shown = await previewed('Make Map to Component');
 	check('before it is made, what each band could use is shown', /Suggested/.test(shown), shown.slice(0, 200));
 	await pictured('map_suggested');
+	await tid('take-bands').click();
+	const taken = await tid('param-bands').inputValue();
+	check('the bands suggested go in the form with one press', /^[\d.]+-[\d.]+: \w+(\n[\d.]+-[\d.]*: \w+)+$/.test(taken), taken);
+	await pictured('map_bands_taken');
+	const ofTaken = await previewed('Make Map to Component');
+	check('a map of the bands suggested can be shown as they are', /What It Rests On/.test(ofTaken), ofTaken.slice(0, 200));
 	await fill('bands', '20-60: rigid\n60-400: modal\n400-1000: measured');
 	await previewed('Make Map to Component');
 	await pictured('map_preview');

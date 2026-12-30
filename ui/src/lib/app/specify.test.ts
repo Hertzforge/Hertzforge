@@ -606,6 +606,23 @@ describe('a component in the Specify workspace', () => {
 		}
 	});
 
+	it('puts the bands a preview suggests in the form of a map, one route a band, to be changed there', async () => {
+		const MAP = form('make_component_map', { name: 'bands', label: 'Route of each band', type: 'string', multiline: true, default: '' });
+		const { app, s } = await make(project(life, matrix('Field CPSDs'), record('Record')));
+		app.catalog = { operations: [...ops, MAP] } as never;
+		s.openOp(MAP.id);
+		expect(s.bandsShown).toBe('');
+		expect(s.notes.bands).toMatchObject({ text: expect.stringMatching(/^Preview with this blank/) });
+		// two routes as good as each other in one band: the first is the one suggested
+		s.result = { title: 'Make Map, preview', views: [table(['Band', 'Route', 'Why', 'As Typed'], ['Up to 60 Hz', 'A rigid-body map', 'It is stiff there', '0-60: rigid'], ['60 to 400 Hz', 'A modal map', 'It has shapes', '60-400: modal'], ['60 to 400 Hz', 'A measured map', 'As good', '60-400: measured'])] };
+		expect(s.bandsShown).toBe('0-60: rigid\n60-400: modal');
+		s.takeBands();
+		expect(s.values.bands).toBe('0-60: rigid\n60-400: modal');
+		expect(s.notes.bands).toMatchObject({ lead: 'Suggested.' });
+		s.values.bands = '0-60: rigid';
+		expect(s.notes.bands).toBeUndefined();
+	});
+
 	it('offers no time history where records are asked for by their numbers', async () => {
 		const DAMAGE = form('damage_test', { ...RECORDS, label: 'Their record numbers, a line each' });
 		const { app, s } = await make(project(life, history('Flight 1'), record('Record')));
