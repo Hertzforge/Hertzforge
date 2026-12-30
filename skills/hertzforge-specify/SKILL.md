@@ -156,7 +156,7 @@ Call `project.derivation_status` with `{"derivation":"<name>"}` after each stage
 - `suggestions`: for a form's `param`, a `value` and the `reason` for it. They come from plain rules
   over the data, not from a model. A null value has a reason that says what is needed first. A
   suggestion you use is still your choice: give its reason to the person.
-- `to_approve`: each value you chose that no person has approved.
+- `to_approve`: each value you chose that no person has approved, here and in each `derivation` this one rests on.
 - `for_a_person`: what a person has to do. Never do these.
 
 For each finding that blocks: do what `clears` says if it is an operation you may run and needs no

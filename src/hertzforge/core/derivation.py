@@ -4537,6 +4537,16 @@ def _chosen_said(step: Mapping[str, Any], name: str) -> str:
     return label if len(said) > 60 or '\n' in said else f'{label} {said}'
 
 
+def agent_chose_said(steps: Sequence[Mapping[str, Any]], chosen: Sequence[tuple[int, str]],
+                     values: Sequence[tuple[str, str]] = ()) -> str:
+    """What an agent chose, in words: the (step, param) of `steps`, and the (event or source, value)
+    of an environment."""
+    return 'An agent chose ' + '; '.join([
+        *(f'in step {k + 1}: ' + ', '.join(_chosen_said(steps[k], param) for at, param in chosen if at == k)
+          for k in dict.fromkeys(k for k, _param in chosen)),
+        *([', '.join(f'{_in_words(value)} of {of}' for of, value in values)] if values else [])])
+
+
 def _in_words(name: str) -> str:
     """The name of a value somebody chose as a person reads it, without the unit it ends in."""
     return re.sub(r'_(db|s|hz)$', '', name).replace('_', ' ')
@@ -4713,8 +4723,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     waiting = ([] if environment is None or event is None
                else environment.unapproved(event['name']))
     if waiting:
-        say('sources', 'An agent chose ' + ', '.join(
-            f'{_in_words(value)} of {of}' for of, value in waiting),
+        say('sources', agent_chose_said((), (), waiting),
             'Look at each, and approve them to issue', False, kind='agent_chose',
             facts=['event', waiting])
     if getattr(environment, 'rests_on', None) is not None and event is not None:
@@ -4911,10 +4920,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     asked = record.unapproved()
     if asked:
         # accepting it by name would not do: issuing asks for the approval all the same
-        say('check_issue', 'An agent chose ' + '; '.join(
-            f'in step {k + 1}: ' + ', '.join(_chosen_said(steps[k], param)
-                                             for at, param in asked if at == k)
-            for k in dict.fromkeys(k for k, _param in asked)),
+        say('check_issue', agent_chose_said(steps, asked),
             'Look at each, and approve them to issue', False, kind='agent_chose',
             steps=dict.fromkeys(k for k, _param in asked),
             facts=['steps', [(param, k + 1) for k, param in asked]])

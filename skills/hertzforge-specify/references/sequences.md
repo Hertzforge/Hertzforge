@@ -87,11 +87,10 @@ its geometry, `Fixture`, which has the four nodes the component is mounted at. T
 The first elastic mode, the breakpoints, the allowance for the map with its basis, and the margin are the
 person's to give. With a lab test that gauged both places, run `project.check_component_map` before the map is
 used. The axis is taken in the derivation that `project.derive_for_component` starts, so a person approves what
-you chose in one place. `project.derive_single_axis` gives each axis a derivation of its own instead. Where a person
-ran `project.derive_for_component`, they can issue an axis without issuing the derivation that holds the maps. Where
-you ran it, every axis is held until a person approves what you chose there. They do that by issuing that derivation,
-which takes a specification made in it. So take the axis there, as below, or ask the person to run
-`project.derive_for_component`.
+you chose in one place. `project.derive_single_axis` gives each axis a derivation of its own instead, and what you
+chose of the maps stays in the derivation that holds them. A person can issue an axis without issuing that one: the
+issue names each value you chose there, with the derivation, and Approve what an agent chose approves them there as
+well. `to_approve` of `project.derivation_status` lists them with that `derivation`. You can do neither.
 
 ```jsonl
 {"tool":"project_open","arguments":{"path":"<data>/component.hforge"}}

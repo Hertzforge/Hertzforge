@@ -13368,8 +13368,10 @@ class Project(dict):
             (`core.derivation.ends_of_chain`). With several, one is named.
         approve_agent : bool, default False
             Whether `by` approves every value an agent chose, in the record
-            and of the event and its sources; without it, an issue that
-            rests on one is refused.
+            and of the event and its sources, and in each derivation the
+            specification rests on, where it is recorded too
+            (`core.derivation_inputs.agent_waiting`); without it, an issue
+            that rests on one is refused.
         earlier : bool, default False
             Whether a specification that others were made after is issued by
             choice, which the record then says (`issued['earlier']`);
@@ -13410,7 +13412,7 @@ class Project(dict):
             products,
             standing_at_issue,
         )
-        from .core.derivation_inputs import chain_of
+        from .core.derivation_inputs import agent_waiting, chain_of
         from .core.tailored import tailoring_of
 
         name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
@@ -13490,6 +13492,13 @@ class Project(dict):
         if waiting and not approve_agent:
             raise ValueError('an agent chose ' + ', '.join(
                 f'{value} of {of}' for of, value in waiting) + ', and no person has approved it')
+        below = agent_waiting(self, record, specification)
+        if below and not approve_agent:
+            raise ValueError('an agent chose ' + ', '.join(
+                [f'{param} in step {k + 1} of {each.derivation}' for each in below
+                 for k, param in each.steps]
+                + [f'{value} of {of}, which {each.derivation} is of' for each in below
+                   for of, value in each.values]) + ', and no person has approved it')
         revision = next_revision(None if entry is None else entry['revisions'][-1]['revision'])
         if not record.frozen:
             # `record.issue` may still refuse; the service then puts the project back as it was
@@ -13509,7 +13518,7 @@ class Project(dict):
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,
                 'tailoring': tailoring_of(self, record, specification),
-                'chain': chain_of(self, record, specification), 'at_station': at_station}
+                'at_station': at_station}
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
             trial = copy.deepcopy(record)
@@ -13517,7 +13526,11 @@ class Project(dict):
             trial.issue(by, specification, now, **kept)
             record.approve(by)
             held.approve(record.event, by)
-        revision = record.issue(by, specification, now, revision, held.event(record.event), **kept)
+            for each in below:
+                each.approve(by)
+        # what is open in the derivations it rests on, once those choices are approved
+        revision = record.issue(by, specification, now, revision, held.event(record.event), **kept,
+                                chain=chain_of(self, record, specification))
         held.list_issued(record, name, entry, tones, family)
         self.unlink(specification)
         with contextlib.suppress(ValueError):       # a group that will not take it

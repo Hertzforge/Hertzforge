@@ -46,6 +46,7 @@ from hertzforge.core.derivation import (
     void_acceptances,
     what_stands,
 )
+from hertzforge.core.derivation_inputs import agent_waiting
 from hertzforge.core.environment import (
     CHANGED,
     CLASSES,
@@ -1064,9 +1065,19 @@ def other_name(by: str, at_station: str) -> list[dict]:
                   f'{at_station}. Both names are kept', None, 'warn')] if at_station else []
 
 
+def _chosen_words(record: DerivationRecord, steps: Iterable[tuple[int, str]],
+                  values: Iterable[tuple[str, str]] = ()) -> list[str]:
+    """What an agent chose in a derivation's steps and of an event and its sources, each in words."""
+    return [f'{param if param == WHOLE_STEP else param_label(record.steps[k]["operation"], param)}'
+            f' in step {k + 1}' for k, param in steps] + [
+        f'{re.sub("_(s|db)$", "", value).replace("_", " ")} of {of}' for of, value in values]
+
+
 def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.issue_derivation`: freeze the record as the next revision and list the specification
     under its environment. A person's act: an agent is refused here as well as by its level."""
+    from hertzforge.project import _ISSUED_KINDS
+
     from .ops_specify_check import in_force  # it reads this module
 
     agent = acting.agent()
@@ -1076,12 +1087,14 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     name, by = params['derivation'], params['by'].strip()
     record = project[name]
     life = project.get(record.environment)
-    waiting = [f'{param if param == WHOLE_STEP else param_label(record.steps[k]["operation"], param)}'
-               f' in step {k + 1}' for k, param in record.unapproved()]
-    if isinstance(life, Environment) and any(each['name'] == record.event
-                                             for each in life.events):
-        waiting += [f'{re.sub("_(s|db)$", "", value).replace("_", " ")} of {of}'
-                    for of, value in life.unapproved(record.event)]
+    waiting = _chosen_words(record, record.unapproved(), life.unapproved(record.event) if isinstance(
+        life, Environment) and any(each['name'] == record.event for each in life.events) else ())
+    ends = ends_of_chain(project, record, _ISSUED_KINDS)
+    for each in agent_waiting(project, record, params['specification'] or (
+            ends[0].name if len(ends) == 1 else None)):
+        waiting += [f'{said} of {each.derivation}' for said in _chosen_words(each.record, each.steps)]
+        waiting += [f'{said}, which {each.derivation} is of'
+                    for said in _chosen_words(each.record, (), each.values)]
     if waiting and not params['approve_agent']:
         raise refused('an agent chose ' + ', '.join(waiting)
             + '; look at each, and approve them to issue')
@@ -2098,7 +2111,8 @@ OPERATIONS = all_whole((
         summary='Freeze a derivation as the next revision and list its specification under '
                 'the service life. The specification is the one the derivation ends in unless '
                 'one is named, and one that others were made after is issued only by choice. '
-                'What an agent chose is approved by the person who issues it.',
+                'What an agent chose, here or in a derivation this one rests on, is approved by the '
+                'person who issues it, and recorded where it was chosen.',
         params=(DERIVATION, SPECIFICATION,
                 Param('name', 'Name, before its revision (blank: the specification\'s own)', 'string', default=''),
                 Param('revises', 'Revises, an issued specification of the event', 'string',

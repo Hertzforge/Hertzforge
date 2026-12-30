@@ -976,7 +976,7 @@ Import Files. Import several files at once, each path on a line of its own or a 
 
 ### `project.issue_derivation`
 
-Issue Revision. Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose is approved by the person who issues it.
+Issue Revision. Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose, here or in a derivation this one rests on, is approved by the person who issues it, and recorded where it was chosen.
 
 **A person's alone. Never call it.** In a person's own script it takes `derivation`, `specification`, `name`, `revises`, `with_open`, `unchanged`, `by`, `earlier`, `approve_agent`.
 

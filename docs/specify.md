@@ -2097,7 +2097,9 @@ Each setting is recorded as a default, or as the choice of a person or of an age
 station carries the name of the person who said they are at it, and with no name given reads "a person at
 the station, not named" in the status and in the report. A suggestion a person
 takes is that person's choice. The sources a form opens with ticked are a default while they are left as they
-are. An agent works under the same operations as a person. It cannot accept a finding, issue a revision or sign a policy or a test series, and what it chose is approved by the person who issues. The
+are. An agent works under the same operations as a person. It cannot accept a finding, issue a revision or sign a policy or a test series, and what it chose is approved by the person who issues. Where a specification rests on another derivation, as an axis
+does on the one that holds the maps, Issue names what an agent chose there with the name of that derivation, and
+Approve what an agent chose approves it there too, in that person's name. The
 rest of what only a person may do is in `docs/specify-agents.md`.
 
 ### Acceptances

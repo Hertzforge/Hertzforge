@@ -15880,7 +15880,7 @@
         {
           "id": "project.issue_derivation",
           "title": "Issue Revision",
-          "summary": "Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose is approved by the person who issues it.",
+          "summary": "Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose, here or in a derivation this one rests on, is approved by the person who issues it, and recorded where it was chosen.",
           "params": [
             {
               "name": "derivation",
