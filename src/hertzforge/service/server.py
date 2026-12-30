@@ -751,6 +751,8 @@ class Connection:
         self.person: str = ''
         #: whether the project was kept when the connection ended (`serve`)
         self.kept: bool = False
+        #: whether the page's next connection took the project over (`hand_over`)
+        self.handed_over: bool = False
         station_saves.OPEN.add(self)
 
     async def send(self, frame: str | bytes) -> None:
@@ -922,9 +924,12 @@ class Connection:
             session = params.get('session')
             if not isinstance(session, str) or not session:
                 raise bad_request('project.claim "session" must be a string that names the page')
+            before = self.service.pages.get(session)
             self.session = session
             self.service.pages[session] = self
             kept = self.service.claim(session)
+            if kept is None and before is not None and before is not self:
+                kept = before.hand_over()
             if kept is None:
                 return {'project': None}
             self.uploads.close()
@@ -1549,6 +1554,18 @@ class Connection:
                         'project': projects.summary(self.project)}
             return {'fit': await call(self.fit_state, fit)}
 
+    def hand_over(self) -> Kept:
+        """This connection's project, for the connection its page has made since.
+
+        A page that reloads can claim its project before the service has finished with the
+        connection before: the closing handshake is still under way, or the connection broke
+        and no ping has found it out. Nothing is kept yet then, and answering that nothing is
+        would leave the page with an empty project and drop the one it had."""
+        self.session = None
+        self.handed_over = True
+        return Kept(self.project, self.fit, self.uploads, time.monotonic(), self._aside,
+                    self.person, writing=self._writing)
+
     async def report_working(self) -> None:
         """Until cancelled, send `request.working` every WORKING_S naming the requests not yet
         answered, wherever each one is: queued behind the project's lock, on the reader thread or
@@ -1602,7 +1619,9 @@ class Connection:
                 # the project is the page's: nothing of it ends with this connection
                 self.follows = None
                 self.session = None
-            if self.session is not None and why_closed(self.socket) is not None:
+            if self.handed_over:
+                pass    # the project and what came with it are the page's next connection's
+            elif self.session is not None and why_closed(self.socket) is not None:
                 # broken off, not closed by its page: the page reconnects and claims it
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
                                                      time.monotonic(), self._aside, self.person,

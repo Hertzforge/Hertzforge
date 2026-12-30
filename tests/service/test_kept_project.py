@@ -157,6 +157,28 @@ def test_a_page_that_reloads_takes_its_project_back(caplog):
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+def test_a_page_back_before_its_old_connection_has_ended_takes_its_project_over():
+    """A reload can claim before the service has finished with the connection before: nothing is
+    kept yet, and the page was given an empty project while its own was dropped later."""
+
+    async def body(url, service):
+        old = await opened(url, 'page-1')
+        async with connect(url, max_size=None) as again:
+            await again.recv()
+            claimed = await call(again, 'project.claim', {'session': 'page-1'})
+            assert claimed['result']['project'] is not None
+            assert 'Time History' in names(claimed)
+            await old.close(1001)
+            await ended(service, 1)
+            assert not service.kept, 'the old connection keeps nothing: its page has it'
+            assert list(service.pages) == ['page-1']
+            plot = await call(again, 'op.run', {'op': 'project.plot',
+                                                'params': {'data': 'Time History'}}, 2)
+            assert 'error' not in plot
+
+    served(body)
+
+
 def test_a_closed_tabs_project_is_let_go_after_the_time_a_reload_takes(monkeypatch):
     monkeypatch.setattr(server, 'RELOAD_S', 0.0)
 
