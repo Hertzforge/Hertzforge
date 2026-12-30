@@ -2068,7 +2068,9 @@ impl MimoControlLaw for NearlyIndependentLaw {
             .inner
             .as_mut()
             .ok_or_else(|| LawError("iterate was called before seed".into()))?;
-        let out = inner.iterate(inputs.frf, inputs.response)?.outputs(true);
+        let out = inner
+            .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
+            .outputs(true);
         Ok(self.with_count(out))
     }
 }
@@ -2077,7 +2079,7 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "nearly independent drives",
-            version: "1.3.0",
+            version: "1.4.0",
             author: "Hertzforge; refinements by N. Hunter",
             summary: "Keeps the specified autospectra and takes each pair's coherence and phase \
                       from the response that independent drives would produce: the drive \
