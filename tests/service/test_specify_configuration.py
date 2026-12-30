@@ -4,9 +4,12 @@ simulated, and the numbers are worked by hand."""
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from hertzforge.core.component import Component
+from hertzforge.core.component_configuration import stood_of
 from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.specify_findings import KINDS, severity_of
 
@@ -86,6 +89,19 @@ def test_the_same_in_both_is_no_finding_and_two_that_differ_are_a_known_differen
     assert one['details']['known_difference'] is True
     assert one['details']['sheet'].startswith('Known difference. ')
     assert 'was a mass simulator, and in Run 2 it was the component itself' in one['details']['sheet']
+
+
+def test_records_reduced_in_one_step_each_keep_what_stood_in_their_own(system):  # noqa: F811
+    system.add('Raw 2', copy.deepcopy(system['Raw']))
+    done(system, 'add_environment_source', environment='Life', event='Cruise', source='Raw 2',
+         source_class='field')
+    stood(system, 'Raw', 'component')
+    stood(system, 'Raw 2', 'nothing')
+    done(system, 'start_derivation', environment='Life', event='Cruise', name='Reduced')
+    done(system, 'reduce_data', derivation='Reduced', source='Raw', more='Raw 2', spectrum='matrix',
+         frame_s=0.25)
+    made = [each['name'] for each in system['Reduced'].steps[-1]['produced']]
+    assert [stood_of(system, system['Box'], [each]) for each in made] == [['component'], ['nothing']]
 
 
 def test_a_map_of_the_gauges_alone_that_nothing_checked_rests_on_nothing_of_the_components(system):  # noqa: F811

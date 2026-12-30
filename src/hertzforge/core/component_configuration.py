@@ -14,7 +14,7 @@ from typing import Any
 
 from . import component_map as cm
 from .component import NOT_STATED, STOOD, STOOD_SAID, Component
-from .derivation import DerivationRecord
+from .derivation import DerivationRecord, _said_from
 from .specify_findings import SpecifyFinding, first_few
 
 #: a stand-in within this share of the component's mass is not said to be of another mass. This
@@ -31,10 +31,14 @@ def behind(objects: Mapping[str, Any], name: str) -> set[str]:
     for record in objects.values():
         if isinstance(record, DerivationRecord):
             for step in record.steps:
-                read = {record.aliases.get(each['name'], each['name']) for each in step['reads']
+                read = {each['name'] for each in step['reads']
                         if each.get('param') != 'map' and not each.get('role')}
-                for made in step['produced']:
-                    makers.setdefault(record.aliases.get(made['name'], made['name']), set()).update(read)
+                # a step that takes several records at once says which each product is of
+                of = [set(_said_from(step, k) or ()) for k in range(len(step['produced']))]
+                for made, own in zip(step['produced'], of, strict=True):
+                    others = set().union(*of) - own if own else set()
+                    makers.setdefault(record.aliases.get(made['name'], made['name']), set()).update(
+                        record.aliases.get(each, each) for each in read - others)
     held = getattr(objects, 'provenance', None) or {}
     out, waiting = set(), [name]
     while waiting:
