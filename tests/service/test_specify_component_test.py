@@ -193,6 +193,25 @@ def test_each_test_is_compared_over_its_own_lines(one):
         assert rows[-1]['Test Y [dB]'] == 'Not tested' and rows[0]['Test Y [dB]'] != 'Not tested'
 
 
+@pytest.mark.parametrize('ends, past', [
+    ('Test', 'the top line of the test, 200 Hz'), ('On Fixture', 'the FRFs, which end at 200 Hz')])
+def test_field_lines_above_the_tests_or_above_the_frfs_are_counted_and_said(one, ends, past):
+    said = f'has 300 lines above {past}, 201 to 500 Hz, and no test is compared with them'
+    short = LINES[LINES <= 200.0]
+    if ends == 'Test':
+        one['Test'] = level(1.0, ['X+'], f=short, kind=Specification)
+    else:
+        one['Test'].ordinate = one['Test'].ordinate * 25.0
+        one['On Fixture'] = frfs({'X+': resonance(short)}, short)
+    answer = compared(one, derivation='Record', test_seconds=60.0, service_seconds=60.0)
+    assert f'Field at 50Z+ {said}' in str(answer.views)
+    (apart,) = [each for each in found(one['Record'].steps[-1]) if each.kind == APART]
+    assert apart.details['sheet'].endswith(f'. Field {said}.')
+    # a field that ends with the test has none
+    one['Field'] = level(0.04, ['50Z+'], f=short)
+    assert 'compared with them' not in str(compared(one, test_seconds=60.0, service_seconds=60.0).views)
+
+
 def axes(p, exponent=7.0, scale=1.0):
     """The three single-axis spectra of one record, beside a field at a point they each move alike."""
     single(p)

@@ -18,8 +18,8 @@ from hertzforge.service.ops_specify_issue import of_one_kind
 from .specify_clients import Client
 from .specify_states import ask, done, state
 from .test_specify_allowance import along, checked, looks
-from .test_specify_component_test import axes, compared
-from .test_specify_mimo import GAUGES
+from .test_specify_component_test import axes, compared, level
+from .test_specify_mimo import GAUGES, G
 from .test_specify_modal_map import made
 from .test_specify_persons_notch import refused_to
 from .test_specify_single_axis import (  # noqa: F401  (two fixtures)
@@ -467,6 +467,8 @@ def test_a_way_and_a_cross_axis_somebody_chose_and_the_tests_beside_it_are_said(
 
 def test_the_response_to_the_three_tests_is_said_where_it_was_compared(flown):  # noqa: F811
     names, given = axes(flown, scale=0.1)
+    f, held = flown['Field'].abscissa, flown['Field'].ordinate[0].real / G ** 2
+    flown['Field'] = level([*held, *held[-2:]], ['50Z+'], [*f, f[-1] + 5.0, f[-1] + 10.0])
     record = flown[derivation(flown, 'Y')]
     assert system_data.at_issue(flown, record, names['Y'])[0]['axis']['compared'] == []
     compared(flown, **given)
@@ -477,3 +479,5 @@ def test_the_response_to_the_three_tests_is_said_where_it_was_compared(flown):  
     line = line_with(system_lines.axis_said(held), 'As predicted from')
     assert 'the largest of the 3 tests gives at 50Z+ is ' in line and 'that of `Field`, by band' in line
     assert f'{one["largest_db"][1]:+.1f} dB' in line and 'their damage, as a level' in line
+    # and that the field goes on above them
+    assert '`Field` at 50Z+ has 2 lines above the top line of every test, ' in line

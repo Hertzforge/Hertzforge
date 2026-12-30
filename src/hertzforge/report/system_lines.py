@@ -10,6 +10,7 @@ from typing import Any
 from ..core import component_map as cm
 from ..core import expansion_allowance as ea
 from ..core.component import STOOD_SAID
+from ..core.component_test import above_said
 from ..core.data import HARDWARE, SIM
 from ..core.system_data import simulated, stood_counts
 from ..core.wording import count_of, few_said
@@ -155,7 +156,10 @@ def _compared(each: Mapping[str, Any]) -> str:
     return (f'- As predicted from {body.prose(each["from"])}, the level {who} gives at '
             f'{few_said(map(body.prose, each["points"]), NAMED)} is {_over(each["largest_db"])} from that of '
             f'{exactly(each["field"])}, by band, and {"their" if several else "its"} damage, as a level, '
-            f'{_over(each["damage_db"])}.')
+            f'{_over(each["damage_db"])}.' + ''.join(
+                ' ' + above_said(f'{exactly(each["field"])} at '
+                                 f'{few_said(map(body.prose, held["points"]), NAMED)}', held) + '.'
+                for held in each['above']))
 
 
 def axis_said(entries: Sequence[Mapping[str, Any]]) -> list[str]:

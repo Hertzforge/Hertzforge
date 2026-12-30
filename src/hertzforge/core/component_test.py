@@ -26,6 +26,7 @@ import numpy as np
 
 from .component_map import octaves
 from .map_check import runs, spans_said
+from .ranges import hertz
 from .specify_findings import SpecifyFinding, first_few
 from .wording import Needs, count_of
 
@@ -44,7 +45,8 @@ _MOVES = ('acceleration', 'angular_acceleration')
 @dataclass(frozen=True)
 class Predicted:
     """One test of a component as its FRFs predict it: `levels`, the autospectrum of each of `points`
-    in SI on the lines `frequency`, for `seconds`; `how` in words, and `notes` on it."""
+    in SI on the lines `frequency`, for `seconds`; `how` in words, and `notes` on it. `asked` is the
+    highest frequency the test has a level at, in Hz, which the FRFs may not reach."""
 
     name: str
     frequency: np.ndarray
@@ -53,6 +55,7 @@ class Predicted:
     seconds: float
     how: str
     notes: tuple[str, ...] = ()
+    asked: float = 0.0
 
 
 def drives_of(frf: Any) -> tuple[list[str], np.ndarray, list[tuple[str, str]], bool]:
@@ -152,7 +155,10 @@ def predict(frf: Any, frf_name: str, spec: Any, name: str, seconds: float,
                                     gauges=points, drives=[dof for dof, _q in drives])
         levels, how = np.real(np.einsum('kii->ki', seen.response)), 'the drives worked out as a lab preview does'
         notes += [each for each in seen.notes if 'open loop' not in each]
-    return Predicted(name, f, tuple(points), np.maximum(levels, 0.0), float(seconds), how, tuple(notes))
+    own = np.asarray(spec.abscissa, dtype=float)
+    held_at = own[(np.real(np.einsum('kii->ki', _matrix(spec, channels, own, correlated=False))) > 0).all(axis=1)]
+    return Predicted(name, f, tuple(points), np.maximum(levels, 0.0), float(seconds), how, tuple(notes),
+                     float(held_at.max(initial=0.0)))
 
 
 def resonances(frf: Any, channel: str) -> list[float]:
@@ -251,6 +257,35 @@ def beside(tests: Sequence[Predicted], field: Any, points: Sequence[str], servic
     return out
 
 
+def above(tests: Sequence[Predicted], field: Any, points: Sequence[str]) -> list[dict[str, Any]]:
+    """The field's own lines with a level above the last line any test is predicted at, which `beside`
+    compares with nothing: their number `lines` and band, `low` to `high` in Hz, of the `points` that
+    have the same, and what they are `past`, in words: the FRFs, where a test asks for more than they
+    hold, or the test itself."""
+    from .signals import _level_at
+
+    top = max(float(test.frequency[-1]) for test in tests)
+    short = any(test.asked > top * (1.0 + 1e-9) for test in tests)
+    past = (f'the FRFs, which end at {hertz(top)}' if short else
+            f'the top line of {"every" if len(tests) > 1 else "the"} test, {hertz(top)}')
+    f = np.asarray(field.abscissa, dtype=float)
+    out: dict[tuple[int, float, float], list[str]] = {}
+    for point in points:
+        here = f[(_level_at(field, _record(field, point), f) > 0) & (f > top * (1.0 + 1e-9))]
+        if here.size:
+            out.setdefault((here.size, float(here[0]), float(here[-1])), []).append(point)
+    return [{'points': of, 'lines': lines, 'low': low, 'high': high, 'past': past}
+            for (lines, low, high), of in out.items()]
+
+
+def above_said(field: str, held: Mapping[str, Any]) -> str:
+    """What `above` found of a field, or of a field at some points, in words."""
+    many = held['lines'] > 1
+    return (f'{field} has {count_of(held["lines"], "line")} above {held["past"]}, '
+            f'{hertz(held["low"], held["high"] if many else None)}, and no test is compared with '
+            f'{"them" if many else "it"}')
+
+
 def _record(field: Any, point: str) -> int:
     from .data import autospectrum
 
@@ -268,9 +303,10 @@ def levels_of(field: Any) -> list[str]:
 
 
 def findings(rows: Sequence[Beside], tests: Sequence[Predicted], record: str, field: str, frfs: str,
-             of: str, service: float, exponent: float) -> list[SpecifyFinding]:
+             of: str, service: float, exponent: float, past: Sequence[Mapping[str, Any]] = ()
+             ) -> list[SpecifyFinding]:
     """A look for each point where the tests are over or under the field by more than `APART_DB`. `of`
-    says what the FRFs are."""
+    says what the FRFs are, and `past` the lines of the field no test is compared with (`above`)."""
     names = [test.name for test in tests]
     many = (f'the {count_of(len(names), "test")}, one after another,' if len(names) > 1 else 'the test')
     out = []
@@ -301,7 +337,8 @@ def findings(rows: Sequence[Beside], tests: Sequence[Predicted], record: str, fi
                    'test_seconds': [test.seconds for test in tests], 'exponent': exponent},
             effect='A test over the field can fail a component that would have lasted, and one under it can '
                    'pass one that would not.',
-            details={'sheet': f'{words}.'}))
+            details={'sheet': ' '.join(f'{each}.' for each in (
+                words, *(above_said(field, each) for each in past if point in each['points'])))}))
     return out
 
 
@@ -317,7 +354,8 @@ def compared(objects: Mapping[str, Any], record: Any) -> bool:
 def comparisons(objects: Mapping[str, Any], record: Any) -> list[dict[str, Any]]:
     """What each such comparison found, the last of the same tests with the same field: its `tests` and
     `field`, what its FRFs are `from`, the `points` compared, and the least and the most of the largest
-    test and of their damage as a level over the field, `largest_db` and `damage_db`, in any band."""
+    test and of their damage as a level over the field, `largest_db` and `damage_db`, in any band, and
+    the lines of the field `above` them all."""
     last = {(tuple(held['tests']), held['field']): held for step in _comparisons(objects, record)
             for entry in step.get('quality', ()) if (held := entry.get('component_test')) and held['bands']}
 
@@ -327,7 +365,8 @@ def comparisons(objects: Mapping[str, Any], record: Any) -> list[dict[str, Any]]
 
     return [{'tests': list(held['tests']), 'field': held['field'], 'from': held['from'],
              'points': list(dict.fromkeys(each['point'] for each in held['bands'])),
-             'largest_db': ends(held, 'largest_db'), 'damage_db': ends(held, 'damage_db')}
+             'largest_db': ends(held, 'largest_db'), 'damage_db': ends(held, 'damage_db'),
+             'above': list(held.get('above', ()))}
             for held in last.values()]
 
 
@@ -348,6 +387,6 @@ def _comparisons(objects: Mapping[str, Any], record: Any) -> Iterator[Mapping[st
                 yield step
 
 
-__all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'beside', 'column_of', 'compared',
-           'comparisons', 'drives_of', 'equal_level', 'every_line', 'findings', 'levels_of', 'predict',
+__all__ = ['APART_DB', 'COMPARES', 'Beside', 'Predicted', 'above', 'above_said', 'beside', 'column_of',
+           'compared', 'comparisons', 'drives_of', 'equal_level', 'every_line', 'findings', 'levels_of', 'predict',
            'resonances']

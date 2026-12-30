@@ -124,9 +124,11 @@ def compare_component_test(project: Any, params: dict[str, Any]) -> list[dict]:
                 raise refused(f'the tests and {field} have no two lines in common, so nothing can be '
                               'compared; give the FRFs lines in the band of both', detail=of_param('field'))
             of = _of_frfs(project, frfs)
-            found = [*ct.findings(rows, tests, names[0], field, frfs, of, service, params['exponent']),
+            past = ct.above(tests, project[field], points)
+            found = [*ct.findings(rows, tests, names[0], field, frfs, of, service, params['exponent'], past),
                      *_notches(project, names, frfs)]
-        notes = [*dict.fromkeys(note for test in tests for note in test.notes), lasts,
+        notes = [*(ct.above_said(f'{field} at {first_few(each["points"], "points")}', each) for each in past),
+                 *dict.fromkeys(note for test in tests for note in test.notes), lasts,
                  *(said.replace('The peaks are read over', f'{name} is taken to last')
                    for name, (_seconds, said) in zip(names, times, strict=True) if said)]
         verdict = _verdict(rows, found, len(names))
@@ -134,6 +136,7 @@ def compare_component_test(project: Any, params: dict[str, Any]) -> list[dict]:
         mimo._quality(step, found, notes, names[0], component_test={
             'tests': names, 'field': field, 'frfs': frfs, 'from': of, 'exponent': params['exponent'],
             'service_seconds': service, 'test_seconds': [each.seconds for each in tests],
+            **({'above': past} if past else {}),
             'bands': [{'point': each.point, 'low': each.low, 'high': each.high, 'each_db': dict(each.each),
                        'largest_db': each.largest, 'largest': each.which, 'damage_db': each.damage}
                       for each in rows]})
