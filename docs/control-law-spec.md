@@ -236,8 +236,12 @@ value kept in the others. The FRF in force is `(1 - s) H_ident + s H`, `s = min(
 drive the law returns is then held measurable: each drive's autospectrum at least
 `frf_min_drive_percent` of the mean drive's, and the cross terms scaled until no drive's multiple
 coherence on the others is above `frf_max_correlation`; where that would raise a predicted response,
-the line's drive is scaled down. The laws that correct their drive from the measured error start
-again from each updated FRF before they apply the correction.
+the line's drive is scaled down. The laws that share the default law's closed loop start again from
+each updated FRF, then correct the FRF's own error: the loop's measured response is compared with the
+response the FRF in force predicts for the drive measured in the same frames. It is not compared with
+the reference, because that difference also holds what the two limits above changed. While the FRF is
+held, the measured response is compared with the reference and the corrections add up from loop to
+loop.
 
 **Output.** The next full-level drive SDM, `n_d` x `n_d` per line, packed (V²/Hz): finite, Hermitian
 (real diagonal), positive semidefinite on every line, and zero on every line outside the band. Plus

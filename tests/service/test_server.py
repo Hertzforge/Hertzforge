@@ -279,7 +279,10 @@ def test_the_event_loop_is_not_held_up_for_long(validate):
 #: heavy modules imported for the first time after the preload.
 _FIRST_IMPORTS = '''
 import asyncio, json, sys
+from hertzforge.io import apart
 from hertzforge.service import frames, projects, server
+
+apart.STALLED = 120.0    # as conftest.py sets it, which does not reach this interpreter
 
 heavy_packages, plate = (json.loads(arg) for arg in sys.argv[1:])
 
