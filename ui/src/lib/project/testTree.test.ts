@@ -56,7 +56,7 @@ describe('the tree by test', () => {
 	it('lists every object of any project exactly once', () => {
 		// a small generator, the same every time: tests that share setups, runs that share results, links across all of it
 		let seed = 7;
-		const next = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % n);
+		const next = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff), (seed >>> 12) % n); // the low bits of such a generator hardly vary
 		const kinds = [...KIND_ORDER, 'run_record', 'test_setup', 'test_series', 'a_kind_of_tomorrow'];
 		for (let round = 0; round < 300; round++) {
 			const objects = Array.from({ length: next(40) }, (_, i) => object(`O${i}`, kinds[next(kinds.length)]));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASIS_COLOR, CURVE_COLORS, spans, ticks } from './brackets';
+import { BASIS_COLOR, CURVE_COLORS, pieces, spans, ticks } from './brackets';
 import { treeOrder } from './order';
 
 const order = ['Geometry', 'Table', 'Time', 'PSD', 'FRF', 'Modes', 'FEM Modes'];
@@ -79,5 +79,17 @@ describe('the link brackets', () => {
 		expect(words(['Ascent', 'Pulse', 'Flight Life', 'Road'])).toBe('Service life Flight Life: 2 specifications, 2 others');
 		expect(words(['Ascent', 'Road'])).toBe('Linked with Road: 1 specification, 1 other');
 		expect(words(['Flight Life', 'Road'])).toBe('Linked with Road, 2 objects');
+	});
+
+	it('is cut where the tree puts its members in different places, and says its words once', () => {
+		const rows = ['Setup', 'Inputs', 'PSD', 'Bracket', 'Fixture'];
+		const at = new Map([['Setup', { place: 'a', test: 'a' }], ['Inputs', { place: 'a1', test: 'a' }], ['PSD', { place: 'a1', test: 'a' }], ['Bracket', { place: 'models', test: null }], ['Fixture', { place: 'models', test: null }]]);
+		const cut = (members: string[], name = '', role: string | null = null, seen = rows) => pieces(spans([{ members, role, name }], rows), at, new Set(seen)).map((p) => [p.rows, p.lead]);
+		// what one test holds is in its folder, which says as much
+		expect(cut(['Setup', 'Inputs', 'PSD'])).toEqual([]);
+		expect(cut(['Setup', 'Inputs', 'PSD'], 'Qual')).toEqual([[['Setup'], true], [['Inputs', 'PSD'], false]]);
+		expect(cut(['Inputs', 'PSD', 'Bracket', 'Fixture'], '', 'Basis')).toEqual([[['Inputs', 'PSD'], true], [['Bracket', 'Fixture'], false]]);
+		// a member under a closed run has no row to be beside
+		expect(cut(['Inputs', 'Bracket', 'Fixture'], '', null, ['Setup', 'Bracket', 'Fixture'])).toEqual([[['Bracket', 'Fixture'], true]]);
 	});
 });

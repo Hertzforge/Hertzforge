@@ -1,0 +1,100 @@
+/** The project pane as it is drawn over a project with tests: each object once, a run's end and source in words, and what can be started. */
+import { render } from 'svelte/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readConfig } from '$lib/app/config';
+import { AppState } from '$lib/app/state.svelte';
+import { setRunInProject, type RunInProject } from '$lib/acquire/runInProject.svelte';
+import TestLine from '$lib/acquire/TestLine.svelte';
+import { MockProject } from '$lib/protocol/mock/project';
+import type { ProjectSummary } from '$lib/protocol/types';
+import SIMULATE from '$lib/workspaces/Simulate.svelte?raw';
+import ProjectPanel from './ProjectPanel.svelte';
+import { runKey, testKey } from './testTree';
+import { treeOpen } from './treeOpen.svelte';
+
+async function qual(control = 'ws://127.0.0.1:1') {
+	const app = new AppState(readConfig(`?analysis=ws://127.0.0.1:1&control=${control}`));
+	const { project } = (await new MockProject().methods['project.open']({ path: '/Projects/Bracket/Bracket Qual.hforge' }, {} as never)) as { project: ProjectSummary };
+	Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+	app.project.summary = project;
+	return app;
+}
+const html = (component: unknown, props: object) => render(component as never, { props: props as never }).body.replace(/<!--[^]*?-->/g, '');
+const drawn = (app: AppState) => html(ProjectPanel, { app });
+const said = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+const rows = (body: string) => [...body.matchAll(/data-testid="object-([^"]*)"/g)].map((m) => m[1]);
+
+afterEach(() => {
+	for (const key of open.splice(0)) treeOpen.toggle(key);
+	setRunInProject(null);
+});
+const open: string[] = [];
+const toggle = (key: string) => (treeOpen.toggle(key), open.push(key));
+
+describe('the tree of a project with tests', () => {
+	it('draws every object once with all of it open, and a closed run or test without what is in it', async () => {
+		const app = await qual();
+		const all = app.project.summary!.objects.map((o) => o.name).sort();
+		const runs = [...app.project.summary!.tests!.flatMap((t) => t.runs), ...app.project.summary!.runs!];
+		expect(rows(drawn(app)).length).toBe(all.length - runs.reduce((n, r) => n + r.objects.length - 1, 0));
+		for (const r of runs) toggle(runKey(r.record));
+		expect(rows(drawn(app)).sort()).toEqual(all);
+		toggle(testKey('mock-x'));
+		expect(rows(drawn(app))).not.toContain('Random Setup');
+	});
+
+	it('says of a run how it ended, and SIM or HARDWARE, in words', async () => {
+		const words = said(drawn(await qual()));
+		for (const each of [/Run 1 Aborted SIM/, /Run 2 Stopped SIM/, /Run 3 Complete SIM/, /Run 1 Complete HARDWARE/, /Shipping Survey Complete HARDWARE/]) expect(words).toMatch(each);
+	});
+
+	it('lists a long recording left in the run folder with its length and size, under its run', async () => {
+		const app = await qual();
+		expect(drawn(app)).not.toContain('bring-in-');
+		toggle(runKey(app.project.summary!.tests![0].runs[2].record));
+		expect(said(drawn(app))).toMatch(/Inputs, left in the run folder 1 h, 4 channels, 2\.95 GB Bring In/);
+	});
+
+	it('starts a test from the pane, but where there is no control service', async () => {
+		expect(drawn(await qual())).toMatch(/data-testid="new-test"[^>]*aria-disabled="false"/);
+		expect(drawn(await qual('none'))).not.toContain('new-test');
+		const live = await qual();
+		vi.spyOn(live.tests, 'live', 'get').mockReturnValue('random');
+		expect(drawn(live)).toMatch(/data-testid="new-test"[^>]*aria-disabled="true"[^>]*title="A run is live\./);
+	});
+
+	it('offers a run that is not in the project, with why', async () => {
+		const app = await qual();
+		app.projectTests.waiting = [{ folder: '/data/a run', screen: 'random', module: 'random', test: null, home: { file: '/Projects/Other.hforge', title: 'Other' }, page: '', state: 'waiting' }];
+		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It was run in Other, which is not the project open now\. The run is safe in its folder\. \/data\/a run Add to This Project Leave Out/);
+	});
+
+	it('keeps the room of the line that says why nothing opened, so that no row moves as it comes and goes', async () => {
+		const app = await qual();
+		const line = () => /<div class="told[^>]*role="status"[^>]*>/.exec(drawn(app));
+		expect(line()).not.toBeNull();
+		app.project.notOpened = 'It opens once the run has ended.';
+		const body = drawn(app);
+		expect(body.indexOf('data-testid="tree-said"')).toBeGreaterThan(body.lastIndexOf('data-testid="object-'));
+	});
+});
+
+describe('the run controls', () => {
+	it('say the test the run is in, and what became of the run', () => {
+		const line = (over: Partial<RunInProject>) => {
+			setRunInProject({ testLine: () => 'Random, X Axis, saved in Bracket Qual', runLine: () => null, ...over });
+			return said(html(TestLine, { host: {} }));
+		};
+		expect(line({})).toContain('Random, X Axis, saved in Bracket Qual');
+		expect(line({ runLine: () => ({ tone: 'warn', text: 'It cannot be read.', again: { label: 'Try Again', act: () => {} } }) })).toMatch(/Not Added\. It cannot be read\. Try Again/);
+		// a store of no project's says nothing
+		expect(line({ testLine: () => null }).trim()).toBe('');
+	});
+});
+
+it('takes the project as the Simulate frame left it, from that frame only', () => {
+	const hears = SIMULATE.slice(SIMULATE.indexOf('const hear ='), SIMULATE.indexOf("addEventListener('message'"));
+	expect(hears.indexOf('e.source !== frame?.contentWindow')).toBeGreaterThan(0);
+	expect(hears.indexOf("'project-changed'")).toBeGreaterThan(hears.indexOf('e.source !== frame?.contentWindow'));
+	expect(hears).toContain('app.project.apply(e.data.project');
+});
