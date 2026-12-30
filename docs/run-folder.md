@@ -490,7 +490,8 @@ gives it as the run's "Against its tolerances" line.
   for its project file. A run that did not end cleanly is added too, and says so.
 - **The project file.** A run is converted to `<run name>.hforge` in its folder. That file is
   never written over: a person may have saved it since, and other projects may hold its
-  histories by reference. When the run has written more since, what it holds now is converted
+  histories by reference. When the run has written more since, or a run is added to a project
+  and that file was saved without some of its time histories, what the run holds now is converted
   to `<run name> (2).hforge` beside it, and so on, and the reader says so. Only the files the
   run itself writes are looked at, its log apart. A conversion that would leave less than 256 MiB free on the disk is refused before it
   writes, and one that fails leaves no file.
