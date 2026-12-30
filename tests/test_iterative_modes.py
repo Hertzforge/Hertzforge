@@ -8,6 +8,7 @@ machine's."""
 
 import inspect
 import itertools
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -136,6 +137,130 @@ def test_a_block_on_a_soft_suspension_solves_to_the_direct_frequencies(unfactora
     mass, _stiffness = model.sparse_matrices()
     phi = shapes.shape_matrix.T
     assert np.max(np.abs(phi.T @ (mass @ phi) - np.eye(12))) < 1e-6
+
+
+def _on_corner_springs(nx, ny, nz, bounce):
+    """`_block` on a vertical spring at each bottom corner, bouncing at `bounce` Hz."""
+    model = _block(nx, ny, nz)
+    stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 4
+    for i in (0, nx):
+        for j in (0, ny):
+            model.add_spring(f'{1 + i + (nx + 1) * j}Z+', None, stiffness)
+    return model
+
+
+def _solved_both_ways(model, count, unfactorable):
+    direct = model.eigensolution(num_modes=count, solver='dense').frequency
+    factored = unfactorable()
+    found = model.eigensolution(num_modes=count, solver='sparse').frequency
+    assert factored == [], 'nothing factored'
+    return direct, found
+
+
+@pytest.mark.parametrize('cells, bounce', [
+    ((12, 6, 3), 1.0), ((12, 6, 3), 10.0), ((12, 6, 3), 100.0), ((10, 5, 3), 100.0),
+    ((8, 4, 2), 100.0)])
+def test_a_small_block_on_soft_springs_solves_to_the_direct_frequencies(
+        unfactorable, cells, bounce):
+    """On a mesh this coarse a suspension mode's share of the energy is larger, and
+    the rocking modes were left in one block with bending modes whose residuals are
+    ten thousand times theirs, where LOBPCG broke down."""
+    direct, found = _solved_both_ways(_on_corner_springs(*cells, bounce), 10, unfactorable)
+    assert np.all(found[:3] == 0.0) and found[3] == pytest.approx(bounce, rel=2e-2)
+    assert found[3:6] == pytest.approx(direct[3:6], rel=1e-5)
+    assert found[6:] == pytest.approx(direct[6:], rel=1e-8)
+
+
+@pytest.mark.parametrize('nx', [24, 30, 40])
+@pytest.mark.parametrize('limit', [fem.SOFT_ENERGY, 0.5])
+def test_a_mode_below_those_solved_apart_is_not_left_out(unfactorable, monkeypatch, nx, limit):
+    """A slender bar on springs at its centerline, stiff enough that its bending
+    lies below its bounce. The motions solved apart become bending in the springs'
+    plane, and nothing brings the bending in the other plane, lower than the last of
+    them, into their block: it is found by looking past them. A limit of 0.5 solves
+    them apart whatever the springs."""
+    monkeypatch.setattr(fem, 'SOFT_ENERGY', limit)
+    for bounce in (800.0, 1500.0):
+        model = _block(nx, 2, 2)
+        middle = 1 + (nx + 1) * (1 + 3)
+        stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 2
+        for i in (0, nx):
+            model.add_spring(f'{middle + i}Z+', None, stiffness)
+        direct = model.eigensolution(num_modes=6, solver='dense').frequency
+        unfactorable()
+        found = model.eigensolution(num_modes=6, solver='sparse').frequency
+        assert found == pytest.approx(direct, rel=1e-6, abs=1e-6), bounce
+
+
+def _lobpcg_spoiled(monkeypatch, spoil):
+    """LOBPCG with `spoil(call, vectors)` in place of what each call returns, where
+    it returns any; the tolerance and block width of each call are listed."""
+    from scipy.sparse import linalg
+
+    calls = []
+    keep = linalg.lobpcg
+
+    def lobpcg(matrix, block, **settings):
+        calls.append((settings['tol'], block.shape[1]))
+        values, vectors = keep(matrix, block, **settings)
+        spoiled = spoil(len(calls), vectors)
+        if spoiled is None:
+            return values, vectors
+        warnings.warn('Failed at iteration 3 with accuracies [1.]', UserWarning, stacklevel=2)
+        return values, spoiled
+
+    monkeypatch.setattr(linalg, 'lobpcg', lobpcg)
+    return calls
+
+
+def test_a_round_that_breaks_down_is_started_again(unfactorable, monkeypatch):
+    """One round of a free block breaks down and hands back a vector of noise:
+    the next round starts from what it left and the solve goes on."""
+    def spoil(call, vectors):
+        if call != 1:
+            return None
+        spoiled = vectors.copy()
+        spoiled[:, 0] = np.random.default_rng(1).standard_normal(len(vectors))
+        return spoiled / np.linalg.norm(spoiled, axis=0) * np.linalg.norm(vectors, axis=0)
+
+    calls = _lobpcg_spoiled(monkeypatch, spoil)
+    direct, found = _solved_both_ways(_block(12, 6, 3), 10, unfactorable)
+    assert len(calls) > 1
+    assert found[6:] == pytest.approx(direct[6:], rel=1e-9)
+
+
+def test_modes_good_enough_are_kept_when_a_later_round_loses_them(unfactorable, monkeypatch):
+    """A soft mode at its round-off is above `ITERATIVE_RESIDUAL` and is iterated on.
+    Every round after its first loses a mode here, and the first one's are returned."""
+    def spoil(call, vectors):
+        if call == 1 or vectors.shape[1] != 3:
+            return None
+        spoiled = vectors.copy()
+        spoiled[:, 2] = np.random.default_rng(call).standard_normal(len(vectors))
+        return spoiled
+
+    calls = _lobpcg_spoiled(monkeypatch, spoil)
+    model = _on_corner_springs(12, 6, 3, 0.3)
+    direct, found = _solved_both_ways(model, 10, unfactorable)
+    assert sum(width == 3 for _tolerance, width in calls) > 1, 'iterated on after the first'
+    assert found[3:6] == pytest.approx(direct[3:6], rel=1e-4)
+
+
+def test_soft_modes_stop_once_converged_in_their_first_round(unfactorable, monkeypatch):
+    """The soft motions are nearly modes already. With no tolerance their first
+    round ran all its iterations on converged vectors, and broke down on them."""
+    solvers = []
+    keep = iterative_modes.IterativeSolver.modes
+
+    def spy(solver, count):
+        solvers.append(solver)
+        return keep(solver, count)
+
+    monkeypatch.setattr(iterative_modes.IterativeSolver, 'modes', spy)
+    unfactorable()
+    _on_corner_springs(12, 6, 3, 10.0).eigensolution(num_modes=10, solver='sparse')
+    iterations, worst = solvers[0].history[0]
+    assert iterations < ROUND_ITERATIONS / 2 and worst < ITERATIVE_ACCEPT
 
 
 def test_the_soft_modes_are_accepted_at_their_round_off_and_no_worse(unfactorable, monkeypatch):
