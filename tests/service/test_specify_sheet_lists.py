@@ -125,6 +125,26 @@ def test_findings_of_whole_records_are_counted_with_the_records_on_the_first(lim
     assert of_one_kind(below) == {'0': '2, for Table, Run 2'}
 
 
+@pytest.mark.parametrize('with_check', [True, False])
+def test_the_note_of_a_mapping_says_its_check_or_that_none_was_made(_flown, with_check):  # noqa: F811
+    p = copy.deepcopy(_flown)
+    if with_check:
+        checked(p)
+        for name in ('Table', 'Run 2'):         # mapped again, since the check came after
+            done(p, 'map_to_component', source=name, map='Map', derivation='Cruise at Box Derivation')
+    _name, where = along(p)
+    notes = [each['effect'] for step in p[where['derivation']].steps for entry in step['quality']
+             for each in entry.get('findings', ()) if each['kind'] == 'rests_on_mapping']
+    none = 'no check of that mapping against a measurement is held with it.'
+    assert len(notes) > 2
+    if not with_check:
+        assert all(each.endswith(none) for each in notes)
+        return
+    # of a record along the axis and of the limit made of two, once
+    assert all('no better than the check of that mapping: against Bench: ' in each for each in notes)
+    assert all(each.count('against Bench') == 1 and none not in each for each in notes)
+
+
 def of_record(sheet, record, **other):
     return {'finding': f'{record}: {sheet}', 'kind': 'x', 'derivation': '', 'records': [record],
             'sheet': sheet, 'known_difference': False, 'accepted': None, **other}

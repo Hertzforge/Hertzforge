@@ -270,10 +270,11 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                 step.quality.append(entry := {'record': of})
             entry.setdefault('findings', []).append(SpecifyFinding.of(
                 'rests_on_mapping', record_name=of,
-                effect=f'It was {_how_behind(project, name, of)}, '
-                       'so it and what is made from it are '
-                       'a model\'s prediction, and no check of the mapping at points left out is '
-                       'held with it.').as_dict())
+                effect=f'It was {_how_behind(project, name, of)}, so it and what is made from it are '
+                       'a model\'s prediction, and ' + (
+                           f'no better than the check of that mapping: {check}.'
+                           if (check := _check_behind(project, name, of)) else
+                           'no check of that mapping against a measurement is held with it.')).as_dict())
     for of, found in of_a_mapped(project, params, [each['name'] for each in read], step.produced):
         step.quality.append({'record': of, 'findings': [found.as_dict()]})
     # said only where there is one, so a step without reads as it did in the journal
@@ -324,16 +325,39 @@ def _opened_with(project: Any, name: str, op_id: str, params: Resolved) -> froze
     return frozenset(('source', 'more'))
 
 
-def _how_behind(project: Any, derivation: str, name: str) -> str:
-    """How an object that rests on a mapping was mapped, or what the steps made it from: a limit's
-    own comment says its statistic."""
+def _behind(project: Any, derivation: str, name: str) -> list[str]:
+    """An object and what the steps of a derivation made it from, of those the project has."""
     behind = [name]
     for step in reversed(project[derivation].steps):
         for k, made in enumerate(step['produced']):
             if made['name'] in behind:
                 behind += [each for each in made_from(step, k) if each not in behind]
+    return [each for each in behind if each in project]
+
+
+def _how_behind(project: Any, derivation: str, name: str) -> str:
+    """How an object that rests on a mapping was mapped, or what the steps made it from: a limit's
+    own comment says its statistic."""
     return how_mapped(project[name]) or how_mapped(*(
-        project[each] for each in behind if each in project)) or 'expanded through mode shapes'
+        project[each] for each in _behind(project, derivation, name))) or 'expanded through mode shapes'
+
+
+def _check_behind(project: Any, derivation: str, name: str) -> str:
+    """How the check of the mapping came out that an object, or what the steps made it from, rests on,
+    each result once however many records have it; '' where none was made."""
+    from hertzforge.core.component_map import NOT_CHECKED
+
+    from .ops_specify_mimo import _check_of  # it reads this module
+
+    said = _check_of(project[name]) or '; '.join(
+        each for one in _behind(project, derivation, name) if (each := _check_of(project[one])))
+    out: dict[str, None] = {}
+    for each in filter(None, said.split('; ')):
+        head, _colon, rest = each.partition(': ')
+        words = rest if head in project else each            # a mark names the record its check is of
+        if words != NOT_CHECKED:
+            out[words] = None
+    return '; '.join(out)
 
 
 def _made_of(project: Any, step: Step) -> list[Any]:
