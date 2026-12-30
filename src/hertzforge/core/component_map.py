@@ -1128,7 +1128,7 @@ class ComponentMap:
                 continue
             matrix = each['matrix']
             if each['route'] == 'lab':
-                factor = lab_factor(each['lines'], each['at_gauges'], f[at], s[at])
+                factor = lab_factor(each['lines'], *self._shared(each, f[at], s[at]))
                 out[at] = factor[:, None, None] * fm.between_lines(each['lines'], matrix, f[at])
                 continue
             if 'lines' in each:
@@ -1141,6 +1141,13 @@ class ComponentMap:
             out[at] = through(matrix if matrix.ndim == 3 else matrix[None], s[at])
         kept = np.flatnonzero(band >= 0)
         return Applied(f[kept], out[kept], kept, band[kept], self._outside(f, band))
+
+    def _shared(self, band: Mapping[str, Any], frequency: np.ndarray, density: np.ndarray
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(the lab test's matrix, the lines of a field record, its matrix), both at the gauges the lab
+        test has alone: the map's other bands may read more."""
+        pick = [self.inputs.index(name) for name in band['conditions']['gauges']]
+        return band['at_gauges'][:, pick][:, :, pick], frequency, density[:, pick][:, :, pick]
 
     def _zone_levels(self, matrix: np.ndarray, density: np.ndarray) -> np.ndarray:
         """The level a zone's band gives each target at each line (`zone`)."""
@@ -1500,10 +1507,9 @@ class ComponentMap:
             here = band == k
             if each['route'] != 'lab' or not here.any():
                 continue
-            pick = [self.inputs.index(name) for name in each['conditions']['gauges']]
             over = spans(f[here], [each], np.zeros(int(here.sum()), dtype=int))
-            out += lab_difference(each['conditions'], each['lines'], each['at_gauges'][:, pick][:, :, pick],
-                                  f[here], s[here][:, pick][:, :, pick], over)
+            out += lab_difference(each['conditions'], each['lines'], *self._shared(each, f[here], s[here]),
+                                  over)
         return out
 
     # ---- the project's side -------------------------------------------------

@@ -75,6 +75,21 @@ def test_the_factor_is_one_to_a_line_by_the_power_over_all_the_shared_gauges(lab
     assert np.linalg.eigvalsh(got).min() > -1e-9 * np.abs(got).max(), 'a motion that can exist'
 
 
+def test_a_gauge_the_lab_test_does_not_have_does_not_scale_its_matrix(lab):
+    """A lab test with four of the gauges, and a field at its level there and at a hundred times it at the
+    others. A rigid band under it reads all of them; the band by the lab's gauges is as it is alone."""
+    few = [*range(4), *range(N, N + len(CONTROLS))]
+    lab.add('Few', psd_of(FIELD_F, lab.truth[:, few][:, :, few], [*GAUGES[:4], *CONTROLS]))
+    apart = np.where(np.arange(N) < 4, 1.0, 10.0)
+    lab.add('Loud Elsewhere', psd_of(FIELD_F, lab.truth[:, :N, :N] * np.outer(apart, apart), GAUGES))
+    both = made(lab, 'Both', frfs='', lab='Few', geometry='Bar', bands='300-600: rigid\n600-: lab')
+    assert set(both.inputs) > set(both.bands[1]['conditions']['gauges']) == set(GAUGES[:4])
+    got = matrix_of(mapped(lab, 'Both', 'Loud Elsewhere'), len(CONTROLS))
+    at = FIELD_F >= 600.0
+    np.testing.assert_allclose(got[at], lab.truth[at][:, N:, N:], atol=1e-9 * np.abs(got).max())
+    assert {round(each['level_db'], 6) for each in last(lab)['quality'][0]['against_the_lab_test']} == {0.0}
+
+
 def test_the_interfaces_motions_are_the_rigid_body_of_the_lab_tests_points(lab):
     motions = made(lab, 'Motions', **LAB, give='interface', geometry='Bar')
     xyz = np.asarray(lab['Bar'].node_xyz)[[list(lab['Bar'].node_id).index(n) for n in (6, 23)]]
