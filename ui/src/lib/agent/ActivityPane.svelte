@@ -7,6 +7,7 @@
 	 */
 	import { counted } from '$lib/viz/format';
 	import Pane from '$lib/shell/pane/Pane.svelte';
+	import { panes, WORK_LEAST } from '$lib/shell/pane/panes.svelte';
 	import AgentGate from './AgentGate.svelte';
 	import ApprovalPrompt from './ApprovalPrompt.svelte';
 	import { ACTIVITY_WORDS, type AgentSeatFeed } from './feed.svelte';
@@ -14,6 +15,10 @@
 	let { feed, connected }: { feed: AgentSeatFeed; connected: boolean } = $props();
 
 	const answerRefusal = $derived(feed.refusal && ['Approve', 'Decline', 'Ask Why', 'Setup Is Ready'].includes(feed.refusal.verb) ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
+
+	let here = $state<HTMLElement | null>(null);
+	/** What the run beside it has over its least. */
+	panes.spare.agent = () => ((here?.closest('aside')?.previousElementSibling as HTMLElement | null)?.offsetWidth ?? WORK_LEAST) - WORK_LEAST;
 
 	function hms(ms: number): string {
 		const d = new Date(ms);
@@ -23,7 +28,7 @@
 
 <AgentGate seat={feed.seat}>
 	<Pane id="agent" label="Agent activity" mark={feed.requests.length ? { text: String(feed.requests.length), words: `${counted(feed.requests.length, 'request')} waiting` } : null}>
-		<div class="agent-pane" data-agent="activity">
+		<div class="agent-pane" data-agent="activity" bind:this={here}>
 			{#if feed.requests.length}
 				<div class="requests">
 					{#each feed.requests as r (r.id)}
@@ -65,8 +70,13 @@
 	 */
 	:global(:has(> aside[data-pane='agent'])) {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		/* WORK_LEAST: the run keeps its Stop and Abort, and the pane gives way */
+		grid-template-columns: minmax(430px, 1fr) minmax(0, auto);
 		grid-template-rows: minmax(0, 1fr);
+	}
+
+	:global(aside[data-pane='agent']) {
+		max-width: 100%;
 	}
 
 	.agent-pane {

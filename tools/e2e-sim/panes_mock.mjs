@@ -7,6 +7,8 @@
 //   node tools/e2e-sim/panes_mock.mjs [--python <python with hertzforge>] [--shots <dir>]
 //                                     [--prefix <name>] [--widths <px,px>] [--headed]
 //
+// `--widths 0` leaves the sweep of 1 and 2 out.
+//
 // The numbers on the mock's plots are made up; nothing here is a measurement. Not part of `npm test`.
 //
 // 1. For each of 1,280, 1,440 and 1,728 pixels, light and dark, and in each package:
@@ -39,7 +41,7 @@ const flag = (name) => {
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-panes'));
 const HEADED = args.includes('--headed');
-const WIDTHS = (flag('--widths') ?? '1280,1440,1728').split(',').map(Number);
+const WIDTHS = (flag('--widths') ?? '1280,1440,1728').split(',').map(Number).filter(Boolean);
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-panes-data-'));
 const PROJECT = path.join(DATA, 'project.hforge');
@@ -59,6 +61,11 @@ function check(name, ok, detail = '') {
 	results.push({ name, ok, detail });
 	console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
 	if (!ok) throw new Error(`check failed: ${name} ${detail}`);
+}
+/** A check of something that comes in a moment: one that never does fails by its name, and not as a script that stopped. */
+async function comes(name, test, detail = '') {
+	const ok = await waitFor(name, test, 10_000).then(() => true, () => false);
+	check(name, ok, detail);
 }
 const same = (a, b, off = 1.5) => Math.abs(a - b) <= off;
 
@@ -234,6 +241,8 @@ try {
 			await package_(page, 'specify', width, theme, ['project', 'environment', 'derivation']);
 			await package_(page, 'report', width, theme, ['project', 'report']);
 			await tid(page, 'runlog-toggle').click();
+			// beside an open project the narrowest window has less room than the keys below ask for
+			await tid(page, 'pane-fold-project').click();
 			await exercised(page, 'runlog', `run log ${width} ${theme}`);
 			await page.context().close();
 		}
@@ -245,8 +254,7 @@ try {
 	await tid(page, 'act-apply').click();
 	await waitFor('the setup applied', async () => (await tid(page, 'run-state').getAttribute('data-state')) === 'configured');
 	await tid(page, 'proceed-to-run').click();
-	await waitFor('the project folded for the run', async () => (await box(page, 'project')).folded);
-	check('the project pane folds itself for the Run step', true);
+	await comes('the project pane folds itself for the Run step', async () => (await box(page, 'project')).folded);
 	await tid(page, 'pane-open-project').click();
 	await tid(page, 'act-arm').click();
 	await page.waitForTimeout(500);
@@ -283,9 +291,22 @@ try {
 	await go(page, 'signals');
 	await go(page, 'simulate');
 	check('no fold and no change of package loads the simulation again', await frame.evaluate((e) => e.contentWindow.__kept === 1));
+	const inside = page.frameLocator('iframe');
+	const there = (id) => inside.locator(`[data-testid="${id}"]`).first();
+	await there('test-type-random').click();
+	check('a simulation being set up leaves the project pane as it was', !(await box(page, 'project')).folded);
+	// the mock has no simulation service, so the frame only looks; the Run step is what is on show all the same
+	await there('proceed-to-run').click();
+	await comes("Simulate's project pane folds itself while a simulation is on show", async () => (await box(page, 'project')).folded);
+	await shot(page, 'simulation_run');
+	await go(page, 'signals');
+	check('leaving the simulation puts the project pane back', !(await box(page, 'project')).folded);
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (e) {
 	failed = e;
+	// a script that stops early says so as a check that failed, whatever stopped it
+	results.push({ name: 'the script ran to its end', ok: false });
+	console.log(`FAIL  the script ran to its end  (${String(e).split('\n')[0]})`);
 	console.error(e);
 	if (page) await shot(page, 'failed').catch(() => {});
 } finally {

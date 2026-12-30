@@ -89,6 +89,7 @@
 	$effect(() => {
 		const hear = (e: MessageEvent) => {
 			if (e.origin !== location.origin || e.source !== frame?.contentWindow) return;
+			if (e.data?.hertzforge === 'simulation-run') simulation.runShowing = e.data.showing === true;
 			if (e.data?.hertzforge === 'simulation') simulation.report = e.data.report as SimulationReport;
 			// a setup applied or a run ended there, in the project of this window
 			if (e.data?.hertzforge === 'project-changed' && e.data.project) app.project.apply(e.data.project as ProjectSummary, false);

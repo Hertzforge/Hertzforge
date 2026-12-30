@@ -24,8 +24,9 @@
 	import ProjectFormBox from '$lib/project/ProjectFormBox.svelte';
 	import Console from './Console.svelte';
 	import Rail from './Rail.svelte';
+	import RequestWaits from '$lib/agent/RequestWaits.svelte';
 	import Pane from './pane/Pane.svelte';
-	import { panes } from './pane/panes.svelte';
+	import { MENU_ICONS, PANES, panes, STRIP, WORK_LEAST, WORK_LEAST_HIGH } from './pane/panes.svelte';
 	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import RunLogPanel from '$lib/runlog/RunLogPanel.svelte';
@@ -118,10 +119,14 @@
 		if (!app.config.popout && app.analysis.isOpen && app.runLog.shown) void app.runLog.sync();
 	});
 
-	// a run's screen has the window: the project folds itself while one is on show
+	// a run's screen has the window: the project folds itself while one is on show, a simulation's too
 	$effect(() => {
-		const running = app.runShowing;
+		const running = app.runShowing || (app.workspace === 'simulate' && simulation.runShowing);
 		untrack(() => panes.tuck('project', 'run', running));
+	});
+	// the Simulate frame says when a run's screen is on show in it: the project beside it is the window's
+	$effect(() => {
+		if (app.config.embed) window.parent?.postMessage({ hertzforge: 'simulation-run', showing: app.runShowing }, location.origin);
 	});
 	// what was picked in the tree elsewhere is read once a workspace that draws it is on show
 	$effect(() => {
@@ -133,8 +138,21 @@
 	});
 
 	const logged = $derived(app.runLog.shown && !app.runLog.windowed);
-	/** The run log fills the window, for a keeper who analyzes elsewhere. */
-	const alone = $derived(logged && app.runLog.alone && !panes.folded('runlog'));
+	/** The run log fills the window, for a keeper who analyzes elsewhere; the top bar then has the run's Stop and Abort. */
+	const alone = $derived(app.logFills);
+
+	// The panes give way before the package does: drawn narrower first, by the rules below, then folded.
+	let across = $state(0);
+	let working = $state<HTMLElement | null>(null);
+	/** The agent's activity stands inside the package's room, beside the run, and adds its own least to it. */
+	const agent = $derived(panes.drawn.has('agent') ? (panes.folded('agent') ? STRIP : PANES.agent.min) : 0);
+	const least = $derived(WORK_LEAST + agent);
+	$effect(() => {
+		const room = alone || !across ? Infinity : across - (panes.shut('menu') ? MENU_ICONS : PANES.menu.size);
+		untrack(() => (panes.room = room));
+	});
+	panes.spare.project = panes.spare.runlog = () => (working?.offsetWidth ?? 0) - least;
+	panes.spare.console = () => (work?.offsetHeight ?? 0) - WORK_LEAST_HIGH;
 	function logInWindow() {
 		app.runLog.message = openLogWindow(app.runLog) ? '' : 'The window was refused; allow pop-ups for the shell';
 	}
@@ -195,22 +213,23 @@
 {#if app.config.popout}
 	<DisplayWindow {app} />
 {:else if app.config.embed}
-	<div class="embedded"><Acquire {app} /></div>
+	<div class="embedded"><RequestWaits {app} /><div class="framed"><Acquire {app} /></div></div>
 {:else}
 <div class="shell">
 	<div class="head">
 		<button class="skip btn sm" data-testid="skip-link" onclick={toWorkspace}>Skip to the Workspace</button>
 		<TopBar {app} />
 		<FrameNotices {app} />
+		<RequestWaits {app} />
 	</div>
 	{#if app.landing.shown}
 	<div class="first" role="main" tabindex="-1" aria-label="Open a Project" bind:this={work}><Landing {app} /></div>
 	{:else}
-	<div class="body">
+	<div class="body" bind:clientWidth={across} style:--work-least="{least}px" style:--work-least-high="{WORK_LEAST_HIGH}px">
 		<!-- the project, the packages, the package: left to right the same in every one -->
 		<div class="beside" hidden={alone}><ProjectPanel {app} /></div>
 		<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} specify={app.specifyShown} onspecify={(on) => app.showSpecify(on)} />
-		<div class="workspace" hidden={alone}>
+		<div class="workspace" hidden={alone} bind:this={working}>
 			<div class="ws" role="main" tabindex="-1" aria-label={info.title} bind:this={work}>
 			{#if simulateOpened}<div class="kept" hidden={app.workspace !== 'simulate'}><Simulate {app} /></div>{/if}
 			{#if app.workspace === 'acquire'}
@@ -263,8 +282,16 @@
 		container: workspace / inline-size;
 	}
 
+	/* no display of its own: the agent's activity makes two columns of whatever holds it */
+	.framed {
+		flex: 1;
+		min-height: 0;
+	}
+
 	.shell {
 		display: grid;
+		/* the window's width and no more: sized by their content, the panes ran past its side and took the top bar with them */
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto minmax(0, 1fr);
 		height: 100vh;
 		height: 100dvh;
@@ -315,9 +342,20 @@
 		min-height: 0;
 	}
 
+	/* no box of its own: the pane in it gives way as the others do */
 	.beside {
-		display: flex;
-		flex: none;
+		display: contents;
+	}
+
+	.body > :global(.pane:not(.folded)),
+	.beside > :global(.pane:not(.folded)) {
+		flex-shrink: var(--gives);
+		min-width: var(--least);
+	}
+
+	.workspace > :global(.pane:not(.folded)) {
+		flex-shrink: 1;
+		min-height: var(--least);
 	}
 
 	.beside[hidden] {
@@ -330,9 +368,10 @@
 
 	.workspace {
 		display: flex;
-		flex: 1;
+		flex: 1 0 0;
 		flex-direction: column;
-		min-width: 0;
+		/* Stop and Abort of any run screen stand in this much: the panes beside it give way first */
+		min-width: var(--work-least);
 		min-height: 0;
 		/* What a pane places without a place of its own (the hidden box of a switch far down a form) is held
 		   here. Held by the page, it makes the page taller than the window, and moving focus to it pushes
@@ -343,8 +382,8 @@
 
 	/* what a package lays out by: the room it has, whatever panes are open beside it, not the window */
 	.ws {
-		flex: 1;
-		min-height: 0;
+		flex: 1 0 0;
+		min-height: var(--work-least-high);
 		min-width: 0;
 		container: workspace / inline-size;
 	}

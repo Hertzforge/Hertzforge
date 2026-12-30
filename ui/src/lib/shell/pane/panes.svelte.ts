@@ -3,8 +3,9 @@
  *
  * A pane is added to `PANES` and drawn with `Pane.svelte`; `docs/shell-layout.md` says how. What a
  * person folds or sizes is kept in one stored record, the same for every workspace and for the
- * Simulate frame. A screen that needs the room folds a pane for as long as it is on show (`tuck`):
- * that is never stored, so the pane goes back to how the person had it.
+ * Simulate frame. A screen that needs the room folds a pane for as long as it is on show (`tuck`),
+ * and a window with no room for the panes beside its package folds them until there is (`givesWay`):
+ * neither is stored, so the pane goes back to how the person had it.
  */
 import { SvelteSet } from 'svelte/reactivity';
 
@@ -42,6 +43,34 @@ export const PANES = {
 } as const satisfies Record<string, PaneSpec>;
 
 export type PaneId = keyof typeof PANES;
+
+/**
+ * The least room a package keeps beside the window's panes, in CSS pixels. It holds Stop and Abort of
+ * every run screen at any width of its controls (`tools/e2e-sim/reach_mock.mjs` measures it). The
+ * panes are drawn narrower first, each down to its own least, and then fold themselves.
+ */
+export const WORK_LEAST = 430;
+/** The same downwards: what the console leaves of a package. */
+export const WORK_LEAST_HIGH = 260;
+/** A pane folded to its strip, and the package menu folded to its icons. */
+export const STRIP = 30;
+export const MENU_ICONS = 46;
+
+/** The panes beside a package, in the order they fold themselves where the window has no room. */
+export const GIVES_WAY = ['project', 'agent', 'runlog'] as const satisfies PaneId[];
+
+/**
+ * Which of the `open` panes fold themselves so that what is left of `room` is not under
+ * `WORK_LEAST`. `shut` panes keep their strips. The one a person opened or sized `last` goes last:
+ * a pane asked for is shown, and another gives way to it.
+ */
+export function givesWay(room: number, open: readonly PaneId[], shut: number, last: PaneId | null): PaneId[] {
+	const order = GIVES_WAY.filter((id) => open.includes(id)).sort((a, b) => Number(a === last) - Number(b === last));
+	const gone: PaneId[] = [];
+	const need = () => WORK_LEAST + shut * STRIP + order.reduce((sum, id) => sum + (gone.includes(id) ? STRIP : PANES[id].min), 0);
+	for (const id of order) if (need() > room) gone.push(id);
+	return gone;
+}
 
 /** Where every pane's state is stored. The Simulate frame shares it with its window (`ownStorage`). */
 export const PANES_KEY = 'hertzforge.panes';
@@ -135,23 +164,44 @@ export class PanesState {
 	private tucked = $state.raw<Partial<Record<PaneId, Tucked>>>({});
 	/** The panes on show, folded or not, for the command palette. */
 	readonly drawn = new SvelteSet<PaneId>();
+	/** The width there is for the panes of `GIVES_WAY` and the package between them; the shell measures it. */
+	room = $state(Infinity);
+	/** What a pane can still grow by before the package beside it is at its least, set by whoever lays the two out. */
+	readonly spare: Partial<Record<PaneId, () => number>> = {};
+	/** The pane a person opened or sized last. */
+	private last = $state<PaneId | null>(null);
+	private readonly squeezed = $derived.by(() => {
+		const beside = GIVES_WAY.filter((id) => this.drawn.has(id));
+		const open = beside.filter((id) => !this.shut(id));
+		return givesWay(this.room, open, beside.length - open.length, this.last);
+	});
 
 	constructor(
 		private readonly local: Storage | null = storage('localStorage'),
-		session: Storage | null = storage('sessionStorage')
+		session: Storage | null = storage('sessionStorage'),
+		windows: Pick<Window, 'addEventListener'> | null = typeof window === 'undefined' ? null : window
 	) {
 		this.kept = read(local) ?? takeOver(local, session);
+		// another window, or the Simulate frame, folded or sized a pane: this one follows
+		windows?.addEventListener('storage', (e) => {
+			if (e.key === PANES_KEY || e.key === null) this.kept = read(this.local) ?? {};
+		});
 	}
 
-	/** Whether the pane is folded now, by the person or for the screen on show. */
+	/** Whether the pane is folded now: by the person, for the screen on show, or for want of room. */
 	folded(id: PaneId): boolean {
+		return this.shut(id) || this.squeezed.includes(id);
+	}
+
+	/** The same but for the room there is: what stands again in a wider window. */
+	shut(id: PaneId): boolean {
 		const now = this.tucked[id];
 		return now ? !now.opened : (this.kept[id]?.folded ?? (PANES[id] as PaneSpec).folded ?? false);
 	}
 
-	/** Whether it is folded for the screen on show, and not by the person. */
+	/** Whether it folded itself, and not by the person. */
 	isTucked(id: PaneId): boolean {
-		return this.tucked[id] !== undefined && this.folded(id);
+		return this.folded(id) && (this.tucked[id] !== undefined || !this.shut(id));
 	}
 
 	/** The size a person gave it; null while it stands at its default. */
@@ -166,15 +216,27 @@ export class PanesState {
 		return size === null ? (spec.fluid ?? `${spec.size}px`) : `${size}px`;
 	}
 
-	/** Fold or open it. While a screen has it folded, only for as long as that screen is on show. */
+	/** Fold or open it. While a screen has it folded, only for as long as that screen is on show. One opened where there is no room for it takes another's. */
 	set(id: PaneId, folded: boolean): void {
+		if (!folded) this.last = id;
+		if (this.shut(id) === folded) return;
 		const now = this.tucked[id];
 		if (now) this.tucked = { ...this.tucked, [id]: { ...now, opened: !folded } };
 		else this.keep(id, { folded });
 	}
 
-	resize(id: PaneId, size: number): void {
-		this.keep(id, { size: clamp(id, size) });
+	/** Size it, no further than the package beside it can give (`spare`): `drawn` is what it is drawn at now. */
+	resize(id: PaneId, size: number, drawn: number = Infinity): void {
+		const to = clamp(id, Math.min(size, drawn + Math.max(0, this.spare[id]?.() ?? Infinity)));
+		// an edge that cannot move leaves the size a person gave it for a wider window
+		if (to === Math.round(drawn)) return;
+		this.last = id;
+		this.keep(id, { size: to });
+	}
+
+	/** How readily it is drawn narrower than its size where there is no room for all: the one a person opened or sized last holds its own until the others are at their least. */
+	gives(id: PaneId): number {
+		return this.last === id ? 1 : 1000;
 	}
 
 	/** Back to its default size. */
@@ -200,9 +262,9 @@ export class PanesState {
 	}
 
 	private keep(id: PaneId, change: Kept): void {
-		// over the record as it is stored now, so the frame and its window do not undo each other
+		// over the record as it is stored now, so two windows, or the frame and its window, do not undo each other
 		const all = read(this.local) ?? this.kept;
-		const next = { ...all, [id]: { ...this.kept[id], ...change } };
+		const next = { ...all, [id]: { ...all[id], ...change } };
 		this.kept = next;
 		try {
 			this.local?.setItem(PANES_KEY, JSON.stringify(next));

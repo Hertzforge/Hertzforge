@@ -1,4 +1,5 @@
 /** The Run Log's entries proposed from a run: listed from the run record, written one at a time. */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import { NO_RUNS, RunLogState } from './store.svelte';
@@ -32,6 +33,9 @@ describe('entries proposed from a run', () => {
 		await empty.loadRuns();
 		expect(empty.runs).toEqual([]);
 		expect(empty.eventsMessage).toBe(NO_RUNS);
+		// the control it sends a person to is there, by that name
+		expect(NO_RUNS).toContain('Fill the Window');
+		expect(readFileSync('src/lib/shell/Shell.svelte', 'utf8')).toContain('label="Fill the Window"');
 
 		const one = service({ 'project.setups': () => ({ setups: [], runs: [{ name: 'Run Record', module: 'sine', title: 'Sine 1 g', run_id: 'sine-0001', outcome: 'completed' }] }) });
 		const rl = new RunLogState(one.client);

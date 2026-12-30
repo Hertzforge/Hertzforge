@@ -37,6 +37,7 @@ const SCRIPTS = [
 	['landing_mock', 'landing_mock.mjs', []],
 	['tests_mock', 'tests_mock.mjs', []],
 	['panes_mock', 'panes_mock.mjs', p],
+	['reach_mock', 'reach_mock.mjs', []],
 	['switches', 'switches_sim.mjs', []],
 	['random', 'random_sim.mjs', []],
 	['sine', 'sine_sim.mjs', []],

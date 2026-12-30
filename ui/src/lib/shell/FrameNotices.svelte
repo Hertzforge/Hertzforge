@@ -2,7 +2,7 @@
 	/**
 	 * What the frame has to say over any workspace: that the analysis service is gone, and what became
 	 * of the work when it returned; work kept from a session that ended without a save; a file act
-	 * refused where the project's own panel is not on show; the name of a project nobody has named, asked
+	 * refused while the project's own pane is not on show; the name of a project nobody has named, asked
 	 * for after its first run; and who is at the station, asked once, unless the project names its
 	 * operator. The landing page says the first three itself.
 	 */
@@ -12,6 +12,7 @@
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
 	import Dismiss from './Dismiss.svelte';
 	import KeptWork from '$lib/project/KeptWork.svelte';
+	import { panes } from './pane/panes.svelte';
 	import { keptAt } from './notices';
 
 	interface Props {
@@ -23,8 +24,8 @@
 	const a = $derived(app.analysis);
 	const landing = $derived(app.landing?.shown ?? false);
 	const down = $derived(!landing && !a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
-	/** The panel that shows a file act's refusal is the analysis module's; its box shows its own. */
-	const unheard = $derived(!landing && !!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
+	/** The project pane says what was refused, where it is on show; folded, by hand or by itself, its strip has room for a mark alone. The box a file is asked for in says its own. */
+	const unheard = $derived(!landing && !!p.error && !p.asking && !p.lost && (panes.folded('project') || app.logFills));
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
 	/** The project opened whose notice of an agent's save was put away. */

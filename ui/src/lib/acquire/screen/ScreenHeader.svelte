@@ -3,7 +3,7 @@
 	 * A test screen's one header line: the way back to the test types, the test's name, its Setup
 	 * and Run steps (with Predict between them on a test that holds for its prediction), the run's state (its reason on hover), the clock and the level, who holds
 	 * control, and the way to Configure (the station). Stop and Abort join it only while a run is live and the
-	 * Run card is out of view, so they are always in reach.
+	 * Run card's own are out of sight (`endsSeen`), so they are always in reach.
 	 */
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost, ScreenStep } from '../actions';
@@ -184,7 +184,7 @@
 			</button>{/if}
 		{/if}{#if !compact}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={acq.isLive} /></AgentGate>{/if}
 		{#if ends}
-			<span class="ends" role="group" aria-label="Stop the run">
+			<span class="ends" data-ends role="group" aria-label="Stop the run">
 				{#if a.stop.visible}
 					<button class="btn sm stop" data-testid="act-stop" aria-disabled={!a.stop.enabled} class:off={!a.stop.enabled} title={a.stop.reason ?? 'Ramp the run down and end it.'} onclick={() => a.stop.enabled && acq.stop()}>
 						<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -226,6 +226,12 @@
 
 	.where {
 		gap: var(--sp-1);
+	}
+
+	/* its parts go to a second line where one is too short for them: none is cut off, Abort least of all */
+	.where,
+	.seat {
+		flex-wrap: wrap;
 	}
 
 	/* Never narrower than the chip and one number: the line wraps rather than run under the seat. */

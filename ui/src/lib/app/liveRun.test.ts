@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { TEST_TYPES, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { abortAny, isAbortKey, runLevel, runState, SERIES_RUN, type RunHost, type RunStores } from './liveRun';
 
-const host = (enabled: boolean, aborted: string[], id: string): RunHost => ({ actions: { abort: { enabled } }, abort: () => aborted.push(id) });
+const host = (enabled: boolean, aborted: string[], id: string): RunHost => ({ actions: { stop: { visible: enabled, enabled }, abort: { enabled } }, stop: () => undefined, abort: () => aborted.push(id) });
 const stores = (live: TestTypeId | null, aborted: string[]) => Object.fromEntries(TEST_TYPES.map((t) => [t.id, host(t.id === live, aborted, t.id)])) as unknown as RunStores;
 
 describe('the abort key and the top bar', () => {

@@ -122,7 +122,7 @@ describe('a run on show, for which the project folds itself', () => {
 		app.sine.step = 'run';
 		expect(app.runShowing).toBe(true);
 		app.sine.step = 'setup';
-		vi.spyOn(app, 'runOnScreen', 'get').mockReturnValue(true);
+		vi.spyOn(app, 'atRun', 'get').mockReturnValue(true);
 		expect(app.runShowing).toBe(true);
 	});
 });

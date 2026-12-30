@@ -16,6 +16,7 @@
 	import Findings from '../Findings.svelte';
 	import { toFirstError } from '../firstError';
 	import Notices from '../Notices.svelte';
+	import { endsSeen } from '../screen/endsSeen.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
 	import type { PulseScreenHost } from './pulseScreen';
 
@@ -127,7 +128,7 @@
 	}
 
 	/** Stop and Abort stay in reach: in the header whenever a live run's Run card is out of view. */
-	const endsInHeader = $derived(host.isLive && !(step === 'run' && screen.cardInView('run')));
+	const endsInHeader = $derived(host.isLive && !(step === 'run' && screen.cardInView('run') && endsSeen.now));
 	/** What the state chip says on hover: how the run ended, or what the next step waits on. */
 	const reason = $derived.by(() => {
 		const r = host.run;
