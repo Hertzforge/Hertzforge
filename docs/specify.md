@@ -1690,6 +1690,8 @@ one long record is better mapped as a time history, and tracked at the component
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body used with no elastic mode known | A note: no first elastic mode was given, and no lab test checked the band at the component, so how far up a rigid body holds was not judged | The first elastic mode in Make Map to Component, or a check with a lab test |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
+| Band with no route | A look: no route of the map was given a band between two others. The level there is drawn between the bands beside it and is not measured, and the map's table has a row for it | A route for that band |
+| Band cut to what the data holds | A note: a band was asked past what its data holds, such as FRFs that end below it. The map gives nothing in the rest of it, and the note says both bands | Data over the whole band, or another route in the rest |
 | Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level. Where several points take one gauge it names them, as the coherence of 1 between them is from the map | Another route in that band |
 | Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
 | Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
@@ -2622,7 +2624,7 @@ derivation report and the project (about 190 MB) there.
 
 Neither waits for a clean answer. The first adds less than the worst error the check found, in one band at one
 point, and the sheet says so. The second ends below the first elastic mode of the structure, near 194 Hz, since a
-rigid table cannot move the feet as they move above it, and its sheet says that the rest takes tests of its own: one
+table moves the feet as one and cannot make their motion above it, and its sheet says that the rest takes tests of its own: one
 axis at a time, or several shakers controlled at the feet. A ceiling at a point on the component goes with any of
 them. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
 

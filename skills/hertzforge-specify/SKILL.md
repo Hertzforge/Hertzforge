@@ -135,7 +135,7 @@ map takes each record from the gauges to the component, and the stages then work
   theirs to take back.
 - Two scripts do the whole job on simulated records: `examples/specify_component/derive_one_axis.py` and
   `examples/specify_component/derive_six_motions.py`. The second ends the six motions below the first elastic mode of
-  the structure, since a rigid table cannot make the motion above it. Do the same, and tell the person what covers the
+  the structure, since a table moves the feet as one and they do not above it. Do the same, and tell the person what covers the
   rest: one axis at a time, or several shakers controlled at the feet.
 - For the text of the sheet or the report, call `report.generate` with `template` `specify_sheet` or `specify` and
   `specification`. It gives the report's name; `report.render` gives its page.
