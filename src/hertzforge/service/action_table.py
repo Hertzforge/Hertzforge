@@ -454,6 +454,13 @@ def _sensors_placed(project: Any, name: str) -> str:
     return '' if placed else 'It names no sensor model at a node of its geometry'
 
 
+def _waits_for_a_person(project: Any, name: str) -> str:
+    """Why an object has no import to confirm: only one an agent brought in waits for it."""
+    from hertzforge.core.brought_in import waits
+
+    return '' if waits(project[name]) else 'Nothing in it waits to be confirmed'
+
+
 def _modal_test_frames(project: Any, name: str) -> str:
     """Why Estimate Again cannot take this time history: it is not a Modal Test run's
     measurement frames (its object group's run record a Modal Test's, holding the frame
@@ -483,6 +490,7 @@ WHEN: dict[str, tuple[str, Callable[[Any, str], str]]] = {
     'project.sensors': ('table', _sensors_placed),
     'project.fit_modes': ('frf', _fittable),
     'project.reprocess_modal_test': ('source', _modal_test_frames),
+    'project.confirm_brought_in': ('object', _waits_for_a_person),
 }
 
 #: why the core (`Project.selection_verbs`) turns down a pair, where the verb's own reason
@@ -567,7 +575,7 @@ def defaults(project: Any, kinds: list[str], names: list[str],
     if len(kinds) == 1:
         kind = kinds[0]
         if kind in ('shape_set', 'element_shape_set', 'channel_table', 'matched_modes',
-                    'element_stress'):
+                    'element_stress', 'component_map'):
             return ['Table']
         # a time comparison's Scores row is its form (`project.set_time_comparison_window`),
         # which draws the same reading

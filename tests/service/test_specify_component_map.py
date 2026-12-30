@@ -14,6 +14,7 @@ from hertzforge.core.brought_in import confirm, mark
 from hertzforge.core.canonical import choice
 from hertzforge.core.environment import PREDICTED, how_mapped, marks_of
 from hertzforge.core.wording import NOT_WHERE_NO_GAUGE, RIGID_MISFIT
+from hertzforge.service import action_table, show
 from hertzforge.service.protocol import ProtocolError
 
 from .specify_states import RECORD, ask, done, state
@@ -34,6 +35,26 @@ from .test_specify_mimo import (
 
 MADE = {'component': 'Box', 'region': 'Face', 'geometry': 'Fixture'}
 KEPT = {**MADE, 'keep': True}
+
+
+def offered(p, name):
+    """The verbs a tree offers for one object of a project."""
+    return [each['verb'] for each in action_table.action_table(p, [name], {})['rows'] if each['ready']]
+
+
+def test_a_map_is_offered_its_tables_and_an_import_to_confirm_only_while_one_waits():
+    """A map draws tables and no curves of its own, and only what an agent brought in waits."""
+    p, _names = state('map')
+    done(p, 'make_component_map', give='interface_points', name='Judged', basis='Judged',
+         bands='stated 0.01 g^2/Hz', **KEPT)
+    for name in ('Map', 'Judged', 'Life'):
+        assert 'Confirm Import' not in offered(p, name)
+    assert offered(p, 'Judged')[0] == 'Table' and 'Plot' not in offered(p, 'Judged')
+    assert 'table' in {each['view'] for each in show.show(p, ['Judged'], {}, None)['views']}
+    mark(p['Judged'], choice('agent', 'preparer'), 'Survey.hforge')
+    assert 'Confirm Import' in offered(p, 'Judged')
+    confirm(p['Judged'], 'A. Person')
+    assert 'Confirm Import' not in offered(p, 'Judged')
 
 
 def matrix(p, name):
