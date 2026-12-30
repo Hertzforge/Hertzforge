@@ -196,6 +196,7 @@ VOIDS = {
     'curve_short_of_band': 'record channel measured bands covers_hz of_hz',
     'curve_with_hole': 'record channel bands limit_hz missing_hz',
     'channels_as_one': 'channel channels read',
+    'points_as_records': 'record channel measured channels records read',
     'notch_not_judged': 'record channel bands steps_hz unjudged_hz',
     'masked_not_read': 'record channel bands missing_hz',
     'mostly_masked': 'record channel measured limit share_masked',
@@ -450,6 +451,7 @@ STEPS = {
         'test_a_short_gap_beside_a_clipped_run_stays_masked',
     ),
     'test_specify_shock': (
+        'test_a_limit_over_the_points_of_each_record_says_how_many_records_it_is_and_their_k',
         'test_a_shift_and_a_held_velocity_and_a_one_sided_pulse_are_found',
         'test_each_fault_is_a_finding_with_its_size_and_its_actions[_loud-given7-noise_floor]',
         'test_undoing_it_gives_the_marks_it_replaced_back',

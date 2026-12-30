@@ -470,6 +470,7 @@ not applied.
 | Lines under the lowest frequency stated | A look: the limit was asked for under the lowest frequency of interest stated at Screen, where few records speak and what they hold may be the recorder's own noise. Take the limit from the frequency stated |
 | Source short of the band, Source with a band missing inside it | A look: Sine Limit reads no source outside its own band. Give a source that covers the band, or a narrower band. A band missing outside the limit's own is no finding: the step keeps it and says so |
 | Different channels taken as one limit | A look: take a limit for each channel, unless they are places on one mounting that is to have one level |
+| Points of one record counted as records | A note: one shock limit is over several points of the same records, which are not independent, so its factor is that of more records than there are. The sheet gives how many records there are and the factor for those alone. Add records, or take a limit for each channel |
 | Floor and tones do not add up | A person looks at the band read and the classes |
 | Rest level not found in the record | State the level it rests at (Level a time history rests at), in the unit displayed or with a unit of its own, or give a record with quiet before or after the pulse |
 | Record ends while the response is still ringing | Nothing to clear: the damage counted is a lower bound. A longer record counts it all |

@@ -30,6 +30,7 @@ from hertzforge.core.derivation import (
 )
 from hertzforge.core.environment import content_hash
 from hertzforge.core.fatigue import Q_RANGE
+from hertzforge.core.field_limit import tolerance_factor
 from hertzforge.core.memory import refuse_over
 from hertzforge.core.mission import Acceptance
 from hertzforge.core.ranges import hertz, low_to_high
@@ -1765,14 +1766,16 @@ def limit_shocks(project: Any, params: Resolved) -> list[dict]:
         if short:
             for each in limits.values():
                 each.notes[:] = [note for note in each.notes if 'no floor was asked for' not in note]
-        found = [*terms.found, *_band_cut(held, limits, reads), *short, *(stated_for_many(order, min(
+        counted = _points_counted(limits, reads)
+        found = [*terms.found, *_band_cut(held, limits, reads), *short, *counted, *(stated_for_many(order, min(
             each.limit.count for each in limits.values()), params['sigma_db'])
                                  if params['statistic'] == 'tolerance' else ()),
                  *stated_band.under_it(project, params['derivation'], order[0],
                                        limit.limit.frequencies, limit.limit.count,
                                        limit.limit.levels, 20.0)]
         put_findings(step, order[0], [
-            replace(each, record_name=added) if each.kind in ('limit_band_cut', 'under_shock_floor')
+            replace(each, record_name=added) if each.kind in (
+                'limit_band_cut', 'under_shock_floor', 'points_as_records')
             else each for each in found])
         if limit.floor is not None:
             step.quality[0]['over_mean_db'] = limit.floor.over_mean_db
@@ -1822,6 +1825,35 @@ def _band_cut(held: Mapping[str, Any], limits: Mapping[str, se.ShockLimit],
         effect=f'The limit runs from {hertz(*got)}, where every record in it has levels'
         + (f': {first_few(list(dict.fromkeys(why)), "records")}' if why else '')
         + '. Nothing is specified outside that. Leave out what is short, or give it levels there.')]
+
+
+def _points_counted(limits: Mapping[str, se.ShockLimit], reads: Sequence[Read]
+                    ) -> list[SpecifyFinding]:
+    """A finding where one limit is over several points of the same records, each counted as a
+    record: how many of each there are, and the factor for the records alone."""
+    source = {each.event.name: each.source for each in reads}
+    at = [(event, dof) for event, dof in _used(limits) if dof]      # a table names no point
+    shocks, points = {event for event, _dof in at}, sorted({dof for _event, dof in at})
+    if '' not in limits or len(points) < 2 or len(shocks) == len(at):
+        return []
+    limit = limits[''].limit
+    count, known = limit.count, limit.sigma_db is not None
+    # a record can hold several shocks, and each of those is a sample of its own
+    noun = 'record' if len({source[each] for each in shocks}) == len(shocks) else 'shock'
+    said = (f'The limit is over {count_of(count, "shock spectrum", "shock spectra")}, '
+            + ('which' if count == len(at) else f'{len(at)} of which')
+            + f' are {count_of(len(shocks), noun)} at {count_of(len(points), "point")}. The points '
+            f'of one {noun} are not independent, so the limit rests on less than {count} records.')
+    if limit.statistic == 'tolerance':
+        alone = len(shocks) + count - len(at)
+        said += f' It stands at k = {limit.factor:.4g}, for {count}. ' + (
+            f'With one point of each, k for {alone} would be '
+            f'{tolerance_factor(alone, limit.coverage, limit.confidence, sigma_known=known):.4g}.'
+            if alone > 1 or known else 'One alone has no scatter to take a k from.')
+    return [SpecifyFinding.of(
+        'points_as_records', channel_name=', '.join(points), measured=count, unit='shock spectra',
+        measure=f'of {count_of(len(shocks), noun)}',
+        facts={'records': len(shocks), 'channels': points}, effect=said, details={'sheet': said})]
 
 
 def _under_floor(limits: Mapping[str, se.ShockLimit]) -> list[SpecifyFinding]:

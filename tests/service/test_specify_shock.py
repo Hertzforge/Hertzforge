@@ -534,6 +534,25 @@ def test_a_rejected_record_is_used_only_by_a_persons_acceptance_by_name():
 # ---- shape and margin ----------------------------------------------------------------------
 
 
+def test_a_limit_over_the_points_of_each_record_says_how_many_records_it_is_and_their_k(project):
+    from hertzforge.core.field_limit import tolerance_factor
+
+    for name in ('Drop A', 'Drop B'):
+        project[name].shocks = WINDOWS[:1]
+    given = {**READ, 'statistic': 'tolerance', 'coverage': 0.95, 'confidence': 0.5,
+             'derivation': 'Record'}
+    run(project, 'limit_shocks', **given)
+    (put,) = [each for entry in project['Record'].steps[-1]['quality']
+              for each in entry.get('findings', ()) if each['kind'] == 'points_as_records']
+    assert put['severity'] == 'note' and put['details']['sheet'] == (
+        'The limit is over 4 shock spectra, which are 2 records at 2 points. The points of one '
+        'record are not independent, so the limit rests on less than 4 records. It stands at k = '
+        f'{tolerance_factor(4, 0.95, 0.5):.4g}, for 4. With one point of each, k for 2 would be '
+        f'{tolerance_factor(2, 0.95, 0.5):.4g}.')
+    run(project, 'limit_shocks', **given, dofs='1Z+')
+    assert 'points_as_records' not in kinds(project['Record'].steps[-1])
+
+
 @pytest.mark.parametrize('slope', ['playable', '6', '12', 'fitted'])
 def test_the_shape_is_the_cores_over_the_limit(project, validate, slope):
     limit, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope',

@@ -264,6 +264,7 @@ SEVERITY_OF: dict[str, str] = {
     'sine_notched': 'note', 'sweeps_not_stated': 'look', 'sine_tolerance_not_stated': 'look',
     'sweep_past_its_end': 'look', 'sweep_under_noise': 'look', 'several_sweeps': 'look',
     'curve_short_of_band': 'look', 'curve_with_hole': 'look', 'channels_as_one': 'look',
+    'points_as_records': 'note',
     'notch_not_judged': 'look', 'masked_not_read': 'look', 'mostly_masked': 'look',
     'sweep_not_followed': 'look', 'sweep_reach': 'note', 'sweep_too_fast': 'look', 'frequency_not_held': 'look',
     # a record cut to its shock, as a triggered one is
@@ -285,7 +286,7 @@ OF_EVERY_RECORD = frozenset((
     'limit_in_side_file', 'transformation_reader', 'model_band_failed', 'model_band_in_part',
     'model_band_unchecked', 'fit_poorly_conditioned', 'gain_not_judged',
     'limit_band_cut', 'written_elsewhere', 'under_shock_floor', 'extreme_response_over_service', 'test_over_caps', 'damage_under_target',
-    'level_below_service', 'channels_as_one', 'outside_policy'))
+    'level_below_service', 'channels_as_one', 'points_as_records', 'outside_policy'))
 
 #: every kind of finding: its title, its default action, the others
 #: allowed, and whether no default settles it. A check may narrow these
@@ -458,6 +459,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'curve_with_hole': ('Source with a band missing inside it', 'review',
                         ('limit_beside_hole', 'keep'), True),
     'channels_as_one': ('Different channels taken as one limit', 'review', ('keep',), True),
+    'points_as_records': ('Points of one record counted as records', 'keep', ('add_records',), False),
     'notch_not_judged': ('Response not judged over all of the profile', 'review', ('keep',), True),
     # any step that reads a time history Screen Data left with samples masked
     'masked_not_read': ('Masked samples left out', 'review', ('keep',), True),
