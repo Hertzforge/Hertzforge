@@ -398,6 +398,9 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
              for entry in step['reads']}
     life = _in_its_life(record, environment)
+    # what a field record of the system was reduced to before it was mapped to the component
+    mapped = {source['mapped'].get('matrix') for source in life.values()
+              if source.get('mapped') and 'of' not in source['mapped']}
     chain = kinds.chain_of(record, objects)
     marks = _marked(record, objects, life, chain)
     on_event = [{'of': of, 'param': 'origin' if name == 'label' else name,
@@ -445,7 +448,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         # a source of another event of the life is of the class the step says that event gave it
         said['class'] = said.get('class') or next((
             entry['class'] for entry in quality if entry['record'] == name and entry.get('class')
-        ), None) or ('model' if said.get('predicted') and name not in roles else None)
+        ), None) or (None if name in roles else 'model' if said.get('predicted')
+                     else 'field' if name in mapped else None)
         obj = (objects or {}).get(record.aliases.get(name, name))
         same = obj is not None and content_hash(obj) == sha256
         shares = [entry['share_used'] for entry in quality

@@ -4,6 +4,7 @@ simulated."""
 
 from __future__ import annotations
 
+import copy
 import time
 
 import numpy as np
@@ -22,7 +23,7 @@ from hertzforge.report.views import page_blocks
 from hertzforge.service import acting
 
 from .specify_states import done, state
-from .test_specify_component_map import KEPT
+from .test_specify_component_map import KEPT, SAME
 from .test_specify_frf_map import held as _held  # noqa: F401  (a fixture)
 from .test_specify_frf_map import made as by_frfs
 from .test_specify_frf_map import mapped, with_one_more
@@ -30,7 +31,7 @@ from .test_specify_map_check import SPLIT, bends
 from .test_specify_map_check import checked as really_checked
 from .test_specify_report_every_kind import INCHES
 from .test_specify_sheet_lists import _limited, issue, limited  # noqa: F401  (two fixtures)
-from .test_specify_single_axis import _flown  # noqa: F401  (a fixture)
+from .test_specify_single_axis import OWN, _flown  # noqa: F401  (a fixture)
 
 HEADING = f'### {from_system.HEADING}'
 
@@ -77,6 +78,18 @@ def test_a_mapped_record_an_axis_was_taken_of_is_a_model_source_on_the_sheet(lim
               if line.startswith('| Sources |')]
     # as the component's own environment lists it, though the axis has an environment of its own
     assert 'no class stated' not in row and ' model' in row.split(';')[0]
+
+
+def test_a_field_record_mapped_in_the_derivation_itself_is_a_field_source_on_the_sheet(_flown):  # noqa: F811
+    p = copy.deepcopy(_flown)
+    (where,) = [{'derivation': name} for name, each in p.items() if type(each).__name__ == 'DerivationRecord'
+                and each.environment == OWN]
+    (first, *more) = [each['object'] for each in p[OWN].event('Cruise')['sources']]
+    (name,) = done(p, 'derive_reference_matrix', source=first, more='\n'.join(more), **SAME, **where)
+    issue(p, name, where)
+    (row,) = [line for line in told.sheet_report(p, name).blocks[0]['text'].splitlines()
+              if line.startswith('| Sources |')]
+    assert '2 field records' in row
 
 
 def test_each_field_record_is_followed_down_by_name_and_hash(limited):  # noqa: F811
