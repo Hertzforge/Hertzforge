@@ -357,6 +357,16 @@ try {
 	const sheet = squeezed(await page.locator('main').first().textContent());
 	check('the sheet carries the line that was added', sheet.includes('taken to load the box through its bottom corners'));
 	check('the sheet says it is simulated', /simulated/i.test(sheet));
+
+	// the derivation's own report has a plot a check point, its two lines told apart by their markers
+	await tid('report-template').selectOption('specify');
+	await tid('report-generate').click();
+	const key = page.locator('[data-testid="report-panel-lines"]', { hasText: 'Given by the map' }).first();
+	await waitFor('the check points in the report', () => key.isVisible(), 120_000);
+	const said = squeezed(await key.textContent());
+	check('the check points say the marker of each line', /lab test, solid, circles.*Given by the map, dashed, squares/.test(said), said);
+	await key.scrollIntoViewIfNeeded();
+	await pictured('check_points');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (err) {
 	failed = err;

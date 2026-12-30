@@ -33,6 +33,12 @@ describe('what a legend says of its curves', () => {
 		expect(html).toContain('class="name');
 		expect(html).not.toContain('swept_result');
 	});
+	it('draws the marker a curve is sent with, and says it beside its pattern', () => {
+		const series = [{ ...view.series[0], marker: 'circle' }, { ...view.series[1], dash: [7, 4], dash_name: 'dashed', marker: 'square' }];
+		const html = render(SpectrumPane as never, { props: { named: true, view: { ...view, series } } as never }).body;
+		expect(html).toMatch(/title="Flight, [^"]*solid, circles"/);
+		expect(html).toMatch(/title="Limit, [^"]*dashed, squares"/);
+	});
 	it('offers to list all only where some are not listed', () => {
 		expect(drawn(24, 'reference')).not.toContain('spectrum-legend-all');
 		expect(drawn(24, 'measured')).toContain('spectrum-legend-all');

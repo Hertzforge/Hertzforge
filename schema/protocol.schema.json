@@ -98,6 +98,7 @@
         "autoscale": {"const": false},
         "dash": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}},
         "dash_name": {"type": "string"},
+        "marker": {"enum": ["circle", "square"]},
         "limit_side": {"enum": ["upper", "lower", "none"]},
         "unit": {"type": ["string", "null"]}
       },

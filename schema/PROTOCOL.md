@@ -264,8 +264,9 @@ The analysis service's `2.2` added `project.declare_component`, `project.state_s
 `project.correct_mass_loading`, `project.sheet_assumptions`, `project.add_assumption`,
 `project.take_back_assumption`, `project.response_limits`, `project.derive_single_axis` and
 `project.take_axis`; the param `region` of `project.derive_table_reference` and
-`project.expand_field`; the param `resonances` of `project.shape_profile`; and the object kinds `component`, `region` and `component_map` in a
-project's summary.
+`project.expand_field`; the param `resonances` of `project.shape_profile`; the optional member
+`marker` of a curve of a `spectrum` view; and the object kinds
+`component`, `region` and `component_map` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -377,8 +378,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "limit_side":"upper"|"lower"|"none",
-            "unit":"g²/Hz"}],
+            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "marker":"circle"|"square",
+            "limit_side":"upper"|"lower"|"none", "unit":"g²/Hz"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -466,7 +467,9 @@ solid, so the two differ in lightness as well as hue and read apart with any col
 `dash` (optional, lengths on and off in pixels, empty for solid) draws a curve in that pattern
 instead of its role's, and `dash_name` says the pattern in words for the legend. An article model's
 levels in a report are sent this way, one pattern a level, so they are told apart without color, and
-so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report.
+so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report. `marker`
+(optional) draws that open marker along the curve and says it in the legend beside the pattern, as on
+the plots of a map's check, where the lab test has circles and the map squares.
 
 `limit_side` (optional) says which side of a `tolerance` or `abort` curve is out of limits, which
 is the side the shell shades: above an `upper` limit, below a `lower` one, and neither side of a

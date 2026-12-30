@@ -17,6 +17,17 @@ describe('a figure of a report', () => {
 	});
 });
 
+it('says the marker of each line of a grid of small plots beside its pattern, and none where it has none', () => {
+	const grid = { columns: [''], rows: [{ label: '', cells: [[{ view: 0, caption: '1Z+' }]] }] };
+	const key = (panels: unknown[]) => {
+		const at = page([spectrum]);
+		Object.assign(at.blocks[0], { grid, panels });
+		return render(ReportPage, { props: { page: at } }).body.split('data-testid="report-panel-lines"')[1].split('</p>')[0].replace(/<[^>]+>/g, '');
+	};
+	expect(key([['Measured in the lab test', '', 'circle'], ['Given by the map', 'dashed', 'square']])).toMatch(/Measured in the lab test, solid, circles\s*Given by the map, dashed, squares/);
+	expect(key([['Level', '']])).toMatch(/Level, solid(?!,)/);
+});
+
 it('writes the title once where the first block begins with it, as a sheet handed on alone does', () => {
 	const sheet = (html: string) => render(ReportPage, { props: { page: { title: 'Specification Sheet: A & B', marking: '', blocks: [{ kind: 'text', block: 0, label: '', caption: '', html }] } as unknown as ReportPageData } }).body;
 	expect(sheet('<h2>Specification Sheet: <code style="font: inherit">A &amp; B</code></h2>')).not.toContain('<h1');

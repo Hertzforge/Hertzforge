@@ -18,7 +18,7 @@ from hertzforge.core.report import Report
 from hertzforge.record import RecordError, _Chrome, find_chrome
 from hertzforge.report import derivation as told
 from hertzforge.report import derivation_figures as figures
-from hertzforge.report import from_system, render_html
+from hertzforge.report import from_system, identity, render_html
 from hertzforge.report.views import page_blocks
 from hertzforge.service import acting
 
@@ -207,10 +207,15 @@ def test_a_simulated_lab_test_is_drawn_as_simulated_and_the_page_names_the_marke
     page_of = render_html(Report('Check', blocks), bent, INCHES)
     assert '"marker": "square"' in page_of or '"marker":"square"' in page_of
     assert 'curveMarks(g, curve' in page_of
-    # what the shell is sent of a line is its words and its pattern, as of every other figure
+    # the shell is sent the same markers, of the legend and of each line, and an issued report that
+    # was hashed without them is the report it was
     (figure,) = [each for each in page_blocks(Report('Check', blocks), bent, INCHES)
                  if each['kind'] == 'figure']
-    assert [len(each) for each in figure['panels']] == [2, 2]
+    assert [each[1:] for each in figure['panels']] == [['', 'circle'], ['dashed', 'square']]
+    lines = [line for view in figure['views'] for line in view['series']]
+    assert [line['marker'] for line in lines] == ['circle', 'square'] * len(figure['views'])
+    bare = [{key: value for key, value in line.items() if key != 'marker'} for line in lines]
+    assert identity._said({'series': lines}, ()) == identity._said({'series': bare}, ())
 
 
 #: counts the open markers a page's plots draw, before any is drawn

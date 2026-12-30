@@ -129,6 +129,8 @@ export interface Series {
 	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
 	dash?: number[];
 	dash_name?: string;
+	/** An open marker along the curve, said in the legend beside its pattern. */
+	marker?: 'circle' | 'square';
 	/**
 	 * Which side of a `tolerance` or `abort` curve is out of limits, and shaded: above an `upper` limit,
 	 * below a `lower` one, and neither for `none`, a band that is no limit. Absent, its name says
@@ -2379,8 +2381,8 @@ export interface ReportPageBlock {
 	views?: View[];
 	/** A figure laid out as a table of plots: a column a direction, a row a node, each cell its figures by their place in `views`. */
 	grid?: { columns: string[]; rows: { label: string; cells: { view: number; caption: string; note?: string; facts?: [string, string][] }[][] }[] };
-	/** A grid of small plots under one legend, `[words, dash]` a line: no heads to its rows and columns. */
-	panels?: [string, '' | 'dashed' | 'dotted' | 'dash-dot'][];
+	/** A grid of small plots under one legend, `[words, dash]` a line and its marker where it has one: no heads to its rows and columns. */
+	panels?: [words: string, dash: '' | 'dashed' | 'dotted' | 'dash-dot', marker?: 'circle' | 'square'][];
 	/** An unbound slot: what the block was. */
 	was?: string;
 	empty?: boolean;
