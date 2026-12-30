@@ -769,6 +769,16 @@ describe('what is said of a form and its result, on the page', () => {
 		expect((await called())()).not.toContain('environment-title');
 	});
 
+	it("says what a component's environment rests on, and the route each mapped source came by", async () => {
+		const mapped = (more: object, source: object) => page(null, false, null, (app) => { app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.map((o) => (o.kind === 'environment' ? { ...o, ...more, events: o.events!.map((e) => ({ ...e, sources: e.sources.map((each) => ({ ...each, ...source })) })) } : o)) }; });
+		const html = (await mapped({ rests_on: { environment: 'System Life', component: 'Bench', map: 'Box to Bench' } }, { reached: 'reached by a rigid-body map 20 to 60 Hz' }))();
+		expect(text('<' + part(html, 'environment-rests').split('</p>')[0])).toContain('Rests on the environment System Life, the component Bench and the map Box to Bench');
+		expect(text('<' + part(html, 'source-reached').split('</span>')[0])).toContain('Reached by a rigid-body map 20 to 60 Hz');
+		const plain = (await mapped({}, {}))();
+		expect(plain).not.toContain('environment-rests');
+		expect(plain).not.toContain('source-reached');
+	});
+
 	it('says a value the app picked is a default, in words', async () => {
 		const SHAPE = { id: 'project.shape', title: 'Shape', summary: '', params: [{ name: 'data', label: 'Data', type: 'enum', options_from: 'objects:time_history' }] };
 		const html = (await page(null, false, null, (app) => { app.catalog = { operations: [...ops, SHAPE] } as never; app.specify.openOp(SHAPE.id); }))();

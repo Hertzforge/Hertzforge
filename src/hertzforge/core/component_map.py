@@ -58,7 +58,7 @@ from .canonical import digest, plain, text
 from .component import _known, _read
 from .data import HARDWARE
 from .drive_prediction import TRUNCATION, through
-from .environment import PREDICTED, REACHED, content_hash
+from .environment import PREDICTED, REACHED, content_hash, routes_said
 from .ranges import hertz
 from .shapes import mac_matrix
 from .specify_findings import SpecifyFinding, first_few
@@ -80,6 +80,14 @@ REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'nearest':
                  'zone': 'the zone\'s level', 'stated': 'a stated level',
                  'measured': 'a measured map', 'predicted': 'a model\'s FRFs',
                  'lab': 'lab gauges standing in'}
+def reached_short(how: str) -> str:
+    """What a mapped record was reached by with the bands left out, for a plot's legend: 'reached by a
+    rigid-body map, a measured map'; as it is where it names no route here."""
+    names = [*REACHED_WORDS.values(), 'a stated factor']
+    said = [next((name for name in names if name in each), '') for each in routes_said(how)]
+    return REACHED + ', '.join(dict.fromkeys(said)) if all(said) else how
+
+
 #: the routes that take a level from gauges elsewhere, with no model of the way between
 LEVEL_ALONE = ('nearest', 'zone')
 #: the least cosine between a gauge's direction and a target's for the gauge to stand for it; this

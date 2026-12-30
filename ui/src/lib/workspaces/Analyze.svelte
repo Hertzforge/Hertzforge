@@ -521,7 +521,7 @@
 					<div class="svviews panes" class:several={views.length > 1} class:folded={beside.length > 0 && views.some((v) => v.view === 'shape3d') && beside.every(isFolded)}
 						style:--rows={Math.max(1, beside.length)}
 						style:--rows-wide={beside.length ? beside.map((v) => (v.view === 'table' || isFolded(v) ? 'auto' : 'minmax(0, 1fr)')).join(' ') : 'minmax(0, 1fr)'}
-						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : v.view === 'reading' ? 'fit-content(360px)' : 'minmax(360px, 1fr)')).join(' ')}>
+						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : v.view === 'reading' ? (views.some((o) => o.view === 'table') && !views.some((o) => o.view === 'shape3d') ? 'max-content' : 'fit-content(360px)') : 'minmax(360px, 1fr)')).join(' ')}>
 						{#each views as v, i (i)}{@render pane(v, i)}{/each}
 					</div>
 					{/if}

@@ -1538,7 +1538,10 @@ changes.
 kind, duration, occurrences and location, what it is specified as (`form`), what it still needs
 before one can be derived, what has been `issued` from it, and its `sources`, each with its class
 (field, lab, model or table), its label, simulated or measured, and, where it is stated, the `unit`
-it was measured on, an article or a vehicle. An event whose revision in force took the place of
+it was measured on, an article or a vehicle. A source a map gave carries `reached`, the route each
+band of it came by in words ("reached by a rigid-body map 20 to 60 Hz"), and `reached_short`, the
+routes with no band, for a plot's legend. A component's environment carries `rests_on`: the system's
+`environment`, the `component` and the `map` it was derived from, by name. An event whose revision in force took the place of
 another carries `change`, `{"before","words"}`: that other revision's letter, and what changed since
 it in a line. A derivation record's carries
 `derives`: its environment and event, and the revision it was issued as, null while it is open;

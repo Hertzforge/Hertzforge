@@ -804,10 +804,12 @@
               "change": {"type": "object", "required": ["before", "words"], "additionalProperties": false,
                 "properties": {"before": {"type": "string"}, "words": {"type": "string"}}},
               "sources": {"type": "array", "items": {"type": "object", "required": ["object", "class", "label"], "additionalProperties": false,
-                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}}}}
+                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}, "reached": {"type": "string"}, "reached_short": {"type": "string"}}}}
             }
           }
         },
+        "rests_on": {"type": "object", "required": ["environment", "component", "map"], "additionalProperties": false,
+          "properties": {"environment": {"type": "string"}, "component": {"type": "string"}, "map": {"type": "string"}}},
         "title": {"type": "string"},
         "issued": {
           "type": "array", "minItems": 1, "items": {

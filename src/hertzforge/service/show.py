@@ -741,7 +741,12 @@ def _environment(name: str, life: Any) -> list[dict]:
     if issued:
         views.append(v.table(f'{name}: specifications issued', (
             'Specification', 'Event', 'Latest revision', 'Issued by', 'Object'), issued))
-    return [*views, v.reading(name, [v.row('Edited in', 'the Specify workspace', None, 'info')])]
+    rests = life.rests_on
+    return [*views, v.reading(name, [
+        *([v.row('Rests on', f'the environment {rests["environment"]}, the component '
+                 f'{rests["component"]["name"]} and the map {rests["map"]["name"]}', None, 'info')]
+          if rests else []),
+        v.row('Edited in', 'the Specify workspace', None, 'info')])]
 
 
 def _derivation(name: str, record: Any) -> list[dict]:

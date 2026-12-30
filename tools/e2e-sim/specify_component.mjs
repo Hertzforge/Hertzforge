@@ -247,7 +247,26 @@ try {
 	await applied('Derive for a Component');
 	const at = await tid('environment-picker').inputValue();
 	check("the workspace goes to the component's environment", at !== 'System Life', at);
+	const rests = await text('environment-rests');
+	check('it says what it rests on', /System Life.*Bench.*Box to Bench/.test(rests), rests);
+	const reached = await text('source-reached');
+	check('each mapped record says the route of each band', /rigid-body map 20 to 60 Hz.*modal map.*measured map 400 to 1000 Hz/.test(reached), reached);
 	await pictured('at_component');
+	await page.locator('[data-testid^="source-Flight 1"]').first().click();
+	await waitFor('the mapped record to be drawn', () => seen('selected-mark'));
+	const marked = await text('selected-mark');
+	check('and so does its plot', /MODEL prediction, simulated, reached by a rigid-body map/.test(marked), marked);
+	await pictured('mapped_record');
+	// a saved map is picked in the tree of the project, and opens here
+	await page.evaluate(() => (location.hash = '#signals'));
+	await page.locator('[data-testid="object-Box to Bench"]').first().click();
+	await waitFor('the bands of the saved map', () => page.getByText('What It Rests On').first().isVisible());
+	const reading = await page.getByText('First elastic mode').first().boundingBox();
+	const bands = await page.getByText('What It Rests On').first().boundingBox();
+	check('what the map gives is read above its bands', !!reading && !!bands && reading.height > 8 && reading.y + reading.height < bands.y, JSON.stringify([reading, bands]));
+	check('a saved map opens with its check by band', await page.getByText('Against Lab Run 2: By Band').first().isVisible());
+	await pictured('saved_map');
+	await page.evaluate(() => (location.hash = '#specify'));
 
 	await stage('Combine');
 	await open('Derive Single-Axis Specifications', COMPONENT);

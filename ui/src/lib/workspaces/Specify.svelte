@@ -709,6 +709,7 @@
 			</div>
 			{#if environmentCut}<p class="meta recordwhole" data-testid="environment-whole">{s.environment.name}</p>{/if}
 			{#if title}<p class="muted lifetitle" data-testid="environment-title">{title}</p>{/if}
+			{#if s.environment.rests_on}{@const on = s.environment.rests_on}<p class="muted lifetitle" data-testid="environment-rests">Rests on the environment {on.environment}, the component {on.component} and the map {on.map}</p>{/if}
 		{/if}
 		<div class="scroll events">
 			<ImportQuestion project={app.project} />
@@ -733,6 +734,7 @@
 							<span class="name">{source.object}</span>
 							{#if s.missing(source.object)}<span class="unstated" data-testid="source-missing" title="The event lists it, and no object of the project has this name">Not in the project</span>{/if}
 							{#if source.unit}<span class="meta" data-testid="source-unit" title="The article or vehicle it was measured on">Unit {source.unit}</span>{/if}
+							{#if source.reached}<span class="meta reached" data-testid="source-reached" title="It was not measured here: a map gave it, by this route in each band">{sentence(source.reached)}</span>{/if}
 						</button>
 						{#if s.canSetOrigin(source.object)}<button class="link setorigin" data-testid="set-origin" aria-label="{source.label ? 'Edit' : 'State'} the origin of {source.object}" title="It does not say itself whether it was measured or simulated" onclick={() => (s.setOrigin(event.name, source.object), void toForm())}>{source.label ? 'Edit Origin' : 'State Origin'}</button>{/if}
 					{/each}

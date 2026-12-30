@@ -10,9 +10,11 @@ import pytest
 from issue_checks import accept_no_check
 
 from hertzforge import TimeHistory
+from hertzforge.core.component_map import reached_short
 from hertzforge.core.data import HARDWARE
 from hertzforge.core.derivation import open_findings
 from hertzforge.core.environment import Environment, content_hash, event_hash, how_mapped
+from hertzforge.service import projects, show
 
 from .specify_states import ask, done, state
 from .test_specify_component_map import matrix
@@ -99,6 +101,29 @@ def test_the_events_are_the_systems_each_linked_and_the_header_says_what_it_rest
         'component': {'name': 'Box', 'sha256': content_hash(system['Box'])},
         'map': {'name': 'Map', 'sha256': content_hash(system['Map'])}}
     assert 'rests on Life' in own.describe()
+
+
+def test_the_shell_is_sent_what_reached_each_mapped_source_and_what_the_environment_rests_on(system, validate):
+    derive(system)
+    summary = projects.summary(projects.OpenProject(system))
+    entries = {each['name']: each for each in summary['objects']}
+    validate(summary, 'project')
+    assert entries[OWN]['rests_on'] == {'environment': 'Life', 'component': 'Box', 'map': 'Map'}
+    assert 'rests_on' not in entries['Life']
+    sent = [each for event in entries[OWN]['events'] for each in event['sources']]
+    held = [each['mapped']['reached'] for event in system[OWN].events for each in event['sources']]
+    assert held and [each['reached'] for each in sent] == held
+    assert {each['reached_short'] for each in sent} == {'reached by a rigid-body map'}
+    assert not any('reached' in each for event in entries['Life']['events'] for each in event['sources'])
+    (reading,) = [each for each in show._alone(system, OWN, [])[0] if each['view'] == 'reading']
+    assert reading['rows'][0]['value'] == 'the environment Life, the component Box and the map Map'
+
+
+def test_the_routes_of_a_plots_legend_are_each_said_once_with_no_band():
+    how = ('reached by a rigid-body map 20 to 60 Hz, reached by a modal map (model shapes) 60 to 400 Hz, '
+           'reached by a rigid-body map 400 to 500 Hz, carried through a measured map 500 to 1000 Hz')
+    assert reached_short(how) == 'reached by a rigid-body map, a modal map, a measured map'
+    assert reached_short('expanded through mode shapes') == 'expanded through mode shapes'
 
 
 def test_each_record_with_a_matrix_is_mapped_as_the_step_maps_it_and_tagged(system):

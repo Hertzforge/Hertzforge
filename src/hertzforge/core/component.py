@@ -407,7 +407,9 @@ class Region:
 
     def describe(self) -> str:
         """A few words on it: how many channels, and the first of them."""
-        return f'{count_of(len(self.channels), "channel")}: {first_few(self.channels, "channels")}'
+        count, said = count_of(len(self.channels), 'channel'), first_few(self.channels, 'channels')
+        # a long list says its count itself
+        return said if said.startswith(f'{count}: ') else f'{count}: {said}'
 
     __hash__ = None  # type: ignore[assignment]
 

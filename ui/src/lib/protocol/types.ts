@@ -921,6 +921,8 @@ export interface ProjectObject {
 	refresh_of?: string;
 	/** An environment's title. */
 	title?: string;
+	/** What a component's environment was derived from: the system's, the component, and the map between them. */
+	rests_on?: { environment: string; component: string; map: string };
 	/** What an import by an agent says a person did, in words: it counts for nothing until a person confirms it. */
 	brought_in?: string;
 	/** The file it came from and the agent that brought it, while it waits: what one press confirms. */
@@ -967,8 +969,8 @@ export interface LifeEvent {
 	issued: { specification: string; revision: string }[];
 	/** How its last revision, or the one an open derivation would issue, differs from the one before: `words` as the sheet prints them. */
 	change?: { before: string; words: string } | null;
-	/** `unit` is the article or vehicle it was measured on, there where it is stated. */
-	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string }[];
+	/** `unit` is the article or vehicle it was measured on, there where it is stated; `reached` the route of a map each band of it came by, there where it was mapped, and `reached_short` the routes alone. */
+	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string; reached?: string; reached_short?: string }[];
 }
 
 /** `runs.data_folder`: where the control service keeps runs, as the analysis service resolves it. */

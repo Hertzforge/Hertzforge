@@ -23,6 +23,7 @@ describe('curves told apart without color', () => {
 		// the class's own theme color, not the ramp's dark end
 		expect(out.styles.every((s) => s?.offRamp && s.colorVar)).toBe(true);
 		expect(markWords(marks.C)).toBe('MODEL prediction, simulated');
+		expect(markWords({ ...marks.C, reached: 'reached by a rigid-body map' })).toBe('MODEL prediction, simulated, reached by a rigid-body map');
 	});
 
 	it('gives no two curves the same look: sources of one class, and the limit and profile over them', () => {

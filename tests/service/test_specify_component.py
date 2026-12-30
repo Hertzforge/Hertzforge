@@ -132,6 +132,9 @@ def test_a_component_and_a_region_picked_in_the_tree_show_what_they_hold():
     assert ['Life', 'Cruise', 'Flight 1', 'the component itself'] in [row[:4] for row in views[1]['rows']]
     (region,), notes = show._alone(project, 'Face', [])
     assert not notes and [row['value'] for row in region['rows']] == ['2 channels', '1X+, 2Z+', 'the near side']
+    assert project['Face'].describe() == '2 channels: 1X+, 2Z+'
+    project.new_region('Whole', TWELVE)
+    assert project['Whole'].describe().startswith('12 channels: 1X+')
 
 
 def test_a_component_whose_geometry_is_gone_still_opens_and_says_so():
