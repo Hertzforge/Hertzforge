@@ -336,4 +336,9 @@ try {
 }
 const n = results.filter((r) => r.ok).length;
 console.log(`\n${n} of ${results.length} checks passed${failed ? '; stopped on a failure' : ''}. ${shots.length} screenshots in ${SHOTS}`);
+if (!failed) {
+	// a run that passed leaves nothing behind; one that failed leaves its data to be looked at
+	await Promise.all(children.map((c) => (c.exitCode !== null || c.signalCode !== null ? null : new Promise((done) => c.once('exit', done)))));
+	fs.rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 process.exit(failed ? 1 : 0);
