@@ -1044,6 +1044,8 @@ def test_a_recipe_of_a_project_is_not_judged_without_one():
 # ---- the worked sequences, played by a client with no model behind it --------------------------
 
 SKILL = Path(__file__).resolve().parents[2] / 'skills' / 'hertzforge-specify'
+#: the headings of the worked sequences
+WORKED = ('Random', 'Shock', 'Swept Sine', 'Component, One Axis', 'Several Shakers')
 
 
 def sequences():
@@ -1072,6 +1074,14 @@ def sources(heading):
         p.add('Report', sine.document())
         p.add('Model', sine.document(0.5))
         return p, 'sine'
+    if heading == 'Component, One Axis':
+        from .specify_states import state
+        from .test_specify_derive_component import record
+
+        p.add('Fixture', state('table')[0]['Fixture'])
+        p.add('Flight 1', record(5))
+        p.add('Flight 2', record(6))
+        return p, 'component'
     for k in (1, 2):
         p.add(f'Run {k}', mimo.psd_of(mimo.F, mimo.density(3, k), mimo.THREE))
     return p, 'shakers'
@@ -1079,7 +1089,7 @@ def sources(heading):
 
 @pytest.mark.skipif(needs_openssl[0].args[0] or needs_openssl[1].args[0],
                     reason='needs openssl and a seat setting')
-@pytest.mark.parametrize('heading', ['Random', 'Shock', 'Swept Sine', 'Several Shakers'])
+@pytest.mark.parametrize('heading', WORKED)
 def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_root,  # noqa: F811
                                                      heading):
     """Every call of the skill's sequence as it is written there, through the MCP tools over an
@@ -1088,7 +1098,9 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
     from hertzforge.mcp.server import build
     from hertzforge.service.server import Service
 
-    assert set(sequences()) == {'Random', 'Shock', 'Swept Sine', 'Several Shakers'}
+    assert set(sequences()) == set(WORKED)
+    # the derivation it ends in: one an operation started, of a component's event, is named by it
+    derivation = sequences()[heading][-2]['arguments']['derivation']
     project, name = sources(heading)
     project.save(data_root / f'{name}.hforge')
     measured = hashes(project)
@@ -1110,7 +1122,7 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
                         ('project.issue_derivation', {'by': 'A. Person', 'approve_agent': True}),
                         ('project.accept_derivation_finding', {'finding': 'x', 'by': 'A. Person'})):
                     answer = await session.call_tool('op_run', {
-                        'op': op, 'params': {'derivation': 'Record', **params}})
+                        'op': op, 'params': {'derivation': derivation, **params}})
                     assert answer.is_error
                     assert json.loads(answer.content[0].text)['code'] == 'refused'
         finally:
@@ -1125,12 +1137,12 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
     assert status['to_approve'] and {each['agent'] for each in status['to_approve']} == {'preparer'}
     kept = Project.open(data_root / f'{name} derived.hforge')
     assert {key: content_hash(kept[key]) for key in measured} == measured
-    record = kept['Record']
+    record = kept[derivation]
     assert not record.frozen and record.unapproved()
     # a person opens the file, approves what the agent chose and issues it
-    rnd.run(kept, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person',
+    rnd.run(kept, 'project.issue_derivation', with_open=True, derivation=derivation, by='A. Person',
             approve_agent=True)
-    assert kept['Record'].frozen and not kept['Record'].unapproved()
+    assert kept[derivation].frozen and not kept[derivation].unapproved()
 
 
 def test_what_a_source_became_follows_a_rename_of_an_issued_record():

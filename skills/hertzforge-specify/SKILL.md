@@ -12,7 +12,7 @@ level a test runs at. A derivation is the record of how it was made from measure
 step, every value, and who chose it. You do the steps. A person decides and issues.
 
 - Every operation, its stage, level and params: [references/specify-operations.md](references/specify-operations.md).
-- Worked calls for random, shock and several shakers: [references/sequences.md](references/sequences.md).
+- Worked calls for random, shock, swept sine, a component along one axis and several shakers: [references/sequences.md](references/sequences.md).
 - The requests each level opens: [references/analysis-methods.md](references/analysis-methods.md).
 - The recipes that judge: [references/recipes.md](references/recipes.md), those named `specify.*`.
 
