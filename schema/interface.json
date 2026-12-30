@@ -12835,22 +12835,24 @@
       {
         "name": "project.add_run",
         "min_level": 1,
-        "params": "`{\"path\",\"test\"?,\"histories\"?}`",
+        "params": "`{\"path\",\"test\"?,\"histories\"?,\"opened\"?}`",
         "names": [
           "path",
           "test",
-          "histories"
+          "histories",
+          "opened"
         ]
       },
       {
         "name": "project.apply_setup",
         "min_level": 2,
-        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?}`",
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?,\"opened\"?}`",
         "names": [
           "test",
           "setup",
           "channels",
-          "environments"
+          "environments",
+          "opened"
         ]
       },
       {
@@ -13059,12 +13061,13 @@
       {
         "name": "project.new_test",
         "min_level": 1,
-        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?}`",
+        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?,\"opened\"?}`",
         "names": [
           "module",
           "name",
           "setup",
-          "table"
+          "table",
+          "opened"
         ]
       },
       {
