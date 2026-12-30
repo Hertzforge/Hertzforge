@@ -465,6 +465,22 @@ def test_a_way_and_a_cross_axis_somebody_chose_and_the_tests_beside_it_are_said(
         'Y in `Box in Life along Y`, Z in `Box in Life along Z`'
 
 
+def test_the_sheet_of_one_axis_says_whether_the_station_can_run_it_and_how_far_over_its_limit_it_is(limited):
+    p, name, where = limited
+    bare = copy.deepcopy(p)
+    issue(bare, name, where)
+    assert '| Can be run | not checked against a station |' in text(bare, name)[0]
+    done(p, 'check_feasibility', specification=name, acceleration=1.0, velocity=100.0, **where)
+    # the profile here is of five breakpoints, which cannot follow the limit
+    (over,) = [each for step in p[where['derivation']].steps for entry in step.get('quality', ())
+               for each in entry.get('findings', ()) if each['kind'] == 'profile_overshoot']
+    issue(p, name, where)
+    page = text(p, name)[0]
+    row = next(line for line in page.splitlines() if line.startswith('| Can be run |'))
+    assert '**No**: peak acceleration ' in row and ' against ' in row and 'velocity' not in row
+    assert f'| Over its limit | {over["measured"]:.2f} dB at ' in page
+
+
 def test_the_response_to_the_three_tests_is_said_where_it_was_compared(flown):  # noqa: F811
     names, given = axes(flown, scale=0.1)
     f, held = flown['Field'].abscissa, flown['Field'].ordinate[0].real / G ** 2

@@ -379,7 +379,52 @@ def kind_facts(held: Mapping[str, Any], spec: Any, tones: Any = None) -> list[tu
         out.append(('Can be run', can_be_run(entries)))
         if real['words'] != out[-1][1]:         # a check's own words say it of the matrix too
             out.append(('Realizable', str(real['words'])))
+    elif not isinstance(spec, TransientSpecification) and (
+            any(step['operation'] == CHECKS[0] for steps in held['stages'].values() for step in steps)
+            or held['lists']['system']):
+        # a waveform has its station check; one nobody checked is said of a component's alone
+        out.append(('Can be run', _run_on_station(held)))
+    if over := _over_limit(entries):
+        out.append(('Over its limit', over))
     return out
+
+
+def _run_on_station(held: Mapping[str, Any]) -> str:
+    """Whether the station can run a specification of one axis, from the last Check Feasibility:
+    each quantity over its limit with both numbers, else what the check said."""
+    over = {}
+    step = max((each['step'] for steps in held['stages'].values() for each in steps
+                if each['operation'] == CHECKS[0]), default=None)
+    dims = {f'peak_{quantity}': (name, dimension) for name, quantity, dimension in _STATION_LIMITS}
+    for entry in held['quality']:
+        for each in entry.get('findings') or () if entry.get('step') == step else ():
+            if each.get('kind') in dims and None not in (each.get('measured'), each.get('limit')):
+                over.setdefault(each['kind'], []).append(each)
+    if not over:
+        return can_be_run(held['quality'])
+    said = []
+    for kind, found in over.items():
+        name, dimension = dims[kind]
+        worst = max(found, key=lambda each: each['measured'] / each['limit'])
+        said.append(f'{"rms" if worst.get("measure") == "rms" else "peak"} {name} '
+                    f'{shown.held(worst["measured"], dimension)} against '
+                    f'{shown.held(worst["limit"], dimension)}')
+    return f'**No**: {"; ".join(said)} (step {step}, {labels.title_of(CHECKS[0])})'
+
+
+def _over_limit(entries: Entries) -> str:
+    """Where a profile stands higher over its limit than was wanted, the most and where; '' where
+    no step found that."""
+    over = [(entry.get('step'), each) for entry in entries for each in entry.get('findings') or ()
+            if each.get('kind') == 'profile_overshoot']
+    # one of a shape that a later one stands in place of is not said
+    last_shape = max((entry.get('step') or 0 for entry in entries
+                      if entry.get('area_added_db') is not None), default=0)
+    found = next((each for step, each in reversed(over) if (step or 0) >= last_shape), None)
+    if found is None or found.get('measured') is None or not found.get('bands'):
+        return ''
+    return (f'{found["measured"]:.2f} dB at {hertz(found["bands"][0][0])} at most, by the profile, '
+            f'before any margin; {found["limit"]:.3g} dB was wanted')
 
 
 def can_be_run(entries: Entries) -> str:
