@@ -193,10 +193,12 @@ class Beside:
 
     @property
     def over(self) -> float:
+        """The most the tests are over the field here, in dB: by the largest test or by the damage."""
         return max(self.largest, self.damage)
 
     @property
     def under(self) -> float:
+        """The least the tests are over the field here, in dB, negative where they fall short of it."""
         return min(self.largest, self.damage)
 
 

@@ -1007,7 +1007,7 @@ class ComponentMap:
                  made_with: Mapping[str, Any] | None = None) -> None:
         if kind not in TARGETS:
             raise ValueError(f'the targets are one of {", ".join(TARGETS)}, not {kind!r}')
-        self.kind = kind
+        self.kind: str = kind
         self.inputs: list[str] = [text(each) for each in inputs]
         self.targets: list[str] = [text(each) for each in targets]
         for names, what in ((self.inputs, 'input'), (self.targets, 'target')):

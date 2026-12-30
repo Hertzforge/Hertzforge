@@ -154,7 +154,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'declare_region': 'Declare Region',
     # how the component is reached from the gauges (`ops_specify_map`)
     'make_component_map': 'Make Map', 'map_to_component': 'To Component', 'map_tones': 'Map Tones',
-    'add_expansion_allowance': 'Allowance', 'derive_single_axis': 'Single Axes', 'take_axis': 'Take Axis',
+    'add_expansion_allowance': 'Allowance', 'derive_single_axis': 'Single-Axis Specs', 'take_axis': 'Take Axis',
     'derive_for_component': 'For Component', 'check_component_map': 'Check Map', 'compare_component_routes': 'Compare Routes',
     'compare_component_test': 'Compare Test', 'correct_mass_loading': 'Mass Loading',
     'compare_revisions': 'Compare Revisions',

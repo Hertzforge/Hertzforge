@@ -468,6 +468,7 @@ class Cross(NamedTuple):
 
     @property
     def over(self) -> bool:
+        """Whether the ratio is past the published bound, which is a reference and no rule."""
         return self.ratio > self.bound
 
 

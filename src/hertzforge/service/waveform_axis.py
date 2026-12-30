@@ -48,6 +48,7 @@ class Waveform:
 
     @property
     def tones(self) -> bool:
+        """Whether it holds tones, and not a time history."""
         return not ce.is_history(self.data)
 
     def along(self, axis: str, way: str, point: str = '') -> dict[str, np.ndarray]:
