@@ -31,8 +31,8 @@ import pkgutil
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -420,6 +420,8 @@ class Kept:
     held_s: float | None = None
     #: what still writes the last change to the recovery copy
     writing: asyncio.Task | None = None
+    #: the lock what still works on the project holds
+    lock: _ProjectLock | None = None
 
     @property
     def over(self) -> bool:
@@ -522,8 +524,12 @@ class Service:
         """`call(*args)` run on a worker thread for whoever asked the request being answered
         (`_ASKED`), awaited without blocking the event loop."""
         who, still = _ASKED.get()
-        return await asyncio.get_running_loop().run_in_executor(
-            self.executor, _run_for, who, still, call, *args)
+        work = self.executor.submit(_run_for, who, still, call, *args)
+        lock = _HOLDS.get()
+        if lock is not None:
+            lock.work.add(work)
+            work.add_done_callback(lock.work.discard)
+        return await asyncio.wrap_future(work)
 
     async def in_reader(self, call: Callable[..., Any], *args: Any) -> Any:
         """`call(*args)` run on the reader thread (`reader`), awaited without
@@ -636,11 +642,25 @@ class _ProjectLock(asyncio.Lock):
     def __init__(self, forget: Callable[[], None]) -> None:
         super().__init__()
         self._forget = forget
+        #: what runs for its holders on the worker threads. A request ended with its connection
+        #: gives the lock up at once, and the thread it started goes on to its end
+        self.work: set[Future] = set()
+        #: whether the project is another connection's now, under that one's lock
+        self.retired: bool = False
+
+    async def finished(self) -> None:
+        """Return once nothing its holders started is still running."""
+        while self.work:
+            await asyncio.wait([asyncio.shield(asyncio.wrap_future(each)) for each in self.work])
 
     def release(self) -> None:
         if _CHANGES.get():
             self._forget()
         super().release()
+
+
+#: the project lock the request being answered holds, or None
+_HOLDS: ContextVar[_ProjectLock | None] = ContextVar('project_lock_held', default=None)
 
 
 class _Still:
@@ -714,7 +734,7 @@ class Connection:
         self._project: projects.OpenProject = projects.new({})
         #: one project request at a time: two imports must not add to one
         #: project at once, and a save must not write one half-imported
-        self._project_lock: asyncio.Lock = _ProjectLock(
+        self._project_lock: _ProjectLock = _ProjectLock(
             lambda: projects.forget_read(self._project))
         #: the page whose project this connection works on in place of one of its own
         #: (`project.join`): the Simulate workspace's frame, on the window's project
@@ -751,8 +771,11 @@ class Connection:
         self.person: str = ''
         #: whether the project was kept when the connection ended (`serve`)
         self.kept: bool = False
-        #: whether the page's next connection took the project over (`hand_over`)
+        #: whether the page's next connection took the project over (`hand_over`), how many of
+        #: the page's connections wait to, and whether this one has ended
         self.handed_over: bool = False
+        self.wanted: int = 0
+        self.ended: bool = False
         station_saves.OPEN.add(self)
 
     async def send(self, frame: str | bytes) -> None:
@@ -853,7 +876,7 @@ class Connection:
         (`actions`)."""
         if method == 'project.actions':
             return await self.actions(params)
-        async with self.project_lock:
+        async with self.holding():
             answer = await self._project_request(method, params)
             if method in SUGGESTED_FORMS or method == 'project.derivation_status':
                 with names_said.kept(self._names):
@@ -913,7 +936,7 @@ class Connection:
         except Exception:
             if not busy and not self.project_lock.locked():
                 raise
-        async with self.project_lock:
+        async with self.holding():
             return await table()
 
     async def _project_request(self, method: str,
@@ -924,18 +947,8 @@ class Connection:
             session = params.get('session')
             if not isinstance(session, str) or not session:
                 raise bad_request('project.claim "session" must be a string that names the page')
-            before = self.service.pages.get(session)
-            self.session = session
-            self.service.pages[session] = self
-            kept = self.service.claim(session)
-            if kept is None and before is not None and before is not self:
-                kept = before.hand_over()
-            if kept is None:
-                return {'project': None}
-            self.uploads.close()
-            self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
-            self._aside, self.person = kept.aside, kept.person
-            return {'project': projects.summary(self.project)}
+            return {'project': projects.summary(self.project)
+                    if await self._take_back(session) else None}
         if method == 'project.join':
             _only(params, ('session',), method)
             page = self.service.pages.get(params.get('session'))
@@ -1248,7 +1261,7 @@ class Connection:
             # drawing a span again runs the operation again, which must change nothing; a preview
             # runs on copies
             raise bad_request(f'{op.id} changes the project, so it is not run again for a span')
-        async with self.project_lock:
+        async with self.holding():
             state = self.project
             project = state.project
             typed = typed_units.Typed(op, params.get('params', {}), project, self.units)
@@ -1409,6 +1422,8 @@ class Connection:
         _CHANGES.set(False)
         while self._changed:
             async with self._project_lock:
+                if self._project_lock.retired:
+                    return      # the project is another connection's, and so is its copy
                 self._changed = False
                 if self._project.modified and (len(self._project.project)
                                                or self._project.project.file):
@@ -1438,7 +1453,7 @@ class Connection:
                 'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
         _only(params, keys[method], method)
         call = self.service.in_worker
-        async with self.project_lock:
+        async with self.holding():
             if method in CHANGES:
                 # asked for with the project held, so a copy that waited before this has not been
                 # written yet and is not taken for the one with this change in it
@@ -1509,7 +1524,7 @@ class Connection:
             raise bad_request(f'{method} "params" must be an object, not '
                               f'{json_type(params)}')
         call = self.service.in_worker
-        async with self.project_lock:
+        async with self.holding():
             project = self.project.project
             if method == 'fit.start':
                 _only(params, ('frf', 'shapes', 'records', 'coherence'), method)
@@ -1554,17 +1569,73 @@ class Connection:
                         'project': projects.summary(self.project)}
             return {'fit': await call(self.fit_state, fit)}
 
-    def hand_over(self) -> Kept:
-        """This connection's project, for the connection its page has made since.
+    async def _take_back(self, session: str) -> bool:
+        """Become the page `session` names, with the project it had: one kept for it, or the one
+        its connection before still has. Whether it had one.
 
         A page that reloads can claim its project before the service has finished with the
         connection before: the closing handshake is still under way, or the connection broke
         and no ping has found it out. Nothing is kept yet then, and answering that nothing is
-        would leave the page with an empty project and drop the one it had."""
+        would leave the page with an empty project and drop the one it had.
+
+        Either way what still works on the project is waited for, and from then on it is worked
+        on under this connection's lock alone."""
+        while True:
+            kept = self.service.claim(session)
+            if kept is not None:
+                try:
+                    async with kept.lock:
+                        await kept.lock.finished()
+                        self._take(session, kept)
+                except BaseException:
+                    # this connection ended as it waited: the page's next one takes it
+                    self.service.keep(session, kept)
+                    raise
+                return True
+            before = self.service.pages.get(session)
+            if before is None or before is self:
+                self.session = session
+                self.service.pages[session] = self
+                return False
+            before.wanted += 1
+            try:
+                async with before._project_lock:
+                    await before._project_lock.finished()
+                    if not (before.ended or before.handed_over):
+                        self._take(session, before.hand_over())
+                        return True
+            finally:
+                before.wanted -= 1
+
+    def _take(self, session: str, kept: Kept) -> None:
+        """Work on what was `kept` in place of this connection's own, with its lock held and
+        nothing running on it. Who joined the page before works on this one's project now."""
+        kept.lock.retired = True
+        for each in list(station_saves.OPEN):
+            if each.follows is not None and each.project_lock is kept.lock:
+                each.follows = self
+        self.session = session
+        self.service.pages[session] = self
+        self.uploads.close()
+        self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
+        self._aside, self.person = kept.aside, kept.person
+        if kept.writing is not None and not kept.writing.done():
+            self.set_aside()    # the change it had yet to write is this connection's to write
+
+    def _kept_now(self, held_s: float | None = None) -> Kept:
+        """This connection's project and what it reads from, to be kept or handed over."""
+        return Kept(self._project, self.fit, self.uploads, time.monotonic(), self._aside,
+                    self.person, held_s=held_s, writing=self._writing, lock=self._project_lock)
+
+    def hand_over(self) -> Kept:
+        """This connection's project, for the connection its page has made since. It is left with
+        none of it: a request of it from now on is refused (`holding`)."""
+        kept = self._kept_now()
         self.session = None
         self.handed_over = True
-        return Kept(self.project, self.fit, self.uploads, time.monotonic(), self._aside,
-                    self.person, writing=self._writing)
+        self._project, self.fit = projects.new({}), None
+        self.uploads, self._aside = uploads.Uploads(), recovery.Aside()
+        return kept
 
     async def report_working(self) -> None:
         """Until cancelled, send `request.working` every WORKING_S naming the requests not yet
@@ -1606,6 +1677,7 @@ class Connection:
         except ConnectionClosed:
             pass
         finally:
+            self.ended = True
             station_saves.OPEN.discard(self)
             reporter.cancel()
             for task in self.tasks:
@@ -1621,17 +1693,13 @@ class Connection:
                 self.session = None
             if self.handed_over:
                 pass    # the project and what came with it are the page's next connection's
-            elif self.session is not None and why_closed(self.socket) is not None:
+            elif self.session is not None and (self.wanted or why_closed(self.socket) is not None):
                 # broken off, not closed by its page: the page reconnects and claims it
-                self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
-                                                     time.monotonic(), self._aside, self.person,
-                                                     writing=self._writing))
+                self.service.keep(self.session, self._kept_now())
                 self.kept = True
             elif self.session is not None and went_away(self.socket):
                 # reloaded, or its tab closed: a reload claims it in a moment
-                self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
-                                                     time.monotonic(), self._aside, self.person,
-                                                     held_s=RELOAD_S, writing=self._writing))
+                self.service.keep(self.session, self._kept_now(RELOAD_S))
             else:
                 self.uploads.close()
                 await self._end_aside()
@@ -1649,9 +1717,30 @@ class Connection:
             self.follows.project = value
 
     @property
-    def project_lock(self) -> asyncio.Lock:
+    def project_lock(self) -> _ProjectLock:
         """One project request at a time, across every connection on the project."""
         return self._project_lock if self.follows is None else self.follows.project_lock
+
+    @contextlib.asynccontextmanager
+    async def holding(self) -> AsyncIterator[None]:
+        """The project's lock held, for one request on the project. One that waited while the
+        page's next connection took the project over waits again on the lock it is under now, and
+        is refused where the connection it came on is the one that handed it over."""
+        while True:
+            lock = self.project_lock
+            async with lock:
+                if lock.retired:
+                    if lock is self.project_lock:
+                        raise refused('This page connected again since, and its project went with '
+                                      'the newer connection. Nothing was done here; reload this '
+                                      'page to go on')
+                    continue
+                held = _HOLDS.set(lock)
+                try:
+                    yield
+                finally:
+                    _HOLDS.reset(held)
+                return
 
     async def choose_files(self, params: Any) -> dict[str, Any]:
         """`files.choose`: the system's open or save dialog on this machine, and the
@@ -1745,7 +1834,7 @@ class Connection:
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
             elif method in run_files.RUN_METHODS:
-                async with self.project_lock:
+                async with self.holding():
                     held = ([self.project.project.file]
                             if self.project is not None and self.project.project.file else [])
                     result = await self.service.in_worker(run_files.request, method, params,
@@ -1760,7 +1849,7 @@ class Connection:
                 # a file by its path needs nothing of the connection; the open
                 # project's objects are read under its lock
                 if drive_files.needs_project(params):
-                    async with self.project_lock:
+                    async with self.holding():
                         project = self.project.project if self.project is not None else None
                         result = await self.service.in_worker(drive_files.request, method,
                                                               params, project)
@@ -1772,7 +1861,7 @@ class Connection:
                 # a model by its path needs nothing of the connection; one in the
                 # open project is read under its lock
                 if article_models.needs_project(params):
-                    async with self.project_lock:
+                    async with self.holding():
                         project = self.project.project if self.project is not None else None
                         result = await self.service.in_worker(article_models.request, method,
                                                               params, project)
@@ -1790,7 +1879,7 @@ class Connection:
                         and not params.get('run'):
                     # it may judge the open project, and replay what its record holds: an
                     # agent's replay does no more than its requests may
-                    async with self.project_lock:
+                    async with self.holding():
                         result = await self.service.in_worker(
                             acting.running_as, self._asker(),
                             recipe_service.request, method, params,
