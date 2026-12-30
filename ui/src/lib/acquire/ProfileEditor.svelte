@@ -10,6 +10,7 @@
 	import { profileRows, profileTable } from './breakpointFile';
 	import Findings from './Findings.svelte';
 	import NumberField from './NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import { newBreakpoint, under, type BreakpointDraft, type ProfileHost } from './setup';
 	import TableFileBar from './TableFileBar.svelte';
 
@@ -138,7 +139,7 @@
 						</td>
 						{#if rowBands}<td>
 							{#if bandsSummary(b)}
-								<button class="bands own" aria-expanded={!!open[i]} onclick={() => (open[i] = !open[i])} disabled={locked}>{bandsSummary(b)}</button>
+								<RowArrow open={!!open[i]} row={i + 1} holds={bandsSummary(b) ?? undefined} onclick={() => (open[i] = !open[i])} disabled={locked} testid="bp-{i}-bands">{bandsSummary(b)}</RowArrow>
 							{:else}
 								<button class="bands" onclick={() => ownBands(i)} disabled={locked} title="Give this row its own alarm and abort bands">Profile bands</button>
 							{/if}
@@ -211,13 +212,6 @@
 		border: 1px dashed var(--line-2);
 		border-radius: var(--radius-sm);
 		white-space: nowrap;
-	}
-
-	.bands.own {
-		color: var(--text-1);
-		border-style: solid;
-		border-color: var(--line-3);
-		background: var(--bg-2);
 	}
 
 	.bands:hover:not(:disabled) {

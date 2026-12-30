@@ -12,6 +12,7 @@
 	import SideScroll from '../SideScroll.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { ChannelRow } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, within, type RowSelection } from '$lib/tables/selection';
@@ -245,9 +246,7 @@
 								<div class="inline">
 									<NumberField id="mc-{r.index}-ceil" label="Ceiling" compact unit="V rms" bind:value={sd.ceiling_vrms} errors={at(`drive.${r.index}.ceiling_vrms`)} disabled={locked} testid="mimo-drive-{r.index}-ceiling" />
 									<NumberField id="mc-{r.index}-peak" label="Peak" compact unit="V pk" bind:value={sd.peak_v} errors={at(`drive.${r.index}.peak_v`)} disabled={locked} testid="mimo-drive-{r.index}-peak" />
-									<button class="btn sm ghost more" aria-expanded={!!open[r.index]} onclick={() => (open[r.index] = !open[r.index])} data-testid="mimo-drive-{r.index}-more">
-										{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}
-									</button>
+									<RowArrow open={!!open[r.index]} row={r.index} holds="abort and shaker" onclick={() => (open[r.index] = !open[r.index])} testid="mimo-drive-{r.index}-more">{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}</RowArrow>
 								</div>
 							{:else if role === 'control' && d.controls[key]}
 								{@const c = d.controls[key]}
@@ -421,10 +420,6 @@
 	.lbl {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
-		color: var(--text-2);
-	}
-
-	.more {
 		color: var(--text-2);
 	}
 

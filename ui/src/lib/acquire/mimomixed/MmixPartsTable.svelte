@@ -10,6 +10,7 @@
 	 */
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import { under } from '../setup';
 	import { MIMO_MIXED_MAX_BANDS, MIMO_MIXED_MAX_TONES } from '$lib/protocol/mimoMixed';
 	import type { ScheduleDraft } from '../mixed/mixedSetup';
@@ -123,7 +124,7 @@
 							{/if}
 							<td class="aq-small summary">{r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</td>
 							<td class="acts">
-								<button class="btn ghost sm" aria-expanded={!!open[r.id]} onclick={() => (open[r.id] = !open[r.id])} data-testid="mmix-{table}-{i}-more">{open[r.id] ? 'Less' : 'More'}</button>
+								<RowArrow open={!!open[r.id]} row={i + 1} holds="limits and when it plays" onclick={() => (open[r.id] = !open[r.id])} testid="mmix-{table}-{i}-more" />
 								<button class="btn ghost sm" disabled={locked} onclick={() => mm.removePart(r.id)} aria-label="Remove {r.name}" data-testid="mmix-{table}-{i}-remove">Remove</button>
 							</td>
 						</tr>

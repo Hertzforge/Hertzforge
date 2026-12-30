@@ -26,6 +26,7 @@
 	import { tick, untrack } from 'svelte';
 	import type { TableEdit, TableView } from '$lib/protocol/types';
 	import CellText from './CellText.svelte';
+	import Arrow from '$lib/shell/pane/Arrow.svelte';
 	import Self from './TablePane.svelte';
 	import { mark, marked, markedRow } from './marks.svelte';
 	import { markedBy } from './pick';
@@ -605,7 +606,7 @@
 									onpointerdown={(e) => picks && down(e, r, i)} ondblclick={() => kindOf(i) !== 'flag' && open(r, i)}>
 									{#if opens}
 										<button type="button" class="opener" class:on={opened.has(r)} aria-expanded={opened.has(r)} aria-label="{opened.has(r) ? 'Close' : 'Open'} {cell}" title={opened.has(r) ? 'Close' : 'Open what this row holds'}
-											onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); opened = toggled(opened, r); }} data-testid="table-row-opener">▸</button>
+											onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); opened = toggled(opened, r); }} data-testid="table-row-opener"><Arrow to="right" size={10} /></button>
 									{/if}
 									{#if editable(i) && kindOf(i) === 'flag'}
 										<input type="checkbox" class="flag" checked={flagOn(cell)} aria-label="{view.columns[i]}, row {r + 1}" disabled={saving} onclick={(e) => { e.preventDefault(); void toggleFlag(r, i); }} data-testid="table-cell-flag" />
