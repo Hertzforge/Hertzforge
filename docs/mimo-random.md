@@ -707,8 +707,8 @@ run id (`20261113-140000_mimo_random_m-0003`); a folder is never written over. T
 
 Nothing is written on the thread that makes the drive: each loop's numbers are copied and handed to
 the record's own writer, so a slow disk never delays a loop. The screen shows the folder and any
-problem writing it, and opens the run in Analysis, where the folder converts into an ordinary
-project with its channel table, its specification and its results (`docs/run-folder.md`, "What a
+problem writing it. Once the run has ended it is added to the open project, where Analysis shows it
+with its channel table, its specification and its results (`docs/run-folder.md`, "What a
 MIMO Random Run Saves"). A run that did not finish converts what it wrote, and says it is
 incomplete.
 

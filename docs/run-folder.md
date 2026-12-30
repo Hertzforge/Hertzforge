@@ -479,9 +479,8 @@ gives it as the run's "Against its tolerances" line.
 ## Opening, Showing and Deleting a Run
 
 - **Opening.** A run folder opens through its `run.json`: opened with the
-  desktop app from the file manager, or dropped on the window, it opens as Open
-  in Analysis does, converted first when it has no project file or the run
-  changed since.
+  desktop app from the file manager, or dropped on the window, it is added to
+  the open project and shown in Analysis.
 - **Adding to a project.** `project.add_run` puts the run in a test of the project that is
   open. Its record, its table, its specifications and its results are read from the folder, and
   its time histories come in when they take 256 MiB or less converted, or when a file beside

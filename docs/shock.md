@@ -222,8 +222,8 @@ folder keeps the time histories: every enabled input and the drive, a shot for i
 one for each pulse. Fields kept with the run (a run number, a serial number) are listed there too. With them off, the setup, the table, the log and every pulse's results are
 still kept. A run whose folder cannot be written does not arm, and says which folder and why.
 Once armed, the Run card names the folder; when recording has a problem the card says so and the
-run goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and
-opens its data in the Shock workspace (each pulse's time history and SRS, the reference SRS and its
+run goes on. A finished run is added to the open project, and its end line offers **Open in Analysis**,
+which shows its data in Analysis (each pulse's time history and SRS, the reference SRS and its
 band, the identification), and **Copy Folder Path**. The run has no capture of its own:
 the run folder is the one record.
 

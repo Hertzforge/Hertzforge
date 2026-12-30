@@ -23,8 +23,8 @@
 //    are stopped once they have something to keep.
 // 3. The end line says where the run was recorded and offers its actions. The run folder holds the
 //    operator's words in run.json and is complete.
-// 4. Open in Analysis: the analysis service converts the folder and opens it as the project; the
-//    shell is in Analysis, and the project tree lists what the module's
+// 4. Open in Analysis: the run added itself to the project as it ended; the shell shows it in
+//    Analysis, and the project tree lists what the module's
 //    section of docs/run-folder.md says the run saves (screenshot).
 //
 // With `--unwritable` the data folder is made read-only before the service starts: starting (or,
@@ -597,7 +597,9 @@ try {
 	await shot(a, '04-in-analysis');
 	const missing = M.objects.filter((n) => !names.includes(n));
 	check('the project tree lists what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
-	note("the run's objects are selected", objects.filter((o) => o.selected).length === objects.length, `${objects.filter((o) => o.selected).length} of ${objects.length}`);
+	// the setup and the table that Apply Setup saved are the test's, not the run's
+	const ofRun = objects.filter((o) => !/^\S.* (Setup|Channel Table)$/.test(o.name));
+	note("the run's objects are selected", ofRun.length > 0 && ofRun.every((o) => o.selected), `${ofRun.filter((o) => o.selected).length} of ${ofRun.length}`);
 	check("the project came from the run folder's converted file", fs.readdirSync(folder).some((f) => f.endsWith('.hforge')), fs.readdirSync(folder).join(', '));
 
 	await tid(a, 'rail-acquire').click();

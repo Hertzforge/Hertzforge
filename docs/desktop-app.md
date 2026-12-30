@@ -208,7 +208,7 @@ Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
   Windows or Linux, so a run opens through its `run.json`. On macOS the app is listed under Open
   With for JSON files, as an alternate viewer that never becomes the default
   (`tauri.macos.conf.json`); on Windows and Linux, Open With and the app chosen by hand pass the
-  file as an argument. Either way the shell opens it as Open in Analysis does. A `.hforge` file is
+  file as an argument. Either way the shell adds it to the open project and shows it in Analysis. A `.hforge` file is
   associated with the app on every system (`bundle.fileAssociations`) and opens the same way.
 - **Large run files on Windows.** Arrays of 64 MB or more are mapped from the file rather than
   read (`io/native.py`), everywhere but Windows, where a mapped file cannot be replaced by the next

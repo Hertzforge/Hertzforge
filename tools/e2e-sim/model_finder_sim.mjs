@@ -834,6 +834,8 @@ try {
 	await both('still_different', toClosing);
 	await tid(light, 'mf-open-model').click();
 	await until(light, 'the model on its page', (p) => tid(p, 'model-page').isVisible(), 60_000);
+	// the run is in the project beside its model, so what is counted is that nothing is added
+	const listed = await light.locator('[data-testid^="object-"]').count();
 	check('the model\'s page has the reading it was stored with and both later surveys', (await attr(light, 'model-closing', 'data-state')) === 'different' && (await light.locator('[data-testid="model-again"]').count()) === 2, await text(light, 'model-climb'));
 	await light.evaluate(() => (location.hash = '#acquire'));
 	await until(light, 'the run again', (p) => tid(p, 'mf-closing').isVisible(), 30_000);
@@ -848,7 +850,7 @@ try {
 		await tid(p, 'model-climb').scrollIntoViewIfNeeded();
 	};
 	await both('model_page_again', page2);
-	check('opened again, the model is given the survey and not added twice', (await light.locator('[data-testid^="object-"]').count()) === 1 && /Came Back After/.test(await text(light, 'model-climb')), await text(light, 'model-climb'));
+	check('opened again, the model is given the survey and not added twice', (await light.locator('[data-testid^="object-"]').count()) === listed && /Came Back After/.test(await text(light, 'model-climb')), await text(light, 'model-climb'));
 	await tid(light, 'model-report').click();
 	await until(light, 'the report of the model', () => light.getByRole('heading', { name: 'Article Model Report' }).isVisible(), 60_000);
 	await until(light, 'the closing reading and the later surveys in the report', async (p) => {

@@ -130,6 +130,8 @@ These hold for new and changed screens. A screen that differs is brought to them
 6. A screen lays itself out by the room it has (`@container workspace`), never by the window's width.
 7. Anything a workspace makes goes into the project. One click in the tree selects and a double-click opens, in every workspace.
 8. A project's name, article, operator and units are asked for in one form, `ProjectForm.svelte`, and nothing is asked over a live run.
+9. The tree is arranged by `project/testTree.ts`, and every object of the project is in it exactly once. A new kind of object gets its section there.
+10. A test module's store tells the project when its setup was applied (`applied`) and its run ended. The project never holds up or fails what the control service was asked to do.
 
 ## Style
 

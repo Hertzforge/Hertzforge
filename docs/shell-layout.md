@@ -125,11 +125,41 @@ room goes in `acquire/SideScroll.svelte`, which scrolls it and says so.
 
 One click selects, in every workspace, by the rules of selection in `AGENTS.md`. A selection computes
 only what the workspace on show draws. A double-click opens in every workspace, Analysis included: a
-data object in Analysis, a report in Report. While a run is live and on screen nothing leaves the run
-screen, and a line under the tree says so. `AppState.openFromTree` decides it. An object is renamed
+setup in its test screen, a run or a data object in Analysis, a report in Report. While a run is live
+nothing opened from the tree leaves the run screen, arms or applies, and a line under the tree says so. `AppState.openFromTree` decides it. An object is renamed
 with F2 or from its row's menu, which the picked row has at its end and a right click opens.
 
 Anything a workspace makes goes into the project, where the tree shows it.
+
+`project/testTree.ts` arranges the tree. First comes a folder for each test: its setup, its channel
+table, and its runs in time order, each with how it ended and SIM or HARDWARE in words, and with its
+results under it. After the tests come the runs in no test, the specifications, the geometry and
+models, the reports, and a named section for each other kind. Every object of the project is in the
+tree exactly once, which `project/testTree.test.ts` holds it to. A new kind of object needs a section
+there, or it lands in Other.
+
+## Tests in the project
+
+New Test at the top of the tree makes a test, and a test's menu renames or removes it. Remove asks
+first, in the words `project.test_holds` gives.
+
+- **Apply Setup** on any test type or series also saves the setup and the channel table into the test
+  on screen, or into a new one when none is. The control service's own Apply never waits for this and
+  never fails by it. When the save failed, a line on the screen says why.
+- **Opening a setup** from the tree puts it on its test screen, where the changed rows of its channel
+  table are reviewed as for any restored table. Nothing runs before that.
+- **A run that ends** is added to the test it ran from, once, by the window that holds control. The
+  person stays on the run screen, where a short line says it was added, or why not. A run is never
+  opened in place of the project. The project is then Unsaved, and is not saved by itself.
+- **When the analysis service is away** the run waits in a list kept in the browser's storage, which a
+  reload does not lose, and it is added once the service and the project are back. The run is safe in
+  its folder all the while.
+- **Long time histories** stay in the run folder. They are listed under the run with their length and
+  size, and Bring In puts them all into the project.
+
+`app/projectTests.svelte.ts` holds all of this, and `acquire/runInProject.svelte.ts` tells it that a
+run has ended. The control service says that a run ended a moment before it has written the last of the
+folder, so the shell waits for the folder to be finished before it adds the run.
 
 ## What is not a pane
 

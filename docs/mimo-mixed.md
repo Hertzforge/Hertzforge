@@ -311,7 +311,8 @@ and mode change, and every hold, part switch, alarm, limit and trip. The end say
 ended and holds every override again. Every input as read and every drive as played are kept as
 time histories unless the setup switches them off.
 
-**Open in Analysis** turns the folder into a project:
+Once the run has ended it is added to the open project (`docs/shell-layout.md`, "Tests in the
+project"), and **Open in Analysis** shows it there. What the folder holds becomes:
 
 | In the run folder | In the project |
 |---|---|
