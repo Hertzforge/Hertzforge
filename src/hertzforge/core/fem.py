@@ -185,9 +185,13 @@ def ground_axes(directions: Any) -> tuple[str, ...]:
 #: different questions, and only the energy asks the second.
 ZERO_ENERGY = 1e-12
 
-#: the same share, below which a rigid motion of a model on soft springs is
-#: solved apart by the iterative solver (`Model._iterative_modes`)
-SOFT_ENERGY = 1e-7
+#: the same share times the degrees of freedom to the 2/3, below which a rigid
+#: motion of a model on soft springs is solved apart by the iterative solver
+#: (`Model._iterative_modes`). A mode's share falls as the square of the element
+#: size, so a fixed share of 1e-7 left the rocking modes of a coarse block at
+#: 15 Hz in one block with bending modes at 2,800 Hz, where LOBPCG broke down;
+#: scaled so, it is about a sixth of a block's first bending frequency at any mesh
+SOFT_ENERGY = 5e-3
 
 #: How much of a mode's size an element may strain and the mode still be
 #: rigid: each element's energy against what it would hold moved by the
@@ -3562,7 +3566,7 @@ class Model:
         still = share < ZERO_ENERGY
         deflated = motions[:, still]
         # on a soft suspension the others are nearly modes of their own
-        soft = motions[:, ~still & (share < SOFT_ENERGY)]
+        soft = motions[:, ~still & (share < SOFT_ENERGY * size ** (-2 / 3))]
         # every node's degrees of freedom kept alike (a solid's three
         # translations, a shell's six), so the multigrid aggregates nodes
         blocksize = None
