@@ -183,6 +183,7 @@ async function package_(page, workspace, width, theme, expected, extra = async (
 
 	await tid(page, 'pane-edge-project').focus();
 	await page.keyboard.press('Shift+ArrowRight');
+	await page.waitForTimeout(100); // a wider project can fold the Summary by itself
 	const sized = (await box(page, 'project')).width;
 	for (const id of panes) if (id !== 'project' && !(await box(page, id)).folded) await tid(page, `pane-fold-${id}`).click();
 	await tid(page, 'pane-fold-menu').click();
