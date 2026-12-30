@@ -4668,7 +4668,9 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 'reduce', _of('mapped_since', 'What the records are mapped from is not as it was: '
                               + '; '.join(said for said, _content_of_it in since), since),
                 f'Bring everything up to date with {again}', True, 'look',
-                effect='What was mapped before is used as it was mapped.', kind='mapped_since'))
+                effect='What was mapped before is used as it was mapped.', kind='mapped_since',
+                sheet='What the records were mapped from was not as it was when they were mapped, and '
+                      'they were not mapped again: ' + '; '.join(said for said, _content in since) + '.'))
     if record is None:
         return out
     steps = record.steps

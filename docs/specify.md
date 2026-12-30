@@ -1718,7 +1718,9 @@ direct.
 **When something behind it changes.** A record measured again, a new record, another map, or a changed
 event, region or component shows as one finding in the component's derivation, *What the records are
 mapped from is not as it was*. It is a look, it can be accepted, and what was mapped before can still be
-used. Its link opens Derive for a Component, which brings everything up to date:
+used: a specification issued so says on its sheet what had changed. FRFs or a lab matrix behind the map whose own
+recording changed, and that were not computed again, are named there too, and are computed again first. The
+finding's link opens Derive for a Component, which brings everything up to date:
 
 - New events and records are added, and what rests on something changed is mapped again in its place.
 - The later steps of the component's derivations are run again with the values they had.

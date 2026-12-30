@@ -128,6 +128,14 @@ def test_what_a_derivation_below_found_is_there_with_whichever_acceptance_it_has
         assert ('Accepted by `B. Person`' in line) is bool(given), (given, line)
 
 
+def test_a_map_that_changed_after_the_records_were_mapped_is_said_with_what_changed(limited):
+    p, name, where = limited
+    p['Face'].notes = 'Two gauges were moved.'
+    issue(p, name, where)
+    line = line_with(listed(p, name), 'they were not mapped again')
+    assert 'Face, which Map was made from or checked with, changed' in line
+
+
 def test_the_list_is_as_it_was_issued_whatever_is_accepted_or_changed_after(limited):
     p, name, where = limited
     issue(p, name, where)
