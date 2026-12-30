@@ -1,0 +1,118 @@
+# How the shell is laid out
+
+Every workspace has the same frame, and everything that hides, folds, sizes or goes away in it does so
+one way. This page is for whoever adds a screen or changes one.
+
+![Analysis with the project pane, the package menu, the actions and the work](screenshots/shell-panes-light.png)
+
+## The frame
+
+From left to right:
+
+1. **The project pane.** The project's tree, its file menu and its acts. It is the shell's own, drawn
+   once beside every workspace. No workspace draws a tree of its own.
+2. **The package menu.** Acquire & Control, Simulate, Analysis, Specify and Report. It folds to its
+   icons, by the arrow at its foot. The version is under the arrow.
+3. **The workspace's own panes**, such as Actions in Analysis or Environment and Derivation in Specify.
+4. **The work.**
+5. **The panes at the right**, such as Summary beside a test's setup, the Run Log and the agent's
+   activity. The Console is a pane along the bottom.
+
+The frame of Simulate's test screens and a window opened from the shell draw neither the project pane
+nor the menu.
+
+## What each kind of thing does
+
+| What it is | How it hides and comes back | Its words | Drawn by |
+|---|---|---|---|
+| A pane at a side or the bottom | An arrow points to the edge it folds to. Folded, it is a strip with its name, and a click anywhere on the strip opens it. Its edge is dragged, or moved with the arrow keys (Shift for larger steps), and a double-click gives the default size | Fold Actions, Open Actions | `shell/pane/Pane.svelte` |
+| A card in a pane, a result in the work | An arrow before its title, and the whole title is the button | Fold, Open | `shell/pane/FoldCard.svelte` |
+| A section of a form or a notice | The browser's triangle. It opens itself while something in it needs attention | What is inside, such as Guard Settings | `shell/pane/Section.svelte`, or `details` |
+| A row of a table | A small arrow, right while closed and down while open | Open Row 3, Close Row 3 | `shell/pane/RowArrow.svelte` |
+| A plot that fills the page | The arrows in its header. Escape brings it back | Fill the Page, Restore | `use:escapeRestores` in `shell/enlarge.ts` |
+| A notice | An X, last in the notice | Dismiss | `shell/Dismiss.svelte` |
+| A dialog | Cancel or Escape | Cancel, or the safe choice by name | `use:trapFocus` in `shell/trapFocus.ts` |
+
+**An X never folds and an arrow never discards.** What an arrow hides is still there and opens again
+from the same place. What an X closes is gone, or is opened again from where it first came.
+
+A button is never the bare word Hide, Show, Fold, More or Less: it says what it acts on. A button that
+folds or opens carries `aria-expanded`, and after it is used the focus is on the button that undoes it.
+
+## Add a pane
+
+1. Give it a row in `PANES` in `ui/src/lib/shell/pane/panes.svelte.ts`: its title, the edge it folds
+   to, its default size, and the smallest and largest it can be made. `fluid` is a CSS length for a
+   default that follows the window or the workspace.
+2. Draw it where it belongs in the workspace:
+
+   ```svelte
+   <Pane id="actions">
+   	<ActionList />
+   </Pane>
+   ```
+
+Its header, strip, edge and keys come with it, and so do its commands in the palette. What a person
+folds or sizes is stored in one record, `hertzforge.panes`, shared with Simulate's test screens. Do not
+store it anywhere else.
+
+- `menu` adds rows to the pane's menu, above Default Width and Fold.
+- `tools` puts a button or two in the header.
+- `mark` is what the folded strip says besides the name: a number, and the words a screen reader says
+  for it. The Summary's strip says how many things stand before a run.
+- `fill` lets the pane take the room there is, and `fixed` lets what is in it scroll by itself.
+
+What is in a pane stays drawn while the pane is folded, out of sight. A form half filled, a frame with a
+simulation in it or a list scrolled to a place is as it was when the pane opens again. Nothing beside
+the pane is drawn again either.
+
+## Fold a pane for a while
+
+A screen that needs the room folds a pane with `panes.tuck(id, why, on)`. The pane goes back to how the
+person had it when the screen is left. A pane the person opens there stays open for that visit. Nothing
+of this is stored. The project pane folds this way while a run screen is on show, and the Summary where
+the channel table beside it would be cut short.
+
+## The room a screen has
+
+The panes take their width from the workspace, so the width of the window says little about the room a
+screen has. A screen's width rules are container rules on the workspace:
+
+```css
+@container workspace (max-width: 1016px) {
+	.cols { grid-template-columns: minmax(0, 1fr); }
+}
+```
+
+A test fails on an `@media` width rule in the test screens. A table that can still be wider than its
+room goes in `acquire/SideScroll.svelte`, which scrolls it and says so.
+
+## The project tree in every workspace
+
+One click selects, in every workspace, by the rules of selection in `AGENTS.md`. A selection computes
+only what the workspace on show draws. A double-click in Analysis renames, as F2 does anywhere. In
+another workspace it opens a data object in Analysis, except while a run is live and on screen: nothing
+leaves a run screen, and a line under the tree says so. `AppState.openFromTree` decides it.
+
+Anything a workspace makes goes into the project, where the tree shows it.
+
+## What is not a pane
+
+- **The Controls dock** of a run screen (`acquire/screen/Dock.svelte`). It holds Stop and Abort, docks on
+  any side, and its cards can be placed on the page. It uses the same arrow and the same words.
+- **The two sides of Modal Test's measurement**, which hold the reading and the acceptance of each
+  average, and **the side of a series' board**, which holds the signature and the stop. They are fixed,
+  because they must never be out of sight.
+- **A menu, a popover or a dialog.** They close when they are done with.
+- **A preference**, such as Show Explanations, and **a choice of what is drawn**, such as a trace of a
+  plot shown or hidden.
+
+Stop and Abort never move into a pane that folds. Command or Control with the period key aborts from
+anywhere, whatever is folded.
+
+## The test
+
+`ui/src/lib/shell/pane/oneWay.test.ts` reads every component and fails when a file outside
+`shell/pane/` draws a side column, a fold button or a stored fold of its own, when a button uses another
+pair of words, and when an X folds or an arrow discards. A file that has to differ is listed there with
+its reason.

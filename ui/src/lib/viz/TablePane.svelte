@@ -605,7 +605,7 @@
 									class:picked={picks && inside(block, r, i)} class:filling={inside(fillBlock, r, i) && !inside(block, r, i)}
 									onpointerdown={(e) => picks && down(e, r, i)} ondblclick={() => kindOf(i) !== 'flag' && open(r, i)}>
 									{#if opens}
-										<button type="button" class="opener" class:on={opened.has(r)} aria-expanded={opened.has(r)} aria-label="{opened.has(r) ? 'Close' : 'Open'} {cell}" title={opened.has(r) ? 'Close' : 'Open what this row holds'}
+										<button type="button" class="opener" class:on={opened.has(r)} aria-expanded={opened.has(r)} aria-label="{opened.has(r) ? 'Close' : 'Open'} {cell}" title="{opened.has(r) ? 'Close' : 'Open'} {cell}"
 											onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); opened = toggled(opened, r); }} data-testid="table-row-opener"><Arrow to="right" size={10} /></button>
 									{/if}
 									{#if editable(i) && kindOf(i) === 'flag'}

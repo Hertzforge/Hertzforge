@@ -370,7 +370,7 @@ tag is made, run the tag workflow by hand on `main`.
 
 ## Updates
 
-The foot of the workspace rail shows the version the app is. In the desktop app, clicking it opens
+The foot of the package menu shows the version the app is. In the desktop app, clicking it opens
 a menu with Check for Updates Now and a box, Check for updates on launch, which is off until the
 person turns it on: the app makes no request of its own beyond its services, because test labs run
 on closed networks. With the box on, the app asks the updater once as it opens. Once the updater

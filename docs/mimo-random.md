@@ -537,8 +537,8 @@ law (the shape-constrained law usually needs much less drive).
 
 The Run step shows the run pages, and beside them the **Controls** dock with four cards: **Run**
 (Start, Stop, Abort, where the run is recorded, and what a hold waits for), **Level**, **Drives** and
-**Limits** (the limits in force). A card folds, moves or is put away from its menu, and the dock can be
-at the right or the bottom, or folded away. The **Level** card reads the level the controller is at, the loop count, how many controls have an rms error
+**Limits** (the limits in force). The arrow before a card's title folds
+it, its menu moves or hides it, and the dock can be at the right or the bottom, or folded to a strip. The **Level** card reads the level the controller is at, the loop count, how many controls have an rms error
 beyond their alarm and abort bands, the largest rms error and where it is, the time at this level
 and the time left, and the gates measured at identification. The **Drives** card lists each drive's
 rms against its ceiling, and its cap factor this loop (1 when the controller did not hold it down;

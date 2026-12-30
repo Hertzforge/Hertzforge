@@ -207,7 +207,7 @@
 				<section class="card" class:open={c.open} class:moving={reorder?.active && reorder.kind === c.kind} class:insert={reorder?.active && reorder.index === i} data-testid="dock-card-{c.kind}" data-card={c.kind} aria-label={cardWords(c.kind)}>
 					<!-- svelte-ignore a11y_no_static_element_interactions (the title is a pointer handle; the card's menu moves it from the keyboard) -->
 					<header onpointerdown={(e) => grab(e, c.kind)}>
-						<button class="fold" aria-expanded={c.open} data-testid="dock-fold-{c.kind}" title={c.open ? 'Fold' : 'Open'} onclick={() => screen.setCardOpen(c.kind, !c.open)}>
+						<button class="fold" aria-expanded={c.open} data-testid="dock-fold-{c.kind}" title="{c.open ? 'Fold' : 'Open'} {cardWords(c.kind)}" onclick={() => screen.setCardOpen(c.kind, !c.open)}>
 							<Arrow to={c.open ? 'down' : 'right'} size={10} />
 							<h3>{cardWords(c.kind)}</h3>
 						</button>
