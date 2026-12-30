@@ -554,6 +554,27 @@ def test_a_limit_is_not_made_of_a_damage_weighted_sum(table):
                 states='6dof', method='limit_rebuild', combine_by='damage_weighted')
 
 
+def test_suggest_says_the_average_of_four_events_of_one_level_can_still_be_low(project):
+    names = ['Run 1']
+    for k in range(3):
+        event = f'Climb {k}'
+        project.add(f'Alike {k}', copy.deepcopy(project['Run 1']))
+        run(project, 'project.add_environment_event', event=event, kind='random', duration_s=60.0,
+            occurrences=10)
+        run(project, 'project.add_environment_source', event=event, source=f'Alike {k}',
+            source_class='field')
+        names.append(f'Alike {k}')
+
+    def said(several):
+        return mimo.suggest_combination(project, {
+            'source': several[0], 'more': '\n'.join(several[1:]), 'exponent': 7.5,
+            'derivation': 'Record'})
+
+    four, three = said(names), said(names[:3])
+    assert four['value'] == three['value'] == 'annex'
+    assert rm.AVERAGE_ALIKE in four['reason'] and 'coherence' not in three['reason']
+
+
 def test_the_sum_is_suggested_where_the_average_is_found_low_in_damage(project):
     from hertzforge.service import specify_status
     from hertzforge.service.server import Connection, Service
@@ -567,6 +588,7 @@ def test_the_sum_is_suggested_where_the_average_is_found_low_in_damage(project):
         assert words in said['reason'], words
     alike = mimo.suggest_combination(project, {**form, 'more': ''})
     assert alike['value'] == 'annex' and 'not low in damage' in alike['reason']
+    assert 'at each control taken alone' in alike['reason'] and 'coherence' not in alike['reason']
     assert list(project) == before and len(project['Record'].steps) == steps
     # with no exponent yet, nothing is known until a step has found it
     bare = {'source': 'Run 1', 'derivation': 'Record'}

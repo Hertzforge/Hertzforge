@@ -390,8 +390,30 @@ STANDING = {
 #: method beside it, said wherever the sum is used
 _NOT_THE_ANNEX = ('The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 '
                   'Annex E. ')
-_EXCESS = ('Its excess grows with the number of events of similar level, and the result states the '
-           'excess at each control for the records at hand')
+_EXCESS = ('Its excess grows with the number of events of similar level: in simulation about 1 to 1.5 dB '
+           'in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at '
+           'twenty. The result states the excess at each control for the records at hand, which is a '
+           'difference in level at the controls and not the excess in stress in the structure')
+#: where the simulated figures said of the ways to combine records are from
+STUDY = ('this project\'s simulated study (two families of 24 simulated structures, missions of 2 to 20 '
+         'events, simulated only, not yet published)')
+#: what the study found of the sum, and of the sum held at the cap
+_IN_SIMULATION = (f'In {STUDY} it did not under-test where the base motion was met. A laboratory\'s drive '
+                  'estimate can still leave parts of the structure short under any rule. ')
+_CAP_TAKES = ('The cap takes away what the sum is chosen for: in simulation, with the cap, 5 to 17 percent '
+              'of missions had a part of the structure over 1 dB short, and a mean error near zero can '
+              'hide it. ')
+#: from how many events the study found the average low, whether they differ in level or not
+AVERAGE_EVENTS = 4
+#: what it found of the time average where the events differ in level, and where they do not
+AVERAGE_DIFFERENT = (f'In {STUDY} the average read 2.7 to 4.9 dB low in stress where four or more events '
+                     'differed in level by 3 or 6 dB, because the average also lowers coherence')
+AVERAGE_ALIKE = (f'In {STUDY} the average still read 1 to 4 dB low in stress for 4 to 20 events of equal '
+                 'level, because the average also lowers coherence')
+#: what the excess at the controls was found to tell of the stress
+EXCESS_IS = ('a difference in level at the controls and not the excess in stress in the structure, and in '
+             'simulation it tended to read higher than that excess (over 1 dB high in 16 to 42 percent of '
+             'missions)')
 #: what the sum is proven to do, and against what: one linear response, the same structure,
 #: mounting and drives for every event and for the test
 _NEVER_LESS = ('Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it '
@@ -401,20 +423,21 @@ _NEVER_LESS = ('Before the caps and the coherence rules, and for a fatigue expon
                "test shorter than service, a larger exponent than the material's gives less damage "
                'than the events it replaces. ')
 DAMAGE_WEIGHTED = (
-    _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. Held at a cap the sum can '
-    'be under the damage-equivalent level. ' + _EXCESS)
+    _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _IN_SIMULATION
+    + 'Held at a cap the sum can be under the damage-equivalent level. ' + _CAP_TAKES + _EXCESS)
 
 
 def _summed_said(capped: bool, changed: bool) -> str:
     """What is said of a damage-weighted sum made: held at the cap or not, and
     with cross terms zeroed or repaired or not."""
     if not (capped or changed):
-        return _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _EXCESS
+        return (_NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _IN_SIMULATION
+                + _EXCESS)
     said = _NOT_THE_ANNEX
     if capped:
         said += (f'This one is held at the {CAP_DB:g} dB cap, and can be under the '
                  'damage-equivalent level: each control held says what was asked for and what is '
-                 'delivered. ')
+                 'delivered. ' + _CAP_TAKES)
     if changed:
         said += ('Cross terms of this one were set to zero or repaired, and where several controls '
                  'act together it can be under the damage-equivalent level. ')
@@ -504,6 +527,7 @@ class RecordCheck:
     reading: Realizability
     event: str = ''
     event_weight: float | None = None
+    known_event: str = ''
 
     @property
     def smallest_eigenvalue(self) -> np.ndarray:
@@ -1189,7 +1213,7 @@ def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = 
             raise ValueError(f'{name} is not Hermitian at {hertz(at)}: a cross term is not the '
                              'conjugate of its mirror')
         checks.append(RecordCheck(name, r.averages, r.weight, reading, r.event,
-                                  r.event_weight))
+                                  r.event_weight, r.known_event))
         if reading.failing.any():
             spans = ', '.join(hertz(a, b) for a, b in reading.bands())
             notes.append(f'{name} is not realizable at '
@@ -1583,6 +1607,11 @@ def _damage_shortfall(c: Combined, i: int, exponent: float,
             'worst_line_hz': float(c.frequencies[worst])}
 
 
+def events_of(records: Sequence[RecordMatrix | RecordCheck]) -> int:
+    """How many events the records are of, one that names none being its own."""
+    return len({r.event or r.known_event or k for k, r in enumerate(records)})
+
+
 def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float,
                    event: str = '', only: np.ndarray | None = None) -> list[dict[str, Any]]:
     """A finding for each channel whose average is under the exponent-power
@@ -1592,6 +1621,7 @@ def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float
     fewest = min(r.averages for k, r in enumerate(c.checks) if only is None or only[k])
     at_a_line = max(SHORTFALL_LOOK_DB,
                     float(10.0 * np.log10(1.0 + SHORTFALL_LINE_ERRORS / np.sqrt(fewest))))
+    several = not event and events_of(c.checks) >= AVERAGE_EVENTS
     how = (f'{event}\'s records are averaged by weight before its exposure is applied' if event
            else 'the outline averages the records\' power by time and then applies the time ratio')
     for row in rows:
@@ -1611,7 +1641,7 @@ def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float
                       f'{row["exponent"]:g} the level is {overall:.2f} dB low over the band and '
                       f'{worst:.2f} dB at the worst line, {hertz(row["worst_line_hz"])}, because '
                       f'the records differ in level. Nothing was added for it; the margin asked '
-                      f'for is {margin_db:g} dB',
+                      f'for is {margin_db:g} dB' + (f'. {AVERAGE_DIFFERENT}' if several else ''),
             'default_action': 'keep', 'actions': ['keep', 'change_levels'],
             'person_only': False})
     return out
@@ -1652,7 +1682,7 @@ def _high_in_damage(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                   f'over the damage-equivalent level of {row["channel"]} over the band, less '
                   f'the margin asked for. A look is asked for above {EXCESS_LOOK_DB:g} dB, a size of '
                   'this project\'s own that equals the annex\'s cap on raising a level. The '
-                  'excess grows with the number of events of similar level',
+                  'excess grows with the number of events of similar level. It is ' + EXCESS_IS,
         'default_action': 'keep', 'actions': ['keep', 'change_levels'], 'person_only': False}
         for row in rows
         if excess(row) > EXCESS_LOOK_DB * (1 + 1e-9)]
@@ -1840,7 +1870,9 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
     time ratio. That equals a record-by-record Miner sum only when the
     records have the same level, and reads low in damage otherwise. The
     shortfall is on each channel's row of `levels`, and is a finding from
-    `SHORTFALL_LOOK_DB`.
+    `SHORTFALL_LOOK_DB`. It is that of each control taken alone: the average
+    also lowers coherence, and in simulation it read low in stress for events
+    of equal level too (`AVERAGE_ALIKE`).
 
     Parameters
     ----------
@@ -1940,9 +1972,11 @@ def derive_damage_weighted(records: Sequence[RecordMatrix], *, exponent: float,
     field's. This holds when the exponent used is the material's own. In a
     test shorter than service, a larger exponent than the material's gives
     less damage than the events it replaces. Held at a cap it can give less.
-    Its excess grows with the number of events of similar level, N^(1 - 2/b) in density for N events alike, and each channel's row
-    of `levels` states it for the records at hand; over `EXCESS_LOOK_DB` it
-    is a finding. The
+    A laboratory's drive estimate can leave parts of the structure short
+    under any rule. Its excess grows with the number of events of similar
+    level, N^(1 - 2/b) in density for N events alike, and each channel's row
+    of `levels` states it for the records at hand, as a difference in level
+    at that control and not in stress; over `EXCESS_LOOK_DB` it is a finding. The
     module's text derives the factor from Miner's rule and says why the sum
     is positive semi-definite and which caps hold it. The published
     alternative, as described in Proner and Mucchi (2026), adjusts the

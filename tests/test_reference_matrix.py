@@ -197,6 +197,24 @@ def test_the_average_is_short_of_a_miner_sum_by_what_a_hand_gives(factor, weight
     assert np.allclose(made.matrix, (w @ levels ** 2) * base[1:], rtol=1e-12)
 
 
+def test_a_low_average_of_four_events_says_what_simulation_found_and_of_fewer_does_not():
+    base = _matrix(1)
+    levels = [_record(factor * base) for factor in (1.0, 2.0, 4.0, 4.0)]
+
+    def effects(records):
+        return [each['effect'] for each in derive_annex(records, **{**SAME, 'exponent': 7.5}).findings
+                if each['kind'] == 'average_low_in_damage']
+
+    four, three = effects(levels), effects(levels[:3])
+    assert four and all(rm.AVERAGE_DIFFERENT in each for each in four)
+    assert three and not any('coherence' in each for each in three)
+    # four records of three events are three events
+    of_three = [dataclasses.replace(each, known_event=event)
+                for each, event in zip(levels, 'ABCC', strict=True)]
+    held = effects(of_three)
+    assert held and not any('coherence' in each for each in held)
+
+
 def test_records_of_one_level_are_not_short_and_one_record_says_nothing():
     base = _matrix(1)
     alike = derive_annex([_record(base), _record(base)], **SAME)
@@ -396,12 +414,15 @@ def test_a_sum_held_at_the_cap_does_not_say_it_never_gives_less():
     said = ' '.join(held.notes)
     assert 'never gives less' not in held.describe() and 'never gives less' not in said
     assert 'held at the 3 dB cap, and can be under the damage-equivalent level' in said
+    assert rm._CAP_TAKES in said
     for name in NAMES:
         assert (f'{name} was held to 3 dB above its highest measured level: 5.73 dB over the '
                 "records' time-weighted average was asked for over the band, and 3.00 dB is "
                 'delivered, 2.73 dB under the damage-equivalent level') in said
     free = rm.derive_damage_weighted([_record(_matrix(1))], **{**rule, 'test_seconds': 14.0})
     assert 'never gives less' in ' '.join(free.notes)
+    assert rm._CAP_TAKES not in ' '.join(free.notes)
+    assert 'can still leave parts of the structure short under any rule' in ' '.join(free.notes)
     lifted = rm.derive_damage_weighted([_record(_matrix(1))], **rule, accept_above_cap='a reason')
     assert 'never gives less' in ' '.join(lifted.notes)
     # nor where a pair was set to zero

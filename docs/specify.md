@@ -1144,6 +1144,12 @@ apart read 1.24 dB low at an exponent of 7.5. How low each channel reads is in t
 Nothing is added for it. Test of Equal Damage, for one control, sums damage over events, so it and this average
 treat one life differently. The sum below is the choice that counts damage event by event.
 
+That reading is of each control taken alone. The average also lowers coherence, which the structure feels and
+no single control shows. In this project's simulated study (two families of 24 simulated structures, missions
+of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or
+more events differed in level by 3 or 6 dB, and 1 to 4 dB low for 4 to 20 events of equal level, where the
+controls show nothing.
+
 **Events of different level.** Where events differ in level, run them in turn where the controller and the
 schedule allow. In one run, that needs a controller that can change its reference during the run, and whether
 it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single
@@ -1173,12 +1179,20 @@ no time is refused. Suggest offers the sum where the average is found low in dam
   the material's gives less damage than the events it replaces. With 7.5 used for a material whose exponent is 4,
   one event reads 2.3 dB low where the test is a tenth of the service time, and 4.7 dB low where it is a
   hundredth.
+- In the simulated study named above it did not under-test where the base motion was met. A laboratory's drive
+  estimate can still leave parts of the structure short under any rule.
 - Held at the 3 dB cap it can be under the damage-equivalent level, and the result
   gives what was asked for and what is delivered at each control. A pair set to zero or a repair can do the same.
+  The cap takes away what the sum is chosen for. In simulation, with the cap, 5 to 17 percent of missions had
+  a part of the structure over 1 dB short, and a mean error near zero can hide it.
 - Its excess grows with the number of events of similar level: for N equal events it is N^(1 - 2/b) in density.
+  In simulation the excess in stress was about 1 to 1.5 dB at two events of equal level, 2 to 3 dB at four, 4 to
+  5.5 dB at ten and 5 to 7.5 dB at twenty.
   The result states the excess at each control for the records at hand, the sheet and the report the largest, and above 3 dB over the band it needs a
   look, this project's own size. An example, worked by hand: two events of equal time 6 dB apart, at an
   exponent of 7.5, come out 2.21 dB over the average, where Miner's rule asks for 1.24 dB.
+- The excess stated is a difference in level at the controls and not the excess in stress in the structure. In
+  simulation it tended to read higher than that excess, over 1 dB high in 16 to 42 percent of missions.
 - The 3 dB cap and the coherence rules hold it as they hold the average; where the cap acts, the level asked for
   and the level delivered are both reported. No event's density is raised more than 4 times.
 
@@ -1211,7 +1225,11 @@ Published work uses the names "independent drives" and "buzz test" in more than 
 method, so go by the descriptions here and not by the names. A survey of how specifications are derived from data
 is in the Hertzforge Journal, 2026-025.
 
-- **None**: levels only.
+- **None**: levels only. With zero cross terms, a truncated inverse for the drive estimate and as many drives as
+  controls, a cap on the condition number near 100 in place of 1,000 lowered stress error by 7 to 8 dB in
+  simulation, and the levels met changed by under 1 dB. With twice as many controls as drives the gain was
+  under 1 dB. This is not general advice to truncate at 100. In Predict Drive the tolerance is one over that
+  cap: 0.01 is 100.
 - **Independent drives**: reads the FRFs you name, measured or modeled. At each line it finds the uncorrelated
   drives that come nearest the specified levels, and takes the coherence and phase of the response to those
   drives. The standard's method.

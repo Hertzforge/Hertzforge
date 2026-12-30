@@ -86,6 +86,7 @@ def test_the_excess_of_the_sum_is_on_the_step_the_sheet_and_the_report(op, proje
     assert held['over_the_band_db'] == pytest.approx(0.97, abs=0.01)
     assert held['words'].startswith(
         f'{held["over_the_band_db"]:.2f} dB over the level that does the events\' damage at ')
+    assert 'a difference in level at the controls and not the excess in stress' in held['words']
     assert held['words'] in str(views)
     if op == ANNEX:
         assert issued_sheet(p, added)['Excess of the sum'] == held['words']

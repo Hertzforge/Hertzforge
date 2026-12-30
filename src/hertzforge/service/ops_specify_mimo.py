@@ -1288,7 +1288,8 @@ def _sum_excess(ref: rm.ReferenceMatrix, events: Sequence[Any]) -> dict[str, Any
         + ', over the band'
         + (f', after the {rm.CAP_DB:g} dB cap' if capped else '')
         + (f' and less the {margin:g} dB margin asked for: {abs(whole):.2f} dB '
-           f'{"under" if whole < 0 else "over"} it with that margin' if margin else '')}}
+           f'{"under" if whole < 0 else "over"} it with that margin' if margin else '')
+        + f'. It is {rm.EXCESS_IS}'}}
 
 
 def _excess_rows(held: Mapping[str, Any]) -> list[dict]:
@@ -1656,9 +1657,11 @@ def _combination_for(project: Any, params: Mapping[str, Any]) -> dict[str, Any] 
                               test_seconds=test, margin_db=0.0, band=_band(given, records))
     low = [each for each in ref.findings if each['kind'] == 'average_low_in_damage']
     if not low:
+        several = rm.events_of(records) >= rm.AVERAGE_EVENTS
         return {'value': 'annex', 'reason': 'The annex\'s time-weighted average is not low in '
-                'damage on these records at this exponent, by more than the size a look is asked '
-                f'for ({rm.SHORTFALL_LOOK_DB:g} dB over the band).'}
+                'damage on these records at this exponent, at each control taken alone, by more than '
+                f'the size a look is asked for ({rm.SHORTFALL_LOOK_DB:g} dB over the band).'
+                + (f' {rm.AVERAGE_ALIKE}.' if several else '')}
     worst = max(low, key=lambda each: each['size']['shortfall_db'])
     row = next(each for each in ref.levels if each['channel'] == worst['where']['channel'])
     if row['damage_weighted_over_annex_db'] < _NO_HIGHER_DB:
@@ -3588,7 +3591,8 @@ _RAISE_HELP = ('Every level change is applied to the whole matrix, with ordinary
 #: what the outline's average leaves out, said where it is taken
 _MINER_HELP = ('The records\' power is averaged by time and the time ratio applied to that, which '
                'equals a record-by-record Miner sum only when the records have the same level. '
-               'How far each channel reads low is reported, and nothing is added for it.')
+               'How far each channel reads low, taken alone, is reported, and nothing is added for it. '
+               f'{rm.AVERAGE_DIFFERENT}, and 1 to 4 dB low for 4 to 20 events of equal level.')
 #: the other way to combine, said beside the outline's
 _SUM_HELP = (rm.COMBINE_READING + ' No way of combining several events is chosen for you. Records '
              'can be combined by their damage-weighted sum instead. Each event\'s records are '
