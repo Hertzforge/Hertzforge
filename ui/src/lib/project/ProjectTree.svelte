@@ -1,7 +1,9 @@
 <script lang="ts">
 	/**
-	 * The project tree: one row per object in a fixed order by
-	 * kind, each wearing its kind's icon, opening into what it holds. A geometry opens into its
+	 * The project tree: a folder for each test, with its setup, its channel table and its runs, then
+	 * every other object in the section its kind is read in (`testTree.ts`): one row per object,
+	 * each wearing its kind's icon, opening into what it holds. A run opens into its results, and
+	 * says how it ended and where it ran in words. A geometry opens into its
 	 * nodes, coordinate systems, element families with their element groups, solids and mated
 	 * surfaces; a data object into a grid of its records, each cell wearing what that record
 	 * measures; a shape set into its modes; a channel table into its channels. What is selected here
@@ -16,14 +18,17 @@
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { isMac } from '$lib/platform';
 	import type { AppState, SubName } from '$lib/app/state.svelte';
-	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
+	import type { ProjectChildren, ProjectObject, ProjectRun, ProjectTest, SolidRow } from '$lib/protocol/types';
+	import { moduleOf, moduleTitle } from '$lib/app/projectTests.svelte';
 	import type { Modifiers } from './selection';
 	import { tick } from 'svelte';
 	import { nameParts } from './names';
 	import { holdsSaid, nameSaid } from './runNames';
-	import { spans, ticks } from './brackets';
+	import { pieces, spans, ticks } from './brackets';
+	import { alsoSaid, leftSaid, placesOf, rowsShown, runKey, runSource, runTime, testKey, treeRows, type ObjectRow } from './testTree';
+	import { treeOpen } from './treeOpen.svelte';
 	import { draggedElements, movesInto } from './elementDrag';
-	import { landsBefore, reordered, treeOrder } from './order';
+	import { landsBefore, reordered } from './order';
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
@@ -42,11 +47,16 @@
 	let { app }: Props = $props();
 
 	const p = $derived(app.project);
-	/** The objects in the tree's order: each group together, the Basis first, then the rest by kind. */
-	const objects = $derived(treeOrder(p.summary?.objects ?? [], p.summary?.links));
-	const order = $derived(objects.map((o) => o.name));
+	const objects = $derived(new Map((p.summary?.objects ?? []).map((o) => [o.name, o])));
+	/** Every row there is, and those in view: what stands in a closed test or run is not. */
+	const all = $derived(treeRows(p.summary));
+	const rows = $derived(rowsShown(all, treeOpen.isOpen));
+	const at = $derived(placesOf(all));
+	const inView = $derived(rows.filter((r): r is ObjectRow => r.row === 'object'));
+	const rowOf = $derived(new Map(all.flatMap((r) => (r.row === 'object' ? [[r.name, r] as const] : []))));
+	const order = $derived(inView.map((r) => r.name));
 	/** The groups listed under a row of their own, by the member the row stands above and by each member. */
-	const folders = $derived(historyFolders(p.summary?.objects ?? [], p.summary?.links, order));
+	const folders = $derived(historyFolders(p.summary?.objects ?? [], p.summary?.links, order).filter((f) => f.members.every((m) => at.get(m)?.place === at.get(f.members[0])?.place)));
 	const folderAt = $derived(new Map(folders.map((f) => [f.members[0], f])));
 	const folderOf = $derived(new Map(folders.flatMap((f) => f.members.map((m) => [m, f] as const))));
 	/** The group rows closed, by their key; a group's row is open until it is closed. */
@@ -95,6 +105,86 @@
 		} else if (e.key === 'ArrowRight' && closedFolders.has(f.key)) toggleFolder(f);
 		else if (e.key === 'ArrowLeft' && !closedFolders.has(f.key)) toggleFolder(f);
 		else if (e.key === 'F2') startFolderName(f);
+	}
+
+	// what is picked from elsewhere (a run opened from its screen) is seen: the test and the run it stands in open
+	let revealed = '';
+	$effect(() => {
+		const names = p.selection.objects;
+		const key = names.join('\u0000');
+		if (key === revealed) return;
+		revealed = key;
+		for (const name of names) treeOpen.reveal(rowOf.get(name)?.under ?? []);
+	});
+
+	/** The setup row of the test a setup screen is on: it is open there. */
+	const openHere = $derived.by(() => {
+		const screen = app.workspace === 'acquire' && app.config.control ? app.tests.screen : null;
+		return screen && screen !== 'chooser' && screen !== 'configure' && screen !== 'calibrate' ? (app.projectTests.at(moduleOf(screen))?.id ?? null) : null;
+	});
+
+	/** The test being named on its row, and the text typed. */
+	let namingTest = $state<string | null>(null);
+	let testText = $state('');
+	function startTestName(test: ProjectTest) {
+		namingTest = test.id;
+		testText = test.name;
+	}
+	async function commitTestName(test: ProjectTest) {
+		if (namingTest !== test.id) return;
+		namingTest = null;
+		await app.projectTests.rename(test, testText);
+	}
+	/** A menu's item: what it does is done of the row the menu was for, and the menu goes with it. */
+	function chosen(act: () => void) {
+		act();
+		testMenu = rowMenu = null;
+	}
+	let testMenu = $state<{ test: ProjectTest; from: HTMLElement } | null>(null);
+	function testKeys(e: KeyboardEvent, test: ProjectTest) {
+		const key = testKey(test.id);
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			p.pickTest(test.id);
+		} else if (e.key === 'ArrowRight') treeOpen.set(key, true);
+		else if (e.key === 'ArrowLeft') treeOpen.set(key, false);
+		else if (e.key === 'F2') startTestName(test);
+		else if (e.key === 'Delete' || e.key === 'Backspace') {
+			e.preventDefault();
+			void app.projectTests.remove(test);
+		}
+	}
+	function testContext(e: MouseEvent, test: ProjectTest) {
+		if (namingTest === test.id) return;
+		e.preventDefault();
+		p.pickTest(test.id);
+		testMenu = { test, from: e.currentTarget as HTMLElement };
+	}
+
+	/** What a run's row stands over: its results, and what of it is still in its folder. */
+	const holdsRows = $derived(new Set(all.flatMap((r) => r.under)));
+	/** The run whose row this is, or null for every other object. */
+	const runAt = (name: string): ProjectRun | null => {
+		const row = rowOf.get(name);
+		return row?.as === 'run' ? (row.run ?? null) : null;
+	};
+	const isOpen = (o: ProjectObject): boolean => (runAt(o.name) ? treeOpen.isOpen(runKey(o.name)) : p.expanded.has(o.name));
+	const canOpen = (o: ProjectObject): boolean => (runAt(o.name) ? holdsRows.has(runKey(o.name)) : !!o.opens);
+	function twist(o: ProjectObject) {
+		if (runAt(o.name)) treeOpen.toggle(runKey(o.name));
+		else p.toggleExpanded(o.name);
+	}
+	/** Rows called by their place in a test are not renamed: the test is, and an object of a section. */
+	const renames = (name: string): boolean => !rowOf.get(name)?.as;
+	/** Delete a run by its row and what stands under it goes too, for the row stands for the whole run. */
+	function removePicked() {
+		const picked = p.selection.objects;
+		if (!Object.keys(p.selection.records).length && !p.selection.part) {
+			const runs = new Set(picked.filter((name) => runAt(name)));
+			const under = all.flatMap((r) => (r.row === 'object' && !r.as && r.run && runs.has(r.run.record) ? [r.name] : []));
+			if (under.some((name) => !picked.includes(name))) p.pick([...new Set([...picked, ...under])]);
+		}
+		void p.removeSelected();
 	}
 
 	const ROLE_WORD = { reference: 'ref', response: 'resp', monitor: 'mon' } as const;
@@ -166,13 +256,15 @@
 			e.preventDefault();
 			p.clickObject(o.name, order, { toggle: isMac ? e.metaKey : e.ctrlKey, extend: e.shiftKey });
 			unmarkHeld(o.name, 'object');
-		} else if (e.key === 'ArrowRight' && o.opens && !p.expanded.has(o.name)) p.toggleExpanded(o.name);
-		else if (e.key === 'ArrowLeft' && p.expanded.has(o.name)) p.toggleExpanded(o.name);
-		else if (e.key === 'F2') startRename(o.name);
+		} else if (e.key === 'ArrowRight' && canOpen(o) && !isOpen(o)) twist(o);
+		else if (e.key === 'ArrowLeft' && canOpen(o) && isOpen(o)) twist(o);
+		else if (e.key === 'F2') {
+			if (renames(o.name)) startRename(o.name);
+		}
 		else if ((e.key === 'Delete' || e.key === 'Backspace') && p.selection.objects.length) {
 			// Delete deletes: the journal keeps what went
 			e.preventDefault();
-			void p.removeSelected();
+			removePicked();
 		}
 	}
 
@@ -219,9 +311,14 @@
 	const place = $derived.by(() => {
 		if (!dragging) return undefined;
 		const links = p.summary?.links;
-		if (dropOn) return landsBefore(p.summary?.objects ?? [], links, dragging, dropOn);
-		if (dropOut && (links ?? []).some((g) => g.members.some((m) => dragging?.includes(m)))) return landsBefore(p.summary?.objects ?? [], links, dragging, null);
-		return undefined;
+		const target = dropOn ?? (dropOut && (links ?? []).some((g) => g.members.some((m) => dragging?.includes(m))) ? null : undefined);
+		// what a test calls its setup, its table or a run stays where it is: only its bracket changes
+		if (target === undefined || rowOf.get(dragging[0])?.as) return undefined;
+		const home = at.get(dragging[0])?.place;
+		const near = (p.summary?.objects ?? []).filter((o) => at.get(o.name)?.place === home && !rowOf.get(o.name)?.as);
+		const before = landsBefore(near, links, dragging, target);
+		// the bottom of its own section, which is the tree's bottom for the last one alone
+		return before === null && at.get(order.at(-1) ?? '')?.place !== home ? undefined : before;
 	});
 	/** A solid being dragged among its siblings (the drag in the tree): a subtraction cuts the rest
 	 * from the first. */
@@ -462,10 +559,16 @@
 	}
 
 	/** The link brackets: each group's members as rows, and where those rows sit, measured after each render. */
-	const painted = $derived(spans(p.summary?.links, order, new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))));
+	const painted = $derived(
+		pieces(
+			spans(p.summary?.links, [...rowOf.keys()], new Set(folders.map((f) => f.group)), new Map((p.summary?.objects ?? []).map((o) => [o.name, o.kind]))),
+			at,
+			new Set(order)
+		)
+	);
 	/** The striped brackets on Matched Modes rows, in the colors of both sets' groups. */
 	const striped = $derived(ticks(p.summary?.links, p.summary?.objects ?? []));
-	const groupAt = $derived(new Map(painted.map((s) => [s.rows[0], s])));
+	const groupAt = $derived(new Map(painted.filter((s) => s.lead).map((s) => [s.rows[0], s])));
 	let treeBox = $state<HTMLDivElement | null>(null);
 	const rowBoxes = new Map<string, HTMLDivElement>();
 	let centers = $state<Record<string, number>>({});
@@ -496,7 +599,7 @@
 	}
 	$effect(() => {
 		// rows move when objects, open rows or their children change
-		void [p.summary, p.expanded, p.children, painted, striped];
+		void [p.summary, p.expanded, p.children, painted, striped, rows];
 		void tick().then(measure);
 	});
 	$effect(() => {
@@ -541,6 +644,15 @@
 		<span class="label">Residual</span>
 		<span class="dim desc">the modes not solved</span>
 	</div>
+{/snippet}
+
+<!-- the menu of the one row picked -->
+{#snippet dots(o: ProjectObject, said: string, on: boolean)}
+	{#if on && p.selection.objects.length === 1}
+		<button type="button" class="btn ghost icon sm dots" aria-haspopup="menu" aria-expanded={rowMenu?.name === o.name} aria-label="{said} menu" title="What can be done with it" data-testid="row-menu-{o.name}" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = rowMenu ? null : { name: o.name, from: e.currentTarget }; }}>
+			<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
+		</button>
+	{/if}
 {/snippet}
 
 {#snippet subField(what: string, current: string)}
@@ -600,12 +712,13 @@
 		<svg class="gutter" width="14" height={treeHeight} aria-hidden="true" data-testid="link-brackets">
 			{#each painted as span (span.rows.join('\u0000'))}
 				{@const ys = span.rows.map((r) => centers[r]).filter((y) => y !== undefined)}
-				{#if ys.length >= 2}
+				{#if ys.length}
 					{@const x = 3 + 3 * span.column}
 					{@const top = Math.min(...ys)}
 					{@const bottom = Math.max(...ys)}
 					<g stroke={span.color} stroke-width={span.bold ? 3 : 1.5} stroke-linecap="round" data-group={span.name || null}>
-						<line x1={x} y1={top} x2={x} y2={bottom} />
+						<!-- one row of a group whose others stand elsewhere: a short stroke beside it -->
+						<line x1={x} y1={ys.length > 1 ? top : top - 6} x2={x} y2={ys.length > 1 ? bottom : bottom + 6} />
 						{#each ys as y, k (k)}<line x1={x} y1={y} x2={x + 4} y2={y} />{/each}
 					</g>
 				{/if}
@@ -624,8 +737,52 @@
 			{/each}
 		</svg>
 	{/if}
-	{#each objects as o (o.name)}
-		{@const open = p.expanded.has(o.name)}
+	{#each rows as r (r.key)}
+	{#if r.row === 'section'}
+		<h3 class="tree-section" data-testid="tree-section">{r.title}</h3>
+	{:else if r.row === 'test'}
+		{@const test = r.test}
+		{@const shut = !treeOpen.isOpen(r.key)}
+		{@const on = p.testPicked === test.id}
+		<div class="row test" class:on role="treeitem" aria-selected={on} aria-expanded={!shut} tabindex="0" data-testid="test-{test.id}" title="{test.name}, {moduleTitle(test.module)}. Double-click to open its screen." onclick={() => namingTest !== test.id && p.pickTest(test.id)} ondblclick={() => namingTest !== test.id && app.openTestFromTree(test.id)} onkeydown={(e) => testKeys(e, test)} oncontextmenu={(e) => testContext(e, test)}>
+			<button class="twist" class:open={!shut} aria-label={shut ? `Open ${test.name}` : `Close ${test.name}`} tabindex="-1" data-testid="expand-test-{test.id}" onclick={(e) => { e.stopPropagation(); treeOpen.toggle(r.key); }} ondblclick={(e) => e.stopPropagation()}>
+				<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+			</button>
+			<Icon name="acquire" size={14} />
+			{#if namingTest === test.id}
+				<input class="field rename" aria-label="New name for {test.name}" data-testid="test-name-field" bind:value={testText} use:focusAndSelect onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}
+					onkeydown={(e) => {
+						e.stopPropagation();
+						if (e.key === 'Enter') void commitTestName(test);
+						if (e.key === 'Escape') namingTest = null;
+					}}
+					onblur={() => void commitTestName(test)} />
+			{:else}
+				<span class="name">{test.name}</span>
+				<span class="holds">{counted(`${test.runs.length} ${test.runs.length === 1 ? 'run' : 'runs'}`)}</span>
+				{#if on}
+					<button type="button" class="btn ghost icon sm dots" aria-haspopup="menu" aria-expanded={testMenu?.test.id === test.id} aria-label="{test.name} menu" title="Open, rename or remove" data-testid="test-menu-{test.id}" ondblclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); testMenu = testMenu ? null : { test, from: e.currentTarget }; }}>
+						<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
+					</button>
+				{/if}
+			{/if}
+		</div>
+	{:else if r.row === 'also'}
+		<p class="aside-row" style="--in: 1" data-testid="also-{r.key}">{r.label}: {alsoSaid(r)}</p>
+	{:else if r.row === 'note'}
+		<p class="aside-row" style="--in: 1">{r.text}</p>
+	{:else if r.row === 'left'}
+		<div class="left" style="--in: {r.depth}" data-testid={r.key}>
+			<span class="left-name">{nameSaid(r.left.name)}, left in the run folder</span>
+			<span class="left-size">{leftSaid(r.left)}</span>
+			<button type="button" class="btn sm" data-testid="bring-in-{r.run.record}" aria-label="Bring In {nameSaid(r.left.name)} of {r.run.title || 'the run'}" title="Bring in every time history left in this run's folder" disabled={p.busy !== null || !app.analysis.isOpen} onclick={() => void app.projectTests.bringIn(r.run)}>Bring In</button>
+		</div>
+	{:else if objects.get(r.name)}
+		{@const o = objects.get(r.name)!}
+		{@const run = r.as === 'run' ? r.run : undefined}
+		{@const opens = canOpen(o)}
+		{@const said = r.label ?? nameSaid(o.name)}
+		{@const open = isOpen(o)}
 		{@const on = p.isSelected(o.name)}
 		{@const active = o.name === p.summary?.active_geometry}
 		{@const icon = objectIcon(o.kind, o.banded)}
@@ -637,8 +794,8 @@
 		{/if}
 		{#if folder}
 			{@const shut = closedFolders.has(folder.key)}
-			{@const all = groupIsPicked(p.selection, folder.members)}
-			<div class="row folder" class:on={all} class:drop={dropOn === folder.members[0]} role="treeitem" aria-selected={all} aria-expanded={!shut} aria-label="{folderLabel(folder)}, {folder.members.length} time histories" tabindex="0" data-testid="folder-{folder.key}" data-folder-of={folder.members[0]} title="{folder.members.length} time histories. Click to pick them all, Cmd-click another group to compare the two sets, double-click to name the group." onclick={(e) => folderClick(e, folder)} onkeydown={(e) => folderKey(e, folder)} ondblclick={() => startFolderName(folder)}>
+			{@const whole = groupIsPicked(p.selection, folder.members)}
+			<div class="row folder" style="--in: {r.depth}" class:on={whole} class:drop={dropOn === folder.members[0]} role="treeitem" aria-selected={whole} aria-expanded={!shut} aria-label="{folderLabel(folder)}, {folder.members.length} time histories" tabindex="0" data-testid="folder-{folder.key}" data-folder-of={folder.members[0]} title="{folder.members.length} time histories. Click to pick them all, Cmd-click another group to compare the two sets, double-click to name the group." onclick={(e) => folderClick(e, folder)} onkeydown={(e) => folderKey(e, folder)} ondblclick={() => startFolderName(folder)}>
 				<button class="twist" class:open={!shut} aria-label={shut ? `Open ${folderLabel(folder)}` : `Close ${folderLabel(folder)}`} tabindex="-1" data-testid="expand-folder-{folder.key}" onclick={(e) => { e.stopPropagation(); toggleFolder(folder); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</button>
@@ -667,15 +824,15 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => app.openFromTree(o.name)} oncontextmenu={(e) => rowContext(e, o)}>
-			{#if o.opens}
-				<button class="twist" class:open aria-label={open ? `Close ${nameSaid(o.name)}` : `Open ${nameSaid(o.name)}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
+		<div class="row" class:run={!!run} style="--in: {r.depth}" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? (run ? [run.said, ...run.missing].join(' ') : o.name)} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => app.openFromTree(o.name)} oncontextmenu={(e) => rowContext(e, o)}>
+			{#if opens}
+				<button class="twist" class:open aria-label={open ? `Close ${said}` : `Open ${said}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); twist(o); }} ondblclick={(e) => e.stopPropagation()}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				</button>
 			{:else}
 				<span class="twist blank"></span>
 			{/if}
-			<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : undefined} />
+			{#if run}<Icon name="play" size={11} />{:else}<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : undefined} />{/if}
 			{#if p.renaming === o.name}
 				<input
 					class="field mono rename"
@@ -696,27 +853,36 @@
 					aria-describedby={p.renameError ? 'rename-error' : undefined}
 					onblur={() => void commitRename()}
 				/>
+			{:else if run}
+				{@const when = runTime(run)}
+				<span class="name">{r.label}</span>
+				<span class="ran">
+					<span class="end-tag {run.state}" data-testid="run-end-{o.name}">{run.label}</span>
+					<span class="source">{runSource(run.source)}</span>
+					{#if when}<span class="when" title="Started {when.full}">{when.short}</span>{/if}
+				</span>
+				{@render dots(o, said, on)}
 			{:else}
 				<!-- a long name takes a second line, cut in the middle so its end is always read; the row in focus shows it whole -->
-				{@const long = nameParts(nameSaid(o.name))}
-				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name">{nameSaid(o.name)}</span>{/if}
+				{@const long = nameParts(said)}
+				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name" class:called={!!r.label} title={r.label ? nameSaid(o.name) : undefined}>{said}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
 				{#if o.issue}<span class="mark tag" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
-				<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
-				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
-				{#if on && p.selection.objects.length === 1}
-					<button type="button" class="btn ghost icon sm dots" aria-haspopup="menu" aria-expanded={rowMenu?.name === o.name} aria-label="{nameSaid(o.name)} menu" title="Open, rename or delete" data-testid="row-menu-{o.name}" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = rowMenu ? null : { name: o.name, from: e.currentTarget }; }}>
-						<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
-					</button>
+				{#if r.as === 'setup'}
+					<span class="holds" data-testid={r.test?.id === openHere ? 'open-here' : undefined}>{r.test?.id === openHere ? 'open here' : ''}</span>
+				{:else}
+					<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
 				{/if}
+				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
+				{@render dots(o, said, on)}
 			{/if}
 		</div>
 		{#if p.renaming === o.name && p.renameError}<p class="rename-error" id="rename-error" role="alert" data-testid="rename-error">Not renamed: {p.renameError}</p>{/if}
-		{#if open}
+		{#if open && !run}
 			{@const kids = held(o.name)}
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<div class="kids" class:in-folder={!!inFolder} role="group" data-testid="children-{o.name}" onkeydown={(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && p.selection.objects.length && !(e.target as HTMLElement).closest('input')) { e.preventDefault(); void p.removeSelected(); } }}>
+			<div class="kids" style="--in: {r.depth}" class:in-folder={!!inFolder} role="group" data-testid="children-{o.name}" onkeydown={(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && p.selection.objects.length && !(e.target as HTMLElement).closest('input')) { e.preventDefault(); removePicked(); } }}>
 				{#if !kids}
 					<p class="note">Opening.</p>
 				{:else if kids.kind === 'geometry'}
@@ -911,20 +1077,104 @@
 			</div>
 		{/if}
 		{/if}
+	{/if}
 	{/each}
 </div>
 
 {#if rowMenu}
 	{@const name = rowMenu.name}
 	{@const many = p.selection.objects.length > 1}
-	<Popover anchor={rowMenu.from} label="{nameSaid(name)} menu" menu align="end" testid="row-menu" onclose={() => (rowMenu = null)}>
-		<MenuItem label="Open" testid="row-open" onclick={() => ((rowMenu = null), app.openFromTree(name))} />
-		<MenuItem label="Rename" keys="F2" testid="row-rename" onclick={() => ((rowMenu = null), startRename(name))} />
-		<MenuItem label={many ? `Delete ${p.selection.objects.length} Objects` : 'Delete'} danger disabled={p.busy !== null} reason="The project is busy." testid="row-delete" onclick={() => ((rowMenu = null), void p.removeSelected())} />
+	{@const run = runAt(name)}
+	<Popover anchor={rowMenu.from} label="{rowOf.get(name)?.label ?? nameSaid(name)} menu" menu align="end" testid="row-menu" onclose={() => (rowMenu = null)}>
+		<MenuItem label="Open" testid="row-open" onclick={() => chosen(() => app.openFromTree(name))} />
+		{#if renames(name)}<MenuItem label="Rename" keys="F2" testid="row-rename" onclick={() => chosen(() => startRename(name))} />{/if}
+		{#if run?.left.length}<MenuItem label="Bring In Time Histories" disabled={p.busy !== null} reason="The project is busy." testid="row-bring-in" onclick={() => chosen(() => void app.projectTests.bringIn(run))} />{/if}
+		<MenuItem label={many ? `Delete ${p.selection.objects.length} Objects` : run ? 'Delete From Project' : 'Delete'} danger disabled={p.busy !== null} reason="The project is busy." testid="row-delete" onclick={() => chosen(removePicked)} />
+	</Popover>
+{/if}
+
+{#if testMenu}
+	{@const { test } = testMenu}
+	<Popover anchor={testMenu.from} label="{test.name} menu" menu align="end" testid="test-menu" onclose={() => (testMenu = null)}>
+		<MenuItem label={test.setup ? 'Open Setup' : 'Open Its Screen'} testid="test-open" onclick={() => chosen(() => app.openTestFromTree(test.id))} />
+		<MenuItem label="Rename" keys="F2" disabled={p.busy !== null} reason="The project is busy." testid="test-rename" onclick={() => chosen(() => startTestName(test))} />
+		<MenuItem label="Remove Test" danger disabled={p.busy !== null} reason="The project is busy." testid="test-remove" onclick={() => chosen(() => void app.projectTests.remove(test))} />
 	</Popover>
 {/if}
 
 <style>
+	.tree-section {
+		margin: var(--sp-3) 0 2px;
+		color: var(--text-3);
+		font-size: 10px;
+		font-weight: var(--weight-medium);
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+
+	/* a run's end is said in words, and drawn apart by its edge and fill as well as its color */
+	.row.run {
+		flex-wrap: wrap;
+	}
+
+	.ran {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 2px 6px;
+		align-items: center;
+		justify-content: flex-end;
+		margin-left: auto;
+		color: var(--text-3);
+		font-size: 10px;
+	}
+
+	.end-tag {
+		padding: 0 5px;
+		color: var(--text-1);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm);
+	}
+
+	.end-tag.complete {
+		border-color: var(--blue-line);
+	}
+
+	.end-tag.stopped,
+	.end-tag.stopped_by_service,
+	.end-tag.did_not_end,
+	.end-tag.did_not_start {
+		border: 1px dashed var(--amber-line);
+	}
+
+	.end-tag.aborted {
+		color: var(--bg-1);
+		font-weight: var(--weight-medium);
+		background: var(--amber-2);
+		border-color: var(--amber-2);
+	}
+
+	.aside-row,
+	.left {
+		margin: 0;
+		padding: 2px 6px 2px calc(21px + 14px * var(--in, 0));
+		color: var(--text-3);
+	}
+
+	.left {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 6px;
+		align-items: center;
+	}
+
+	.left-size {
+		color: var(--text-2);
+	}
+
+	.left .btn {
+		margin-left: auto;
+	}
+
 	.dots {
 		flex: none;
 		height: 18px;
@@ -964,7 +1214,7 @@
 		display: flex;
 		align-items: center;
 		gap: 5px;
-		padding: 3px 6px 3px 2px;
+		padding: 3px 6px 3px calc(2px + 14px * var(--in, 0));
 		border-radius: var(--radius-sm);
 		cursor: default;
 	}
@@ -1193,11 +1443,11 @@
 
 	/* a group's members sit under its row */
 	.row.in-folder {
-		padding-left: 16px;
+		padding-left: calc(16px + 14px * var(--in, 0));
 	}
 
 	.kids.in-folder {
-		margin-left: 28px;
+		margin-left: calc(28px + 14px * var(--in, 0));
 	}
 
 	.row.folder .name.unnamed {
@@ -1206,7 +1456,7 @@
 	}
 
 	.kids {
-		margin-left: 14px;
+		margin-left: calc(14px + 14px * var(--in, 0));
 		padding-left: 8px;
 		border-left: 1px solid var(--line-1);
 	}

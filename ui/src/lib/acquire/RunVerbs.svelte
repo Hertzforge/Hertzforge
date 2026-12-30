@@ -13,6 +13,7 @@
 	import type { ActionId, RunBarHost } from './actions';
 	import SetupOriginNote from './setupFiles/SetupOriginNote.svelte';
 	import RestoredTable from './RestoredTable.svelte';
+	import TestLine from './TestLine.svelte';
 	import { acquireTable } from './store.svelte';
 	import { db } from './words';
 
@@ -103,6 +104,7 @@
 	{/snippet}
 
 	{#if !compact}
+	<TestLine host={acq} />
 	<div class="verbs">
 		{@render verb('apply', 'Apply Setup', 'action', () => acq.apply(), 'act-apply')}
 		{@render verb('arm', 'Arm', null, () => acq.arm(), 'act-arm')}

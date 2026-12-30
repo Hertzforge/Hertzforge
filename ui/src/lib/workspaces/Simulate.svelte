@@ -10,6 +10,7 @@
 	import { counted } from '$lib/viz/format';
 	import { PAGE_SESSION, type AppState } from '$lib/app/state.svelte';
 	import { simulation, SOFTENING, type SimulationFlags, type SimulationReport } from '$lib/app/simulation.svelte';
+	import type { ProjectSummary } from '$lib/protocol/types';
 	import Pane from '$lib/shell/pane/Pane.svelte';
 
 	interface Props {
@@ -89,6 +90,8 @@
 		const hear = (e: MessageEvent) => {
 			if (e.origin !== location.origin || e.source !== frame?.contentWindow) return;
 			if (e.data?.hertzforge === 'simulation') simulation.report = e.data.report as SimulationReport;
+			// a setup applied or a run ended there, in the project of this window
+			if (e.data?.hertzforge === 'project-changed' && e.data.project) app.project.apply(e.data.project as ProjectSummary, false);
 			if (e.data?.hertzforge === 'simulation-ready') {
 				post({ hertzforge: 'project' });
 				post({ hertzforge: 'simulate', flags: $state.snapshot(simulation.flags) });

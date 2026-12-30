@@ -732,6 +732,7 @@ export class SineStore {
 		this.status = res.state;
 		this.live = null;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('sine', config, key);
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();

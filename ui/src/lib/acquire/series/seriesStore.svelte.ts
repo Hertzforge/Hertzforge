@@ -282,6 +282,9 @@ export class SeriesStore {
 		return this.draft;
 	}
 
+	/** Told the name of a series the service has loaded; set by the shell, and never waited for. */
+	onLoaded: ((name: string | null) => void) | null = null;
+
 	load(path: string = this.path): Promise<boolean> {
 		return this.act('Load', 'series.load', { path: path.trim() });
 	}
@@ -406,7 +409,9 @@ export class SeriesStore {
 		this.refusal = null;
 		this.note = null;
 		try {
-			this.onStatus(await this.control.request<SeriesStatus>(method, params));
+			const status = await this.control.request<SeriesStatus>(method, params);
+			this.onStatus(status);
+			if (method === 'series.load') this.onLoaded?.(status.name);
 			if ('operator' in params) this.operator = '';
 			return true;
 		} catch (err) {

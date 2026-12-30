@@ -301,6 +301,8 @@ export class AcquireState {
 	/** Where each test's draft came from, by test: its notes are marked from it as they are sent. */
 	/** Asks how what a test's draft was seeded from stands now, before its setup is sent; set by the shell. */
 	standNow: ((module: SetupModule) => Promise<void>) | null = null;
+	/** Told once the control service has taken a test's setup, as it was sent, and the draft's key then; set by the shell, and never waited for. */
+	applied: ((module: SetupModule, config: object, key: string) => void) | null = null;
 	origins = $state.raw<Partial<Record<SetupModule, SetupOrigin>>>({});
 	/** The table a seed last sent, until the operator applies a table: it waits for the review whatever it equals. */
 	private seedTable = $state.raw<ChannelRow[] | null>(null);
@@ -1745,6 +1747,7 @@ export class AcquireState {
 		}
 		const runId = res.state.run_id;
 		this.setBase(key);
+		this.applied?.('random', config, key);
 		// What was sent is what the service holds; its own copy is read back to replace this one.
 		if (runId) this.setHeld({ runId, config, derived: res.derived, views, draft, key, table: this.tableRevision });
 		this.onState(res.state);

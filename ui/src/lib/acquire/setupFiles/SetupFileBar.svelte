@@ -137,6 +137,36 @@
 	$effect(() => {
 		if (wanted) void afterLayout(toBar);
 	});
+	// opened from the project tree: the setup asked for, with what differs shown before the draft takes it
+	const asked = $derived(app.projectTests?.wanted?.module === module ? app.projectTests.wanted : null);
+	$effect(() => {
+		if (!asked || files.openBlocked) return;
+		untrack(() => {
+			const from = app.projectTests.take(module);
+			if (from) void openAsked(from.name, from.test);
+		});
+	});
+	/** The test the setup being reviewed is of: the screen is on it once the draft has taken it. */
+	let pendingTest: string | null = null;
+	/** A setup that is a test's own opens that test with it, from the list as from the tree. */
+	const testOf = (name: string) => app.projectTests?.all.find((t) => t.setup === name)?.id ?? null;
+	async function openSaved(name: string, test = testOf(name)) {
+		pendingTest = test;
+		const taken = await files.openSaved(name);
+		if (taken) app.projectTests?.opened(module, test);
+		return taken;
+	}
+	function confirmPending() {
+		if (files.confirm()) app.projectTests?.opened(module, pendingTest);
+	}
+	async function openAsked(name: string, test: string | null) {
+		open = null;
+		if (!(await files.cancel())) return;
+		if (!(await openSaved(name, test)) && files.pending) await afterLayout(toBar);
+		await settle();
+	}
+	const inProject = $derived(app.projectTests && app.project.summary ? app.projectTests.line(module) : null);
+	const setupTold = $derived(app.projectTests?.setupTold[module] ?? null);
 	$effect(() => files.host.awaitSeed?.(wanted ? `The seed of "${wanted}" is awaited. Take it, or cancel it, before a run.` : files.awaiting));
 	const seat = $derived(app.acquire.session?.controller ?? null);
 	const canClaim = $derived(app.acquire.connected && !app.acquire.isController && !seat?.present);
@@ -198,6 +228,14 @@
 {/snippet}
 
 <section class="aq-panel sfb" bind:this={bar} aria-label="Setup file" data-testid="setup-file-{module}">
+	{#if inProject}<p class="in-project" data-testid="setup-in-project">{inProject}</p>{/if}
+	{#if setupTold}<p class="aq-small" role="status" data-testid="setup-not-kept">{setupTold.text}</p>{/if}
+	{#if asked && openWhy}
+		<div class="form" data-testid="setup-asked">
+			<p>"{asked.name}" opens here as soon as this setup can take it. <button class="btn sm" data-testid="setup-asked-cancel" onclick={() => app.projectTests.take(module)}>Cancel</button></p>
+			{@render blocked(openWhy)}
+		</div>
+	{/if}
 	<div class="line">
 		<span class="origin" data-testid="setup-origin" data-kind={origin.origin.kind} data-edited={origin.edited}>{#if stateMark}<strong class="mark" data-testid="setup-origin-mark">{stateMark}</strong> {/if}{files.originWords}</span>
 		<button class="btn" data-testid="setup-save" aria-expanded={open === 'save'} aria-disabled={!!saveWhy} title={saveWhy ?? 'Save this setup into the open project'} onclick={() => show('save')}>Save Setup</button>
@@ -268,7 +306,7 @@
 				<ul>
 					{#each files.setups as s (s.name)}
 						<li>
-							<button class="btn link name" data-testid="setup-open-item" disabled={files.busy !== null} onclick={() => files.openSaved(s.name)}>{s.name}</button>
+							<button class="btn link name" data-testid="setup-open-item" disabled={files.busy !== null} onclick={() => openSaved(s.name)}>{s.name}</button>
 							<span class="aq-small">{savedWords(s, module)}</span>
 						</li>
 					{/each}
@@ -278,7 +316,7 @@
 				<ul>
 					{#each files.runs as r (r.name)}
 						<li>
-							<button class="btn link name" data-testid="setup-open-run-item" disabled={files.busy !== null} onclick={() => files.openRun(r.name)}>Run {r.run_id || r.run_uid}</button>
+							<button class="btn link name" data-testid="setup-open-run-item" disabled={files.busy !== null} onclick={() => ((pendingTest = null), files.openRun(r.name))}>Run {r.run_id || r.run_uid}</button>
 							<span class="aq-small">{r.title || r.name}, {r.module === module ? (r.outcome || 'did not end cleanly') : `a ${r.module} run`}{r.source ? `, ${r.source}` : ''}</span>
 						</li>
 					{/each}
@@ -309,7 +347,7 @@
 				</ul>
 			{/if}
 			<div class="actions">
-				<button class="btn primary" data-testid="setup-pending-open" onclick={() => files.confirm()}>Open Into the Draft Anyway</button>
+				<button class="btn primary" data-testid="setup-pending-open" onclick={confirmPending}>Open Into the Draft Anyway</button>
 				<button class="btn" data-testid="setup-pending-cancel" onclick={() => files.cancel()}>Cancel</button>
 			</div>
 		</div>
@@ -338,6 +376,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
+	}
+	.in-project {
+		font-size: var(--text-md);
+		font-weight: 600;
 	}
 	.line {
 		display: flex;

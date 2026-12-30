@@ -6,6 +6,8 @@
 
 import { TestFrom } from '$lib/acquire/setupFiles/testFrom.svelte';
 import { standNow } from '$lib/acquire/setupFiles/setupFilesOf';
+import { ProjectTests } from './projectTests.svelte';
+import { nameSaid } from '$lib/project/runNames';
 import type { SetupModule } from '$lib/acquire/setupFiles/setupFile';
 import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
@@ -87,7 +89,7 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableEdit,
 	TableView,
 	View,
-	Workspace, MatrixView } from '$lib/protocol/types';
+	AddedRun, Workspace, MatrixView } from '$lib/protocol/types';
 import { asSentence, putRight, refusedFields } from '$lib/forms/told';
 import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
@@ -2168,6 +2170,8 @@ export class ProjectState {
 	importNotes = $state.raw<string[]>([]);
 	/** What a double-click in the tree did not do, and why, until the next pick. */
 	notOpened = $state<string | null>(null);
+	/** The test picked in the tree, by its id: its actions are its row's. */
+	testPicked = $state<string | null>(null);
 	/** The objects the last import brought in, by name. */
 	cameIn = $state.raw<string[]>([]);
 	/** Where a new name typed in the tree was refused: what was being renamed, and why, said beside its field. */
@@ -2267,6 +2271,7 @@ export class ProjectState {
 
 	private selected(next: Selection): void {
 		this.selection = next;
+		this.testPicked = null;
 		this.notOpened = null;
 		this.renaming = null;
 		this.renamingPart = null;
@@ -2415,33 +2420,61 @@ export class ProjectState {
 	}
 
 	/**
-	 * A control run's folder into the analysis side: opened as the project when the project holds
-	 * nothing yet, otherwise imported into it. The service converts the folder; the objects it
-	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
+	 * The run a folder holds, into the project that is open, an empty one too: a run never takes the
+	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
-	async takeRun(path: string, fresh = this.empty): Promise<string[]> {
+	async addRun(path: string, more: { test?: string; histories?: 'all' } = {}): Promise<AddedRun> {
+		const mine = this.busy === null;
+		if (mine) {
+			this.busy = more.histories ? 'Bringing in the time histories' : 'Adding the run to the project';
+			this.progress = null;
+		}
+		try {
+			const res = await this.app.analysis.request<AddedRun>('project.add_run', { path, ...more });
+			this.noted(res, true);
+			this.apply(res.project);
+			this.pastLanding();
+			return res;
+		} finally {
+			if (mine) {
+				this.busy = null;
+				this.progress = null;
+			}
+		}
+	}
+
+	/** A file of a run's own folder, imported by its path: the objects it brought, selected. */
+	async takeFile(path: string): Promise<string[]> {
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
 		try {
-			let added: string[];
-			if (fresh) {
-				const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.open', { path });
-				this.apply(res.project);
-				added = res.project.objects.map((o) => o.name);
-			} else {
-				const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
-				this.noted(res, true);
-				this.apply(res.project);
-				added = res.added;
-			}
-			const names = added.filter((n) => this.summary?.objects.some((o) => o.name === n));
-			this.selected({ objects: names, records: {}, part: null, anchor: names[0] ?? null });
-			return names;
+			const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
+			this.noted(res, true);
+			this.apply(res.project);
+			return this.pick(res.added);
 		} finally {
 			this.busy = null;
 			this.progress = null;
 		}
+	}
+
+	/** Select these objects, those of them the project holds. */
+	pick(names: string[]): string[] {
+		const held = names.filter((n) => this.summary?.objects.some((o) => o.name === n));
+		this.selected({ objects: held, records: {}, part: null, anchor: held[0] ?? null });
+		return held;
+	}
+
+	/** A test of the project picked: nothing of it is an object, so none is selected. */
+	pickTest(id: string): void {
+		this.selected(EMPTY);
+		this.testPicked = id;
+	}
+
+	/** A change to one of the project's tests; a refusal is shown. */
+	changeTest(doing: string, method: string, params: Record<string, unknown>): Promise<boolean> {
+		return this.call(doing, method, params, false);
 	}
 
 	importFile(path: string, units?: Record<string, string>): Promise<boolean> {
@@ -2668,15 +2701,15 @@ export class ProjectState {
 		return ok;
 	}
 
-	/** A run ended: a project nobody named is asked for its name, once, and a save that waited is taken up. */
-	runEnded(): void {
+	/** A run ended: a save that waited is taken up, and where this window `ran` it, a project nobody named is asked for its name, once. */
+	runEnded(ran = true): void {
 		if (!this.unnamed) return;
 		if (this.saveWaits) {
 			this.saveWaits = false;
 			this.nameAsked = true;
 			this.error = null;
 			this.showForm('name');
-		} else if (!this.nameAsked) {
+		} else if (ran && !this.nameAsked) {
 			this.nameAsked = true;
 			this.askName = true;
 		}
@@ -3350,6 +3383,8 @@ export class AppState {
 	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
 	readonly tests: TestTypeView;
+	/** The project's tests: which one each screen works in, and how setups and runs get there. */
+	readonly projectTests: ProjectTests;
 	/** From a specification in the project to the test it is for. */
 	readonly testFrom: TestFrom;
 	/** The Random run's display: its pages and plots, and the data this window asks for. */
@@ -3418,7 +3453,7 @@ export class AppState {
 
 	constructor(config: ShellConfig) {
 		this.config = config;
-		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer(), 80) : undefined;
+		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer((folder) => this.outcomeOf(folder)), 80) : undefined;
 		// the analysis service names every request it is still working on every few seconds, so a
 		// request to it times out only once it has gone silent, however long the answer takes
 		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory });
@@ -3444,7 +3479,7 @@ export class AppState {
 		// A display window observes: it never takes the main window's lease or edits a setup.
 		this.acquire = new AcquireState(this.control, config.popout ? { session: null, local: null, drafts: false } : { tables: this.analysis, onProject: (summary) => this.project.apply(summary) });
 		const runHost = {
-			bring: (folder: string) => this.project.takeRun(folder),
+			bring: (folder: string, more?: boolean) => this.projectTests.bring(folder, more),
 			show: (workspace: Workspace) => {
 				this.go(workspace);
 				this.analyze.selectProject();
@@ -3455,7 +3490,8 @@ export class AppState {
 			request: <R,>(method: string, params: Record<string, unknown>) => this.analysis.request<R>(method, params),
 			control: (method: string, params: Record<string, unknown>) => this.control.request(method, params),
 			desktop: config.mock ? null : desktopRunFiles(),
-			confirm: confirmFirst
+			confirm: confirmFirst,
+			deleted: (folder: string) => this.projectTests.forget(folder)
 		});
 		this.shockRunOpen = new RunOpen(runHost, 'classical_shock');
 		this.srsRunOpen = new RunOpen(runHost, 'srs');
@@ -3473,7 +3509,7 @@ export class AppState {
 		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
 		this.modelFinderRunOpen = new RunOpen(runHost, 'model_finder');
 		// the stored model alone, imported from its own folder so that it opens on its page
-		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeRun(`${folder}/model.json`, false) }, 'model_finder');
+		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeFile(`${folder}/model.json`) }, 'model_finder');
 		this.mimo = new HeldMimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -3496,6 +3532,12 @@ export class AppState {
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.testFrom = new TestFrom(this);
 		this.acquire.standNow = (module) => standNow(this, module);
+		this.projectTests = new ProjectTests(this, { page: PAGE_SESSION, ...(config.popout ? { storage: null } : {}) });
+		// a display window watches: it saves no setup and adds no run
+		if (!config.popout) {
+			this.acquire.applied = (module, given, key) => this.projectTests.applied(module, given, key);
+			this.series.onLoaded = (name) => void this.projectTests.seriesLoaded(name);
+		}
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),
@@ -3696,6 +3738,12 @@ export class AppState {
 		};
 	}
 
+	/** How the run recorded in `folder` ended, while a screen still has it: what the mock analysis service cannot read. */
+	private outcomeOf(folder: string): string | null {
+		const runs = Object.values(this.runs) as { run?: { record?: { folder: string } | null; end?: { outcome: string } | null } | null }[];
+		return runs.find((s) => s.run?.record?.folder === folder)?.run?.end?.outcome ?? null;
+	}
+
 	/** The live run is the screen on show, so the top bar need not offer it. */
 	get runOnScreen(): boolean {
 		const live = this.tests.live;
@@ -3713,15 +3761,25 @@ export class AppState {
 	}
 
 	/**
-	 * A row of the project tree double-clicked, in any workspace: what it is opens where it is read,
-	 * data in Analysis (which shows it) and a report in Report. Renaming is F2 and the row's menu. Nothing leaves the screen of a live run. Setups and runs are opened
-	 * from here too, once the tree has them.
+	 * A row of the project tree double-clicked, in any workspace: what it is opens where it is read
+	 * or worked in, a setup on its test's screen, a run and data in Analysis and a report in Report.
+	 * Renaming is F2 and the row's menu. Nothing leaves the screen of a live run, and nothing opened
+	 * here is applied: a setup waits in its screen's draft, with its table to be reviewed.
 	 */
 	openFromTree(name: string): void {
 		const kind = this.project.summary?.objects.find((o) => o.name === name)?.kind;
 		if (!kind) return;
+		const run = this.projectTests.runOf(name);
 		if (this.runOnScreen) {
-			this.project.notOpened = `${name} is selected. It opens once the run has ended, or from another package.`;
+			this.project.notOpened = `${run ? 'The run' : nameSaid(name)} is selected. It opens once the run has ended, or from another package.`;
+			return;
+		}
+		if (kind === 'test_setup' && this.config.control) {
+			void this.projectTests.openSetupNamed(name).then((why) => (this.project.notOpened = why));
+			return;
+		}
+		if (run) {
+			this.projectTests.showRun(run);
 			return;
 		}
 		if (kind === 'report') {
@@ -3730,6 +3788,12 @@ export class AppState {
 			return;
 		}
 		this.go(ANALYSIS);
+	}
+
+	/** A test's own row double-clicked: its screen, with its setup there to be reviewed and applied. */
+	openTestFromTree(id: string): void {
+		const test = this.projectTests.all.find((t) => t.id === id);
+		if (test) this.project.notOpened = this.projectTests.openTest(test);
 	}
 
 	start(): void {
@@ -3786,10 +3850,22 @@ export class AppState {
 						if (this.project.form) this.project.closeForm();
 					} else if (live === null && ran) {
 						ran = false;
-						this.project.runEnded();
+						this.project.notOpened = null;
+						this.project.runEnded(false);
 					}
 				});
 			});
+			if (!this.config.popout) {
+				// what ends goes to the project, and what waited for the service goes once it is back
+				$effect(() => {
+					for (const store of Object.values(this.runs) as { isLive?: boolean; run?: { record?: { folder: string } | null } | null }[]) void [store.isLive, store.run?.record?.folder];
+					void [this.acquire.isController, this.acquire.session, this.project.summary, this.series.underWay];
+					untrack(() => this.projectTests.see());
+				});
+				$effect(() => {
+					if (this.projectTests.due) untrack(() => void this.projectTests.settle());
+				});
+			}
 		});
 
 		this.acquire.watch();

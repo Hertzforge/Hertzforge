@@ -758,6 +758,7 @@ export class SrsStore {
 		}
 		this.status = res.state;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('srs', config, key);
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPulses(res.state.run_id);
 		void this.readServed();
