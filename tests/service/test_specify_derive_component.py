@@ -422,6 +422,28 @@ def test_what_an_open_finding_of_a_record_says_shows_in_the_components_derivatio
     assert few.severity == 'look', 'a caution of the data, which blocks neither'
 
 
+def test_a_matrix_changed_since_its_step_is_said_to_have_changed_and_not_to_be_absent(system):
+    (first,) = done(system, 'start_derivation', environment='Life', event='Cruise', name='Of Cruise')
+    (made,) = done(system, 'reduce_data', source='Raw', spectrum='matrix', frame_s=0.25,
+                   low_hz=20.0, high_hz=200.0, derivation=first)
+    louder(system, made)
+    held = {(each['Event'], each['Record']): each['Why, or What to Do'] for each in rows(derive(system))}
+    assert held['Cruise', 'Raw'].startswith(f'{made} changed since step 1 of {first} made it')
+    assert 'do that step again' in held['Cruise', 'Raw']
+    # the same record in an event no step reduced it in has none
+    assert held['Descent', 'Raw'].startswith('It has no matrix yet')
+
+
+def test_a_map_made_under_a_name_in_use_says_it_is_beside_the_old_and_who_reads_that(system):
+    derive(system)
+    said = ask(system, 'make_component_map', **{**system['Map'].made_with, 'name': 'Map', 'keep': True})
+    told = str(said.views)
+    assert 'Map was in the project already and stays as it was, and this map is Map (2)' in told
+    assert derivation(system, 'Cruise') in told and 'still read Map' in told
+    alone = ask(system, 'make_component_map', **{**system['Map'].made_with, 'name': 'Way', 'keep': True})
+    assert 'in the project already' not in str(alone.views)
+
+
 # ---- an agent, and what was issued --------------------------------------------------------------
 
 

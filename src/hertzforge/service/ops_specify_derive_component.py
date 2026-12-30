@@ -133,11 +133,15 @@ def _not_an_agents(project: Any, own: str, event: str) -> str:
     return ''
 
 
-def _what_to_do(project: Any, event: str, source: Mapping[str, Any]) -> str:
+def _what_to_do(project: Any, system: str, event: str, source: Mapping[str, Any]) -> str:
     """Why a field record has no matrix to map, and what makes one."""
     name = source['object']
     if name not in project:
         return 'It is not in the project: import it again under that name'
+    if changed := ce.changed_matrices(project, system, event, name):
+        matrix, derivation, k = changed[-1]
+        return (f'{matrix} changed since step {k + 1} of {derivation} made it: do that step again, or '
+                'record the change there as a step, and it can be mapped')
     if type(project[name]).__name__ == 'TimeHistory':
         return (f'It has no matrix yet: compute its cross spectra at Reduce, in a derivation of '
                 f'{event}')
@@ -160,7 +164,7 @@ def _planned(project: Any, system: str, by: str, own: str, tried: bool = True) -
                 if source['class'] == 'field' and record in project else []
             for each in came or [('', [])]:
                 sort = bool(each[0]) and ce.is_history(project[each[0]])
-                out.append(_line(project, held, by, own, event['name'], source, each,
+                out.append(_line(project, held, by, own, system, event['name'], source, each,
                                  _taken_out(mine, record, sort, bool(came)), passed,
                                  there['name'] if there else '', tried, event['kind']))
         out += [_Line(event['name'], record, LEFT, product=source['object'],
@@ -177,7 +181,7 @@ def _taken_out(mine: dict[tuple[str, bool], dict[str, Any]], record: str, sort: 
     return mine.pop((record, sort), None) or (None if came else mine.pop((record, not sort), None))
 
 
-def _line(project: Any, held: cm.ComponentMap, by: str, own: str, event: str,
+def _line(project: Any, held: cm.ComponentMap, by: str, own: str, system: str, event: str,
           source: Mapping[str, Any], came: tuple[str, list[str]], mine: Mapping[str, Any] | None,
           passed: set[str], there: str, tried: bool, kind: str) -> _Line:
     record = source['object']
@@ -190,7 +194,7 @@ def _line(project: Any, held: cm.ComponentMap, by: str, own: str, event: str,
     line = _Line(event, record, CANNOT, product=mine['object'] if mine else '')
     line.matrix, missing = came
     if not line.matrix:
-        line.why = _what_to_do(project, event, source)
+        line.why = _what_to_do(project, system, event, source)
         if mine:
             line.done, line.why = LEFT, f'{line.why}. {mine["object"]} stays as it was mapped'
         return line

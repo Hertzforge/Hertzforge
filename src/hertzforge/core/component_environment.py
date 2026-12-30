@@ -137,6 +137,29 @@ def matrices_of(objects: Mapping[str, Any], environment: str, event: str, source
     return sorted(out, key=lambda name: (-1, -1) if name == source else made.get(name, (-1, 0)))
 
 
+def changed_matrices(objects: Mapping[str, Any], environment: str, event: str, source: str
+                     ) -> list[tuple[str, str, int]]:
+    """(name, derivation, step from 0) of each matrix that Screen or Reduce of the event made from a
+    source alone and that is not as the step left it, which `matrices_of` leaves out."""
+    out = []
+    for called, record in _records(objects, environment):
+        if record.event != event:
+            continue
+        came: dict[str, set[str]] = {}
+        made: dict[str, tuple[int, str]] = {}
+        for k, step in enumerate(record.steps):
+            for j, each in enumerate(step['produced']):
+                now = record.aliases.get(each['name'], each['name'])
+                read = [record.aliases.get(name, name) for name in made_from(step, j)]
+                came[now] = {first for name in read for first in came.get(name, {name})}
+                if step['stage'] in ('screen', 'reduce'):
+                    made[now] = (k, each['sha256'])
+        out += [(name, called, k) for name, (k, was) in made.items()
+                if came[name] == {source} and is_matrix(objects.get(name))
+                and content_hash(objects[name]) != was]
+    return out
+
+
 def with_gauges(objects: Mapping[str, Any], names: Iterable[str], gauges: Iterable[str]
                 ) -> tuple[str, list[str]]:
     """(the last of these matrices that has every one of these gauges, []), or the last of all and

@@ -150,6 +150,24 @@ def test_the_mark_says_whose_frfs_and_a_models_are_never_called_measured(
     assert ('a model\'s prediction' in rests.details['sheet']) is (route == 'predicted')
 
 
+@pytest.mark.parametrize('typed', ['', 'measured', 'predicted'])
+def test_frfs_estimated_from_a_run_are_a_tests_whatever_the_bands_say(held, typed):
+    run = TimeHistory(np.arange(64) / 64.0, np.ones((1, 64)), response_dof=['13Y+'],
+                      ordinate_dim='force')
+    run.source = held['Lab FRFs'].source = SIM
+    held.add('Lab Run', run)
+    held.provenance['Lab FRFs'] = {'source': 'Lab Run', 'verb': 'frf'}
+    said = ask(held, 'make_component_map', **{**MADE, 'name': 'Map', 'bands': typed,
+                                              'keep': bool(typed)})
+    table = next(each for each in said.views if each.get('columns', [''])[0] == 'Route')
+    can = {row[0]: row[1] for row in table['rows']}
+    assert not can['Measured map'].startswith('No') and can['Model\'s FRFs'].startswith('No')
+    assert 'does not say' not in said.said
+    if typed:
+        assert held['Map'].bands[0]['route'] == 'measured'
+        assert '(from simulated data)' in how_mapped(mapped(held, 'Map'))
+
+
 @pytest.mark.parametrize('listed', [True, False], ids=['a source mapped', 'a step that maps'])
 @pytest.mark.parametrize('whose, said', [('the lab', 'none'), ('a model', '**in it**')])
 def test_a_field_record_through_a_measured_map_puts_no_models_prediction_in_the_test(

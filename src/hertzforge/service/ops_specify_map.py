@@ -423,19 +423,19 @@ def _modal_bands(params: Mapping[str, Any], modal: _Modal, targets: Sequence[str
 
 def _whose_frfs(project: Any, name: str) -> str:
     """Whether FRFs are a 'model''s or a 'test''s, by what they and what they were made from say; ''
-    where nothing does. A run that was simulated says nothing: a simulated lab test's label is that
-    too."""
+    where nothing does. What was estimated from a run's time histories is a test's, simulated or not:
+    the mark says which."""
     from hertzforge.core.article_model import ArticleModel
     from hertzforge.core.data import HARDWARE
 
     held, behind = project[name], [project[each] for each in project.names_behind(name)]
     kinds = {type(each).__name__ for each in behind}
-    if isinstance(held, ArticleModel) or marks_of(held)['predicted'] \
+    if isinstance(held, ArticleModel) or marks_of(held, *behind)['predicted'] \
             or getattr(held, 'synthesized', False):
         return 'model'
-    if getattr(held, 'source', None) == HARDWARE:
+    if getattr(held, 'source', None) == HARDWARE or 'TimeHistory' in kinds:
         return 'test'
-    return 'model' if 'ShapeSet' in kinds and 'TimeHistory' not in kinds else ''
+    return 'model' if 'ShapeSet' in kinds else ''
 
 
 def _runs_behind(project: Any, name: str) -> list[str]:
@@ -1330,10 +1330,24 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
         name = text(params['name']).strip() or f'{params["component"]} from {params["region"]}'
     rows = [*v.notes(notes, 'warn')]
     if params['keep']:
-        name = project.add(name, made)
+        asked, name = name, project.add(name, made)
+        if name != asked:
+            rows.insert(0, v.row('Beside', _beside_the_old(project, asked, name), None, 'warn'))
         rows.insert(0, v.row('Added', name, None, 'info'))
     return [table, *shares, *([_suggestion_table(suggested)] if asked else ()), _band_table(made),
             v.reading(name, [*rows, *_map_rows(made)])]
+
+
+def _beside_the_old(project: Any, old: str, new: str) -> str:
+    """That a map was made beside one whose name it was asked under, and what still reads the old."""
+    from hertzforge.core.derivation import DerivationRecord
+
+    reads = [called for called, record in project.items() if isinstance(record, DerivationRecord)
+             and any(record.aliases.get(each['name'], each['name']) == old
+                     for step in record.steps for each in step['reads'])]
+    return (f'{old} was in the project already and stays as it was, and this map is {new}. ' + (
+        f'{first_few(reads)} still read{"s" * (len(reads) == 1)} {old}: run Derive for a Component with '
+        f'{new} to use this one' if reads else f'No derivation reads {old}'))
 
 
 def made_again(project: Any, name: str) -> None:
