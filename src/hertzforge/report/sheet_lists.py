@@ -7,6 +7,7 @@ after, and the lines to sign are under the list, since the signature covers it."
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -26,9 +27,26 @@ NAMED = 2
 
 def of(issued: Mapping[str, Any]) -> dict[str, Any]:
     """What the lists are made from, of a record's `issued`: `system`, what it came from the system
-    by, and `assumptions`, each sentence once."""
-    return {'system': list(issued.get(SYSTEM_DATA) or ()),
-            'assumptions': assumptions.once(issued.get(ASSUMPTIONS) or ())}
+    by, `assumptions`, each sentence once, and `missed`, those of them that the row of the map's checks
+    says instead (`_missed`)."""
+    system = list(issued.get(SYSTEM_DATA) or ())
+    lines = assumptions.once(issued.get(ASSUMPTIONS) or ())
+    checked = any(each['checks'] for held in system for each in held['maps'])
+    missed = [each for each in lines if checked and not each['settled'] and _MISSED.match(each['sheet'])]
+    return {'system': system, 'missed': missed,
+            'assumptions': [each for each in lines if each not in missed]}
+
+
+#: the sentence of a map whose check missed what was allowed, whose size and point the row of the
+#: checks has already
+_MISSED = re.compile(r'In (?P<bands>.+) the map to the component differed from a lab test by ')
+
+
+def _missed(lines: Sequence[Mapping[str, Any]]) -> str:
+    """What the row of the map's checks says of the bands where it missed what was allowed."""
+    return ''.join(f'; over what was allowed in {_MISSED.match(each["sheet"])["bands"]}'
+                   + (f' ({said[:1].lower()}{said[1:]})' if (said := _accepted(each)) else '')
+                   for each in lines)
 
 
 def _sentence(text: str) -> str:
@@ -81,14 +99,33 @@ def _added(each: Mapping[str, Any]) -> str:
     return f'Added by {said}' if said else ''
 
 
-def _line(each: Mapping[str, Any], alike: bool) -> str:
+def _of_all(lines: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The records most of the lines hold for, to be said once over them; none where no two lines
+    hold for the same several."""
+    held = Counter(tuple(each['records']) for each in lines if len(each['records']) > 1)
+    names, count = max(held.items(), key=lambda each: (each[1], len(each[0])), default=((), 0))
+    return names if count > 1 else ()
+
+
+def _head(records: Sequence[str]) -> list[str]:
+    """What is said once over the lines that hold for all of `records`; nothing for none."""
+    if not records:
+        return []
+    said = 'both' if len(records) == 2 else f'all {len(records)}'
+    return [(f'Each line holds for {said} records, {few_said(map(exactly, records), system_lines.NAMED)}, '
+             'unless it names others or says who added it.'), '']
+
+
+def _line(each: Mapping[str, Any], alike: bool, over: Sequence[str] = ()) -> str:
     """One line of the list. That it is a known difference is said in words, ahead of it. `alike`
     is one beside another that says the same thing with the numbers of another record, so it names
-    its own."""
+    its own. The records said once `over` the lines are not said again, and any other is."""
     after = []
-    if alike and len(each['records']) == 1 and each['records'][0] not in each['sheet']:
+    if len(each['records']) == 1 and (alike or over) and each['records'][0] not in each['sheet']:
         after.append(f'Of {exactly(each["records"][0])}')
-    if len(each['records']) > 1:
+    if over and not each['records'] and not each['added']:
+        after.append('Of the derivation as a whole')
+    if len(each['records']) > 1 and set(each['records']) != set(over):
         names = few_said(map(exactly, each['records']), NAMED)
         after.append(f'Of {count_of(len(each["records"]), "record")}: {names}')
     after += [_accepted(each), _settled(each), _added(each)]
@@ -127,10 +164,15 @@ def blocks(held: Mapping[str, Any], title: str) -> list[dict[str, Any]]:
         apart = bool(axis) and not each['added'] and set(each['kinds']) <= set(LEFT_OUT)
         for words in known if apart else ():
             each = {**each, 'sheet': each['sheet'].removesuffix(words)}
-        (of_axis if apart else rest).append(
-            _line(each, any(said_by[kind] > 1 for kind in each['kinds'])))
-    sections = [(system_lines.HEADING, system_lines.text(held['system'])),
-                (system_lines.OF_AXIS, axis + of_axis), (HEADING, rest)]
+        (of_axis if apart else rest).append(each)
+
+    def listed(some: Sequence[Mapping[str, Any]], before: Sequence[str] = ()) -> list[str]:
+        records = _of_all(some)
+        return [*before, *([''] if before and records else []), *_head(records), *(
+            _line(each, any(said_by[kind] > 1 for kind in each['kinds']), records) for each in some)]
+
+    sections = [(system_lines.HEADING, system_lines.text(held['system'], _missed(held.get('missed') or ()))),
+                (system_lines.OF_AXIS, listed(of_axis, axis)), (HEADING, listed(rest))]
     sections = [each for each in sections if each[1]]
     over = (f'{title}, continued. The signature covers this '
             f'{"page" if held["system"] else "list"}, as it stood when the specification was issued.')

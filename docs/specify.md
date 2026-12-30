@@ -2221,8 +2221,10 @@ has up to three parts, kept as they stood at the issue:
   the response compared with the three tests, where it was. For random vibration it has the figures simulated for
   this, as a known difference.
 - *Assumptions and Known Differences*: the sentence of each look or note, open or accepted, that has one for
-  the sheet, in this derivation or in one it rests on. One that several records share is said once, with how many;
-  where only a figure differs between them, the line gives its range. An accepted one says who accepted it, when and why. Lines a person or an agent added come last, marked as added.
+  the sheet, in this derivation or in one it rests on. The records the lines hold for are named once, over them, and
+  a line of other records names its own. Where only a figure differs between records, the line gives its range, and
+  where the bands differ too, the figures of each. A finding of a record that somebody kept or settled with Apply
+  Action is here too, with who and why. An accepted one says who accepted it, when and why. Lines a person or an agent added come last, marked as added.
 
 Where nobody chose a tolerance or a setting, the entry says it is this project's own default, which nobody
 chose. A specification without limits of its own is drawn between the usual limits of its kind, and the entry says so.

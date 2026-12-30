@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
+from os.path import commonprefix
 from typing import Any
 
 from . import derivation as dv
@@ -19,8 +20,9 @@ from .derivation import DerivationRecord, OpenFinding
 from .derivation_inputs import read_from
 from .screen_cautions import FEWER_PEAKS, PEAKS_PLAYED, settled_as
 from .screen_record import channels_out, finding_of, in_force, left_out, named
+from .single_axis import LEFT_OUT
 from .specify_findings import OF_THE_DATA
-from .wording import unmarked
+from .wording import few_said, unmarked
 
 #: how a sentence of a known difference may start, which a list that marks it says beside it
 _MARKED = 'Known difference. '
@@ -184,7 +186,7 @@ def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     acceptance of one of them, with `open`, how many of them nobody accepted. A line somebody added
     has who did in `added`, and is after them, apart from one of a finding in the same words.
     Sentences that say the same of several records, each with its own name and figures, are one
-    (`_of_records`)."""
+    (`_of_records`), and so are those that differ in one part (`_side_by_side`)."""
     out: dict[tuple[bool, str], dict[str, Any]] = {}
     for each in sorted(lines, key=lambda one: 'added' in one):
         sentence = ' '.join(str(each['sheet']).split()).removeprefix(_MARKED)
@@ -218,6 +220,8 @@ _VARIES = re.compile(
     rf'|(?P<one>{_NUMBER}){_UNIT}|(?P<ratio>(?<![A-Z\d] )(?<![\w.,/-])0\.\d+(?![\w+]|\.\d))'
     r'|(?P<pair>between [XYZ] and [XYZ])')
 _RECORD = '\0'
+#: what a sentence says before its figures by band
+_BY_BAND = 'by band, '
 
 
 def _as_number(text: str) -> float:
@@ -264,17 +268,65 @@ def _of_records(lines: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                 break
         else:
             groups.append((key, [each], [varies]))
-    return [_one_of(key[2], mine, parts) if len(mine) > 1 else mine[0] for key, mine, parts in groups]
+    out, forms = [], []
+    for key, mine, parts in groups:
+        said = [key[2][0]]
+        for k, values in enumerate(zip(*parts, strict=True)):
+            said += [_joined(key[2][2 * k + 1], values), key[2][2 * k + 2]]
+        forms.append(''.join(said))
+        out.append(_one_of(forms[-1], mine) if len(mine) > 1 else mine[0])
+    return _side_by_side(out, forms)
 
 
-def _one_of(fixed: tuple[str, ...], mine: Sequence[dict[str, Any]],
-            parts: Sequence[list[tuple[str, ...]]]) -> dict[str, Any]:
-    """One line for several that say the same of the record of each."""
+#: the findings each record of a derivation has in the same words but for its own bands and figures
+_OF_EACH_RECORD = (*LEFT_OUT, 'rigid_fit')
+
+
+def _side_by_side(lines: Sequence[dict[str, Any]], forms: Sequence[str]) -> list[dict[str, Any]]:
+    """The lines with those of one kind of `_OF_EACH_RECORD` made one where only a part of a sentence
+    differs: each record's part beside the others, with its name. `forms` are the sentences with the
+    place of the record's name."""
+    out: list[dict[str, Any]] = []
+    groups: dict[Any, list[int]] = {}
+    for k, each in enumerate(lines):
+        key = (each['kinds'][0], each['known_difference']) \
+            if len(each['kinds']) == 1 and each['kinds'][0] in _OF_EACH_RECORD \
+            and each['records'] and not each['added'] else k
+        groups.setdefault(key, []).append(k)
+    for group in groups.values():
+        mine = [lines[k] for k in group]
+        names = [name for each in mine for name in each['records']]
+        ends = _around([forms[k] for k in group]) if len(mine) > 1 and len(set(names)) == len(names) else None
+        if ends is None:
+            out += mine
+            continue
+        start, stop = ends
+        parts = (f'{forms[k][start:len(forms[k]) - stop]} ({few_said(lines[k]["records"], 2)})'
+                 for k in group)
+        first = forms[group[0]]
+        out.append(_one_of(first[:start] + '; '.join(parts) + first[len(first) - stop:], mine))
+    return out
+
+
+def _around(forms: Sequence[str]) -> tuple[int, int] | None:
+    """How much the sentences share before what differs in them and after it, in characters, cut where
+    a part can stand by itself; None where they do not differ in one part of one sentence."""
+    shared = commonprefix(forms)
+    after = commonprefix([each[::-1] for each in forms])[::-1]
+    start = shared.rfind(_BY_BAND) + len(_BY_BAND) if _BY_BAND in shared else max(
+        (found.end() for found in re.finditer(r'[,:.] ', shared)), default=0)
+    end = re.search(r', beside |\. |\.?$', after)
+    stop = len(after) - end.start() if end else 0
+    parts = [each[start:len(each) - stop] for each in forms]
+    if not start or not all(parts) or any('. ' in each or _RECORD in each for each in parts):
+        return None
+    return start, stop
+
+
+def _one_of(form: str, mine: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One line for several that say the same of the record of each, in the words of `form`."""
     records = list(dict.fromkeys(name for each in mine for name in each['records']))
-    said = [fixed[0]]
-    for k, values in enumerate(zip(*parts, strict=True)):
-        said += [_joined(fixed[2 * k + 1], values), fixed[2 * k + 2]]
-    sentence = ''.join(said).replace(_RECORD, f'each of the {len(records)} records')
+    sentence = form.replace(_RECORD, f'each of the {len(records)} records')
     accepted: list[Any] = []
     settled: list[Any] = []
     for each in mine:

@@ -96,7 +96,7 @@ def test_an_accepted_one_is_there_with_who_accepted_it_and_why(limited):
     assert 'Accepted by `B. Person`, 20' in line and line.endswith(': `The band has no mode.`')
 
 
-def test_a_sentence_of_several_records_is_one_line_that_counts_them(limited):
+def test_the_records_the_lines_hold_for_are_said_once_over_them_and_on_a_line_of_others(limited):
     p, name, where = limited
     issue(p, name, where)
     held = [each for each in p[where['derivation']].issued['assumptions']
@@ -104,11 +104,58 @@ def test_a_sentence_of_several_records_is_one_line_that_counts_them(limited):
     assert len(held) == 2 and held[0]['sheet'] == held[1]['sheet']
     lines = listed(p, name, system_lines.OF_AXIS)
     line = line_with(lines, 'is the envelope over the interface points')
-    assert line.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
-    assert line_with(listed(p, name), UNCHECKED).endswith('Of 2 records: `Table`, `Run 2`.')
+    assert 'Table at Box' not in line and 'records' not in line
+    assert 'Run 2' not in line_with(listed(p, name), UNCHECKED)
     # two that differ in their numbers are one line, with the range of each number
-    turned = line_with(lines, 'the three rotations carry')
-    assert turned.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
+    assert 'Table at Box' not in line_with(lines, 'the three rotations carry')
+    whole = text(p, name)[-1]
+    for heading, records in ((system_lines.OF_AXIS, '`Table at Box`, `Run 2 at Box`'),
+                             (sheet_lists.HEADING, '`Table`, `Run 2`')):
+        part = whole.split(f'### {heading}\n')[1].split('\n### ')[0]
+        assert part.count(f'Each line holds for both records, {records}, unless it names others') == 1
+    # a line of some of them, of one, or of none of them says so
+    held = [of_record(f'Thing {k}', 'A', records=records) for k, records in enumerate(
+        (['A', 'B', 'C'], ['A', 'B', 'C'], ['A', 'B'], ['C'], []))]
+    (block,) = sheet_lists.blocks({'system': [], 'assumptions': assumptions.once(held)}, 'Sheet')
+    assert 'Each line holds for all 3 records, `A`, `B`, `C`, unless' in block['text']
+    assert [each for each in block['text'].splitlines() if each.startswith('- ')] == [
+        '- Thing 0.', '- Thing 1.', '- Thing 2. Of 2 records: `A`, `B`.', '- Thing 3. Of `C`.',
+        '- Thing 4. Of the derivation as a whole.']
+
+
+def test_what_a_row_of_the_sheet_says_is_not_said_again_in_a_line(_flown):  # noqa: F811
+    p = copy.deepcopy(_flown)
+    checked(p)
+    for record in ('Table', 'Run 2'):           # mapped again, since the check came after
+        done(p, 'map_to_component', source=record, map='Map', derivation='Cruise at Box Derivation')
+    name, where = along(p)
+    (missed,) = [each for each in still_open(p, 'Z') if each.kind == 'map_check_failed'][:1]
+    p[where['derivation']].accept(missed.finding, 'B. Person', 'Seen.')
+    issue(p, name, where)
+    assert not any('differed from a lab test by up to' in each for each in text(p, name)[-1].splitlines())
+    row = block_rows(p, name)['Checked']
+    assert 'dB worst' in row and '; over what was allowed in ' in row
+    assert row.endswith(': `Seen.`)') and '(accepted by `B. Person`, ' in row
+    assert text(p, name)[-1].count('a ceiling') == 1        # of the motion along the other axes
+
+
+def test_lines_of_each_record_that_differ_by_band_are_one_with_the_figures_of_each():
+    turned = 'Of the power, the three rotations carry, by band, {}. A test does not turn the interface.'
+    held = [of_record(turned.format(said), name, kind='rotations_left_out') for name, said in (
+        ('R1', '20 to 40 Hz: 15 percent; 40 to 80 Hz: 16 percent'), ('R2', '20 to 80 Hz: 15 percent'),
+        ('R3', '20 to 40 Hz: 17 percent; 40 to 80 Hz: 18 percent'))]
+    (one,) = assumptions.once(held)
+    assert one['sheet'] == turned.format(
+        '20 to 40 Hz: 15 to 17 percent; 40 to 80 Hz: 16 to 18 percent (R1, R3); 20 to 80 Hz: 15 percent (R2)')
+    assert one['records'] == ['R1', 'R3', 'R2'] and one['open'] == 3
+    bent = ('The reference treats the points of {} as one rigid part from 20 to 1000 Hz. They do not all move '
+            'as one: the misfit is over its limit at {} of 491 lines, at {} Hz on {}.')
+    (one,) = assumptions.once([of_record(bent.format(*each), each[0], kind='rigid_fit') for each in (
+        ('R1', 436, 264, '4355X+'), ('R2', 437, 256, '3814X+'))])
+    assert one['sheet'] == (
+        'The reference treats the points of each of the 2 records as one rigid part from 20 to 1000 Hz. They '
+        'do not all move as one: the misfit is over its limit at 436 of 491 lines, at 264 Hz on 4355X+ (R1); '
+        'the misfit is over its limit at 437 of 491 lines, at 256 Hz on 3814X+ (R2).')
 
 
 def test_findings_of_whole_records_are_counted_with_the_records_on_the_first(limited):
@@ -434,8 +481,7 @@ def test_a_single_axis_sheet_names_its_axis_and_way_and_keeps_what_the_test_leav
     assert block_rows(p, name, system_lines.OF_AXIS) == {
         'Axis': 'Z', 'Taken as': 'Envelope over the interface points',
         'Control that matches it': 'Control on the maximum of the interface points',
-        'Motion along the other axes': 'Limited to the mapped level, a ceiling the test does not enforce '
-                                       'by itself',
+        'Motion along the other axes': 'Limited to the mapped level',
         'Tests along the other axes': 'None derived beside it'}
     lines, rest = listed(p, name, system_lines.OF_AXIS), listed(p, name)
     # the simulated figures are always there, first, once, and said to be simulated

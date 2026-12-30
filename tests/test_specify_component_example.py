@@ -126,11 +126,14 @@ def test_the_sheet_of_one_axis_says_what_it_rests_on(one_axis):
     # the flights had the component, and the lab another unit of it: said once, for the three
     (known,) = [line for line in assumed.splitlines() if line.startswith('- **Known difference.**')]
     assert 'was another unit of the same design, and in each of the 3 records it was the component ' \
-           'itself.' in known and known.endswith(
-               'Of 3 records: `Flight 1 Screened CPSDs`, `Flight 2 Screened CPSDs`, `Flight 3 Screened CPSDs`.')
+           'itself.' in known and 'Flight 1' not in known
+    assert assumed.count('Each line holds for all 3 records, `Flight 1 Screened CPSDs`, '
+                         '`Flight 2 Screened CPSDs`, `Flight 3 Screened CPSDs`, unless it names others') == 1
     # the map was off by more than the allowance along X alone, which is no error of this axis
     assert 'the allowance for it there' not in said
-    assert sum(line.startswith('- ') for line in said.splitlines()) == 16
+    # what the map missed is in the row of its check, and in no line beside it
+    assert '; over what was allowed in ' in from_data and 'differed from a lab test by up to' not in said
+    assert sum(line.startswith('- ') for line in said.splitlines()) == 15
 
 
 def test_the_report_of_one_axis_has_the_check_and_the_share_from_the_issued_record(one_axis):
@@ -208,9 +211,9 @@ def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motio
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
     assert f'At {results["system"].at_beam[0]} the test would be under the level of' in assumed
-    # the feet bend: the reference is issued with that open, and the sheet says it of each flight
+    # the feet bend: the reference is issued with that open, and the sheet says it once for the flights
     assert '0 accepted by a person' in said
-    assert assumed.count('as one rigid part from 20 to 1000 Hz. They do not all move as one') == 3
+    assert assumed.count('as one rigid part from 20 to 1000 Hz. They do not all move as one') == 1
     way_there = way(session, results['final'])
     assert len(rows(way_there, 'The Check Against a Lab Test')) == 6
     assert {row['Field Record'] for row in rows(way_there, 'Share of the Field That the Map Carries')} == {

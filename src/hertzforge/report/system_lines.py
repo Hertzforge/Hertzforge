@@ -133,7 +133,7 @@ def rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
 def axis_rows(held: Mapping[str, Any]) -> list[tuple[str, str]]:
     """The lines of the `axis` of an entry, by name: which it is, how it was taken and the control that
     matches it, how the motion along the other axes is held, and the tests beside it."""
-    crossed = {'limited': 'Limited to the mapped level, a ceiling the test does not enforce by itself',
+    crossed = {'limited': 'Limited to the mapped level',
                'free': 'Left free, and measured'}.get(held['cross_axis'])
     beside = ', '.join(f'{axis} in {exactly(name)}' for axis, name in held['beside'].items())
     return [
@@ -182,14 +182,16 @@ def _table(lines: Iterable[tuple[str, str]]) -> list[str]:
             *(f'| {name} | {line.replace("|", "\\|")} |' for name, line in lines), '']
 
 
-def text(entries: Sequence[Mapping[str, Any]]) -> list[str]:
-    """The block's lines of text under its heading, a table for each entry; none where there is none."""
+def text(entries: Sequence[Mapping[str, Any]], missed: str = '') -> list[str]:
+    """The block's lines of text under its heading, a table for each entry; none where there is none.
+    `missed` ends the row of the checks: where a map was over what was allowed."""
     out: list[str] = []
     for each in entries:
         if len(entries) > 1:
             out += [f'Through {exactly(each["derivation"])}:' if each['derivation'] else
                     'Through its own derivation:', '']
-        out += _table(rows(each))
+        out += _table((name, line + missed if name == 'Checked' and any(
+            held['checks'] for held in each['maps']) else line) for name, line in rows(each))
     return out
 
 
