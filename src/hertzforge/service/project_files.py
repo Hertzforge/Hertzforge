@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from hertzforge.core import project_details
+from hertzforge.io import atomic
 from hertzforge.io.native import hforge_path
 
 from . import projects
@@ -92,6 +93,7 @@ def new(params: Mapping[str, Any], shown_in: str | None = None) -> projects.Open
     if path is None:
         return state
     name, folder = os.path.basename(path), os.path.dirname(path)
+    atomic.asked_first(path)           # before the folder and the name, which are written first
     made: list[str] = []
     claimed = False
     try:

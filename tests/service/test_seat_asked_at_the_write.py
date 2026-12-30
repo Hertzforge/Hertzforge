@@ -18,7 +18,7 @@ from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import Report
 from hertzforge.io import article_model, article_model_convert, atomic, drive_convert
 from hertzforge.recipes import recipe
-from hertzforge.service import reports
+from hertzforge.service import project_files, reports
 
 SOURCE = Path(hertzforge.__file__).parent
 LEDGER = Path(__file__).resolve().parents[2] / 'schema' / 'golden' / 'model_ledger.json'
@@ -47,7 +47,8 @@ NOT_ASKING = {name: why for why, names in {
         'io/native.py:save', 'io/native.py:save_test', 'io/tables.py:_write_delimited',
         'io/tables.py:_write_xlsx', 'io/tables.py:_write_hforge'),
     'in memory': ('io/escdf_objects.py:_whole', 'io/matlab.py:_memory_file',
-                  'io/native.py:fingerprint', 'io/native.py:as_saved'),
+                  'io/native.py:fingerprint', 'io/native.py:as_saved',
+                  'io/run_convert.py:without_histories'),
     'after the first file of the same folder, which was asked for': (
         'core/table_coordinates.py:TableReference.write', 'io/drive_convert.py:_rewrite_sidecar'),
     'copies what was asked for': ('core/run_log.py:RunLog._mirror',
@@ -123,6 +124,7 @@ def an_entry(folder):
 
 WRITERS = {
     'a report\'s page': a_report,
+    'a new project': lambda folder: project_files.new({'title': 'New', 'path': str(folder / 'in' / 'New')}),
     'a drive': lambda folder: drive_convert.write(
         noise().ordinate.real.T, 1024.0, ['Drive 1'], source={}, out=folder / 'drive'),
     'an exported object': lambda folder: _exported(folder),

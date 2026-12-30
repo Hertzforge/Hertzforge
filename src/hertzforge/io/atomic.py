@@ -440,6 +440,7 @@ def clean(path: str | os.PathLike, ended: bool = False) -> list[str]:
 
 
 def bytes_said(count: int) -> str:
+    """A size in words, in the largest unit it is one or more of: '2.52 GB'."""
     size = float(count)
     for unit in ('bytes', 'KB', 'MB'):
         if size < 1000:

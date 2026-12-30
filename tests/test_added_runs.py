@@ -366,7 +366,7 @@ def test_a_file_a_person_saved_is_never_written_over(tmp_path):
     mine = Project.open(folder)
     mine['inputs'].comment[0] = 'Mounted on the lid'
     mine.save(mine.file)
-    assert native.run_file_says(file)[0] is None
+    assert native.run_file_says(file) == (None, {mine['Run Record'].run_uid: False})
     held = files(folder)['run.hforge']
     ends(folder)
     later = os.path.getmtime(file) + 10
@@ -444,6 +444,32 @@ def test_only_the_objects_of_the_run_come_from_a_file_with_more_in_it(tmp_path):
     assert [project[name].run_uid for name in project_tests.records_in(project)] == ['golden-random']
     assert (added['made_test'], [test['name'] for test in project.tests]) == (True, ['Random'])
     assert 'inputs' in project
+
+
+def test_a_file_a_person_took_a_history_out_of_is_not_the_whole_run(tmp_path):
+    folder = golden(tmp_path)
+    mine = Project.open(folder)
+    mine.remove('drives')
+    mine.compute_psds('inputs')
+    mine.add_run(golden(tmp_path, 'sine'))      # another run's histories are not this one's
+    mine.save(mine.file)
+    held = files(folder)['random.hforge']
+    project = Project('Bench')
+    with pytest.warns(UserWarning, match='random.hforge does not hold all the run holds now'):
+        project.add_run(folder)
+    assert sorted(histories(project)) == ['drives', 'inputs']
+    assert files(folder)['random.hforge'] == held
+
+
+def test_a_file_a_person_saved_is_read_for_its_run(tmp_path):
+    folder = golden(tmp_path)
+    mine = Project.open(folder)
+    mine['inputs'].comment[0] = 'Mounted on the lid'
+    mine.save(mine.file)
+    before = files(folder)
+    project = Project('Bench')
+    project.add_run(folder)
+    assert files(folder) == before and project['inputs'].comment[0] == 'Mounted on the lid'
 
 
 def test_a_file_with_no_record_of_the_run_is_not_taken_for_it(tmp_path):

@@ -2426,9 +2426,11 @@ def run_file_says(path: str | os.PathLike) -> tuple[str | None, dict[str, bool]]
     converted from, None for one a person saved since or an earlier build converted, and the
     `run_uid` of each run it holds with whether that run had ended."""
     with open_hdf5(path) as f:
+        # listed whole first: h5py's lock is held while its values are gone through, and an error
+        # on the way would keep it as long as the error is kept
         mark = f.attrs.get(CONVERTED_FROM)
-        held = [group['run_record'].attrs for group in f.get('objects', {}).values()
-                if group.attrs.get('kind') == 'run_record' and 'run_record' in group]
+        held = [group.attrs for group in list(f.get('objects', {}).values())
+                if group.attrs.get('kind') == 'run_record']
         return None if mark is None else str(mark), {
             str(each.get('run_uid', '')): bool(each.get('complete')) for each in held}
 
@@ -2478,7 +2480,7 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
         out['tests'] = None if tests is None else len(tests)
         if len(f['objects']) <= MOST_GLANCED:
             out['runs'] = sum(str(group.attrs['kind']) == 'run_record'
-                              for group in f['objects'].values())
+                              for group in list(f['objects'].values()))
         return out
 
 

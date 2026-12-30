@@ -1750,9 +1750,12 @@ def converted(path: str | os.PathLike,
     folder = run_folder.folder_of(path)
     if folder is None:
         raise run_folder.RunFolderError(f'{path} is not a run folder')
-    there = current(folder, adding)
-    if there is not None:
-        return there
+    return current(folder, adding) or converted_anew(folder, progress)
+
+
+def converted_anew(folder: str, progress: Callable[[int, int], None] | None = None) -> str:
+    """A new project file of a run folder, beside those that do not hold all of it, which a note
+    says are kept as they are."""
     before = run_folder.project_files(folder)
     file = convert(folder, None, progress).path
     if before:

@@ -10152,6 +10152,7 @@ class Project(dict):
         nothing else a person put in the project file beside it."""
         from .io import import_file as read
         from .io import run_convert, run_folder
+        from .io.native import run_file_says
         from .io.notes import ImportNote
 
         file = run_convert.current(folder, adding=True) if histories == 'auto' else None
@@ -10169,6 +10170,13 @@ class Project(dict):
         file = file or run_convert.converted(folder, progress, adding=True)
         project = read(file, progress=progress)
         names = project_tests.of_the_run(project, run_uid)
+        if names and run_file_says(file)[0] is None and sum(
+                isinstance(project[name], TimeHistory) and name not in project.provenance
+                for name in names) < len(run_convert.without_histories(folder)[2]):
+            # a person saved it without some of the run's histories
+            file = run_convert.converted_anew(folder, progress)
+            project = read(file, progress=progress)
+            names = project_tests.of_the_run(project, run_uid)
         if not names:
             raise ValueError(f'{file} holds no record of the run in {folder}, so what is the '
                              'run\'s cannot be told. Move that file out of the run folder and add '
