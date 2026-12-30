@@ -1882,7 +1882,7 @@ the table and adds nothing. An agent may add one, and the amount and its basis a
 | A matrix | Every term of a line by one factor, so its coherence and phase are as they were |
 | One spectrum | The line, with its limits. By band, two breakpoints at each step, drawn over 1 percent of the frequency, inside the band raised less (this project's own) |
 | A time history | The amplitude, so a shock response spectrum of it rises by the same decibels. By band, line by line with no delay |
-| Tones, and the sines of a floor | Each amplitude, by what its frequency is given. The phases are as they were |
+| Tones, and the sines of a floor | Each amplitude, by what its frequency is given. The phases are as they were. A tone that sweeps through the end of a band has the two breakpoints of a step added there, and keeps its sweep |
 
 A shock specification or a sine profile made from raised histories or tones already has it, so it is not
 offered again there.

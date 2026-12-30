@@ -12,8 +12,9 @@ import pytest
 from hertzforge import Project, TimeHistory
 from hertzforge.core import component_map as cm
 from hertzforge.core import expansion_allowance as ea
+from hertzforge.core.author import SpecificationDraft
 from hertzforge.core.data import HARDWARE
-from hertzforge.core.sine import SineSweepSpecification, SineTone
+from hertzforge.core.sine import LINEAR, LOG, SineSweepSpecification, SineTone
 from hertzforge.core.specify_findings import KINDS, severity_of
 
 from .specify_states import RECORD, ask, done, state
@@ -170,6 +171,46 @@ def test_tones_are_raised_at_their_own_frequencies_and_keep_their_phases():
     np.testing.assert_allclose(low.amplitude, np.tile([1.0, 2.0], (len(low.frequency), 1)))
     np.testing.assert_allclose(high.amplitude, np.tile([6.0, 8.0], (len(high.frequency), 1)))
     np.testing.assert_allclose(high.phase, 0.7)
+
+
+@pytest.mark.parametrize('typed, up', [
+    ('50-500: 20', [(20.0, 49.0, 1.0), (50.0, 500.0, 10.0), (506.0, 2000.0, 1.0)]),
+    ('20-50: 20', [(20.0, 50.0, 10.0), (51.0, 2000.0, 1.0)]),
+    ('10-20: 20\n1000-3000: 20', [(20.0, 989.0, 1.0), (1000.0, 2000.0, 10.0)])])
+@pytest.mark.parametrize('down', [False, True])
+@pytest.mark.parametrize('law, rate', [(LINEAR, 100.0), (LOG, 2.0)])
+def test_a_tone_that_sweeps_through_a_band_is_raised_in_all_of_it_and_nowhere_else(typed, up, down, law, rate):
+    """One segment from 20 to 2000 Hz: no breakpoint is in a band, or one at its end alone is."""
+    ends = [2000.0, 20.0] if down else [20.0, 2000.0]
+    tone = SineTone('Sweep', 1.5, ends, [[1.0, 2.0], [3.0, 2.0]], [law], [-rate if down else rate],
+                    [[0.0, 0.5], [1.0, 0.5]], abort_upper=[[2.0, 4.0], [6.0, 4.0]])
+    held = SineSweepSpecification([tone], ['1Z+', '2Z+'], 'acceleration', 'm/s**2')
+    (got,) = ea.on_tones(held, ea.typed(typed)).tones
+    for low, high, factor in up:
+        f = np.geomspace(low, high, 25)[1:-1]
+        for curve in ('amplitude', 'abort_upper'):
+            np.testing.assert_allclose(got.target(f, curve), factor * tone.target(f, curve), rtol=1e-9)
+    # the sweep is the one it was
+    assert got.duration() == pytest.approx(tone.duration()) and got.start_time == 1.5
+    seconds = np.linspace(0.0, tone.duration(), 40)
+    np.testing.assert_allclose(got.frequency_at(seconds), tone.frequency_at(seconds), rtol=1e-9)
+    np.testing.assert_allclose(got.phase[:, 1], 0.5)
+    assert np.all(np.diff(got.phase[:, 0]) > 0.0)
+
+
+def test_an_allowance_between_two_tones_adds_nothing_and_a_profile_is_not_raised_under_its_start():
+    p = Project('Tones')
+    p.add('Hums', SineSweepSpecification(
+        [SineTone.dwell(name, hz, np.array([1.0]), 10.0) for name, hz in (('Low', 40.0), ('High', 150.0))],
+        ['1Z+'], 'acceleration', 'm/s**2'))
+    said = ask(p, ADD, specification='Hums', allowance='60-100: 3', **BASIS)
+    assert said.kind == 'refused' and 'adds nothing to Hums' in said.said
+    # a dwell at the end of a band is in it
+    (name,) = done(p, ADD, specification='Hums', allowance='100-150: 6', **BASIS)
+    assert p[name].tones[1].amplitude.min() > 1.9 and p[name].tones[0].amplitude.max() == 1.0
+    draft = SpecificationDraft(['1Z+'], ['acceleration'], [20.0, 2000.0], [[1.0, 1.0]])
+    up = ea.on_draft(draft, ea.typed('5-20: 10\n1000-2000: 10'))
+    assert up.levels[0][0] == 1.0 and up.levels[0][-1] == pytest.approx(10.0)
 
 
 def test_a_floor_and_its_sines_are_raised_together():

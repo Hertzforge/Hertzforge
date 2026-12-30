@@ -124,24 +124,30 @@ def on_draft(draft: Any, bands: Sequence[Mapping[str, Any]]) -> Any:
     """A sheet of levels at breakpoints raised by band, with a breakpoint at each side of a step."""
     if len(bands) == 1 and bands[0]['high'] is None:
         return draft.scaled_db(bands[0]['decibels'])
-    first, last = draft.frequencies[0], draft.frequencies[-1]
-    held = [each for each in bands if each['low'] < last and each['high'] > first]
-    points: list[tuple[float, float]] = []
+    held, asked = _steps(bands, draft.frequencies[0], draft.frequencies[-1])
+    for at in asked:
+        draft = draft.with_breakpoint(at)
+    up = [asked.get(f, float(decibels_at(held, [f])[0])) for f in draft.frequencies]
+    return draft._copy(levels=[[v * 10.0 ** (db / 10.0) for v, db in zip(row, up, strict=True)]
+                               for row in draft.levels])
+
+
+def _steps(bands: Sequence[Mapping[str, Any]], first: float, last: float
+           ) -> tuple[list[Mapping[str, Any]], dict[float, float]]:
+    """(the bands that raise anything between `first` and `last` Hz, {a breakpoint each step of them needs
+    there: what it is raised by, dB}). A step is drawn over `STEP`, on its lower side."""
+    # a band that ends where the levels begin would raise the first of them, and slope off from it
+    held = [each for each in bands if each['low'] < last and (each['high'] is None or each['high'] > first)]
+    points: dict[float, float] = {}
     for edge in sorted({end for each in held for end in (each['low'], each['high'])
-                        if first < end < last}):
-        below, above = (float(decibels_at(bands, [edge * by])[0]) for by in (1.0 - 1e-9, 1.0 + 1e-9))
+                        if end is not None and first < end < last}):
+        below, above = (float(decibels_at(held, [edge * by])[0]) for by in (1.0 - 1e-9, 1.0 + 1e-9))
         if below == above:
             continue
         # the higher side keeps all of its band
         away = edge * (1.0 - STEP) if below < above else edge * (1.0 + STEP)
-        points += sorted([(edge, max(below, above)), (away, min(below, above))])
-    for at, _db in points:
-        if first < at < last:
-            draft = draft.with_breakpoint(at)
-    asked = dict(points)
-    up = [asked.get(f, float(decibels_at(bands, [f])[0])) for f in draft.frequencies]
-    return draft._copy(levels=[[v * 10.0 ** (db / 10.0) for v, db in zip(row, up, strict=True)]
-                               for row in draft.levels])
+        points |= {edge: max(below, above), **({away: min(below, above)} if first < away < last else {})}
+    return held, points
 
 
 def on_history(history: Any, bands: Sequence[Mapping[str, Any]]) -> tuple[Any, list[str]]:
@@ -183,24 +189,60 @@ def on_history(history: Any, bands: Sequence[Mapping[str, Any]]) -> tuple[Any, l
 
 def on_tones(tones: Any, bands: Sequence[Mapping[str, Any]]) -> Any:
     """Tones with each amplitude, and each limit on one, raised by what its frequency is given; the
-    phases stay."""
-    from .sine import SineSweepSpecification, SineTone
+    phases stay. A tone that sweeps through the end of a band has breakpoints added there, so that it is
+    raised in the band and nowhere else."""
+    from .sine import SineSweepSpecification
 
-    def up(tone: Any) -> np.ndarray:
-        return 10.0 ** (decibels_at(bands, tone.frequency) / 20.0)
-
-    return SineSweepSpecification(
-        [SineTone(tone.name, tone.start_time, tone.frequency, tone.amplitude * _beside(up(tone), tone.amplitude),
-                  tone.segment_type, tone.segment_rate, tone.phase,
-                  **{key: held * _beside(up(tone), held) for key, held in tone.limits.items()})
-         for tone in tones.tones], tones.response_dof, tones.ordinate_dim, tones.ordinate_unit,
-        tones.comment)
+    return SineSweepSpecification([_raised(tone, bands) for tone in tones.tones], tones.response_dof,
+                                  tones.ordinate_dim, tones.ordinate_unit, tones.comment)
 
 
-def _beside(factor: np.ndarray, values: Any) -> np.ndarray:
-    """A factor for each breakpoint of a tone, shaped to go on values by breakpoint and channel."""
-    values = np.asarray(values)
-    return factor.reshape(factor.shape + (1,) * (values.ndim - 1))
+def raises(spec: Any, bands: Sequence[Mapping[str, Any]], span: tuple[float, float]) -> bool:
+    """Whether an allowance adds anything to a specification that holds `span` Hz: to a tone of it, where
+    it holds tones."""
+    spans = [(float(tone.frequency.min()), float(tone.frequency.max()))
+             for tone in getattr(spec, 'tones', None) or ()]
+    return any(decibels_at(bands, [first, last]).any() if spans and _held(first, last) else
+               any(each['decibels'] > 0.0 for each in _steps(bands, first, last)[0])
+               for first, last in spans or [span])
+
+
+def _held(first: float, last: float) -> bool:
+    """Whether a tone holds one frequency, which is in a band from its end on."""
+    from .sine import DWELL_SPAN
+
+    return last - first <= DWELL_SPAN * first
+
+
+def _raised(tone: Any, bands: Sequence[Mapping[str, Any]]) -> Any:
+    """A tone raised by band. A breakpoint added is on the tone's own curve, at the time the tone sweeps
+    through it, so every segment keeps its rate and the tone its duration."""
+    from .sine import LINEAR, SineTone
+
+    first, last = float(tone.frequency.min()), float(tone.frequency.max())
+    held, asked = _steps(bands, first, last)
+    if _held(first, last):              # one level, though a dwell is written as a sweep over a hair
+        most = float(decibels_at(bands, [first, last]).max())
+        held, asked = [{'low': 0.0, 'high': None, 'decibels': most}], {}
+    # each breakpoint, those added with them: the segment it is on with the share of it swept, and its Hz
+    at, frequency, kept = [0.0], [float(tone.frequency[0])], []
+    for k, (a, b) in enumerate(itertools.pairwise(map(float, tone.frequency))):
+        inside = [each for each in asked if min(a, b) * (1.0 + 1e-9) < each < max(a, b) * (1.0 - 1e-9)]
+        inside.sort(reverse=b < a)
+        at += [*(k + float((f - a) / (b - a) if tone.segment_type[k] == LINEAR
+                           else np.log(f / a) / np.log(b / a)) for f in inside), k + 1.0]
+        frequency += [*inside, b]
+        kept += [k] * (len(inside) + 1)
+
+    def along(values: Any) -> np.ndarray:
+        return np.stack([np.interp(at, np.arange(len(column)), column) for column in np.asarray(values).T],
+                        axis=1)
+
+    up = [asked.get(f, float(decibels_at(held, [f])[0])) for f in frequency]
+    factor = (10.0 ** (np.asarray(up) / 20.0))[:, None]
+    return SineTone(tone.name, tone.start_time, frequency, along(tone.amplitude) * factor,
+                    tone.segment_type[kept], tone.segment_rate[kept], along(tone.phase),
+                    **{key: along(each) * factor for key, each in tone.limits.items()})
 
 
 # ---- the maps behind, and what is known of their error ------------------------------------------

@@ -117,7 +117,8 @@ def _raised(project: Any, params: Mapping[str, Any], step: Any, bands: Sequence[
         how += [*passed, *([f'{masked}, and it stays masked'] if masked else [])]
     elif kind == 'SineSweepSpecification':
         made = ea.on_tones(held, bands)
-        how = ['each amplitude is raised by a factor, and each phase is as it was']
+        how = ['each amplitude is raised by a factor, and each phase is as it was' + (
+            '' if whole else ', and a tone that sweeps through the end of a band has breakpoints added there')]
     else:
         matrix = any(a != b for a, b in zip(held.reference_dof or held.response_dof,
                                             held.response_dof, strict=True))
@@ -192,9 +193,7 @@ def add_expansion_allowance(project: Any, params: Any) -> list[dict]:
         record = _record_of(project, params, name)
         rows, names = _errors(project, record, name)
         span = ea.span_of(project[name])
-        if bands and span is not None and not any(
-                each['decibels'] > 0.0 and each['low'] < span[1]
-                and (each['high'] is None or each['high'] > span[0]) for each in bands):
+        if bands and span is not None and not ea.raises(project[name], bands, span):
             raise Needs(f'that adds nothing to {name}, which holds {cm.span_said(*span)}', 'allowance')
     steps = [] if record is None else record.steps
     called = {} if record is None else {now: then for then, now in record.aliases.items()}
