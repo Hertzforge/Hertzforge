@@ -4,6 +4,7 @@ sheet and in the report is there. Every record is simulated."""
 
 from __future__ import annotations
 
+import copy
 import importlib
 import sys
 from pathlib import Path
@@ -190,30 +191,53 @@ def test_the_test_in_six_motions_was_set_beside_the_field_at_the_response_point(
     example, session, results = six_motions
     rows_of = session.table('compare_component_test', 'Over the Field')
     assert {row[0] for row in rows_of} == set(results['system'].at_beam)
-    # where the feet move as one body the table gives the field's response and what was added to it
-    low = [float(row[2]) for row in rows_of if row[1] in ('20 to 40 Hz', '40 to 80 Hz')]
-    assert len(low) == 6 and all(0.0 < each < example.MARGIN_DB for each in low)
-    # and where they bend it does not, as the guide says
-    bent = {row[0][-2]: float(row[2]) for row in rows_of if row[1] == '160 to 320 Hz'}
+    # the reference ends where the feet still move as one body, so the table gives the field's response
+    # and what was added to it, in every band
+    assert {row[1] for row in rows_of} == {'20 to 40 Hz', '40 to 80 Hz', '80 to 120 Hz'}
+    assert all(0.0 < float(row[2]) < example.MARGIN_DB for row in rows_of) and len(rows_of) == 9
+
+
+def test_the_guide_says_what_six_motions_pushed_past_the_first_mode_say(six_motions):
+    example, session, results = six_motions
+    pushed = copy.deepcopy(session)
+    record = pushed.project[results['derivation']].revise(by='Somebody')
+    pushed.project.add('Whole Band', record)
+    event = example.made_up.EVENT
+    first, *more = [each['object'] for each in pushed.project[results['at_component']].event(event)['sources']]
+    times = {'exponent': example.EXPONENT, 'test_seconds': example.TEST_S, 'service_seconds': 1200.0}
+    where = {'derivation': 'Whole Band'}
+    (reference,) = pushed.run('derive_table_reference', source=first, more='\n'.join(more), region=example.FEET,
+                              geometry=example.made_up.GEOMETRY, states='6dof', low=20.0, high=1000.0,
+                              margin_db=example.MARGIN_DB, **where, **times)
+    found = [each for entry in record.steps[-1]['quality'] for each in entry.get('findings', ())
+             if each['kind'] == 'rigid_fit']
+    guide = ' '.join((FOLDER.parents[1] / 'docs' / 'specify.md').read_text().replace('\n> ', ' ').split())
+    assert found[0]['details']['sheet'] in guide
+    held = min(each['details']['size']['band_held'][1] for each in found)
+    assert f'fit a rigid motion up to {held:g} Hz in every flight' in guide and example.TOP_HZ < held
+    pushed.run('compare_component_test', specification=reference, frfs=example.made_up.FIXTURE,
+               field=results['limits'], **where, **times)
+    bent = {row[0][-2]: float(row[2]) for row in pushed.table('compare_component_test', 'Over the Field')
+            if row[1] == '160 to 320 Hz'}
     assert bent['X'] == pytest.approx(-13, abs=1) and bent['Y'] == pytest.approx(-13, abs=1)
 
 
 def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motions):
     example, session, results = six_motions
     said = sheet(session, results['final'])
-    assert '| Sources | 3 field records, all simulated' in said
+    assert '| Sources | 3 mapped records, all simulated' in said
     from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
-    assert 'easured map, from simulated data, 60 to 1000 Hz' in from_data
+    assert 'easured map, from simulated data, 60 to 120 Hz' in from_data
     assert '| Expansion allowance | None was added |' in from_data
     assert f'| Response limits | Ceiling at {results["system"].at_beam[0]} ' in said
     assert 'through a measured map (from simulated data), Lab Run 1 H1 FRFs' in said
     assert f'### {system_lines.OF_AXIS}' not in said            # it is no test along one axis
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
-    assert f'At {results["system"].at_beam[0]} the test would be under the level of' in assumed
-    # the feet bend: the reference is issued with that open, and the sheet says it once for the flights
+    # it ends below the first elastic mode, inside the band the gauges fit, and says what it leaves out
+    assert '| Rigid misfit at the gauges | Within the limit: ' in said and 'do not all move as one' not in said
+    assert f'- **Known difference.** {example.LEFT_OUT}. Added by `{example.ENGINEER}`' in assumed
     assert '0 accepted by a person' in said
-    assert assumed.count('as one rigid part from 20 to 1000 Hz. They do not all move as one') == 1
     way_there = way(session, results['final'])
     assert len(rows(way_there, 'The Check Against a Lab Test')) == 6
     assert {row['Field Record'] for row in rows(way_there, 'Share of the Field That the Map Carries')} == {

@@ -15,8 +15,10 @@ component and lab test this reads by the same steps. What differs:
 - the response the table's test would give there, through the FRFs of the component on a rigid
   fixture, is set beside the field's.
 
-The feet of the component do not move as one body over most of the band, and a table moves them
-as one. The analyst accepts that in words, and the sheet says it.
+A table moves the component's feet as one rigid part, and they are one only below the first
+elastic mode, near 194 Hz here. Asked for the whole band, the operation says that the rigid
+misfit at the gauges is over its limit from 128 Hz. So the reference ends at 120 Hz, and the
+sheet says what the band above it takes: tests of its own.
 """
 
 from __future__ import annotations
@@ -32,6 +34,14 @@ FEET = 'Bench Feet'
 #: an example of the choices a program makes, and not a recommendation: the exponent of the
 #: damage, the time on test for the life of the event, and the margin
 EXPONENT, TEST_S, MARGIN_DB = 4.0, 600.0, 3.0
+#: where the reference ends: below the first elastic mode, and inside the band in which the
+#: operation finds that every gauge fits a rigid motion
+TOP_HZ = 120.0
+#: what this test leaves out, in the example's own words
+LEFT_OUT = (f'This test ends at {TOP_HZ:g} Hz, below the first elastic mode of the structure, since a '
+            f'rigid table cannot move the feet as they move above it. The field\'s motion from {TOP_HZ:g} '
+            f'to {made_up.HIGH_HZ:g} Hz is not in it, and takes tests of its own: one axis at a time, or '
+            'several shakers controlled at the feet')
 #: what the example adds to the sheet in its own words
 ASSUMED = ('No allowance was added for the map, since the lab test\'s second run agreed with it within '
            '1 dB at every point')
@@ -51,12 +61,12 @@ def six_motions(session: Session, environment: str, system: System) -> dict[str,
     session.run('declare_region', name=FEET, channels='\n'.join(system.at_mounts))
     (reference,) = session.run('derive_table_reference', **read, region=FEET, geometry=made_up.GEOMETRY,
                                states='6dof', margin_db=MARGIN_DB, low=made_up.LOW_HZ,
-                               high=made_up.HIGH_HZ, **times)
+                               high=TOP_HZ, **times)
     (limits,) = session.run('response_limits', **read, limited='\n'.join(system.at_beam))
     session.run('compare_component_test', derivation=record, specification=reference,
                 frfs=made_up.FIXTURE, field=limits, **times)
     session.run('check_feasibility', derivation=record, specification=reference, **one_axis.STATION)
-    # the feet bend with the box, which no table can make: a look, and the sheet says by how much
+    session.run('add_assumption', derivation=record, text=LEFT_OUT, kind='known_difference', by=ENGINEER)
     session.run('add_assumption', derivation=record, text=ASSUMED, by=ENGINEER)
     session.run('issue_derivation', derivation=record, specification=reference, name=TEST_NAME,
                 with_open=True, by=ENGINEER)

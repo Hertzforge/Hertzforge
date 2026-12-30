@@ -517,6 +517,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'inherited': _is('inherited', said), 'predicted': _is('predicted', said),
             'mapped': by_a_map((said.get('mapped') or {}).get('reached')
                                or (how_mapped(obj) if same else '')),
+            # at the system's gauges as it is read, and at the component in what the test is made from
+            'mapped_after': name in mapped,
             'share_used': min(shares, default=None), 'as_recorded': same,
             'files': _files(objects, record.aliases.get(name, name)) if same else [],
             **(_measure(obj) if same else {})})
@@ -2398,7 +2400,7 @@ def _sources(held: Mapping[str, Any]) -> str:
         name = each['class'] or ''
         if name == 'table' and each['inherited']:
             name = 'inherited table'
-        if each['mapped']:
+        if each['mapped'] or each.get('mapped_after'):
             name = 'mapped'
         classes[name] = classes.get(name, 0) + 1
 

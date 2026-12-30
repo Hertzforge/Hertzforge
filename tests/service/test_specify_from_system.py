@@ -82,7 +82,7 @@ def test_a_mapped_record_an_axis_was_taken_of_is_a_mapped_source_on_the_sheet(li
     assert said.count('| mapped, from measured data, an estimate at the points mapped to |') == 2
 
 
-def test_a_field_record_mapped_in_the_derivation_itself_is_a_field_source_on_the_sheet(_flown):  # noqa: F811
+def test_a_field_record_mapped_in_the_derivation_itself_is_a_mapped_record_on_the_sheet(_flown):  # noqa: F811
     p = copy.deepcopy(_flown)
     (where,) = [{'derivation': name} for name, each in p.items() if type(each).__name__ == 'DerivationRecord'
                 and each.environment == OWN]
@@ -91,7 +91,7 @@ def test_a_field_record_mapped_in_the_derivation_itself_is_a_field_source_on_the
     issue(p, name, where)
     (row,) = [line for line in told.sheet_report(p, name).blocks[0]['text'].splitlines()
               if line.startswith('| Sources |')]
-    assert '2 field records' in row
+    assert '2 mapped records' in row
 
 
 def test_the_report_gives_the_rms_of_a_response_limit_its_unit(_flown):  # noqa: F811

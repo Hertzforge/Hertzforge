@@ -2571,12 +2571,23 @@ derivation report and the project (about 190 MB) there.
 | Example | What It Shows |
 | --- | --- |
 | `examples/specify_component/derive_one_axis.py` | A map by three routes: a rigid body to 60 Hz, the model's mode shapes to 400 Hz, and the lab test's FRFs above. Its check with the lab's second run, which finds one band past the 3 dB allowed. The test along Z, its profile, an allowance for the map with its basis, the margin and the issue |
-| `examples/specify_component/derive_six_motions.py` | The same flights mapped to the component's feet and to a point on its beam. The six motions of the interface with their coherence, as a table's reference; a ceiling for the point on the beam; and the response the test would give there, beside the field's |
+| `examples/specify_component/derive_six_motions.py` | The same flights mapped to the component's feet and to a point on its beam. The six motions of the interface with their coherence, as a table's reference up to 120 Hz; a ceiling for the point on the beam; and the response the test would give there, beside the field's |
 
 Neither waits for a clean answer. The first adds less than the worst error the check found, in one band at one
-point, and the sheet says so. In the second the feet bend, which no table can make: the sheet
-says by how much they miss one rigid part, and that the test would leave the beam about 13 dB under the field from 160 to
-320 Hz along X and Y. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
+point, and the sheet says so. The second ends below the first elastic mode of the structure, near 194 Hz, since a
+rigid table cannot move the feet as they move above it, and its sheet says that the rest takes tests of its own: one
+axis at a time, or several shakers controlled at the feet. A ceiling at a point on the component goes with any of
+them. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
+
+What is said when the band is pushed past the first mode is worth knowing. Asked for 20 to 1000 Hz, the same
+operation still gives a reference, with a look named *Part not rigid* for each flight (simulated):
+
+> The reference in table coordinates treats the points of Flight 1 Screened CPSDs at Bench as one rigid part from 20 to
+> 1000 Hz. They do not all move as one: the rigid misfit at the gauges is over its limit at 436 of 491 lines, and at
+> worst is 417 percent of their mean autospectrum against 10 percent, at 264 Hz on 4355X+.
+
+The gauges fit a rigid motion up to 126 Hz in every flight, which is the band to limit the reference to. Run
+over the whole band, that test would leave the beam about 13 dB under the field from 160 to 320 Hz along X and Y.
 
 In a made-up job the motion at the component is known, so each example also prints how far the mapped flights are
 from it: within 0.6 dB in every band of the map. A real job has no such figure.
