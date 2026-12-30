@@ -654,16 +654,20 @@ class Selection:
         return '\n'.join(lines)
 
 
+if TYPE_CHECKING:
+    from .io.run_convert import HistoryOf
+
+
 class _RunRead(NamedTuple):
     """What a run folder gave (`Project.add_run`): the file it was read from, its converted one or
     its `run.json`; the project read; the streams whose histories were left, as a run lists them;
-    the samples and the streams of each history the run has, by its name; and whether histories
-    came in that take more than are brought in unasked."""
+    what tells each history the run has, by its name; and whether histories came in that take
+    more than are brought in unasked."""
 
     path: str
     project: Project
     left: list[dict[str, Any]]
-    histories: dict[str, tuple[int, Sequence[str]]]
+    histories: dict[str, HistoryOf]
     whole: bool = False
 
 
@@ -10029,8 +10033,9 @@ class Project(dict):
         to use it.
 
         An object a person changed is kept, with what the run holds now
-        beside it, and one a person removed or merged is not brought back; a
-        warning says so. What was computed from an object that was brought up
+        beside it, and one a person removed or merged is not brought back, in
+        a project that got the run by opening or importing it too, where the
+        run's record there tells that it had it; a warning says so. What was computed from an object that was brought up
         to date is stale, as after any change of its source (`stale`).
 
         Without `test`, the run goes to the test whose setup it ran, or whose
@@ -10206,14 +10211,16 @@ class Project(dict):
             self, run, found.project, found.histories, self._read_from(found.path, run))
         new, place, notes = [], [], []
         beside: dict[str, str] = {}
+        gone = [name for name, origin in origins.items()
+                if origin['name'] is None and 'origins' not in run]
         for name, held in now.items():
-            if streams is not None and not any(
-                    each in streams for each in found.histories.get(name, (0, ()))[1]):
+            if streams is not None and not (name in found.histories and any(
+                    each in streams for each in found.histories[name].streams)):
                 continue
             origin = origins.get(name)
             if origin is None:
                 new.append(name)
-            elif origin['is'] == held or origin['name'] and origin['name'] not in self:
+            elif name in gone or origin['is'] == held or origin['name'] and origin['name'] not in self:
                 continue                        # as it was, or held in a file not at hand
             elif origin['name'] is None:
                 notes.append(f'{name} has changed in the run since, and was removed from this '
@@ -10225,13 +10232,19 @@ class Project(dict):
                 except ValueError:
                     beside[name] = 'issued'
             elif isinstance(self[origin['name']], RunRecord):
-                notes.append(f'{origin["name"]} was changed in this project and is kept as it is. '
-                             'The run folder holds a newer one')
+                notes.append(f'{origin["name"]} {"was" if origin["is"] else "may have been"} changed '
+                             'in this project and is kept as it is. The run folder holds a newer one')
             else:
                 beside[name] = 'changed' if origin['is'] else ''
+        if gone:
+            notes.append(f'This project had {", ".join(gone)} with the run and has not now, so '
+                         f'{"it was" if len(gone) == 1 else "they were"} not brought in again')
+        if new and run.get('record') and 'origins' not in run:
+            notes.append(f'{", ".join(new)} came in from the run: this project had none, and whether '
+                         f'{"it was" if len(new) == 1 else "they were"} removed from it is not known')
         comes = {*new, *place, *beside}
-        lacks = {stream for name, (samples, of) in found.histories.items()
-                 if self._lacks(origins.get(name), samples) for stream in of}
+        lacks = {stream for name, history in found.histories.items()
+                 if self._lacks(origins.get(name), history.samples) for stream in history.streams}
         left = [each for each in found.left if each['name'] in lacks]
         tables = [name for name in run['objects'] if isinstance(self.get(name), ChannelTable)]
         added = []

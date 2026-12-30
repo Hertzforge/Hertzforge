@@ -2007,7 +2007,9 @@ its file and its units, and is not saved. With no project open a new one is made
 run the project holds by its `run_uid`; or `updated`, where the folder has more than the project had. Each
 object is known by what it is in the run, whatever it was renamed: one that changed in the folder is replaced
 under its name, one that is new there comes in as new, one a person changed is kept and the new data comes in
-beside it, and one a person removed or merged stays so. `notes` says each of these but the first two. The run goes to `test`, and moves there where it was in
+beside it, and one a person removed or merged stays so. `notes` says each of these but the first two. A run the project
+got by opening or importing keeps no list of what came with it: what its record there names, and the project has not, was removed
+and stays out; anything else the project has not comes in, and `notes` names it. The run goes to `test`, and moves there where it was in
 another (`moved`). With none told, `by` says why it went where it did: `held`, the test it is in already;
 `setup`, the test whose setup it ran, whatever its title, its operator and its notes; `origin`, the
 test whose setup was made from it; `run`, the test that holds a run of the same configuration; or
@@ -2026,8 +2028,9 @@ histories join its objects, and nothing else of the project changes. A conversio
 is never written over: where the run has more since, what it holds now goes in a new file beside it.
 What comes in is what the run recorded, from its folder or from a file that is just as it was converted. A
 file a person saved there is not read, and stays as it is; opening or importing it brings in what they saved.
-`project.open` and `project.import` of a run folder bring in all of it, from the newest file that holds it, and `notes`
-names any other file of the run that may hold saved work, each time.
+`project.open` and `project.import` of a run folder bring in all of it, from the file a person
+saved last in it, where that is of the run as it ended and no older than it, and else from its newest conversion. `notes`
+names any other file of the run that may hold saved work, each time. Adding the run to a project changes nothing of this.
 
 `project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, what another test uses
 and the setup or the table the test was only started from. It never deletes a run folder.

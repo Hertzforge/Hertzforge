@@ -1057,7 +1057,7 @@ FOLDER [-o OUTPUT]`) writes it as an ordinary project file, by default
 `<run name>.hforge` inside the folder, or `<run name> (2).hforge` and on where
 that is there. An OUTPUT that a person may have saved is refused, and nothing is
 written: name another file. Opening or importing the folder,
-or its `run.json`, opens or imports the newest of those files, converting first when
+or its `run.json`, opens or imports the one a person saved last, or else the newest, converting first when
 there is none that holds what the run wrote (`docs/run-folder.md`). The project holds,
 in this order, all in one object group named for the run:
 

@@ -13,7 +13,6 @@ from test_project_tests import GOLDEN, RUNS, _grown, another, golden, setup_of
 
 from hertzforge import Project
 from hertzforge.core.test_setup import TestSetup
-from hertzforge.io import run_convert
 from hertzforge.service import agent_levels, bring_in, project_tests, projects
 from hertzforge.service.protocol import ProtocolError
 
@@ -254,13 +253,24 @@ def test_every_module_has_a_run_here():
     assert set(RUNS.values()) == set(MODULES) and os.path.isdir(GOLDEN)
 
 
-def test_opening_a_run_folder_names_the_file_that_may_hold_saved_work(tmp_path):
+@pytest.mark.parametrize('method', ['project.open', 'project.import'])
+def test_opening_a_run_folder_gives_what_a_person_saved_last_and_names_the_other(tmp_path, method):
     folder = golden(tmp_path)
-    first = Project.open(folder)
-    first.save(first.file)
-    run_convert.convert(folder)
+    mine = Project.open(folder)
+    mine.rename('inputs', 'Accels')
+    mine.save(mine.file)
+    Client(Project('Another')).ask('project.add_run', path=folder)
+    assert os.path.exists(os.path.join(folder, 'random (2).hforge'))
     client = Client(Project('Bench'))
-    for method in ('project.open', 'project.import'):
-        said = client.ask(method, path=folder).result
-        assert any(note.startswith('random.hforge in the same run folder may hold saved work')
-                   for note in said['notes']), said['notes']
+    said = client.ask(method, path=folder).result
+    assert 'Accels' in client.project
+    assert not [note for note in said.get('notes', ()) if 'random' in note]
+    second = Project.open(os.path.join(folder, 'random (2).hforge'))
+    second.save(second.file)
+    later = os.path.getmtime(second.file) + 10
+    os.utime(mine.file, (later, later))
+    client = Client(Project('Bench'))
+    said = client.ask(method, path=folder).result
+    assert 'Accels' in client.project
+    assert any(note.startswith('random (2).hforge in the same run folder may hold saved work')
+               for note in said['notes']), said['notes']
