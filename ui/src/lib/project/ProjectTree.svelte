@@ -6,13 +6,13 @@
 	 * surfaces; a data object into a grid of its records, each cell wearing what that record
 	 * measures; a shape set into its modes; a channel table into its channels. What is selected here
 	 * is what the rest of the window works on: a click selects one row, Cmd (Ctrl elsewhere) adds or
-	 * removes, Shift extends; a cell picks a record and stands for its object. No buttons live on
-	 * the rows: the acts on a selection are offered beside the tree. A double-click renames.
+	 * removes, Shift extends; a cell picks a record and stands for its object. A double-click opens the
+	 * object where it is read; the row picked has a menu (a right click has it too) with Open, Rename
+	 * and Delete, and the rest of the acts on a selection are offered beside the tree.
 	 * A group of time histories and nothing else is listed under a row of its own (`folders.ts`),
 	 * which opens and closes on them, picks them all with a click (Cmd or Shift adds them, so two
 	 * groups are two sets) and names the group by a double-click; it wears no bracket.
 	 */
-	import { STUDIES } from '$lib/app/workspaces';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { isMac } from '$lib/platform';
 	import type { AppState, SubName } from '$lib/app/state.svelte';
@@ -27,6 +27,8 @@
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
+	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
+	import Popover from '$lib/acquire/screen/Popover.svelte';
 	import { counted } from './counts';
 	import { objectIcon, solidIcon } from './icons';
 	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
@@ -149,10 +151,14 @@
 		unmarkHeld(o.name, 'object');
 	}
 
-	/** A double-click opens the object where it is read (`AppState.openFromTree`); in Analysis, where it is open already, it renames it, as F2 does everywhere. */
-	function rowOpen(o: ProjectObject) {
-		if (STUDIES.has(app.workspace) && app.workspace !== 'specify') startRename(o.name);
-		else app.openFromTree(o.name);
+	/** The row whose menu is open, and what it hangs from: its button, or the row a right click was on. */
+	let rowMenu = $state<{ name: string; from: HTMLElement } | null>(null);
+	/** A right click, or the keyboard's menu key: the row is picked, unless it is among those picked, and its menu opens. */
+	function rowContext(e: MouseEvent, o: ProjectObject) {
+		if (p.renaming === o.name) return;
+		e.preventDefault();
+		if (!p.selection.objects.includes(o.name)) p.clickObject(o.name, order);
+		rowMenu = { name: o.name, from: e.currentTarget as HTMLElement };
 	}
 
 	function rowKey(e: KeyboardEvent, o: ProjectObject) {
@@ -661,7 +667,7 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => rowOpen(o)}>
+		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => app.openFromTree(o.name)} oncontextmenu={(e) => rowContext(e, o)}>
 			{#if o.opens}
 				<button class="twist" class:open aria-label={open ? `Close ${nameSaid(o.name)}` : `Open ${nameSaid(o.name)}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -699,6 +705,11 @@
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
 				<span class="holds" title={o.holds ? holdsSaid(o.holds) : undefined}>{o.holds ? counted(holdsSaid(o.holds)) : o.kind.replace(/_/g, ' ')}</span>
 				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
+				{#if on && p.selection.objects.length === 1}
+					<button type="button" class="btn ghost icon sm dots" aria-haspopup="menu" aria-expanded={rowMenu?.name === o.name} aria-label="{nameSaid(o.name)} menu" title="Open, rename or delete" data-testid="row-menu-{o.name}" onpointerdown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = rowMenu ? null : { name: o.name, from: e.currentTarget }; }}>
+						<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
+					</button>
+				{/if}
 			{/if}
 		</div>
 		{#if p.renaming === o.name && p.renameError}<p class="rename-error" id="rename-error" role="alert" data-testid="rename-error">Not renamed: {p.renameError}</p>{/if}
@@ -903,7 +914,23 @@
 	{/each}
 </div>
 
+{#if rowMenu}
+	{@const name = rowMenu.name}
+	{@const many = p.selection.objects.length > 1}
+	<Popover anchor={rowMenu.from} label="{nameSaid(name)} menu" menu align="end" testid="row-menu" onclose={() => (rowMenu = null)}>
+		<MenuItem label="Open" testid="row-open" onclick={() => ((rowMenu = null), app.openFromTree(name))} />
+		<MenuItem label="Rename" keys="F2" testid="row-rename" onclick={() => ((rowMenu = null), startRename(name))} />
+		<MenuItem label={many ? `Delete ${p.selection.objects.length} Objects` : 'Delete'} danger disabled={p.busy !== null} reason="The project is busy." testid="row-delete" onclick={() => ((rowMenu = null), void p.removeSelected())} />
+	</Popover>
+{/if}
+
 <style>
+	.dots {
+		flex: none;
+		height: 18px;
+		margin: -2px -3px -2px 0;
+	}
+
 	.tree {
 		position: relative;
 		margin-top: var(--sp-2);

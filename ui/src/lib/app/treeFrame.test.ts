@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readConfig } from '$lib/app/config';
 import { AppState } from '$lib/app/state.svelte';
 import { ANALYSIS } from '$lib/app/workspaces';
+import TREE from '$lib/project/ProjectTree.svelte?raw';
 import type { ProjectSummary } from '$lib/protocol/types';
 
 /** The project tree is beside every package: what a click and a double-click in it do outside Analysis. */
@@ -75,6 +76,22 @@ describe('a double-click in the tree', () => {
 		expect(app.workspace).toBe(ANALYSIS);
 		app.openFromTree('R');
 		expect(app.workspace).toBe('report');
+	});
+
+	it('shows data in Analysis from Analysis too, and never starts a rename', () => {
+		const { app } = make();
+		app.go(ANALYSIS);
+		app.openFromTree('H');
+		expect([app.workspace, app.project.renaming]).toEqual([ANALYSIS, null]);
+		app.openFromTree('R');
+		expect(app.workspace).toBe('report');
+	});
+
+	it('is what every object row does, with its menu on a right click', () => {
+		// a double-click cannot be made on a page drawn on the server, so the row's own words are read
+		const row = TREE.match(/<div class="row"[^\n]*data-testid="object-[^\n]*/)?.[0] ?? '';
+		expect(row).toContain('ondblclick={() => app.openFromTree(o.name)}');
+		expect(row).toContain('oncontextmenu=');
 	});
 
 	it('leaves the screen of a live run where it is, and says so', () => {
