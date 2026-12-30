@@ -50,7 +50,7 @@ describe('Delete Run', () => {
 		expect(asked[0]).toContain(PLAN.folder);
 		expect(asked[0]).toContain(PLAN.project_file);
 		expect(files.at(FOLDER)).toBe('done');
-		expect(deleteLine('done', null)).toBe('Deleted the run folder and its project file.');
+		expect(deleteLine('done', null)).toBe('Deleted the run folder and its project files.');
 	});
 
 	it('deletes nothing when the person does not confirm', async () => {
@@ -195,6 +195,16 @@ describe('Delete Run', () => {
 		expect(text).not.toContain('article model');
 		expect(deleteQuestion({ ...PLAN, folder: '/runs/20261224-162740_model_finder_model-finder-0002' })).toContain('The article model the run stored is in this folder');
 		expect(text).toContain('cannot be undone');
+	});
+
+	it('names every project file of the run, and which may hold saved work', () => {
+		const [one, two] = [`${FOLDER}/r.hforge`, `${FOLDER}/r (2).hforge`];
+		const both = deleteQuestion({ ...PLAN, project_files: [{ path: one, saved: true }, { path: two, saved: false }] });
+		expect(both).toContain(`and its project files, inside it:\n${one} (may hold saved work)\n${two}\n\nThe one marked may hold work you saved in it. To keep it, open the file and save it somewhere else first.`);
+		expect(both).toContain('All of it goes from the disk');
+		expect(deleteQuestion({ ...PLAN, project_files: [{ path: one, saved: true }, { path: two, saved: true }] })).toContain('Those marked may hold work');
+		expect(deleteQuestion({ ...PLAN, project_files: [{ path: two, saved: false }] })).not.toContain('saved');
+		expect(deleteQuestion({ ...PLAN, project_file_exists: false, project_files: [] })).toContain('has no project file');
 	});
 });
 
