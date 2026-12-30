@@ -133,7 +133,8 @@
 
 <Pane id="project" testid="project-panel" {menu} {tools} {mark}>
 <div class="project">
-	{#if p.busy}
+	<!-- a page that has its project at once does not flash that it looked for it -->
+	{#if p.busy && !(p.bringing && p.bringing.waited < 0.5)}
 		<div class="busy" role="status" data-testid="project-busy">
 			<span>{p.busy}</span>
 			{#if fraction !== null}

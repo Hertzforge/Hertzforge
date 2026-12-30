@@ -50,12 +50,14 @@ describe('what the frame says', () => {
 	});
 
 	it('says a project is being brought back and what it waits for, and offers a way on once that is long', () => {
-		const bringing = { title: 'Survey', doing: 'Import', unsaved: true, waited: 0 };
+		const bringing = { title: 'Survey', doing: 'Import', unsaved: true, waited: 1 };
+		// short work says nothing, so that the window does not move down and up
+		expect(text({ project: { summary: null, bringing: { ...bringing, waited: 0.5 } } })).toBe('');
 		const said = text({ project: { summary: null, bringing } });
 		expect(said).toContain('Survey is being brought back. Import is still running on it');
 		expect(said).toContain('Nothing else can be opened until then.');
 		expect(said).not.toContain('Go On Without It');
-		const late = text({ project: { summary: null, bringing: { ...bringing, waited: 25 } } });
+		const late = text({ project: { summary: null, bringing: { ...bringing, waited: 25.5 } } });
 		expect(late).toMatch(/It has taken 25 s so far, and may not end\..*not saved before this step is kept.*Go On Without It/);
 		expect(text({ project: { bringing: { ...bringing, doing: '', unsaved: false, waited: 240 } } })).toMatch(/Work is still running on it.*4 min.*nothing in it was unsaved before this step/);
 	});

@@ -68,6 +68,15 @@ describe('opening over the open project', () => {
 		expect(await project.open('/a/other.hforge')).toBe(true);
 	});
 
+	it('goes to Analysis from another package, and stays where the run was made for a run that waits for it', async () => {
+		const { app, project } = state(false);
+		app.workspace = 'acquire';
+		await project.open('/a/other.hforge', true);
+		expect(app.workspace).toBe('acquire');
+		await project.open('/a/other.hforge');
+		expect(app.workspace).toBe('signals');
+	});
+
 	it('keeps a modified project when the person says so, and sends nothing', async () => {
 		const { project, sent } = state(true);
 		expect(await project.open('/a/other.hforge')).toBe(false);

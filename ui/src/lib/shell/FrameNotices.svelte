@@ -82,7 +82,7 @@
 		<div class="notice" role="status" data-testid="notice-bringing">
 			{#if b.title}
 				<strong>{called(b.title)} is being brought back.</strong>
-				<span>{b.doing ? `${b.doing} is` : 'Work is'} still running on it, and it opens here once that is done. Nothing else can be opened until then.{#if b.waited >= LONG}{' '}It has taken {long(b.waited)} so far, and may not end. You can go on without it: {b.unsaved ? 'the work that was not saved before this step is kept, and is offered to you to restore.' : 'nothing in it was unsaved before this step.'}{/if}</span>
+				<span>{b.doing ? `${b.doing} is` : 'Work is'} still running on it, and it opens here once that is done. Nothing else can be opened until then.{#if b.waited >= LONG}{' '}It has taken {long(Math.floor(b.waited))} so far, and may not end. You can go on without it: {b.unsaved ? 'the work that was not saved before this step is kept, and is offered to you to restore.' : 'nothing in it was unsaved before this step.'}{/if}</span>
 				{#if b.waited >= LONG}<span class="acts"><button class="btn sm" data-testid="go-on-without" onclick={() => void p.goOn()}>Go On Without It</button></span>{/if}
 			{:else}
 				<strong>Looking for the project of this page.</strong>

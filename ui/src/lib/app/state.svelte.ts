@@ -2149,7 +2149,7 @@ export interface Bringing {
 	/** What it waits for, as the service names it ("Import"); blank where that has no name. */
 	doing: string;
 	unsaved: boolean;
-	/** How long this page has waited, in seconds. */
+	/** How long this page has waited, in seconds, by the half second. */
 	waited: number;
 }
 
@@ -2477,11 +2477,11 @@ export class ProjectState {
 		return this.eachOf(paths, baseName, (path) => this.importFile(path));
 	}
 
-	/** Open a project file in place of the project; false when the person keeps working instead. */
-	async open(path: string): Promise<boolean> {
+	/** Open a project file in place of the project; false when the person keeps working instead. With `stay` the screen shown stays. */
+	async open(path: string, stay = false): Promise<boolean> {
 		if (this.heldUp()) return false;
 		if (this.summary?.modified && (this.askedOver('Another project can be opened in its place') || !(await askToReplace(this.summary.title, baseName(path))))) return false;
-		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
+		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path }, !stay);
 		if (ok) {
 			this.lost = null;
 			this.pastLanding();
@@ -2832,14 +2832,16 @@ export class ProjectState {
 		const from = Date.now();
 		let answered = false;
 		const clock = setInterval(() => {
-			if (this.claim) this.claim = { ...this.claim, waited: Math.round((Date.now() - from) / 1000) };
-		}, 1000);
+			if (this.claim) this.claim = { ...this.claim, waited: Math.round((Date.now() - from) / 500) / 2 };
+		}, 500);
 		try {
 			const project = await this.claimed(opened);
 			// the connection broke before the answer: the next one asks, and the page still waits
 			if (project === undefined) return;
 			answered = true;
-			void this.readRecovery();
+			void this.readRecovery().then(() => {
+				if (this.withoutIt) void this.askForLeft(opened);
+			});
 			if (project) {
 				this.apply(project);
 				if (had) this.kept = project.title;
@@ -2901,12 +2903,28 @@ export class ProjectState {
 		}
 	}
 
-	private async readRecovery(): Promise<void> {
+	/**
+	 * The page went on without a project whose work did not end. What was not saved in it is a copy to
+	 * restore only once its own connection has ended, which nothing says here: so it is asked for
+	 * again, less and less often, for as long as this connection lasts.
+	 */
+	private async askForLeft(opened: number): Promise<void> {
+		const known = new Set(this.recovery.map((copy) => copy.id));
+		for (let wait = 5; ; wait = Math.min(2 * wait, 60)) {
+			await new Promise((resolve) => setTimeout(resolve, 1000 * wait));
+			if (!this.app.analysis.isOpen || this.app.analysis.opens !== opened) return;
+			// one that was restored or discarded meanwhile is not offered again: the service has it no more
+			await this.readRecovery(true);
+			if (this.recovery.some((copy) => !known.has(copy.id))) return;
+		}
+	}
+
+	private async readRecovery(again = false): Promise<void> {
 		try {
 			this.recovery = (await this.app.analysis.request<{ copies?: Recovery[] }>('project.recovery', {})).copies ?? [];
 		} catch {
-			// a service that keeps no copies has none to offer
-			this.recovery = [];
+			// a service that keeps no copies has none to offer; what it offered before stands
+			if (!again) this.recovery = [];
 		}
 	}
 

@@ -1956,7 +1956,7 @@ article it was issued with.
 a file on the service's machine, or `folder`, where a file named for the title goes, the project is written
 at once and that is its file. The folder is made where there is none. A file already there is refused with
 `reason` `file_exists` and `detail` `{"path"}`, found and taken in one step, so of two that ask at once one
-is refused; a place that cannot be written, and a format a project is not kept in (`.vdyn`), are refused in
+is refused; a name longer than the disk takes is refused with `reason` `name_too_long`; a place that cannot be written, and a format a project is not kept in (`.vdyn`), are refused in
 words. Either way nothing is written, no folder is left made, and the project that was open stays open. An agent needs
 Prepare for a `project.new` that writes a file, and Plan for one that does not.
 

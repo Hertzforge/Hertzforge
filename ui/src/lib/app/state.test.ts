@@ -2559,6 +2559,50 @@ describe('the analysis service connecting again', () => {
 		expect(app.project.error).toBeNull();
 	});
 
+	it('offers what was not saved in a project it went on without, once the service has it to offer', async () => {
+		vi.useFakeTimers();
+		try {
+			const { app, sent, answer, says } = waiting();
+			Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+			const done = app.project.connected();
+			says({ title: 'Plate', doing: 'Import', unsaved: true });
+			const claimed = app.analysis.request;
+			let copies: { id: string }[] = [{ id: 'old' }];
+			let silent = false;
+			(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+				if (method === 'project.recovery') {
+					sent.push([method, params]);
+					if (silent) throw new RequestError('timeout', 'no answer', method);
+					return { copies };
+				}
+				if (!params.without) return claimed(method, params);
+				answer({ project: null });
+				return { project: empty };
+			});
+			await app.project.goOn();
+			await done;
+			const asked = () => sent.filter(([method]) => method === 'project.recovery').length;
+			const offered = () => app.project.recovery.map((copy) => copy.id);
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect([asked(), offered()]).toEqual([1, ['old']]);
+			// the work goes on, and a service that does not answer once takes no offer back
+			silent = true;
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect([asked(), offered()]).toEqual([2, ['old']]);
+			silent = false;
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(asked()).toBe(3);
+			// its connection has ended
+			copies = [{ id: 'old' }, { id: 'left' }];
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect([asked(), offered()]).toEqual([4, ['old', 'left']]);
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(asked()).toBe(4);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('asks again when the service was silent, and starts nothing in the place of what it may hold', async () => {
 		let claims = 0;
 		const { app, sent } = reconnecting((method) => {

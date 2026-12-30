@@ -106,6 +106,17 @@ describe('the tree of a project with tests', () => {
 		expect(lines.filter((t) => !/role="(treeitem|none)"/.test(t))).toEqual([]);
 	});
 
+	it('does not flash that the project is looked for, and holds what opens one from the start', async () => {
+		const app = await qual();
+		app.project.summary = null;
+		const at = (waited: number) => ((app.project as unknown as { claim: unknown }).claim = { title: '', doing: '', unsaved: false, waited });
+		at(0);
+		expect(drawn(app)).not.toContain('Looking for the project');
+		expect(drawn(app)).toMatch(/data-testid="panel-open"[^>]* disabled/);
+		at(0.5);
+		expect(drawn(app)).toContain('Looking for the project of this page');
+	});
+
 	it('says of a setup which run it was changed after', async () => {
 		const app = await qual();
 		const [test, ...rest] = app.project.summary!.tests!;

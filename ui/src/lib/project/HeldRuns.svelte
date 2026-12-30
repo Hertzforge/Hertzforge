@@ -38,7 +38,7 @@
 		{#each runs as run (run.folder)}<p class="cdesc mono">{run.folder}</p>{/each}
 		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length === 1 ? 'the run' : 'the runs'} to another project.</p>{/if}
 		<div class="starts">
-			{#if file}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file)}>Open {name}</button>{/if}
+			{#if file}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
 			{#if ended.length && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(ended)}>Add to This Project</button>{/if}
 			{#if ended.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take {ended.length === 1 ? 'it' : 'them'} off this list. Every run stays in its folder." onclick={() => leave(ended)}>Leave Out</button>{/if}
 		</div>

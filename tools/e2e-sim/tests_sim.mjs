@@ -19,6 +19,10 @@
 // 4. Open in Analysis shows the run the project has, and adds nothing.
 // 5. The analysis service is stopped, a run is made and the page reloaded: the run waits, and is in
 //    its project once the service is back and the project is open.
+// 6. A run belongs to the project of the window that started it: another project opened as it runs,
+//    the analysis service started again as it runs, control passed to a second window and to a
+//    script, and the window closed as it runs. No other project gets it, and where its own is not
+//    open a window says that it waits.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -212,14 +216,14 @@ let failed = null;
 let a = null;
 const wrong = [];
 /** The page is up, both services with it. */
-const connected = async (analysisToo = true) => {
-	await until(a, 'the control service on the page', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open');
-	if (analysisToo) await until(a, 'the analysis service on the page', async (p) => (await attr(p, 'conn-analysis', 'data-status')) === 'open');
+const connected = async (analysisToo = true, page = a) => {
+	await until(page, 'the control service on the page', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open');
+	if (analysisToo) await until(page, 'the analysis service on the page', async (p) => (await attr(p, 'conn-analysis', 'data-status')) === 'open');
 };
-const takeControl = async () => {
-	await until(a, 'the session', async (p) => ['observer', 'controller'].includes(await attr(p, 'session-role', 'data-role')));
-	if ((await attr(a, 'session-role', 'data-role')) !== 'controller') await tid(a, 'claim').click();
-	await until(a, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
+const takeControl = async (page = a) => {
+	await until(page, 'the session', async (p) => ['observer', 'controller'].includes(await attr(p, 'session-role', 'data-role')));
+	if ((await attr(page, 'session-role', 'data-role')) !== 'controller') await tid(page, 'claim').click();
+	await until(page, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
 };
 const reload = async () => {
 	await a.waitForTimeout(500);
@@ -323,7 +327,153 @@ try {
 	await until(a, 'the run that waited', async (p) => (await runsSaid(p)).at(-1) === 'Run 2 Complete SIM', 60_000);
 	check('once the service is back and the project is open, the run is added to its test', true, (await runsSaid(a)).join(' | '));
 	check('and once only', (await runsSaid(a)).length === tree.length + 1);
-	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 4, fs.readdirSync(DATA_ROOT).join(', '));
+
+	// ---- 6. whose run it is -----------------------------------------------------------------------
+	const context = a.context();
+	const open = async (page, name) => {
+		await tid(page, 'project-open').click();
+		await page.locator('[data-testid="project-recent"] button.pick', { hasText: name }).first().click();
+		await until(page, `${name} open`, async (p) => (await text(p, 'project-select')).startsWith(name));
+	};
+	const save = async (page) => {
+		await page.keyboard.press('ControlOrMeta+s');
+		await until(page, 'the save', async (p) => !/Unsaved/.test(await text(p, 'project-select')), 60_000);
+	};
+	const sineRuns = async (page) => {
+		await openPane(page, 'project');
+		const rows = await runsSaid(page);
+		const from = rows.findIndex((r) => r.startsWith('Sine'));
+		return from < 0 ? [] : rows.slice(from + 1, from + 1 + Number(/(\d+) runs?/.exec(rows[from])?.[1] ?? 0));
+	};
+	const sineRun = async (page) => {
+		// opening a project may have left the test screen
+		if (!hash(page).startsWith('#acquire/sine')) {
+			await tid(page, 'rail-acquire').click();
+			await page.waitForTimeout(500);
+			if (await tid(page, 'test-type-sine').isVisible()) await tid(page, 'test-type-sine').click();
+		}
+		await until(page, 'the sine screen', async (p) => (await tid(p, 'act-start').isVisible()) || (await tid(p, 'act-reset').isVisible()) || (await tid(p, 'flow-run').isVisible()), 30_000);
+		if (!(await tid(page, 'act-start').isVisible()) && !(await tid(page, 'act-reset').isVisible())) await tid(page, 'flow-run').click();
+		if (await tid(page, 'act-reset').isVisible()) await verb(page, 'act-reset');
+		await verb(page, 'act-start');
+		await until(page, 'the sweep', async (p) => {
+			const proceed = tid(p, 'review-proceed');
+			if ((await proceed.count()) && (await proceed.isVisible()) && (await proceed.getAttribute('aria-disabled')) !== 'true') await proceed.click().catch(() => {});
+			return (await attr(p, 'run-state', 'data-state')) === 'running';
+		}, 120_000);
+	};
+	const abort = async (page) => {
+		await verb(page, 'act-abort');
+		await until(page, 'the end of the run', async (p) => (await outcomeOf(p)) !== null && (await outcomeOf(p)) !== '', 60_000);
+	};
+	const heldSaid = async (page) => ((await tid(page, 'run-held').count()) ? text(page, 'run-held') : '');
+	const waitsSaid = /^1 run made in Bracket Qual waits for it\./;
+	const added = (page, n) => until(page, `sine run ${n} in its project`, async (p) => (await sineRuns(p)).length === n, 60_000);
+
+	// a second window, with a project of its own
+	const b = await context.newPage();
+	b.on('pageerror', (e) => wrong.push(String(e)));
+	await b.goto(URL_);
+	await tid(b, 'landing').waitFor({ timeout: 60_000 });
+	await connected(true, b);
+	await tid(b, 'landing-new').click();
+	await fillId(b, 'project-form-name', 'Deck Survey');
+	await fillId(b, 'project-form-folder', PROJECTS);
+	await tid(b, 'project-form-submit').click();
+	await until(b, 'the second project', async (p) => /^Deck Survey/.test(await text(p, 'project-select')));
+
+	await a.bringToFront();
+	await tid(a, 'rail-acquire').click();
+	if (!(await tid(a, 'test-type-chooser').isVisible())) await tid(a, 'test-type-back').click();
+	await tid(a, 'test-type-sine').click();
+	await takeControl();
+	// the control service holds its setup still
+	await verb(a, 'proceed-to-run');
+	check('no setup is said to be changed since a run that ran it', (await a.locator('[data-testid="setup-changed"]').count()) === 0);
+	await save(a);
+
+	await sineRun(a);
+	await open(a, 'Deck Survey');
+	await openPane(a, 'project');
+	check('with another project opened as it runs, the window says where the run goes', /^The run that is live was started in Bracket Qual\./.test(await heldSaid(a)), await heldSaid(a));
+	await abort(a);
+	await until(a, 'that the run waits', async (p) => waitsSaid.test(await heldSaid(p)), 60_000);
+	check('that project does not get it, and says that it waits', (await runsSaid(a)).length === 0, await heldSaid(a));
+	await shot(a, 'waits_for_its_project');
+	await tid(a, 'run-held-open').click();
+	await added(a, 2);
+	check('opened again, its own project has it, on the screen of the run', hash(a).startsWith('#acquire/sine') && (await sineRuns(a)).at(-1) === 'Run 2 Aborted SIM' && (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+	await save(a);
+
+	await sineRun(a);
+	const ended = new Promise((resolve) => served.once('exit', resolve));
+	served.kill();
+	await ended;
+	served = await analysis();
+	await connected();
+	await tid(a, 'notice-lost').waitFor({ timeout: 60_000 });
+	await abort(a);
+	await until(a, 'that the run waits', async (p) => (await openPane(p, 'project'), waitsSaid.test(await heldSaid(p))), 60_000);
+	check('the analysis service started again as it runs: the empty project does not get the run', (await runsSaid(a)).length === 0, await heldSaid(a));
+	await tid(a, 'notice-lost').getByRole('button', { name: 'Open It Again' }).click();
+	await added(a, 3);
+	check('opened again, the project has the run', (await sineRuns(a)).at(-1) === 'Run 3 Aborted SIM', (await sineRuns(a)).join(' | '));
+	await save(a);
+	// the second window lost its project with the service too
+	await connected(true, b);
+	await open(b, 'Deck Survey');
+
+	await sineRun(a);
+	await tid(a, 'release').click();
+	await b.bringToFront();
+	await tid(b, 'rail-acquire').click();
+	await takeControl(b);
+	await abort(b);
+	await added(a, 4);
+	await openPane(b, 'project');
+	check('control passed to a second window, which ends it: the project of the first gets it, and the second none', (await sineRuns(a)).at(-1) === 'Run 4 Aborted SIM' && (await runsSaid(b)).length === 0, (await sineRuns(a)).join(' | '));
+	await tid(b, 'release').click();
+	await a.bringToFront();
+	await takeControl();
+	await save(a);
+
+	await sineRun(a);
+	await tid(a, 'release').click();
+	const script = await a.evaluate((url) => new Promise((resolve, reject) => {
+		const socket = new WebSocket(url);
+		const calls = [['session.claim', { name: 'script' }], ['sine.abort', {}], ['session.release', {}]];
+		const next = (id) => (id < calls.length ? socket.send(JSON.stringify({ type: 'request', id, method: calls[id][0], params: calls[id][1] })) : (socket.close(), resolve('done')));
+		socket.onopen = () => next(0);
+		socket.onerror = () => reject(new Error('the script was not answered'));
+		socket.onmessage = (e) => {
+			const said = typeof e.data === 'string' ? JSON.parse(e.data) : {};
+			if (said.type === 'response') said.ok === false || said.error ? reject(new Error(e.data)) : next(said.id + 1);
+		};
+	}), `ws://127.0.0.1:${controlPort}/`);
+	await added(a, 5);
+	check('a script takes control and ends it: the window that started it adds it', script === 'done' && (await sineRuns(a)).at(-1) === 'Run 5 Aborted SIM', (await sineRuns(a)).join(' | '));
+	await takeControl();
+	await save(a);
+
+	await sineRun(a);
+	await a.close();
+	a = b;
+	await a.bringToFront();
+	await openPane(a, 'project');
+	await until(a, 'word of the live run', async (p) => /^The run that is live was started in Bracket Qual\./.test(await heldSaid(p)), 30_000);
+	check('the window closed as it runs: another says whose run is live, before it has control', (await attr(a, 'session-role', 'data-role')) !== 'controller', await heldSaid(a));
+	await tid(a, 'rail-acquire').click();
+	await until(a, 'the seat to be free', async (p) => (await tid(p, 'claim').isVisible()) && (await tid(p, 'claim').isEnabled()), 90_000);
+	await takeControl();
+	await abort(a);
+	await until(a, 'that the run waits', async (p) => waitsSaid.test(await heldSaid(p)), 60_000);
+	await a.waitForTimeout(8_000);
+	check('and its project, another one, does not get it', (await runsSaid(a)).length === 0 && waitsSaid.test(await heldSaid(a)), await heldSaid(a));
+	await tid(a, 'run-held-open').click();
+	await added(a, 6);
+	check('its own project gets it from whichever window opens it next', (await sineRuns(a)).at(-1) === 'Run 6 Aborted SIM' && (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+
+	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 9, fs.readdirSync(DATA_ROOT).join(', '));
 	await shot(a, 'tree_at_the_end');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (e) {

@@ -181,19 +181,32 @@ first, in the words `project.test_holds` gives.
   never fails by it. When the save failed, a line on the screen says why.
 - **Opening a setup** from the tree puts it on its test screen, where the changed rows of its channel
   table are reviewed as for any restored table. Nothing runs before that.
-- **A run that ends** is added to the test it ran from, once, by the window that holds control. The
-  person stays on the run screen, where a short line says it was added, or why not. A run is never
-  opened in place of the project. The project is then Unsaved, and is not saved by itself.
-- **When the analysis service is away** the run waits in a list kept in the browser's storage, which a
-  reload does not lose, and it is added once the service and the project are back. A new connection has
-  an empty project of its own until this page's is given back, and nothing that waits is sent before
-  that. The run is safe in its folder all the while.
+- **The setup row** says "changed since Run 4" when the setup was changed after the test's last run. Each
+  run's own record holds the setup it ran.
+- **A run belongs to the project** that was open in the window that started it, for good. It is noted
+  from its start in a list in the browser's storage, so a reload or a closed window loses nothing. A save
+  under another name and a rename keep it the same project; the summary's `opened` says which opening of
+  a project is the one in hand, and `project.add_run` refuses a run of another one.
+- **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
+  from. Where that window is gone, the next one that has the project open adds it. The person stays on the
+  run screen, where a short line says it was added, or why not. The project is then Unsaved, and is not
+  saved by itself.
+- **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
+  its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open
+  Alpha, Add to This Project and Leave Out. Add to This Project makes the open project the run's own.
+  Nothing else moves a run to another project.
+- **A folder that is not finished** 20 s after the run ended is added as it is, and the line says so. The
+  run is added again once the folder is finished, however long that takes.
+- **While a run is live** nothing of the project asks a question or opens a box over Stop and Abort. Such
+  an act is held, with the reason: New Test, Remove Test, a deletion that asks, the project's forms, and
+  opening another project over unsaved changes.
 - **Long time histories** stay in the run folder. They are listed under the run with their length and
   size, and Bring In puts them all into the project.
 
 `app/projectTests.svelte.ts` holds all of this, and `acquire/runInProject.svelte.ts` tells it that a
 run has ended. The control service says that a run ended a moment before it has written the last of the
-folder, so the shell waits for the folder to be finished before it adds the run.
+folder, so the shell waits for the folder to be finished before it adds the run. Each page holds a lock of
+the browser's (`navigator.locks`) while it is open, by which another page knows that it is gone.
 
 ## What is not a pane
 
