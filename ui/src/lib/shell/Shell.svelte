@@ -3,8 +3,8 @@
 	import { abortAny, isAbortKey } from '$lib/app/liveRun';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { openLogWindow } from '$lib/runlog/ownWindow';
-	/** The shell frame: top bar, workspace rail, the active workspace, and the command palette. */
-	import { onMount } from 'svelte';
+	/** The shell frame: top bar, the project, the package menu, the active workspace, and the command palette. */
+	import { onMount, untrack } from 'svelte';
 	import { getApp } from '$lib/app/state.svelte';
 	import { hasFileMenu, listenForDrops, listenForFileMenu, listenForOpenedFiles } from '$lib/project/files';
 	import { theme } from '$lib/theme/theme.svelte';
@@ -22,6 +22,10 @@
 	import FrameNotices from './FrameNotices.svelte';
 	import Console from './Console.svelte';
 	import Rail from './Rail.svelte';
+	import Pane from './pane/Pane.svelte';
+	import { panes } from './pane/panes.svelte';
+	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
+	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import RunLogPanel from '$lib/runlog/RunLogPanel.svelte';
 	import TopBar from './TopBar.svelte';
 
@@ -109,18 +113,25 @@
 		if (!app.config.popout && app.analysis.isOpen && app.runLog.shown) void app.runLog.sync();
 	});
 
-	/** Drag the run log's edge to size it beside the workspace. */
-	function resizeLog(e: PointerEvent) {
-		const handle = e.currentTarget as HTMLElement;
-		handle.setPointerCapture(e.pointerId);
-		const right = window.innerWidth;
-		const move = (m: PointerEvent) => app.runLog.resize(right - m.clientX);
-		const up = () => {
-			handle.removeEventListener('pointermove', move);
-			handle.removeEventListener('pointerup', up);
-		};
-		handle.addEventListener('pointermove', move);
-		handle.addEventListener('pointerup', up);
+	// a run's screen has the window: the project folds itself while one is on show
+	$effect(() => {
+		const running = app.runShowing;
+		untrack(() => panes.tuck('project', 'run', running));
+	});
+	// what was picked in the tree elsewhere is read once a workspace that draws it is on show
+	$effect(() => {
+		void app.workspace;
+		untrack(() => {
+			panes.reread();
+			app.analyze.catchUp();
+		});
+	});
+
+	const logged = $derived(app.runLog.shown && !app.runLog.windowed);
+	/** The run log fills the window, for a keeper who analyzes elsewhere. */
+	const alone = $derived(logged && app.runLog.alone && !panes.folded('runlog'));
+	function logInWindow() {
+		app.runLog.message = openLogWindow(app.runLog) ? '' : 'The window was refused; allow pop-ups for the shell';
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -187,9 +198,11 @@
 		<TopBar {app} />
 		<FrameNotices {app} />
 	</div>
-	<div class="body" class:collapsed={app.railCollapsed} class:logged={app.runLog.shown && !app.runLog.windowed} class:alone={app.runLog.shown && !app.runLog.windowed && app.runLog.alone} style:--runlog-width="{app.runLog.width}px">
-		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} specify={app.specifyShown} onspecify={(on) => app.showSpecify(on)} />{/if}
-		<div class="workspace" hidden={app.runLog.shown && !app.runLog.windowed && app.runLog.alone}>
+	<div class="body">
+		<!-- the project, the packages, the package: left to right the same in every one -->
+		<div class="beside" hidden={alone}><ProjectPanel {app} /></div>
+		<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} specify={app.specifyShown} onspecify={(on) => app.showSpecify(on)} />
+		<div class="workspace" hidden={alone}>
 			<div class="ws" role="main" tabindex="-1" aria-label={info.title} bind:this={work}>
 			{#if simulateOpened}<div class="kept" hidden={app.workspace !== 'simulate'}><Simulate {app} /></div>{/if}
 			{#if app.workspace === 'acquire'}
@@ -206,14 +219,14 @@
 			</div>
 			{#if app.project.summary}<Console console={app.console} />{/if}
 		</div>
-		{#if app.runLog.shown && !app.runLog.windowed}
-			<div class="logside">
-				{#if !app.runLog.alone}
-					<!-- svelte-ignore a11y_no_static_element_interactions (a pointer handle; the width is kept between launches) -->
-					<div class="edge" title="Drag to size the run log" onpointerdown={resizeLog}></div>
-				{/if}
-				<RunLogPanel rl={app.runLog} onownwindow={() => { app.runLog.message = openLogWindow(app.runLog) ? '' : 'The window was refused; allow pop-ups for the shell'; }} />
-			</div>
+		{#if logged}
+			<Pane id="runlog" fill={alone} fixed>
+				{#snippet menu(close: () => void)}
+					<MenuItem kind="check" label="Fill the Window" checked={app.runLog.alone} testid="runlog-alone" onclick={() => (close(), (app.runLog.alone = !app.runLog.alone))} />
+					<MenuItem label="Open in Its Own Window" testid="runlog-own-window" onclick={() => (close(), logInWindow())} />
+				{/snippet}
+				<RunLogPanel rl={app.runLog} paned />
+			</Pane>
 		{/if}
 	</div>
 	<CommandPalette {app} />
@@ -237,6 +250,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
+		container: workspace / inline-size;
 	}
 
 	.shell {
@@ -274,45 +288,17 @@
 	}
 
 	.body {
-		display: grid;
-		grid-template-columns: var(--rail-width) minmax(0, 1fr);
+		display: flex;
 		min-height: 0;
 	}
 
-	.body.collapsed {
-		grid-template-columns: minmax(0, 1fr);
+	.beside {
+		display: flex;
+		flex: none;
 	}
 
-	.body.logged {
-		grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--runlog-width);
-	}
-
-	.body.logged.collapsed {
-		grid-template-columns: minmax(0, 1fr) var(--runlog-width);
-	}
-
-	.body.logged.alone {
-		grid-template-columns: var(--rail-width) minmax(0, 1fr);
-	}
-
-	.body.logged.alone.collapsed {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.logside {
-		position: relative;
-		min-width: 0;
-		min-height: 0;
-	}
-
-	.edge {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		left: -3px;
-		z-index: 2;
-		width: 6px;
-		cursor: col-resize;
+	.beside[hidden] {
+		display: none;
 	}
 
 	.workspace[hidden] {
@@ -321,6 +307,7 @@
 
 	.workspace {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
@@ -331,9 +318,11 @@
 		overflow: clip;
 	}
 
+	/* what a package lays out by: the room it has, whatever panes are open beside it, not the window */
 	.ws {
 		flex: 1;
 		min-height: 0;
 		min-width: 0;
+		container: workspace / inline-size;
 	}
 </style>

@@ -1,12 +1,15 @@
 <script lang="ts">
 	/**
-	 * The connection's own project: what is under way and the objects it holds. Files are the File
+	 * The project pane, the shell's own and the same beside every package: what is under way and the
+	 * objects the connection's project holds. Files are the File
 	 * menu's, or the top bar's where there is none (FileBar); an empty panel offers them too.
 	 */
 	import { tick } from 'svelte';
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
+	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
+	import Pane from '$lib/shell/pane/Pane.svelte';
 	import ProjectTree from './ProjectTree.svelte';
 	import ImportNotes from './ImportNotes.svelte';
 	import ImportQuestion from './ImportQuestion.svelte';
@@ -18,10 +21,8 @@
 
 	interface Props {
 		app: AppState;
-		/** Put the panel away; with it the header has a close button, as the action table's does. */
-		onaway?: () => void;
 	}
-	let { app, onaway }: Props = $props();
+	let { app }: Props = $props();
 
 	const p = $derived(app.project);
 	// one run record picked whose run folder is there: its folder's actions
@@ -33,6 +34,8 @@
 	});
 	/** The one object picked, where the project holds specifications an environment issued: the tests it is for. */
 	const picked = $derived(p.selection.objects.length === 1 && (p.summary?.objects ?? []).some((o) => o.events?.some((e) => e.issued.length)) ? p.selection.objects[0] : null);
+	/** What waits to be read here while the pane is folded. */
+	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : null);
 	const fraction = $derived(p.progress && p.progress.total > 0 ? p.progress.done / p.progress.total : null);
 
 	// The project row dragged a few pixels starts the system's drag of a copy of the project, to
@@ -97,22 +100,24 @@
 {/snippet}
 
 
-<section class="project" aria-labelledby="project-title" data-testid="project-panel">
-	<div class="head">
-		<h2 id="project-title" class="eyebrow">Project</h2>
-		{#if p.summary}
-			<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
-		{:else}
-			<div class="actions">
-				<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
-				<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
-			</div>
-		{/if}
-		{#if onaway}
-			<button class="btn ghost icon sm away" data-testid="project-tree-away" aria-label="Put the project tree away" title="Put the project tree away" onclick={onaway}><Icon name="close" size={12} /></button>
-		{/if}
-	</div>
+{#snippet menu(close: () => void)}
+	{@const off = !app.analysis.isOpen || p.busy !== null}
+	{#each [['new', 'New Project'], ['open', 'Open'], ['import', 'Import'], ['save', 'Save'], ['save-as', 'Save As']] as const as [act, label] (act)}
+		<MenuItem {label} disabled={off || (act.startsWith('save') && !p.summary)} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
+	{/each}
+{/snippet}
 
+{#snippet tools()}
+	{#if p.summary}
+		<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
+	{:else}
+		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
+		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
+	{/if}
+{/snippet}
+
+<Pane id="project" testid="project-panel" {menu} {tools} {mark}>
+<div class="project">
 	{#if p.busy}
 		<div class="busy" role="status" data-testid="project-busy">
 			<span>{p.busy}</span>
@@ -123,6 +128,7 @@
 		</div>
 	{/if}
 	{#if p.error && !p.asking}<p class="error" role="alert" data-testid="project-error">{p.error}</p>{/if}
+	{#if p.notOpened}<p class="muted told" role="status" data-testid="tree-said">{p.notOpened}</p>{/if}
 	<ImportQuestion project={p} />
 	<ImportNotes project={p} />
 
@@ -200,28 +206,27 @@
 	{:else if !p.asking && !p.busy}
 		<p class="muted">Open a project or import your own files. In the desktop app, drop them on the window.</p>
 	{/if}
-</section>
+	{#if !app.catalog}
+		<p class="muted waits">
+			{#if app.catalogError}{app.catalogError}{:else if app.analysis.isOpen}Loading the catalog.{:else}Waiting for the analysis service at <span class="mono">{app.analysis.url}</span>.{/if}
+		</p>
+	{/if}
+</div>
+</Pane>
 
 <style>
 	.project {
-		padding: var(--sp-4);
-		border-bottom: 1px solid var(--line-1);
+		padding: 0 var(--sp-3) var(--sp-4);
 	}
 
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
+	.told {
 		margin-bottom: var(--sp-2);
 	}
 
-	.actions {
-		display: flex;
-		gap: 2px;
+	.waits {
+		margin-top: var(--sp-3);
+		overflow-wrap: anywhere;
 	}
-
-
-
 
 	.runfolder {
 		display: flex;
@@ -447,12 +452,4 @@
 		font-size: var(--text-xs);
 	}
 
-	.away {
-		flex: none;
-	}
-
-	.head .counts {
-		margin-left: auto;
-		margin-right: var(--sp-2);
-	}
 </style>

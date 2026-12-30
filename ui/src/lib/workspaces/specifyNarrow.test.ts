@@ -5,18 +5,31 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
+import { PanesState, type PaneId } from '$lib/shell/pane/panes.svelte';
 
 type Node = { type: string; start: number; end: number; name?: string; prelude?: string | Node; property?: string; value?: string; children?: Node[]; block?: { children: Node[] } | null };
 
-/** What every rule of exactly `selector` declares at `width`, the later over the earlier. */
+/** The width a pane's own CSS length comes to, in a window and a workspace of these widths. */
+function paneWidth(id: PaneId, window: number, workspace: number): number {
+	const css = panesAsFirstOpened.css(id).replace(/([\d.]+)(vw|cqw|px)/g, (_, n, unit) => String(unit === 'px' ? n : (Number(n) * (unit === 'vw' ? window : workspace)) / 100));
+	const [, fn, args] = /^(?:(min|clamp)\()?([\d., ]+)\)?$/.exec(css)!;
+	const [a, b, c] = args.split(',').map(Number);
+	return fn === 'min' ? Math.min(a, b) : fn === 'clamp' ? Math.min(c, Math.max(a, b)) : a;
+}
+const panesAsFirstOpened = new PanesState(null, null);
+/** What the workspace has of a window: the package menu takes 84, and the project its pane, or 30 folded. */
+const workspaceOf = (window: number, project: 'open' | 'folded' = 'open') => window - 84 - (project === 'folded' ? 30 : paneWidth('project', window, 0));
+
+/** What every rule of exactly `selector` declares in a window of `width` with the project open, the later over the earlier. */
 function styles(file: string, width: number) {
 	const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 	const rules: { selectors: string[]; block: Node[] }[] = [];
 	const walk = (nodes: Node[]) => {
 		for (const node of nodes) {
-			if (node.type === 'Atrule' && node.name === 'media') {
+			if (node.type === 'Atrule' && (node.name === 'media' || /^workspace /.test(String(node.prelude)))) {
+				const has = node.name === 'media' ? width : workspaceOf(width);
 				const [most, least] = ['max', 'min'].map((end) => String(node.prelude).match(new RegExp(`${end}-width:\\s*(\\d+)px`))?.[1]);
-				if ((most || least) && width <= Number(most ?? Infinity) && width >= Number(least ?? 0)) walk(node.block!.children);
+				if ((most || least) && has <= Number(most ?? Infinity) && has >= Number(least ?? 0)) walk(node.block!.children);
 			} else if (node.type === 'Rule') {
 				const { start, end } = node.prelude as Node;
 				rules.push({ selectors: source.slice(start, end).split(',').map((each) => each.trim()), block: node.block!.children });
@@ -34,13 +47,16 @@ function styles(file: string, width: number) {
 describe('Specify at 1100 px', () => {
 	const specify = styles('workspaces/Specify.svelte', 1100);
 
-	it('leaves the results as much as both side columns are given up for', () => {
-		const columns = specify.of('.specify')['grid-template-columns'];
-		expect(columns).toMatch(/minmax\(0, 1fr\)$/);
-		const sides = [...columns.matchAll(/(\d+)px/g)].reduce((sum, [, px]) => sum + Number(px), 0);
-		// the rail takes 84
-		expect(1100 - 84 - sides).toBeGreaterThanOrEqual(480);
-		expect(styles('workspaces/Specify.svelte', 1600).of('.specify')['grid-template-columns']).not.toBe(columns);
+	it('leaves the results as much as both side panes are given up for', () => {
+		const results = (window: number, project: 'open' | 'folded') => {
+			const workspace = workspaceOf(window, project);
+			return workspace - paneWidth('environment', window, workspace) - paneWidth('derivation', window, workspace);
+		};
+		expect(specify.of('.specify').display).toBe('flex');
+		expect(results(1100, 'folded')).toBeGreaterThanOrEqual(480);
+		expect(results(1280, 'open')).toBeGreaterThanOrEqual(440);
+		// a wide window gives the panes more
+		expect(paneWidth('derivation', 1920, workspaceOf(1920))).toBeGreaterThan(paneWidth('derivation', 1100, workspaceOf(1100)));
 	});
 
 	it('cuts no text of its own with an ellipsis', () => {

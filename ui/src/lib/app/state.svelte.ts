@@ -19,6 +19,7 @@ import { forgetProject, recentProjects, rememberProject, savedUnits, type Recent
 import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
 import { StationPerson } from './station.svelte';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
+import { panes, PANES_KEY } from '$lib/shell/pane/panes.svelte';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, clickRecords, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
@@ -418,6 +419,21 @@ class AnalyzeState {
 		this.values = next;
 	}
 
+	/** The selection changed while no workspace on show drew it. */
+	private behind = false;
+
+	/** Who draws what the tree has selected: Analysis and Specify all of it, Report what it can take, and no other workspace any of it. */
+	private get readBy(): 'analysis' | 'report' | 'nobody' {
+		const { workspace } = this.app;
+		if (workspace === 'report') return 'report';
+		return STUDIES.has(workspace) ? 'analysis' : 'nobody';
+	}
+
+	/** Another workspace is on show: read the selection made while none drew it. */
+	catchUp(): void {
+		if (this.behind && this.readBy !== 'nobody') void this.showSelection(false, this.reading !== null);
+	}
+
 	/**
 	 * The tree's selection changed: ask the service what it shows, dropping answers overtaken by
 	 * later picks. `keepReading` redraws the selection under a reading without ending it.
@@ -450,8 +466,22 @@ class AnalyzeState {
 			// a scale typed for one set's stress is not another's
 			if (this.prefs.element_max) this.prefs = { ...this.prefs, element_max: null };
 		}
+		const readBy = this.readBy;
+		this.behind = false;
+		if (readBy !== 'analysis') {
+			// drawn nowhere now: `catchUp` reads it when a workspace that draws it is on show
+			this.behind = true;
+			this.shown = null;
+			this.showError = null;
+			if (readBy === 'nobody') {
+				this.actionSeq++;
+				this.actions = null;
+				return;
+			}
+		}
 		// a redraw of the same selection (the Averaging form typed into) offers what it did
 		if (!redraw) void this.loadActions();
+		if (readBy !== 'analysis') return;
 		if (!selection.objects.length || !this.app.project.summary) {
 			this.shown = null;
 			this.showError = null;
@@ -2116,6 +2146,8 @@ export class ProjectState {
 	question = $state.raw<{ ask: ImportQuestion; file: string; refused?: string; typed?: number | string } | null>(null);
 	/** What the service said of the files brought in, a sentence each. */
 	importNotes = $state.raw<string[]>([]);
+	/** What a double-click in the tree did not do, and why, until the next pick. */
+	notOpened = $state<string | null>(null);
 	/** The objects the last import brought in, by name. */
 	cameIn = $state.raw<string[]>([]);
 	/** Where a new name typed in the tree was refused: what was being renamed, and why, said beside its field. */
@@ -2205,6 +2237,7 @@ export class ProjectState {
 
 	private selected(next: Selection): void {
 		this.selection = next;
+		this.notOpened = null;
 		this.renaming = null;
 		this.renamingPart = null;
 		this.renamingSub = null;
@@ -2424,7 +2457,7 @@ export class ProjectState {
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
 	private ask(ask: ImportQuestion, file: string, refused?: string, typed?: number | string): Promise<number | string | null> {
 		this.answered?.(null);
-		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
+		panes.set('project', false);
 		// the path typed has been taken; its box would cover the question
 		this.asking = null;
 		this.question = { ask, file, refused, typed };
@@ -3041,8 +3074,8 @@ export class ProjectState {
 			if (method !== 'project.import') this.noted(res as { notes?: string[] });
 			this.apply(res.project);
 			if (show) {
-				// any other workspace goes to the analysis
-				if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
+				// any other workspace goes to the analysis; nothing leaves the screen of a live run
+				if (!STUDIES.has(this.app.workspace) && !this.app.runOnScreen) this.app.workspace = ANALYSIS;
 				this.app.analyze.selectProject();
 			}
 			return res;
@@ -3059,35 +3092,21 @@ export class ProjectState {
 
 // ---------------------------------------------------------------------------------------------
 
-const CONSOLE_KEY = 'hertzforge.console.shown';
-
 /**
  * The console: the session as Python along the bottom of the window. It
  * shows the project's journal, every verb and settings change as the line that replays it,
  * read-only, to be copied into a script; nothing is typed into it (Brandon, 2026-08-30).
  */
 export class ConsoleState {
-	shown = $state(false);
 	lines = $state.raw<string[]>([]);
 	error = $state<string | null>(null);
 	private seq = 0;
 
-	constructor(private readonly app: AppState) {
-		try {
-			this.shown = localStorage.getItem(CONSOLE_KEY) === '1';
-		} catch {
-			// closed
-		}
-	}
+	constructor(private readonly app: AppState) {}
 
-	toggle(): void {
-		this.shown = !this.shown;
-		try {
-			localStorage.setItem(CONSOLE_KEY, this.shown ? '1' : '0');
-		} catch {
-			// kept for this session only
-		}
-		if (this.shown) void this.sync();
+	/** On show, in its pane at the bottom of the window. */
+	get shown(): boolean {
+		return !panes.folded('console');
 	}
 
 	/** The journal as the service holds it now; asked again whenever the project changes. */
@@ -3238,8 +3257,6 @@ export class AppState {
 	readonly calibrate: CalibrateStore;
 	/** Sensor calibration (Calibrate's Accelerometer tab). */
 	readonly calibrateSensor: SensorCalibrateStore;
-	/** The workspace rail is minimized, for the plots to have the screen (kept for the session). */
-	railCollapsed = $state(false);
 	private windows = 0;
 
 	constructor(config: ShellConfig) {
@@ -3421,7 +3438,6 @@ export class AppState {
 			showing: () => !config.popout && this.workspace === 'acquire' && this.tests.screen === 'playback' && this.playback.step === 'run',
 			runId: () => this.playback.now?.run_id ?? null
 		});
-		this.railCollapsed = readSession(RAIL_KEY) === '1';
 	}
 
 	/** In mock mode, a display window shares the main window's mock service. */
@@ -3434,11 +3450,6 @@ export class AppState {
 		const server = createControlServer(config.mockControl);
 		shareMock(server, 110);
 		return mockSocketFactory(server, 110);
-	}
-
-	toggleRail(): void {
-		this.railCollapsed = !this.railCollapsed;
-		writeSession(RAIL_KEY, this.railCollapsed ? '1' : null);
 	}
 
 	/**
@@ -3529,6 +3540,36 @@ export class AppState {
 	get runOnScreen(): boolean {
 		const live = this.tests.live;
 		return live !== null && this.workspace === 'acquire' && this.tests.screen === live;
+	}
+
+	/** A test's run is what is on show: its Run step, or the screen of the run that is live. */
+	get runShowing(): boolean {
+		if (this.workspace !== 'acquire') return false;
+		if (this.runOnScreen) return true;
+		const screen = this.tests.screen;
+		if (screen === 'random') return this.acquire.tab === 'live';
+		const store = screen ? this.runs[screen as keyof RunStores] : undefined;
+		return !!store && 'step' in store && store.step === 'run';
+	}
+
+	/**
+	 * A row of the project tree double-clicked: what it is opens where it is read, data in Analysis
+	 * and a report in Report. Nothing leaves the screen of a live run. Setups and runs are opened
+	 * from here too, once the tree has them.
+	 */
+	openFromTree(name: string): void {
+		const kind = this.project.summary?.objects.find((o) => o.name === name)?.kind;
+		if (!kind) return;
+		if (this.runOnScreen) {
+			this.project.notOpened = `${name} is selected. It opens once the run has ended, or from another package.`;
+			return;
+		}
+		if (kind === 'report') {
+			this.go('report');
+			void this.report.show(name);
+			return;
+		}
+		this.go(ANALYSIS);
 	}
 
 	start(): void {
@@ -3679,33 +3720,13 @@ export class AppState {
 	}
 }
 
-const RAIL_KEY = 'hertzforge.rail.collapsed';
-
-function readSession(key: string): string | null {
-	try {
-		return typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(key);
-	} catch {
-		return null;
-	}
-}
-
-function writeSession(key: string, value: string | null): void {
-	try {
-		if (typeof sessionStorage === 'undefined') return;
-		if (value === null) sessionStorage.removeItem(key);
-		else sessionStorage.setItem(key, value);
-	} catch {
-		/* storage refused; the rail just does not stay minimized across reloads */
-	}
-}
-
 let instance: AppState | null = null;
 
 export function getApp(): AppState {
 	if (!instance) {
 		const config = readConfig(typeof location === 'undefined' ? '' : location.search);
 		// before any store reads its drafts or its control lease
-		if (config.embed && typeof window !== 'undefined') ownStorage('simulate.', ['sds.theme', UNITS_KEY]);
+		if (config.embed && typeof window !== 'undefined') ownStorage('simulate.', ['sds.theme', UNITS_KEY, PANES_KEY]);
 		instance = new AppState(config);
 	}
 	return instance;

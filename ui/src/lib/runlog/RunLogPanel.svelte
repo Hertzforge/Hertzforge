@@ -20,10 +20,10 @@
 
 	interface Props {
 		rl: RunLogState;
-		/** Put the log in a window of its own; the panel in that window has no such button. */
-		onownwindow?: () => void;
+		/** In the shell's pane, whose header has the name; a window of its own has none. */
+		paned?: boolean;
 	}
-	let { rl, onownwindow }: Props = $props();
+	let { rl, paned = false }: Props = $props();
 
 	const native = hasNativeFiles();
 
@@ -158,7 +158,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the window's own keys) -->
 <section class="runlog" class:alone={rl.alone} data-testid="runlog" aria-label="Run log" onkeydown={onKey}>
 	<header class="bar">
-		<h2>Run Log</h2>
+		{#if !paned}<h2>Run Log</h2>{/if}
 		<div class="acts" role="toolbar" aria-label="Run log acts">
 			<button class="btn sm stop" data-testid="runlog-abort" disabled={!writable} onclick={() => act('abort')} title={tip('abort', 'Write a stop: the time is taken at the key')}>Abort</button>
 			{#each ACTS as [name, label, words] (name)}
@@ -181,9 +181,6 @@
 				<label class="scope" title="The whole log, or the test the day list shows"><input type="checkbox" bind:checked={exportWhole} /> Whole log</label>
 			{/if}
 			<button class="btn ghost sm" data-testid="runlog-export" disabled={!log} onclick={exportLog} title="Write the chosen view of the log to a file">Export</button>
-			<button class="btn ghost sm" data-testid="runlog-alone" onclick={() => (rl.alone = !rl.alone)} title="Show the workspace beside the log, or the log alone">{rl.alone ? 'Whole Window' : 'Log Only'}</button>
-			{#if onownwindow}<button class="btn ghost sm" data-testid="runlog-own-window" onclick={onownwindow} title="Open the run log in a window of its own, for a second monitor">Own Window</button>{/if}
-			<button class="btn ghost sm" onclick={() => rl.toggle()} title="Put the run log away; the log stays open">Hide</button>
 		</div>
 		{#if log?.status.test != null}
 			<div class="acts" role="toolbar" aria-label="Run log readings">
@@ -426,11 +423,6 @@
 		overflow: auto;
 		font-size: var(--rl-text);
 		background: var(--bg-1);
-		border-left: 1px solid var(--line-2);
-	}
-
-	.runlog.alone {
-		border-left: 0;
 	}
 
 	/* only the day gives way when the window is short; the rest keeps its height */
