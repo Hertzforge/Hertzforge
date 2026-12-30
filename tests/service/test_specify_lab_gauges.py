@@ -91,6 +91,19 @@ def test_a_gauge_the_lab_test_does_not_have_does_not_scale_its_matrix(lab):
     assert {round(each['level_db'], 6) for each in last(lab)['quality'][0]['against_the_lab_test']} == {0.0}
 
 
+def test_a_line_the_lab_test_has_no_power_at_gives_a_number_from_those_beside_it(lab):
+    """The record's power over the lab test's would be over nothing there; the line is left out of the
+    map, which is read between the two on either side."""
+    still = lab.truth.copy()
+    still[5] = 0.0
+    lab.add('Still', psd_of(FIELD_F, still, [*GAUGES, *CONTROLS]))
+    said = ask(lab, 'make_component_map', **{**MADE, **LAB, 'lab': 'Still', 'name': 'By Still'}).said
+    assert '1 line of Still inside its span has no level at the gauges' in said
+    field(lab, 'Alike')
+    got = matrix_of(mapped(lab, 'By Still', 'Alike'), len(CONTROLS))
+    assert np.isfinite(got).all() and np.real(np.einsum('kii->k', got))[5] > 0.0
+
+
 def test_the_interfaces_motions_are_the_rigid_body_of_the_lab_tests_points(lab):
     motions = made(lab, 'Motions', **LAB, give='interface', geometry='Bar')
     xyz = np.asarray(lab['Bar'].node_xyz)[[list(lab['Bar'].node_id).index(n) for n in (6, 23)]]

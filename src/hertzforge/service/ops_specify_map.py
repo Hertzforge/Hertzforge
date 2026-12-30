@@ -685,9 +685,14 @@ def _lab_gauges(project: Any, params: Mapping[str, Any], channels: Sequence[str]
     good = np.real(np.einsum('kii->k', s)) > 0.0
     if good.sum() < 2:
         return _Held(None, f'{name} has fewer than two lines with a level at the gauges')
+    whole = np.flatnonzero(good)
+    holes = int(whole[-1] - whole[0] + 1 - whole.size)
+    notes = [*lab.notes, *([(
+        f'{count_of(holes, "line")} of {name} inside its span {"has" if holes == 1 else "have"} no level at '
+        'the gauges, and the lab test is read across there')] if holes else [])]
     return _Held(cm.LabAt(lab.matrix.f[good], lab.gauges, s[good], lab.points, at[good], name,
                           tuple(_runs_behind(project, name)), _simulated(project, name)),
-                 '', lab.interface, lab.point, lab.notes)
+                 '', lab.interface, lab.point, tuple(notes))
 
 
 def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs, lab: _Held) -> list[str]:
