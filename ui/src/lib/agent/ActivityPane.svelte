@@ -75,6 +75,13 @@
 		grid-template-rows: minmax(0, 1fr);
 	}
 
+	/* the room a run screen has is what the pane leaves of the workspace, so its width rules ask that */
+	:global(:has(> aside[data-pane='agent']) > :not(aside)) {
+		container: workspace / inline-size;
+		/* what runs past its side is cut there, and not under the pane: a Stop cut off is then seen to be (`endsSeen`) */
+		overflow: clip;
+	}
+
 	:global(aside[data-pane='agent']) {
 		max-width: 100%;
 	}

@@ -24,6 +24,7 @@
 	import ProjectFormBox from '$lib/project/ProjectFormBox.svelte';
 	import Console from './Console.svelte';
 	import Rail from './Rail.svelte';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import RequestWaits from '$lib/agent/RequestWaits.svelte';
 	import Pane from './pane/Pane.svelte';
 	import { MENU_ICONS, PANES, panes, STRIP, WORK_LEAST, WORK_LEAST_HIGH } from './pane/panes.svelte';
@@ -213,14 +214,14 @@
 {#if app.config.popout}
 	<DisplayWindow {app} />
 {:else if app.config.embed}
-	<div class="embedded"><RequestWaits {app} /><div class="framed"><Acquire {app} /></div></div>
+	<div class="embedded"><AgentGate seat={app.acquire.agentSeat}><RequestWaits {app} /></AgentGate><div class="framed"><Acquire {app} /></div></div>
 {:else}
 <div class="shell">
 	<div class="head">
 		<button class="skip btn sm" data-testid="skip-link" onclick={toWorkspace}>Skip to the Workspace</button>
 		<TopBar {app} />
 		<FrameNotices {app} />
-		<RequestWaits {app} />
+		<AgentGate seat={app.acquire.agentSeat}><RequestWaits {app} /></AgentGate>
 	</div>
 	{#if app.landing.shown}
 	<div class="first" role="main" tabindex="-1" aria-label="Open a Project" bind:this={work}><Landing {app} /></div>

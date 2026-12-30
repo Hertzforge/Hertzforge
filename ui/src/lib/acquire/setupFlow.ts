@@ -93,10 +93,12 @@ export const standing = (tabs: FlowTab[], startNeeds: number, missing: string | 
 export function flowNoteOf(h: FlowHost, tabs: FlowTab[], station: FlowStation | null, hold: string | null, liveNote = 'The run is live; the setup is locked until it ends.', missing: string | null = null): FlowNote {
 	if (h.isLive) return { tone: 'info', text: liveNote };
 	if (!h.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
-	if (hold) return { tone: 'warn', text: hold };
+	// the errors come first; what holds Start beside them is named with them
+	if (hold) return { tone: 'warn', text: h.startNeeds?.length && hold === errorsFirst(tabs) ? `${hold} ${startWaits(h.startNeeds)}` : hold };
 	if (h.setupStatus === 'applied') {
 		const waits = errorsFirst(tabs) ?? startHold(h);
-		const needs = errorsFirst(tabs) ? [] : (h.startNeeds ?? []);
+		const needs = h.startNeeds ?? [];
+		if (waits && waits === errorsFirst(tabs)) return { tone: 'warn', text: `The service holds this setup. ${needs.length ? `${waits} ${startWaits(needs)}` : `Start waits: ${waits}`}` };
 		if (waits) return { tone: 'warn', text: `The service holds this setup. ${startWaits(needs.length > 1 ? needs : [waits])}` };
 		if (missing) return { tone: 'warn', text: readyNote(tabs, missing) };
 		return opensNew(h) ? { tone: 'pass', text: 'The service holds this setup. Proceed to Run opens a new run; Run, above, shows the last one until then.' } : { tone: 'pass', text: 'The service holds this setup.' };

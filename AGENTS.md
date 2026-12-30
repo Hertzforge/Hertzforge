@@ -126,7 +126,7 @@ These hold for new and changed screens. A screen that differs is brought to them
 2. Every side column and bottom pane is `Pane.svelte`, with a row in `PANES`. It folds by an arrow toward its edge to a strip with its name, sizes by its edge from the pointer and the keyboard, and keeps its state in the one stored record.
 3. Nothing has a Hide, Show, More or Less button of its own. A card is `FoldCard.svelte`, a section is `Section.svelte` or `details`, a row opens with `RowArrow.svelte`. The words are Fold and Open.
 4. An X never folds and an arrow never discards.
-5. Stop and Abort are never in anything that folds away without leaving them in sight, and the keys that abort work from anywhere.
+5. With a run live, a Stop and an Abort can be seen and pressed whatever is folded, sized or opened, and the keys that abort work from anywhere. A new thing that can cover a run screen goes in the list of `tools/e2e-sim/reach_mock.mjs`.
 6. A screen lays itself out by the room it has (`@container workspace`), never by the window's width.
 7. Anything a workspace makes goes into the project. One click in the tree selects and a double-click opens, in every workspace.
 8. A project's name, article, operator and units are asked for in one form, `ProjectForm.svelte`, and nothing is asked over a live run.
