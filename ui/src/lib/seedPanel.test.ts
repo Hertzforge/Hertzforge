@@ -124,7 +124,8 @@ describe('the seed panel', () => {
 
 	it('has the width of the section on every test, over it and never in the summary beside it', () => {
 		const screens = ['mimo/MimoRandom', 'mimomixed/MimoMixed', 'mimoshock/MimoShock', 'mimosine/MimoSine', 'mimotwr/MimoTwr', 'twr/Twr', 'explorer/Explorer', 'playback/Playback', 'recorder/Recorder', 'modal_test/ModalTest', 'modelfinder/ModelFinder', 'mixed/Mixed', 'sine/Sine', 'shock/Shock', 'srs/Srs'];
-		for (const each of screens) expect(read(`${each}Screen.svelte`), each).toMatch(/\{#snippet files\(\)\}\s*<SetupFileBar [^>]*\/>\s*\{\/snippet\}[\s\S]*\n\t\{files\}\n/);
+		// the Model Finder's word on where it may not run stands over the bar, above every section too
+		for (const each of screens) expect(read(`${each}Screen.svelte`), each).toMatch(/\{#snippet files\(\)\}\s*(?:<!--[^>]*-->\s*<div class="side">\s*<FinderHere [\s\S]*?\/>\s*)?<SetupFileBar [^>]*\/>\s*(?:<\/div>\s*)?\{\/snippet\}[\s\S]*\n\t\{files\}\n/);
 		const screen = read('RandomScreen.svelte');
 		expect(screen.indexOf('<SetupFileBar')).toBeGreaterThan(-1);
 		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="stack">'));
