@@ -11,8 +11,8 @@
 // host fixture (built first when it is missing), else the Sine servo law file. The run takes a few
 // minutes. Not part of `npm test`.
 //
-// 1. The chooser offers Sine; its screen opens on Setup, and the screen takes control. The SIM
-//    badge is checked at every step: a simulated run never shows LIVE.
+// 1. The chooser offers Sine; its screen opens on Setup, and the screen takes control. The
+//    station sign is checked at every step: a simulated run never shows LIVE.
 // 2. Limits: the drive ceiling and abort, which have no default.
 // 3. Profile: rows pasted as text are read by the service; it draws the profile, its velocity and
 //    its displacement, a computation and never a measurement, with the kinematics; a sweep of 50
@@ -34,10 +34,11 @@
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -61,18 +62,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -89,19 +78,6 @@ function start(name, cmd, argv, opts = {}) {
 	return { child, log };
 }
 
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
-}
-
 // ---- checks -----------------------------------------------------------------------------------
 const results = [];
 function check(name, ok, detail = '') {
@@ -114,17 +90,7 @@ const tid = (page, id) => page.locator(`[data-testid="${id}"]`).first();
 const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
 const attr = (page, id, name) => tid(page, id).getAttribute(name);
 const until = (page, what, fn, ms) => waitFor(what, () => fn(page), ms);
-const shots = [];
-
-async function shot(page, name) {
-	const file = path.join(SHOTS, `${PREFIX}_${name}.png`);
-	await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-	await page.waitForTimeout(400);
-	await page.screenshot({ path: file });
-	const kb = Math.round(fs.statSync(file).size / 1024);
-	shots.push({ file, kb });
-	console.log(`      screenshot ${file} (${kb} kB)`);
-}
+const { shot, shots } = screenshots(SHOTS, PREFIX);
 
 async function fill(locator, value) {
 	await locator.fill(String(value));

@@ -2,7 +2,7 @@
 amplitude up.
 
 A sine sweep specification has three dimensions: each tone is a path
-through time and frequency with an amplitude along it, and its warning
+through time and frequency with an amplitude along it, and its alarm
 and abort limits follow the same path above and below. Drawn as
 amplitude against frequency the timing is lost (which tones overlap,
 which cross, which are done before the others begin), so the
@@ -37,7 +37,7 @@ def _edges(values: np.ndarray) -> np.ndarray:
 def sine_stage(spec: Any, levels: list[Any], tone: str, dofs: list[str] | None = None,
                title: str = '', lines: int = LINES) -> dict[str, Any] | None:
     """The stage of one `tone` at each control DOF in `dofs` (every DOF
-    when None): the tone's target with its warning and abort limits as
+    when None): the tone's target with its alarm and abort limits as
     curves and as the translucent zones the flat comparison shades, and
     each extracted level of the tone as its own path, placed in time by
     its own clock aligned to the tone's start, with a rectangle where a

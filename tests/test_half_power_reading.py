@@ -57,3 +57,20 @@ def test_a_peak_whose_curve_ends_before_its_crossing_is_said():
 def test_a_band_upside_down_is_refused():
     with pytest.raises(FigureError, match='its top is above its bottom'):
         reading_views('project.half_power', {'FRF': _frf()}, source='FRF', low=500.0, high=300.0)
+
+
+@pytest.mark.parametrize('band', [{}, {'low': 100.0, 'high': 300.0}])
+@pytest.mark.parametrize('value, reason', [(np.nan, 'has no finite value'),
+                                           (0.0, 'is zero at every line')])
+def test_a_record_with_no_peak_is_refused_with_its_cause(value, reason, band):
+    dead = _frf()
+    dead.ordinate[0] = value
+    with pytest.raises(FigureError, match=rf'FRF, 2Z\+ {reason}'):
+        reading_views('project.half_power', {'FRF': dead}, source='FRF', **band)
+
+
+def test_a_band_over_lines_that_are_zero_is_refused():
+    part = _frf()
+    part.ordinate[0, part.abscissa > 500.0] = 0.0
+    with pytest.raises(FigureError, match='is zero at .* no peak to read there'):
+        reading_views('project.half_power', {'FRF': part}, source='FRF', low=600.0, high=900.0)

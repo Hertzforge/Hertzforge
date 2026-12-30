@@ -394,7 +394,7 @@ def test_realizability_reads_a_cpsd(validate):
         run(project, 'project.realizability', data='Specification')
 
 
-def test_an_optional_object_param_takes_none_or_a_tracked_level(validate):
+def test_an_optional_object_param_takes_none_or_a_tracked_level():
     """Sweep Rate's tracked level is optional: '' runs without one, and one
     named reads a Q off it at each mode on each of its channels."""
     from .test_sine_shock import _sweep

@@ -14,8 +14,9 @@ from pathlib import Path
 import jsonschema
 import numpy as np
 import pytest
+from pictures import chrome
 from test_element_shapes import _cells
-from test_record_stress import _chrome, _pixels
+from test_record_stress import _pixels
 
 import hertzforge as hz
 from hertzforge.core import element_shapes as es
@@ -246,7 +247,7 @@ def test_the_still_command_takes_a_stress(model, tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(_chrome() is None, reason='needs Chrome')
+@pytest.mark.skipif(chrome() is None, reason='needs Chrome')
 @pytest.mark.parametrize('compared', [False, True])
 def test_a_still_keeps_its_model_out_from_under_the_legend(model, tmp_path, compared):
     """A bar drawn from the bottom left corner to the top right runs under the legend, so it is

@@ -163,7 +163,7 @@ def _static(state, stage):
                      for node in stage['node_ids']])
 
 
-def test_picked_whole_the_response_at_0_hz_is_the_whole_models_static_deflection(validate):
+def test_picked_whole_the_response_at_0_hz_is_the_whole_models_static_deflection():
     state, modal, count = _driven_state()
     note, stage, shape = _at_0_hz(state, modal, {})
     truth = _static(state, stage)

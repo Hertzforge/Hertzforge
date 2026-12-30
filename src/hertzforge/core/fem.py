@@ -219,6 +219,28 @@ RIGID_ENERGY = (1e-17, 1e-15)
 #: modes of one modal mass, that is a mode's own: a thousandth in frequency.
 NEXT_MODE_SHARE = 1e-6
 
+#: The dense solver's round-off is a share of the largest eigenvalue, 1e-16 of
+#: it, spread over every mode. The modes whose eigenvalues are within this many
+#: times that round-off may hold a part in 1e6 of one another, and are looked
+#: at again through the elements (`Model._separated`). In a sheet of solids
+#: 1/3000 as thick as it is wide the round-off is larger than the first
+#: bending eigenvalue itself (2026-12-29).
+MIXING_REACH = 1e6
+
+#: a part in 1e6 of a mode, squared, is what it leaves of its energy in
+#: another: the least share of the highest of those modes' that is a mode's own
+MIXING_TRACE = 1e-11
+
+#: the share of one mode in another past which the two are separated again
+MIXED_MODES = 1e-4
+
+#: The least share of its terms an element's strain energy may be, its rigid
+#: motion taken off, and still have digits: the terms are right to 1e-16, so
+#: the energy is within a percent here. Bricks 1250 times as wide as they are
+#: thick bend with 2e-13 and give the frequency to 1e-4; at 3750 times it is
+#: 2e-15, and some of the bending modes were read as 0 Hz (2026-12-29).
+RESOLVED_ENERGY = 1e-14
+
 #: how small one kind of a mode's motion is, against the other across the
 #: model's reach, to be the solver's trace rather than motion
 #: (`Model._strains_no_element`)
@@ -637,7 +659,7 @@ class Section:
         iy = (width * height ** 3 - inner_w * inner_h ** 3) / 12.0
         iz = (width ** 3 * height - inner_w ** 3 * inner_h) / 12.0
         # Bredt's thin-wall formula, J = 4 A_m^2 t / s: A_m the area inside
-        # the wall's centreline, s that centreline's length
+        # the wall's centerline, s that centerline's length
         mean_w, mean_h = width - wall, height - wall
         j = 4.0 * (mean_w * mean_h) ** 2 * wall / (2.0 * (mean_w + mean_h))
         return cls(name, area, iy, iz, j, 'rectangular tube',
@@ -1098,6 +1120,14 @@ def connected_pieces(neighbors: dict[int, set[int]]) -> list[list[int]]:
             stack.extend(neighbors[node] - seen)
         found.append(sorted(piece))
     return sorted(found, key=len, reverse=True)
+
+
+def _not_factored(stiffness: Any, mass: Any, failure: RuntimeError) -> ValueError:
+    """The refusal of a model the sparse solver could not factor."""
+    empty = int(np.count_nonzero((mass.diagonal() <= 0.0) & (stiffness.diagonal() <= 0.0)))
+    cause = (f'degrees of freedom with neither mass nor stiffness ({empty} of them)' if empty
+             else 'a part nothing holds together, or solid elements too thin for their width')
+    return ValueError(f'the model could not be factored: {cause}: {failure}')
 
 
 def polish_modes(stiffness: Any, mass: Any, sigma: float, vectors: np.ndarray,
@@ -2778,7 +2808,10 @@ class Model:
         (`add_ground`), nodes nothing touches (`loose_nodes`) and rotations
         nothing acts on (`dangling_rotations`, `idle_lead_rotations`) are held
         as well. A mode that strains no element (`ZERO_ENERGY`) is given a
-        frequency of exactly 0 Hz.
+        frequency of exactly 0 Hz. Modes that round-off has mixed with one
+        another, as in a very thin sheet of solid elements, are separated by
+        the strain energy of the elements, and a model whose elements are too
+        thin for that energy to have any digits is refused with a ValueError.
 
         There are two solvers, giving one answer. The dense solver, for a model
         of up to `SPARSE_ABOVE` degrees of freedom, solves the symmetric
@@ -2857,8 +2890,9 @@ class Model:
         if solver not in ('auto', 'dense', 'sparse'):
             raise ValueError(f'{solver!r} is not a solver: auto, dense, sparse')
         ticker = Ticker(progress)
-        if solver == 'sparse' or (solver == 'auto'
-                                  and self.num_dof > SPARSE_ABOVE):
+        whole = solver == 'dense' or (solver == 'auto'
+                                      and self.num_dof <= SPARSE_ABOVE)
+        if not whole:
             with blas_threads():
                 eigenvalues, full, stiffness, residuals = self._sparse_modes(
                     fixed, maximum_frequency, num_modes, ticker)
@@ -2867,6 +2901,8 @@ class Model:
             residuals = None
         if ticker.total:
             ticker.tick(ticker.total - ticker.done)
+        eigenvalues, full = self._separated(eigenvalues, full, stiffness,
+                                            whole=whole)
         # a rigid-body eigenvalue is zero plus round-off, and comes out
         # either side of it; the negative ones are not oscillations
         frequency = np.sqrt(np.clip(eigenvalues, 0.0, None)) / (2.0 * np.pi)
@@ -3003,6 +3039,69 @@ class Model:
                              'the first elastic mode is too near 0 Hz for this solve')
         return self._in_displacement_frames(np.asarray(transform @ (scale @ deflection)))
 
+    def _separated(self, eigenvalues: np.ndarray, shapes: np.ndarray,
+                   stiffness: np.ndarray, whole: bool) -> tuple[np.ndarray, np.ndarray]:
+        """The modes (eigenvalues, and shapes one a column at every degree of
+        freedom) with the lowest ones separated from one another where
+        round-off had mixed them; as they came where it had not. `whole` says
+        they are every mode, from the dense solver.
+
+        Two round-offs mix modes. The dense eigensolution's is a share of the
+        largest eigenvalue, and the product of the stiffness with a nearly
+        rigid motion leaves a share of the stiffness. Either may pass the
+        first bending eigenvalue of a very thin sheet, and then a rigid mode
+        and a bending one come out as two mixtures, at frequencies that belong
+        to neither. The modes together still span the right motions, so they
+        are projected on the stiffness once more, with that projection summed
+        from the elements, each one's rigid motion taken off first
+        (`_projected_stiffness`), which has neither round-off.
+        """
+        # The sparse solver was the first thought for the dense one's trouble
+        # (2026-12-29): it cannot give every mode, and its own products put a
+        # sheet at 1/10,000 6 % off.
+        if whole:
+            order = np.argsort(eigenvalues, kind='stable')
+            round_off = np.finfo(float).eps * float(np.abs(eigenvalues).max())
+            # and one past the reach, which is elastic whatever the rest are
+            count = int((eigenvalues <= MIXING_REACH * round_off).sum()) + 1
+            low = order[:count]
+        else:
+            quiet = _strains_nothing(shapes, stiffness)
+            if not (quiet & ~self._rigid(shapes, stiffness, eigenvalues)).any():
+                return eigenvalues, shapes
+            low = np.flatnonzero(quiet)
+        projected = self._projected_stiffness(shapes[:, low])
+        values, turn = np.linalg.eigh(projected)
+        # the softest mode that strains something, however soft: under this
+        # are only traces of the modes past the reach
+        elastic = values[values > MIXING_TRACE * values[-1]].min()
+        own = np.diag(projected)
+        size = np.maximum(np.abs(own), elastic)
+        error = np.abs(projected - np.diag(eigenvalues[low]))
+        if (error <= MIXED_MODES * np.maximum(size[:, None], size)).all():
+            return eigenvalues, shapes
+        eigenvalues, shapes = eigenvalues.copy(), shapes.copy()
+        shapes[:, low] = shapes[:, low] @ turn
+        # each mode's own energy, not eigh's value, whose round-off is a share
+        # of the largest of these
+        eigenvalues[low] = np.diag(self._projected_stiffness(shapes[:, low]))
+        return eigenvalues, shapes
+
+    def _projected_stiffness(self, shapes: np.ndarray) -> np.ndarray:
+        """shapes^T K shapes, summed over the elements with each one's own
+        rigid motion taken off (`_without_rigid_motion`), so a motion that is
+        nearly rigid leaves no round-off in it."""
+        positions = np.array([self._nodes[node] for node in self.node_ids], dtype=np.float64)
+        total = np.zeros((shapes.shape[1],) * 2)
+        for rows, k, _m in self._batches():
+            if k is None:
+                continue
+            phi = shapes[rows]
+            bent, free = _without_rigid_motion(phi, k, rows, positions)
+            for motion, own in ((bent, k[free]), (phi[~free], k[~free])):
+                total += np.einsum('erc,erd->cd', motion, own @ motion, optimize=True)
+        return (total + total.T) / 2.0
+
     def _rigid(self, shapes: np.ndarray, stiffness: np.ndarray,
                eigenvalues: np.ndarray) -> np.ndarray:
         """Which of these mass-normalized modes, one a column at every degree
@@ -3013,13 +3112,19 @@ class Model:
         (`_strains_no_element`): a soft suspension's bounce strains only
         its springs, a part in 1e13 of a stiff board's sum (2026-10-26),
         and a very thin sheet of solids bends with as little (2026-12-28,
-        `RIGID_ENERGY`).
+        `RIGID_ENERGY`). Raises ValueError where the elements are too thin
+        for that energy to say (`RESOLVED_ENERGY`).
         """
         still = _strains_nothing(shapes, stiffness)
         if not still.any():
             return still
         maybe = np.flatnonzero(still)
-        quiet, energy, share = self._strains_no_element(shapes[:, maybe])
+        quiet, energy, share, digits = self._strains_no_element(shapes[:, maybe])
+        if (digits < RESOLVED_ENERGY).any():
+            raise ValueError(
+                'the lowest modes cannot be told from rigid body motion: the solid '
+                'elements are too thin for their width. Use plate elements for the '
+                'thin parts, or smaller elements')
         still[maybe] = quiet
         above = np.delete(eigenvalues, maybe)
         following = float(above.min()) if len(above) else None
@@ -3034,7 +3139,7 @@ class Model:
         return still
 
     def _strains_no_element(self, shapes: np.ndarray
-                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Which of these modes (one per column, at every degree of
         freedom) strain no element: in each element, the energy is under
         `ZERO_ELEMENT_ENERGY` of what that element would hold moved by
@@ -3053,8 +3158,9 @@ class Model:
         sheet of solids, where every element strains by less than either
         limit. So the elements' energy is summed again with each one's
         own rigid motion taken off, which leaves no round-off to hide in,
-        and is returned too, as it is and over the sum with every
-        cancellation removed. An element that resists a rigid motion (a
+        and is returned too: as it is, over the mode's sum with every
+        cancellation removed, and over that sum of its own (1 for a motion
+        with no such energy), which says how many digits it has. An element that resists a rigid motion (a
         spring to ground, a slightly warped quadrilateral) is left out of
         that sum and judged by its own share alone.
         """
@@ -3075,6 +3181,7 @@ class Model:
         positions = np.array([self._nodes[node] for node in self.node_ids], dtype=np.float64)
         worst = np.zeros(shapes.shape[1])
         strained = np.zeros(shapes.shape[1])
+        terms = np.zeros(shapes.shape[1])
         magnitude = np.zeros(shapes.shape[1])
         for rows, k, _m in self._batches():
             if k is None:
@@ -3088,11 +3195,14 @@ class Model:
             worst = np.maximum(worst, ratio.max(axis=0))
             bent, free = _without_rigid_motion(phi, k, rows, positions)
             strained += np.einsum('erc,ers,esc->c', bent, k[free], bent, optimize=True)
+            size = np.abs(bent)
+            terms += np.einsum('erc,ers,esc->c', size, np.abs(k[free]), size, optimize=True)
             size = np.abs(phi)
             magnitude += np.einsum('erc,ers,esc->c', size, np.abs(k), size, optimize=True)
         with np.errstate(divide='ignore', invalid='ignore'):
             share = np.nan_to_num(strained / magnitude, nan=0.0)
-        return worst < ZERO_ELEMENT_ENERGY, strained, share
+            digits = np.nan_to_num(np.abs(strained) / terms, nan=1.0)
+        return worst < ZERO_ELEMENT_ENERGY, strained, share, digits
 
     def _in_displacement_frames(self, full):
         """`full` (six rows per node in `dof_strings` order, a column per
@@ -3328,13 +3438,7 @@ class Model:
                                          stiffness, maximum_frequency, num_modes,
                                          refused, eigen)
         except RuntimeError as failure:
-            empty = np.flatnonzero((reduced_m.diagonal() <= 0.0)
-                                   & (reduced_k.diagonal() <= 0.0))
-            raise ValueError(
-                'the model could not be factored: degrees of freedom '
-                'with neither mass nor stiffness'
-                + (f' ({len(empty)} of them)' if len(empty) else '')
-                + f' — {failure}') from None
+            raise _not_factored(reduced_k, reduced_m, failure) from None
         # the iterations' solves count against the eigen share
         ticker = eigen
 
@@ -3379,13 +3483,7 @@ class Model:
                     ticker.extend_to(EIGEN_SOLVES_PER_MODE * count)
                 eigenvalues, vectors = nearest(count)
             except RuntimeError as failure:
-                empty = np.flatnonzero((reduced_m.diagonal() <= 0.0)
-                                       & (reduced_k.diagonal() <= 0.0))
-                raise ValueError(
-                    'the model could not be factored: degrees of freedom '
-                    'with neither mass nor stiffness'
-                    + (f' ({len(empty)} of them)' if len(empty) else '')
-                    + f' — {failure}') from None
+                raise _not_factored(reduced_k, reduced_m, failure) from None
             # the wanted modes, not the guard, have to reach the limit:
             # the guard is what keeps the last of them clean, and a
             # guard mode is never the answer to "every mode up to"

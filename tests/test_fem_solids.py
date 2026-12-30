@@ -23,6 +23,7 @@ from test_fem import ALUMINUM
 from hertzforge.core import fem
 from hertzforge.core.fem import (
     GroupProperties,
+    Material,
     Model,
     Section,
     _hex_matrices,
@@ -305,8 +306,7 @@ def _thin_sheet(kind, thickness, across=8):
 @pytest.mark.parametrize('kind, thickness, solver', [
     ('tet10', 1e-3, 'dense'), ('tet10', 1e-3, 'sparse'),
     ('hex', 3e-4, 'dense'), ('hex', 3e-4, 'sparse'),
-    # past what the dense solve can resolve
-    ('hex', 1e-4, 'sparse')])
+    ('hex', 1e-4, 'dense'), ('hex', 1e-4, 'sparse')])
 def test_a_very_thin_sheet_of_solids_keeps_its_bending_modes(kind, thickness, solver):
     """Its bending is a part in 1e13 of the stiffness its elements hold
     moved whole, and its first modes were given as 0 Hz. Six are rigid,
@@ -317,6 +317,114 @@ def test_a_very_thin_sheet_of_solids_keeps_its_bending_modes(kind, thickness, so
     # a coarse mesh stiffens as it thins, so the scaling is loose
     ratio = thin[6:] / thick[6:] / (thickness / 3e-3)
     assert np.all((ratio > 0.9) & (ratio < 1.6)), ratio
+
+
+@pytest.mark.parametrize('solver', ['dense', 'sparse'])
+@pytest.mark.parametrize('thickness', [1 / 3000, 1 / 10000])
+@pytest.mark.parametrize('kind, across', [('hex', 8), ('tet10', 4)])
+def test_a_very_thin_sheets_modes_are_not_mixed_by_round_off(kind, across, thickness, solver):
+    """A sheet's bending frequencies are in proportion to its thickness, so
+    the same mesh ten or more times thicker gives them. The solver's
+    round-off passes the first of them here, and had mixed the bending modes
+    with the rigid ones: a rigid mode at 0.3 Hz, and the first bending mode
+    4 % low or worse."""
+    known = _thin_sheet(kind, 1 / 300, across).eigensolution(num_modes=10, solver='dense')
+    model = _thin_sheet(kind, thickness, across)
+    try:
+        modes = model.eigensolution(num_modes=10, solver=solver)
+    except ValueError as refusal:
+        # SuperLU, on a machine with no other factorization, cannot factor
+        # the thinnest sheet, and says so
+        assert solver == 'sparse' and 'elements too thin' in str(refusal)
+        return
+    assert int(np.sum(modes.frequency == 0.0)) == 6
+    assert modes.frequency[6:] == pytest.approx(known.frequency[6:] * 300 * thickness, rel=2e-3)
+    # the first three, which are apart from their neighbors, as shapes too
+    up = [k for k, dof in enumerate(modes.coordinate) if str(dof).endswith('Z+')
+          and 'R' not in str(dof)]
+    for mode in (6, 7, 8):
+        a, b = modes.shape_matrix[mode, up], known.shape_matrix[mode, up]
+        assert (a @ b) ** 2 / ((a @ a) * (b @ b)) > 0.99999
+
+
+def test_a_very_thin_sheet_solved_whole_keeps_every_mode():
+    """Separating the lowest modes leaves the set whole and mass-normal."""
+    model = _thin_sheet('tet10', 1 / 10000, 4)
+    modes = model.eigensolution()
+    mass, _stiffness = model.matrices()
+    product = modes.shape_matrix @ mass @ modes.shape_matrix.T
+    assert modes.num_shapes == 3 * len(model.node_ids)
+    assert np.abs(product - np.eye(modes.num_shapes)).max() < 1e-9
+
+
+@pytest.mark.parametrize('solver', ['dense', 'sparse'])
+def test_a_sheet_too_thin_for_its_solids_to_resolve_is_refused(solver):
+    """At 1/30,000 the elements' own stiffness holds no digit of the
+    bending, and bending modes were given as 0 Hz."""
+    with pytest.raises(ValueError, match='too thin for their width'):
+        _thin_sheet('hex', 1 / 30000).eigensolution(num_modes=10, solver=solver)
+
+
+@pytest.mark.parametrize('solver', ['dense', 'sparse'])
+@pytest.mark.parametrize('kind, across, thickness, bounce', [
+    ('hex', 8, 1 / 100, 1.7), ('hex', 8, 1 / 1000, 0.17), ('hex', 8, 1 / 1000, 0.017),
+    ('hex', 8, 1 / 3000, 0.055), ('tet10', 4, 1 / 1000, 0.17), ('tet10', 4, 1 / 3000, 0.055),
+    # 1/2000 of the sheet's first bending frequency
+    ('tet10', 4, 1 / 100, 0.017)])
+def test_a_thin_sheets_soft_suspension_is_not_called_rigid(kind, across, thickness, bounce, solver):
+    """On a soft vertical spring at each corner a sheet slides and turns at
+    0 Hz, bounces at the root of the springs over the mass, and rocks at the
+    root of three times that."""
+    model = _thin_sheet(kind, thickness, across)
+    corners = [n for n in model.node_ids
+               if model._nodes[n][2] == 0.0 and set(model._nodes[n][:2]) <= {0.0, 1.0}]
+    assert len(corners) == 4
+    for node in corners:
+        model.add_spring(f'{node}Z+', None, model.total_mass * (2 * np.pi * bounce) ** 2 / 4)
+    frequency = model.eigensolution(num_modes=8, solver=solver).frequency
+    assert np.array_equal(frequency[:3], np.zeros(3))
+    # the sheet's own bending lowers them by its share, under half a percent
+    assert frequency[3:6] == pytest.approx(bounce * np.sqrt([1.0, 3.0, 3.0]), rel=5e-3)
+
+
+def _block_with_a_flap(thickness):
+    """A free block, 0.2 x 0.5 x 0.1 m, with a sheet 0.5 m square standing
+    out from its lower edge, all of bricks that share their nodes. The block
+    is a thousand times denser, so that it stays still."""
+    dense = Material('dense', ALUMINUM.youngs_modulus, 1000 * ALUMINUM.density,
+                     ALUMINUM.poissons_ratio)
+    model = Model()
+    x = np.concatenate([np.linspace(0.0, 0.2, 3), np.linspace(0.2, 0.7, 9)[1:]])
+    y, z = np.linspace(0.0, 0.5, 9), (0.0, thickness, 0.05, 0.1)
+    cells = [(i, j, k) for i in range(10) for j in range(8) for k in range(3) if i < 2 or k == 0]
+    node = {}
+    for i, j, k in cells:
+        corners = [(i + a, j + b, k + c) for c in (0, 1) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        for at in corners:
+            if at not in node:
+                node[at] = len(node) + 1
+                model.add_node(node[at], x[at[0]], y[at[1]], z[at[2]])
+        model.add_solid([node[at] for at in corners], dense if i < 2 else ALUMINUM)
+    return model
+
+
+@pytest.mark.parametrize('solver', ['dense', 'sparse'])
+@pytest.mark.parametrize('thickness', [1 / 3000, 1 / 6000])
+def test_a_thin_flap_on_a_thick_block_keeps_its_modes(thickness, solver):
+    """A free assembly of thin solids beside thick ones: the block stays
+    still, so the flap's modes are in proportion to its thickness."""
+    known = _block_with_a_flap(1 / 1000).eigensolution(num_modes=10, solver='dense')
+    modes = _block_with_a_flap(thickness).eigensolution(num_modes=10, solver=solver)
+    assert int(np.sum(modes.frequency == 0.0)) == 6
+    assert modes.frequency[6:] == pytest.approx(known.frequency[6:] * 1000 * thickness, rel=2e-3)
+
+
+@pytest.mark.parametrize('kind', ['hex', 'tet10'])
+def test_modes_that_are_not_mixed_are_left_as_solved(kind):
+    model = _thin_sheet(kind, 0.02, 4)
+    eigenvalues, shapes, stiffness = model._dense_modes(())
+    after, turned = model._separated(eigenvalues, shapes, stiffness, whole=True)
+    assert after is eigenvalues and turned is shapes
 
 
 def test_a_very_thin_sheets_static_deflection_holds_its_first_modes():

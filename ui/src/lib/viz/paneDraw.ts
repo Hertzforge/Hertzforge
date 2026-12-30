@@ -1,5 +1,5 @@
 /**
- * Canvas drawing for what a line pane puts over its curves: markers along a line, labelled
+ * Canvas drawing for what a line pane puts over its curves: markers along a line, labeled
  * lines and points, and boxes of text (the legend, a readout, a note) for an exported image.
  * Sizes are given in CSS pixels and scaled by `dpr` here.
  */
@@ -7,7 +7,7 @@
 import type { Corner } from './paneOptions';
 import type { MarkerShape } from './roles';
 
-/** A marker centred at (x, y), canvas pixels, `r` its half-size in canvas pixels; with `filled`, over the context's fill. */
+/** A marker centered at (x, y), canvas pixels, `r` its half-size in canvas pixels; with `filled`, over the context's fill. */
 export function drawMarker(ctx: CanvasRenderingContext2D, shape: MarkerShape, x: number, y: number, r: number, filled = false): void {
 	ctx.beginPath();
 	switch (shape) {
@@ -41,7 +41,7 @@ export function drawMarker(ctx: CanvasRenderingContext2D, shape: MarkerShape, x:
 	ctx.stroke();
 }
 
-/** An SVG path for a marker centred at (cx, cy), for a legend swatch. */
+/** An SVG path for a marker centered at (cx, cy), for a legend swatch. */
 export function markerSvgPath(shape: MarkerShape, cx: number, cy: number, r: number): string {
 	switch (shape) {
 		case 'circle':

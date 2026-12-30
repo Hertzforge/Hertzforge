@@ -364,7 +364,7 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
         unit force at the reference its description names. Each FRF then
         gains it, turned into the modal FRFs' quantity: G in
         displacement, i omega G in velocity, -omega^2 G in acceleration.
-        Not read at a strain channel.
+        Refused with a strain channel.
 
     Returns
     -------

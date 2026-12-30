@@ -3,7 +3,7 @@ object is hashed once in a reading, however many stages and findings ask what it
 
 from __future__ import annotations
 
-import time
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -79,16 +79,13 @@ def test_an_object_edited_between_two_readings_is_read_again():
     assert 'S1 was changed' in str(stages(project, STAGES))
 
 
-def test_the_stages_of_an_issue_are_reread_in_little_more_than_its_content_is():
-    project = _issued(12, 2 ** 19)
-
-    def best(run, times=3):
-        took = []
-        for _ in range(times):
-            start = time.process_time()
-            run()
-            took.append(time.process_time() - start)
-        return min(took)
-
-    once = best(lambda: [content_hash(obj) for obj in project.values()])
-    assert best(lambda: stages(project, STAGES)) < 2.0 * once + 0.2
+def test_the_stages_of_an_issue_are_reread_without_a_copy_of_a_record():
+    project = _issued(4, 2 ** 18)
+    environment.HASHES._held.clear()
+    tracemalloc.start()
+    try:
+        stages(project, STAGES)
+        _held, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 0.5 * project['S1'].ordinate.nbytes

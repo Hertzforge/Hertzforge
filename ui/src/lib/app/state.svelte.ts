@@ -11,7 +11,7 @@ import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
-import { syncWithRetry } from '$lib/acquire/syncRetry';
+import { syncWithRetry, type Syncable } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
@@ -66,7 +66,6 @@ import { openerMock, shareMock } from '$lib/protocol/mock/shared';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
 	Catalog,
-	DisplayEvent,
 	OperationDescriptor,
 	OpResult,
 	ParamDescriptor,
@@ -80,9 +79,6 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	ReportEditor,
 	ReportPageData,
 	ReportTemplates,
-	RunState,
-	SimProfile,
-	SimStateResult,
 	TableEdit,
 	TableView,
 	View,
@@ -1563,7 +1559,6 @@ const PART_DELETES: Record<string, { op: string; param: string; words: string }>
 	mate: { op: 'project.delete_mated_surfaces', param: 'mates', words: 'mated surface' }
 };
 
-
 /** A setting of a time history that its own plot draws: `project.show`'s pref for it, and the request that answers its regions alone (`project.<pref>`). */
 type PlotSetting = 'averaging' | 'truncation';
 /** The operations that set one, each with the fields of its form the plot draws. */
@@ -1573,147 +1568,6 @@ const ON_PLOT: Record<string, { pref: PlotSetting; fields: string[] }> = {
 };
 
 // ---------------------------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------------------------
-
-export interface AbortNotice {
-	runId: string;
-	atS: number;
-	reason: string;
-}
-
-class SimState {
-	profiles = $state.raw<SimProfile[]>([]);
-	profilesError = $state<string | null>(null);
-	values = $state<ParamValues>({ profile: '', level_db: 0, speed: 1 });
-	runState = $state<RunState>('idle');
-	runId = $state<string | null>(null);
-	display = $state.raw<DisplayEvent | null>(null);
-	abort = $state<AbortNotice | null>(null);
-	busy = $state(false);
-	error = $state<string | null>(null);
-	private stopRequested = false;
-
-	constructor(private readonly app: AppState) {
-		app.control.on('random.display', (data) => this.onDisplay(data as unknown as DisplayEvent));
-	}
-
-	/** The start form, as a descriptor so it renders with the same ParamForm as every tool. */
-	get params(): ParamDescriptor[] {
-		return [
-			{
-				name: 'profile',
-				label: 'Profile',
-				type: 'enum',
-				options: this.profiles.map((p) => ({ value: p.id, label: p.title })),
-				default: this.profiles[0]?.id
-			},
-			{ name: 'level_db', label: 'Level', type: 'number', unit: 'dB', default: 0, min: -24, max: 6, step: 0.5 },
-			{
-				name: 'speed',
-				label: 'Speed',
-				type: 'enum',
-				options: [
-					{ value: 1, label: 'Real Time' },
-					{ value: 0, label: 'Fast' }
-				],
-				default: 1
-			}
-		];
-	}
-
-	get profile(): SimProfile | null {
-		return this.profiles.find((p) => p.id === this.values.profile) ?? null;
-	}
-
-	get canStart(): boolean {
-		return this.app.control.isOpen && this.runState !== 'running' && !this.busy && Object.keys(validateAll(this.params, this.values)).length === 0;
-	}
-
-	get canStop(): boolean {
-		return this.app.control.isOpen && this.runState === 'running' && !this.busy;
-	}
-
-	async sync(): Promise<void> {
-		try {
-			const [{ profiles }, state] = await Promise.all([
-				this.app.control.request<{ profiles: SimProfile[] }>('sim.profiles'),
-				this.app.control.request<SimStateResult>('sim.state')
-			]);
-			this.profiles = profiles;
-			this.profilesError = null;
-			this.values = reconcile(this.params, this.values);
-			this.runState = state.state;
-			this.runId = state.run_id;
-		} catch (err) {
-			this.profilesError = message(err);
-		}
-	}
-
-	async start(): Promise<void> {
-		if (!this.canStart) return;
-		this.busy = true;
-		this.error = null;
-		this.abort = null;
-		this.stopRequested = false;
-		try {
-			const res = await this.app.control.request<{ run_id: string }>('sim.start', {
-				profile: this.values.profile,
-				level_db: this.values.level_db,
-				speed: this.values.speed
-			});
-			this.runId = res.run_id;
-			this.runState = 'running';
-			this.display = null;
-		} catch (err) {
-			this.error = message(err);
-		} finally {
-			this.busy = false;
-		}
-	}
-
-	async stop(): Promise<void> {
-		if (!this.canStop) return;
-		this.busy = true;
-		this.stopRequested = true;
-		try {
-			const res = await this.app.control.request<{ state: RunState }>('sim.stop');
-			this.runState = res.state;
-		} catch (err) {
-			this.error = message(err);
-		} finally {
-			this.busy = false;
-		}
-	}
-
-	private onDisplay(d: DisplayEvent): void {
-		if (this.runId && d.run_id !== this.runId && this.runState === 'running') return;
-		const wasRunning = this.runState === 'running';
-		this.display = d;
-		this.runId = d.run_id;
-		this.runState = d.state;
-		// The service says how a run ended. Without an outcome, a stop the shell did not ask
-		// for is treated as an abort; the controller's reason wins, then the first failing reading.
-		const ended = d.outcome ? d.outcome !== 'completed' && d.outcome !== 'operator_stop' : !this.stopRequested;
-		if (d.state === 'stopped' && wasRunning && ended) {
-			const fail = d.views.flatMap((v) => (v.view === 'reading' ? v.rows : [])).find((r) => r.status === 'fail');
-			const fromRow = fail
-				? typeof fail.value === 'string' && fail.value.length > 24
-					? fail.value
-					: `${fail.label}: ${fail.value}${fail.unit ? ` ${fail.unit}` : ''}`
-				: null;
-			this.abort = {
-				runId: d.run_id,
-				atS: d.elapsed_s,
-				reason: d.reason ?? fromRow ?? 'The control service stopped the run without a request from the shell.'
-			};
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------------------------
-
 
 /**
  * The mode fit under way on the project (`fit.*`): the fitting loop, one mode at a time
@@ -3013,36 +2867,6 @@ export class ProjectState {
 		return parts;
 	}
 
-	/** How many parts an open object holds, as its row lists them; null when it is not open. */
-	partCount(name: string): number | null {
-		const kids = this.children[name];
-		if (!kids) return null;
-		switch (kids.kind) {
-			case 'grid':
-				return new Set(kids.cells.flat().filter((i) => i >= 0)).size;
-			case 'modes':
-				return kids.modes.length;
-			case 'channels':
-				return kids.channels.length;
-			case 'photos':
-				return kids.photos.length;
-			case 'matches':
-				return kids.matches.length;
-			default:
-				return null;
-		}
-	}
-
-	/**
-	 * The picked parts as the confirmation says them: "3 of A", or "all of B" when every part of
-	 * B is picked, which deletes B itself (Brandon, 2026-11-13).
-	 */
-	partsSaid(parts: Record<string, number[]>): string {
-		return Object.entries(parts)
-			.map(([name, picks]) => (picks.length === this.partCount(name) ? `all of ${name}` : `${picks.length} of ${name}`))
-			.join(', ');
-	}
-
 	/**
 	 * What Delete takes with a part of a geometry picked: the solids, element groups or mated
 	 * surfaces picked, never the geometry. Null for a part Delete leaves alone (the nodes, a
@@ -3312,7 +3136,6 @@ export class AppState {
 	readonly runLog: RunLogState;
 	/** The session as Python, along the bottom of every workspace. */
 	readonly console: ConsoleState;
-	readonly sim: SimState;
 	readonly acquire: AcquireState;
 	/** A finished Random run's way to its data on the analysis side. */
 	readonly runOpen: RunOpen;
@@ -3441,7 +3264,6 @@ export class AppState {
 		this.person = new StationPerson((method, params) => this.analysis.request(method, params));
 		this.runLog = new RunLogState(this.analysis);
 		this.console = new ConsoleState(this);
-		this.sim = new SimState(this);
 		// A display window observes: it never takes the main window's lease or edits a setup.
 		this.acquire = new AcquireState(this.control, config.popout ? { session: null, local: null, drafts: false } : { tables: this.analysis, onProject: (summary) => this.project.apply(summary) });
 		const runHost = {
@@ -3635,6 +3457,13 @@ export class AppState {
 		return w !== null;
 	}
 
+	/** Bring a store up to date each time the control service connects; called where the app's effects are made. */
+	private syncs(store: Syncable): void {
+		$effect(() => {
+			if (this.control.status === 'open') return untrack(() => syncWithRetry(store, () => this.control.status === 'open'));
+		});
+	}
+
 	/** A display window: the control service only, the run's state and one page. */
 	startDisplayWindow(): void {
 		this.workspace = 'acquire';
@@ -3651,69 +3480,19 @@ export class AppState {
 		const mimoMixed = this.config.popoutTest === 'mimo_mixed';
 		const mimoTwr = this.config.popoutTest === 'mimo_twr';
 		$effect.root(() => {
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.acquire, () => this.control.status === 'open'));
-			});
-			if (mimo) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimo, () => this.control.status === 'open'));
-				});
-			}
-			if (shock) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.shock, () => this.control.status === 'open'));
-				});
-			}
-			if (srs) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.srs, () => this.control.status === 'open'));
-				});
-			}
-			if (sine) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.sine, () => this.control.status === 'open'));
-				});
-			}
-			if (mixed) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mixed, () => this.control.status === 'open'));
-				});
-			}
-			if (twr) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.twr, () => this.control.status === 'open'));
-				});
-			}
-			if (explorer) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.explorer, () => this.control.status === 'open'));
-				});
-			}
-			if (recorder) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.recorder, () => this.control.status === 'open'));
-				});
-			}
-			if (mimoShock) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoShock, () => this.control.status === 'open'));
-				});
-			}
-			if (mimoSine) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoSine, () => this.control.status === 'open'));
-				});
-			}
-			if (mimoMixed) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoMixed, () => this.control.status === 'open'));
-				});
-			}
-			if (mimoTwr) {
-				$effect(() => {
-					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
-				});
-			}
+			this.syncs(this.acquire);
+			if (mimo) this.syncs(this.mimo);
+			if (shock) this.syncs(this.shock);
+			if (srs) this.syncs(this.srs);
+			if (sine) this.syncs(this.sine);
+			if (mixed) this.syncs(this.mixed);
+			if (twr) this.syncs(this.twr);
+			if (explorer) this.syncs(this.explorer);
+			if (recorder) this.syncs(this.recorder);
+			if (mimoShock) this.syncs(this.mimoShock);
+			if (mimoSine) this.syncs(this.mimoSine);
+			if (mimoMixed) this.syncs(this.mimoMixed);
+			if (mimoTwr) this.syncs(this.mimoTwr);
 		});
 		if (mimo) this.mimoViews.watch();
 		else if (shock) this.shockViews.watch();
@@ -3768,66 +3547,25 @@ export class AppState {
 			$effect(() => {
 				if (this.analysis.status === 'open') void this.loadCatalog();
 			});
-			$effect(() => {
-				if (this.control.status === 'open') void this.sim.sync();
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.acquire, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimo, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.shock, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.srs, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.sine, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mixed, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.twr, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.explorer, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.recorder, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoShock, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.calibrate, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.calibrateSensor, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoSine, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoMixed, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.series, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.playback, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modalTest, () => this.control.status === 'open'));
-			});
-			$effect(() => {
-				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modelFinder, () => this.control.status === 'open'));
-			});
+			this.syncs(this.acquire);
+			this.syncs(this.mimo);
+			this.syncs(this.shock);
+			this.syncs(this.srs);
+			this.syncs(this.sine);
+			this.syncs(this.mixed);
+			this.syncs(this.twr);
+			this.syncs(this.explorer);
+			this.syncs(this.recorder);
+			this.syncs(this.mimoShock);
+			this.syncs(this.calibrate);
+			this.syncs(this.calibrateSensor);
+			this.syncs(this.mimoSine);
+			this.syncs(this.mimoMixed);
+			this.syncs(this.mimoTwr);
+			this.syncs(this.series);
+			this.syncs(this.playback);
+			this.syncs(this.modalTest);
+			this.syncs(this.modelFinder);
 			$effect(() => {
 				this.address(addressed);
 				addressed = true;

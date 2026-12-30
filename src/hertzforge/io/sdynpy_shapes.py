@@ -23,7 +23,7 @@ import numpy as np
 
 from ..core.data import direction_code, dof_string, parse_dof
 from ..core.shapes import ShapeSet
-from .plain_numpy import npy_dtype, read_npy
+from .plain_numpy import npy_dtype, read_npy, suffixed
 
 EXTENSIONS = ('.npy',)
 
@@ -37,7 +37,7 @@ def sniff(path: str | os.PathLike) -> bool:
     Only the file's header is read, which names the fields, and a file
     without one is not this format.
     """
-    if not str(path).endswith(EXTENSIONS):
+    if not str(path).lower().endswith(EXTENSIONS):
         return False
     try:
         names = npy_dtype(path).names
@@ -139,4 +139,5 @@ def save(shapes: ShapeSet, path: str | os.PathLike, unit_system: UnitSystem | No
     for i in range(shapes.num_shapes):
         described = str(shapes.description[i]).strip()
         records['comment1'][i] = (described or str(shapes.comment[i]))[:80]
-    np.save(path, records, allow_pickle=False)
+    with open(suffixed(path, '.npy'), 'wb') as file:
+        np.save(file, records, allow_pickle=False)

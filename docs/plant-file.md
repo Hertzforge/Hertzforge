@@ -139,15 +139,17 @@ plant = project.simulation_plant('Modes', 'Channel Table', force_per_volt=100.0,
 checksum = plant.write('plant.json')
 ```
 
-The table's enabled Drive rows are the structure's drives, in volts, and every other enabled row is
-an output, in the row's own unit: an acceleration at its node and direction, or the force of the
-drive at its node and direction. The rows are written as the control service is sent them, so
+The table's enabled Drive rows are the structure's drives, in volts, and every other enabled row but
+a reference is an output, in the row's own unit: an acceleration at its node and direction, or the
+force of the drive at its node and direction. A reference is the drive read back, which the
+simulator answers itself. A table with no enabled Drive row is driven at its enabled force
+references instead, a unit of each drive being a unit of that force. The rows are written as the control service is sent them, so
 the table the structure was made from is a table the structure can be played on. A displacement or
 velocity row is refused: a mode of the file has one response for every output, and the project
 writes the acceleration's.
 
 `force_per_volt` is the force a volt of drive puts on the structure, one value for every drive or
-one for each in table order. It has no default, since nothing in a project states it. The shape
+one for each in table order. A volt is one unit of force when it is left out, since nothing in a project states it. The shape
 set is real and mass-normalized, with a mass unit. A mode at or above `maximum_frequency` is left
 out, and a mode below `rigid_frequency` (1 Hz when left out) is moved up to it, since a
 rigid-body mode at 0 Hz has no filter the simulator can run; a mode moved up that has no damping

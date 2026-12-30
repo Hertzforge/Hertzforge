@@ -6,10 +6,10 @@ setting turns the seat on or off for both services:
 
 - no setting file: the seat is off;
 - a file that is a link, not a plain file, or whose file or folder is owned by anyone but root
-  or can be written by its group or by others: not honoured, the seat is off with the reason;
-- a file that is not the format (unknown members included): not honoured, the same;
+  or can be written by its group or by others: not honored, the seat is off with the reason;
+- a file that is not the format (unknown members included): not honored, the same;
 - enabled but with no admin password file (owned by root, a plain file, readable by root alone):
-  not honoured;
+  not honored;
 - otherwise the setting: on or off, the site's ceiling, the agent listener's address and the
   installed clients with their certificate fingerprints and own ceilings.
 
@@ -17,7 +17,7 @@ The analysis service's agent listener binds the setting's address on the next po
 (`analysis_address`), so the two listeners never share a port.
 
 On Windows the control service checks the folder's owner and access list through the system's
-security calls; the analysis service does not read access lists, so there it honours no setting
+security calls; the analysis service does not read access lists, so there it honors no setting
 and says so (the seat stays off for the analysis service).
 """
 
@@ -112,12 +112,12 @@ class Setting:
 
 @dataclass(frozen=True)
 class SeatSummary:
-    """The setting as the service honours it."""
+    """The setting as the service honors it."""
     enabled: bool = False
     site_ceiling: int = 0
     listen: tuple[str, int] | None = None
     clients: tuple[InstalledClient, ...] = ()
-    #: why a setting file there is not honoured, in words
+    #: why a setting file there is not honored, in words
     problem: str | None = None
     present: bool = False
 
@@ -256,12 +256,12 @@ def _plain_file(path: Path) -> bool:
 def read(paths: SeatPaths) -> tuple[Setting, bool] | None:
     """The setting and whether the admin password file is there, if the setting file is there
     and passes the rules. None: no file (the seat is off). ValueError: a file that is not
-    honoured, and why."""
+    honored, and why."""
     if not _plain_file(paths.file):
         return None
     if sys.platform == 'win32':
         raise ValueError('the analysis service does not read the folder\'s access list on '
-                         'Windows, so it honours no seat setting there')
+                         'Windows, so it honors no seat setting there')
     _rules(paths, paths.folder, 'folder', False)
     _rules(paths, paths.file, 'file', False)
     try:
@@ -279,11 +279,11 @@ def read(paths: SeatPaths) -> tuple[Setting, bool] | None:
 
 
 def summary(paths: SeatPaths) -> SeatSummary:
-    """The setting as the service honours it (`read`, then the on rules)."""
+    """The setting as the service honors it (`read`, then the on rules)."""
     try:
         got = read(paths)
     except ValueError as error:
-        return SeatSummary(problem=f"the station's seat setting is not honoured: {error}",
+        return SeatSummary(problem=f"the station's seat setting is not honored: {error}",
                            present=True)
     if got is None:
         return SeatSummary()
@@ -291,7 +291,7 @@ def summary(paths: SeatPaths) -> SeatSummary:
     if not setting.enabled:
         return SeatSummary(present=True)
     if not password:
-        return SeatSummary(problem="the station's seat setting is not honoured: it is enabled "
+        return SeatSummary(problem="the station's seat setting is not honored: it is enabled "
                                    'but has no admin password', present=True)
     return SeatSummary(enabled=True, site_ceiling=setting.site_ceiling, listen=setting.listen,
                        clients=setting.clients, present=True)

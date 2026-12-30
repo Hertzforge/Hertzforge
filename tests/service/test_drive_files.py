@@ -14,7 +14,7 @@ from websockets.asyncio.client import connect
 from hertzforge.service import frames
 from hertzforge.service.server import Service, start
 
-from .conftest import GOLDEN, ROOT, next_response
+from .conftest import GOLDEN, ROOT, next_response, text_golden_matches
 
 GOLDENS = {'request_drive_inspect': ('params', 'driveInspectParams'),
            'response_drive_inspect': ('result', 'driveInspectResult'),
@@ -67,11 +67,7 @@ async def _exchange(requests, project=None):
 
 @pytest.mark.parametrize('name', GOLDENS)
 def test_the_drive_goldens_validate(name, validate):
-    message = frames.decode((GOLDEN / f'{name}.json').read_text(encoding='utf-8'))
-    validate(message)
-    where, schema = GOLDENS[name]
-    if where is not None:
-        validate(message[where], schema)
+    text_golden_matches(name, *GOLDENS[name], validate)
 
 
 def test_every_drive_golden_is_checked_here():

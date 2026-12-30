@@ -54,10 +54,6 @@ from ..core import acts
 #: the feature's key in `report.features`
 FEATURE = 'report_identity'
 
-#: a report's status: a draft (including an amendment being prepared),
-#: issued, or an issued amendment
-STATUSES = ('draft', 'issued', 'amended')
-
 #: the statement on the first page while `full_only` is on (the default)
 FULL_ONLY = ('This report shall not be reproduced except in full without '
              'the written approval of the laboratory.')
@@ -401,6 +397,10 @@ def outside(block: Mapping[str, Any], first_form: bool = False) -> bool:
 #: digit (`report.first_form`).
 FORM = 2
 
+#: how an issue record says its overlaid densities were drawn (`overlays`), one that says nothing
+#: having joined their points (`joined_overlays`)
+STEPPED = 'steps'
+
 #: a computed number is hashed as its sign and the whole step its logarithm falls in, a step being
 #: one part in a million of the number, wherever it stands on a logarithmic axis. The steps begin
 #: off the round numbers an axis is made of, so that no last digit takes one across.
@@ -411,9 +411,10 @@ _OFFSET = 0.1234567
 _FLOOR = 1e-9
 
 #: how a view or a page is drawn rather than what it says, out of `content_hash`: a line's dash,
-#: a plot's height, the legend of small plots, and the block of the report a page block came from
+#: the side of a limit that is shaded, a plot's height, the legend of small plots, and the block
+#: of the report a page block came from
 _BLOCK_STYLE = ('block', 'index', 'short', 'panels')
-_VIEW_STYLE = ('dash', 'dash_name')
+_VIEW_STYLE = ('dash', 'dash_name', 'limit_side')
 #: and what the core's own page is told to draw with
 _PAGE_STYLE = ('edit', 'fill', 'theme', 'viridis', 'marks_color', 'curve_width', 'curve_colors')
 _CORE_DATA = '<script id="data" type="application/json">'
@@ -599,6 +600,14 @@ def needs_first_form(report: Any) -> bool:
     """Whether the revision a report carries was issued with a hash of the first form."""
     entry = _issued_entry(_identity(report))
     return entry is not None and 'form' not in entry
+
+
+def joined_overlays(report: Any) -> bool:
+    """Whether the revision a report carries was issued with two overlaid densities each drawn
+    as a line through its points, as every one was until they were drawn flat across their bins.
+    It is drawn so again, since a copy of an issued report is the report as issued."""
+    entry = _issued_entry(_identity(report))
+    return entry is not None and entry.get('overlays') != STEPPED
 
 
 def issued_index(report: Any) -> dict[str, Any] | None:
@@ -801,8 +810,9 @@ def record_issue(report: Any, page: str, pdf: bytes, file: str = '') -> dict:
     """Add the revision just issued to the issue record: its number,
     revision, status and date of issue as entered, the SHA-256 of the
     PDF and of what the page it was printed from says, with the form of
-    that hash (`FORM`), the file written, and what its data index listed
-    (`index`), when it has one. Returns the entry."""
+    that hash (`FORM`), how its overlaid densities are drawn (`overlays`),
+    the file written, and what its data index listed (`index`), when it
+    has one. Returns the entry."""
     from .data_index import FEATURE as INDEX
     from .data_index import as_printed
     from .features import enabled
@@ -815,6 +825,7 @@ def record_issue(report: Any, page: str, pdf: bytes, file: str = '') -> dict:
              'sha256': hashlib.sha256(pdf).hexdigest(),
              'content': content_hash(page),
              'form': FORM,
+             'overlays': STEPPED,
              'file': str(file)}
     if INDEX in enabled(report):
         entry['index'] = as_printed(_held(page)['blocks'])

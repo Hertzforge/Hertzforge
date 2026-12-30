@@ -71,7 +71,7 @@ from .core.geometry import Geometry, View
 from .core.matches import LOWEST_MAC, MatchedModes
 from .core.photos import Photos
 from .core.prediction import Predictions
-from .core.report import Report
+from .core.report import Report, is_banded
 from .core.run_log_extract import RunLogExtract
 from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
@@ -602,7 +602,7 @@ class Selection:
             # in a report (core.report.resolve_binding) — the worked-up
             # random project holds both (2026-09-18)
             plain = [name for name in found
-                     if getattr(self._project[name], 'bandwidth', None) is None]
+                     if not is_banded(self._project[name])]
             if len(plain) == 1:
                 found = plain
         if len(found) == 1:
@@ -1173,7 +1173,7 @@ class Project(dict):
         large = ({name: kind for name, (kind, size)
                   in object_sizes(local).items()
                   if size >= REFERENCE_FROM_BYTES}
-                 if local.endswith('.hforge') and not received else {})
+                 if local.lower().endswith('.hforge') and not received else {})
         # the file's checksum before anything is added: a file that
         # cannot be hashed (gone since it was read) refuses the import
         # whole rather than leave objects the index cannot trace.
@@ -2445,9 +2445,9 @@ class Project(dict):
             geometry.
         """
         name = self.name_of(name)
-        for member in self.object_group_of(name) or ():
-            if isinstance(self.get(member), Geometry):
-                return member, self[member]
+        linked = self._linked_geometry(name)
+        if linked is not None:
+            return linked, self[linked]
         active = self.active_geometry
         if active is not None and active in self:
             return active, self[active]
@@ -3963,7 +3963,7 @@ class Project(dict):
         bound, requirement = self._caption_requirement(specification)
         scale_db = None
         drawn = spectrum
-        if per_octave and getattr(spectrum, 'bandwidth', None) is None:
+        if per_octave and not is_banded(spectrum):
             from .core.compliance import comparison_scale_db
 
             # the report's rule (`report._banded_pair`): bands compare
@@ -3973,7 +3973,7 @@ class Project(dict):
             # banded copy can round to a different decibel
             if bound is not None:
                 scale_db = comparison_scale_db(bound, spectrum)
-                if getattr(bound, 'bandwidth', None) is None:
+                if not is_banded(bound):
                     bound = bound.to_octave(int(per_octave))
             drawn, narrowband = spectrum.to_octave(int(per_octave)), spectrum
             per_octave = int(per_octave)
@@ -8583,7 +8583,8 @@ class Project(dict):
         with no element group properties raises ValueError. A model whose
         factor will not fit in the machine's memory is solved iteratively
         (`core.iterative_modes`), and each mode's comment then gives its
-        residual; one that the iterative solve does not converge, or that
+        residual. Those modes are not counted, so one between them could have
+        been missed. A model that the iterative solve does not converge, or that
         will not fit for it either, raises ValueError naming the cause.
 
         Parameters
@@ -8940,7 +8941,7 @@ class Project(dict):
         if held:
             return int(held[0])
         roots = [n for n in family
-                 if getattr(self[n], 'bandwidth', None) is None]
+                 if not is_banded(self[n])]
         return int(comparison_scale_db(spec, self[roots[0]] if roots
                                        else self[name]))
 
@@ -9073,7 +9074,9 @@ class Project(dict):
             together, and a mode alone gets its pole searched and its
             shape fitted again there, kept where the CMIF over its band
             comes closer in height and shape
-            (`ModalFitSession.refine_residues`).
+            (`ModalFitSession.refine_residues`). With `at` left out, a
+            second mode hidden under a fitted one, as in a very close pair,
+            is then looked for, and the fit refined once more for each found.
         records : sequence of int, optional
             Fit these records only; the screen fits the records picked
             in the tree. Every record when omitted.
@@ -9138,6 +9141,11 @@ class Project(dict):
                         and session.suggest((low, high), modes_only=True) is None):
                     break
         for _ in range(int(refine)):
+            session.refine_residues()
+        # a mode hidden under a fitted one shows only once the fit is refined
+        while (at is None and refine and len(session.modes) < limit
+               and session.suggest_hidden((low, high)) is not None):
+            session.confirm()
             session.refine_residues()
         _scale_modes(session, scale_from)
         # an FRF estimated with an exponential window: each mode notes the
@@ -9690,7 +9698,7 @@ class Project(dict):
         from .core.wording import count_of
         from .io.escdf_objects import SUFFIXES
 
-        if not str(path).endswith(('.mat', *SUFFIXES)):
+        if not str(path).lower().endswith(('.mat', *SUFFIXES)):
             return []
         out = []
         if files := len(self.data_index.records()):
@@ -10096,8 +10104,9 @@ class Project(dict):
             up to it. 1 Hz when omitted.
         sample_rate : float, optional
             The rate the plant will be played at, in Hz. When given, a
-            kept mode at or above half of it is refused, and so are
-            FRFs whose lines are too fine to play at it.
+            kept mode at or above half of it is refused unless `band_hz`
+            is given, and so are FRFs whose lines are too fine to play
+            at it.
         band_hz : float, optional
             The top of the band each mode's filter is fitted over, in
             Hz. The file's plain filter when omitted.
@@ -10135,9 +10144,8 @@ class Project(dict):
             If `source` is not a shape set or FRFs, or `table` not a
             channel table.
         ValueError
-            As `core.plant.modal_plant` and `core.plant.frf_plant`; if a
-            shape set is given no force per volt; or if a setting of the
-            other kind of source is given.
+            As `core.plant.modal_plant` and `core.plant.frf_plant`, or if
+            a setting of the other kind of source is given.
         """
         from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to, soften
 
@@ -12211,7 +12219,6 @@ class Project(dict):
         from .core.report import (
             PROJECT_TEMPLATES,
             TEMPLATE_BUILDERS,
-            is_banded,
             project_expectations,
         )
         from .core.shapes import ShapeSet
@@ -13967,7 +13974,7 @@ class Project(dict):
         from .io.native import hforge_path
 
         text = str(path)
-        exchanged = text.endswith(('.mat', *SUFFIXES))
+        exchanged = text.lower().endswith(('.mat', *SUFFIXES))
         if compress and exchanged:
             raise ValueError('compress applies to a .hforge file; the .mat and '
                              'ESCDF writers do not compress')
@@ -13999,7 +14006,7 @@ class Project(dict):
             self._say([*atomic.clean(target), *(
                 [f'{os.path.basename(target)} does not hold ' + '; '.join(left) + '. Save the '
                  'project as .hforge to keep all of it'] if left else [])])
-            if text.endswith('.mat'):
+            if text.lower().endswith('.mat'):
                 export_file(self, text, before=ready, **options)
             elif exchanged:
                 # by name: the writer's own suffix is `.h5`, and picking by
@@ -14129,7 +14136,7 @@ class Project(dict):
         # another's work
         known = atomic.held(where)
         loaded = (import_file(str(path))
-                  if str(path).endswith(('.mat', *SUFFIXES))
+                  if str(path).lower().endswith(('.mat', *SUFFIXES))
                   else load(str(path)))
         if isinstance(loaded, Project):
             for name in [each for each in loaded if shown_name(each) != each]:

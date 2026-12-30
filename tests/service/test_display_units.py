@@ -55,7 +55,7 @@ def test_si_is_left_as_computed():
     assert out['rows'][0]['value'] == pytest.approx(2 * G)
 
 
-def test_a_connection_starts_in_vds_system_and_chooses_another(validate):
+def test_a_connection_starts_in_vds_system_and_chooses_another():
     responses = asyncio.run(_exchange([
         ('units.system', {}),
         ('project.import', {'path': str(PLATE / 'random.nc4')}),

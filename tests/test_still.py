@@ -5,11 +5,11 @@ is on the machine."""
 
 from __future__ import annotations
 
-import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
+from pictures import png_size
 
 import hertzforge as hz
 from hertzforge import Geometry
@@ -254,12 +254,6 @@ def test_the_command_says_when_there_is_no_chrome(plate, tmp_path, capsys, monke
     assert 'hertzforge still: recording needs Chrome' in capsys.readouterr().out
 
 
-def _png_size(path: Path) -> tuple[int, int]:
-    data = path.read_bytes()
-    assert data[:8] == b'\x89PNG\r\n\x1a\n'
-    return struct.unpack('>II', data[16:24])
-
-
 @pytest.mark.slow
 def test_a_still_is_drawn_to_a_png_with_no_window(plate, tmp_path):
     try:
@@ -268,7 +262,7 @@ def test_a_still_is_drawn_to_a_png_with_no_window(plate, tmp_path):
         pytest.skip(str(error))
     out = write_still(plate, Still('Geometry', dofs=['Kick'], width=320, height=200,
                                    theme='light'), tmp_path / 'still.png')
-    assert _png_size(out) == (320, 200)
+    assert png_size(out) == (320, 200)
 
 
 def test_each_objects_forces_and_responses_are_sized_to_their_own_spacing(plate):

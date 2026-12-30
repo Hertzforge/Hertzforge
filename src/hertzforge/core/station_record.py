@@ -14,7 +14,7 @@ computed that the record does not hold, except whether the record passed,
 which is the record's own rule: every point's standing result (as left where
 there is one, else as found) a pass, a pass in the guard band, or an
 indication. A result is always printed in words with its own shape beside
-it, never by colour alone.
+it, never by color alone.
 """
 
 from __future__ import annotations

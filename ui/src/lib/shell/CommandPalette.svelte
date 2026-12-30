@@ -43,14 +43,6 @@
 		app.paletteOpen = false;
 	}
 
-	function controlReason(kind: 'start' | 'stop'): string | null {
-		if (!app.control.isOpen) return 'Control service is not connected';
-		if (kind === 'start' && app.sim.runState === 'running') return 'A simulation is already running';
-		if (kind === 'start' && !app.sim.canStart) return 'Pick a profile first';
-		if (kind === 'stop' && app.sim.runState !== 'running') return 'No simulation is running';
-		return null;
-	}
-
 	/** The Random run's verbs, each with the run bar's own reason when it cannot run now. */
 	function randomCommands(): Command[] {
 		const acq = app.acquire;
@@ -86,29 +78,6 @@
 
 	const commands = $derived.by((): Command[] => {
 		const out: Command[] = [
-			{
-				id: 'act:start',
-				group: 'Actions',
-				title: 'Start Simulation',
-				subtitle: app.sim.profile ? `${app.sim.profile.title}, ${app.sim.values.level_db} dB` : 'Simulate',
-				keywords: 'run sim go begin random',
-				icon: 'play',
-				disabledReason: controlReason('start'),
-				run: () => {
-					app.go('simulate');
-					void app.sim.start();
-				}
-			},
-			{
-				id: 'act:stop',
-				group: 'Actions',
-				title: 'Stop Simulation',
-				subtitle: 'Simulate',
-				keywords: 'halt end abort sim',
-				icon: 'stop',
-				disabledReason: controlReason('stop'),
-				run: () => void app.sim.stop()
-			},
 			...randomCommands(),
 			{
 				id: 'act:new-project',

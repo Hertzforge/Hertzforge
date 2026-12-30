@@ -47,8 +47,7 @@ def _cell(table: ChannelTable, name: str, row: int) -> Any:
     return shown_dimension(value) if name == 'channel_type' else value
 
 
-def _unit_lists(sheet: Any, table: ChannelTable, names: list[str],
-                last: int) -> None:
+def _unit_lists(sheet: Any, names: list[str], last: int) -> None:
     """Make the unit drop-down follow the channel's declared type.
 
     Excel cannot hold a different inline list per row, but it can look
@@ -120,7 +119,7 @@ def _add_validation(sheet: Any, table: ChannelTable,
     last = table.num_channels + 1          # row 1 is the header
     if last < 2:
         return
-    _unit_lists(sheet, table, names, last)
+    _unit_lists(sheet, names, last)
     for index, name in enumerate(names, start=1):
         if name == 'unit':
             continue                       # handled above, per row

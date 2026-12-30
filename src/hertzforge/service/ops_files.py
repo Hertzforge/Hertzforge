@@ -232,8 +232,8 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
             can = ', '.join([NATIVE.label, *(e.description for e in available)])
             raise refused(f'{name} cannot be written as {labels[chosen]}; it can be '
                           f'written as {can}')
-        if exporter.suffix and not path.endswith(exporter.suffix) and not (
-                chosen == 'escdf' and path.endswith(SUFFIXES)):
+        if exporter.suffix and not path.lower().endswith(exporter.suffix) and not (
+                chosen == 'escdf' and path.lower().endswith(SUFFIXES)):
             path += exporter.suffix
         extras: dict[str, Any] = {}
         if chosen == 'exodus' and kind_of(obj) != 'geometry':

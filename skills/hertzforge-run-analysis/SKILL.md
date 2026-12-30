@@ -5,7 +5,7 @@ license: MIT
 compatibility: A Hertzforge station with its agent seat turned on. The analysis service is reached on its own agent listener (the control listener's port plus one) with the hertzforge Python client, or the MCP adapter started with `--service analysis`.
 ---
 
-# Analyse a Run
+# Analyze a Run
 
 Read the `hertzforge-station-agent` skill first: its hard rules hold here. The recipes that
 ship are in [references/recipes.md](references/recipes.md), and the level each analysis method

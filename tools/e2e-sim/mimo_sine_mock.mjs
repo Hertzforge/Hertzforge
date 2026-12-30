@@ -9,7 +9,7 @@
 // and the run against the real control service is a flow of its own. Not part of `npm test`.
 //
 // 1. The chooser offers MIMO Sine like the other modules; its screen opens on Setup and takes
-//    control. The SIM badge is checked at every step.
+//    control. The station sign is checked at every step.
 // 2. Station & Channels: a simulator of 8 inputs and 4 outputs; the table gives 4 controls, 4
 //    drives and a monitor; each drive's ceiling and abort, which have no default.
 // 3. References, Test and Schedule: each control's reference; the test is a sweep. Limits: the
@@ -32,10 +32,11 @@
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -52,31 +53,6 @@ process.on('exit', () => {
 	for (const c of children) if (c.exitCode === null) c.kill('SIGTERM');
 });
 process.on('SIGINT', () => process.exit(130));
-
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
-}
 
 const results = [];
 function check(name, ok, detail = '') {

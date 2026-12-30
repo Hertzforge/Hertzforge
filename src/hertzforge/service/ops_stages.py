@@ -4,7 +4,7 @@ channels receding, level up, as the waterfall stands.
 The paired stage draws two densities at each channel they share, the louder
 colored by level and the quieter in the reference gray, or divided as signal
 over noise in dB (`core.snr.signal_to_noise`). The banded stage draws a
-specification's every channel with its warning and abort bands and, beside a
+specification's every channel with its alarm and abort bands and, beside a
 measured PSD, each channel's measurement with the lines it went past an abort
 limit shaded, judged at full resolution by `core.compliance.outside`, the call
 the 2-D comparison and the lines-out table use. The measured PSD is scaled by
@@ -130,7 +130,7 @@ def _grid(spec: Any) -> tuple[np.ndarray, Any]:
 
 def _zones(station: int, limits: dict[str, np.ndarray], x: np.ndarray) -> list[dict]:
     """A station's limit bands, as the 2-D comparison shades them: between
-    warning and abort, and past abort to the stage's top or floor."""
+    alarm and abort, and past abort to the stage's top or floor."""
     out = []
     for side in ('upper', 'lower'):
         warning, abort = limits.get(f'warning_{side}'), limits.get(f'abort_{side}')
@@ -170,7 +170,7 @@ def _exceed(station: int, spec: Any, row: int, x: np.ndarray, values: np.ndarray
 
 def spec_stage(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.spec_stage`: a specification's every channel with its
-    warning and abort bands, one station a channel. With a measured PSD,
+    alarm and abort bands, one station a channel. With a measured PSD,
     the stations are the channels the two share, each with its measured
     curve colored by level, the requirement in gray, and the lines outside
     an abort limit shaded; the measurement is scaled as the comparison

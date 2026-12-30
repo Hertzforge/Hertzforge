@@ -449,7 +449,7 @@ class TimeStatistics:
         kurtosis counted as outside it."""
         return int(np.count_nonzero(self.frames_outside_mask))
 
-    # ---- the judgement --------------------------------------------------
+    # ---- the judgment ---------------------------------------------------
 
     def flags(self) -> dict[str, bool]:
         """Each judged statistic, by key, and whether it fell outside
@@ -491,7 +491,7 @@ class TimeStatistics:
                    if out and key not in STATISTICS])
 
     def describe(self) -> str:
-        """The judgement in words: what fell outside its band, or that
+        """The judgment in words: what fell outside its band, or that
         nothing did."""
         flagged = self.flagged
         if not flagged:

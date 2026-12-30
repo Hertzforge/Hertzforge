@@ -910,14 +910,11 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-height: 0;
+		position: relative;
 	}
 
 	/* the dividers sit in the gaps between the panes and between the columns, and only where the
 	   panes share the frame's height (the wide layout); stacked, each pane keeps its own height */
-	.tcol {
-		position: relative;
-	}
-
 	.divider {
 		position: relative;
 		flex: none;

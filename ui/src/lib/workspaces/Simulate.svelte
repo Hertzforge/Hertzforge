@@ -242,7 +242,6 @@
 		font-size: var(--text-xs);
 	}
 
-
 	.muted {
 		color: var(--text-3);
 		font-size: var(--text-xs);

@@ -234,17 +234,14 @@ def main(argv: list[str] | None = None) -> int:
     certificate.add_argument("-o", "--output", required=True,
                              help="the certificate to write (.pdf, or .html)")
     args, rest = parser.parse_known_args(argv)
+    # the service and the client parse what follows them; check-solver ignores it
+    if rest and args.command not in ("serve", "client", "check-solver"):
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
     if args.command == "certificate":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _certificate(args)
     if args.command == "screens":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _screens(args)
     if args.command == "convert-run":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         from hertzforge.io.run_convert import convert as convert_run
         from hertzforge.io.run_folder import RunFolderError
 
@@ -259,20 +256,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"the run lacked: {lack}")
         return 0
     if args.command == "export-animation":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _export_animation(args)
     if args.command == "record":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _record(args)
     if args.command == "still":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _still(args)
     if args.command == "figure":
-        if rest:
-            parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _figure(args)
     if args.command == "serve":
         from hertzforge.service.__main__ import main as serve
@@ -288,8 +277,6 @@ def main(argv: list[str] | None = None) -> int:
         code, said = check()
         print(said)
         return code
-    if rest:
-        parser.error(f"unrecognized arguments: {' '.join(rest)}")
     return _open_app()
 
 
@@ -400,17 +387,27 @@ def _open_app() -> int:
     return 0
 
 
+def _size(args: argparse.Namespace, example: str) -> tuple[int, int] | None:
+    """`--size` as (width, height); None, with the reason printed, when it is not one."""
+    try:
+        width, height = (int(part) for part in args.size.lower().split("x"))
+    except ValueError:
+        print(f"hertzforge {args.command}: the size is WIDTHxHEIGHT, as {example}, "
+              f"not {args.size!r}")
+        return None
+    return width, height
+
+
 def _figure(args: argparse.Namespace) -> int:
     """`hertzforge figure`: the project opened and the plot drawn in headless Chrome."""
     from hertzforge.core.made_from import NOT_CURRENT, is_refused, refuse_stale_use
     from hertzforge.figure import FigureError, noted, save_figure
     from hertzforge.project import Project
 
-    try:
-        width, height = (int(part) for part in args.size.lower().split("x"))
-    except ValueError:
-        print(f"hertzforge figure: the size is WIDTHxHEIGHT, as 1000x600, not {args.size!r}")
+    size = _size(args, "1000x600")
+    if size is None:
         return 1
+    width, height = size
     try:
         project = Project.open(args.project)
     except (OSError, ValueError) as error:
@@ -525,11 +522,10 @@ def _record(args: argparse.Namespace) -> int:
     from hertzforge.project import Project
     from hertzforge.record import RecordError, Recording, record
 
-    try:
-        width, height = (int(part) for part in args.size.lower().split("x"))
-    except ValueError:
-        print(f"hertzforge record: the size is WIDTHxHEIGHT, as 1920x1080, not {args.size!r}")
+    size = _size(args, "1920x1080")
+    if size is None:
         return 1
+    width, height = size
     try:
         eye, up = _xyz(args.eye), _xyz(args.up)
     except ValueError as error:
@@ -566,11 +562,10 @@ def _screens(args: argparse.Namespace) -> int:
 
     from hertzforge.screens import ScreensError, run_steps
 
-    try:
-        width, height = (int(part) for part in args.size.lower().split("x"))
-    except ValueError:
-        print(f"hertzforge screens: the size is WIDTHxHEIGHT, as 1440x900, not {args.size!r}")
+    size = _size(args, "1440x900")
+    if size is None:
         return 1
+    width, height = size
     steps_file = Path(args.steps)
     try:
         steps = json.loads(steps_file.read_text(encoding="utf-8"))
@@ -597,11 +592,10 @@ def _still(args: argparse.Namespace) -> int:
     from hertzforge.record import RecordError
     from hertzforge.still import Still, write_still
 
-    try:
-        width, height = (int(part) for part in args.size.lower().split("x"))
-    except ValueError:
-        print(f"hertzforge still: the size is WIDTHxHEIGHT, as 1920x1080, not {args.size!r}")
+    size = _size(args, "1920x1080")
+    if size is None:
         return 1
+    width, height = size
     try:
         eye, up = _xyz(args.eye), _xyz(args.up)
     except ValueError as error:

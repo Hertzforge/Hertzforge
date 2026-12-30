@@ -220,7 +220,7 @@ def sides_view(geometry: Any, name: str, op: str, params: dict[str, Any],
     """A geometry drawn see-through with two sets of places marked through it, each as
     (the nodes offered, those held): `picking`, whose nodes a click toggles in `op`'s
     `toggle`, as the first rows, those held first and the rest dim; then `other`, drawn in
-    a second colour and not clicked (`pick.others`: how many held, how many not). A mate's
+    a second color and not clicked (`pick.others`: how many held, how many not). A mate's
     two sides: coincident nodes of the two are told apart by which side is picked."""
     rows, triangles, lines = drawn_mesh(geometry)
     index = {int(node): i for i, node in enumerate(geometry.node_id)}

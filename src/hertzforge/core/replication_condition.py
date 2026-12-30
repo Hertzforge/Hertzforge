@@ -94,6 +94,7 @@ from numpy.typing import ArrayLike
 
 from .ranges import hertz, lasting
 from .specify_findings import SpecifyFinding
+from .time_mask import runs_of
 from .wording import agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -159,11 +160,6 @@ def _good(history: TimeHistory, valid: ArrayLike | None) -> np.ndarray:
     return good & (marks if marks.ndim == 1 else np.all(marks, axis=0))
 
 
-def _runs(good: np.ndarray) -> list[tuple[int, int]]:
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], good.view(np.int8), [0]))))
-    return [(int(a), int(b)) for a, b in edges.reshape(-1, 2)]
-
-
 def _span(history: TimeHistory, first: int, stop: int) -> SegmentSpan:
     return SegmentSpan(first, stop, float(history.abscissa[first]),
                        float(history.abscissa[stop - 1]))
@@ -201,7 +197,7 @@ def valid_segments(history: TimeHistory, valid: ArrayLike | None,
     shortest = float(min_duration)
     if not (np.isfinite(shortest) and shortest > 0.0):
         raise ValueError('the shortest segment is a positive time')
-    return [_span(history, a, b) for a, b in _runs(_good(history, valid))
+    return [_span(history, a, b) for a, b in runs_of(_good(history, valid))
             if b - a > 1 and (b - a - 1) >= shortest * rate * (1.0 - 1e-9)]
 
 
@@ -398,7 +394,7 @@ def _distances(history: TimeHistory, segments: Sequence[SegmentSpan],
         return np.asarray(rows)[:, 1:], frames
 
     whole, total = np.zeros(1), 0
-    for first, stop in _runs(good):
+    for first, stop in runs_of(good):
         if stop - first >= frame:
             power, frames = psd(first, stop)
             whole, total = whole + frames * power, total + frames
@@ -1142,7 +1138,7 @@ def replication_reference(
     if segment is None:
         found = valid_segments(together, good, min_duration)
         if not found:
-            longest = max((b - a - 1 for a, b in _runs(good)), default=0)
+            longest = max((b - a - 1 for a, b in runs_of(good)), default=0)
             raise ValueError(
                 f'no unbroken stretch good on every channel lasts '
                 f'{lasting(float(min_duration))}; the longest is '

@@ -122,6 +122,15 @@ def test_saving_needs_a_project_and_somewhere_to_write(tmp_path):
         projects.save(projects.new({}), {'path': str(tmp_path / 'old.vdyn')})
 
 
+@pytest.mark.parametrize('name', ['old.vdyn', 'OLD.VDYN'])
+def test_a_project_from_an_older_file_asks_where_to_save(tmp_path, name):
+    """A plain save has no file to write to, whatever the case of the older file's suffix."""
+    state = projects.new({})
+    state.project.file = str(tmp_path / name)
+    with pytest.raises(ProtocolError, match='needs "path"'):
+        projects.save(state, {})
+
+
 def test_bad_params_are_bad_requests():
     for call, params in [(projects.open_file, {}), (projects.open_file, {'path': ''}),
                          (projects.new, {'title': ''})]:
@@ -195,7 +204,7 @@ def test_a_session_imports_saves_and_opens_with_progress_events(tmp_path, valida
     assert created[-1]['result']['project']['objects'] == []
 
 
-def test_refusals_over_the_socket_keep_the_project(tmp_path):
+def test_refusals_over_the_socket_keep_the_project():
     imported, refused, again = asyncio.run(_exchange([
         ('project.import', {'path': str(PLATE / 'geometry.unv')}),
         ('project.open', {'path': str(PLATE / 'modal.nc4')}),
@@ -398,7 +407,7 @@ def test_parts_of_data_are_deleted_and_every_record_deletes_the_object():
     assert state.project.journal[-1] == f"project.remove({history!r})"
 
 
-def test_the_journal_is_the_session_as_python(tmp_path):
+def test_the_journal_is_the_session_as_python():
     """`project.journal`, the console: the lines that replay the session,
     read-only, the project made first."""
     state, _ = projects.import_file(None, {'path': str(PLATE / 'modal.nc4')})

@@ -121,7 +121,7 @@ def test_a_requirement_binds_to_a_drive_point_by_the_specifications_quantity(pro
     assert 'not judged' not in rows(reading)[named]['value']
 
 
-def test_the_requirement_form_asks_for_the_one_channel_it_binds(project):
+def test_the_requirement_form_asks_for_the_one_channel_it_binds():
     field = next(p for p in OPS['project.report_requirement'].params if p.name == 'dofs')
     assert field.label == 'Control channel'
 
@@ -450,6 +450,13 @@ def test_a_report_saved_as_a_template_generates_again(project, tmp_path, validat
             path=str(tmp_path / 'missing' / 'random'))
     with pytest.raises(ProtocolError, match='unknown template'):
         run(project, 'project.generate_from_template', template=str(tmp_path / 'none.hftemplate'))
+
+
+def test_a_template_named_in_capitals_keeps_its_name(project, tmp_path):
+    """`A.HFTEMPLATE` became `A.HFTEMPLATE.hftemplate`."""
+    run(project, 'project.export_report_template', report='Report',
+        path=str(tmp_path / 'A.HFTEMPLATE'))
+    assert [each.name for each in tmp_path.iterdir()] == ['A.HFTEMPLATE']
 
 
 # ---- reports from runs -----------------------------------------------------------------

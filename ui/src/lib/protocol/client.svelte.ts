@@ -263,6 +263,7 @@ export class ServiceClient {
 				reject,
 				timer: setTimeout(expire, reports ? silenceMs : remaining),
 				rearm: () => {
+					if (!reports) return;
 					clearTimeout(entry.timer);
 					entry.timer = setTimeout(expire, silenceMs);
 				}
