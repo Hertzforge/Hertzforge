@@ -370,10 +370,12 @@ try {
 	check('the sheet says the spike Screen Data found, which held no issue', /In Flight 2 Screened, channel \S+ has 1 spike, [\d.]+ times the scatter around it/.test(sheet));
 	await page.getByText(/has 1 spike, /).first().scrollIntoViewIfNeeded();
 	await pictured('sheet_caution');
-	// it is issued, so the page says by whom and when, and does not offer to issue it
+	const signed = sheet.split('Assumptions and Known Differences').at(-1);
+	check('its list says once which records the lines hold for', signed.split('Each line holds for all 3 records').length === 2 && !signed.includes('Of 3 records'), signed.slice(0, 200));
+	// the page says who issued the specification and when, and the report itself can still be issued
 	const issued = await text('report-specification-issued');
 	check('the page says who issued it and when', /^Bench Z Axis Random.*, revision A, was issued by Example Analyst on \d{4}-\d\d-\d\d \d\d:\d\d/.test(issued), issued);
-	check('and does not offer Issue', !(await seen('report-issue')));
+	check('and offers to issue the report', await seen('report-issue'));
 	await tid('report-specification-issued').scrollIntoViewIfNeeded();
 	await pictured('report_issued');
 
