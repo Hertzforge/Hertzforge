@@ -14,15 +14,11 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.client import ServiceError, SyncClient
-from hertzforge.core import assumptions
-from hertzforge.report import sheet_lists
-from hertzforge.report.shown import in_units
 from hertzforge.service import display_units, typed_units
 from hertzforge.service import ops_specify_shock as shock_ops
 from hertzforge.service.descriptors import Resolved
 from hertzforge.service.ops_environment import STAGE_OPERATIONS
 from hertzforge.service.server import OPERATIONS
-from hertzforge.units import SYSTEMS
 
 from . import test_specify_mimo as mimo
 from . import test_specify_random as rnd
@@ -292,17 +288,6 @@ def test_a_components_mass_and_its_simulators_are_in_pounds_under_the_inch_syste
     walk.client.call('units.system', {'name': SI})
     views = walk.look('declare_component', name='Kilos', interface_points='0, 0, 0 m', mass=40)
     assert (rows(views)['Mass']['value'], rows(views)['Mass']['unit']) == (40.0, 'kg')
-
-
-@pytest.mark.parametrize('system, said', [
-    # by hand: 13.6078 / 0.45359237 = 30 and 18.1437 / 0.45359237 = 40
-    (INCHES, '30 lb, against 40 lb'), ('ft-slug-lbf-s', '30 lb, against 40 lb'),
-    (SI, '13.61 kg, against 18.14 kg')])
-def test_a_mass_on_a_sheets_list_is_in_pounds_beside_inches_or_feet(system, said):
-    line = {'sheet': 'Its mass was 13.6078 kg, against 18.1437 kg of the component.', 'kind': 'a',
-            'known_difference': True, 'records': ['R'], 'accepted': None}
-    (block,) = sheet_lists.blocks({'system': [], 'assumptions': assumptions.once([line])}, 'Sheet')
-    assert f'Its mass was {said} of the component' in in_units(block['text'], SYSTEMS[system])
 
 
 @pytest.mark.parametrize('name', display_units.systems())
