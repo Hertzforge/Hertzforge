@@ -239,7 +239,7 @@ describe('a run that ends', () => {
 		const after = window_({ project, storage, page: 'three' });
 		expect(after.tests.waiting.map((r) => [r.folder, r.state])).toEqual([[FOLDER, 'waiting']]);
 		expect(after.tests.due).toBe(false);
-		after.app.project.apply(before.app.project.summary);
+		after.app.project.apply(before.app.project.summary!);
 		expect(after.tests.due).toBe(true);
 		await after.tests.settle();
 		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x' }, []]);
