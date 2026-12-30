@@ -10,6 +10,7 @@ import pytest
 from hertzforge.core import component_test as ct
 from hertzforge.core.data import HARDWARE, SIM, Frf, Psd, Specification
 from hertzforge.core.specify_findings import KINDS, severity_of
+from hertzforge.service.server import OPERATIONS
 
 from .specify_states import ask, done, state
 from .test_specify_allowance import table
@@ -215,6 +216,13 @@ def test_what_has_no_number_says_what_to_give(one):
     one.add('Rocks', level(0.04, ['RY+'], kind=Specification))
     said = ask(one, COMPARE, **{**ASKED, 'specification': 'Rocks'})
     assert said.kind == 'refused' and 'its drives are the base along X+' in said.said
+
+
+def test_its_points_and_the_points_of_a_limit_are_picked_from_the_records_that_hold_them():
+    offered = {(each.id, p.name): p.offers for each in OPERATIONS for p in each.params if p.offers}
+    assert offered['project.compare_component_test', 'points'] == 'field.dofs'
+    assert offered['project.response_limits', 'limited'] == 'source.dofs'
+    assert offered['project.response_limits', 'watched'] == 'source.dofs'
 
 
 def test_a_models_frfs_are_said_to_be_a_models_and_simulated_ones_simulated(one):

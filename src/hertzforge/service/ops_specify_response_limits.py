@@ -33,9 +33,10 @@ NOT_ENFORCED = ('No test module reads these levels: a ceiling is not held in the
                 'channel in the report\'s test requirement')
 
 CEILING = Param('limited', 'Points with a ceiling (DOFs, one to a line)', 'string', default='',
-                multiline=True, required_when='no point is watched')
+                multiline=True, required_when='no point is watched', offers=f'{mimo.FIRST.name}.dofs')
 WATCHED = Param('watched', 'Points only watched (DOFs, one to a line)', 'string', default='',
-                multiline=True, required_when='no point has a ceiling')
+                multiline=True, required_when='no point has a ceiling',
+                offers=f'{mimo.FIRST.name}.dofs')
 HELD = {'limited': 'Ceiling', 'watched': 'Watched'}
 #: the name a record keeps an rms under, which says its unit to the report
 RMS_IN = {'acceleration': 'rms_m_per_s2', 'velocity': 'rms_m_per_s', 'displacement': 'rms_m',

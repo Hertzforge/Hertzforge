@@ -175,7 +175,11 @@ def test_it_is_shown_before_anything_is_made_and_the_run_does_what_was_shown(sys
         shown = ask(system, DERIVE, environment='Life', map='Map', preview=preview)
         assert shown.kind == 'ok' and 'the statistics are taken at the component' in shown.said
         assert list(system) == before and content_hash(system['Life']) == content
-    assert rows(shown) == rows(derive(system))
+        # the map by its name, and the records counted under a label of their own
+        assert str(shown.views).count("'label': 'Map',") == 1 and 'Records to map' in str(shown.views)
+    made = derive(system)
+    assert rows(shown) == rows(made)
+    assert 'Records mapped' in str(made.views) and 'Records to map' not in str(made.views)
 
 
 def test_only_an_environment_with_nothing_to_map_is_refused(system):

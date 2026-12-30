@@ -37,7 +37,7 @@ FRFS = Param('frfs', 'FRFs of the component on its fixture, from its base or the
 FIELD = Param('field', 'Field level at its response points (Response Limits, or a mapped record)', 'enum',
               options_from='objects:psd|specification')
 POINTS = Param('points', 'Response points (DOFs, one to a line; blank: every one both have)', 'string',
-               default='', multiline=True)
+               default='', multiline=True, offers='field.dofs')
 EXPONENT = Param('exponent', 'Fatigue exponent, on the rms', 'number', min=1.0, max=50.0, step=0.5)
 TEST = Param('test_seconds', 'Time on each test (0: its own)', 'number', default=0.0, unit='s', min=0.0)
 SERVICE = Param('service_seconds', 'Time in service (0: what the environment records)', 'number',

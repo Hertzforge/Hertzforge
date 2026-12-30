@@ -17514,7 +17514,8 @@
               "label": "Response points (DOFs, one to a line; blank: every one both have)",
               "type": "string",
               "default": "",
-              "multiline": true
+              "multiline": true,
+              "offers": "field.dofs"
             },
             {
               "name": "exponent",
@@ -17565,7 +17566,7 @@
             },
             {
               "name": "map",
-              "label": "Map to the component (blank: the one a component's environment rests on)",
+              "label": "Map to the component (blank: a component's environment keeps its own)",
               "type": "enum",
               "default": "",
               "options_from": "objects:component_map",
@@ -21868,7 +21869,8 @@
               "type": "string",
               "default": "",
               "required_when": "no point is watched",
-              "multiline": true
+              "multiline": true,
+              "offers": "source.dofs"
             },
             {
               "name": "watched",
@@ -21876,7 +21878,8 @@
               "type": "string",
               "default": "",
               "required_when": "no point has a ceiling",
-              "multiline": true
+              "multiline": true,
+              "offers": "source.dofs"
             },
             {
               "name": "quantity",

@@ -50,7 +50,7 @@ DERIVE = 'project.derive_for_component'
 
 SYSTEM = Param('environment', 'Environment of the system (or a component\'s, to bring it up to date)',
                'enum', options_from='objects:environment')
-BY_MAP = Param('map', f'{MAP.label} (blank: the one a component\'s environment rests on)', 'enum',
+BY_MAP = Param('map', f'{MAP.label} (blank: a component\'s environment keeps its own)', 'enum',
                default='', options_from=MAP.options_from,
                required_when='the environment is a system\'s')
 NAME = Param('name', 'Name (blank: the component and the environment)', 'string', default='')
@@ -541,8 +541,11 @@ def _known(lines: Sequence[_Line]) -> list[Any]:
             for found in each.findings]
 
 
-def _counts(lines: Sequence[_Line]) -> list[dict]:
-    out = [v.row(done, count_of(many, 'record'), None, status)
+def _counts(lines: Sequence[_Line], made: bool) -> list[dict]:
+    # beside the row that names the map
+    verb = 'Records mapped' if made else 'Records to map'
+    said = {NEW: verb, AGAIN: f'{verb} again'}
+    out = [v.row(said.get(done, done), count_of(many, 'record'), None, status)
            for done, status in ((NEW, 'info'), (AGAIN, 'info'), (STANDS, 'info'), (LEFT, 'warn'),
                                 (CANNOT, 'warn'))
            if (many := sum(each.done == done for each in lines))]
@@ -589,8 +592,8 @@ def _shown(project: Any, system: str, by: str, own: str, name: str) -> list[dict
               str(event['occurrences'])] for event in project[system].events]
     return [v.reading(own or name, [
         v.row('Brings up to date' if own else 'Would make', own or name, None, 'info'),
-        *_heading(project, system, by), *_counts(lines), *_empty(project, system, lines),
-        *v.notes(first, 'warn')]), _table(lines), *_of_records(lines),
+        *_heading(project, system, by), *_counts(lines, made=False),
+        *_empty(project, system, lines), *v.notes(first, 'warn')]), _table(lines), *_of_records(lines),
         v.table('Events', ('Event', 'Kind', 'Duration [s]', 'Occurrences'), kinds),
         *mimo._said(_known(lines), [])]
 
@@ -652,7 +655,8 @@ def derive_for_component(project: Any, params: dict[str, Any]) -> list[dict]:
         left += not_run
     rests_on = v.reading(own, [
         v.row('Made' if new else 'Brought up to date', own, None, 'info'),
-        *_heading(project, system, by), *_counts(lines), *_empty(project, system, lines),
+        *_heading(project, system, by), *_counts(lines, made=True),
+        *_empty(project, system, lines),
         *(v.row('Changed', each, None, 'info') for each in done),
         *(v.row('Left', each, None, 'warn') for each in left)])
     return [rests_on, _table(lines), *_of_records(lines), _events(project, own),
