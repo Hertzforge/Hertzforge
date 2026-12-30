@@ -214,14 +214,15 @@ def _lobpcg_spoiled(monkeypatch, spoil):
 
 
 def test_a_round_that_breaks_down_is_started_again(unfactorable, monkeypatch):
-    """One round of a free block breaks down and hands back a vector of noise:
-    the next round starts from what it left and the solve goes on."""
+    """One round of a free block breaks down and hands back its vectors with noise in
+    each, so none of them has converged on any machine: the next round starts from
+    what it left and the solve goes on."""
     def spoil(call, vectors):
         if call != 1:
             return None
-        spoiled = vectors.copy()
-        spoiled[:, 0] = np.random.default_rng(1).standard_normal(len(vectors))
-        return spoiled / np.linalg.norm(spoiled, axis=0) * np.linalg.norm(vectors, axis=0)
+        noise = np.random.default_rng(1).standard_normal(vectors.shape)
+        size = np.linalg.norm(vectors, axis=0)
+        return vectors + 1e-2 * size * noise / np.linalg.norm(noise, axis=0)
 
     calls = _lobpcg_spoiled(monkeypatch, spoil)
     direct, found = _solved_both_ways(_block(12, 6, 3), 10, unfactorable)
