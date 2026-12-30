@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from pathlib import Path
 
 import pytest
 from websockets.asyncio.client import connect
 
-from hertzforge.service import frames, projects, server
+from hertzforge.service import frames, projects, server, station_saves
 from hertzforge.service.server import Service, start
 
 PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
@@ -249,5 +250,123 @@ def test_a_second_connection_of_the_window_works_on_the_pages_project():
         again = await call(page, 'project.import', {'path': str(PLATE / 'random.nc4')}, 3)
         assert 'Time History' in names(again), 'the page still works on the project'
         await page.close()
+
+    served(body)
+
+
+def test_a_hand_over_waits_for_the_work_in_progress_and_leaves_one_connection_on_the_project():
+    """The connection before was left with the project it handed over and a lock of its own, so
+    two connections could change one project at once."""
+
+    async def body(url, service):
+        old = await opened(url, 'page-1')
+        before = service.pages['page-1']
+        project, under_way, go_on = before.project, threading.Event(), threading.Event()
+
+        def edit():
+            under_way.set()
+            assert go_on.wait(10)
+            project.project['Late'] = project.project['Time History']
+
+        async def working():
+            async with before.holding():
+                await service.in_worker(edit)
+
+        async with connect(url, max_size=None) as frame, connect(url, max_size=None) as again:
+            await frame.recv(), await again.recv()
+            await call(frame, 'project.join', {'session': 'page-1'})
+            joined = next(c for c in station_saves.OPEN if c.follows is before)
+            work = asyncio.create_task(working())
+            while not under_way.is_set():
+                await asyncio.sleep(0.01)
+            claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
+            while not before.wanted:
+                await asyncio.sleep(0.01)
+            # asked after the claim, and waiting behind it
+            late = [asyncio.create_task(call(each, 'project.import',
+                                             {'path': str(PLATE / 'modal.nc4')}, 7))
+                    for each in (old, frame)]
+            await asyncio.sleep(0.1)
+            assert not claim.done(), 'the work in progress is waited for'
+            go_on.set()
+            await work
+            assert 'Late' in names(await claim)
+            now = service.pages['page-1']
+            assert now is not before and now.project is project
+            assert joined.follows is now and joined.project_lock is now.project_lock
+            refused, followed = await asyncio.gather(*late)
+            assert refused['error']['code'] == 'refused'
+            assert 'connected again since' in refused['error']['message']
+            assert 'error' not in followed, 'the frame of the page goes on, on the newer connection'
+            assert before.project is not project
+            held = len(project.project)
+            assert (await call(old, 'project.new', {'title': 'Other'}, 9))['error']
+            assert service.pages['page-1'].project is project and len(project.project) == held
+            await old.close()
+
+    served(body)
+
+
+@pytest.mark.parametrize('code, ended_first', [(1000, False), (1001, False), (1001, True)])
+def test_a_page_that_ends_in_the_middle_of_its_work_is_taken_back_once_that_is_done(
+        code, ended_first):
+    """A request ends with its connection and the thread it started does not: the project was
+    handed on with that thread still changing it. A page waiting for the project gets it however
+    the connection before ends."""
+
+    async def body(url, service):
+        old = await opened(url, 'page-1')
+        before = service.pages['page-1']
+        project, under_way, go_on = before.project, threading.Event(), threading.Event()
+
+        def edit():
+            under_way.set()
+            assert go_on.wait(10)
+            project.project['Late'] = project.project['Time History']
+
+        async def working():
+            async with before.holding():
+                await service.in_worker(edit)
+
+        before.tasks.add(asyncio.create_task(working()))
+        while not under_way.is_set():
+            await asyncio.sleep(0.01)
+        async with connect(url, max_size=None) as again:
+            await again.recv()
+            if ended_first:
+                await old.close(code)
+                await ended(service, 1)
+            claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
+            while not (before.wanted or ended_first):
+                await asyncio.sleep(0.01)
+            await old.close(code)
+            await asyncio.sleep(0.1)
+            assert not claim.done()
+            go_on.set()
+            assert 'Late' in names(await claim)
+            assert not service.kept and service.pages['page-1'].project is project
+
+    served(body)
+
+
+def test_a_claim_that_ends_as_it_waits_loses_nothing():
+    async def body(url, service):
+        old = await opened(url, 'page-1')
+        before = service.pages['page-1']
+        async with before.holding():
+            again = await connect(url, max_size=None)
+            await again.recv()
+            claim = asyncio.create_task(call(again, 'project.claim', {'session': 'page-1'}))
+            while not before.wanted:
+                await asyncio.sleep(0.01)
+            again.transport.abort()
+            await ended(service, 1)
+            while before.wanted:
+                await asyncio.sleep(0.01)
+        claim.cancel()
+        assert service.pages['page-1'] is before and not service.kept
+        assert 'Time History' in names(await call(old, 'project.import',
+                                                  {'path': str(PLATE / 'modal.nc4')}, 5))
+        await old.close()
 
     served(body)
