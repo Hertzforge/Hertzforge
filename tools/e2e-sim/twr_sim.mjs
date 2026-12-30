@@ -13,8 +13,8 @@
 // `scripts/build_laws.sh` builds as a law host fixture (built first when it is missing), else the
 // built-in law's own file. The run takes a few minutes. Not part of `npm test`.
 //
-// 1. The chooser offers TWR; its screen opens on Setup, and the screen takes control. The SIM badge
-//    is checked at every step: a simulated run never shows LIVE.
+// 1. The chooser offers TWR; its screen opens on Setup, and the screen takes control. The station
+//    sign is checked at every step: a simulated run never shows LIVE.
 // 2. Reference: a CSV read by its path; the service prepares it: the record, the section's peak,
 //    the reachable share, its kinematics and four views, a computation and never a measurement.
 // 3. Limits: the drive ceiling, which has no default; the setup checks clean.
@@ -36,10 +36,11 @@
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -82,18 +83,6 @@ process.on('exit', () => {
 });
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -110,19 +99,6 @@ function start(name, cmd, argv, opts = {}) {
 	return { child, log };
 }
 
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
-}
-
 // ---- checks -----------------------------------------------------------------------------------
 const results = [];
 function check(name, ok, detail = '') {
@@ -135,17 +111,7 @@ const tid = (page, id) => page.locator(`[data-testid="${id}"]`).first();
 const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
 const attr = (page, id, name) => tid(page, id).getAttribute(name);
 const until = (page, what, fn, ms) => waitFor(what, () => fn(page), ms);
-const shots = [];
-
-async function shot(page, name) {
-	const file = path.join(SHOTS, `${PREFIX}_${name}.png`);
-	await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-	await page.waitForTimeout(400);
-	await page.screenshot({ path: file });
-	const kb = Math.round(fs.statSync(file).size / 1024);
-	shots.push({ file, kb });
-	console.log(`      screenshot ${file} (${kb} kB)`);
-}
+const { shot, shots } = screenshots(SHOTS, PREFIX);
 
 async function fill(locator, value) {
 	await locator.fill(String(value));
@@ -343,8 +309,8 @@ try {
 	await until(a, 'the manual ladder waiting', async (p) => (await runPhase(p)) === 'waiting' && (await attr(p, 'act-iterate', 'aria-disabled')) === 'false', 60_000);
 	// Play waits with its reason; a click on it says why (the button is marked disabled, not removed).
 	await tid(a, 'act-play').click({ force: true });
-	await until(a, 'the reason Play waits', async (p) => /meets the gate/.test(await text(p, 'twr-verb-hint')), 10_000);
-	check('Play waits for the level to gate, and says why', true, await text(a, 'twr-verb-hint'));
+	await until(a, 'the reason Play waits', async (p) => /meets the gate/.test(await text(p, 'verb-hint')), 10_000);
+	check('Play waits for the level to gate, and says why', true, await text(a, 'verb-hint'));
 	check('the level card waits for a verb', /^Waiting for Iterate or Play at /.test(await text(a, 'twr-level-words')), await text(a, 'twr-level-words'));
 	for (let i = 0; i < 8 && (await attr(a, 'act-play', 'aria-disabled')) === 'true'; i++) {
 		const before = await num(a, 'data-plays');
@@ -352,10 +318,10 @@ try {
 		await until(a, 'the correction play judged', async (p) => (await num(p, 'data-plays')) > before && (await runPhase(p)) === 'waiting', 120_000);
 	}
 	check('Iterate corrects until the level gates', (await attr(a, 'act-play', 'aria-disabled')) === 'false', `${await num(a, 'data-plays')} plays`);
-	const levelBefore = await text(a, 'twr-level-now');
-	await tid(a, 'twr-level-up').click();
-	await until(a, 'the level to move', async (p) => (await text(p, 'twr-level-now')) !== levelBefore, 10_000);
-	check('a level step moves the level by 1 dB', true, `${levelBefore} to ${await text(a, 'twr-level-now')}`);
+	const levelBefore = await text(a, 'act-level-now');
+	await tid(a, 'act-level-up').click();
+	await until(a, 'the level to move', async (p) => (await text(p, 'act-level-now')) !== levelBefore, 10_000);
+	check('a level step moves the level by 1 dB', true, `${levelBefore} to ${await text(a, 'act-level-now')}`);
 	check('and Play waits again for the new level to gate', (await attr(a, 'act-play', 'aria-disabled')) === 'true');
 	await tid(a, 'act-freeze').click();
 	await until(a, 'the corrections frozen', async (p) => (await attr(p, 'twr-run-view', 'data-frozen')) === 'true', 10_000);

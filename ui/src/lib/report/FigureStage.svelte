@@ -9,8 +9,9 @@
 	import { onMount, tick } from 'svelte';
 	import type { ReportPageBlock, View } from '$lib/protocol/types';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
-	import { limitLook } from '$lib/viz/runLook';
+	import { levelLook, limitLook } from '$lib/viz/runLook';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import ZoneKey from './ZoneKey.svelte';
 
 	export interface FigureSetup {
 		width: number;
@@ -69,19 +70,10 @@
 	});
 </script>
 
-<!-- the words for a plot's shaded zones and marks, under it, as the report page writes them -->
-{#snippet zoneKey(view: View)}
-	{#if view.view === 'spectrum' && view.key?.length}
-		<p class="key">
-			{#each view.key as [code, words] (code)}<span class="keyed"><i class="swatch {code}"></i>{words}</span>{/each}
-		</p>
-	{/if}
-{/snippet}
-
 {#snippet pane(view: View)}
 	{#if view.view === 'spectrum'}
 		<!-- a picture has no cursor to read out and no button to copy it with -->
-		{@const looked = limitLook(view)}
+		{@const looked = levelLook(limitLook(view))}
 		<SpectrumPane view={looked.view} styles={looked.styles} showTitle={false} minHeight={120} readout={false} copyButton={false} />
 	{:else}
 		<ViewRenderer {view} showTitle={false} minHeight={120} whole />
@@ -102,7 +94,7 @@
 							{@const view = views[placed.view]}
 							{#if view}
 								<div class="view">{@render pane(view)}</div>
-								{@render zoneKey(view)}
+								<ZoneKey {view} />
 								<p class="celltitle"><b>{placed.caption}</b>{placed.note ? ` (${placed.note})` : ''}</p>
 							{/if}
 						{/each}
@@ -114,7 +106,7 @@
 		{#each views as view, i (i)}
 			<!-- a reading's rows and a table take the height they need; a plot the rest -->
 			<div class="view" class:sized={sized(view)} style:height={setup.fit && !sized(view) ? `${plotHeight}px` : undefined}>{@render pane(view)}</div>
-			{@render zoneKey(view)}
+			<ZoneKey {view} />
 		{/each}
 	{/if}
 	{#if setup.caption}<p class="caption">{setup.caption}</p>{/if}
@@ -186,7 +178,6 @@
 		flex-direction: column;
 	}
 
-	.key,
 	.caption,
 	.celltitle,
 	.note {
@@ -197,45 +188,5 @@
 
 	.caption {
 		color: var(--text-1);
-	}
-
-	/* the zones' key, as the report page writes it under a plot (`ReportPage`) */
-	.key {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 2px 12px;
-	}
-
-	.keyed {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-	}
-
-	.swatch {
-		display: inline-block;
-		width: 12px;
-		height: 10px;
-		border-radius: 2px;
-	}
-
-	.swatch.warning {
-		background: color-mix(in srgb, var(--series-tolerance) 40%, transparent);
-	}
-
-	.swatch.above {
-		background: color-mix(in srgb, var(--series-abort) 40%, transparent);
-	}
-
-	.swatch.below {
-		background: color-mix(in srgb, var(--series-abort-low) 40%, transparent);
-	}
-
-	.swatch.exceed_over {
-		background: var(--series-abort);
-	}
-
-	.swatch.exceed_under {
-		background: var(--series-abort-low);
 	}
 </style>

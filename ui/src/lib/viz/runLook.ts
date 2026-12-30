@@ -95,16 +95,36 @@ function edgeOf(s: Series, side: 'high' | 'low'): { x: number[]; y: (number | nu
 	return { x, y };
 }
 
+/**
+ * The runs of points a zone is shaded over, each of two or more: where every edge the zone has is
+ * a number, and one a log axis can place.
+ */
+export function zoneRuns(zone: Zone, logX: boolean, logY: boolean): number[][] {
+	const usable = (edge: (number | null)[] | null, i: number) => {
+		if (!edge) return true;
+		const v = edge[i];
+		return v !== null && Number.isFinite(v) && (!logY || v > 0);
+	};
+	const runs: number[][] = [];
+	let run: number[] = [];
+	zone.x.forEach((x, i) => {
+		if (x !== null && (!logX || x > 0) && usable(zone.upper, i) && usable(zone.lower, i)) run.push(i);
+		else if (run.length) (runs.push(run), (run = []));
+	});
+	if (run.length) runs.push(run);
+	return runs.filter((r) => r.length > 1);
+}
+
 const sameX = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /**
  * The zones a view's alarm (`tolerance`) and abort lines bound, and the indices of the lines
  * that bound them. Each record's limits are paired among themselves: a plot of several
  * records names each limit after its record ("101X+/101X+: Alarm, upper"), and the part before
- * the last ": " says whose it is. A pair is read by its names' ends, high and low. The alarm
- * zones run from each alarm line to its abort line, or to the plot's edge where there is no
- * abort line; the abort zones from each abort line to the plot's edge. A line whose points do
- * not match the other edge of its zone, or that its record has two of, bounds none.
+ * the last ": " says whose it is. `limitSide` says which of them are high, which low and which
+ * no limit. The alarm zones run from each alarm line to its abort line, or to the plot's edge where
+ * there is no abort line; the abort zones from each abort line to the plot's edge. A line whose
+ * points do not match the other edge of its zone, or that its record has two of, bounds none.
  */
 export function limitZones(series: readonly Series[]): { zones: Zone[]; limits: number[] } {
 	const owners = new Map<string, number[]>();
@@ -201,6 +221,18 @@ export function shareRange(view: Pick<SpectrumView, 'series'>): [number, number]
  */
 export function growsWithRun(view: Pick<SpectrumView, 'x'>): boolean {
 	return view.x.unit === 's';
+}
+
+/** The level of a specification drawn with no measurement over it: it is what the plot is of. */
+export const SPEC_LEVEL: SeriesOverride = { width: 2, dash: [], dashName: 'solid', colorVar: '--text-1', z: 4 };
+
+/**
+ * A report's plot of a specification alone: its level is the darkest line there, and not the thin
+ * gray that keeps a run's reference under the measurement.
+ */
+export function levelLook<T extends { view: SpectrumView; styles: (SeriesOverride | undefined)[] }>(looked: T): T {
+	if (looked.view.series.some((s) => s.role !== 'reference' && s.role !== 'tolerance' && s.role !== 'abort')) return looked;
+	return { ...looked, styles: looked.styles.map((s) => (s === RUN_REFERENCE ? SPEC_LEVEL : s)) };
 }
 
 /** A person's looks laid over the run's: what they chose for a line wins. */

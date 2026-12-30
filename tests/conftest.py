@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 
 import pytest
 
@@ -56,6 +57,20 @@ def pytest_configure(config):
     workermanage.unserialize_warning_message = one_at_a_time
 
 
+@pytest.fixture(scope='session', autouse=True)
+def _a_test_machine_may_stall():
+    """A sound file is not refused because the machine stopped for a while.
+
+    A hosted machine has stood still for 18 s with every test on it, and the
+    check a file gets first gives up after 15. A check that hangs is tested
+    in a process of its own, with a wait of its own."""
+    from hertzforge.io import apart
+
+    kept, apart.STALLED = apart.STALLED, 120.0
+    yield
+    apart.STALLED = kept
+
+
 def pytest_runtest_setup(item):
     """A wall-clock bound says nothing beside other workers on the same cores: run alone, as
     CI does (`-m timing`), or not at all."""
@@ -83,6 +98,8 @@ class CopiesLeft:
 
     def __init__(self):
         self.held, self.lines, self.busy = threading.Condition(), set(), 0
+        #: who holds the lock of each line: a page a test never closed, or one that restored it
+        self.keepers = {}
 
     def watch(self, aside, write):
         """`write`, a method of `aside`, the class of the copies, with what it writes noted."""
@@ -97,18 +114,49 @@ class CopiesLeft:
                     self.busy -= 1
                     self.held.notify_all()
 
-        aside.write = noted
+        say = aside._say
+
+        def kept(one, line):
+            # here too: a write that outlasted the wait of `clear` leaves its line for the next
+            with self.held:
+                self.lines.add(one._line())
+                self.keepers[one._line()] = one
+            say(one, line)
+
+        aside.write, aside._say = noted, kept
 
     def clear(self, wait_s=30.0):
-        """Remove each line and the copy beside it, once nothing is being written. A copy beside a
-        project's own file is left to the test whose folder it is in."""
+        """Remove each line and the copy beside it, once nothing is being written, and with nothing
+        begun meanwhile. A lock still held is let go of first, since Windows removes no open file.
+        A copy beside a project's own file is left to the test whose folder it is in."""
         with self.held:
             self.held.wait_for(lambda: not self.busy, wait_s)
             lines, self.lines = self.lines, set()
-        for line in lines:
-            for path in (line, *(line.removesuffix('.json') + end for end in ('.recovery.hforge', '.lock'))):
-                if os.path.isfile(path):
-                    os.unlink(path)
+            keepers, self.keepers = self.keepers, {}
+            for line in lines:
+                keeper = keepers.get(line)
+                # by its id: the data folder a test had set is not the one in force here any more
+                if keeper is not None and os.path.basename(line) == f'{keeper.id}.json':
+                    keeper.let_go()
+                for end in ('.json', '.recovery.hforge', '.lock'):
+                    self._removed(line.removesuffix('.json') + end, wait_s)
+
+    @staticmethod
+    def _removed(path, wait_s):
+        """Remove `path`. Another worker that asks what copies there are has each open for a
+        moment, which Windows refuses to remove, and removes a lock nobody holds itself."""
+        until = time.monotonic() + wait_s
+        while True:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(0.01)
+            else:
+                return
 
 
 COPIES_LEFT = CopiesLeft()

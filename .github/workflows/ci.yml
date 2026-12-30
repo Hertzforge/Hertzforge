@@ -13,9 +13,13 @@ name: tests
 # pull request that waited for them as well as the queue waited twice. A draft
 # pull request runs nothing until it is marked ready for review.
 #
-# The one required check is `ci-ok`, which fails when any job it needs failed
-# or was cancelled. A job left out (by the event, the draft rule or the
-# `tested` rule) counts as passing, as a skipped required check always has.
+# The one required check is `ci-ok`, which fails when any job it needs failed,
+# was cancelled or never got a runner. A job left out (by the event, the draft
+# rule or the `tested` rules) counts as passing, as a skipped required check
+# always has.
+#
+# In the merge queue a job that already passed on the very same code is left
+# out: `tested` lists what is left to run (tools/ci_jobs.py).
 on:
   push:
     branches: [main]
@@ -45,15 +49,25 @@ jobs:
   # requests restore. Any other push (a merge made around the queue), a
   # pull request, the queue itself, the weekly run and a run by hand test
   # everything. When the answer cannot be had, everything runs.
+  #
+  # The lists of systems and Pythons the test jobs below run on come from here
+  # too, less the ones a queue run has already passed on this same code
+  # (tools/ci_jobs.py has the rule and the lists).
   tested:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
     outputs:
       in-queue: ${{ steps.find.outputs.in-queue }}
+      package: ${{ steps.jobs.outputs.package }}
+      analysis: ${{ steps.jobs.outputs.analysis }}
+      shell: ${{ steps.jobs.outputs.shell }}
+      control: ${{ steps.jobs.outputs.control }}
     steps:
+      - uses: actions/checkout@v7
       - name: Whether the merge queue already tested this commit
         id: find
         env:
@@ -66,11 +80,18 @@ jobs:
           fi
           if [ "${n:-0}" -gt 0 ] 2>/dev/null; then in_queue=true; else in_queue=false; fi
           echo "in-queue=$in_queue" | tee -a "$GITHUB_OUTPUT"
+      - name: What is left to test
+        id: jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci_jobs.py > "$RUNNER_TEMP/jobs"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/jobs"
 
   # The hertzforge package on PyPI: its own tests and the repository's lint.
   package:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && needs.tested.outputs.package != '[]' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # The core suite takes about eight minutes on four workers on a recent
     # Mac; hosted runners take several times that. The job has run from 33 to
@@ -81,8 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(github.event_name == 'pull_request'
-                                     && '["3.14"]' || '["3.12", "3.13", "3.14"]') }}
+        include: ${{ fromJSON(needs.tested.outputs.package) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -178,7 +198,7 @@ jobs:
   # build targets, in the package's own environment.
   analysis:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && needs.tested.outputs.analysis != '[]' && !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     # The limit counts the wait for a runner, and macOS runners are few: queue
     # runs sat over half an hour waiting and were cut off with no step run.
@@ -189,14 +209,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"os": "ubuntu-latest", "python-version": "3.13"}]'
-          || '[{"os": "ubuntu-latest", "python-version": "3.12"},
-               {"os": "ubuntu-latest", "python-version": "3.13"},
-               {"os": "ubuntu-latest", "python-version": "3.14"},
-               {"os": "macos-latest", "python-version": "3.13"},
-               {"os": "windows-latest", "python-version": "3.13"}]') }}
+        include: ${{ fromJSON(needs.tested.outputs.analysis) }}
     defaults:
       run:
         shell: bash
@@ -231,16 +244,14 @@ jobs:
   # a desktop build targets.
   shell:
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && needs.tested.outputs.shell != '[]' && !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     # macOS: the wait for a runner counts against the limit (see analysis).
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 120 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request'
-                         && '["ubuntu-latest"]'
-                         || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        include: ${{ fromJSON(needs.tested.outputs.shell) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -272,7 +283,7 @@ jobs:
   # no NI software; the tests run on the Sim backend and the driverless paths.
   control:
     needs: tested
-    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && needs.tested.outputs.control != '[]' && !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     # Each module adds its tests here. On windows-latest this job took 22 minutes with
     # Random and shock, 37 to 39.5 with Sine and TWR, and passed 40 with Explorer. With the
@@ -287,9 +298,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request'
-                         && '["ubuntu-latest"]'
-                         || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        include: ${{ fromJSON(needs.tested.outputs.control) }}
     defaults:
       run:
         shell: bash
@@ -585,12 +594,15 @@ jobs:
           fi
 
   # The one required check. It passes when every job it needs passed or was
-  # left out, and fails when any failed or was cancelled, so the ruleset names
-  # this job alone and does not have to change when a job or a matrix entry
-  # does. `tested` is not here: when it fails, everything runs.
+  # left out, and fails on any other result, so the ruleset names this job
+  # alone and does not have to change when a job or a matrix entry does. The
+  # results that pass are named, not the ones that fail: a job no runner took
+  # is `abandoned`, neither failed nor cancelled, and changes reached main
+  # untested on macOS that way. `tested` is among them, since the test jobs
+  # take what they run on from it.
   ci-ok:
     if: always()
-    needs: [package, analysis, shell, control, deny, tree, drive-path, branch]
+    needs: [tested, package, analysis, shell, control, deny, tree, drive-path, branch]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -599,8 +611,8 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          bad=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          bad=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result | IN("success", "skipped") | not) | "\(.key) (\(.value.result))"] | join(", ")')
           if [ -n "$bad" ]; then
-            echo "::error::Failed or cancelled: $bad"
+            echo "::error::Not passed: $bad"
             exit 1
           fi

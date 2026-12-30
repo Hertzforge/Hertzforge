@@ -86,8 +86,11 @@
 	{/if}
 {/snippet}
 
-{#snippet summary(open: (id: string) => void)}
+{#snippet files()}
 	<SetupFileBar {app} module="mimo_shock" />
+{/snippet}
+
+{#snippet summary(open: (id: string) => void)}
 	<MsSummary {ms} onopen={(s: MsSection) => open(s)} />
 {/snippet}
 
@@ -104,6 +107,7 @@
 	sections={MS_SECTIONS}
 	{setup}
 	{summary}
+	{files}
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}

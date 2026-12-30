@@ -783,7 +783,7 @@ class SpecificationDraft:
                     raise ValueError(f'{name} is symmetric, and its {pair_word(kind)} '
                                      'band is not')
                 if entry['uniform'] and not np.allclose(arr, arr[0]):
-                    raise ValueError(f'{name} is uniform, and its {kind} '
+                    raise ValueError(f'{name} is uniform, and its {pair_word(kind)} '
                                      'band differs between segments')
         if self.form not in ('breakpoints', 'lines'):
             raise ValueError(f"a sheet is 'breakpoints' or 'lines', not "

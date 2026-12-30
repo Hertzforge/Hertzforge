@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { abortRuns, cellAt, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
+import { counted } from './counted';
 import { lightness, type RowBand } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
@@ -11,6 +12,13 @@ function synthetic(rows: number, cols: number, seed = 1): HeatData {
 	for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) values[r * cols + c] = rand() * (1 + (r % 9));
 	return { rows, cols, values, bands: Array.from({ length: rows }, () => band) };
 }
+
+describe('the lines past a band', () => {
+	it('are the ones the service counted, not the columns drawn', () => {
+		const d: HeatData = { rows: 1, cols: 3, values: Float32Array.from([0, 4, 8]), bands: [band], beyond: [[362, 351]] };
+		expect(summaries(d, 'error')[0]).toMatchObject({ alarm: 362, abort: 351 });
+	});
+});
 
 describe('the heatmap raster', () => {
 	it('colors each cell by its row band and leaves a missing value transparent', () => {
@@ -78,21 +86,13 @@ describe('the heatmap raster', () => {
 		expect(labelStride(4)).toBe(3);
 	});
 
-	it('frame time: 72 controls by 1,024 columns rasterize and summarize well inside a 30 frames per second budget', () => {
-		const d = synthetic(72, 1024);
-		const out = new Uint8ClampedArray(72 * 1024 * 4);
-		const order = rowOrder(72, 'worst', summaries(d, 'error'));
-		// warm up
-		rasterize(d, 'error', 'dark', order, out);
-		const runs = 20;
-		const t0 = performance.now();
-		for (let i = 0; i < runs; i++) {
-			const sums = summaries(d, 'error');
-			rasterize(d, 'error', 'dark', rowOrder(72, 'worst', sums), out);
-			for (let r = 0; r < 72; r++) abortRuns(d, r);
+	it('reads each cell of a frame three times, whatever its size: for the summary, the raster and the runs', () => {
+		for (const [rows, cols] of [[4, 32], [72, 1024]]) {
+			const { array, reads } = counted(synthetic(rows, cols).values as Float32Array);
+			const d = { ...synthetic(rows, cols), values: array };
+			rasterize(d, 'error', 'dark', rowOrder(rows, 'worst', summaries(d, 'error')), new Uint8ClampedArray(rows * cols * 4));
+			for (let r = 0; r < rows; r++) abortRuns(d, r);
+			expect(reads()).toBe(3 * rows * cols);
 		}
-		const ms = (performance.now() - t0) / runs;
-		console.info(`heatmap frame, 72 x 1024: ${ms.toFixed(2)} ms`);
-		expect(ms).toBeLessThan(33);
 	});
 });

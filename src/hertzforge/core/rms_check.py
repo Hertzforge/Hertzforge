@@ -64,6 +64,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .ranges import low_to_high
+from .report import is_banded
 from .wording import count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -521,7 +522,7 @@ def refusal(spectrum: Psd, record: int = 0) -> str | None:
         # for, from the end, and say it was this one
         return (f'record {record} is not one of the '
                 f'{spectrum.num_records} records of this spectrum')
-    if spectrum.bandwidth is not None or spectrum.interpolation != 'bin':
+    if is_banded(spectrum) or spectrum.interpolation != 'bin':
         return ('the rms check sums the evenly spaced lines of an averaged '
                 'spectrum; this one is banded or written at breakpoints')
     response, reference = spectrum.record_pair(record)

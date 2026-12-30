@@ -17,7 +17,7 @@ The record is the evidence; the certificate only shows it. Nothing on it is
 computed that the record does not hold, except whether the record passed, by
 the station records' rule: every point's result a pass, a pass in the guard
 band, or an indication. A result is always printed in words with its own shape
-beside it, never by colour alone.
+beside it, never by color alone.
 
 A record whose acceptance gives the date the sensor is due again (`due_on`)
 has it printed as the next due date, and a report judges the sensor by it
@@ -44,7 +44,7 @@ from typing import Any
 
 from .calibration import EXPIRED, LAPSES, DateSpan, judge
 from .ranges import low_to_high
-from .station_record import PASSING, VERDICTS, _e, _facts, _table, load, page
+from .station_record import PASSING, VERDICTS, _e, _facts, _table, _verdict, load, page
 
 #: the record's file form
 FORMAT = 'hertzforge-sensor-calibration/1'
@@ -323,13 +323,6 @@ def _fixed(value: Any, places: int, unit: str = '', signed: bool = False) -> str
     return f'{text} {unit}'.rstrip()
 
 
-def _verdict_of(point: Mapping[str, Any]) -> str:
-    result = point.get('result') if isinstance(point.get('result'), Mapping) else {}
-    words, mark = VERDICTS.get(str(result.get('verdict')), (str(result.get('verdict', '-')), '?'))
-    return (f'<span class="verdict"><span class="mark" aria-hidden="true">{mark}</span> '
-            f'{_e(words)}</span>')
-
-
 def _distribution(d: Any) -> str:
     if not isinstance(d, Mapping):
         return '-'
@@ -374,7 +367,7 @@ def response_svg(record: Mapping[str, Any]) -> str:
     """The record's response as an SVG figure: above, each point's deviation
     in percent with its expanded uncertainty and the tolerance band; below,
     its phase; both against frequency on a logarithmic axis. Each point's
-    result is its shape, named in words under the figure; shades of grey
+    result is its shape, named in words under the figure; shades of gray
     only."""
     held = points(record)
     reference_hz = float((record.get('results') or {}).get('reference_point', {}).get('hz', 0))
@@ -589,7 +582,7 @@ def certificate_html(record: Mapping[str, Any]) -> str:
     legend = ', '.join(f'{m} {w}' for w, m in VERDICTS.values())
     parts.append(f'<p class="small">Markers: □ the reference frequency, where the deviation is '
                  f'zero by definition; at each other frequency its result, {_e(legend)}. Bars: '
-                 'the expanded uncertainty. Dashed lines and the grey band: the tolerance. '
+                 'the expanded uncertainty. Dashed lines and the gray band: the tolerance. '
                  'Phase: ' + ('of the sensor against the motion.' if all(
                      _number(p.get('phase_deg')) for p in held)
                      else 'of the test sensor against the reference (the ratio’s phase).')
@@ -611,7 +604,7 @@ def certificate_html(record: Mapping[str, Any]) -> str:
             if t else 'none',
             _e(_fixed(r.get('expanded_pct'), 2)),
             _e(_fixed(r.get('tur'), 1)),
-            _verdict_of(p),
+            _verdict(r),
         ])
     parts.append(_table(['Frequency (Hz)', 'Level (g)', 'Sensitivity (mV/g)', 'Deviation (%)',
                          'Deviation (dB)', 'Phase (°)', 'Tolerance (%)', 'U (%)', 'TUR',

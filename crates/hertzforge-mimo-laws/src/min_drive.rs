@@ -217,14 +217,14 @@ impl BuiltinMimoLaw for MinimumDriveLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "minimum drive",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge",
             summary: "Takes the cross terms of the reference from the drive that needs the least \
                       power to produce its autospectra: on each line the drive minimizing the \
                       autospectrum residuals plus a trade-off times the drive power, over the \
                       positive semi-definite cone (the Pareto-optimal target of Coletti, Davis \
                       and Schultz; Smallwood's minimum input trace at the exact-control end), \
-                      and the plant's predicted response to it as the target. The trade-off is \
+                      and the system's predicted response to it as the target. The trade-off is \
                       picked at the knee of drive against residual among the trade-offs whose \
                       target stays inside the alarm lines and leaves no control more than \
                       the largest shortfall under its specification, or set. Then the default law's \
@@ -247,7 +247,7 @@ impl BuiltinMimoLaw for MinimumDriveLaw {
                     label: "Trade-off value",
                     help: "With a fixed trade-off: the price of a unit of drive power, relative \
                            to the least power that puts each control's autospectrum on it \
-                           alone. Near 1e-6 the autospectra are reproduced where the plant \
+                           alone. Near 1e-6 the autospectra are reproduced where the system \
                            can, with the least drive that does so; larger values buy lower \
                            drive with larger residuals.",
                     kind: ParamKindDecl::Number {

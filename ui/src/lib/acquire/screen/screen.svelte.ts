@@ -66,6 +66,9 @@ export interface ScreenFeed {
 	params(plots: PlotPanel[], rate: number): Record<string, unknown>;
 }
 
+/** Said when a setup's kept pages cannot be drawn on this screen. */
+export const LOST_LAYOUT = "This setup's saved pages could not be read, so the standard pages are shown.";
+
 /** What a test type gives its screen. */
 export interface ScreenHooks {
 	testType: string;
@@ -75,6 +78,8 @@ export interface ScreenHooks {
 	cards: CardKind[];
 	/** Its pages until the operator changes them, made for a page area `aspect` wide. */
 	defaultLayout(aspect: number): ScreenLayout;
+	/** A kept layout with the pages this screen no longer opens with replaced by today's. */
+	renew?(layout: ScreenLayout, aspect: number): ScreenLayout;
 	/** Where its layouts were kept in an earlier form, and how one is taken over. */
 	legacy?: { key(setupTitle: string | null): string; last: string; read(text: string | null): ScreenLayout | null };
 	feed?: ScreenFeed;
@@ -146,6 +151,8 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	accepted = $state.raw<A | null>(null);
 	/** Why the last subscription was refused, in words, or null. */
 	error = $state<string | null>(null);
+	/** That the setup's kept layout could not be read, said until it is dismissed; or null. */
+	notice = $state<string | null>(null);
 	/** Where the layout on screen is kept. */
 	key = $state('');
 	/** The parts a per-part plot may choose from (Mixed Mode's tones and narrowbands); none elsewhere. */
@@ -532,7 +539,8 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	}
 
 	private parse(text: string | null): ScreenLayout | null {
-		return fromSaved(text, this.offer, this.aspect);
+		const kept = fromSaved(text, this.offer, this.aspect);
+		return kept && this.hooks.renew ? this.hooks.renew(kept, this.aspect) : kept;
 	}
 
 	private legacy(key: string): ScreenLayout | null {
@@ -543,16 +551,21 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	private load(title: string | null) {
 		const key = screenKey(this.hooks.testType, title);
 		if (key === this.key) return;
-		const own = this.parse(read(this.storage, key));
+		const text = read(this.storage, key);
+		const own = this.parse(text);
+		// Kept, but nothing in it can be drawn: today's pages are written in its place, so this is said once.
+		const lost = !!text && !own;
 		const legacy = this.hooks.legacy;
 		// A setup's layout from before is taken over once: written in the new form the first time it is read.
 		const next =
 			own ??
+			(lost ? this.hooks.defaultLayout(this.aspect) : null) ??
 			(legacy ? this.legacy(legacy.key(title)) : null) ??
 			this.parse(read(this.storage, lastScreenKey(this.hooks.testType))) ??
 			(legacy ? this.legacy(legacy.last) : null) ??
 			this.hooks.defaultLayout(this.aspect);
 		this.key = key;
+		this.notice = lost ? LOST_LAYOUT : null;
 		// A setup with no layout of its own gets this one written for it; its own is kept as it is.
 		this.stored = own ? toSaved(own) : null;
 		this.layout = next;

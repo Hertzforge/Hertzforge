@@ -60,7 +60,7 @@ export interface ArticleModelSummary {
 		ended: string;
 		ended_words: string;
 		/** The bursts whose response jumped from the level before. */
-		abrupt: { asked_db: number; level: number | null; reasons: string[] }[];
+		abrupt: { asked_db: number; /** The same from the run's ceiling, as the run named it. */ from_ceiling_db?: number; level: number | null; reasons: string[] }[];
 		abrupt_words: string | null;
 		/** A sentence for each burst or survey the end of the run broke off: the model has no reading of it. */
 		left_out: string[];

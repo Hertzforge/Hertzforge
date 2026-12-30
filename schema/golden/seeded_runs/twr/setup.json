@@ -25,11 +25,11 @@
     },
     "identification": {
       "drive_vrms": 0.1,
-      "duration_s": 0.5,
-      "nfft": 256,
+      "duration_s": 4.0,
+      "nfft": 2048,
       "band_hz": [
-        20,
-        800
+        12.0,
+        990.0
       ],
       "review": false
     },
@@ -46,6 +46,15 @@
     },
     "limits": {
       "drive_vpk_ceiling": 5
+    },
+    "acquisition": {
+      "fs_hz": null
+    },
+    "correction": {
+      "band_hz": [
+        12.0,
+        990.0
+      ]
     }
   },
   "resolved": {
@@ -80,11 +89,11 @@
     "identification": {
       "excitation": "random",
       "drive_vrms": 0.1,
-      "duration_s": 0.5,
-      "nfft": 256,
+      "duration_s": 4,
+      "nfft": 2048,
       "band_hz": [
-        20,
-        800
+        12,
+        990
       ],
       "min_mean_coherence": 0.8,
       "review": false
@@ -96,8 +105,8 @@
       },
       "correction": {
         "band_hz": [
-          20,
-          800
+          12,
+          990
         ],
         "ref_floor_db": 50,
         "min_band_energy": 0.9
@@ -190,17 +199,24 @@
     },
     "coverage": {
       "band_hz": [
-        20,
-        800
+        12,
+        990
       ],
       "ref_floor_db": 50,
-      "fraction": 0.989891,
-      "error_floor_pct": 10.05
+      "fraction": 0.993918,
+      "error_floor_pct": 7.799
     },
     "feasibility": {
       "verdict": "not_evaluated",
       "message": "No kinematic ceiling is set, so the section was not checked against one.",
       "checks": []
+    },
+    "highpass": {
+      "corner_hz": null,
+      "peak": null,
+      "rms": null,
+      "already_hz": null,
+      "message": "TWR's high-pass is off, so it changes nothing in the waveform."
     },
     "reference": {
       "sha256": "3e81c080c5749e6586af45ccf47d746b373002fbf651289b3f184bde658a1463",
@@ -211,7 +227,7 @@
     },
     "call_budget_s": 1,
     "plays_target": 1,
-    "identification_s": 0.5
+    "identification_s": 4
   },
   "feasibility": {
     "inputs": null,

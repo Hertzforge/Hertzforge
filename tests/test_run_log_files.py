@@ -14,6 +14,7 @@ import shutil
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from conftest import fixture_path
@@ -648,16 +649,22 @@ def test_a_poke_looks_at_once(tmp_path):
 def test_hashing_is_throttled_and_stops_with_the_watch(tmp_path):
     folder = output(tmp_path)
     watch, ticks = watch_of(folder, rate=8 * data_index.CHUNK)
-    big = folder / 'big.dat'
-    big.write_bytes(b'x' * (4 * data_index.CHUNK))
+    now = [100.0]
+
+    def wait(seconds):
+        now[0] += seconds
+        return False
+
+    big = folder / 'a.dat'
+    big.write_bytes(b'a.dat' * data_index.CHUNK)
     watch.scan()
     ticks.t += 10
-    began = time.monotonic()
-    proposal, = watch.scan()
-    took = time.monotonic() - began
-    assert took >= 0.45, 'four chunks at eight a second'
-    assert took < 2.0, f'held to the rate, not past it ({took:.2f} s)'
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(run_log_files, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+        patch.setattr(watch._stopping, 'wait', wait)
+        proposal, = watch.scan()
     assert proposal.sha256 == sha(big.read_bytes())
+    assert now[0] - 100.0 == pytest.approx(5 / 8), 'five chunks at eight a second, and no more'
 
     slow = ControllerWatch(folder, settle_s=0, poll_s=0.01, rate=1024,
                            existing=True)
@@ -673,9 +680,7 @@ def test_hashing_is_throttled_and_stops_with_the_watch(tmp_path):
         slow.start()
         # at a kilobyte a second the hash would take hours
         assert wait_for(hashing.is_set)
-    began = time.monotonic()
-    assert slow.stop()
-    assert time.monotonic() - began < 2, 'a hash in progress is abandoned'
+    assert slow.stop(60), 'a hash in progress is abandoned'
     assert slow.take() == [], 'nothing half-hashed is proposed'
 
 

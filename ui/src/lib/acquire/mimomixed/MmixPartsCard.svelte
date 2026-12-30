@@ -39,7 +39,6 @@
 					<tr>
 						<th>On</th>
 						<th>Part</th>
-						<th class="num">Frequency</th>
 						<th>State</th>
 						<th>Control</th>
 						<th class="num">Target</th>
@@ -66,8 +65,7 @@
 											</label>
 										{/if}
 									</td>
-									<td rowspan={cells.length}><span class="kind">{PART_KIND_WORDS[p.kind]}</span> {p.name}<br /><span class="id mono">{p.id}</span></td>
-									<td rowspan={cells.length} class="num">{p.kind === 'floor' ? '-' : hz(p.freq_hz)}</td>
+									<td rowspan={cells.length}><span class="kind">{PART_KIND_WORDS[p.kind]}</span> {p.name}{#if p.kind !== 'floor'}<br /><span class="nowrap num">{hz(p.freq_hz)}</span>{/if}<br /><span class="id mono">{p.id}</span></td>
 									<td rowspan={cells.length} class="state" data-testid="mmix-part-{p.id}-state">
 										{#if p.limiting}
 											<span class="mark warn" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><rect x="1.5" y="5" width="9" height="2" fill="currentColor" /></svg></span>Limiting{p.kind === 'tone' && p.scale !== null ? `, ${pct(p.scale)}` : ''}
@@ -89,7 +87,7 @@
 							</tr>
 						{/each}
 						{#if refused && last === p.id}
-							<tr class="refused"><td></td><td colspan="8"><span role="alert" data-testid="mmix-part-{p.id}-refused">{refused}</span></td></tr>
+							<tr class="refused"><td></td><td colspan="7"><span role="alert" data-testid="mmix-part-{p.id}-refused">{refused}</span></td></tr>
 						{/if}
 					{/each}
 				</tbody>
@@ -111,6 +109,7 @@
 	}
 
 	td.num,
+	.nowrap,
 	.state,
 	.ctl {
 		white-space: nowrap;

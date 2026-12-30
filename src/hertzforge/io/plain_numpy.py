@@ -21,6 +21,13 @@ from typing import IO, Any, Self
 import numpy as np
 
 
+def suffixed(path: str | os.PathLike, suffix: str) -> str:
+    """`path` with `suffix` added when it does not end in it, in capitals or not. For a file opened
+    here and handed to `np.save` or `np.savez`: given `A.NPZ` itself, NumPy writes `A.NPZ.npz`."""
+    path = os.fspath(path)
+    return path if path.lower().endswith(suffix) else path + suffix
+
+
 def _holds_objects(where: Any, asked_for: str = '') -> ValueError:
     asked = f' (it asks for {asked_for})' if asked_for else ''
     return ValueError(f'{where} holds Python objects, not plain numbers and '

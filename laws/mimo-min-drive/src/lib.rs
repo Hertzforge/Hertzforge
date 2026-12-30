@@ -5,6 +5,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::MinimumDriveLaw;
+use hertzforge_mimo_laws::{MinimumDriveLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<MinimumDriveLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<MinimumDriveLaw>>, loop_spectra);

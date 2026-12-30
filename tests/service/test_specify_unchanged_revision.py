@@ -7,6 +7,7 @@ import numpy as np
 
 import hertzforge as hz
 from hertzforge.core.environment import issued_object
+from hertzforge.core.wording import day_said
 from hertzforge.report.derivation import specification_blocks
 from hertzforge.service import projects
 from hertzforge.service.server import OPERATIONS
@@ -64,7 +65,7 @@ def test_the_summary_says_the_revision_of_each_issue(validate):
     assert [(each['revision'], each['derivation'], each['superseded_by'])
             for name in (FIRST, SECOND) for each in rows[name]['issued']] == [
         ('A', 'R', 'B'), ('B', second, None)]
-    day = project['R'].issued['at'][:10]
+    day = day_said(project['R'].issued['at'])
     assert [rows[name]['issued'][0]['label'] for name in (FIRST, SECOND)] == [
         f'Bracket Vibration, revision A, {day}, superseded by B',
         f'Bracket Vibration, revision B, {day}, in force']

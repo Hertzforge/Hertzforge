@@ -18,11 +18,11 @@
 //! - **Drive ceilings.** The law's own RMS limit is off unless it is set. Set, it
 //!   moves the solve along its error-energy front to stay under the limit, which
 //!   costs less fidelity than the core's scaling at the ceiling.
-//! - **The plant estimate.** With `use_tf_update` the law solves again from the FRF
-//!   the core hands it, so the test's FRF mode must be update. The law averages
-//!   accepted updates into its band sensitivity itself (that average is on the
-//!   band cross-power, which is the method's, not on the FRF), and it reads the
-//!   multiple coherence the core gives with the updated FRF.
+//! - **The plant estimate.** The averaging of FRF updates is
+//!   [`crate::WithFrfUpdate`]'s, as every law's is, and the Python law's own is not
+//!   here. While the FRF is updated the law solves again from each one, conditions
+//!   its drive so the next can be measured, and reads the multiple coherence that
+//!   comes with it.
 //! - **Buzz cross terms** are the buzz-test law's ([`crate::buzz_reference`]): the
 //!   reference's autospectra with the identification's coherence and phase, pairs
 //!   under a coherence floor left independent. The law then controls to that
@@ -32,13 +32,9 @@
 //! a price on drive energy; `cross_solve` set to `fit` runs the earlier regularized fit,
 //! whose negative eigenvalues are dropped after it.
 //!
-//! What differs from the law's inputs under Rattlesnake:
-//!
-//! - `last_output_cpsd` is the drive in force as the core played it, where
-//!   Rattlesnake measures it over the same frames as the response.
-//! - An FRF update is accepted once the estimate holds `estimate_frames` frames,
-//!   read from the core's degrees of freedom. The core's estimate is an exponential
-//!   average, so there is no rolling buffer to wait on.
+//! What differs from the law's inputs under Rattlesnake: `last_output_cpsd` is the
+//! drive in force as the core played it, where Rattlesnake measures it over the same
+//! frames as the response.
 
 use crate::buzz::buzz_reference;
 use crate::pinv::ALL_SHAPES;
@@ -47,7 +43,6 @@ use crate::support::{diag_correction, largest_change_db, workers};
 use crate::BuiltinMimoLaw;
 use hertzforge_law_band_average_math::{
     band_line_ranges, BandAverage, CrossSolve, Frame, KappaRule, Params, Regularization,
-    TfUpdateBlend,
 };
 use hertzforge_sdm::law::{
     DiagnosticData, DiagnosticValue, LawError, MimoControlLaw, MimoInput, MimoLoopInputs,
@@ -77,8 +72,6 @@ pub struct BandAverageLaw {
     controls: usize,
     drives: usize,
     band: (usize, usize),
-    estimate_frames: usize,
-    use_tf_update: bool,
     uses_coherence: bool,
     cross: CrossTerms,
     /// Each band's lines inside the controlled band, for the core's judgement.
@@ -172,7 +165,6 @@ impl BandAverageLaw {
             value("gain_db", DiagnosticData::PerControlLine(gain_db)),
             value("correction_db", DiagnosticData::Scalar(correction_db)),
             value("excluded", count(self.law.excluded_channels())),
-            value("frf_updates", count(self.law.frf_updates())),
             value("held_bands", count(self.law.held_bands())),
             value("capped_bands", count(self.law.capped_bands())),
         ]
@@ -207,8 +199,6 @@ impl MimoControlLaw for BandAverageLaw {
                 transfer_function: inputs.frf.data(),
                 sysid_response_cpsd: None,
                 multiple_coherence: None,
-                frames: (inputs.response_dof / 2.0) as usize,
-                total_frames: self.estimate_frames,
                 last_response_asd: None,
                 last_output_cpsd: None,
             })
@@ -220,8 +210,11 @@ impl MimoControlLaw for BandAverageLaw {
         let last = inputs
             .last_drive
             .ok_or_else(|| LawError("the core did not pass the last drive".into()))?;
-        let frames = (inputs.response_dof / 2.0) as usize;
-        let update = self.use_tf_update && frames >= self.estimate_frames;
+        // A loop's spectra come only while the FRF is updated, and `frf` holds them.
+        let update = inputs.loop_spectra.is_some();
+        if update {
+            self.law.start_updates();
+        }
         let asd = autospectra(inputs.response);
         let output = full(last);
         let drive = self
@@ -233,8 +226,6 @@ impl MimoControlLaw for BandAverageLaw {
                 sysid_response_cpsd: None,
                 multiple_coherence: (update && self.uses_coherence)
                     .then_some(inputs.multiple_coherence),
-                frames,
-                total_frames: self.estimate_frames,
                 last_response_asd: Some(&asd),
                 last_output_cpsd: Some(&output),
             })
@@ -374,30 +365,10 @@ fn parameters() -> Vec<ParamDecl> {
             1e9,
             0.0,
         ),
-        toggle(
-            "use_tf_update",
-            "FRF update",
-            "Solve again from the core's running FRF, with a drive conditioned so the estimate \
-             sees every drive direction. Set the test's FRF mode to update; a blend of 1 hands \
-             the law each loop's own estimate, which it averages itself.",
-            false,
-        ),
-        ParamDecl {
-            key: "estimate_frames",
-            label: "Frames before an FRF update",
-            help: "An FRF update is accepted once the estimate holds this many frames.",
-            kind: ParamKindDecl::Integer {
-                unit: "",
-                min: 1,
-                max: 100_000,
-                step: 1,
-                default: 20,
-            },
-        },
         number(
             "drive_condition_number",
             "Drive condition limit",
-            "With the FRF update, the largest condition number of a band's drive matrix, so the \
+            "While the FRF is updated, the largest condition number of a band's drive matrix, so the \
              update can see every drive direction.",
             "",
             1.0,
@@ -407,7 +378,7 @@ fn parameters() -> Vec<ParamDecl> {
         number(
             "min_drive_fraction",
             "Minimum drive fraction",
-            "With the FRF update, each drive's smallest autopower as a fraction of the band's \
+            "While the FRF is updated, each drive's smallest autopower as a fraction of the band's \
              mean.",
             "",
             0.0,
@@ -430,35 +401,16 @@ fn parameters() -> Vec<ParamDecl> {
             1.0,
             0.0,
         ),
-        number(
-            "tf_update_blend",
-            "FRF update weight",
-            "The weight of each accepted update under exponential forgetting. 0 weights each \
-             update as one new frame.",
-            "",
-            0.0,
-            1.0,
-            0.0,
-        ),
-        number(
-            "n_e_seed",
-            "FRF update seed count",
-            "The frames the identification counts for in the update's average. 0 uses the \
-             identification's own count.",
-            "",
-            0.0,
-            1e9,
-            0.0,
-        ),
         ParamDecl {
             key: "cross_terms",
             label: "Cross terms",
-            help: "Control the autospectra alone, the reference's cross terms as well, or the \
-                   cross terms of the buzz test: the identification's coherence and phase on \
-                   the reference's autospectra.",
+            help: "Off controls the autospectra alone. Reference also controls the reference's \
+                   cross terms, and is the same as Off when it has none. Buzz controls those \
+                   of the buzz test: the identification's coherence and phase on the \
+                   reference's autospectra.",
             kind: ParamKindDecl::Choice {
                 options: &["off", "reference", "buzz"],
-                default: "off",
+                default: "reference",
             },
         },
         number(
@@ -546,11 +498,6 @@ fn diagnostics() -> Vec<DiagDecl> {
             "Control channels the channel check is leaving out of the solve as failed gauges.",
         ),
         scalar(
-            "frf_updates",
-            "FRF updates",
-            "FRF updates the law has accepted so far.",
-        ),
-        scalar(
             "held_bands",
             "Bands held",
             "Bands left out of the last FRF update because their conditioning load was capped.",
@@ -573,7 +520,7 @@ impl BuiltinMimoLaw for BandAverageLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "band average",
-            version: "2026.12.23",
+            version: "2026.12.24",
             author: "Brandon Zwink",
             summary: "Solves the inverse in fractional-octave bands: for each band, one drive \
                       cross-spectral matrix, flat across the band, whose band-averaged response \
@@ -583,7 +530,7 @@ impl BuiltinMimoLaw for BandAverageLaw {
                       before the inverse keeps identification noise from being amplified. A \
                       threshold per band is chosen by a sweep at the first solve and held, or, with \
                       cross terms, each band is solved over realizable drives with a price on \
-                      drive energy; gain correction and optional FRF updates then run on the measured response.",
+                      drive energy; gain correction then runs on the measured response.",
             params: parameters(),
             diagnostics: diagnostics(),
             shapes: ALL_SHAPES.to_vec(),
@@ -598,8 +545,7 @@ impl BuiltinMimoLaw for BandAverageLaw {
             drive_rms_limit: None,
             ..Params::default()
         };
-        let mut estimate_frames = 20;
-        let mut cross = "off".to_string();
+        let mut cross = "reference".to_string();
         let mut floor = 0.1;
         let choice =
             |key: &str, got: &str| LawError(format!("parameter `{key}` has no option `{got}`"));
@@ -630,17 +576,10 @@ impl BuiltinMimoLaw for BandAverageLaw {
                 "drive_rms_limit" => {
                     p.drive_rms_limit = positive(v.number(key)?).map(|limit| vec![limit])
                 }
-                "use_tf_update" => p.use_tf_update = v.toggle(key)?,
-                "estimate_frames" => estimate_frames = v.integer(key)?.max(1) as usize,
                 "drive_condition_number" => p.drive_condition_number = v.number(key)?,
                 "min_drive_fraction" => p.min_drive_fraction = v.number(key)?,
                 "hold_capped_bands" => p.hold_capped_bands = v.toggle(key)?,
                 "min_coherence" => p.min_coherence = positive(v.number(key)?),
-                "tf_update_blend" => {
-                    p.tf_update_blend = positive(v.number(key)?)
-                        .map_or(TfUpdateBlend::Cumulative, TfUpdateBlend::Beta)
-                }
-                "n_e_seed" => p.n_e_seed = positive(v.number(key)?),
                 "cross_terms" => cross = v.choice(key)?.to_string(),
                 "coherence_floor" => floor = v.number(key)?,
                 "cross_solve" => {
@@ -662,7 +601,7 @@ impl BuiltinMimoLaw for BandAverageLaw {
             other => return Err(choice("cross_terms", other)),
         };
         p.control_to_cross_terms = cross != CrossTerms::Off;
-        let (use_tf_update, uses_coherence) = (p.use_tf_update, p.min_coherence.is_some());
+        let uses_coherence = p.min_coherence.is_some();
         let band_lines = band_line_ranges(setup.df_hz, p.oct_order, setup.lines)
             .into_iter()
             .map(|(first, end)| (first.max(setup.band.0), end.min(setup.band.1)))
@@ -671,7 +610,6 @@ impl BuiltinMimoLaw for BandAverageLaw {
         let mut law = BandAverage::new(p, setup.lines, setup.controls, setup.drives);
         law.set_threads(workers());
         Ok(BandAverageLaw {
-            use_tf_update,
             uses_coherence,
             law,
             frequencies: (0..setup.lines).map(|k| k as f64 * setup.df_hz).collect(),
@@ -679,7 +617,6 @@ impl BuiltinMimoLaw for BandAverageLaw {
             controls: setup.controls,
             drives: setup.drives,
             band: setup.band,
-            estimate_frames,
             cross,
             band_lines,
             last: None,

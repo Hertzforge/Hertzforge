@@ -1135,7 +1135,7 @@ impl TwrHost {
                 target: "hertzforge::backendd",
                 reason,
                 phase = self.phase().token(),
-                "SAFE-STOP reached a TWR run at a PARK: nothing is driving and the plant is \
+                "SAFE-STOP reached a TWR run at a PARK: nothing is driving and the station is \
                  already parked, so the hold STANDS"
             );
             return;
@@ -2471,7 +2471,7 @@ fn applied_prep_json(svc: &Svc, staged: &StagedReference) -> String {
 /// failed, that the level verbs do not release it, and what does. Writing a second copy
 /// here is how a safety statement drifts, so this reads the one the service produces.
 fn coherence_hold_refusal() -> String {
-    "coherence hold: system identification did not meet the coherence floor, so the plant is \
+    "coherence hold: system identification did not meet the coherence floor, so the system is \
      not known and nothing may be driven from it. Adjust the sysid drive/duration/band and \
      RESET - the level verbs do not release this hold, and neither does ProceedAfterReview: \
      this park is a safety refusal, not a pause."

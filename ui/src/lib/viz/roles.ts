@@ -38,19 +38,21 @@ export const ROLE_STYLES: Record<Role, RoleStyle> = {
 const MEASURED_VARIANTS = ['--series-measured', '--series-measured-2', '--series-measured-3'];
 
 /**
- * Which side of its line a limit is, from its name: the control service names its lines
- * "... high" and "... low", the analysis service "..., upper" and "..., lower", and a level
- * crossed downward "... below". Null when the name says neither.
+ * Which side of its line a limit is: what the service says (`limit_side`), else what its name
+ * does: the control service names its lines "... high" and "... low", the analysis service
+ * "..., upper" and "..., lower", and a level crossed downward "... below". Null for a line said to
+ * be no limit, and when the name says neither.
  */
-export function limitSide(s: Pick<Series, 'name'>): 'high' | 'low' | null {
+export function limitSide(s: Pick<Series, 'name' | 'limit_side'>): 'high' | 'low' | null {
+	if (s.limit_side) return s.limit_side === 'upper' ? 'high' : s.limit_side === 'lower' ? 'low' : null;
 	const name = s.name.trim().toLowerCase();
 	if (['high', 'upper', 'above'].some((w) => name.endsWith(` ${w}`))) return 'high';
 	return ['low', 'lower', 'below'].some((w) => name.endsWith(` ${w}`)) ? 'low' : null;
 }
 
 /** A lower abort line is drawn in the color of the zone below it, as the zone is shaded. */
-function limitColorVar(s: Pick<Series, 'role'> & { name?: string }, nth: number): string {
-	return s.role === 'abort' && limitSide({ name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
+function limitColorVar(s: Pick<Series, 'role' | 'limit_side'> & { name?: string }, nth: number): string {
+	return s.role === 'abort' && limitSide({ ...s, name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
 }
 
 /** What a line is, in words: its role, or for one no role is known for, only that it is a line. */
@@ -92,7 +94,7 @@ function stopColor(t: number): string {
 /**
  * The two colors a plot of two lines compares them in: viridis' fifth and ninth of its eleven
  * stops, far apart in lightness as well as hue, so they read apart with any color vision and in
- * grayscale. The fourth stop, not the third: the third's dark blue was lost on the dark theme's
+ * grayscale. The fifth stop, not the fourth: the fourth's dark blue was lost on the dark theme's
  * background. The same on either theme, so a comparison looks the same wherever it is read.
  */
 export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor(0.8)];
@@ -103,15 +105,16 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * color dashed and draws just above it. A plot of two lines alone, one following the other, is
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
  * `follows` that names no such series is ignored. A `color` the service sends replaces the role's,
- * and a `dash` its line style.
+ * and a `dash` its line style. `behind` says which are drawn faint behind the others (a density's
+ * own lines behind its bands): one of those is the measurement again, and no comparison.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name' | 'limit_side'> & { name?: string })[], behind: (index: number) => boolean = () => false): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
 	// ordinary curves never share a color
 	const isFollower = (s: Pick<Series, 'follows'>, i: number) => s.follows !== undefined && s.follows < i;
-	if (series.length === 2 && series[1].follows === 0 && !series[0].color && !series[1].color) {
+	if (series.length === 2 && series[1].follows === 0 && !behind(1) && !series[0].color && !series[1].color) {
 		const style = ROLE_STYLES[series[0].role] ?? ROLE_STYLES.other;
 		return [
 			{ style, colorVar: roleColorVar(series[0].role, 0), color: PAIR_COLORS[0], follows: false },
@@ -140,9 +143,9 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' |
 export const PICKED = '#e69f00';
 
 /**
- * Colours a person may give a line: the Okabe and Ito set, chosen to stay apart under the common
- * colour-vision deficiencies. Each has a name for the menu and the legend, and a line given one
- * keeps its dash and its marker, so colour is never the only cue.
+ * Colors a person may give a line: the Okabe and Ito set, chosen to stay apart under the common
+ * color-vision deficiencies. Each has a name for the menu and the legend, and a line given one
+ * keeps its dash and its marker, so color is never the only cue.
  */
 export const TRACE_COLORS: readonly { id: string; words: string; hex: string }[] = [
 	{ id: 'orange', words: 'Orange', hex: '#e69f00' },
@@ -155,15 +158,15 @@ export const TRACE_COLORS: readonly { id: string; words: string; hex: string }[]
 	{ id: 'gray', words: 'Gray', hex: '#999999' }
 ];
 
-/** The palette entry for a colour, matched without regard to case; undefined when it is not one. */
+/** The palette entry for a color, matched without regard to case; undefined when it is not one. */
 export function traceColor(hex: string | null | undefined): { id: string; words: string; hex: string } | undefined {
 	const h = hex?.toLowerCase();
 	return h ? TRACE_COLORS.find((c) => c.hex === h) : undefined;
 }
 
 /**
- * The dash patterns a line may be given, with their words. Dotted and dash-dot are written out
- * here and not taken from a role: the limits that once drew them are thin solid lines now.
+ * The dash patterns a line may be given, with their words. Dotted and dash-dot are the
+ * named patterns, whichever role is drawn in them.
  */
 export const DASH_STYLES = {
 	solid: { dash: ROLE_STYLES.measured.dash, words: 'solid' },

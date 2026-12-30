@@ -185,7 +185,7 @@ impl BuiltinMimoLaw for BuzzMatchedLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "buzz-test matched",
-            version: "1.1.0",
+            version: "1.2.0",
             author: "Hertzforge",
             summary: "Keeps the specified autospectra and takes each pair's coherence and \
                       phase from the identification response, the structure's own response to \

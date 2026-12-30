@@ -39,10 +39,11 @@ import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -65,18 +66,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -93,19 +82,6 @@ function start(name, cmd, argv, opts = {}) {
 	return { child, log };
 }
 
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
-}
-
 // ---- checks -----------------------------------------------------------------------------------
 const results = [];
 function check(name, ok, detail = '') {
@@ -118,17 +94,7 @@ const tid = (page, id) => page.locator(`[data-testid="${id}"]`).first();
 const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
 const attr = (page, id, name) => tid(page, id).getAttribute(name);
 const until = (page, what, fn, ms) => waitFor(what, () => fn(page), ms);
-const shots = [];
-
-async function shot(page, name) {
-	const file = path.join(SHOTS, `${PREFIX}_${name}.png`);
-	await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-	await page.waitForTimeout(400);
-	await page.screenshot({ path: file });
-	const kb = Math.round(fs.statSync(file).size / 1024);
-	shots.push({ file, kb });
-	console.log(`      screenshot ${file} (${kb} kB)`);
-}
+const { shot, shots } = screenshots(SHOTS, PREFIX);
 
 async function fill(locator, value) {
 	await locator.fill(String(value));
@@ -243,9 +209,24 @@ async function load(p, mode) {
 	await until(p, 'the model loaded', async () => (await tid(p, 'model-report').isVisible()) && (await attr(p, 'model-report', 'data-stale')) === 'false' && (await text(p, 'model-report')).includes(`Mode${mode}`), 30_000);
 }
 
+/** Start, which is on the Run card of the Run step. */
+async function begin(p) {
+	if (!(await tid(p, 'act-start').isVisible())) await tid(p, 'flow-run').click();
+	await tid(p, 'act-start').click();
+}
+
+/** While the run holds: whether the Run card's Proceed is off. It leaves the prediction on screen. */
+async function proceedWaits(p) {
+	await tid(p, 'flow-run').click();
+	// In the hold's own box, or among the verbs while the stored model's card says what is waited for.
+	const waits = await p.locator('[data-testid="review-proceed"], [data-testid="act-proceed"]').first().isDisabled();
+	await tid(p, 'flow-predict').click();
+	return waits;
+}
+
 /** Start, and wait for the hold the check is asked for at. */
 async function startToCheck(p) {
-	await tid(p, 'act-start').click();
+	await begin(p);
 	await until(p, 'the hold for the check', async () => (await tid(p, 'mimo-predict').isVisible()) && (await phase(p)) === 'model_check', 90_000);
 }
 
@@ -398,7 +379,7 @@ try {
 	await tid(a, 'model-source').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_same');
 	await startToCheck(a);
-	check('Proceed waits for the check, and says so', !(await tid(a, 'act-proceed').isEnabled()));
+	check('Proceed waits for the check, and says so', await proceedWaits(a));
 	await shot(a, 'check_hold');
 	await runCheck(a);
 	check('the same structure reads Current', (await attr(a, 'model-check', 'data-verdict')) === 'current', `${await text(a, 'model-worst')}; ${await text(a, 'model-message')}`);
@@ -504,13 +485,14 @@ try {
 	// that with a saved identification set waits for a person.
 	const SET = path.join(DATA_ROOT, 'saved-set');
 	const configured = async () => {
-		await tid(a, 'act-apply').click();
+		// Apply Setup beside a setup, New Run on the Run card of a run that ended.
+		await tid(a, (await tid(a, 'act-apply').isVisible()) ? 'act-apply' : 'act-reset').click();
 		await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	};
 	await identification(a);
 	await tid(a, 'source-identify').click();
 	await configured();
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the notice of the hold', (p) => tid(p, 'setup-hold').isVisible(), 60_000);
 	check('a run that identifies says that a hold is open on the setup, by word and shape, and is not held', (await attr(a, 'setup-hold', 'data-waiting')) === 'false' && /Open Hold.*so it is not held.*: read .*Model in /.test(await text(a, 'setup-hold')) && (await tid(a, 'setup-hold').locator('[data-mark="fail"]').isVisible()) && !(await tid(a, 'setup-hold-acknowledge').isVisible()), await text(a, 'setup-hold'));
 	await shot(a, 'setup_hold_notice');
@@ -519,9 +501,9 @@ try {
 	await stop(a);
 	await configured();
 	check('the saved set is loaded', (await ask(a, 'mimo_random.identification.load', { path: SET })) === 'taken');
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the hold on the setup', async (p) => (await phase(p)) === 'earlier_hold', 60_000);
-	check('a run with a loaded set waits for a person, and says why', (await attr(a, 'setup-hold', 'data-waiting')) === 'true' && /does not measure the article as it is now/.test(await text(a, 'setup-hold-message')) && (await tid(a, 'act-proceed').isDisabled()), await text(a, 'setup-hold-message'));
+	check('a run with a loaded set waits for a person, and says why', (await attr(a, 'setup-hold', 'data-waiting')) === 'true' && /does not measure the article as it is now/.test(await text(a, 'setup-hold-message')) && (await proceedWaits(a)), await text(a, 'setup-hold-message'));
 	const past = await ask(a, 'mimo_random.proceed');
 	check('the service lets nothing else past it', past === 'acknowledgment_awaited', past);
 	await shot(a, 'setup_hold_waiting');
@@ -660,7 +642,7 @@ try {
 	// Compare identifies through the same gauge, so it holds for that one finding too.
 	await identification(a);
 	await load(a, 'Compare');
-	await tid(a, 'act-start').click();
+	await begin(a);
 	await until(a, 'the comparison', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'model-check', 'data-waiting')) === 'acknowledge', 120_000);
 	check('in Compare one gauge that disagrees holds the run, and no check is offered', /one gauge reads apart from the rest/.test(await text(a, 'model-hold')) && !(await tid(a, 'model-check-go').isVisible()) && (await ask(a, 'mimo_random.proceed')) === 'acknowledgment_awaited', await text(a, 'model-hold'));
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();

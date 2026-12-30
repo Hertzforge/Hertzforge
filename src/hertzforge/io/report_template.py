@@ -55,7 +55,7 @@ def handles(obj: Any) -> bool:
 
 def is_template_path(path: str | os.PathLike) -> bool:
     """True for a path ending in `SUFFIX` or `OLDER_SUFFIX`."""
-    return str(path).endswith((SUFFIX, OLDER_SUFFIX))
+    return str(path).lower().endswith((SUFFIX, OLDER_SUFFIX))
 
 
 def sniff(path: str | os.PathLike) -> bool:
@@ -69,7 +69,7 @@ def sniff(path: str | os.PathLike) -> bool:
     path = str(path)
     if is_template_path(path):
         return True
-    if not path.endswith('.json'):
+    if not path.lower().endswith('.json'):
         return False
     try:
         with open(path, encoding='utf-8') as handle:
@@ -183,5 +183,5 @@ def saved_templates() -> list[tuple[str, Path]]:
     found: dict[str, Path] = {}
     for suffix in (OLDER_SUFFIX, SUFFIX):
         found.update((path.name[:-len(suffix)], path) for path in folder.iterdir()
-                     if path.is_file() and path.name.endswith(suffix))
+                     if path.is_file() and path.name.lower().endswith(suffix))
     return sorted(found.items())

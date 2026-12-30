@@ -104,8 +104,6 @@
 	/* a run's measurement and its reference, as a run's plots draw them (runLook.ts) */
 	--series-run-measured: #2ee6c5;
 	--series-run-reference: #7d8996;
-	/* a run's reference, drawn wide behind the measurement as the report draws it */
-	--series-specification: #9a9aa2;
 	/* the zones' colors (viz/runLook.ts ZONE_COLORS), so a limit drawn as a line reads as its zone */
 	--series-tolerance: #d9a441;
 	--series-abort: #d6453d;
@@ -170,7 +168,6 @@
 		--series-reference: #1f2a35;
 		--series-run-measured: #007a69;
 		--series-run-reference: #98a1ab;
-		--series-specification: #9a9aa2;
 		--series-tolerance: #d9a441;
 		--series-abort: #d6453d;
 		--series-abort-low: #3d7fd6;
@@ -232,7 +229,6 @@
 	--series-reference: #1f2a35;
 	--series-run-measured: #007a69;
 	--series-run-reference: #98a1ab;
-	--series-specification: #9a9aa2;
 	--series-tolerance: #d9a441;
 	--series-abort: #d6453d;
 	--series-abort-low: #3d7fd6;

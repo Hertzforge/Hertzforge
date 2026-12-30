@@ -11,6 +11,7 @@ import pytest
 from conftest import fixture_path
 
 import hertzforge
+from hertzforge.io.exporters import keeps_comments
 
 
 def plate(name):
@@ -74,6 +75,66 @@ def test_an_unknown_suffix_names_the_ones_that_would_work(tmp_path):
     shapes = hertzforge.import_file(survey('shapes.npy'))
     with pytest.raises(ValueError, match='sdynpy_shapes'):
         hertzforge.export_file(shapes, str(tmp_path / 'shapes.nonsense'))
+
+
+def _one_of_each():
+    from hertzforge.core.data import Frf, Specification, TimeHistory
+    from hertzforge.core.shapes import ShapeSet
+
+    f = np.arange(1.0, 20.0)
+    return {
+        'geometry': hertzforge.Geometry(node_id=[1, 2, 3, 4], node_xyz=[
+            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], elem_id=[1], elem_type=[94],
+            elem_conn=[[1, 2, 3, 4]]),
+        'shapes': ShapeSet([10.0], [0.01], ['1X+', '2X+'], [[1.0, 2.0]], mass_unit='kg'),
+        'frf': Frf(f, np.ones((1, 19), complex), response_dof=['1X+'], reference_dof=['2X+'],
+                   ordinate_dim='acceleration/force'),
+        'time': TimeHistory(np.arange(200) / 100.0, np.ones((1, 200)), response_dof=['1X+'],
+                            ordinate_dim='acceleration'),
+        'specification': Specification(f, np.ones((1, 19)), response_dof=['1X+'],
+                                       ordinate_dim='acceleration**2/frequency')}
+
+
+@pytest.mark.parametrize('kind', ['geometry', 'shapes', 'frf', 'time', 'specification'])
+def test_a_suffix_in_capitals_picks_the_format_and_the_file_keeps_its_name(tmp_path, kind):
+    """`A.UNV` was refused for its suffix, and `A.MAT` became `A.MAT.mat`; NumPy adds a second
+    suffix to a path in capitals by itself."""
+    obj = _one_of_each()[kind]
+    written = 0
+    for exporter in hertzforge.io.exporters(obj):
+        if exporter.name == 'exodus' and kind != 'geometry':
+            continue  # it needs a geometry beside the data
+        folder = tmp_path / exporter.name
+        folder.mkdir()
+        name = 'A' + exporter.suffix.upper()
+        hertzforge.export_file(obj, str(folder / name))
+        assert [each.name for each in folder.iterdir()] == [name], exporter.name
+        assert keeps_comments(obj, name) == keeps_comments(obj, name.lower())
+        if exporter.suffix != '.csv':  # delimited text states no unit an import could go by
+            assert hertzforge.import_file(str(folder / name)) is not None, exporter.name
+        written += 1
+    assert written >= 4
+
+
+def test_a_project_file_in_capitals_keeps_its_name(tmp_path):
+    """`RUN.HFORGE` was saved as `RUN.HFORGE.hforge`, `RUN.MAT` as `RUN.MAT.hforge`, and
+    `RUN.VDYN` was written where `RUN.vdyn` is refused."""
+    project = hertzforge.Project('p')
+    project.add('H', _one_of_each()['frf'])
+    for name in ('RUN.HFORGE', 'RUN.MAT', 'RUN.H5', 'RUN.HDF5'):
+        folder = tmp_path / name
+        folder.mkdir()
+        assert project.save(str(folder / name)) == str(folder / name)
+        assert [each.name for each in folder.iterdir()] == [name]
+        back = hertzforge.Project.open(str(folder / name))
+        assert np.allclose(back['H'].ordinate, project['H'].ordinate)
+    hertzforge.save(project['H'], str(tmp_path / 'H.HFORGE'))
+    assert 'H.HFORGE' in [each.name for each in tmp_path.iterdir()]
+    for save in (project.save, project.save_copy, lambda path: hertzforge.save(project['H'], path)):
+        with pytest.raises(ValueError, match='Hertzforge saves .hforge files'):
+            save(str(tmp_path / 'RUN.VDYN'))
+    project.import_file(str(tmp_path / 'H.HFORGE'))
+    assert project.left_out_of('x.H5') == project.left_out_of('x.h5') != []
 
 
 def test_rattlesnake_is_read_only():

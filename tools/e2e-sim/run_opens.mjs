@@ -41,6 +41,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { freePort, waitFor } from './harness.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -73,18 +75,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -99,19 +89,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 // ---- checks -----------------------------------------------------------------------------------
@@ -201,7 +178,7 @@ const MODULES = {
 	random: {
 		type: 'random',
 		folder: /^\d{8}-\d{6}_random_/,
-		recordSection: 'test',
+		recordSection: 'record',
 		arm: true,
 		async setup(a) {
 			await section(a, 'station');
@@ -211,12 +188,14 @@ const MODULES = {
 			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
 			await tid(a, 'table-apply').click();
 			await until(a, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')));
+			await section(a, 'record');
+			await fillId(a, 'rec-title', 'Opened in Analysis');
 			await section(a, 'test');
-			await fillId(a, 'setup-title', 'Opened in Analysis');
 			await flatBreakpoints(a, '2e-5');
 			await fill(a.locator('#acq-fs'), 12800);
 			await a.locator('#acq-npts').selectOption('2048');
 			await fill(a.locator('#acq-navg'), 4);
+			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
 			await fill(a.locator('#lv-0-dw'), 2);
 			await fill(a.locator('#lv-1-dw'), 2);
@@ -224,8 +203,9 @@ const MODULES = {
 			await section(a, 'control');
 			const review = tid(a, 'ctl-review');
 			if (await review.isChecked()) await review.uncheck({ force: true });
-			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await fill(a.locator('#ctl-pre-max'), 0.2);
+			await section(a, 'limits');
+			await fill(a.locator('#ctl-drive_ceiling_vrms'), 0.3);
 			await section(a, 'test');
 			await until(a, 'the dry run', async (p) => /Checked by the control service/.test(await text(p, 'setup-check')), 15_000);
 		},
@@ -261,7 +241,7 @@ const MODULES = {
 	shock: {
 		type: 'shock',
 		folder: /^\d{8}-\d{6}_classical_shock_/,
-		recordSection: 'trains',
+		recordSection: 'record',
 		async setup(a) {
 			await section(a, 'pulse');
 			await fillId(a, 'shock-amplitude', 1);
@@ -393,7 +373,7 @@ const MODULES = {
 	explorer: {
 		type: 'explorer',
 		folder: /^explorer/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'test');
@@ -415,7 +395,7 @@ const MODULES = {
 	recorder: {
 		type: 'recorder',
 		folder: /^recorder/,
-		recordSection: 'capture',
+		recordSection: 'record',
 		stops: true,
 		async setup(a) {
 			await section(a, 'trigger');
@@ -495,6 +475,8 @@ try {
 
 	// 2. Apply, start (Random arms first), past any review hold; the recording line while it runs.
 	if (M.arm) {
+		// The applied setup is said beside Profile & Schedule.
+		await section(a, 'test');
 		await tid(a, 'act-apply').click();
 		await until(a, 'applied', async (p) => (await attr(p, 'setup-status', 'data-status')) === 'applied');
 	}

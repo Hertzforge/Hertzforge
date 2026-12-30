@@ -149,7 +149,7 @@ from .field_limit import (
     gather,
     one_level_a_line,
 )
-from .mission import FREE, Acceptance, Margin, margin, one_preset
+from .mission import FREE, Acceptance, Margin, _accepted, margin, one_preset
 from .profile_shape import sourced_limit
 from .ranges import as_shown, hertz, lasting
 from .screening import finite_mask
@@ -158,7 +158,7 @@ from .shocks import ARM, MERGE, MIN_DURATION, RELEASE, Shock
 from .specify_findings import SpecifyFinding
 from .srs import DEFAULT_Q, KINDS, octave_frequencies, peaks, spectra
 from .stored_rows import samples, with_row
-from .time_mask import TimeMask
+from .time_mask import TimeMask, runs_of
 from .time_statistics import RAIL_MARGIN
 from .wording import Needs, agreeing, count_of
 
@@ -350,14 +350,6 @@ def _positive(name: str, value: float) -> float:
     if not (np.isfinite(value) and value > 0.0):
         raise ValueError(f'{name} has to be a number above zero, not {value:g}')
     return value
-
-
-def _runs(flags: np.ndarray) -> list[tuple[int, int]]:
-    """[(first, last)] of each run of True, last exclusive."""
-    edges = np.flatnonzero(np.diff(np.concatenate([[False], flags, [False]])
-                                   .astype(int)))
-    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2],
-                                             strict=True)]
 
 
 def dominant_frequency(values: ArrayLike, sample_rate: float) -> float:
@@ -622,7 +614,7 @@ def _rises(row: np.ndarray, held: np.ndarray, step: int, rate: float,
     known = stated.resolved.get(name)
     # what is left between silences holds a background where it lasts
     lasts = any((b - a) * step > LONG_EVENT * rate
-                for a, b in _runs(np.isfinite(level) & ~silent))
+                for a, b in runs_of(np.isfinite(level) & ~silent))
     middle, scatter = _background(np.where(silent, np.nan, level) if lasts else level)
     if known is not None:
         middle = 20.0 * float(np.log10(known['rms']))
@@ -642,7 +634,7 @@ def _rises(row: np.ndarray, held: np.ndarray, step: int, rate: float,
     release = (min(rise * RELEASE / ARM, rise) if known is None
                else float(known['release_db']))
     over = np.nan_to_num(level - middle, nan=-np.inf)
-    runs = _runs(over > release)
+    runs = runs_of(over > release)
     largest = (_largest_between(row, held, runs, np.where(silent & lasts, np.nan, level),
                                 step) if known is None
                else float(known['largest']))
@@ -937,7 +929,7 @@ def propose_events(history: TimeHistory, mask: TimeMask | None = None, *,
             + (f'Put {1e3 * most_held:.4g} ms or less under "Running rms over", or mark'
                if most_held >= 5e-4 else 'Mark')
             + ' it by hand with Mark Shock')
-    lost = _runs(lost_all)
+    lost = runs_of(lost_all)
     if lost:
         notes.append(f'{lasting(sum(b - a for a, b in lost) / rate)} hold no data '
                      'on any channel and were not searched')
@@ -1124,7 +1116,7 @@ def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
     sample `valid` says is not data, or one that is not finite."""
     row, _held = _masked(values, valid)
     out = []
-    missing = _runs(~np.isfinite(row))
+    missing = runs_of(~np.isfinite(row))
     much = _share_refusal(row, MISSING_SHARE) if missing else None
     for gap in missing:
         first, last = gap
@@ -1220,7 +1212,7 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         y = sign * moved
         if y.max() < 0.5 * top:
             continue
-        for first, last in _runs(y == y.max()):
+        for first, last in runs_of(y == y.max()):
             count = last - first
             if count < FLAT_SAMPLES:
                 continue
@@ -1666,13 +1658,6 @@ def _own(label: str, given: Any, names: Sequence[str]) -> dict[str, Any]:
     return {name: given.get(name) for name in names}
 
 
-def _checked_acceptance(acceptance: Any) -> Acceptance | None:
-    if acceptance is None or isinstance(acceptance, Acceptance):
-        return acceptance
-    raise ValueError('an acceptance is an Acceptance naming who accepted, '
-                     f'not {acceptance!r}')
-
-
 #: samples ahead of the pulse needed to read a noise floor from. This
 #: project's own
 _FEWEST_QUIET = 16
@@ -2050,7 +2035,7 @@ def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
     rate = history.sample_rate
     held = np.array(_validity(valid, (history.num_records, len(history.abscissa))))
     row, _held = _masked(samples(history, i, first, last), held[i, first:last])
-    missing = _runs(~np.isfinite(row))
+    missing = runs_of(~np.isfinite(row))
     if not missing:
         raise ValueError(f'{dof} is missing nothing inside the event')
     for gap in missing:
@@ -2164,7 +2149,7 @@ def _floored(limit: FieldLimit, floor: ShockFloor | None
     note = f'{called} governs at {where}'
     return (replace(limit, levels=np.where(low, lowest, limit.levels),
                     notes=[*limit.notes, note]),
-            [(float(f[a]), float(f[b - 1])) for a, b in _runs(low)], [])
+            [(float(f[a]), float(f[b - 1])) for a, b in runs_of(low)], [])
 
 
 def at_dof(name: str, dof: str, between: str = ', ') -> str:
@@ -2243,7 +2228,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     if both:
         raise ValueError(f'{both[0][0]} {both[0][1]} is both rejected and '
                          'restored')
-    acceptance = _checked_acceptance(acceptance)
+    acceptance = _accepted(acceptance)
     if restore and acceptance is None:
         raise ValueError('a record that a finding rejects takes an acceptance '
                          'naming who accepted to be restored')
@@ -2297,7 +2282,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     if band is None:
         lows, highs = [], []
         for (name, dof), (f, good) in zip(used, masks, strict=True):
-            runs = _runs(good)
+            runs = runs_of(good)
             if not runs:
                 raise ValueError(f'{at_dof(name, dof, ' ')} has no valid line; reject it')
             a, b = max(runs, key=lambda r: r[1] - r[0])
@@ -2498,7 +2483,7 @@ class ShapedShock:
             raise TypeError('the margins kept by name are for random '
                             'vibration; give a shock margin in decibels, or '
                             'as a Margin with its own reference')
-        chosen = margin(margin_db, _checked_acceptance(acceptance))
+        chosen = margin(margin_db, _accepted(acceptance))
         one_preset(self.presets, chosen)
         preset = chosen.name != FREE
         said = [str(why)] if why else []
@@ -3074,7 +3059,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
         raise ValueError(f'the window is {count_of(size, "sample")}, too short to read a '
                          'spectrum of')
     lines = octave_frequencies(*band)
-    acceptance = _checked_acceptance(acceptance)
+    acceptance = _accepted(acceptance)
     names = [str(history.response_dof[i]) for i in chosen]
     scales = _own('full scale', full_scale, names)
     changes = _own('known velocity change', known_change, names)
@@ -3115,7 +3100,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
             if any(f.kind == 'zero_shift' for f in shifted):
                 raise ValueError(f'{dof} has a zero shift, which a high-pass '
                                  'hides and does not correct; reject it')
-            a, b = next(run for run in _runs(held[i])
+            a, b = next(run for run in runs_of(held[i])
                         if run[0] <= first and last <= run[1])
             around = filtered(_piece(data[i, a:b] - offset, rate, dof),
                               Filtering(low=high_pass))

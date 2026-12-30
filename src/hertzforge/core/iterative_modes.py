@@ -22,6 +22,8 @@ solve that stalls short of `ITERATIVE_ACCEPT` is refused with the cause
 named (`IterativeStalled`), never returned with modes that did not
 converge. Each mode's residual is kept in its comment
 (`iterative_comment`), where the mode table and Solve Modes read it.
+Nothing here counts the modes, so Solve Modes also says that one could have
+been missed (`UNCOUNTED_NOTE`).
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from typing import Any
 import numpy as np
 
 from . import sparse_solve
+from .blas_pools import held
 from .sparse_solve import MEMORY_SHARE, FactorTooLarge, _gigabytes
 
 #: the relative residual |K v - lambda M v| / |(K - sigma M) v| the
@@ -48,6 +51,11 @@ ITERATIVE_RESIDUAL = 1e-8
 #: returned at all, when the iterations stall short of
 #: `ITERATIVE_RESIDUAL`
 ITERATIVE_ACCEPT = 1e-6
+
+#: how many times the round-off in a soft suspension mode's K x its residual may
+#: be, and the most that may come to (`IterativeSolver._soft_accept`)
+SOFT_ROUND_OFF = 10.0
+SOFT_ACCEPT = 1e-3
 #: LOBPCG iterations in one round; between rounds the residuals are
 #: measured, the stall test made and the tolerance set afresh
 ROUND_ITERATIONS = 20
@@ -153,6 +161,13 @@ ITERATIVE_NOTE = 'iterative solve, relative residual '
 #: motion that strains nothing: its residual is round-off over a
 #: denominator of nearly nothing, and says nothing about it
 STILL_NOTE = 'iterative solve, a motion that strains nothing'
+#: what these modes were not checked for, said wherever they are reported as
+#: solved: a residual is each mode's own, and a count of the modes below a
+#: frequency (`sparse_solve.count_below`) takes the factor there is no room for
+UNCOUNTED_NOTE = (
+    'the modes were not counted, so one between them could have been missed: a small '
+    'residual shows that a mode is right, not that every mode was found. To check, solve '
+    'a coarser mesh for every mode up to a frequency and compare the number of modes')
 
 
 def iterative_comment(name: str, residual: float | None) -> str:
@@ -183,9 +198,7 @@ def _all_blas_threads() -> Iterator[None]:
     """Every core for BLAS while LOBPCG runs: its dense steps are products
     of blocks with the model's whole size, where `fem.blas_threads` holds
     the sparse solve to a quarter of the cores for small ones."""
-    from threadpoolctl import threadpool_limits
-
-    with threadpool_limits(limits=os.cpu_count() or 1, user_api='blas'):
+    with held(os.cpu_count() or 1):
         yield
 
 
@@ -229,7 +242,8 @@ def relative_residuals(shifted: Any, mass: Any, sigma: float, vectors: np.ndarra
         return values, (np.linalg.norm(k_v - m_v * values, axis=0)
                         / np.linalg.norm(a_v, axis=0))
 
-    if columns is None:
+    # no columns, as the rigid motions of a held model, make no slices
+    if columns is None or not vectors.shape[1]:
         return measured(vectors)
     parts = columns.each(measured, vectors)
     return (np.concatenate([values for values, _r in parts]),
@@ -359,11 +373,16 @@ class IterativeSolver:
     ticker : Ticker or Share, optional
         Told one tick per iteration; a callback that raises (a cancel)
         stops the solve between iterations.
+    soft : numpy.ndarray, optional
+        (n, s), motions that nearly are modes far below the rest, as the
+        bounce and the rockings on a soft suspension are. They are solved
+        first and apart, and kept out of the iterations after.
     """
 
     def __init__(self, shifted: Any, mass: Any, sigma: float, near_null: np.ndarray,
                  deflated: np.ndarray, blocksize: int | None, held: int, full_dof: int,
-                 refused: FactorTooLarge, weak: str = '', ticker: Any = None) -> None:
+                 refused: FactorTooLarge, weak: str = '', ticker: Any = None,
+                 soft: np.ndarray | None = None) -> None:
         self.shifted: Any = shifted.tocsr()
         self.mass, self.sigma = mass, float(sigma)
         self.deflated: np.ndarray = deflated
@@ -375,6 +394,7 @@ class IterativeSolver:
         # scaled, applied as M and a division rather than held as a copy
         self.mass_scale: float = float(np.mean(mass.diagonal()))
         self.near_null: np.ndarray = near_null
+        self.soft: np.ndarray | None = soft
         self.hierarchy: Any = None
         self.iterations: int = 0
         #: (iterations, worst residual of the modes asked for) after each round
@@ -501,6 +521,21 @@ class IterativeSolver:
             scaled_mass = operator(lambda block: columns.apply(
                 lambda part: (self.mass @ part) / self.mass_scale, block))
             rng = np.random.default_rng(len(self.values))
+            soft = self.soft
+            if soft is not None and not self.values and 0 < soft.shape[1] <= wanted:
+                # Beside random vectors they broke LOBPCG down on its first
+                # step: the preconditioner makes 1e7 times as much of them as
+                # of the bending modes, at 1 Hz on a block whose first is at
+                # 2,800 Hz (2026-12-28). Alone they are nearly converged.
+                count_soft = soft.shape[1]
+                values, residuals, block = self._rounds(
+                    lobpcg, shifted, scaled_mass, operator(precondition),
+                    soft * math.sqrt(self.mass_scale),
+                    self.found[:, :rigid] if rigid else None, count_soft, rigid,
+                    accept=self._soft_accept(soft))
+                self.found[:, rigid:rigid + count_soft] = block
+                self.values.extend(float(value) for value in values)
+                self.residuals.extend(float(value) for value in residuals)
             while len(self.values) < wanted:
                 done = len(self.values)
                 take = min(batch, wanted - done)
@@ -531,7 +566,8 @@ class IterativeSolver:
 
     def _rounds(self, lobpcg: Any, shifted: Any, scaled_mass: Any, operator: Any,
                 block: np.ndarray, constraints: np.ndarray | None, wanted: int,
-                first: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                first: int, accept: float = ITERATIVE_ACCEPT
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Run LOBPCG a round at a time until the `wanted` lowest of the
         block, modes `first` + 1 on, converge, stall, or
         `ITERATIVE_ITERATIONS` are spent; the block comes back in
@@ -572,10 +608,23 @@ class IterativeSolver:
             reach = np.concatenate(self.columns.each(
                 lambda part: np.linalg.norm(self.shifted @ part, axis=0), block[:, :wanted]))
             tolerance = ITERATIVE_RESIDUAL * float(reach.min())
-        if not worst < ITERATIVE_ACCEPT:
+        if not worst < accept:
             raise IterativeStalled(self._stall_message(first, wanted, worst, failed),
                                    self.iterations - started, worst)
         return values, residuals, block
+
+    def _soft_accept(self, soft: np.ndarray) -> float:
+        """The residual the soft motions' modes are accepted at.
+
+        A soft mode's K x is the little left of large terms that cancel, and
+        their round-off is a larger part of it the softer the suspension and
+        the finer the mesh: 1e-6 of it at 0.3 Hz on a block of 14,000 degrees
+        of freedom, where no iteration takes it lower."""
+        size = np.linalg.norm(self.shifted.diagonal()[:, None] * np.abs(soft), axis=0)
+        moved = self.mass @ soft
+        energy = np.sum(soft * (self.shifted @ soft), axis=0) / np.sum(soft * moved, axis=0)
+        round_off = np.finfo(float).eps * size / (energy * np.linalg.norm(moved, axis=0))
+        return min(max(ITERATIVE_ACCEPT, SOFT_ROUND_OFF * float(round_off.max())), SOFT_ACCEPT)
 
     def _stall_message(self, first: int, wanted: int, worst: float, failed: str) -> str:
         which = (f'mode {first + 1}' if wanted == 1 else

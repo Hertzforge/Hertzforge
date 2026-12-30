@@ -65,7 +65,12 @@ def _report(_data):
 
 def _log(data):
     client = _client(Project('Mine'))
-    return lambda path: client.ask('runlog.new', path=path, title='Log')
+
+    def ask(path):
+        return client.ask('runlog.new', path=path, title='Log')
+
+    ask.let_go = lambda: client.ask('runlog.close')
+    return ask
 
 
 def _log_export(data):
@@ -236,8 +241,11 @@ def ask_each_way(root, ask):
                         and not key.startswith('station/last_saves')], (way, answer.said)
             assert answer.ok or answer.error['code'] != 'internal', (way, answer.said)
             refused += not answer.ok and answer.error.get('reason') == 'station_folder'
+            # a log stays open, with its lock beside it, and Windows removes no open file
+            if hasattr(ask, 'let_go'):
+                assert ask.let_go().ok
             for key in sorted(new, reverse=True):
-                (root / key).rmdir() if after[key] is None else (root / key).unlink()
+                (root / key).rmdir() if after[key] is None else (root / key).unlink(missing_ok=True)
     return refused
 
 

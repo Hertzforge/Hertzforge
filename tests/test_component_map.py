@@ -209,7 +209,7 @@ def test_a_file_gives_the_same_map_and_the_same_result(tmp_path):
     np.testing.assert_array_equal(held['Lines'].apply(F, s).density,
                                   project['Lines'].apply(F, s).density)
     with h5py.File(tmp_path / 'p.hforge') as file:
-        assert int(file.attrs[STAMP]) == 11
+        assert int(file.attrs[STAMP]) == 12
         groups = []
         file.visititems(lambda name, each: groups.append((name, each.dtype.kind))
                         if name.endswith('matrix_0') else None)

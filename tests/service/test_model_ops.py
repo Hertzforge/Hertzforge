@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from work import Passed
 
 from hertzforge.service import projects
 from hertzforge.service.ops_model import OPERATIONS
@@ -104,7 +105,7 @@ def test_the_element_groups_table_lists_each_group(validate):
     assert named[1]['Material'] == '' and named[1]['Thickness [m]'] == ''
 
 
-def test_merging_element_groups_keeps_the_first(validate):
+def test_merging_element_groups_keeps_the_first():
     project = _parts()
     with pytest.raises(ProtocolError, match='differ in material, thickness or section'):
         run(project, 'project.merge_element_groups', geometry='Plate', groups='1, 2')
@@ -173,7 +174,7 @@ def test_merge_marks_the_places_and_a_click_leaves_one_out(validate):
     assert project['geometry'].num_nodes == before - 3, 'one place of four left out'
 
 
-def test_merge_leaves_every_place_out_with_all(validate):
+def test_merge_leaves_every_place_out_with_all():
     project = _apart()
     before = project['geometry'].num_nodes
     _reading, view = run(project, 'project.merge_coincident_nodes', left_out='all')
@@ -334,21 +335,22 @@ def test_tie_finds_every_elements_faces_without_a_call_per_element(monkeypatch):
 
 # A bound on the wall clock: the call takes about 0.15 s alone, and took 3.4 s once on a
 # hosted macOS runner with the suite's other workers on its three cores.
-@pytest.mark.timing
-def test_a_large_mesh_answers_a_click_in_time():
-    import time
-
-    import hertzforge
+def test_an_elements_faces_are_found_without_a_pass_over_the_mesh(monkeypatch):
+    """A pass for each element took a click on a mesh of 8,192 bricks many seconds."""
     from hertzforge import mesh
     from hertzforge.service import ops_model
 
-    geometry = mesh.block((0, 0, 0), (2, 0, 0), (0, 1, 0), (0, 0, 1), 1 / 16, 'bar')
-    assert len(geometry.elem_id) >= 8192
-    project = hertzforge.Project('p')
-    project.add('G', geometry)
-    start = time.perf_counter()
-    ops_model._element_faces(geometry)
-    assert time.perf_counter() - start < 3.0
+    def passes(size):
+        geometry = mesh.block((0, 0, 0), (2, 0, 0), (0, 1, 0), (0, 0, 1), size, 'bar')
+        for name in ('node_id', 'node_xyz', 'elem_id', 'elem_type', 'elem_group'):
+            setattr(geometry, name, np.asarray(getattr(geometry, name)).view(Passed))
+        monkeypatch.setattr(Passed, 'passes', 0)
+        _used, _triangles, owners = ops_model._element_faces(geometry)
+        assert len(set(owners.tolist())) == len(geometry.elem_id)
+        return Passed.passes, len(geometry.elem_id)
+
+    (few, bricks), (many, more) = passes(1 / 2), passes(1 / 8)
+    assert (bricks, more) == (16, 1024) and 0 < few == many
 
 
 def test_align_on_an_undefined_geometry_takes_its_reach_in_the_files_numbers():

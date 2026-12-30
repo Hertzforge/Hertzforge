@@ -112,6 +112,75 @@ def test_a_block_too_large_to_factor_solves_to_the_direct_frequencies(unfactorab
     assert [iterative_residual(comment) for comment in direct.comment] == [None] * 20
 
 
+@pytest.mark.parametrize('bounce', [0.3, 1.0, 30.0])
+def test_a_block_on_a_soft_suspension_solves_to_the_direct_frequencies(unfactorable, bounce):
+    """A solid test article on soft springs: three rigid modes, the bounce
+    and two rockings where the direct solve puts them, and the bending modes
+    far above. At 1 Hz the preconditioner made so much
+    of the soft motions in the random starting vectors that the first step
+    broke down (2026-12-28); they are solved first and apart."""
+    model = _block(16, 8, 4)
+    stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 4
+    for i in (0, 16):
+        for j in (0, 8):
+            model.add_spring(f'{1 + i + 17 * j}Z+', None, stiffness)
+    direct = model.eigensolution(num_modes=12)
+    factored = unfactorable()
+    shapes = model.eigensolution(num_modes=12)
+    assert factored == []
+    assert int(np.sum(shapes.frequency == 0.0)) == 3
+    # as near as the round-off in a soft mode's energy lets either solve be
+    assert shapes.frequency[3:6] == pytest.approx(direct.frequency[3:6], rel=1e-4)
+    assert shapes.frequency[6:] == pytest.approx(direct.frequency[6:], rel=1e-8)
+    assert shapes.frequency[3] == pytest.approx(bounce, rel=2e-3)
+    mass, _stiffness = model.sparse_matrices()
+    phi = shapes.shape_matrix.T
+    assert np.max(np.abs(phi.T @ (mass @ phi) - np.eye(12))) < 1e-6
+
+
+def test_the_soft_modes_are_accepted_at_their_round_off_and_no_worse(unfactorable, monkeypatch):
+    """The allowance for a soft mode's round-off is its own: it grows as the
+    suspension softens, stops at `SOFT_ACCEPT`, and is not given to a mode
+    that is not soft."""
+    allowed = []
+    keep = iterative_modes.IterativeSolver._soft_accept
+
+    def heard(solver, soft):
+        allowed.append((soft.shape[1], keep(solver, soft)))
+        return allowed[-1][1]
+
+    monkeypatch.setattr(iterative_modes.IterativeSolver, '_soft_accept', heard)
+    unfactorable()
+    for bounce in (30.0, 0.3):
+        model = _block(16, 8, 4)
+        stiffness = model.total_mass * (2 * np.pi * bounce) ** 2 / 4
+        for i in (0, 16):
+            for j in (0, 8):
+                model.add_spring(f'{1 + i + 17 * j}Z+', None, stiffness)
+        model.eigensolution(num_modes=8)
+    _block(16, 8, 4).eigensolution(num_modes=8)
+    assert [count for count, _accept in allowed] == [3, 3], 'a free block has none'
+    (_n, firm), (_n, soft) = allowed
+    assert ITERATIVE_ACCEPT <= firm <= soft <= iterative_modes.SOFT_ACCEPT
+    assert soft > ITERATIVE_ACCEPT
+
+
+def test_a_held_block_with_no_rigid_motion_solves_to_the_direct_frequencies(unfactorable):
+    """A block of square section held at one end: no mode at 0 Hz to put
+    aside, and the bending modes in equal pairs."""
+    model = _block(20, 8, 8)
+    held = [str(node) for node, at in model._nodes.items() if at[0] == 0.0]
+    direct = model.eigensolution(num_modes=10, fixed=held)
+    assert direct.frequency[1] - direct.frequency[0] < 1e-9 * direct.frequency[0]
+    factored = unfactorable()
+    shapes = model.eigensolution(num_modes=10, fixed=held)
+    assert factored == [], 'nothing factored'
+    assert np.all(shapes.frequency > 100.0)
+    assert np.max(np.abs(shapes.frequency / direct.frequency - 1.0)) < 1e-9
+    assert all(value < ITERATIVE_RESIDUAL
+               for value in map(iterative_residual, shapes.comment))
+
+
 def test_modes_found_a_batch_at_a_time_are_the_direct_modes(unfactorable, monkeypatch):
     """Fourteen elastic modes of a block of square section, five at a
     time: each solve is kept orthogonal to the modes before it, so none is
@@ -284,9 +353,9 @@ def test_the_bar_counts_the_modes_through_every_batch(unfactorable, monkeypatch)
 
 
 def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable):
-    """The app's Solve Modes says the modes came from the iterative solve
-    and how far each converged, and the mode table carries a Residual
-    column; a direct solve has neither."""
+    """The app's Solve Modes says the modes came from the iterative solve,
+    how far each converged and that one could have been missed, and the
+    mode table carries a Residual column; a direct solve has none of it."""
     from test_solve_modes import _plate_geometry
 
     from hertzforge.service.ops_project import OPERATIONS
@@ -303,6 +372,9 @@ def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable
     reading = views[1]
     assert reading['title'] == 'Skin Modes: solved iteratively'
     assert 'come from the iterative solve' in reading['rows'][0]['value']
+    uncounted = reading['rows'][1]
+    assert (uncounted['label'], uncounted['status']) == ('Note', 'info')
+    assert uncounted['value'].startswith('The modes were not counted, so one between them could have been missed')
     residuals = [row for row in reading['rows'] if row['label'].endswith('residual')]
     assert [row['label'] for row in residuals] == [f'Mode {k} residual' for k in range(1, 11)]
     assert [row['value'] for row in residuals[:6]] == ['none: a motion that strains nothing'] * 6
@@ -319,6 +391,27 @@ def test_solve_modes_reads_out_an_iterative_solve_and_its_residuals(unfactorable
         ['strains nothing'] * 6 + [f'{iterative_residual(c):.1e}' for c in shapes.comment[6:]])
     assert grid['edit']['columns'] == [None, None, None, 'description', None]
 
+
+
+def test_an_iterative_solve_up_to_a_frequency_is_not_counted(unfactorable, monkeypatch):
+    """What Solve Modes says of these modes (`UNCOUNTED_NOTE`): the count a
+    direct solve up to a frequency is held to is never made for them."""
+    counts = []
+    real = sparse_solve.count_below
+
+    def spy(*args, **kwargs):
+        counts.append(args[2])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sparse_solve, 'count_below', spy)
+    top = float(_block().eigensolution(num_modes=10, solver='sparse').frequency[-1]) * 1.001
+    direct = _block().eigensolution(maximum_frequency=top, solver='sparse')
+    assert len(counts) == 1
+    unfactorable()
+    iterative = _block().eigensolution(maximum_frequency=top, solver='sparse')
+    assert len(counts) == 1
+    assert iterative_residual(iterative.comment[-1]) is not None
+    assert iterative.num_shapes == direct.num_shapes
 
 
 def test_a_direct_solve_has_no_iterative_reading_and_no_residual_column():

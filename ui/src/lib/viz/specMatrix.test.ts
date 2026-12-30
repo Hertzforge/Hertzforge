@@ -76,6 +76,19 @@ describe('a matrix read from two flat plots', () => {
 		expect(wrapped([1, 2, 3], [10, NaN, 20]).runs).toHaveLength(2);
 	});
 
+	it('draws no phase on a line where the pair is hardly coherent: there it is noise', () => {
+		const m = matrix(2);
+		const whole = cellValues(m, 1, 0);
+		expect(Array.from(whole).every(Number.isFinite)).toBe(true);
+		m.magnitude[2] = Float64Array.from(m.magnitude[2], (v, k) => (k === 1 ? 0.05 : v));
+		const cut = cellValues(m, 1, 0);
+		expect(cut[1]).toBeNaN();
+		expect(cut[0]).toBe(whole[0]);
+		// a pair coherent nowhere is still a plot when it is opened, with nothing drawn on it
+		m.magnitude[2] = Float64Array.from(X, () => 0.01);
+		expect(largeView(m, 1, 0).series.map((s) => [...s.y].some(Number.isFinite))).toEqual([false]);
+	});
+
 	it('breaks a phase opened large where it wraps', () => {
 		const m = matrix(2);
 		m.phase[2] = Float64Array.of(-100, -170, 170, 100);

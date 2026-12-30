@@ -293,16 +293,14 @@ def test_a_fit_projects_by_the_recipes_own_gradient(monkeypatch):
     assert made['bricks'] > 100
 
 
+def test_a_size_likely_to_fold_is_said_before_any_fitting(monkeypatch):
     """At 0.25 in Brandon's block is four bricks across its holes'
     radius: likely to fold, with 0.2 in suggested; at 0.2 in it is not.
-    The reading takes the grid and its pillow alone, a second."""
-    import time
-
+    The reading takes the grid and its pillow alone."""
     project, name, geometry = _project()
     cut, _union = _angled(project, name)
-    started = time.perf_counter()
+    monkeypatch.setattr(hexmesh, '_Mesh', None)        # what a fit is made with
     read = hexmesh.likely_to_fold(geometry, [cut], 0.3 * INCH)
-    assert time.perf_counter() - started < 10.0
     assert read['likely'] and read['across'] == pytest.approx(10.0 / 3.0)
     assert read['suggested'] == pytest.approx(0.2 * INCH)
     assert not hexmesh.likely_to_fold(geometry, [cut], 0.2 * INCH)['likely']

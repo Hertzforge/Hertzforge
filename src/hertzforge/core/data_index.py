@@ -90,6 +90,8 @@ def digest(path: str | os.PathLike,
     if not isinstance(path, (str, os.PathLike)):
         raise TypeError(f'a file is named by its path, not '
                         f'{type(path).__name__}')
+    from ..io.atomic import once_free
+
     path = os.fspath(path)
     if os.path.isdir(path):
         raise IsADirectoryError(f'{path} is a folder, not a file')
@@ -100,7 +102,7 @@ def digest(path: str | os.PathLike,
     done = 0
     if progress is not None:
         progress(0, total)
-    with open(path, 'rb') as handle:
+    with once_free(open, path, 'rb') as handle:
         while chunk := handle.read(CHUNK):
             hasher.update(chunk)
             done += len(chunk)

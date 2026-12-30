@@ -129,8 +129,8 @@ It then opens the window at the shell's own address with the addresses in the qu
 started with `--simulate` (`schema/PROTOCOL.md`, "Simulate Mode"): its only station is the
 simulator, and it keeps its channel table and its runs in the folder `simulate` inside the data
 folder, so a simulation changes nothing the control service holds and can run while that service
-runs a test. The shell does not connect to it yet. A display page opened in a window of its own copies the query, so it
-reaches the same services. The window's content security policy allows connections to the app
+runs a test. The Simulate workspace runs its tests on it. A display page opened in a window of its
+own copies the query, so it reaches the same services. The window's content security policy allows connections to the app
 itself and to loopback only.
 
 ## Stopping a Run When the App Quits
@@ -161,7 +161,7 @@ The analysis service drives nothing. It exits when its pipe closes, and the app 
 not exited ten seconds after.
 
 Logs of each launch are kept (the last ten): on macOS in `~/Library/Logs/org.hertzforge.app/`, with
-`app.log`, `control.log` and `analysis.log`. The analysis service's cache is in the app's cache
+`app.log`, `control.log`, `simulate.log` and `analysis.log`. The analysis service's cache is in the app's cache
 folder (`~/Library/Caches/org.hertzforge.app/` on macOS). Where the control service keeps runs is
 below (Run Folders).
 
@@ -185,7 +185,7 @@ run. With no run live and no series under way, the computer sleeps as its settin
 Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
 
 - **The data folder** is shown in the Configure view: its path, where it comes from and whether a
-  run's record can be written there. The app starts both services with it in
+  run's record can be written there. The app starts all three services with it in
   `HERTZFORGE_DATA_ROOT`: a folder chosen with Change Folder, else the variable as the app was
   started with it, else `Hertzforge_Data` in the home folder. The choice is kept in the app's
   settings file (`settings.json` in its configuration folder, `~/Library/Application

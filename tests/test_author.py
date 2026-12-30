@@ -746,7 +746,7 @@ def test_a_band_belongs_to_a_channel_and_a_segment():
     assert every.bands[0]['abort'] == [(-9.0, 9.0)] * 3
     with pytest.raises(ValueError, match='symmetric'):
         draft.with_band('warning', -2.0, 3.0)
-    with pytest.raises(ValueError, match='is uniform'):
+    with pytest.raises(ValueError, match='is uniform, and its alarm band'):
         draft._copy(bands=[{'warning': [(-3.0, 3.0), (-2.0, 2.0), (-3.0, 3.0)],
                             'abort': [(-6.0, 6.0)] * 3}, draft.bands[1]])
     with pytest.raises(ValueError, match='is symmetric'):

@@ -26,8 +26,10 @@ fn physical(setup: &MimoSetup) -> Result<(), String> {
     match setup.space {
         ControlSpace::Physical => Ok(()),
         ControlSpace::Virtual { .. } => Err(
-            "a setup under virtual control is not predicted in a series: its reference is not \
-             at gauges"
+            "it controls motions worked out from several gauges together (table coordinates, or \
+             another transform of its controls), and a series does not take that kind of setup \
+             yet: it holds each gauge to a reference of its own. Run this setup by itself in \
+             MIMO Random, or give the series a specification written at the gauges"
                 .into(),
         ),
     }

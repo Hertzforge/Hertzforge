@@ -46,7 +46,7 @@ import numpy as np
 
 from .apart import open_hdf5
 from .channel_records import agreed_rate, clock, history_of, positive_rate, say, table_of
-from .refusals import words
+from .refusals import UncheckedFile, words
 
 SUFFIX = '.mat'
 #: MATLAB's numeric classes that hold real samples
@@ -175,7 +175,7 @@ def arrays(path: str | os.PathLike) -> list[MatArray]:
             if structs:
                 found.update({name: MatArray(name, value.shape, str(value.dtype))
                               for name, value in _v5(path, structs).items()})
-    except OSError:
+    except (OSError, UncheckedFile):
         raise
     except Exception as error:  # noqa: BLE001 - scipy's refusals vary by fault
         raise ValueError(f'{base} is not a readable MATLAB file ({words(error)})') from None

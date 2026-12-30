@@ -134,6 +134,7 @@ from .field_limit import (
     field_limit,
     tolerance_factor,
 )
+from .linear_program import linprog
 from .progress import Ticker
 from .ranges import hertz
 from .wording import count_of
@@ -424,8 +425,6 @@ def _levels_free(x: np.ndarray, y: np.ndarray, allowance: float,
     """The levels at `points` that stand least over `y` on average, at or
     above it and within the allowance at every point, with the segments
     named flat held flat; None when there are none."""
-    from scipy.optimize import linprog
-
     at = x[points]
     basis = np.array([np.interp(x, at, row) for row in np.eye(len(points))]).T
     gaps = np.diff(at)

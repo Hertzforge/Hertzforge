@@ -14,6 +14,10 @@ still a valid one: a universal file (`.unv`) cut exactly between two datasets re
 ends there, so check that everything you exported came in. A byte changed so that it spells another
 valid value is read as that value, so compare checksums where a copy is in doubt.
 
+An HDF5, netCDF, STEP or IGES file is opened first in a process of its own, since a damaged one can
+stop the program that reads it. If that check does not finish, the file is not read and the refusal
+says so. A busy computer or a slow drive can cause it, so import the file again: it is checked afresh.
+
 ## Recordings
 
 | Format | `format` | What you give | Notes |

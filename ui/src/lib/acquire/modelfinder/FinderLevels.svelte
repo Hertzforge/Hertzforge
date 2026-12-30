@@ -15,7 +15,7 @@
 	import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 	import { parseLadder, SETUP_CEILING_MAX } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { planView } from './finderViews';
+	import { controlTable, planView } from './finderViews';
 	import { budgetFrom, dateWords, FINDER_PART_WORDS } from './finderWords';
 
 	interface Props {
@@ -41,8 +41,7 @@
 	const gate = $derived(finder.setting);
 	const shown = $derived(new Set(['ceiling_percent', 'ladder_db', 'burst_frames', 'growth_cap_db', 'gauge_drop_db', 'exposure_budget_s'].flatMap((f) => E[`levels.${f}`] ?? [])));
 	const said = $derived([...under(E, 'levels').filter((m) => !shown.has(m)).map((message) => ({ level: 'error' as const, message })), ...under(finder.fieldWarnings, 'levels').filter((m) => !(finder.fieldWarnings['levels.ladder_db'] ?? []).includes(m)).map((message) => ({ level: 'warning' as const, message }))]);
-	const units = $derived([...new Set(plan?.gauges.filter((g) => g.role === 'control').map((g) => g.unit) ?? [])].join(', '));
-	const rms = (r: { channel: number; rms: number }[]) => r.map((c) => Number(c.rms.toPrecision(3))).join(', ');
+	const controls = $derived(plan ? controlTable(plan) : null);
 
 	let typed = $state<string | null>(null);
 	const ladder = $derived(typed ?? l.ladder_db.join(', '));
@@ -124,15 +123,24 @@
 			{#if plan}
 				<div class="scroll">
 					<table class="aq-table" data-testid="mf-plan">
-						<thead><tr><th>Stage</th><th class="num">Level</th><th class="num">Response</th><th class="num">Control ({units} rms)</th><th class="num">Time</th><th class="num">At Ceiling</th></tr></thead>
+						<thead><tr><th>Stage</th><th class="num">Level</th><th class="num">Response</th><th class="num">Time</th><th class="num">At Ceiling</th></tr></thead>
 						<tbody>
 							{#each plan.rows as r, i (i)}
-								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.level_db !== null ? db(r.level_db ?? 0, 1) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{rms(r.control_rms)}</td><td class="num">{timeWords(r.time_s)}</td><td class="num">{timeWords(r.ceiling_s)}</td></tr>
+								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.level_db !== null ? db(r.level_db ?? 0, 1) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{timeWords(r.time_s)}</td><td class="num">{timeWords(r.ceiling_s)}</td></tr>
 							{/each}
-							<tr class="total"><td colspan="4">Total</td><td class="num" data-testid="mf-plan-time">{timeWords(plan.time_s)}</td><td class="num" data-testid="mf-plan-ceiling">{timeWords(plan.ceiling_s)}</td></tr>
+							<tr class="total"><td colspan="3">Total</td><td class="num" data-testid="mf-plan-time">{timeWords(plan.time_s)}</td><td class="num" data-testid="mf-plan-ceiling">{timeWords(plan.ceiling_s)}</td></tr>
 						</tbody>
 					</table>
 				</div>
+				{#if controls?.rows.length}
+					<h3 id="mf-gauges-t">At Each Control Gauge, rms</h3>
+					<div class="scroll">
+						<table class="aq-table by-gauge" aria-labelledby="mf-gauges-t" data-testid="mf-plan-gauges">
+							<thead><tr><th scope="col">Gauge</th>{#each controls.levels as l (l)}<th scope="col" class="num">{l}</th>{/each}</tr></thead>
+							<tbody>{#each controls.rows as g (g.channel)}<tr><th scope="row">{g.label ? `${g.channel}, ${g.label}` : `Channel ${g.channel}`}{g.unit ? ` (${g.unit})` : ''}</th>{#each g.rms as v, i (i)}<td class="num">{v === null ? '-' : Number(v.toPrecision(3))}</td>{/each}</tr>{/each}</tbody>
+						</table>
+					</div>
+				{/if}
 				<p class="aq-small" data-testid="mf-plan-budget">{over ? `The plan needs ${timeWords(plan.ceiling_s)} at the ceiling and the budget is ${timeWords(plan.budget_s)}. The climb ends at the last level that fits.` : plan.budget_s === null ? 'The exposure budget is not known.' : `Within the budget of ${timeWords(plan.budget_s)} at the ceiling, ${budgetFrom(plan)}.`}</p>
 				<p class="aq-small" data-testid="mf-plan-longest">The closing survey is taken again while the article is still coming back, so the run may drive for up to {timeWords(plan.longest_s)}.</p>
 				{#if plan.monitors_without_limit.length}<p class="aq-small">Measured with no limit: {plan.monitors_without_limit.length === 1 ? 'channel' : 'channels'} {plan.monitors_without_limit.join(', ')}.</p>{/if}
@@ -200,6 +208,34 @@
 
 	.scroll {
 		overflow-x: auto;
+	}
+
+	/* names and units keep their own letters */
+	.by-gauge th {
+		text-transform: none;
+	}
+
+	h3 {
+		margin: var(--sp-3) 0 var(--sp-1);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
+	}
+
+	/* the gauge stays in view when a long climb is read across */
+	.by-gauge th:first-child {
+		position: sticky;
+		left: 0;
+		background: var(--bg-1);
+	}
+
+	.by-gauge tbody th {
+		padding: 4px 6px;
+		font-size: inherit;
+		letter-spacing: normal;
+		border-bottom-color: var(--line-1);
+		font-weight: var(--weight-regular);
+		color: var(--text-1);
+		text-align: left;
 	}
 
 	td.num {

@@ -59,7 +59,7 @@ setup bar, as every test's does.
 
 ### Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table holds the rows.
 Every enabled control row is a control unless you take it out of the controls; a control row taken
 out, or a monitor row, can then be a limit channel. Every enabled drive row is a drive, in the

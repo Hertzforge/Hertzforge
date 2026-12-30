@@ -1,6 +1,6 @@
 {
   "test": "mimo_random",
-  "run_uid": "20261225-233957-da7fad1e",
+  "run_uid": "20261226-211719-caffa37c",
   "run_id": "m-0001",
   "title": "Field Reference, not issued",
   "operator": "Operator",
@@ -46,16 +46,16 @@
   },
   "build": {
     "version": "0.1.54",
-    "commit": "d37cfe397",
+    "commit": "71d03492b",
     "dirty": true
   },
   "armed": {
-    "unix": 1798241997.15203,
-    "utc_offset_s": -25200
+    "unix": 1798319839.850463,
+    "utc_offset_s": -21600
   },
   "start": {
-    "unix": 1798241997.15203,
-    "utc_offset_s": -25200,
+    "unix": 1798319839.850463,
+    "utc_offset_s": -21600,
     "station_frame": 0
   },
   "recording": {

@@ -235,6 +235,17 @@ describe('a form that previews', () => {
 			return made;
 		}
 
+		it('says beside Apply which field stopped it, at each press', async () => {
+			const { a, runs } = await opened();
+			expect(a.stopped).toBeNull();
+			await a.run();
+			await a.run();
+			expect(a.stopped).toBe('Nothing was run. Put right first: Breakpoints, at most.');
+			expect([a.stops, runs.length]).toEqual([2, 0]);
+			a.values[limit.id].max_breakpoints = 8;
+			expect(a.stopped).toBeNull();
+		});
+
 		it('opens blank, and its preview keeps nothing and sends no count', async () => {
 			const { a, runs } = await opened();
 			expect(a.values[limit.id].max_breakpoints).toBeNaN();
@@ -632,11 +643,11 @@ describe('a form with a Preview button', () => {
 	it('asks which selected object plays a part, and lists no other', async () => {
 		const { app, a } = withMesh();
 		const known = { name: 'known', label: 'Known geometry', type: 'enum', default: '', options_from: 'objects:geometry' };
-		const infer = { ...meshSolids, id: 'project.geometry_from_motion', title: 'Infer Geometry', params: [known] } as unknown as OperationDescriptor;
-		app.catalog = { operations: [infer] } as never;
+		const align = { ...meshSolids, id: 'project.align_layout', title: 'Align Layout', params: [known] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [align] } as never;
 		app.project.summary = { ...summary, objects: ['G', 'H'].map((name) => ({ ...summary.objects[0], name, kind: 'geometry' })) } as never;
 		app.project.selection = { ...app.project.selection, objects: ['G'] };
-		const filled = { ...row(infer), fill: { known: 'G' }, roles: ['known'] } as ActionRow;
+		const filled = { ...row(align), fill: { known: 'G' }, roles: ['known'] } as ActionRow;
 		await a.perform(filled);
 		expect(a.formOpen).toBe(true);
 		expect(a.formParams[0].options?.map((o) => o.value)).toEqual(['', 'G']);
@@ -1372,19 +1383,6 @@ describe('a finished run opened in Analysis', () => {
 	});
 });
 
-describe('deleting parts', () => {
-	it('says "all of" an object whose every part is picked, which deletes the object', () => {
-		const { app } = make();
-		app.project.children = {
-			Run: { kind: 'grid', rows: [], columns: [], cells: [[0, 1], [2, -1]], icons: [], undefined: [] },
-			Modes: { kind: 'modes', modes: [{ index: 0, frequency: 10, damping: 0.01, description: '' }] }
-		} as never;
-		expect(app.project.partsSaid({ Run: [0, 2] })).toBe('2 of Run');
-		expect(app.project.partsSaid({ Run: [0, 1, 2], Modes: [0] })).toBe('all of Run, all of Modes');
-		expect(app.project.partsSaid({ Closed: [0] }), 'an object not open is counted as picked').toBe('1 of Closed');
-	});
-});
-
 describe('the fit cursor dragged', () => {
 	it('sends where it is quietly, with no busy line under the hand, and a button press still says so', async () => {
 		// the pending mode follows the cursor as it is dragged (Brandon, 2026-11-14)
@@ -1599,6 +1597,36 @@ describe('open, import and save in a browser', () => {
 		expect(app.project.importNotes).toEqual(['b: origin not stated']);
 		await app.project.open('/d/run.hforge');
 		expect(app.project.importNotes).toEqual([]);
+	});
+
+	it('asks again with what was typed and why where the answer to an import is refused', async () => {
+		const ask = { param: 'full_scale', kind: 'text', title: 'Full scale', question: 'What does full scale read?', label: 'Full scale', value: '', answer: 'Import' };
+		const { app, sent } = browser((method, params) => {
+			if (method !== 'project.import') return {};
+			if (params.full_scale === undefined) return { project: summary, added: [], ask };
+			if (params.full_scale === '50') throw new RequestError('refused', 'full scale needs its unit', method, undefined, { param: 'full_scale' });
+			return { project: summary, added: [], notes: ['mic: read'] };
+		});
+		const done = app.project.importPaths(['/d/mic.wav']);
+		const asked = async (is: (q: NonNullable<typeof app.project.question>) => boolean) => {
+			for (let i = 0; i < 50 && !(app.project.question && is(app.project.question)); i++) await Promise.resolve();
+			return app.project.question;
+		};
+		expect(await asked(() => true)).toMatchObject({ file: 'mic.wav' });
+		app.project.answer('50');
+		expect(await asked((q) => !!q.refused)).toMatchObject({ file: 'mic.wav', refused: expect.stringMatching(/^full scale needs its unit/i), typed: '50' });
+		// said on the question, and not in a second place
+		expect(app.project.error).toBeNull();
+		app.project.answer('50 g');
+		expect(await done).toEqual([]);
+		expect(app.project.question).toBeNull();
+		expect(sent.filter(([m]) => m === 'project.import').map(([, p]) => p.full_scale)).toEqual([undefined, '50', '50 g']);
+	});
+
+	it('puts what the last import says over what those before it said', async () => {
+		const { app } = browser((method, params) => ({ project: summary, added: [], notes: method === 'project.import' ? [`${params.path}: read`, 'the same of each'] : undefined }));
+		await app.project.importPaths(['/d/a.csv', '/d/b.csv']);
+		expect(app.project.importNotes).toEqual(['/d/b.csv: read', 'the same of each', '/d/a.csv: read']);
 	});
 
 	it('does nothing when the dialog is cancelled', async () => {
@@ -2377,7 +2405,13 @@ describe('the analysis service connecting again', () => {
 		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : method === 'project.recovery' ? { copies: [copy('a'), copy('b'), copy('c')] } : { project: empty }));
 		await app.project.connected();
 		await vi.waitFor(() => expect(app.project.recovery).toHaveLength(3));
+		// it cannot be undone, so it is asked first
+		vi.stubGlobal('confirm', () => false);
 		await app.project.discardRecovery('b');
+		expect(sent.some(([method]) => method === 'project.recover')).toBe(false);
+		vi.stubGlobal('confirm', () => true);
+		await app.project.discardRecovery('b');
+		vi.unstubAllGlobals();
 		expect(sent.at(-1)).toEqual(['project.recover', { id: 'b', action: 'discard' }]);
 		expect(await app.project.restore('a')).toBe(true);
 		expect(sent.filter(([method]) => method === 'project.recover').at(-1)).toEqual(['project.recover', { id: 'a', action: 'restore' }]);

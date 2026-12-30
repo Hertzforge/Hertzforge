@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { packedCoherence } from '$lib/protocol/mimo';
 import type { SdmView, SpectrumView } from '$lib/protocol/types';
+import { counted } from './counted';
 import {
 	cellAtPoint,
 	cellKind,
@@ -285,21 +286,24 @@ describe('layout and cursor', () => {
 		expect(pts[5]).toBeCloseTo(50, 9);
 	});
 
-	it('frame time: an 8 by 8 window with 256 points per cell prepares well inside a 30 frames per second budget', () => {
-		const sdm = block(8, 256);
-		const g = gridGeometry(1100, 760, 8, { left: 90, top: 24, bottom: 30 });
-		prepareGrid(gridCells(8, 'coh_phase', sdm, Array(8).fill(null)), g);
-		const runs = 20;
-		const t0 = performance.now();
-		let paths = 0;
-		for (let i = 0; i < runs; i++) {
-			const prepared = prepareGrid(gridCells(8, i % 2 ? 'csd' : 'coh_phase', sdm, Array(8).fill(null)), g);
-			paths += prepared.reduce((n, p) => n + p.paths.length, 0);
+	it('reads each value of a frame as often, however many points and channels it has', () => {
+		for (const kind of ['coh_phase', 'csd'] as const) {
+			const perValue = [[4, 32], [8, 256]].map(([n, lines]) => {
+				const sdm = block(n, lines);
+				const parts = [sdm.measured!, sdm.reference!].flatMap((of) => (['re', 'im'] as const).map((part) => {
+					const { array, reads } = counted(of[part]);
+					of[part] = array;
+					return reads;
+				}));
+				const g = gridGeometry(1100, 760, n, { left: 90, top: 24, bottom: 30 });
+				const prepared = prepareGrid(gridCells(n, kind, sdm, Array(n).fill(null)), g);
+				expect(prepared.reduce((sum, p) => sum + p.paths.length, 0)).toBe(2 * n * n);
+				return parts.reduce((sum, reads) => sum + reads(), 0) / (n * n * lines);
+			});
+			expect(perValue[0]).toBeGreaterThan(0);
+			// the diagonal is a smaller share of the larger matrix, and is read differently
+			expect(perValue[1]).toBeLessThan(1.5 * perValue[0]);
 		}
-		const ms = (performance.now() - t0) / runs;
-		console.info(`grid frame, 8 x 8 x 256: ${ms.toFixed(2)} ms`);
-		expect(paths / runs).toBe(128);
-		expect(ms).toBeLessThan(33);
 	});
 });
 
@@ -396,21 +400,27 @@ describe('ASDs only: every control a tile of its own', () => {
 		expect(tileGeometry(100, 300, 48, { left: 4, top: 0, bottom: 30 }).cols).toBe(1);
 	});
 
-	it('48 tiles of 256 points prepare inside a 30 frames per second budget', () => {
-		const lines = 256;
-		const x = Float64Array.from({ length: lines }, (_, i) => 20 * 10 ** ((2 * i) / (lines - 1)));
-		const spectra: SpectrumView[] = fortyEight.map((name) => ({
-			view: 'spectrum',
-			title: name,
-			x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
-			y: { label: 'ASD', unit: 'g²/Hz', scale: 'log' },
-			series: ['measured', 'reference', 'tolerance', 'tolerance', 'abort', 'abort'].map((role, k) => ({ name: role, role: role as 'measured', x, y: x.map((f) => (k + 1) / f) }))
-		}));
-		const g = tileGeometry(1500, 800, 48, { left: 4, top: 0, bottom: 30 });
-		const t0 = performance.now();
-		const prepared = prepareGrid(gridCells(48, 'none', null, spectra), g);
-		expect(prepared).toHaveLength(48);
-		expect(performance.now() - t0).toBeLessThan(33);
+	it('48 tiles are prepared reading each point as often as in one tile', () => {
+		const perPoint = [[1, 32], [48, 256]].map(([tiles, lines]) => {
+			const x = Float64Array.from({ length: lines }, (_, i) => 20 * 10 ** ((2 * i) / (lines - 1)));
+			const read: (() => number)[] = [];
+			const spectra: SpectrumView[] = fortyEight.slice(0, tiles).map((name) => ({
+				view: 'spectrum',
+				title: name,
+				x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+				y: { label: 'ASD', unit: 'g²/Hz', scale: 'log' },
+				series: ['measured', 'reference', 'tolerance', 'tolerance', 'abort', 'abort'].map((role, k) => {
+					const { array, reads } = counted(x.map((f) => (k + 1) / f));
+					read.push(reads);
+					return { name: role, role: role as 'measured', x, y: array };
+				})
+			}));
+			const g = tileGeometry(1500, 800, tiles, { left: 4, top: 0, bottom: 30 });
+			expect(prepareGrid(gridCells(tiles, 'none', null, spectra), g).length).toBe(tiles);
+			return read.reduce((sum, reads) => sum + reads(), 0) / (tiles * lines);
+		});
+		expect(perPoint[0]).toBeGreaterThan(0);
+		expect(perPoint[1]).toBe(perPoint[0]);
 	});
 });
 

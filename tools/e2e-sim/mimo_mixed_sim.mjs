@@ -42,6 +42,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { freePort, waitFor } from './harness.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -80,18 +82,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -106,19 +96,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 const results = [];
@@ -319,11 +296,12 @@ try {
 	check('the ceiling rule offers Common Scale and In Turn', (await tid(a, 'mmix-ceiling-rule-common_scale').isChecked()) && (await tid(a, 'mmix-ceiling-rule-in_turn').count()) === 1);
 	await shot(a, 'laws');
 
-	// Limits & Protections, with the run's record.
 	await section(a, 'limits');
+	await shot(a, 'limits');
+	await section(a, 'record');
 	await fillId(a, 'rec-operator', RECORD.operator);
 	await fillId(a, 'rec-article', RECORD.article);
-	await shot(a, 'limits');
+	await shot(a, 'record');
 
 	// Prediction & Budget: before identification it says the prediction comes after.
 	await section(a, 'forecast');

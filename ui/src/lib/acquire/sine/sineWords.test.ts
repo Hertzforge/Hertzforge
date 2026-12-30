@@ -108,6 +108,12 @@ describe('the Sine words', () => {
 		expect(sineLevelStatus(state(), live({ level_db: -9.5, commanded_db: -6 })).text).toBe('Ramping to -6.0 dB at 251.3 Hz');
 	});
 
+	it('say a ramp only while the level is on its way, not for the measured level moving about the one commanded', () => {
+		// the level in a frame is the measured one: a steady sweep never reads its commanded level exactly
+		for (const level_db of [-5.9, -6.12, -6.4]) expect(sineLevelStatus(state(), live({ level_db, commanded_db: -6 })).mark).toBe('control');
+		expect(sineLevelStatus(state(), live({ level_db: -11.9, commanded_db: -6 })).mark).toBe('ramp');
+	});
+
 	it('say a dwell and a step test at their frequency, a hold and a limiting channel', () => {
 		expect(sineLevelStatus(state({ test: 'dwell', direction: null, sweeps: null, frequency_hz: 250 }), live({ test: 'dwell', direction: null, sweep_rate_oct_per_min: 0, frequency_hz: 250 })).text).toBe('Dwelling at 250.0 Hz at -6.0 dB');
 		expect(sineLevelStatus(state({ test: 'step', frequency_hz: 125 }), live({ test: 'step', frequency_hz: 125 })).text).toBe('Stepping, at 125.0 Hz at -6.0 dB');
@@ -120,9 +126,11 @@ describe('the Sine words', () => {
 	});
 
 	it('count the sweep under way, of the count at this level', () => {
-		expect(sweepWords(state())).toBe('Sweep 2 of 2, up');
-		expect(sweepWords(state({ sweeps: { done: 0, of: null }, direction: 'down' }))).toBe('Sweep 1, down');
-		expect(sweepWords(state({ sweeps: { done: 2, of: 2 } }))).toBe('Sweep 2 of 2, up');
+		expect(sweepWords(state())).toBe('Sweep 2 of 2 at this level, up');
+		expect(sweepWords(state({ sweeps: { done: 0, of: null }, direction: 'down' }))).toBe('Sweep 1 at this level, down');
+		// a sweep that is done has turned: its direction is the next one's, and is not said
+		expect(sweepWords(state({ sweeps: { done: 2, of: 2 } }))).toBe('2 of 2 sweeps done at this level');
+		expect(sweepWords(state({ state: 'finished', sweeps: { done: 1, of: 1 }, direction: 'down' }))).toBe('1 of 1 sweep done at this level');
 		expect(sweepWords(state({ sweeps: null }))).toBeNull();
 	});
 

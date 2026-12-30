@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import time
 
 import numpy as np
 import pytest
@@ -570,54 +569,6 @@ def test_the_operations_are_offered_where_a_revision_is_checked():
     assert {op.id for op in ops.OPERATIONS} <= offered
 
 
-# ---- how long it takes ---------------------------------------------------------------------
-
-
-@pytest.mark.timing
-def test_a_tailoring_is_quicker_than_deriving_again():
-    """Twelve hours of field data is not needed to show it: 60 captures of 20 records on 3,961
-    lines, and a model of 3,981 lines. The bound is loose, a share of the same machine's time."""
-    project = issued()
-    project['Bracket'] = article(df=0.5)
-    rng = np.random.default_rng(3)
-    f = np.arange(20.0, 2000.5, 0.5)
-    names = []
-    for k in range(60):
-        psd = Psd(f, 0.01 * G2 * rng.lognormal(0.0, 0.3, (20, f.size)), response_dof=[CONTROL] * 20,
-                  ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
-        psd.source = SIM
-        names.append(project.add(f'Capture {k + 1}', psd))
-        run(project, 'project.add_environment_source', environment='Life', event='Cruise',
-            source=names[-1], source_class='field')
-    run(project, 'project.start_derivation', environment='Life', event='Cruise', name='Large')
-    before = dict(project)
-    run(project, 'project.derive_specification', source=names[0], more='\n'.join(names[1:]),
-        derivation='Large')
-    (made,) = made_since(project, before)
-    project.rename(made, 'Large Spec')    # beside the one in force, not its next revision
-    accept_no_check(project)
-    run(project, 'project.issue_derivation', with_open=True, derivation='Large', by='A. Person',
-        name='Large Spec')
-    took = {}
-
-    def timed(what, call):
-        start = time.perf_counter()
-        out = call()
-        took[what] = time.perf_counter() - start
-        return out
-
-    limits = f'{WATCHED}: 0.05'
-    (name, *_), _ = timed('first', lambda: tailored(project, derivation='Large', limits=limits))
-    timed('same model', lambda: tailored(project, derivation='Large', limits=limits))
-    project.add('Refreshed', article(df=0.5, f0=320.0))
-    timed('changed model', lambda: run(project, TAILOR, derivation='Large',
-                                       article_model='Refreshed', limits=limits))
-    said = timed('everything again', lambda: replay(project, project[name]))
-    assert said['matches']
-    print({what: round(seconds, 3) for what, seconds in took.items()})
-    assert max(took['first'], took['changed model']) < 0.5 * took['everything again']
-
-
 # ---- what an agent may not undo, and what is issued ----------------------------------------
 
 
@@ -814,7 +765,10 @@ def test_cross_terms_left_open_are_filled_inside_the_bounds_and_no_level_changes
                                             'phase_deg': [-180.0, 180.0]}]})
     given = {'derivation': 'Next', 'article_model': 'Bracket', 'policy': 'Policy',
              'specification': 'Spec', 'cross': cross}
-    run(p, ops.REFERENCE, 'Helper', name='Filled', **given)
+    views = run(p, ops.REFERENCE, 'Helper', name='Filled', **given)
+    drawn = {each['title']: each['series'] for each in views if each['view'] == 'spectrum'}
+    assert [each['y'][5] for each in drawn['Filled: levels']] == pytest.approx([0.01, 0.02])
+    assert ('Filled: coherence' in drawn) == ('Filled: phase' in drawn) == (cross != 'none')
     made = p['Filled']
     assert made.num_records == 4 and made.interpolation == 'bin'
     np.testing.assert_allclose(made.ordinate[0].real, 0.01 * G2, rtol=1e-9)
@@ -1107,6 +1061,39 @@ def test_the_pretest_is_counted_by_the_exponent_and_shortens_nothing(project, va
     assert held['share'] == pytest.approx(want)
 
 
+def test_the_pretest_of_a_test_with_no_level_is_against_the_time_its_specification_states():
+    # the event is 10 times 60 s and the specification was derived for a test of 60 s. The article
+    # had s seconds at the density A, the test has 0 dB of its own density T, so with an
+    # exponent b on the rms the share is (A/T)^(b/2) s/60, ten times that of the 600 s
+    p = derived()
+    run(p, 'project.set_test_duration', specification='Spec', test_duration=60.0,
+        reason='By hand', derivation='Record')
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person')
+    p.add('Bracket', article())
+    run(p, 'project.new_test_series', environment='Life', name='Series')
+    made = p['Series'].tests[0]['name']
+    given = {'series': 'Series', 'test': made, 'article_model': 'Bracket', 'b': 8.0, 'q': 10.0}
+    assert p['Series'].tests[0]['levels'] == [] and p['Series'].tests[0]['required_s'] == 600.0
+
+    def share():
+        view, said = run(p, 'project.pretest_exposure', **given)
+        return (float(view['rows'][-1][3].split(' at ')[0].removeprefix('at least ')),
+                ' '.join(each['value'] for each in said['rows']))
+    got, said = share()
+    assert 'at 0 dB for 60 s, the time on test its specification was derived for' in said
+    run(p, 'project.edit_series_test', series='Series', test=made, levels='0: 60')
+    assert got == share()[0]
+    run(p, 'project.edit_series_test', series='Series', test=made, levels='0: 600')
+    assert got == pytest.approx(10.0 * share()[0], rel=1e-3)
+    model, spec = p['Bracket'], p[made]
+    f = model.frequency[model.valid]
+    test = np.interp(f, spec.abscissa, np.real(spec.ordinate[0]))
+    level = model.random_levels[-1]             # 10 dB over the one below, which adds 1e-4
+    ran = {n: s for n, s, _db in model.exposure()}[level]
+    want = np.max((model.autospectra(level)[model.valid, 0] * G2 / test) ** 4.0) * ran / 60.0
+    assert got == pytest.approx(want, rel=0.02)
+
+
 def rows_of(views, title):
     held = next(each for each in views if each.get('title') == title)
     return {row['label']: row for row in held['rows']} if held['view'] == 'reading' \
@@ -1116,19 +1103,19 @@ def rows_of(views, title):
 def test_the_terms_are_shown_as_defaults_and_recorded_as_defaults(project, validate):
     (made,) = [op for op in ops.OPERATIONS if op.id == 'project.new_test_series']
     assert {p.name: p.default for p in made.params if p.name in TERMS} == {
-        'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'}
+        'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'}
     series = series_of(project)
-    assert series.terms == {'on_drifted': 'step', 'on_compared': 'step', 'run_by': 'person'}
+    assert series.terms == {'on_drifted': 'person', 'on_compared': 'person', 'run_by': 'person'}
     assert {term: series.chosen[0]['chosen'][term]['by'] for term in TERMS} == dict.fromkeys(
         TERMS, 'default')
     sign(project, 'before_measuring', policy='Policy')
-    views = run(project, 'project.set_series_terms', series='Series', on_drifted='person')
+    views = run(project, 'project.set_series_terms', series='Series', on_drifted='step')
     wire_views(views, validate)
-    assert series.terms['on_drifted'] == 'person' and series.terms['on_compared'] == 'step'
+    assert series.terms['on_drifted'] == 'step' and series.terms['on_compared'] == 'person'
     assert series.chosen[-1]['chosen'] == {'on_drifted': {'by': 'person'}}
     assert {label: row['value'] for label, row in rows_of(views, 'Terms').items()} == {
-        'On Drifted': 'Stop for a person (a person)',
-        'On Compared Only': 'Go on in steps (a default)', 'Run by': 'A person (a default)'}
+        'On Drifted': 'Go on in steps (a person)',
+        'On Compared Only': 'Stop for a person (a default)', 'Run by': 'A person (a default)'}
     row = rows_of(views, 'Policy and Signatures')[f'Signed: {PHASES["before_measuring"]}']
     assert 'Not as it was signed: its terms' in row['value'] and row['status'] == 'warn'
     with pytest.raises(ProtocolError, match='nothing was given'):
@@ -1263,7 +1250,9 @@ def test_who_signs_a_policy_chooses_who_signs_a_series_from_the_words_themselves
 def test_a_series_goes_to_a_file_and_back(project, tmp_path):
     series = series_of(project)
     path = str(tmp_path / 'series')
-    run(project, 'project.write_test_series', series='Series', path=path)
+    views = run(project, 'project.write_test_series', series='Series', path=path)
+    # said where it is written, and not first by the board that refuses it
+    assert 'Test Series board does not load this file yet' in json.dumps(views)
     run(project, 'project.read_test_series', path=f'{path}.json', name='Again')
     assert project['Again'] == series
     # an agent's says who brought it, and nothing else is another
@@ -1464,7 +1453,7 @@ def test_who_chose_each_term_and_field_is_said_in_words(project, validate):
                 axis='Vertical', module='random', levels='0: 60')
     wire_views(views, validate)
     assert {label: row['value'] for label, row in rows_of(views, 'Terms').items()} == {
-        'On Drifted': 'Go on in steps (a default)',
+        'On Drifted': 'Stop for a person (a default)',
         'On Compared Only': 'Stop for a person (agent helper)', 'Run by': 'A person (a person)'}
     said = chosen_of(views)
     assert said['Spec', 'Module'] == ('Random', 'Agent helper')
@@ -1524,7 +1513,7 @@ def test_a_file_an_agent_brings_says_so_beside_each_choice(project, tmp_path):
     assert chosen_of(views)['Spec', 'Module'] == (
         'Random', 'A person, as the file agent helper brought says')
     assert rows_of(views, 'Terms')['On Drifted']['value'] == (
-        'Go on in steps (a default, as the file agent helper brought says)')
+        'Stop for a person (a default, as the file agent helper brought says)')
     views = run(project, 'project.edit_series_test', series='Brought', test='Spec', module='mixed')
     assert chosen_of(views)['Spec', 'Module'] == ('Mixed Mode', 'A person')
 

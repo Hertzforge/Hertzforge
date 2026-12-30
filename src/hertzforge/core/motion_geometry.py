@@ -14,16 +14,21 @@ of the channels' co-spectrum in a low band (`rigid_motion`). It does not
 give L, since L M spans the same space for any 6 x 6 M. What picks M is
 what every row of a true L satisfies: d is a unit vector, d and r x d are
 at right angles, the axes of one sensor are at right angles to each
-other, and the lines of one sensor meet at a point (`fit_poses`).
+other, and the lines of one sensor meet at a point. The position and the
+turn of every sensor are fitted to that together, from random starts, with
+no sensor taken as known (`fit_poses`).
 
-Three things the motion cannot say, whatever the data. The size: every
+What the motion cannot say, whatever the data. The size: every
 position scaled, with the rotations scaled the other way, reads the
 same. The mirror image: every position reflected through a point, with
-the sensors' axes kept and the rotations reversed, reads the same. And
-where a sensor with one axis sits along that axis, since sliding it
-along its own line changes nothing it reads. `place` takes the size and
-the image from a geometry that already holds some of the nodes, or from
-a length, and says what was left open.
+the sensors' axes kept and the rotations reversed, reads the same. With no
+sensor of three axes, a fourth: every axis reversed at once, with the whole
+motion reversed, reads the same, and only a sensor's X, Y and Z being
+right-handed says which it is. And where a sensor with one axis sits along that axis, since sliding it
+along its own line changes nothing it reads. So the layout comes out at a size and in
+a frame of its own. `place` gives it a size from a length. A geometry that
+holds some of the nodes has no part here: `core.geometry_alignment` moves the
+finished layout onto it, and reads no signal.
 
 All six rigid motions must be in the data to place the sensors well. One
 test that shakes along one axis rarely has them; several tests together
@@ -37,20 +42,18 @@ on the weak. Whether the positions are worth anything is read from the
 three weaker motions themselves: where they are rigid motion of the
 layout fitted, they are the body turning, and the positions rest on them;
 where they are not, they are what the structure does besides, and the
-positions are said not to be relied on. Three tests of one drive each,
+layout is said not to be relied on. Three tests of one drive each,
 their rotation in step with their translation, are the second case
 whatever the estimator: to first order such data gives the positions
 only up to a stretch of the whole layout.
 
 Tests on a table that only translates hold three motions, not six. Then
 every channel reads d . a0(t) and nothing of r: the data says how each
-sensor is turned and not where it is (`fit_directions`). The directions
-come out in a frame of their own, and `turn` sets them in the frame of a
-geometry that holds the nodes, against the coordinate systems it gives
-them, and says which channels do not read the way it has them. The
-sensors such a geometry does not hold are then placed on what rotation
-the data has under its translations, with the geometry's nodes held
-(`place_others`).
+sensor is turned and not where it is. `recover_orientations` reads the
+directions alone (`fit_directions`). They come out in a frame of their
+own, and `turn` sets them in the frame of a geometry that holds the nodes,
+against the coordinate systems it gives them, and says which channels do
+not read the way it has them.
 """
 
 from __future__ import annotations
@@ -62,10 +65,11 @@ from typing import Any
 
 import numpy as np
 from scipy import fft as scipy_fft
-from scipy.optimize import least_squares, minimize_scalar
+from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from .data import parse_dof
+from .fem import blas_threads
 from .ranges import low_to_high
 
 #: the rigid motions of a body
@@ -98,8 +102,11 @@ DEAD = 1e-12
 #: a direction of a fit's steps that changes what is fitted by less than this share of what
 #: the strongest does, squares of both, changes nothing: over the rounding of an eigenvalue
 NULL = 1e-12
-#: a random start that ends this close to the measured subspace ends the search
+#: a random start that ends this close to the measured subspace has found the layout, where
+#: the motions hold `CERTAIN_SPARE` times the numbers fitted. With fewer a wrong layout can come
+#: this close, and another start must end there too
 GOOD_MISFIT = 0.01
+CERTAIN_SPARE = 2.0
 #: a fit further than this from the measured subspace is warned of
 POOR_MISFIT = 0.05
 #: how many sensors a poor fit is looked into by releasing, at most
@@ -111,6 +118,9 @@ MEETING = 0.03
 #: a band holds the motions a run of bands started with while the largest sine between
 #: the two subspaces is under this
 SAME = 0.1
+#: the same for six motions: a motion that stands just `CLEAR` times above the noise is
+#: tilted by about this, and more is the bending taking the place of one of the six
+SAME_SIX = 1.0 / CLEAR
 #: three motions that sensors which only translate leave this much of unexplained are
 #: not the three translations
 NOT_TRANSLATIONS = 0.15
@@ -118,29 +128,44 @@ NOT_TRANSLATIONS = 0.15
 AGREES = 15.0
 #: the pairs of one-axis sensors tried for the turn onto a known geometry, at most
 PAIRS = 60
-#: random starts tried when there is no linear one, and after a poor linear one, which
-#: random starts seldom better. One start in three or four finds the layout of three or four
-#: tri-axial sensors, so twenty-four miss it once in some thousands of data sets
+#: random starts tried, at most. One in three finds the layout of a few tri-axial sensors, one
+#: in ten that of thirty, and one in twenty that of one tri-axial sensor and six of two axes,
+#: so this many miss the last once in a hundred data sets
 STARTS = 96
-AFTER_LINEAR = 6
+#: the search ends sooner when this many starts have ended in the best layout found, their
+#: misfits within `ALIKE` of each other
+AGREEING = 3
+ALIKE = 0.005
+#: and at least this many were tried. With three to five sensors one wrong layout can take as
+#: many of the starts as the right one, a third of them, so a few that agree say nothing yet
+LEAST_STARTS = 24
+#: the steps a random start is given
+START_STEPS = 40
+#: random starts tried with one sensor released, and with every channel a sensor of its own
+RELEASE_STARTS = 24
+FREE_STARTS = 32
+#: the numbers the six motions hold must be this many times the ones fitted for sensors
+#: released into their channels to say anything: with fewer they fit whatever the data is
+RELEASE_SPARE = 1.1
 
 #: the share of the three weaker motions a layout must give back as rigid motion for its
 #: positions to rest on them
 WEAK_RIGID = 0.98
+#: positions expected to be further off than this part of the distance between the two
+#: farthest sensors are warned of
+POOR_POSITION = 0.02
 #: the numbers the weaker motions hold must be this many times the positions fitted to
 #: them, or a layout fits whatever they are
 WEAK_SPARE = 2.0
-#: the starts of a fit to motions that do not stand clear, beside the linear one, and the
-#: evaluations a parameter each is given: its minimum is flat where the data says little
-WEAK_STARTS = 4
-WEAK_EVALUATIONS = 20
-#: a position that is a guess is kept within this many times the spread of the nodes a
-#: known geometry holds, from their middle
-GUESS_REACH = 2.0
+#: random starts of a fit to motions that do not stand clear, at most and at least: each is
+#: fitted twice
+WEAK_STARTS = 48
+LEAST_WEAK_STARTS = 12
+#: a sensor of a layout that is a guess is kept within this many times the median distance from
+#: the layout's middle: one that runs off sets the size of the whole and leaves the rest a point
+GUESS_REACH = 3.0
 #: what `turn` says of the sensors a known geometry does not hold
-_NO_PLACE = 'not in the known geometry, so turned and left without a place'
-
-_UPPER = np.triu_indices(MOTIONS)
+_NO_PLACE = 'not in the known geometry, so turned and not placed'
 
 
 class NotClear(ValueError):
@@ -235,6 +260,10 @@ class Sensor:
     reversed: tuple[int, ...] = ()
     #: what is wrong with its DOFs as labeled, in a few words; '' when nothing was found
     note: str = ''
+    #: how far its position is expected to be off, one standard error in the position's
+    #: unit, across its axis for a sensor of one (`_expected_errors`); None for a sensor
+    #: that is at its node, has no position, or was placed as a guess
+    error: float | None = None
 
     @property
     def slides(self) -> bool:
@@ -273,18 +302,7 @@ class Recovered:
     `unclear` says six motions did not stand clear and the sensors were
     placed on the six strongest anyway, with why; `weak_rigid` is then
     how much of the three weaker motions is rigid motion of the layout,
-    and `relied` whether the positions rest on that or are a guess.
-
-    `framed` says the sensors are in the frame of a known geometry, at
-    its size: `place` moved them onto three of its nodes that are not in
-    a line, or `turn` put them at its nodes. Until then they are in a
-    frame of their own, and nothing else is in it with them.
-
-    `as_turned` is set where sensors were turned by three translations,
-    set at the nodes a known geometry holds, and the others then placed
-    with those held (`place_others`): it is the result before that, and
-    its sensors with a position are the ones that were held. `unclear`,
-    `weak_rigid` and `relied` are then said of the others' positions."""
+    and `relied` whether the positions rest on that or are a guess."""
 
     sensors: tuple[Sensor, ...]
     motion: Motion
@@ -298,7 +316,6 @@ class Recovered:
     turned_only: bool = False
     off: Mapping[str, float] = field(default_factory=dict)
     agree: tuple[int, int] | None = None
-    framed: bool = False
     #: why six motions did not stand clear, when the sensors were placed on the six
     #: strongest anyway (`fit_weak`); '' when six stood clear, or three were read
     unclear: str = ''
@@ -306,16 +323,19 @@ class Recovered:
     #: and whether the positions rest on them or are not to be relied on
     weak_rigid: float | None = None
     relied: bool = True
-    #: how far each one-axis sensor was slid along its axis from where the fit put it
-    #: (`slide`), by node, in the positions' unit
-    slid: Mapping[int, float] = field(default_factory=dict)
-    #: the sensors as three translations turned them and a known geometry set them, when
-    #: the ones it does not hold were placed after (`place_others`)
-    as_turned: Recovered | None = None
-    #: the nodes of the sensors a known geometry holds, kept as it has them: at its node, and
-    #: measured in the coordinate system it measures that node in where that is cartesian
-    #: (`hold`)
-    held: tuple[int, ...] = ()
+    #: whether every axis of every sensor reversed at once fits the data as well: there is
+    #: no sensor of three axes. Of sensors that were turned and not placed, `image_open` says it
+    sense_open: bool = False
+    #: whether the sensors' `error` is read from fewer than twelve channels, so it may be
+    #: several times too small
+    errors_rough: bool = False
+
+    @property
+    def position_error(self) -> float | None:
+        """How far a sensor's position is expected to be off, the median of
+        the sensors that have one (`Sensor.error`), or None."""
+        errors = [one.error for one in self.sensors if one.error is not None]
+        return float(np.median(errors)) if errors else None
 
     def sensor(self, node: int) -> Sensor:
         """The sensor at `node`."""
@@ -545,7 +565,8 @@ def _rule_band(edges: np.ndarray, found: list, values: np.ndarray, histories: in
     stand clear in it (six, three, or none), and with three why six do
     not."""
     try:
-        return _clear_band(edges, values, histories), MOTIONS, ''
+        return _clear_band(edges, values, [vectors[:, :MOTIONS] for _a, vectors in found],
+                           histories), MOTIONS, ''
     except NotClear as six:
         translating = _translating_band(
             edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found]
@@ -586,8 +607,8 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
 
     With no `band`, it is the lowest run of bands of `BAND_SPECTRA`
     spectra in which six motions stand `CLEAR` times above the
-    seventh, read from the singular values of the channels' spectra band
-    by band (`Motion.values`): below it the
+    seventh and stay the same six, read from the singular values of the
+    channels' spectra band by band (`Motion.values`): below it the
     excitation has not started, and above it the structure bends. Where
     there is no such run it is, with `turned`, the one in which three
     stand clear of the fourth and stay the same three, read as the three
@@ -707,7 +728,22 @@ def _lowest_band(edges: np.ndarray, values: np.ndarray, spacing: float) -> tuple
     return float(edges[start]), float(edges[min(start + reach, len(edges) - 1)])
 
 
-def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[float, float]:
+def _same_until(stands: Sequence[bool], vectors: Sequence[np.ndarray], first: int, most: float
+                ) -> int:
+    """The last band of the run from `first` whose motions stand and are
+    the ones it started with, within the sine `most`."""
+    start = vectors[first]
+    last = first
+    while last + 1 < len(stands) and stands[last + 1]:
+        other = vectors[last + 1]
+        if np.linalg.norm(other - start @ (start.T @ other), 2) > most:
+            break
+        last += 1
+    return last
+
+
+def _clear_band(edges: np.ndarray, values: np.ndarray, vectors: Sequence[np.ndarray],
+                histories: int) -> tuple[float, float]:
     """The run of candidate bands with six clear motions that starts where
     the data starts to move; refused, counting the motions there, when
     there is none.
@@ -716,7 +752,13 @@ def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[
     its six parts answer the same forces, so they come out of the noise
     together. A band higher up in which six motions happen to stand clear
     among the elastic modes is not it: the run must start within `REACH`
-    bands of the lowest one in which anything stands clear."""
+    bands of the lowest one in which anything stands clear.
+
+    Near a mode the bending can grow past a rigid motion and take its
+    place among the six, with six still standing clear, so the count does
+    not always end the run below the first mode. The run also ends at the
+    first band whose six are further than `SAME_SIX` from those of the
+    band it started in."""
     counts = [clear_motions(row) for row in values]
     moving = next((k for k, count in enumerate(counts) if count), None)
     if moving is None:
@@ -733,9 +775,7 @@ def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[
         raise NotClear(_too_few(values[best], edges[best], edges[best + 1], histories), edges,
                        values, (float(edges[best]), float(edges[best + 1])))
     first = moving + start.index(MOTIONS)
-    last = first
-    while last + 1 < len(counts) and counts[last + 1] == MOTIONS:
-        last += 1
+    last = _same_until([count == MOTIONS for count in counts], vectors, first, SAME_SIX)
     return float(edges[first]), float(edges[last + 1])
 
 
@@ -763,13 +803,7 @@ def _translating_band(edges: np.ndarray, values: np.ndarray, vectors: Sequence[n
     if moving is None or True not in stands[moving:moving + REACH + 1]:
         return None
     first = moving + stands[moving:moving + REACH + 1].index(True)
-    start = vectors[first]
-    last = first
-    while last + 1 < len(stands) and stands[last + 1]:
-        other = vectors[last + 1]
-        if np.linalg.norm(other - start @ (start.T @ other), 2) > SAME:
-            break
-        last += 1
+    last = _same_until(stands, vectors, first, SAME)
     return float(edges[first]), float(edges[last + 1])
 
 
@@ -799,97 +833,11 @@ def _at_zero(pool: _Pool, low: float, high: float, lines: int, notes: list[str],
 
 
 def _skew(v: np.ndarray) -> np.ndarray:
-    return np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
-
-
-def _row_of(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The coefficients of a symmetric G's upper triangle in a G b."""
-    m = np.outer(a, b)
-    m = m + m.T
-    m[np.diag_indices(MOTIONS)] /= 2.0
-    return m[_UPPER]
-
-
-def _symmetric(upper: np.ndarray) -> np.ndarray:
-    out = np.zeros((MOTIONS, MOTIONS))
-    out[_UPPER] = upper
-    return out + np.triu(out, 1).T
-
-
-def _conditions(basis: np.ndarray, sensors: Mapping[int, list]) -> tuple[np.ndarray, np.ndarray]:
-    """The linear conditions of `_linear_start`, a row for every pair of
-    channels of one sensor, and what each equals."""
-    rows, ones = [], []
-    for members in sensors.values():
-        for i, (ri, _ai, _si) in enumerate(members):
-            for rj, _aj, _sj in members[i:]:
-                rows.append(_row_of(basis[ri], basis[rj]))
-                ones.append(1.0 if ri == rj else 0.0)
-    return np.array(rows), np.array(ones)
-
-
-def _settles(sensors: Mapping[int, list]) -> bool:
-    """Whether the linear conditions of these sensors settle their lines:
-    whether, on a layout of the same sensors that is exactly rigid, they
-    leave nothing unsettled but G2.
-
-    The conditions of one sensor are not independent of the others', so
-    their count does not say it: three tri-axial sensors give eighteen
-    that settle fifteen numbers, four give twenty-four that settle
-    eighteen, and five settle the twenty there are. On measured motion
-    the ones that settle nothing do not show as zeros, only as singular
-    values as small as the noise, so they are counted here on a layout
-    with none: the same sensors at places and turns drawn once."""
-    count = 1 + max(row for members in sensors.values() for row, _axis, _sign in members)
-    drawn = np.random.default_rng(0).standard_normal(6 * len(sensors))
-    conditions = _conditions(_lines(drawn, sensors, count), sensors)[0]
-    singular = np.linalg.svd(conditions, compute_uv=False)
-    return int(np.count_nonzero(singular > 1e-9 * singular[0])) >= len(_UPPER[0]) - 1
-
-
-def _linear_start(basis: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray | None:
-    """The lines [d, r x d] of every channel from the linear conditions,
-    or None when the sensors give too few to settle them (`_settles`).
-
-    With lines = basis M, the conditions on a pair of rows of one sensor
-    are linear in two symmetric matrices: G1 = M J1 M' (d_i . d_j, one for
-    a row with itself and zero for two axes) and G2 = M J2 M'
-    (d_i . m_j + d_j . m_i, always zero). G2 is the null vector of the
-    conditions. G1 is a solution of them plus whatever multiple of G2
-    leaves it of rank three, since d has three components. M follows from
-    the two up to a rigid move, a scale and the mirror image.
-    """
-    conditions, target = _conditions(basis, sensors)
-    if len(conditions) < len(_UPPER[0]) or not _settles(sensors):
-        return None
-    _u, singular, vt = np.linalg.svd(conditions)
-    if singular[-2] < 1e-9 * singular[0]:
-        return None
-    g2 = _symmetric(vt[-1])
-    g1 = _symmetric(np.linalg.lstsq(conditions, target, rcond=None)[0])
-
-    def defect(c: float) -> float:
-        value = np.linalg.eigvalsh(g1 + c * g2)
-        return float(np.sum(np.abs(value[:3])) + np.sum(np.abs(np.minimum(value[3:], 0.0))))
-
-    scale = np.linalg.norm(g1) / np.linalg.norm(g2)
-    grid = np.linspace(-20.0, 20.0, 2001) * scale
-    best = grid[int(np.argmin([defect(c) for c in grid]))]
-    step = grid[1] - grid[0]
-    c = minimize_scalar(defect, bounds=(best - step, best + step), method='bounded').x
-    value, vector = np.linalg.eigh(g1 + c * g2)
-    if value[3] <= 0:
-        return None
-    md = vector[:, 3:] * np.sqrt(value[3:])
-    # G2 = Md Mm' + Mm Md' is linear in Mm; the least solution puts the origin somewhere
-    columns = []
-    for k in range(3 * MOTIONS):
-        unit = np.zeros(3 * MOTIONS)
-        unit[k] = 1.0
-        mm = unit.reshape(MOTIONS, 3)
-        columns.append((md @ mm.T + mm @ md.T)[_UPPER])
-    mm = np.linalg.lstsq(np.array(columns).T, g2[_UPPER], rcond=None)[0].reshape(MOTIONS, 3)
-    return basis @ np.hstack([md, mm])
+    """The matrix of the cross product with `v`, or one for each row."""
+    out = np.zeros((*np.shape(v), 3))
+    for a, b, c in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+        out[..., b, a], out[..., a, b] = v[..., c], -v[..., c]
+    return out
 
 
 def _poses_from(lines: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray:
@@ -987,13 +935,13 @@ def _refine(basis: np.ndarray, sensors: Mapping[int, list], start: np.ndarray,
     cost = float(np.sum(left ** 2))
     damping, growth = None, 2.0
     for _ in range(steps):
-        slopes = derivatives()
+        squares, pull = derivatives().squares()
         # not the singular values of the derivatives: with null directions that many, their
         # decomposition does not always converge
-        value, along = np.linalg.eigh(slopes.T @ slopes)
+        value, along = np.linalg.eigh(squares)
         kept = value > NULL * value[-1]
         value, along = value[kept], along[:, kept]
-        toward = along.T @ (slopes.T @ left.ravel())
+        toward = along.T @ pull
         if damping is None:
             damping = 1e-2 * value[-1]
         while True:
@@ -1022,12 +970,66 @@ def _refine(basis: np.ndarray, sensors: Mapping[int, list], start: np.ndarray,
     return poses.ravel(), float(np.sqrt(cost / MOTIONS))
 
 
+@dataclass(frozen=True)
+class _Spanned:
+    """What of a measured subspace the lines of a layout's poses do not
+    span, `left` (channels, 6), and what its derivatives are made of. A
+    step is a small rotation and a move of each sensor, six numbers. It
+    changes the line of each of the sensor's channels by that channel's
+    `line` (6, 6), and `left` by two parts: the fitted motions through that
+    change, `through`, across `along`, the orthonormal directions the
+    lines span; and the change through `inverse`, the lines' own, times
+    the channel's row of `left`. The channels here are in the order of
+    the sensors, `first` the first of each and `rows` where each is in
+    `left`."""
+
+    left: np.ndarray
+    along: np.ndarray
+    inverse: np.ndarray
+    line: np.ndarray
+    through: np.ndarray
+    first: np.ndarray
+    rows: np.ndarray
+
+    def slopes(self) -> np.ndarray:
+        """The derivatives: a row per number of `left`, a column per
+        number of a step."""
+        outside = np.eye(len(self.left)) - self.along @ self.along.T
+        lines = self.along @ self.inverse.T
+        each = (np.einsum('ic,cma->imca', outside[:, self.rows], self.through)
+                + np.einsum('ir,cra,cm->imca', lines, self.line, self.left[self.rows]))
+        return -np.add.reduceat(each, self.first, axis=2).reshape(self.left.size, -1)
+
+    def squares(self) -> tuple[np.ndarray, np.ndarray]:
+        """The derivatives' products with themselves and with `left`,
+        without forming them, which would be most of a fit's work. The two
+        parts of a derivative are at right angles, and the second is to
+        `left`, so each product is a sum of the parts' own. Across `along`
+        is the identity less six directions, so the first part's is a block
+        a sensor less a product of thin matrices, and the second's is
+        another."""
+        sensors = len(self.first)
+        across = self.through.transpose(0, 2, 1)
+
+        def thin(factor: np.ndarray, by: np.ndarray) -> np.ndarray:
+            each = factor[:, :, :, None] * by[self.rows][:, None, None, :]
+            return np.add.reduceat(each, self.first, axis=0).reshape(6 * sensors, -1)
+
+        spanned = thin(across, self.along)
+        moved = thin(self.line.transpose(0, 2, 1) @ self.inverse, self.left)
+        whole = moved @ moved.T - spanned @ spanned.T
+        blocks = np.add.reduceat(across @ self.through, self.first, axis=0)
+        one = np.arange(sensors)
+        whole.reshape(sensors, 6, sensors, 6)[one, :, one] += blocks
+        pull = -np.einsum('cma,cm->ca', self.through, self.left[self.rows])
+        return whole, np.add.reduceat(pull, self.first, axis=0).ravel()
+
+
 def _spanned(basis: np.ndarray, sensors: Mapping[int, list], poses: np.ndarray, layout: tuple,
-             size: float) -> tuple[np.ndarray, Callable[[], np.ndarray]]:
+             size: float) -> tuple[np.ndarray, Callable[[], _Spanned]]:
     """What of `basis` the lines of `poses` (sensors, 6) do not span, and
-    a function that works out its derivatives: a row per number of it, a
-    column per number of a step, which is a small rotation and a move of
-    each sensor."""
+    a function that works out what its derivatives are made of, which only
+    a step that is taken needs."""
     count = basis.shape[0]
     lines = _lines(poses.ravel(), sensors, count, layout)
     # the two halves of a line are a number and a length: brought to one size, or the
@@ -1036,48 +1038,58 @@ def _spanned(basis: np.ndarray, sensors: Mapping[int, list], poses: np.ndarray, 
     q, r = np.linalg.qr(lines)
     left = basis - q @ (q.T @ basis)
 
-    def derivatives() -> np.ndarray:
-        outside = np.eye(count) - q @ q.T
-        inverse = np.linalg.solve(r, q.T)
-        within = inverse @ basis
-        out = np.zeros((count, MOTIONS, len(poses), 6))
-        for row, place, _axis, _sign in zip(*layout, strict=True):
-            across = -_skew(lines[row, :3])
-            line = np.zeros((MOTIONS, 6))
-            line[:3, :3] = across
-            line[3:, :3] = _skew(poses[place, 3:]) @ across / size
-            line[3:, 3:] = across / size
-            out[:, :, place] -= (outside[:, row, None, None] * (within.T @ line)
-                                 + (inverse.T @ line)[:, None, :] * left[row][:, None])
-        return out.reshape(count * MOTIONS, -1)
+    def derivatives() -> _Spanned:
+        rows, places, _axes, _signs = layout
+        inverse = np.linalg.inv(r)
+        across = -_skew(lines[rows, :3])
+        line = np.zeros((len(rows), MOTIONS, 6))
+        line[:, :3, :3] = across
+        line[:, 3:, :3] = _skew(poses[places, 3:]) @ across / size
+        line[:, 3:, 3:] = across / size
+        return _Spanned(left, q, inverse, line, (inverse @ (q.T @ basis)).T @ line,
+                        np.flatnonzero(np.diff(places, prepend=-1)), rows)
 
     return left, derivatives
 
 
-def _started(basis: np.ndarray, groups: Mapping[Any, list], rng: np.random.Generator | None,
-             enough: float = POOR_MISFIT) -> tuple[np.ndarray, float, int, bool] | None:
-    """A fit of `groups`: its poses, its misfit, how many starts it took
-    and whether it had a linear one. With no `rng` only the linear start
-    is tried, and None is returned where the groups give too few
-    conditions for one. Random starts are tried when there is no linear
-    start or it leaves more than `enough`."""
+def _random_start(rng: np.random.Generator, count: int) -> np.ndarray:
+    """`count` sensors turned any way and set anywhere."""
+    return np.concatenate([np.concatenate([Rotation.random(random_state=rng).as_rotvec(),
+                                           rng.standard_normal(3)]) for _ in range(count)])
+
+
+def _agreeing(misfits: Sequence[float]) -> int:
+    """How many starts ended in the best layout found."""
+    best = min(misfits)
+    return sum(one <= (1.0 + ALIKE) * best + 1e-6 for one in misfits)
+
+
+def _started(basis: np.ndarray, groups: Mapping[Any, list], rng: np.random.Generator,
+             starts: int = STARTS, *, sure: bool = True
+             ) -> tuple[np.ndarray, float, int, bool]:
+    """A fit of `groups`, every sensor's position and turn at once, from
+    random starts: its poses, its misfit, how many starts it took and
+    whether they settled on it. It ends at the first start that leaves
+    `GOOD_MISFIT` or less, or the second to end there where there are few
+    numbers to spare, or when `AGREEING` have ended in the best and
+    `LEAST_STARTS` were tried. Without `sure` one good start and any
+    `AGREEING` do, for a trial that is judged by whether it fits."""
+    twice = sure and not _to_spare(groups, basis.shape[0], CERTAIN_SPARE)
+    least = LEAST_STARTS if sure else AGREEING
     tried: list[tuple[float, np.ndarray]] = []
-    lines = _linear_start(basis, groups)
-    if lines is not None:
-        poses, misfit = _refine(basis, groups, _poses_from(lines, groups))
+    while len(tried) < starts:
+        poses, misfit = _refine(basis, groups, _random_start(rng, len(groups)), START_STEPS)
         tried.append((misfit, poses))
-    if rng is None:
-        return (tried[0][1], tried[0][0], 1, True) if tried else None
-    if not tried or tried[0][0] > enough:
-        for _ in range(AFTER_LINEAR if tried else STARTS):
-            start = np.concatenate([np.concatenate([Rotation.random(random_state=rng).as_rotvec(),
-                                                    rng.standard_normal(3)])
-                                    for _ in groups])
-            tried.append(_refine(basis, groups, start, 40)[::-1])
-            if tried[-1][0] <= GOOD_MISFIT:
+        misfits = [one[0] for one in tried]
+        agreeing = _agreeing(misfits)
+        if min(misfits) <= GOOD_MISFIT:
+            if agreeing >= 1 + twice:
                 break
+        elif len(tried) >= least and agreeing >= AGREEING:
+            break
     misfit, poses = min(tried, key=lambda one: one[0])
-    return poses, misfit, len(tried), lines is not None
+    return poses, misfit, len(tried), (misfit <= GOOD_MISFIT
+                                       or _agreeing([one[0] for one in tried]) >= AGREEING)
 
 
 def _left_over(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray) -> np.ndarray:
@@ -1088,6 +1100,51 @@ def _left_over(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray)
     fitted[:, 3:] /= size
     q, _r = np.linalg.qr(fitted)
     return basis - q @ (q.T @ basis)
+
+
+def _expected_errors(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray
+                     ) -> tuple[np.ndarray, bool]:
+    """The standard error of each sensor's position, root mean square over
+    its directions, in the unit of `poses`: how far what the fit leaves
+    unexplained would move it. A sensor of one axis has the error across
+    its axis, since its place along it is not fitted, at the point of its
+    line nearest the middle of the others, where it is put: a fit can end
+    far along the line, where a small turn of it is a large move.
+
+    What is left of each of the six motions is taken as noise of its own
+    size, alike on every channel, less the numbers fitted, and carried
+    through the derivatives of the fit. The move, turn and size of the
+    whole layout are not in it. An error is infinite where there are no
+    numbers to spare to read the noise from. Also returns whether there are fewer
+    than six channels beyond the six motions, too few to read the noise of
+    each motion from: it is then read low, since the fit takes up most of
+    it."""
+    poses = np.array(poses, dtype=float).reshape(-1, 6)
+    count = basis.shape[0]
+    slides = np.array([len(members) == 1 for members in groups.values()])
+    middle = poses[~slides if not slides.all() else slides, 3:].mean(axis=0)
+    for k, members in enumerate(groups.values()):
+        if slides[k]:
+            along = Rotation.from_rotvec(poses[k, :3]).as_matrix()[:, members[0][1]]
+            poses[k, 3:] += ((middle - poses[k, 3:]) @ along) * along
+    if count <= MOTIONS:
+        return np.full(len(poses), np.inf), True
+    size = float(np.sqrt(np.mean(poses[:, 3:] ** 2))) or 1.0
+    left, derivatives = _spanned(basis, groups, poses, _layout(groups), size)
+    slopes = derivatives().slopes()
+    # in one size, or a small layout's positions would pass for directions that change nothing
+    units = np.where(np.tile([False] * 3 + [True] * 3, len(poses)), size, 1.0)
+    value, along = np.linalg.eigh((slopes * units).T @ (slopes * units))
+    kept = value > NULL * value[-1]
+    spare = MOTIONS * (count - MOTIONS) - int(np.count_nonzero(kept))
+    if spare <= 0:
+        return np.full(len(poses), np.inf), True
+    noise = left.T @ left * MOTIONS / spare
+    moves = (along[:, kept] / value[kept]) @ along[:, kept].T @ (slopes * units).T
+    by_motion = moves.reshape(len(moves), count, MOTIONS)
+    out = (units ** 2 * np.einsum('kij,jl,kil->k', by_motion, noise, by_motion)
+           ).reshape(poses.shape)
+    return np.sqrt(np.sum(out[:, 3:], axis=1)), count < 2 * MOTIONS
 
 
 def _share(left: np.ndarray, basis: np.ndarray, members: Sequence[tuple]) -> float:
@@ -1118,22 +1175,67 @@ def _one_body(lines: np.ndarray, members: Sequence[tuple], size: float) -> list[
     return list(min(fits, key=lambda pair: scores[pair][0] / SQUARE + scores[pair][1] / (MEETING * size)))
 
 
+def _released(groups: Mapping[Any, list], nodes: Sequence[Any]) -> dict[Any, list]:
+    """`groups` with each channel of `nodes` a sensor of its own, under (node, axis)."""
+    return {inner: inner_members for key, members in groups.items()
+            for inner, inner_members in (
+                [((key, axis), [(row, axis, sign)]) for row, axis, sign in members]
+                if key in nodes else [(key, members)])}
+
+
+def _to_spare(groups: Mapping[Any, list], count: int, times: float = RELEASE_SPARE) -> bool:
+    """Whether the six motions of `count` channels hold enough numbers to
+    fit `groups` and still say whether they fit: `times` as many. A line has four numbers
+    and a sensor of two axes or more six, less the seven of a move, a
+    turn and a size."""
+    fitted = sum(6 if len(members) > 1 else 4 for members in groups.values()) - (MOTIONS + 1)
+    return MOTIONS * (count - MOTIONS) >= times * fitted
+
+
+def _not_one_body(basis: np.ndarray, groups: Mapping[int, list], rng: np.random.Generator
+                  ) -> tuple[list[int], np.ndarray, int] | None:
+    """The nodes whose channels are not the axes of one right-handed
+    sensor, read from a fit that takes nothing from the labels: every
+    channel is a sensor of its own. Also returns that fit's lines and how
+    many starts it took. None where there are too few channels for such a
+    fit, or it does not fit."""
+    count = basis.shape[0]
+    free = _released(groups, list(groups))
+    if not _to_spare(free, count):
+        return None
+    poses, misfit, taken, _settled_on_it = _started(basis, free, rng, FREE_STARTS, sure=False)
+    if misfit > GOOD_MISFIT:
+        return None
+    lines = _lines(poses, free, count)
+    places = poses.reshape(-1, 6)[:, 3:]
+    size = float(np.sqrt(np.mean(np.sum((places - places.mean(axis=0)) ** 2, axis=1)))) or 1.0
+    apart, hands = [], {}
+    for node, members in groups.items():
+        if len(_one_body(lines, members, size)) < len(members) > 1:
+            apart.append(node)
+        elif len(members) == 3:
+            hands[node] = np.sign(np.linalg.det(np.array(
+                [sign * lines[row, :3] for row, _a, sign in sorted(members, key=lambda m: m[1])])))
+    # with no sensor of three axes in the fit every direction may be reversed at once: most of
+    # the sets of three are taken to be labeled right
+    most = 1.0 if sum(hands.values()) >= 0 else -1.0
+    apart += [node for node, hand in hands.items() if hand != most]
+    return apart, most * lines, taken
+
+
 def _looked_into(basis: np.ndarray, groups: Mapping[int, list], poses: np.ndarray,
-                 rng: np.random.Generator | None = None
+                 rng: np.random.Generator
                  ) -> tuple[dict, np.ndarray, float, set[int], int] | None:
     """A poor fit looked into for DOFs that are labeled wrong.
 
-    The sensor the fit explains worst is released: each of its channels
-    is fitted as a sensor of one axis, bound by nothing its node says of
-    it. When the rest then fit to within `GOOD_MISFIT`, up to
-    `MOST_RELEASED` sensors released, the released channels' own lines
-    say what they are. Each release is fitted from the linear start and,
-    given `rng`, one that leaves more than `GOOD_MISFIT` from
-    `AFTER_LINEAR` random starts as well. A random start is kept only
-    when it fits; otherwise another sensor is still wrong, and the next
-    is released from where the linear start left it. Those of one node
-    that are square to each other and meet are that sensor after all
-    (`_one_body`): a right-handed set needed only the better start, and a
+    A sensor is released by fitting each of its channels as a sensor of
+    one axis, bound by nothing its node says of it. The sensors to release
+    are read from a fit with every channel released (`_not_one_body`).
+    Where that does not say, the sensor the fit explains worst is
+    released, then the next, up to `MOST_RELEASED`. When the rest then fit
+    to within `GOOD_MISFIT`, the released channels' own lines say what
+    they are. Those of one node that are square to each other and meet are
+    that sensor after all (`_one_body`): a right-handed set needed only the better start, and a
     left-handed one has an axis reversed or two exchanged, and is fitted
     with its Z reversed. A channel that is not square to the others of
     its node, or does not pass where they meet, is kept apart from them.
@@ -1146,41 +1248,43 @@ def _looked_into(basis: np.ndarray, groups: Mapping[int, list], poses: np.ndarra
     count = basis.shape[0]
     trial: dict[Any, list] = dict(groups)
     released: list[int] = []
-    fit = None
+    misfit = np.inf
     tries = 1
-    for _ in range(MOST_RELEASED):
+    read = _not_one_body(basis, groups, rng)
+    if read is not None:
+        apart, free_lines, taken = read
+        tries += taken
+        if 0 < len(apart) <= MOST_RELEASED:
+            there = _released(groups, apart)
+            at, misfit = _refine(basis, there, _poses_from(free_lines, there))
+            if misfit <= GOOD_MISFIT:
+                trial, released, poses = there, apart, at
+    while misfit > GOOD_MISFIT and len(released) < MOST_RELEASED:
         left = _left_over(basis, trial, poses)
         whole = [(_share(left, basis, members), key) for key, members in trial.items()
                  if isinstance(key, int) and len(members) > 1]
         if not whole:
             return None
         worst = max(whole)[1]
-        trial = {inner: inner_members
-                 for key, members in trial.items()
-                 for inner, inner_members in (
-                     [((key, axis), [(row, axis, sign)]) for row, axis, sign in members]
-                     if key == worst else [(key, members)])}
-        # The refine from a release's linear start can settle in a minimum near POOR_MISFIT.
-        # The lines of a partial fit say nothing about the released channels: such a minimum
-        # once called every axis of a sound sensor wrong. A random start is kept only when it
-        # fits: while
-        # another sensor is still wrong, random starts find layouts that fit the rest better
-        # than the linear start and point the next release at a sound sensor.
-        fit = _started(basis, trial, None)
-        if fit is None:
-            return None
-        taken = 1
-        if rng is not None and fit[1] > GOOD_MISFIT:
-            again = _started(basis, trial, rng, GOOD_MISFIT)
-            taken = again[2]
-            if again[1] <= GOOD_MISFIT:
-                fit = again
+        # the released channels start where their sensor was. A random start is kept only when
+        # it fits: while another sensor is still wrong, random starts find layouts that fit the
+        # rest better and point the next release at a sound sensor
+        carried = np.concatenate([
+            np.tile(poses[6 * k:6 * k + 6], len(members) if key == worst else 1)
+            for k, (key, members) in enumerate(trial.items())])
+        trial = _released(trial, [worst])
         released.append(worst)
-        tries += taken
-        poses = fit[0]
-        if fit[1] <= GOOD_MISFIT:
-            break
-    if fit is None or fit[1] > GOOD_MISFIT:
+        if not _to_spare(trial, count):
+            return None
+        poses, misfit = _refine(basis, trial, carried)
+        tries += 1
+        if misfit > GOOD_MISFIT:
+            at, found_misfit, taken, _settled_on_it = _started(basis, trial, rng, RELEASE_STARTS,
+                                                               sure=False)
+            tries += taken
+            if found_misfit <= GOOD_MISFIT:
+                poses, misfit = at, found_misfit
+    if misfit > GOOD_MISFIT:
         return None
     lines = _lines(poses, trial, count)
     places = np.array([poses[6 * k + 3:6 * k + 6] for k, (key, members) in enumerate(trial.items())
@@ -1254,27 +1358,22 @@ def _label_notes(channels: Sequence[Channel], groups: Mapping[Any, list], poses:
     return short, notes, left_out
 
 
+# a fit is thousands of steps on matrices of a few sensors. OpenBLAS shares each among all its
+# threads, which gains nothing on an idle machine and waits on every busy core of one at work
+@blas_threads(1)
 def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     """The sensors whose lines span the rigid motion `motion` found.
 
     The channels of one node are one sensor: its axes at right angles
-    and its lines through one point. The fit starts from the linear
-    conditions (`_linear_start`) where the sensors give enough of them,
-    twenty that are independent (`_settles`: five tri-axial sensors, or
-    three and two of two axes), and is taken unless it leaves more than
-    `POOR_MISFIT`
-    of the motion unexplained. A poor one is looked into for DOFs labeled
-    wrong (`_looked_into`), and what is found is in the notes: a sensor
+    and its lines through one point. The positions and turns of all the
+    sensors are fitted together, from up to `STARTS` random starts
+    (`_started`), and no sensor's place is used to find another's. A fit
+    that leaves more than `POOR_MISFIT` of the motion unexplained is looked
+    into for DOFs labeled wrong (`_looked_into`), and what is found is in the notes: a sensor
     whose axes are a left-handed set, and a channel that does not measure
     where its node's others do. A cyclic exchange of a sensor's axes, two
     reversed axes, and the polarity of a sensor of one axis all leave a
     layout that fits, so they are not found.
-
-    Without a linear start, or when a poor fit is not explained by its
-    labels, the fit is started from random poses, `STARTS` times or
-    `AFTER_LINEAR`, stopping at the first that leaves under
-    `GOOD_MISFIT`, and the best is taken; three or four tri-axial sensors
-    alone are placed this way.
 
     The result is in a frame of its own (`_settled`): the first sensor
     with three axes, or else two, gives the global axes, the middle of
@@ -1285,19 +1384,13 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     basis = motion.basis
     rng = np.random.default_rng(seed)
     left_handed: set[int] = set()
-    first = _started(basis, groups, None)
-    # the random starts of a release cost seconds on a large layout, so they are tried only
-    # when releasing from the linear starts alone does not make the rest fit
-    looked = (_looked_into(basis, groups, first[0]) or _looked_into(basis, groups, first[0], rng)
-              if first is not None and first[1] > POOR_MISFIT else None)
+    poses, misfit, starts, settled = _started(basis, groups, rng)
+    looked = _looked_into(basis, groups, poses, rng) if misfit > POOR_MISFIT else None
     if looked is not None:
         groups, poses, misfit, left_handed, starts = looked
-        linear = True
-    elif first is not None and first[1] <= POOR_MISFIT:
-        poses, misfit, starts, linear = first
-    else:
-        poses, misfit, starts, linear = _started(basis, groups, rng)
+        settled = True
     left = _left_over(basis, groups, poses)
+    errors, rough = _expected_errors(basis, groups, poses)
     short, said, left_out = _label_notes(motion.channels, groups, poses, left_handed)
     made = []
     for k, (key, members) in enumerate(groups.items()):
@@ -1307,7 +1400,7 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
         made.append(Sensor(key, tuple(sorted(axis for _r, axis, _s in members)), frame,
                            poses[6 * k + 3:6 * k + 6].copy(), _share(left, basis, members),
                            reversed=(2,) if key in left_handed else (),
-                           note=short.get(key, '')))
+                           note=short.get(key, ''), error=float(errors[k])))
     for node in dict.fromkeys(channel.node for channel in motion.channels):
         if node not in groups:
             said.append(f'sensor {node}: no two of its channels measure at one place; it is '
@@ -1315,61 +1408,47 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     notes = [*motion.notes, *said]
     if misfit > POOR_MISFIT:
         notes.append(f'{misfit:.0%} of the motion is not explained by rigid sensors: a channel '
-                     'may be on a part that moves on its own, or its DOF may be wrong')
-    elif not linear and misfit > GOOD_MISFIT:
+                     'may be on a part that moves on its own, its DOF may be wrong, or the '
+                     'structure may turn too far (more than a few degrees)')
+    elif not settled:
         notes.append(f'{starts} starts did not settle on one layout: the best leaves '
                      f'{misfit:.1%} of the motion unexplained and may not be the right one. '
                      'More sensors of two or three axes would settle it')
     return _settled(Recovered(tuple(made), motion, misfit, starts, notes=tuple(notes),
-                              left_out=tuple(left_out)))
+                              left_out=tuple(left_out), errors_rough=rough))
 
 
-def _refine_places(basis: np.ndarray, sensors: Mapping[Any, list], turns: np.ndarray,
-                   start: np.ndarray, evaluations: int) -> np.ndarray:
-    """`_refine` on the positions alone, each sensor's rotation held at
-    `turns` (sensors, 3): the poses, stacked."""
-    count = basis.shape[0]
-    layout = _layout(sensors)
-    size = float(np.sqrt(np.mean(start ** 2))) or 1.0
-
-    def left_over(places: np.ndarray) -> np.ndarray:
-        lines = _lines(np.hstack([turns, places.reshape(-1, 3)]).ravel(), sensors, count, layout)
-        lines[:, 3:] /= size
-        q, _r = np.linalg.qr(lines)
-        return (basis - q @ (q.T @ basis)).ravel()
-
-    fit = least_squares(left_over, start.ravel(), method='lm', x_scale='jac',
-                        max_nfev=evaluations * start.size)
-    return np.hstack([turns, fit.x.reshape(-1, 3)]).ravel()
-
-
-def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
+@blas_threads(1)
+def fit_weak(motion: Motion, seed: int = 0, turned: Recovered | None = None) -> Recovered:
     """The sensors placed on six motions that do not stand clear.
 
     The six strongest motions of the band are fitted as `fit_poses` fits
-    six that stand clear, each counted by its amplitude: what of
-    `motion.six` times `motion.weights` the lines of the poses do not
-    span. The strong motions then settle how the sensors are turned, and
-    the weak ones, which are all that holds the rotation of a body that
-    mostly translates, where they are. The fit is started from the linear
-    conditions and from the directions the three strongest motions give
-    as translations (`_turned_fit`) with the sensors at random places,
-    `WEAK_STARTS` times, and the one that leaves least is taken.
+    six that stand clear, every sensor at once, each motion counted by its
+    amplitude: what of `motion.six` times `motion.weights` the lines of
+    the poses do not span. The strong motions then settle how the sensors
+    are turned, and the weak ones, which are all that holds the rotation
+    of a body that mostly translates, where they are. A random start is
+    fitted to the six counted alike and then by amplitude, and by
+    amplitude from the first, since each reaches the best layout where
+    the other does not. Up to `WEAK_STARTS` are tried, until `AGREEING`
+    of the fits have ended in the best and `LEAST_WEAK_STARTS` were tried.
 
     Whether the positions mean anything is read from the three weaker
     motions: the share of them the layout gives back as rigid motion
     (`Recovered.weak_rigid`). At `WEAK_RIGID` or more they are the body
     turning and the positions rest on them. Under it they are mostly what
     the structure does besides, bending or noise, and a layout fitted to
-    that is a guess: the directions are then taken from the three
-    strongest motions, the positions fitted with those directions held,
-    and `Recovered.relied` is False. The same holds where the weaker
-    motions hold fewer than `WEAK_SPARE` numbers a position fitted, since
-    a layout then fits them whatever they are.
+    that is a guess: `Recovered.relied` is False, and the directions are
+    off as well, by up to tens of degrees, since they were fitted with the
+    positions. `turned` is the same sensors read from the three
+    translations alone (`fit_directions`), whose directions are given where
+    they are the better (`_better_turned`). The
+    same holds where the weaker motions hold fewer than `WEAK_SPARE`
+    numbers a position fitted, since a layout then fits them whatever they
+    are.
 
-    A set of three axes that is left-handed as labeled is fitted with its
-    Z reversed and said, as `fit_directions` does; nothing else is looked
-    into, since a fit this poor does not single a DOF out.
+    A fit that leaves more than `POOR_MISFIT` is looked into for DOFs
+    labeled wrong as `fit_poses` does.
 
     Raises
     ------
@@ -1378,35 +1457,25 @@ def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
     """
     if motion.six is None or motion.weights is None:
         raise ValueError('six motions stand clear, which `fit_poses` reads')
-    labeled: Mapping[Any, list] = _sensors_of(motion.channels)
+    groups: Mapping[Any, list] = _sensors_of(motion.channels)
     weighted = motion.six * (motion.weights / motion.weights[0])
+    # of the size of six motions counted alike, so a misfit is a share of the whole
+    weighted *= np.sqrt(MOTIONS) / np.linalg.norm(weighted)
     count = weighted.shape[0]
     rng = np.random.default_rng(seed)
-    strongest = motion.six[:, :TRANSLATIONS]
-    turned = _turned_fit(strongest, labeled)
-    apart: list[str] = []
-    if turned is not None and turned.misfit > POOR_MISFIT:
-        # a channel that is not square to the others of its node, as `fit_directions` finds it
-        looked = _turns_looked_into(motion.channels, strongest, labeled, turned)
-        if looked is not None:
-            turned, apart = looked
-    groups: Mapping[Any, list] = labeled if turned is None else turned.groups
-    left_handed = set() if turned is None else set(turned.left_handed)
-    turns = None if turned is None else turned.turns.reshape(-1, 3)
-
-    def leaves(poses: np.ndarray) -> float:
-        return float(np.linalg.norm(_left_over(weighted, groups, poses)))
-
-    starts = []
-    lines = _linear_start(motion.six, groups)
-    if lines is not None:
-        starts.append(_poses_from(lines, groups))
-    for _ in range(WEAK_STARTS):
-        turn = (turns if turns is not None
-                else Rotation.random(len(groups), random_state=rng).as_rotvec())
-        starts.append(np.hstack([turn, rng.standard_normal((len(groups), 3))]).ravel())
-    poses = min((_refine(weighted, groups, start, WEAK_EVALUATIONS)[0] for start in starts),
-                key=leaves)
+    tried: list[tuple[float, np.ndarray]] = []
+    for count_tried in range(1, WEAK_STARTS + 1):
+        start = _random_start(rng, len(groups))
+        alike = _refine(motion.six, groups, start, START_STEPS)[0]
+        tried += [_refine(weighted, groups, one, START_STEPS)[::-1] for one in (alike, start)]
+        if (count_tried >= LEAST_WEAK_STARTS
+                and _agreeing([one[0] for one in tried]) >= AGREEING):
+            break
+    misfit, poses = min(tried, key=lambda one: one[0])
+    left_handed: set[int] = set()
+    looked = _looked_into(weighted, groups, poses, rng) if misfit > POOR_MISFIT else None
+    if looked is not None:
+        groups, poses, misfit, left_handed, _taken = looked
     left = _left_over(weighted, groups, poses)
     weak = float(np.sum(weighted[:, TRANSLATIONS:] ** 2))
     weak_rigid = (max(0.0, 1.0 - float(np.sum(left[:, TRANSLATIONS:] ** 2)) / weak)
@@ -1414,46 +1483,103 @@ def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
     fitted = sum(3 if len(members) > 1 else 2 for members in groups.values()) - 4
     enough = TRANSLATIONS * (count - MOTIONS) >= WEAK_SPARE * fitted
     relied = enough and weak_rigid >= WEAK_RIGID
-    if not relied and turns is not None:
-        poses = min((_refine_places(weighted, groups, turns, rng.standard_normal((len(groups), 3)),
-                                    WEAK_EVALUATIONS) for _ in range(WEAK_STARTS)), key=leaves)
-        left = _left_over(weighted, groups, poses)
-    # a left-handed set is said as a placed one is; a channel kept apart from its node is
-    # said by how it reads, since where a guess puts it says nothing
-    short, said, _none = _label_notes(motion.channels, {}, poses, left_handed)
-    said += apart
-    left_out = [motion.channels[members[0][0]].dof for key, members in groups.items()
-                if not isinstance(key, int)]
+    short, said, left_out = _label_notes(motion.channels, groups, poses, left_handed)
+    errors, rough = _expected_errors(weighted, groups, poses) if relied else (None, False)
     made = []
     for k, (key, members) in enumerate(groups.items()):
         if not isinstance(key, int):
             continue
         frame = Rotation.from_rotvec(poses[6 * k:6 * k + 3]).as_matrix().T
-        notes_here = [short.get(key, ''), *(f'{dof} left out' for dof in left_out
-                                             if parse_dof(dof)[0] == key)]
         made.append(Sensor(key, tuple(sorted(axis for _r, axis, _s in members)), frame,
                            poses[6 * k + 3:6 * k + 6].copy(), _share(left, weighted, members),
-                           reversed=(2,) if key in left_handed else (),
-                           note='; '.join(filter(None, notes_here))))
+                           reversed=(2,) if key in left_handed else (), note=short.get(key, ''),
+                           error=None if errors is None else float(errors[k])))
+    better = None if turned is None or left_out else _better_turned(made, turned, relied)
+    if turned is not None and better is not None:
+        made = better
+        said += turned.notes[len(turned.motion.notes):]
+        said.append('the directions are read from the three strongest motions alone, which give '
+                    f'them to about {max(np.degrees(turned.misfit), 0.01):.1g} degrees')
     if relied:
         said.append('the sensors are placed on the six strongest motions all the same. The '
                     f'three weaker ones are {weak_rigid:.1%} rigid motion of this layout, and '
                     'the positions rest on them')
     else:
         why = (f'the three weaker motions are {weak_rigid:.0%} rigid motion of the layout that '
-               'fits them best, so they are mostly what the structure does besides'
+               'fits them best, so they are mostly what the structure does besides, or a DOF is '
+               'labeled wrong'
                if enough else 'there are too few channels to tell whether the three weaker '
                'motions are the body turning')
-        said.append(f'the positions are a guess and not to be relied on: {why}. '
-                    + ('The directions are those the three strongest motions give as '
-                       'translations' if turns is not None else
-                       'The channels do not settle the directions either'))
-    misfit = leaves(poses) / float(np.linalg.norm(weighted))
+        said.append(f'the positions are a guess and not to be relied on: {why}' if better else
+                    f'the positions and directions are a guess and not to be relied on: {why}. '
+                    'Infer Orientations reads the directions alone, and mistakes in the DOFs, from '
+                    'tests that hardly turn the structure')
     # why, in its first sentence: what follows it is said of a refusal, and this is not one
     unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
-    return _settled(Recovered(tuple(made), motion, misfit, len(starts),
-                              notes=(*motion.notes, *said), left_out=tuple(left_out),
-                              unclear=unclear, weak_rigid=weak_rigid, relied=relied))
+    settled = _settled(Recovered(tuple(made), motion, misfit, len(tried),
+                                 notes=(*motion.notes, *said), left_out=tuple(left_out),
+                                 unclear=unclear, weak_rigid=weak_rigid, relied=relied,
+                                 errors_rough=rough))
+    return settled if relied else _settled(_kept_near(settled))
+
+
+def _kept_near(recovered: Recovered) -> Recovered:
+    """A guess with each sensor no further than `GUESS_REACH` times the
+    median distance from the layout's middle, in the direction it was."""
+    middle = np.median([one.position for one in recovered.sensors], axis=0)
+    away = [float(np.linalg.norm(one.position - middle)) for one in recovered.sensors]
+    reach = GUESS_REACH * float(np.median(away))
+    if not reach > 0.0:
+        return recovered
+    return replace(recovered, sensors=tuple(
+        replace(one, position=middle + (one.position - middle) * min(1.0, reach / far))
+        if far > 0.0 else one for one, far in zip(recovered.sensors, away, strict=True)))
+
+
+def _better_turned(sensors: Sequence[Sensor], turned: Recovered, relied: bool
+                   ) -> list[Sensor] | None:
+    """`sensors`, placed on motions that do not stand clear, with the
+    directions the three translations give the same sensors by themselves
+    (`fit_directions`), or None where their own are as good.
+
+    A layout fitted to motions that hardly turn the structure has its
+    directions fitted with its positions, and what is wrong with the
+    positions turns them, by a degree in a layout to be relied on and tens
+    of degrees in a guess. The translations alone give them to about the
+    misfit they leave. So where the two are further apart than that misfit,
+    the difference is the layout's error. Where they are nearer, the
+    structure turns enough for the layout's own directions to be as good.
+    Both are of every sensor at once, and the position of a sensor of two
+    axes or more does not change. One of one axis is first slid along the
+    axis the layout gave it to nearest the middle of the others: the fit
+    leaves it anywhere on that line, and far out on it, a direction a
+    degree different is another line."""
+    others = {one.node: one for one in turned.sensors}
+    if {one.node: one.axes for one in sensors} != {n: one.axes for n, one in others.items()}:
+        return None
+    pairs = [(others[one.node].reads_along(axis), one.reads_along(axis))
+             for one in sensors for axis in one.axes]
+    found, truth = (np.array(side) for side in zip(*pairs, strict=True))
+    rotation = min((_turn_onto(found, truth, proper)
+                    for proper in ((True, False) if turned.image_open else (True,))),
+                   key=lambda each: float(np.median(_angles(found @ each.T, truth))))
+    apart = float(np.median(_angles(found @ rotation.T, truth)))
+    if relied and apart <= np.degrees(turned.misfit):
+        return None
+    middle = np.mean([one.position for one in _held(sensors) or sensors], axis=0)
+    out = []
+    for one in sensors:
+        if one.slides:
+            one = replace(one, position=slid_toward(one.position, one.frame[one.axes[0]], middle))
+        other = others[one.node]
+        frame = other.frame @ rotation.T
+        if np.linalg.det(frame) < 0.0:
+            # turned by a reflection, which only sensors of one and two axes are: an axis that
+            # is not measured the other way makes the frame right-handed again
+            frame[next(axis for axis in range(3) if axis not in one.axes)] *= -1.0
+        out.append(replace(one, frame=frame, reversed=other.reversed,
+                           note=other.note or one.note))
+    return out
 
 
 def _held(sensors: Sequence[Sensor]) -> list[Sensor]:
@@ -1467,86 +1593,22 @@ def _moved(recovered: Recovered, rotation: np.ndarray, scale: float, shift: np.n
     turned with it. A negative scale is the mirror image: the positions
     go through the origin and the axes stay."""
     sensors = tuple(replace(one, position=scale * rotation @ one.position + shift,
-                            frame=one.frame @ rotation.T)
+                            frame=one.frame @ rotation.T,
+                            error=None if one.error is None else abs(scale) * one.error)
                     for one in recovered.sensors)
     return replace(recovered, sensors=sensors, **changes)
 
 
-def _slid(recovered: Recovered, toward: Mapping[int, np.ndarray] | np.ndarray) -> Recovered:
-    """Each sensor of one axis slid along it to the point nearest
-    `toward`: one point for all, or a point per node."""
-    sensors = []
-    for one in recovered.sensors:
-        target = toward.get(one.node) if isinstance(toward, Mapping) else toward
-        if one.slides and target is not None:
-            along = one.frame[one.axes[0]]
-            one = replace(one, position=one.position + ((target - one.position) @ along) * along)
-        sensors.append(one)
-    return replace(recovered, sensors=tuple(sensors))
+def _slid(recovered: Recovered, toward: np.ndarray) -> Recovered:
+    """Each sensor of one axis slid along it to the point nearest `toward`."""
+    return replace(recovered, sensors=tuple(
+        replace(one, position=slid_toward(one.position, one.frame[one.axes[0]], toward))
+        if one.slides else one for one in recovered.sensors))
 
 
-def slide(recovered: Recovered, along: Mapping[int, float]) -> Recovered:
-    """One-axis sensors moved along their own axes.
-
-    Where a sensor of one axis sits along that axis is the one thing the
-    motion never gives: sliding it changes nothing it reads. `along` is
-    {node: distance}, in the positions' unit, along the direction the
-    sensor's channel reads, from where the sensor stands; the distances
-    add to any it was slid before (`Recovered.slid`).
-
-    Raises
-    ------
-    ValueError
-        If a node is not a sensor here, has more than one axis, whose
-        place the data gives, or has no position, or a distance is not a
-        finite number.
-    """
-    moved = {int(node): float(distance) for node, distance in along.items()}
-    known = {one.node: one for one in recovered.sensors}
-    for node, distance in moved.items():
-        one = known.get(node)
-        if one is None:
-            raise ValueError(f'node {node} is not one of the sensors')
-        if not one.slides:
-            raise ValueError(f'sensor {node} has {len(one.axes)} axes, and the data gives its '
-                             'place: only a sensor of one axis is slid along it')
-        if not one.placed:
-            raise ValueError(f'sensor {node} has no position to slide from')
-        if not np.isfinite(distance):
-            raise ValueError(f'the distance sensor {node} is slid by is not a number')
-    sensors = tuple(replace(one, position=one.position + moved[one.node]
-                            * one.reads_along(one.axes[0]))
-                    if one.node in moved else one for one in recovered.sensors)
-    slid = {**recovered.slid}
-    for node, distance in moved.items():
-        slid[node] = slid.get(node, 0.0) + distance
-    return replace(recovered, sensors=sensors, slid=slid)
-
-
-def nearest_slide(recovered: Recovered, point: Sequence[float]) -> tuple[int, float]:
-    """The one-axis sensor whose line passes nearest `point`, and how far
-    along its axis it is from there to the place on the line nearest the
-    point: what `slide` takes to put the sensor where it was pointed at.
-
-    Raises
-    ------
-    ValueError
-        If no sensor of one axis has a position.
-    """
-    where = np.asarray(point, dtype=float)
-    best: tuple[float, int, float] | None = None
-    for one in recovered.sensors:
-        if not (one.slides and one.placed):
-            continue
-        axis = one.reads_along(one.axes[0])
-        away = where - one.position
-        along = float(away @ axis)
-        off = float(np.linalg.norm(away - along * axis))
-        if best is None or off < best[0]:
-            best = (off, one.node, along)
-    if best is None:
-        raise ValueError('no sensor of one axis has a position to slide along its axis')
-    return best[1], best[2]
+def slid_toward(position: np.ndarray, along: np.ndarray, toward: np.ndarray) -> np.ndarray:
+    """The point nearest `toward` on the line through `position` along `along`."""
+    return position + ((toward - position) @ along) * along
 
 
 def _span(sensors: Sequence[Sensor]) -> tuple[float, tuple[int, int] | None]:
@@ -1576,91 +1638,36 @@ def _settled(recovered: Recovered) -> Recovered:
               key=lambda one: float(np.linalg.norm(one.position)))
     sign = 1.0 if far.position[int(np.argmax(np.abs(far.position)))] >= 0 else -1.0
     return _moved(out, np.eye(3), sign / span, np.zeros(3), span_nodes=pair,
-                  length_unit=None, image_open=True)
+                  length_unit=None, image_open=True,
+                  sense_open=all(len(one.axes) < 3 for one in out.sensors))
 
 
 def place(recovered: Recovered, *, span: float | None = None,
-          known: Mapping[int, Sequence[float]] | None = None,
           length_unit: str | None = None, mirror: bool = False) -> Recovered:
-    """The sensors at their size, and in a known geometry's frame where
-    one is given.
-
-    `known` is {node: its position} for the nodes already placed. With
-    three of them that are not in a line among the sensors of two axes
-    or more, the sensors are turned, scaled and moved onto them, and a
-    sensor of one axis that is among them is slid along its axis to the
-    point nearest its node. With four that are not in a plane the mirror
-    image is settled too; with fewer it stays open, and `mirror` takes
-    the other one. Two known nodes give the size alone.
+    """The sensors at the size `span` gives, and as the other mirror image
+    with `mirror`.
 
     `span` is the distance between the two sensors farthest apart
-    (`Recovered.span_nodes`), for when no node is known.
+    (`Recovered.span_nodes`). The frame stays the layout's own: a geometry
+    that holds some of the nodes sets it afterwards, from the layout and
+    not from the signals (`core.geometry_alignment.align`).
 
     Raises
     ------
     ValueError
-        If both `span` and `known` are given, `span` is not positive, or
-        `known` shares fewer than two nodes with the sensors of two axes
-        or more, `mirror` is asked for when the known nodes settle the
-        image, or the sensors were turned and not placed, which `turn`
-        sets in a known geometry.
+        If `span` is not positive, or the sensors were turned and not
+        placed.
     """
     if recovered.turned_only:
         raise ValueError('the sensors were turned by three translations and not placed: there '
-                         'is no layout to size or to move onto known nodes')
+                         'is no layout to size')
     out = _moved(recovered, np.eye(3), -1.0, np.zeros(3)) if mirror else recovered
-    if span is not None and known is not None:
-        raise ValueError('the size comes from a known geometry or from a span, not both')
-    if span is not None:
-        if not span > 0:
-            raise ValueError(f'a span is a length above zero, not {span:g}')
-        now, _pair = _span(_held(out.sensors) or list(out.sensors))
-        return _moved(out, np.eye(3), span / now, np.zeros(3), length_unit=length_unit)
-    if known is None:
+    if span is None:
         return out
-    points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in known.items()}
-    shared = [one for one in _held(out.sensors) if one.node in points]
-    if len(shared) < 2:
-        raise ValueError(f'the known geometry shares {len(shared)} node'
-                         f'{"s" * (len(shared) != 1)} with the sensors of two axes or more; two '
-                         'give the size and three that are not in a line give the frame')
-    found = np.array([one.position for one in shared])
-    truth = np.array([points[one.node] for one in shared])
-    spread = np.linalg.svd(truth - truth.mean(axis=0), compute_uv=False)
-    in_line = len(shared) < 3 or spread[1] < 1e-6 * spread[0]
-    flat = in_line or spread[2] < 1e-6 * spread[0]
-    if mirror and not flat:
-        raise ValueError('the known nodes settle which mirror image it is; there is nothing '
-                         'for Mirror to choose')
-    if in_line:
-        scale = (np.linalg.norm(truth - truth.mean(axis=0))
-                 / np.linalg.norm(found - found.mean(axis=0)))
-        notes = (*out.notes, ('the known nodes are in a line: they give the size, and the frame '
-                 'is the first sensor\'s'))
-        return _moved(out, np.eye(3), float(scale), np.zeros(3), length_unit=length_unit,
-                      notes=notes)
-    fits = [_onto(found, truth, sign) for sign in (1.0, -1.0)]
-    # known nodes in a plane fit both images alike, so they do not choose
-    pick = 0 if flat or fits[0][3] <= fits[1][3] else 1
-    rotation, scale, shift, _miss = fits[pick]
-    moved = _moved(out, rotation, scale, shift, length_unit=length_unit, image_open=flat,
-                   framed=True)
-    return _slid(moved, {node: xyz for node, xyz in points.items()})
-
-
-def _onto(found: np.ndarray, truth: np.ndarray, sign: float
-          ) -> tuple[np.ndarray, float, np.ndarray, float]:
-    """The rotation, scale (of `sign`) and shift that take `found` onto
-    `truth` in least squares, and what is left."""
-    a = sign * (found - found.mean(axis=0))
-    b = truth - truth.mean(axis=0)
-    u, s, vt = np.linalg.svd(b.T @ a)
-    turn = np.diag([1.0, 1.0, np.linalg.det(u @ vt)])
-    rotation = u @ turn @ vt
-    scale = sign * float(np.sum(s * np.diag(turn)) / np.sum(a * a))
-    shift = truth.mean(axis=0) - scale * rotation @ found.mean(axis=0)
-    left = float(np.linalg.norm(scale * found @ rotation.T + shift - truth))
-    return rotation, scale, shift, left
+    if not span > 0:
+        raise ValueError(f'a span is a length above zero, not {span:g}')
+    now, _pair = _span(_held(out.sensors) or list(out.sensors))
+    return _moved(out, np.eye(3), span / now, np.zeros(3), length_unit=length_unit)
 
 
 # ---- sensors that are turned and not placed --------------------------------
@@ -1826,6 +1833,7 @@ def _turns_looked_into(channels: Sequence[Channel], basis: np.ndarray, groups: M
     return final, said
 
 
+@blas_threads(1)
 def fit_directions(motion: Motion) -> Recovered:
     """How each sensor is turned, from three translations.
 
@@ -1855,7 +1863,12 @@ def fit_directions(motion: Motion) -> Recovered:
     A rotation the tests excite with their translation, in step with it,
     is read as part of the translation: it tilts each sensor's directions
     by about the rotation's share of the motion across the sensors, and
-    leaves about that share unexplained.
+    leaves about that share unexplained. The exception is a rotation about
+    the axis each test moves the structure along, by the same share in each:
+    to first order it turns every sensor whole, by the share times how far
+    out it is, so it tilts the directions as much and leaves nothing
+    unexplained. `misfit` does not bound that one, and only a geometry that
+    measures the directions shows it.
 
     Raises
     ------
@@ -1983,6 +1996,47 @@ def _disagreements(listed: Sequence[tuple[Channel, np.ndarray]], angles: np.ndar
     return off, said, short
 
 
+def _compared(recovered: Recovered, frames: Mapping[int, np.ndarray]
+              ) -> tuple[list[tuple[Channel, np.ndarray]], np.ndarray, np.ndarray]:
+    """The channels at the nodes of `frames` with the direction each
+    reads along, those directions as rows, and the ones `frames` gives."""
+    listed = [(channel, recovered.reads_along(channel)) for channel in recovered.motion.channels
+              if channel.node in frames and channel.dof not in recovered.left_out]
+    found = np.array([along for _channel, along in listed]).reshape(-1, 3)
+    truth = np.array([channel.sign * np.asarray(frames[channel.node], dtype=float)[channel.axis]
+                      for channel, _along in listed]).reshape(-1, 3)
+    return listed, found, truth
+
+
+def _most_agree(listed: Sequence[tuple[Channel, np.ndarray]], found: np.ndarray,
+                truth: np.ndarray, hands: Sequence[bool]) -> tuple[int, np.ndarray, bool]:
+    """The one turn of `found` under which the most channels read within
+    `AGREES` of `truth`, fitted to those: how many do, the turn, and
+    whether it is a rotation and no reflection. `hands` are the ones
+    tried."""
+    by_node: dict[int, list[int]] = {}
+    for row, (channel, _along) in enumerate(listed):
+        by_node.setdefault(channel.node, []).append(row)
+    tries = [rows for rows in by_node.values() if len(rows) > 1]
+    lone = [rows[0] for rows in by_node.values() if len(rows) == 1]
+    tries += [[a, b] for a, b in itertools.islice(itertools.combinations(lone, 2), PAIRS)]
+    best: tuple[int, float, np.ndarray, bool] | None = None
+    for rows, proper in itertools.product(tries, hands):
+        rotation = _turn_onto(found[rows], truth[rows], proper)
+        for _ in range(3):
+            near = _angles(found @ rotation.T, truth) <= AGREES
+            if np.count_nonzero(near) < 2:
+                break
+            rotation = _turn_onto(found[near], truth[near], proper)
+        angles = _angles(found @ rotation.T, truth)
+        near = angles <= AGREES
+        score = (int(np.count_nonzero(near)), -float(np.sum(angles[near] ** 2)))
+        if best is None or score > best[:2]:
+            best = (*score, rotation, proper)
+    assert best is not None
+    return best[0], best[2], best[3]
+
+
 def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
          positions: Mapping[int, Sequence[float]] | None = None,
          length_unit: str | None = None) -> Recovered:
@@ -2011,37 +2065,13 @@ def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
     if not recovered.turned_only:
         raise ValueError('the sensors were placed by six rigid motions; `place` sets those in a '
                          'known geometry')
-    listed = [(channel, recovered.reads_along(channel)) for channel in recovered.motion.channels
-              if channel.node in frames and channel.dof not in recovered.left_out]
-    found = np.array([along for _channel, along in listed]).reshape(-1, 3)
-    truth = np.array([channel.sign * np.asarray(frames[channel.node], dtype=float)[channel.axis]
-                      for channel, _along in listed]).reshape(-1, 3)
+    listed, found, truth = _compared(recovered, frames)
     if len(listed) < 2 or np.linalg.svd(truth, compute_uv=False)[1] < 1e-6:
         raise ValueError(f'the known geometry gives the direction of {len(listed)} channel'
                          f'{"s" * (len(listed) != 1)} that are not parallel; two are needed to '
                          'set the sensors in its frame')
-    by_node: dict[int, list[int]] = {}
-    for row, (channel, _along) in enumerate(listed):
-        by_node.setdefault(channel.node, []).append(row)
-    tries = [rows for rows in by_node.values() if len(rows) > 1]
-    lone = [rows[0] for rows in by_node.values() if len(rows) == 1]
-    tries += [[a, b] for a, b in itertools.islice(itertools.combinations(lone, 2), PAIRS)]
-    hands = (True, False) if recovered.image_open else (True,)
-    best: tuple[int, float, np.ndarray, bool] | None = None
-    for rows, proper in itertools.product(tries, hands):
-        rotation = _turn_onto(found[rows], truth[rows], proper)
-        for _ in range(3):
-            near = _angles(found @ rotation.T, truth) <= AGREES
-            if np.count_nonzero(near) < 2:
-                break
-            rotation = _turn_onto(found[near], truth[near], proper)
-        angles = _angles(found @ rotation.T, truth)
-        near = angles <= AGREES
-        score = (int(np.count_nonzero(near)), -float(np.sum(angles[near] ** 2)))
-        if best is None or score > best[:2]:
-            best = (*score, rotation, proper)
-    assert best is not None
-    agreeing, _spread, rotation, proper = best
+    agreeing, rotation, _proper = _most_agree(
+        listed, found, truth, (True, False) if recovered.image_open else (True,))
     angles = _angles(found @ rotation.T, truth)
     flat = np.linalg.svd(truth[angles <= AGREES], compute_uv=False)
     image_open = recovered.image_open and (len(flat) < 3 or flat[2] < 1e-6 * flat[0])
@@ -2068,328 +2098,71 @@ def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
                      f'{" and others" * (len(apart) > 6)}: {_NO_PLACE}')
     return replace(recovered, sensors=tuple(sensors), notes=tuple(notes), off=off,
                    agree=(agreeing, len(listed)), image_open=image_open,
-                   length_unit=length_unit if points else None,
-                   framed=any(one.placed for one in sensors))
+                   length_unit=length_unit if points else None)
 
 
-def _held_fit(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray,
-              turns: Sequence[int], places: Sequence[int], evaluations: int,
-              reach: float | None = None) -> tuple[np.ndarray, float]:
-    """`_refine` with only some of it free: the rotations of the sensors
-    numbered `turns` and the positions of those numbered `places`, by
-    their order in `groups`, the rest of `poses` (sensors, 6) held. The
-    positions are about the middle of what is held, in units of its
-    spread. With `reach` no position leaves that far from the middle.
-    Returns the poses and the norm of what is left."""
-    count = basis.shape[0]
-    layout = _layout(groups)
-    turns, places = list(turns), list(places)
-
-    def poses_of(x: np.ndarray) -> np.ndarray:
-        out = poses.copy()
-        out[turns, :3] = x[:3 * len(turns)].reshape(-1, 3)
-        out[places, 3:] = x[3 * len(turns):].reshape(-1, 3)
-        return out
-
-    def left_over(x: np.ndarray) -> np.ndarray:
-        q, _r = np.linalg.qr(_lines(poses_of(x).ravel(), groups, count, layout))
-        return (basis - q @ (q.T @ basis)).ravel()
-
-    start = np.concatenate([poses[turns, :3].ravel(), poses[places, 3:].ravel()])
-    if reach is None:
-        fit = least_squares(left_over, start, method='lm', x_scale='jac',
-                            max_nfev=evaluations * len(start))
-    else:
-        bound = np.concatenate([np.full(3 * len(turns), np.inf),
-                                np.full(3 * len(places), reach)])
-        fit = least_squares(left_over, np.clip(start, -bound, bound), bounds=(-bound, bound),
-                            x_scale='jac', max_nfev=evaluations * len(start))
-    return poses_of(fit.x), float(np.sqrt(2.0 * fit.cost))
-
-
-def _weighted(recovered: Recovered, motion: Motion
-              ) -> tuple[list[int], dict[int, list], np.ndarray]:
-    """The rows of `motion` the sensors are fitted to, each sensor's channels among them as
-    (row, axis, sign), and the six motions on those rows, each times its amplitude. A
-    left-handed set has its Z reversed, and a channel left out of its node's sensor is in no
-    sensor here."""
-    nodes = [one.node for one in recovered.sensors]
-    place_of = {node: k for k, node in enumerate(nodes)}
-    used = [row for row, channel in enumerate(motion.channels)
-            if channel.node in place_of and channel.dof not in recovered.left_out]
-    groups: dict[int, list] = {node: [] for node in nodes}
-    for row, at in enumerate(used):
-        channel = motion.channels[at]
-        one = recovered.sensors[place_of[channel.node]]
-        groups[channel.node].append((row, channel.axis, -channel.sign
-                                     if channel.axis in one.reversed else channel.sign))
-    six = motion.basis if motion.six is None else motion.six
-    weights = np.ones(MOTIONS) if motion.weights is None else motion.weights / motion.weights[0]
-    return used, groups, (six * weights)[used]
-
-
-def place_others(recovered: Recovered, motion: Motion) -> Recovered:
-    """Sensors that were turned and set at the nodes a known geometry
-    holds (`turn`), with the ones it does not hold placed as well.
-
-    Three translations say how every sensor is turned and nothing of
-    where it is, so `turn` leaves a sensor the geometry does not hold
-    without a place. What rotation the data has is in the motions under
-    those three. `motion` is the six strongest (`rigid_motion` without
-    `turned`), and the sensors are fitted to them as `fit_weak` fits
-    them, each motion counted by its amplitude, with the sensors the
-    geometry holds kept at their nodes: those give the frame and the
-    size, so only the other sensors' positions are looked for. Each of
-    them is first placed alone against the sensors that are held, from
-    their middle, with the axes the three translations gave it, and
-    then all are fitted together, their axes free. A held sensor
-    keeps the axes the three translations gave it, as `turn` set them in
-    the geometry's frame: the rotation in the data is too little to turn
-    the sensors against the held nodes by.
-
-    Whether the positions found mean anything is read as `fit_weak`
-    reads it: from the share of the three weaker motions the layout
-    gives back as rigid motion (`Recovered.weak_rigid`). At `WEAK_RIGID`
-    or more they are the body turning, the positions rest on them, and
-    each sensor placed has the axes that fit gives it. Under it, or with
-    fewer than `WEAK_SPARE` numbers in the weaker motions a position
-    fitted, the positions are a guess: every sensor keeps the axes the
-    three translations gave it, each sensor the geometry does not hold
-    is put where it fits best within `GUESS_REACH` times the spread of
-    the held nodes, from their middle, and `Recovered.relied` is False.
-
-    A sensor of one axis is put on its line at the point nearest the
-    middle of the held nodes. The result is a placed one, in the
-    geometry's frame at its size; `Recovered.as_turned` keeps what it
-    was made from.
-
-    The geometry must hold three of the sensors' nodes that are not in a
-    line. With fewer, nothing sets the frame the others would be placed
-    in: `recovered` comes back as it was, with a note that says so.
-
-    Raises
-    ------
-    ValueError
-        If `recovered` was not turned by three translations, every sensor
-        has a place already, or `motion` is not of the same channels.
-    """
-    if not recovered.turned_only:
-        raise ValueError('the sensors were placed by six rigid motions already')
-    apart = [one for one in recovered.sensors if not one.placed]
-    if not apart:
-        raise ValueError('every sensor is at its node in the known geometry: there is no other '
-                         'to place')
-    if [c.key for c in motion.channels] != [c.key for c in recovered.motion.channels]:
-        raise ValueError('the six motions are not of the channels the sensors were turned by')
-    notes = [note for note in recovered.notes if not note.endswith(_NO_PLACE)]
-    nodes = [one.node for one in recovered.sensors]
-    held = [k for k, one in enumerate(recovered.sensors) if one.placed]
-    others = [k for k, one in enumerate(recovered.sensors) if not one.placed]
-    points = np.array([recovered.sensors[k].position for k in held]).reshape(-1, 3)
-    framed = len(held) >= 3
-    if framed:
-        middle = points.mean(axis=0)
-        spread = np.linalg.svd(points - middle, compute_uv=False)
-        # nodes at one point are in a line as well, and leave nothing to divide by
-        framed = not spread[1] <= 1e-6 * spread[0]
-    if not framed:
-        notes.append('every sensor the known geometry does not hold is left without a place: it '
-                     f'holds {len(held)} of the sensors' + (', in a line' if len(held) >= 3 else '')
-                     + ', and three that are not in a line are needed to set the frame the '
-                     'others are placed in')
-        return replace(recovered, notes=tuple(notes))
-    size = float(np.sqrt(np.mean(np.sum((points - middle) ** 2, axis=1))))
-    used, groups, weighted = _weighted(recovered, motion)
-    as_turned = np.array([np.concatenate([Rotation.from_matrix(one.frame.T).as_rotvec(),
-                                          (one.position - middle) / size if one.placed
-                                          else np.zeros(3)]) for one in recovered.sensors])
-
-    def alone(k: int, reach: float | None) -> np.ndarray:
-        """Sensor `k` placed against the held ones, turned as it is, from their middle:
-        its pose."""
-        rows = [row for j in (*held, k) for row, _axis, _sign in groups[nodes[j]]]
-        index = {row: i for i, row in enumerate(rows)}
-        few = {nodes[j]: [(index[row], axis, sign) for row, axis, sign in groups[nodes[j]]]
-               for j in (*held, k)}
-        last = len(held)
-        return _held_fit(weighted[rows], few, as_turned[[*held, k]], [], [last],
-                         WEAK_EVALUATIONS, reach)[0][last]
-
-    def left_of(poses: np.ndarray) -> np.ndarray:
-        q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))
-        return weighted - q @ (q.T @ weighted)
-
-    # alone, a sensor is placed from the middle of the held ones with the axes the three
-    # translations gave it, which are good to a few hundredths of a degree. With its axes
-    # free as well, a sensor of one axis fits the few held ones about as well from hundreds
-    # of sizes away, turned another way: started from several places and taken where it
-    # fitted best, one in a dozen ended there, and the fit of them all together did not
-    # bring it back
-    poses = as_turned.copy()
-    for k in others:
-        poses[k] = alone(k, None)
-    poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
-
-    left = left_of(poses)
-    weak = float(np.sum(weighted[:, TRANSLATIONS:] ** 2))
-    weak_rigid = (max(0.0, 1.0 - float(np.sum(left[:, TRANSLATIONS:] ** 2)) / weak)
-                  if weak > 0 else 0.0)
-    fitted = sum(2 if recovered.sensors[k].slides else 3 for k in others)
-    enough = TRANSLATIONS * (len(used) - MOTIONS) >= WEAK_SPARE * fitted
-    relied = enough and weak_rigid >= WEAK_RIGID
-    if not relied:
-        poses = as_turned.copy()
-        for k in others:
-            poses[k] = alone(k, GUESS_REACH)
-        left = left_of(poses)
-    sensors = []
-    for k, one in enumerate(recovered.sensors):
-        # a held sensor's axes were not fitted: they are the ones it had, to the last digit
-        frame = (Rotation.from_rotvec(poses[k, :3]).as_matrix().T
-                 if relied and not one.placed else one.frame)
-        position = one.position if one.placed else middle + size * poses[k, 3:]
-        if one.slides and not one.placed:
-            along = frame[one.axes[0]]
-            position = position + ((middle - position) @ along) * along
-        sensors.append(replace(one, frame=frame, position=position,
-                               misfit=_share(left, weighted, groups[one.node])))
-    if relied:
-        notes.append('every sensor the known geometry does not hold is placed on the six '
-                     'strongest motions, with the ones it holds kept at their nodes. The three '
-                     f'weaker motions are {weak_rigid:.1%} rigid motion of this layout, and the '
-                     'positions rest on them')
-    else:
-        why = (f'the three weaker motions are {weak_rigid:.0%} rigid motion of the layout that '
-               'fits them best, so they are mostly what the structure does besides'
-               if enough else 'there are too few channels to tell whether the three weaker '
-               'motions are the body turning')
-        notes.append('the position of every sensor the known geometry does not hold is a guess '
-                     f'and not to be relied on: {why}. The directions are those the three '
-                     'strongest motions give as translations')
-    unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
-    return replace(recovered, sensors=tuple(sensors), motion=motion,
-                   misfit=float(np.linalg.norm(left) / np.linalg.norm(weighted)),
-                   starts=1, notes=tuple(notes), turned_only=False, framed=True,
-                   unclear=unclear if motion.without_six else '', weak_rigid=weak_rigid,
-                   relied=relied, as_turned=recovered)
-
-
-def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
-         positions: Mapping[int, Sequence[float]]) -> Recovered:
-    """The sensors a known geometry holds kept as it has them: each at its
-    node, and measured in the coordinate system it measures that node in.
-
-    `positions` is {node: xyz} for the nodes the geometry holds and
-    `frames` {node: (3, 3)} the X, Y and Z it measures each in, as rows,
-    for the nodes in a cartesian system; a node in another keeps the axes
-    the data gives it. A sensor at a node in `frames` is given those axes
-    exactly, whatever the data says of it, and a channel that reads
-    further than `AGREES` from its direction there is said, as `turn`
-    says it.
-
-    Sensors `place` moved onto three known nodes that are not in a line
-    are at those nodes only as closely as the one move of them all brings
-    them, so here each held sensor is put at its node and every channel
-    of a node in `frames` is compared with its direction there
-    (`Recovered.off`). The sensors the geometry does not hold are then
-    fitted again to the six motions with the held ones fixed, their
-    positions and axes free, as `place_others` fits them: the others are
-    placed against the known nodes where the geometry has them. Sensors
-    `turn` set at their nodes, with the others placed by `place_others`,
-    are there already and were compared, and only their axes are set.
-
-    The held sensors are fitted with the directions the data gives them,
-    and only the result is given the geometry's axes, so a channel the
-    geometry has wrong is said and does not move the other sensors.
-
-    Raises
-    ------
-    ValueError
-        If `recovered` was placed and is not in the known geometry's
-        frame, which `place` puts it in with three of its nodes that are
-        not in a line.
-    """
-    points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in positions.items()}
-    axes = {int(node): np.asarray(rows, dtype=float) for node, rows in frames.items()}
-    nodes = [one.node for one in recovered.sensors]
-    held = [k for k, one in enumerate(recovered.sensors) if one.node in points]
-    placed = not recovered.turned_only and recovered.as_turned is None
-    if placed and not recovered.framed:
-        raise ValueError('the sensors are not in the known geometry\'s frame: `place` puts them '
-                         'there with three of its nodes that are not in a line')
-    out = recovered
-    if placed and held:
-        listed = [(channel, out.reads_along(channel)) for channel in out.motion.channels
-                  if channel.node in axes and channel.dof not in out.left_out]
-        found = np.array([along for _channel, along in listed]).reshape(-1, 3)
-        truth = np.array([channel.sign * axes[channel.node][channel.axis]
-                          for channel, _along in listed]).reshape(-1, 3)
-        angles = _angles(found, truth)
-        off, said, short = _disagreements(listed, angles, np.eye(3), axes)
-        others = [k for k in range(len(nodes)) if k not in held]
-        sensors = list(out.sensors)
-        misfit = out.misfit
-        if others:
-            used, groups, weighted = _weighted(out, out.motion)
-            at = np.array([points[nodes[k]] for k in held])
-            middle = at.mean(axis=0)
-            size = float(np.sqrt(np.mean(np.sum((at - middle) ** 2, axis=1))))
-            poses = np.array([np.concatenate([
-                Rotation.from_matrix(one.frame.T).as_rotvec(),
-                (points.get(one.node, one.position) - middle) / size])
-                for one in out.sensors])
-            poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
-            q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))
-            left = weighted - q @ (q.T @ weighted)
-            misfit = float(np.linalg.norm(left) / np.linalg.norm(weighted))
-            for k, one in enumerate(out.sensors):
-                position = points[one.node] if k in held else middle + size * poses[k, 3:]
-                frame = one.frame if k in held else Rotation.from_rotvec(poses[k, :3]).as_matrix().T
-                if one.slides and k not in held:
-                    # its place along its own axis is not in the data: where `place` put it
-                    along = frame[one.axes[0]]
-                    position = position + ((one.position - position) @ along) * along
-                sensors[k] = replace(one, frame=frame, position=position,
-                                     misfit=_share(left, weighted, groups[one.node]))
-        else:
-            sensors = [replace(one, position=points[one.node]) for one in sensors]
-        sensors = [replace(one, note='; '.join(filter(None, [one.note,
-                                                             *short.get(one.node, [])])))
-                   for one in sensors]
-        agreeing = int(np.count_nonzero(angles <= AGREES))
-        out = replace(out, sensors=tuple(sensors), misfit=misfit, off=off,
-                      agree=(agreeing, len(listed)) if listed else None,
-                      notes=(*out.notes, *said))
+def hold(recovered: Recovered, frames: Mapping[int, np.ndarray]) -> Recovered:
+    """Sensors that were turned and not placed (`turn`), each one at a node
+    of `frames` measured in the coordinate system a known geometry measures
+    that node in. `frames` is {node: (3, 3)}, its X, Y and Z as rows. A
+    sensor with no position, or at another node, keeps the axes the data
+    gives it."""
     kept = []
-    for one in out.sensors:
-        if one.node in axes and one.placed:
-            frame = axes[one.node]
+    for one in recovered.sensors:
+        if one.node in frames and one.placed:
+            frame = np.array(frames[one.node], dtype=float)
             # a channel still reads along the direction the data gave it, which is against
             # the geometry's axis where the two point apart
-            flipped = tuple(axis for axis in one.axes
-                            if one.reads_along(axis) @ frame[axis] < 0.0)
-            one = replace(one, frame=frame.copy(), reversed=flipped)
+            flipped = tuple(axis for axis in one.axes if one.reads_along(axis) @ frame[axis] < 0.0)
+            one = replace(one, frame=frame, reversed=flipped)
         kept.append(one)
-    return replace(out, sensors=tuple(kept),
-                   held=tuple(nodes[k] for k in held if out.sensors[k].placed))
+    return replace(recovered, sensors=tuple(kept))
 
 
 def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
             records: Sequence[Sequence[int] | None] | None = None,
-            averagings: Sequence[Any] | None = None, seed: int = 0,
-            turned: bool = True) -> Recovered:
+            averagings: Sequence[Any] | None = None, seed: int = 0) -> Recovered:
     """`rigid_motion` then `fit_poses`: the sensors of one or several
-    time histories, from their motion alone. Where three motions stand
-    clear and six do not, `fit_directions`: the sensors turned and not
-    placed, for a geometry that holds their nodes to place them (`turn`).
-    Without `turned`, and wherever neither six nor three stand clear, the
-    sensors are placed on the six strongest motions all the same
-    (`fit_weak`), and the result says so (`Recovered.unclear`)."""
+    time histories, placed and turned from their motion alone. Where six
+    motions do not stand clear the sensors are placed on the six strongest
+    all the same (`fit_weak`), and the result says so
+    (`Recovered.unclear`). The three translations are then read by
+    themselves as well, which often gives the directions better."""
     motion = rigid_motion(histories, band, records=records, averagings=averagings,
-                          turned=turned)
+                          turned=False)
     if not motion.without_six:
         return fit_poses(motion, seed)
-    return fit_directions(motion) if motion.count == TRANSLATIONS else fit_weak(motion, seed)
+    try:
+        turned = recover_orientations(histories, band, records=records, averagings=averagings)
+    except NotClear:
+        turned = None
+    return fit_weak(motion, seed, turned)
+
+
+def recover_orientations(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
+                         records: Sequence[Sequence[int] | None] | None = None,
+                         averagings: Sequence[Any] | None = None) -> Recovered:
+    """`rigid_motion` then `fit_directions`: how the sensors of one or
+    several time histories are turned, from tests that translate the
+    structure along three axes and hardly turn it. No sensor is placed.
+
+    Raises
+    ------
+    NotClear
+        If the three translations do not stand clear by themselves:
+        because the structure turns as well, which `recover` reads, or
+        because the tests do not move it along three axes.
+    """
+    motion = rigid_motion(histories, band, records=records, averagings=averagings)
+    if motion.count == TRANSLATIONS:
+        return fit_directions(motion)
+    why = (motion.without_six.split('. The three translations', 1)[0].rstrip('.')
+           + '. Nor do three translations stand clear of the rest: tests that move the '
+           'structure along three axes are needed' if motion.without_six else
+           'six rigid motions stand clear, so the tests turn the structure as well as move it. '
+           'Infer Geometry reads the directions of the sensors with their positions')
+    raise NotClear(why[0].upper() + why[1:], motion.bands, motion.values, motion.band,
+                   MOTIONS, motion.spacing)
 
 
 def assemble(recovered: Recovered) -> Any:
@@ -2397,28 +2170,22 @@ def assemble(recovered: Recovered) -> Any:
     name it, placed in the global system and measured in a cartesian
     system of its own at the node, named ``Sensor <node>``, whose rows
     are the sensor's X, Y and Z. Its length unit is the recovered one,
-    or none when no size was given. Of sensors that were turned and not
-    placed, those a known geometry gave a position are in it.
-
-    Raises
-    ------
-    ValueError
-        If no sensor has a position.
+    or none when no size was given. A sensor that was turned and not
+    placed has blank coordinates (`Geometry.blank_xyz`) and is drawn at
+    the origin, measured along the axes the data gives it. A layout that was
+    placed is kept with the geometry as the data gave it
+    (`Geometry.inferred`), for `core.geometry_alignment.align`.
     """
     from .geometry import Geometry
 
-    sensors = tuple(one for one in recovered.sensors if one.placed)
-    if not sensors:
-        raise ValueError('the data holds three translations and no rotation, so it says how '
-                         'each sensor is turned and not where it is: pick a geometry that holds '
-                         'the nodes, and the sensors are given its positions')
+    sensors = recovered.sensors
     count = len(sensors)
-    centers = np.array([one.position for one in sensors])
+    centers = np.array([one.position if one.placed else np.zeros(3) for one in sensors])
     cs_matrix = np.zeros((count + 1, 4, 3))
     cs_matrix[0, :3] = np.eye(3)
     cs_matrix[1:, :3] = np.array([one.frame for one in sensors])
     cs_matrix[1:, 3] = centers
-    return Geometry(
+    made = Geometry(
         node_id=[one.node for one in sensors], node_xyz=centers,
         node_def_cs=np.ones(count, dtype=np.int64),
         node_disp_cs=np.arange(2, count + 2),
@@ -2426,3 +2193,16 @@ def assemble(recovered: Recovered) -> Any:
         cs_name=['', *(f'Sensor {one.node}' for one in sensors)],
         cs_type=np.zeros(count + 1, dtype=np.int64),
         cs_matrix=cs_matrix, length_unit=recovered.length_unit)
+    made.blank_xyz = {one.node: 'xyz' for one in sensors if not one.placed}
+    if not recovered.turned_only:
+        made.inferred = {
+            'sensors': {str(one.node): {
+                'axes': ''.join('XYZ'[axis] for axis in one.axes),
+                'reversed': ''.join('XYZ'[axis] for axis in one.reversed),
+                'frame': one.frame.tolist(), 'xyz': one.position.tolist(),
+                'error': one.error if one.error is not None and np.isfinite(one.error) else None,
+                'misfit': one.misfit} for one in sensors},
+            'sized': recovered.length_unit is not None, 'image_open': recovered.image_open,
+            'sense_open': recovered.sense_open, 'clear': not recovered.unclear,
+            'relied': recovered.relied}
+    return made

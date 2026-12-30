@@ -417,6 +417,55 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
                                rtol=1e-9)
 
 
+def test_the_format_document_lists_every_version_written():
+    with open(os.path.join(os.path.dirname(__file__), '..', 'docs', 'hforge-format.md'),
+              encoding='utf-8') as f:
+        (line,) = [each for each in f if each.startswith('    hertzforge_schema = ')]
+    listed = [int(word) for word in line.replace(',', ' ').split() if word.isdigit()]
+    assert listed == list(range(1, native.SCHEMA_VERSION + 1))
+
+
+def test_schema11_holds_an_element_stress_and_a_comparison_of_two():
+    """The schema 11 file is the schema 8 project plus a service life, the rms stress of its
+    brick, the same at half the level from a simulated run on a model numbered otherwise, and
+    the one over the other."""
+    held = native.load(os.path.join(CORPUS, 'schema11.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema11.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.ELEMENT_STRESS_SCHEMA
+    assert list(held)[:len(older)] == list(older)
+    assert held['Cruise Derivation'].intact and len(held['Environment'].specifications) == 1
+    test, field = held['Brick RMS Stress'], held['Field RMS Stress']
+    assert test.band == (20.0, 2000.0) and test.comment == 'two modes that move apart'
+    assert (test.source, field.source) == (None, 'SIM')
+    np.testing.assert_allclose(test.rms, 22030961.99479604, rtol=1e-12)
+    ratio = held['Brick over Field']
+    np.testing.assert_allclose(ratio.ratio_db, 20 * np.log10(2.0))
+    np.testing.assert_array_equal(ratio.field_element, ratio.element + 100)
+    np.testing.assert_array_equal(ratio.xyz, test.xyz)
+    assert (ratio.tolerance_db, ratio.within, ratio.judged) == (3.0, 0.0, len(test.element))
+    assert ratio.error_db == pytest.approx(6.0206, abs=1e-4) and ratio.source == 'SIM'
+
+
+def test_schema12_holds_a_component_a_region_and_the_map_between_them():
+    """The schema 12 file is the schema 11 project plus a region of two channels, a component with
+    what stood in its place on one flight, and a map of two bands from one to the other."""
+    held = native.load(os.path.join(CORPUS, 'schema12.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema11.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema12.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.COMPONENT_SCHEMA
+    assert list(held) == [*older, 'Interface', 'Component', 'Map']
+    assert list(held['Interface'].channels) == ['1Z+', '2Z+']
+    component = held['Component']
+    assert component.mass_kg == 2.5
+    assert [each['label'] for each in component.interface] == ['Foot 1', 'Foot 2']
+    assert component.stood_in('Environment', 'Cruise', 'Flight 1') == 'mass_simulator'
+    made = held['Map']
+    assert [(each['route'], each['low'], each['high']) for each in made.bands] == [
+        ('rigid', 0.0, 60.0), ('stated', 60.0, None)]
+    np.testing.assert_array_equal(made.bands[0]['matrix'], [[0.5, 0.5]])
+
+
 def test_schema9_holds_a_service_life_and_its_derivation():
     """The schema 9 file is the schema 8 project plus a service life of one
     event, and a specification issued from it with its record. The hashes

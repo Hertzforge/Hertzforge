@@ -25,8 +25,11 @@ import type {
 	MimoModelStatus,
 	MimoModelStoreParams,
 	MimoModelVerdict,
+	MimoModelReading,
 	ModelDecided,
+	ModelBandNotJudged,
 	ModelBurst,
+	ModelClimb,
 	MimoModelHoldReason,
 	MimoModelPattern,
 	ModelClosedHold,
@@ -70,6 +73,9 @@ export interface IdentityDraft {
 	/** Amplifier settings by drive channel. */
 	gains: Record<string, string>;
 }
+
+/** A line of the identity form. */
+export type IdentityKey = Exclude<keyof IdentityDraft, 'gains'>;
 
 export interface ModelDraft {
 	/** Where the run's FRF comes from. */
@@ -284,10 +290,10 @@ export function seconds(s: number): string {
  * How long the drive plays before the test's own schedule, by the way the run starts. A check made a
  * moment before, at the end of the last test, stands for the burst and plays nothing.
  */
-export function timeRows(t: ModelTimes): { id: string; label: string; burst: string; without: string }[] {
+export function timeRows(t: ModelTimes): { id: string; label: string; /** What the drives play. */ plays: string; burst: string; without: string }[] {
 	return [
-		{ id: 'identify', label: 'Identifies for itself, or Compare', burst: seconds(t.identification_s), without: seconds(t.identification_s) },
-		{ id: 'model', label: 'Starts from the model', burst: seconds(t.check_burst_s), without: seconds(0) }
+		{ id: 'identify', label: 'Identifies for itself, or Compare', plays: 'The identification', burst: seconds(t.identification_s), without: seconds(t.identification_s) },
+		{ id: 'model', label: 'Starts from the model', plays: 'A check burst', burst: seconds(t.check_burst_s), without: seconds(0) }
 	];
 }
 
@@ -302,10 +308,10 @@ export type Mark = 'pass' | 'warn' | 'fail' | 'unknown' | 'compared';
 /** Each verdict by its own word and its own shape; color only follows. */
 export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark; next: string }> = {
 	current: { word: 'Current', mark: 'pass', next: "The response is the model's." },
-	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, or a gauge could not be judged. The run keeps the setup's schedule." },
+	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, a resonance moved, or a gauge could not be judged. The run keeps the setup's schedule." },
 	changed: { word: 'Changed', mark: 'fail', next: 'Over the upper gate, or a resonance came or went. The run holds.' },
 	not_judged_setup: { word: 'Not Judged (Setup)', mark: 'unknown', next: 'The input or the setup is at fault, so nothing is said of the article. Correct it and check again.' },
-	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell. Compare, or the run\'s own identification, are the ways on.' },
+	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'Noise alone could make what the burst read, or it was too short to tell. Compare, or the run\'s own identification, are the ways on.' },
 	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is given no verdict." }
 };
 
@@ -340,8 +346,47 @@ export function levelsWords(p: Pick<MimoModelPreview, 'levels' | 'level'>): stri
 	return p.levels.length === 1 ? levelWords(p) : `${db.join(', ')} dB. ${levelWords(p)}`;
 }
 
+/** The resonance that moved and decided the verdict, by its number and its shift. */
+const movedWords = (r: NonNullable<ModelDecided['resonance']>): string => `resonance ${r.mode} moved ${signed(r.shift_percent, 2)}%, from ${hz(r.f_before_hz)} to ${hz(r.f_after_hz)} Hz`;
+
+const listed = (v: string[]) => (v.length < 2 ? (v[0] ?? '') : `${v.slice(0, -1).join(', ')} and ${v[v.length - 1]}`);
+/** How many bands are named one by one. */
+const NAMED = 3;
+
+/** The bands a check could not judge, and why, as a clause; empty when it judged them all. */
+export function bandsWords(bands: readonly ModelBandNotJudged[] | null | undefined): string {
+	const all = bands ?? [];
+	if (!all.length) return '';
+	const name = (some: readonly ModelBandNotJudged[]) => {
+		const at = some.map((b) => b.center_hz).sort((a, b) => a - b);
+		return at.length > NAMED ? `${at.length} bands from ${hz(at[0])} to ${hz(at[at.length - 1])} Hz` : `the ${listed(at.map(hz))} Hz ${at.length > 1 ? 'bands' : 'band'}`;
+	};
+	const whole = all.filter((b) => b.whole);
+	const rest = all.filter((b) => !b.whole);
+	const unique = (v: number[]) => [...new Set(v)].sort((a, b) => a - b).map(String);
+	const channels = unique(rest.flatMap((b) => b.gauges ?? []));
+	const said = [whole.length ? name(whole) : '', rest.length ? `${name(rest)} of ${channels.length > 1 ? 'channels' : 'channel'} ${listed(channels)}` : ''].filter(Boolean).join(', and ');
+	const modes = unique(all.flatMap((b) => b.modes ?? []));
+	const them = all.length > 1 ? 'them' : 'it';
+	return `${said} could not be judged: noise alone could make ${them}${modes.length ? `, and ${modes.length > 1 ? 'resonances' : 'resonance'} ${listed(modes)} ${modes.length > 1 ? 'are' : 'is'} in ${them}` : ''}`;
+}
+
+/** What gives a verdict where noise left none. A check burst's length is the service's. */
+export function toJudge(c: Pick<MimoModelCheck, 'verdict' | 'reading'>, mode: MimoModelMode): string | null {
+	if (c.verdict !== 'not_judged_burst' || !c.reading?.bands_not_judged?.length) return null;
+	return mode === 'compare'
+		? "More averages or more level in this setup's identification gives a verdict there."
+		: "More level gives a verdict there, where the setup lets the check play louder. Or load the model in Compare, with more averages in this setup's identification.";
+}
+
 /** What a verdict was decided on besides its number, for the end of a clause. */
 function besides(d: ModelDecided): string {
+	const aside = bandsWords(d.bands_not_judged);
+	return `${decidedBy(d)}${aside && `; ${aside}`}`;
+}
+
+function decidedBy(d: ModelDecided): string {
+	if (d.by === 'resonance_moved') return `, and ${d.resonance ? movedWords(d.resonance) : 'a resonance moved'}, so it does not read Current`;
 	if (d.by === 'resonance') return ', and a resonance came or went, which reads Changed at any difference';
 	return d.by === 'gauge_not_judged' ? ', and a gauge could not be judged, so it does not read Current' : '';
 }
@@ -470,10 +515,12 @@ export function burstsWords(b: ModelStatus['bursts']): string {
 const GAUGE_JUDGED = 0.5;
 
 /** One gauge of a check by its mark and word, beside how far off it reads. */
-export function gaugeReadingWords(g: MimoModelGaugeReading, gates: MimoModelCheck['gates']): { mark: Mark; word: string } {
+export function gaugeReadingWords(g: MimoModelGaugeReading, gates: MimoModelCheck['gates'], r?: Pick<MimoModelReading, 'gauges_not_judged' | 'bands_not_judged'> | null): { mark: Mark; word: string } {
 	if (g.changed) return g.worst && g.worst.value > gates.changed_above ? { mark: 'fail', word: 'Over the upper gate' } : { mark: 'warn', word: 'Between the gates' };
 	if (g.judged < GAUGE_JUDGED) return { mark: 'unknown', word: `Not judged: ${Math.round(g.judged * 100)}% of the lines` };
-	return { mark: 'pass', word: 'Under the lower gate' };
+	if (r?.gauges_not_judged?.includes(g.channel)) return { mark: 'unknown', word: 'Not judged: noise alone could make most of its bands' };
+	const aside = r?.bands_not_judged?.some((b) => b.gauges?.includes(g.channel));
+	return { mark: 'pass', word: aside ? 'Under the lower gate in the bands judged' : 'Under the lower gate' };
 }
 
 /** The gauge that reads the most by itself. */
@@ -612,10 +659,26 @@ export function rateWords(differences: MimoModelIdentityItem[] | undefined): str
 	return d ? `The model was measured at ${d.model} and this test samples at ${d.test}. The response can read differently for that alone, with nothing touched. Sample at the model's rate to compare like with like.` : null;
 }
 
-/** The level read, of those stored. */
+/** What an abrupt step means for whoever uses the model, as `core.article_model_reading.ABRUPT` says it on the model's own page. */
+export const ABRUPT_WORDS = 'The response jumped between levels here. Do not rely on the model between this level and the one below it, or above it, until what changed is known.';
+export const jumpedTitle = (n: number): string => (n === 1 ? 'The Response Jumped at One Level' : `The Response Jumped at ${n} Levels`);
+/** How a closing survey read when the model was stored, as `core.article_model_reading.CLOSING` says it. */
+export const CLOSING_SAID: Record<NonNullable<ModelClimb['closing']>['state'], { word: string; mark: Mark | 'returning'; message: string }> = {
+	unchanged: { word: 'Unchanged by This Run', mark: 'pass', message: 'The closing survey matched the opening one.' },
+	not_back: { word: 'Not Back Within the Time Allowed', mark: 'returning', message: 'No closing survey matched the opening one within the time or the exposure allowed. That does not say whether the article will come back.' },
+	different: { word: 'Different at the End of the Run', mark: 'warn', message: 'The closing surveys did not match the opening one and did not see it coming back. A low-level survey later will show whether it recovers.' },
+	not_judged: { word: 'Not Judged', mark: 'unknown', message: 'The closing survey could not be compared with the opening one.' }
+};
+
+/** The level a check compares with, where it is not the level read. */
+export function checkedWords(l: ModelStatus['level']): string | null {
+	return l.checked === undefined || l.checked === l.index ? null : `Level ${l.checked}, the model's survey. A louder level is measured with a drive shaped to the article, which reads a narrow resonance otherwise.`;
+}
+
+/** The level read, of those stored, by the model's own number, counted from 0 as its page and Model Finder count. */
 export function levelWords(m: Pick<ModelStatus, 'level'>): string {
 	const l = m.level;
-	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;
+	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`} of the ${l.of} stored`;
 	return `${of}, ${signed(l.overall_db, 1)} dB from the model's own reference`;
 }
 
@@ -776,7 +839,9 @@ export function deciding(c: MimoModelCheck): (ModelDecided & { of: string }) | n
 /** That number for a line with no room for more than what decided. */
 export function shortWords(d: ModelDecided): string {
 	const at = `${change(d.value)}${d.channel === null ? '' : ` on channel ${d.channel}`}`;
-	return d.by === 'resonance' ? `A resonance came or went, ${at}` : d.by === 'gauge_not_judged' ? `${at}, a gauge not judged` : at;
+	const aside = d.bands_not_judged?.length ? `, ${d.bands_not_judged.length === 1 ? `the ${hz(d.bands_not_judged[0].center_hz)} Hz band` : `${d.bands_not_judged.length} bands`} not judged` : '';
+	if (d.by === 'resonance_moved') return `${at}, ${d.resonance ? `resonance ${d.resonance.mode} moved ${signed(d.resonance.shift_percent, 2)}%` : 'a resonance moved'}${aside}`;
+	return `${d.by === 'resonance' ? `A resonance came or went, ${at}` : d.by === 'gauge_not_judged' ? `${at}, a gauge not judged` : at}${aside}`;
 }
 
 /** Where the number a person signs for stands against the gates. */

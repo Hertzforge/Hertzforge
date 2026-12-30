@@ -45,7 +45,7 @@ SAVED_KINDS = ('geometry', 'time_history', 'spectrum', 'frf', 'psd', 'coherence'
                'shock_specification', 'sine_target', 'sine_level', 'shape_set',
                'channel_table', 'report', 'photos', 'matched_modes',
                'sine_sweep_specification', 'sine_level_set', 'predictions',
-               'run_log_extract', 'element_shape_set')
+               'run_log_extract', 'element_shape_set', 'element_stress', 'stress_comparison')
 
 NATIVE = Option('hforge', 'Hertzforge object (.hforge)')
 
@@ -70,7 +70,7 @@ OBJECT = Param('object', 'Object', 'enum', options_from='objects:' + '|'.join(SA
 FORMAT = Param('format', 'Format', 'enum', default='hforge', options=_formats())
 WRITTEN_ON = Param('geometry', 'Geometry an Exodus file\'s results are on (blank: none)', 'enum',
                    default='', options_from='objects:geometry')
-PATH = Param('path', 'Path on the service\'s machine', 'string', default='')
+PATH = Param('path', 'Path on the service\'s machine', 'string', default='', path=True)
 CREATOR = Param('creator', 'Creator, for ESCDF (blank: the login name)', 'string',
                 default='')
 #: the units a foreign format is written in: the window's display unit
@@ -78,7 +78,7 @@ CREATOR = Param('creator', 'Creator, for ESCDF (blank: the login name)', 'string
 WRITTEN_IN = Param('units', 'Units', 'enum', default='display', options=(
     Option('display', 'The display unit system'), Option('si', 'SI, as stored')))
 
-RUN = Param('path', 'Rattlesnake run (.nc4)', 'string', default='')
+RUN = Param('path', 'Rattlesnake run (.nc4)', 'string', default='', path=True)
 START = Param('start', 'Start (0: the run\'s start)', 'number', default=0.0, min=0.0,
               step=0.1, unit='s')
 STOP = Param('stop', 'Stop (0: the run\'s end)', 'number', default=0.0, min=0.0, step=0.1,
@@ -90,9 +90,9 @@ CHANNELS = Param('channels', 'Channels (coordinates or rows from 1; blank: all)'
 PREVIEWED = Param('record', 'Preview channel', 'integer', default=1, min=1, step=1)
 STREAM = Param('stream', 'Stream (0: the largest)', 'integer', default=0, min=0, step=1)
 TARGET = Param('target', 'Copy (blank: named for the window, beside the run)', 'string',
-               default='')
+               default='', path=True)
 
-TEXT = Param('path', 'Text file', 'string', default='')
+TEXT = Param('path', 'Text file', 'string', default='', path=True)
 DELIMITER = Param('delimiter', 'Delimiter', 'enum', default='found', options=(
     Option('found', 'As found'), Option('tab', 'Tab'), Option('semicolon', 'Semicolon'),
     Option('comma', 'Comma'), Option('pipe', 'Pipe'), Option('spaces', 'Spaces')))
@@ -232,8 +232,8 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
             can = ', '.join([NATIVE.label, *(e.description for e in available)])
             raise refused(f'{name} cannot be written as {labels[chosen]}; it can be '
                           f'written as {can}')
-        if exporter.suffix and not path.endswith(exporter.suffix) and not (
-                chosen == 'escdf' and path.endswith(SUFFIXES)):
+        if exporter.suffix and not path.lower().endswith(exporter.suffix) and not (
+                chosen == 'escdf' and path.lower().endswith(SUFFIXES)):
             path += exporter.suffix
         extras: dict[str, Any] = {}
         if chosen == 'exodus' and kind_of(obj) != 'geometry':
@@ -277,12 +277,13 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
 def _run(given: str) -> tuple[str, dict[str, Any]]:
     """A Rattlesnake run's path and its `stream_summary`, refused when it
     is not a run or holds no streamed time data."""
-    from hertzforge.io import rattlesnake
+    from hertzforge.io import apart, rattlesnake
 
     path = _file(given, 'A Rattlesnake run')
     base = os.path.basename(path)
-    if not rattlesnake.sniff(path):
-        raise refused(f'{base} is not a Rattlesnake run')
+    with apart.one_try():
+        if not rattlesnake.sniff(path):
+            raise refused(str(apart.unfinished(path) or f'{base} is not a Rattlesnake run'))
     summary = rattlesnake.stream_summary(path)
     if not summary['streams']:
         raise refused(f'{base} holds no streamed time data')

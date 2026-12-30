@@ -5,8 +5,10 @@
 	 * another object or a part, clicking away or an edit drawing the model again opens where
 	 * they left it. `radius` is the model's size then; a model grown or shrunk past a quarter (a
 	 * block's widths typed, a larger geometry picked) is fitted again (Brandon, 2026-11-10).
+	 * `aspect` is the pane's width to height then: the camera steps back or in for a pane of
+	 * another shape, which would otherwise cut off a long model fitted in a wide one.
 	 */
-	let kept: { position: number[]; target: number[]; up: number[]; radius: number } | null = null;
+	let kept: { position: number[]; target: number[]; up: number[]; radius: number; aspect: number } | null = null;
 	/**
 	 * Whether the person paused the animation. A view is drawn again whenever what it shows
 	 * changes (the frequency line dragged beside it, another object picked), and a shape paused
@@ -84,21 +86,23 @@
 	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 	import { fixedWideLines, wideLines } from './wideLines';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import { ratioRgb, ratioSteps, ratioTicks } from './scales';
 	import { along, labeledEdges, niceTicks, type Point } from './axes';
 	import { colormap, colormapBytes, colormapGradient } from './colormap';
 	import { coincidentGroups, nodeCaption } from './coincident';
 	import { playheadGroup, playheads } from './cursor';
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
 	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
+	import { drawnOn, legendBox } from './legendStrip';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
-	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
+	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface, statedUnit } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber, counted } from './format';
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
 	import { sphereSprite } from './sphere';
 	import { shapeDots, splitOnFaces } from './edges';
-	import { homeFit, homePose as poseOf } from './fit';
+	import { homeFit, homePose as poseOf, keptDistance } from './fit';
 	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
 
 	interface Props {
@@ -337,6 +341,9 @@
 
 	let canvasHost: HTMLDivElement;
 	let triad: SVGSVGElement;
+	/** The tools over the drawing: on a narrow pane they take more than a row, and the drawing starts under them. */
+	let toolsHeight = $state(0);
+	const ONE_ROW = 60;
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
 	let axesSvg: SVGSVGElement;
 
@@ -359,7 +366,9 @@
 	let colored = $state(true);
 	/** Elements colored by strain or stress (`view.element_values`): with the colormap on, they color the elements named and the rest of the surface is gray. */
 	const stress = $derived(view.element_values && chosenColors ? { ...chosenColors, triangles: view.element_values.triangles, owner: view.element_values.owner } : view.element_values);
-	const stressShown = $derived(colored && !!stress?.triangles.length && !colors);
+	/** Elements each held at one value's color (`view.element_map`), drawn as the stress is. */
+	const map = $derived(view.element_map);
+	const stressShown = $derived(colored && !!(stress ?? map)?.triangles.length && !colors);
 	/** The labeled axes about the model (the Plot axes): a box at the model's bounds, one edge per
 	 * axis ticked with values and titled with the unit. */
 	let bounds = $state(false);
@@ -368,6 +377,8 @@
 	let dofLabels = $state(readDofLabels());
 	/** A recording's frames carry the DOF labels drawn into them (`recordSetup`). */
 	let recordLabels = false;
+	/** The pixels under the model kept for the legend of a recorded map, 0 when the model leaves it room; null before the first frame says which. */
+	let legendStrip: number | null = null;
 	function readDofLabels(): boolean {
 		try {
 			return localStorage.getItem(LABELS_KEY) === '1';
@@ -547,7 +558,7 @@
 	/** Display scaling of the model unit: meters shown as millimeters below one meter. */
 	const display = $derived.by(() => {
 		if (view.unit === 'm' && peak < 1) return { factor: 1000, unit: 'mm' };
-		return { factor: 1, unit: view.unit };
+		return { factor: 1, unit: statedUnit(view.unit) };
 	});
 	/** The slider's top as the peak deflection there, in the display units. */
 	const topPeak = $derived(amplitudeMax * perAmplitude * display.factor);
@@ -897,6 +908,23 @@
 		showSample(Math.floor(position));
 	}
 
+	/** Color each face of a map (`element_map`) by its element's value: on the ratio scale with a tolerance, else on the colormap from 0. One that was not judged keeps the model's gray. */
+	function paintMap() {
+		if (!map || !stressColor) return;
+		const out = stressColor.array as Float32Array;
+		const rgb: [number, number, number] = [0, 0, 0];
+		for (let f = 0; f < map.owner.length; f++) {
+			const value = map.values[map.owner[f]];
+			const step = map.tolerance_db ? ratioRgb(value, map.tolerance_db) : null;
+			if (step) for (let c = 0; c < 3; c++) rgb[c] = step[c] / 255;
+			else if (map.tolerance_db || Number.isNaN(value)) rgb.fill(REST_GRAY);
+			else colormap(scaleAt(value, map.max, false), rgb);
+			for (let v = 0; v < 9; v++) out[9 * f + v] = srgbToLinear(rgb[v % 3]);
+		}
+		stressColor.needsUpdate = true;
+		dirty = true;
+	}
+
 	/** Write sample k's offsets and the moved nodes' colors. */
 	function showSample(k: number) {
 		if (!motion) return;
@@ -961,6 +989,8 @@
 	const centre = new Vector3();
 	/** The model's size as this view framed it, kept with its camera. */
 	let framedRadius = 0;
+	/** The pane's width to height when it last had a size; a pane being hidden or taken down has none. */
+	let paneAspect = 0;
 
 	function init() {
 		try {
@@ -1038,7 +1068,7 @@
 		// the faces a little back, so the elements' edges drawn on them win the depth test
 		surface = new Mesh(
 			geometry,
-			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), true)
+			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: map ? 2 : 1, polygonOffsetUnits: map ? 2 : 1 }), true)
 		);
 		surface.frustumCulled = false;
 		scene.add(surface);
@@ -1312,9 +1342,10 @@
 			coloredLines.frustumCulled = false;
 			scene.add(coloredLines);
 		}
-		if (stress?.triangles.length) {
+		const flat = stress ?? map;
+		if (flat?.triangles.length) {
 			// each face its element's color: every corner its own vertex, riding its node's offset
-			const { triangles } = stress;
+			const { triangles } = flat;
 			const xyz = new Float32Array(3 * triangles.length);
 			for (let v = 0; v < triangles.length; v++) xyz.set(view.nodes.subarray(3 * triangles[v], 3 * triangles[v] + 3), 3 * v);
 			const g = new BufferGeometry();
@@ -1329,13 +1360,19 @@
 			stressMesh = new Mesh(
 				g,
 				displaced(
-					new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+					map
+						? // a map is read against its legend, so no light changes its colors; the elements' edges, in front of it, show the shape
+							new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+						: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
 				)
 			);
 			stressMesh.frustumCulled = false;
 			scene.add(stressMesh);
-			stressTensors = new Float32Array(stress.elements * COMPONENTS);
-			stressValues = new Float32Array(stress.elements);
+			if (stress) {
+				stressTensors = new Float32Array(stress.elements * COMPONENTS);
+				stressValues = new Float32Array(stress.elements);
+			}
+			paintMap();
 		}
 		const selectable = view.mark_sets?.find((set) => set.clicks);
 		if (selectable?.faces) {
@@ -1386,6 +1423,12 @@
 			camera.position.fromArray(pose.position);
 			camera.up.fromArray(pose.up);
 			controls.target.fromArray(pose.target);
+			if (pose.aspect && paneAspect) {
+				const back = camera.position.clone().sub(controls.target);
+				const dir = back.clone().normalize();
+				back.setLength(keptDistance(back.length(), view.home, fitBox, centre, dir, camera.up, camera.fov, pose.aspect, paneAspect));
+				camera.position.copy(controls.target).add(back);
+			}
 			// the camera kept from the last view may stand farther off than this one's own
 			// depth reaches: the model must not fall past the far plane
 			const reach = camera.position.distanceTo(centre) + Math.max(sphere.radius, 1e-6);
@@ -1415,6 +1458,7 @@
 		if (!renderer) return;
 		const w = Math.max(1, canvasHost.clientWidth);
 		const h = Math.max(1, canvasHost.clientHeight);
+		if (canvasHost.clientWidth && canvasHost.clientHeight) paneAspect = w / h;
 		renderer.setSize(w, h, false);
 		renderer.domElement.style.width = '100%';
 		renderer.domElement.style.height = '100%';
@@ -1514,7 +1558,7 @@
 		}
 		corner.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).project(camera);
 		const centre = onPicture();
-		const unit = view.unit === 'undefined' ? '' : ` ${view.unit}`;
+		const unit = statedUnit(view.unit) && ` ${view.unit}`;
 		// a label `by` pixels out from `p`, kept on the canvas by its anchor and its width (about 6.5 px a character)
 		const at = (p: Point, out: Point, by: number, anchor: string, text: string) => {
 			const half = 3.3 * text.length;
@@ -1632,6 +1676,7 @@
 		if (!renderer) throw new Error('the 3-D view is not drawn yet');
 		playing = false;
 		recordLabels = !!o.labels;
+		legendStrip = null;
 		resizeObs?.disconnect();
 		renderer.setPixelRatio(1);
 		renderer.setSize(o.width, o.height, false);
@@ -1666,18 +1711,21 @@
 		const labels = view.arrows?.labels;
 		const writeLabels = recordLabels && !!labelAt && !!labels?.length;
 		// the legend of an element coloring belongs in the frame: without it the colors read as nothing
-		const writeLegend = stressShown && !!stress;
+		const writeLegend = stressShown;
 		if (!writeLabels && !writeLegend) return renderer.domElement.toDataURL('image/png');
 		// the labels and the legend are written over the canvas in the pane, so a frame draws them
 		// in itself, as the pane writes them: bold, in the text color, edged in the background's
 		const picture = renderer.domElement;
+		const css = getComputedStyle(canvasHost);
+		const size = Math.max(11, Math.round((picture.height + (legendStrip ?? 0)) / 60));
+		if (map && writeLegend && legendStrip === null) legendStrip = standClear(size, css.fontFamily);
 		const out = document.createElement('canvas');
 		out.width = picture.width;
-		out.height = picture.height;
+		out.height = picture.height + (legendStrip ?? 0);
 		const g = out.getContext('2d')!;
+		g.fillStyle = plotBackground(picture);
+		g.fillRect(0, 0, out.width, out.height);
 		g.drawImage(picture, 0, 0);
-		const css = getComputedStyle(canvasHost);
-		const size = Math.max(11, Math.round(out.height / 60));
 		const ink = css.getPropertyValue('--text-1').trim() || css.color;
 		g.lineJoin = 'round';
 		g.lineWidth = Math.max(3, size / 4);
@@ -1687,13 +1735,43 @@
 			g.font = `600 ${size}px ${css.fontFamily}`;
 			g.textAlign = 'center';
 			g.textBaseline = 'middle';
-			for (const { x, y, text } of labelPlaces(labelAt!, labels!, toScreen, out.width, out.height)) {
+			for (const { x, y, text } of labelPlaces(labelAt!, labels!, toScreen, picture.width, picture.height)) {
 				g.strokeText(text, x, y);
 				g.fillText(text, x, y);
 			}
 		}
 		if (writeLegend) drawLegend(g, size, css.fontFamily, out.height, ink);
 		return out.toDataURL('image/png');
+	}
+
+	/**
+	 * Draw the model of a map again above a strip that holds its legend, when it is drawn where the
+	 * legend goes; the strip's height, or 0 when the model is clear of it or the picture is too
+	 * short to give up a strip. A map stands still, so one frame says it for all of them.
+	 */
+	function standClear(size: number, family: string): number {
+		if (!renderer) return 0;
+		const picture = renderer.domElement;
+		const probe = document.createElement('canvas');
+		const g = probe.getContext('2d')!;
+		g.font = `600 ${size}px ${family}`;
+		const lines = [legendTitle, ...(map?.scores ?? [])];
+		const box = legendBox(size, lines.length, Math.max(...lines.map((text) => g.measureText(text).width)));
+		if (box.height > picture.height / 2) return 0;
+		const across = Math.min(box.width, picture.width);
+		probe.width = across;
+		probe.height = box.height + 1;
+		// a row of the bare background under the part of the picture, to compare it with
+		g.fillStyle = plotBackground(picture);
+		g.fillRect(0, 0, across, box.height + 1);
+		g.drawImage(picture, 0, picture.height - box.height, across, box.height, 0, 0, across, box.height);
+		if (!drawnOn(g.getImageData(0, 0, across, box.height).data, g.getImageData(0, box.height, 1, 1).data)) return 0;
+		renderer.setSize(picture.width, picture.height - box.height, false);
+		camera.aspect = picture.width / picture.height;
+		camera.updateProjectionMatrix();
+		resetView();
+		renderer.render(scene, camera);
+		return box.height;
 	}
 
 	/**
@@ -1709,10 +1787,17 @@
 		g.textBaseline = 'alphabetic';
 		g.font = `600 ${size}px ${family}`;
 		g.textAlign = 'left';
-		g.strokeText(legendTitle, left, top - 0.4 * size);
-		g.fillText(legendTitle, left, top - 0.4 * size);
+		[legendTitle, ...(map?.scores ?? []).toReversed()].forEach((text, i) => {
+			const y = top - 0.4 * size - i * 1.4 * size;
+			g.strokeText(text, left, y);
+			g.fillText(text, left, y);
+		});
 		const rgb: [number, number, number] = [0, 0, 0];
-		const steps = 128;
+		const steps = map?.tolerance_db ? 0 : 128;
+		for (const { color, from, to } of map?.tolerance_db ? ratioSteps() : []) {
+			g.fillStyle = color;
+			g.fillRect(left + from * width, top, (to - from) * width, bar);
+		}
 		for (let i = 0; i < steps; i++) {
 			colormap((i + 0.5) / steps, rgb);
 			g.fillStyle = `rgb(${Math.round(rgb[0] * 255)} ${Math.round(rgb[1] * 255)} ${Math.round(rgb[2] * 255)})`;
@@ -1720,9 +1805,9 @@
 		}
 		g.fillStyle = ink;
 		g.font = `500 ${Math.round(0.9 * size)}px ${family}`;
-		legendTicks.forEach((text, i) => {
-			g.textAlign = i === 0 ? 'left' : i === legendTicks.length - 1 ? 'right' : 'center';
-			const x = left + (i * width) / (legendTicks.length - 1);
+		legendTicks.forEach(({ text, at }) => {
+			g.textAlign = at === 0 ? 'left' : at === 1 ? 'right' : 'center';
+			const x = left + at * width;
 			g.strokeText(text, x, bottom);
 			g.fillText(text, x, bottom);
 		});
@@ -1770,6 +1855,8 @@
 	$effect(() => {
 		void theme.version;
 		applyTheme();
+		// the colormap starts further in on the dark theme
+		paintMap();
 	});
 
 	$effect(() => {
@@ -1835,7 +1922,7 @@
 		cancelAnimationFrame(raf);
 		resizeObs?.disconnect();
 		if (!renderer) return;
-		kept = { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray(), radius: framedRadius };
+		kept = { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray(), radius: framedRadius, aspect: paneAspect || (kept?.aspect ?? 0) };
 		handles?.detach();
 		handles?.getHelper().removeFromParent();
 		handles?.dispose();
@@ -2091,25 +2178,39 @@
 	}
 
 	const legendTitle = $derived(
-		stressShown && stress
+		stressShown && map
+			? `${map.label} (${map.unit})${map.stated ? ', stated scale' : ''}`
+			: stressShown && stress
 			? `${stress.label}${stress.unit ? ` (${stress.unit})` : ''}${stress.stated ? ', stated scale' : ''}`
 			: motion
 				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
 				: view.true_shape
 					? `${view.true_shape.label} (${view.true_shape.unit})`
-					: `Displacement (${display.unit})`
+					: `Displacement${display.unit ? ` (${display.unit})` : ''}`
 	);
 
-	const legendTicks = $derived(
-		stressShown && stress
-			? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar)).map((v) => formatNumber(v, 3))
-			: [0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor, 3))
+	/** The legend's numbers, each at its place along the bar, 0 to 1. */
+	const legendTicks = $derived.by(() => {
+		if (stressShown && map?.tolerance_db) return ratioTicks(map.tolerance_db).map(({ value, at }) => ({ text: formatNumber(value, 3), at }));
+		const values =
+			stressShown && map
+				? legendValues(map.max, false)
+				: stressShown && stress
+					? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar))
+					: [0, 0.5, 1].map((t) => (motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor));
+		return values.map((v, i) => ({ text: formatNumber(v, 3), at: i / 2 }));
+	});
+	const legendBar = $derived(
+		stressShown && map?.tolerance_db
+			? `linear-gradient(to right, ${ratioSteps().map(({ color, from, to }) => `${color} ${100 * from}% ${100 * to}%`).join(', ')})`
+			: colormapGradient()
 	);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	class="shape3d"
+	style:--tools={toolsHeight > ONE_ROW ? `${toolsHeight + 8}px` : '0px'}
 	data-testid="view-shape3d"
 	tabindex="0"
 	role="group"
@@ -2178,7 +2279,7 @@
 		<div class="failure" role="alert">{failure}</div>
 	{/if}
 
-	<div class="top">
+	<div class="top" bind:clientHeight={toolsHeight}>
 		<div class="toolbar" role="toolbar" aria-label="Mode shape display">
 			{#if moves}
 			<button
@@ -2216,7 +2317,7 @@
 				<label class="scale" title="The slider's top: the peak deflection at its right end">
 					<span class="lbl">to</span>
 					<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
-					<span class="lbl">{display.unit}</span>
+					{#if display.unit}<span class="lbl">{display.unit}</span>{/if}
 				</label>
 			{/if}
 			{/if}
@@ -2236,8 +2337,8 @@
 				Ghost
 			</button>
 			{/if}
-			{#if moves}
-			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
+			{#if moves || map}
+			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={map ? `Color the elements by ${map.label}` : stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
 			{/if}
 			{#if stressShown && stress?.choices && onelementcolor}
 				<select class="field colorby" data-testid="shape3d-element-color" aria-label="Color the elements by" title="Color the elements by" value={stress.choice} onchange={(e) => onelementcolor(e.currentTarget.value)}>
@@ -2334,10 +2435,11 @@
 			</div>
 		{:else if (moves || stressShown) && colored}
 		<div class="legend" aria-label="Color legend">
+			{#each stressShown ? (map?.scores ?? []) : [] as line, i (i)}<div class="ltitle" data-testid="shape3d-legend-score">{line}</div>{/each}
 			<div class="ltitle" data-testid="shape3d-legend-title">{legendTitle}</div>
-			<div class="bar" style:background={colormapGradient()}></div>
-			<div class="ticks num" data-testid="shape3d-legend-ticks">
-				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
+			<div class="bar" data-testid="shape3d-legend-colors" style:background={legendBar}></div>
+			<div class="ticks num" class:placed={stressShown && !!map?.tolerance_db} data-testid="shape3d-legend-ticks">
+				{#each legendTicks as t, i (i)}<span style:left="{100 * t.at}%">{t.text}</span>{/each}
 			</div>
 			{#if stressShown && stress?.choices && onelementmax}
 				<label class="maxrow" title="The top of the color scale; blank for the largest value shown">
@@ -2400,7 +2502,7 @@
 
 	.canvas {
 		position: absolute;
-		inset: 0;
+		inset: var(--tools) 0 0;
 	}
 
 	.canvas :global(canvas) {
@@ -2540,6 +2642,8 @@
 		bottom: var(--sp-2);
 		left: var(--sp-3);
 		align-items: flex-end;
+		/* the key and the axes stay side by side however narrow the pane */
+		flex-wrap: nowrap;
 	}
 
 	.toolbar {
@@ -2683,7 +2787,8 @@
 	}
 
 	.legend {
-		width: 200px;
+		flex: 0 1 200px;
+		min-width: 0;
 		padding-bottom: 2px;
 	}
 
@@ -2712,6 +2817,17 @@
 		margin-top: 3px;
 		font-size: var(--text-2xs);
 		color: var(--text-2);
+	}
+
+	/* marks that are not evenly spaced (a ratio's tolerance) stand at their place along the bar */
+	.ticks.placed {
+		position: relative;
+		height: 1.4em;
+	}
+
+	.ticks.placed span {
+		position: absolute;
+		transform: translateX(-50%);
 	}
 
 	.maxrow {

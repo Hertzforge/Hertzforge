@@ -62,7 +62,7 @@
 							<td class="num">{pulseNumber(p.index)}</td>
 							<td>{ORIGIN[p.origin]}</td>
 							<td class="num r">{db(p.commanded_db)}{#if Math.abs(p.commanded_db - p.scheduled_db) > 0.05}<span class="sub"> of {db(p.scheduled_db)}</span>{/if}</td>
-							<td class="num r">{n(p.drive_vpk, 4, ' V pk')}{#if p.limit_scale < 1}<span class="sub"> scaled</span>{/if}</td>
+							<td class="num r">{n(p.drive_vpk, 4, ' V pk')}{#if p.limit_scale < 1}<span class="sub">{' scaled'}</span>{/if}</td>
 							<td class="num r">{n(p.peak_g, 4, ' g')}</td>
 							<td class="num r">{n(p.error_pct, 3, '%')}</td>
 							<td class="num r">{n(p.velocity_change_ips, 4, ' in/s')}</td>

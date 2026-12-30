@@ -884,23 +884,23 @@ pub mod builtin {
     const LAMBDA: ParamDecl = ParamDecl {
         key: "lambda_rel",
         label: "Regularization",
-        help: "Tikhonov regularization of the plant inverse on each line, relative to that \
+        help: "Tikhonov regularization of the system inverse on each line, relative to that \
                line's largest singular value. Larger is safer and less exact.",
         knob: number(1.0e-6, 1.0, 1.0e-6, 1.0e-3, ""),
     };
     const REFRESH: ParamDecl = ParamDecl {
         key: "refresh",
         label: "Refresh the model",
-        help: "After every pulse, move the plant model the least amount that makes it \
+        help: "After every pulse, move the system model the least amount that makes it \
                reproduce that pulse, blended by the refresh weight.",
         knob: Knob::Toggle(false),
     };
     const MODEL: ParamDecl = ParamDecl {
         key: "model",
         label: "Model",
-        help: "How the plant model follows a plant that changes with level: `frozen` keeps \
+        help: "How the system model follows a system that changes with level: `frozen` keeps \
                the identification; `secant` reproduces every pulse of the level being played; \
-               `track` fits the plant's modes once and re-fits their frequencies and damping \
+               `track` fits the system's modes once and re-fits their frequencies and damping \
                from every pulse, predicting each new level from the trend; `track_secant` is \
                `track` with the level's pulses reproduced on top.",
         knob: Knob::Choice {
@@ -912,7 +912,7 @@ pub mod builtin {
         key: "modes",
         label: "Modes",
         help: "Modes in the tracked model; zero counts the resonance peaks of the identified \
-               plant in the band.",
+               system in the band.",
         knob: Knob::Integer {
             unit: "",
             min: 0,
@@ -963,7 +963,7 @@ pub mod builtin {
         name: "inverse",
         version: "0.1.0",
         summary: "Drives every control's waveform through the regularized inverse of the \
-                  identified plant on each spectral line, then corrects the drives after every \
+                  identified system on each spectral line, then corrects the drives after every \
                   pulse from the waveform error, with a gain per line that is cut on a line \
                   whose error grew. Options refresh the model after each pulse and remove each \
                   control's best-fit delay before the error is formed.",
@@ -1054,7 +1054,7 @@ pub mod builtin {
         version: "0.1.0",
         summary: "Keeps a smooth real gain per control and shapes each control's target by its \
                   SRS ratio after every pulse, with a weight scheduled by level; the drives are \
-                  the regularized plant inverse applied to the shaped targets, so no waveform \
+                  the regularized system inverse applied to the shaped targets, so no waveform \
                   error is formed. Each control's delay is re-estimated from its response.",
         targets: &[TargetKind::Srs],
         params: &[
@@ -1169,7 +1169,7 @@ pub mod builtin {
         version: "0.1.0",
         summary: "Pairs each control with one drive and, after every pulse, scales that drive's \
                   spectrum by the smoothed ratio of wanted to measured magnitude at its control. \
-                  It uses no cross path of the plant, so on a coupled structure the pairs work \
+                  It uses no cross path of the system, so on a coupled structure the pairs work \
                   against each other.",
         targets: &[TargetKind::Waveform, TargetKind::Srs],
         params: &[

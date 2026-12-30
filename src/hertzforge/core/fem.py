@@ -3,7 +3,7 @@
 Hertzforge is an analysis toolset, and this module is the smallest
 modeling capability that produces something worth analyzing. It has
 three-dimensional two-node beams; flat-shell plates, as four-node
-rectangles (MITC4) and three-node triangles (MITC3); solids, as
+quads (MITC4) and three-node triangles (MITC3); solids, as
 eight-node hexahedra with incompatible modes, six-node wedges, and
 four- and ten-node tetrahedra; and lumped masses, discrete springs,
 rigid links and grounds. These are assembled into mass and stiffness matrices and
@@ -31,12 +31,15 @@ The triangle takes any flat shape. Every
 shell is flat, so a curved surface is a faceted one. A solid carries
 three translations per node and no rotations, and the linear wedge and
 tetrahedron lock in bending where the brick does not (`Solid`). The
+triangle locks in the same way when it is bent in its own plane, where
+the quad does not. The
 constraints are held degrees of freedom (`fixed`, `add_ground`) and
 rigid links, which the eigensolution eliminates exactly instead of
 approximating them with a stiff member (`constraint_transform`). There
-is no general multipoint constraint and no static solution; modes are
-the only result, and the strain and stress each mode puts in each solid
-element are read from them (`core.element_shapes`). Wiring a surface mesh's edges with `from_geometry`
+is no general multipoint constraint. The modes are the main result, and
+the strain and stress each mode puts in each solid element are read from
+them (`core.element_shapes`); the static deflection under unit forces is
+the other (`Model.static_deflections`). Wiring a surface mesh's edges with `from_geometry`
 makes a grillage of beams, not plates. That is a modeling choice with a
 known cost, not an approximation hidden inside an element: it shows the
 order of mode density and the mode families a shape has, and it is not
@@ -96,11 +99,12 @@ last four.
 6. Wilson, E. L., Taylor, R. L., Doherty, W. P., & Ghaboussi, J.
    (1973). Incompatible displacement models. In *Numerical and
    Computer Methods in Structural Mechanics*. Academic Press.
-   The bubble modes that let a trilinear brick bend.
+   The bubble modes that let a trilinear brick bend, and a bilinear
+   membrane in its own plane.
 7. Taylor, R. L., Beresford, P. J., & Wilson, E. L. (1976). A
    non-conforming element for stress analysis. *International Journal
    for Numerical Methods in Engineering*. Those
-   modes' strains from the centroid's Jacobian, so a distorted brick
+   modes' strains from the centroid's Jacobian, so a distorted element
    still passes the patch test.
 """
 
@@ -116,6 +120,7 @@ from typing import Any
 
 import numpy as np
 
+from .blas_pools import held
 from .data import direction_code
 from .geometry import ELEMENT_TYPES, Geometry
 from .progress import Ticker
@@ -180,6 +185,10 @@ def ground_axes(directions: Any) -> tuple[str, ...]:
 #: different questions, and only the energy asks the second.
 ZERO_ENERGY = 1e-12
 
+#: the same share, below which a rigid motion of a model on soft springs is
+#: solved apart by the iterative solver (`Model._iterative_modes`)
+SOFT_ENERGY = 1e-7
+
 #: How much of a mode's size an element may strain and the mode still be
 #: rigid: each element's energy against what it would hold moved by the
 #: mode's largest translation and rotation (`Model._strains_no_element`).
@@ -190,6 +199,47 @@ ZERO_ENERGY = 1e-12
 #: the element's own motion as the measure: a spring grounded at one end
 #: cancels nothing, so that trace read as 1.0, a full stretch.
 ZERO_ELEMENT_ENERGY = 1e-3
+
+#: The strain energy of the elements, each one's own rigid motion taken off
+#: first, over the same sum as `ZERO_ENERGY`: below the first of these a mode
+#: is rigid, and above the second it is not, whatever its neighbors.
+#: The products of a rigid motion with the stiffness leave a round-off of
+#: 1e-17 of the sum, and a sheet of solid elements 1/1000 as thick as it is
+#: wide bends with 5e-13 of it, so a first bending mode was given as 0 Hz.
+#: Without the rigid motion that round-off goes, and what is left is the
+#: trace of other modes the solver leaves in a rigid one: measured
+#: 2026-12-28, under 1e-20 as a rule, and up to 9e-17 where stiffnesses are
+#: far apart. A bending mode is 4e-15 at 1/3000 of the width and 5e-17 at
+#: 1/10,000, among the traces.
+RIGID_ENERGY = (1e-17, 1e-15)
+
+#: So a mode between the two is told by its frequency: a trace is at 1e-4 of
+#: the first elastic mode's or less, and a sheet's bending modes follow one
+#: another closely. The least share of the next mode's strain energy, for
+#: modes of one modal mass, that is a mode's own: a thousandth in frequency.
+NEXT_MODE_SHARE = 1e-6
+
+#: The dense solver's round-off is a share of the largest eigenvalue, 1e-16 of
+#: it, spread over every mode. The modes whose eigenvalues are within this many
+#: times that round-off may hold a part in 1e6 of one another, and are looked
+#: at again through the elements (`Model._separated`). In a sheet of solids
+#: 1/3000 as thick as it is wide the round-off is larger than the first
+#: bending eigenvalue itself (2026-12-29).
+MIXING_REACH = 1e6
+
+#: a part in 1e6 of a mode, squared, is what it leaves of its energy in
+#: another: the least share of the highest of those modes' that is a mode's own
+MIXING_TRACE = 1e-11
+
+#: the share of one mode in another past which the two are separated again
+MIXED_MODES = 1e-4
+
+#: The least share of its terms an element's strain energy may be, its rigid
+#: motion taken off, and still have digits: the terms are right to 1e-16, so
+#: the energy is within a percent here. Bricks 1250 times as wide as they are
+#: thick bend with 2e-13 and give the frequency to 1e-4; at 3750 times it is
+#: 2e-15, and some of the bending modes were read as 0 Hz (2026-12-29).
+RESOLVED_ENERGY = 1e-14
 
 #: how small one kind of a mode's motion is, against the other across the
 #: model's reach, to be the solver's trace rather than motion
@@ -279,11 +329,23 @@ SPARSE_EIGENSOLVER = 'block'
 #: twelve, 6 ms for forty-eight), while the Krylov dimension it needs
 #: to converge grows only slowly with the width (120 vectors at 8, 144
 #: at 12, 176 at 16, 288 at 32, for 32 modes of the same model); the
-#: product is flat from 8 to 16 and twelve is taken. The width must
-#: cover the multiplicity of a repeated eigenvalue, the six rigid modes
-#: of a free-free model above all, and a model asked for fewer modes
-#: than this still gets a block this wide.
+#: product is flat from 8 to 16 and twelve is taken. A run finds no more
+#: copies of a repeated eigenvalue than its block is wide, but for what
+#: round-off adds: twelve covers the six rigid modes of a free-free
+#: model, and a model with more copies is run again wider
+#: (`nearest_modes`). A model asked for fewer modes than this still gets
+#: a block this wide.
 LANCZOS_BLOCK = 12
+#: eigenvalues are one group, for the check that a block was wide enough
+#: for its copies, when their distances from the shift are within this
+#: share of each other. Modes that differ by less than a run's residual
+#: act as copies in it, and a run may stop at its floor with 1e-4
+#: (a hundred times `LANCZOS_RESIDUAL`); ten times that takes in every
+#: such group, and a group taken in without need costs one more run.
+SAME_EIGENVALUE = 1e-3
+#: a mode this near the frequency limit, as a share of the eigenvalue, is
+#: on it: a factorization may count it on either side
+ON_THE_LIMIT = 1e-6
 #: the block Lanczos stops when every mode asked for has a residual of
 #: the shift-inverted operator, |A x - theta x|_M / theta, below this,
 #: or when a step no longer halves the worst once it is under a
@@ -597,7 +659,7 @@ class Section:
         iy = (width * height ** 3 - inner_w * inner_h ** 3) / 12.0
         iz = (width ** 3 * height - inner_w ** 3 * inner_h) / 12.0
         # Bredt's thin-wall formula, J = 4 A_m^2 t / s: A_m the area inside
-        # the wall's centreline, s that centreline's length
+        # the wall's centerline, s that centerline's length
         mean_w, mean_h = width - wall, height - wall
         j = 4.0 * (mean_w * mean_h) ** 2 * wall / (2.0 * (mean_w + mean_h))
         return cls(name, area, iy, iz, j, 'rectangular tube',
@@ -850,7 +912,8 @@ class Beam:
 class Plate:
     """One four-node plate-bending element.
 
-    A flat shell: plane-stress membrane action in its own plane and
+    A flat shell: plane-stress membrane action in its own plane, with
+    incompatible modes so it bends there as a beam does, and
     Mindlin bending out of it, with the transverse shear tied at the edge
     midpoints (MITC4, in its covariant form). The tying is necessary. A
     plain bilinear Mindlin element locks in shear as the plate gets thin,
@@ -888,6 +951,11 @@ class Triangle:
     linear triangle from locking in shear as the plate gets thin; a plain
     linear Mindlin triangle locks badly. Any flat triangle is a valid
     element, and only a degenerate one (zero area) is refused.
+
+    Bent in its own plane it is far stiffer than the quad on a coarse mesh:
+    its membrane strain is constant, and a cantilever one cell
+    deep and six long deflects 3 % of what it should. Use quads there, or many
+    triangles through the depth.
 
     Nodes run around the perimeter, counterclockwise about the normal the
     element takes as its own +z. The thickness is in meters.
@@ -1054,6 +1122,14 @@ def connected_pieces(neighbors: dict[int, set[int]]) -> list[list[int]]:
     return sorted(found, key=len, reverse=True)
 
 
+def _not_factored(stiffness: Any, mass: Any, failure: RuntimeError) -> ValueError:
+    """The refusal of a model the sparse solver could not factor."""
+    empty = int(np.count_nonzero((mass.diagonal() <= 0.0) & (stiffness.diagonal() <= 0.0)))
+    cause = (f'degrees of freedom with neither mass nor stiffness ({empty} of them)' if empty
+             else 'a part nothing holds together, or solid elements too thin for their width')
+    return ValueError(f'the model could not be factored: {cause}: {failure}')
+
+
 def polish_modes(stiffness: Any, mass: Any, sigma: float, vectors: np.ndarray,
                  wanted: int, factor: Any = None, ticker: Any = None
                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1131,6 +1207,14 @@ def polish_modes(stiffness: Any, mass: Any, sigma: float, vectors: np.ndarray,
     return eigenvalues[order], vectors[:, order], residuals[order]
 
 
+def _largest_group(distances: np.ndarray) -> int:
+    """The most of these distances from the shift that lie within
+    `SAME_EIGENVALUE` of one another."""
+    distances = np.sort(np.abs(distances))
+    ends = np.searchsorted(distances, distances * (1.0 + SAME_EIGENVALUE), side='right')
+    return int((ends - np.arange(len(distances))).max())
+
+
 def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: int,
                   solve: Callable[[np.ndarray], np.ndarray] | None = None,
                   ticker: Any = None) -> tuple[np.ndarray, np.ndarray]:
@@ -1139,7 +1223,18 @@ def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: i
     (K - sigma M): by block Lanczos (`block_lanczos_modes`), and by
     ARPACK (`scipy.sparse.linalg.eigsh`) when the block basis does not
     converge, with a warning, so a model is not left unsolved. `solve`
-    is the shifted solve ARPACK applies, `factor.solve` when omitted."""
+    is the shifted solve ARPACK applies, `factor.solve` when omitted.
+
+    A block Lanczos run holds, of an eigenvalue repeated more times than
+    its block is wide, only as many copies as the width: the Krylov
+    space of a start of p vectors meets each eigenspace in p directions
+    at most. Round-off brings in more, not reliably all, and the run
+    converges without a sign of the rest, higher modes standing in
+    their place. So a run that found a group of equal eigenvalues
+    (within `SAME_EIGENVALUE`) as large as its block is run again with a
+    wider one, until the largest group is smaller than the block and is
+    therefore whole, or the block is as wide as the count, which no
+    group among the modes asked for exceeds."""
     import warnings
 
     from scipy.sparse.linalg import LinearOperator, eigsh
@@ -1153,10 +1248,15 @@ def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: i
     # the block method (2026-10-19), ARPACK behind it
     if SPARSE_EIGENSOLVER != 'block':
         return arpack()
+    width = LANCZOS_BLOCK
     try:
-        eigenvalues, vectors, _claimed = block_lanczos_modes(
-            factor, mass, sigma, count, ticker=ticker)
-        return eigenvalues, vectors
+        while True:
+            eigenvalues, vectors, _claimed = block_lanczos_modes(
+                factor, mass, sigma, count, width, ticker=ticker)
+            group = _largest_group(eigenvalues - sigma)
+            if group < width or width >= count:
+                return eigenvalues, vectors
+            width = min(int(count), max(2 * width, group + width))
     except NotConverged as why:
         warnings.warn(f'the block Lanczos did not converge ({why}); '
                       'solving by ARPACK instead', stacklevel=3)
@@ -1286,7 +1386,9 @@ def block_lanczos_modes(factor: Any, mass: Any, sigma: float, count: int,
     about 1 s. LOBPCG with the factor as a preconditioner on K was
     tried first and failed on the free-free rigid modes; shift-invert
     Lanczos has no such case, since the shift puts the rigid modes
-    nearest it and a block wider than six finds all six.
+    nearest it and a block wider than six finds all six. An eigenvalue
+    with more copies than `width` comes back short of them, which
+    `nearest_modes` watches for.
 
     Parameters
     ----------
@@ -1491,10 +1593,10 @@ def predicted_count(eigenvalues: Any, limit: float) -> int | None:
 
 
 @contextlib.contextmanager
-def blas_threads() -> Iterator[int | None]:
+def blas_threads(most: int = BLAS_MOST_THREADS) -> Iterator[int | None]:
     """Hold each BLAS thread pool to a quarter of the logical CPUs (at
-    least one, at most `BLAS_MOST_THREADS`) for the duration, and yield
-    that count; None, and nothing limited, when the user has set
+    least one, at most `most`) for the duration, and yield that count;
+    None, and nothing limited, when the user has set
     ``OPENBLAS_NUM_THREADS`` themselves.
 
     The sparse eigensolution runs inside this. Its steps alternate
@@ -1503,20 +1605,15 @@ def blas_threads() -> Iterator[int | None]:
     pool's threads mostly wait on one another, so fewer threads are
     faster and two full pools contend (`BLAS_CPUS_PER_THREAD`). The
     limit is undone on the way out, so the rest of the package keeps
-    every core. oneMKL's pool is left alone: it is PARDISO's, and the
+    every core; one that overlaps another is `blas_pools`' to settle. oneMKL's pool is left alone: it is PARDISO's, and the
     factorization is large work that every core shortens.
     """
-    from threadpoolctl import threadpool_limits
-
     if os.environ.get('OPENBLAS_NUM_THREADS'):
         yield None
         return
-    threads = max(1, min(BLAS_MOST_THREADS,
+    threads = max(1, min(most,
                          (os.cpu_count() or 1) // BLAS_CPUS_PER_THREAD))
-    # a library's prefix outranks its API, and None leaves it be
-    # (2026-11-02): threadpoolctl counts oneMKL among the BLAS pools
-    with threadpool_limits(limits={'blas': threads, 'libmkl_rt': None,
-                                   'mkl_rt': None}):
+    with held(threads):
         yield threads
 
 
@@ -2711,7 +2808,10 @@ class Model:
         (`add_ground`), nodes nothing touches (`loose_nodes`) and rotations
         nothing acts on (`dangling_rotations`, `idle_lead_rotations`) are held
         as well. A mode that strains no element (`ZERO_ENERGY`) is given a
-        frequency of exactly 0 Hz.
+        frequency of exactly 0 Hz. Modes that round-off has mixed with one
+        another, as in a very thin sheet of solid elements, are separated by
+        the strain energy of the elements, and a model whose elements are too
+        thin for that energy to have any digits is refused with a ValueError.
 
         There are two solvers, giving one answer. The dense solver, for a model
         of up to `SPARSE_ABOVE` degrees of freedom, solves the symmetric
@@ -2790,8 +2890,9 @@ class Model:
         if solver not in ('auto', 'dense', 'sparse'):
             raise ValueError(f'{solver!r} is not a solver: auto, dense, sparse')
         ticker = Ticker(progress)
-        if solver == 'sparse' or (solver == 'auto'
-                                  and self.num_dof > SPARSE_ABOVE):
+        whole = solver == 'dense' or (solver == 'auto'
+                                      and self.num_dof <= SPARSE_ABOVE)
+        if not whole:
             with blas_threads():
                 eigenvalues, full, stiffness, residuals = self._sparse_modes(
                     fixed, maximum_frequency, num_modes, ticker)
@@ -2800,15 +2901,12 @@ class Model:
             residuals = None
         if ticker.total:
             ticker.tick(ticker.total - ticker.done)
+        eigenvalues, full = self._separated(eigenvalues, full, stiffness,
+                                            whole=whole)
         # a rigid-body eigenvalue is zero plus round-off, and comes out
         # either side of it; the negative ones are not oscillations
         frequency = np.sqrt(np.clip(eigenvalues, 0.0, None)) / (2.0 * np.pi)
-        # the whole structure's sum picks the modes that may be rigid, and
-        # each element then has its say: a soft suspension's bounce strains
-        # only its springs, a part in 1e13 of a stiff board's sum (2026-10-26)
-        zero = _strains_nothing(full, stiffness)
-        if zero.any():
-            zero[zero] = self._strains_no_element(full[:, zero])
+        zero = self._rigid(full, stiffness, eigenvalues)
         frequency[zero] = 0.0
 
         order = np.argsort(frequency, kind='stable')
@@ -2854,8 +2952,8 @@ class Model:
         (`scaled_system`), with its factor of K - sigma M, so it fits
         wherever Solve Modes fits and is refused where that factor is
         (`sparse_solve.FactorTooLarge`). The motions that strain nothing
-        are the modes nearest the shift that `_strains_nothing` and
-        `_strains_no_element` call rigid, as the eigensolution calls them,
+        are the modes nearest the shift that `_rigid` finds, as the
+        eigensolution finds them,
         so a part that floats free of the rest is relieved too. The
         deflection is then found by iterating u = P (K - sigma M)^-1
         (f + |sigma| M u), P the projection off those motions, which
@@ -2914,13 +3012,11 @@ class Model:
         count = 6 + LANCZOS_GUARD
         while True:
             count = min(count, size - 1)
-            _eigenvalues, vectors = nearest_modes(factor, reduced_k, reduced_m, sigma, count)
-            _eigenvalues, vectors, _residuals = polish_modes(
+            _values, vectors = nearest_modes(factor, reduced_k, reduced_m, sigma, count)
+            eigenvalues, vectors, _residuals = polish_modes(
                 reduced_k, reduced_m, sigma, vectors, count, factor=factor)
             full = transform @ (scale @ vectors)
-            still = _strains_nothing(full, stiffness)
-            if still.any():
-                still[still] = self._strains_no_element(full[:, still])
+            still = self._rigid(full, stiffness, eigenvalues)
             if still.sum() < count - LANCZOS_GUARD // 2 or count >= size - 1:
                 break
             count *= 2
@@ -2943,7 +3039,107 @@ class Model:
                              'the first elastic mode is too near 0 Hz for this solve')
         return self._in_displacement_frames(np.asarray(transform @ (scale @ deflection)))
 
-    def _strains_no_element(self, shapes: np.ndarray) -> np.ndarray:
+    def _separated(self, eigenvalues: np.ndarray, shapes: np.ndarray,
+                   stiffness: np.ndarray, whole: bool) -> tuple[np.ndarray, np.ndarray]:
+        """The modes (eigenvalues, and shapes one a column at every degree of
+        freedom) with the lowest ones separated from one another where
+        round-off had mixed them; as they came where it had not. `whole` says
+        they are every mode, from the dense solver.
+
+        Two round-offs mix modes. The dense eigensolution's is a share of the
+        largest eigenvalue, and the product of the stiffness with a nearly
+        rigid motion leaves a share of the stiffness. Either may pass the
+        first bending eigenvalue of a very thin sheet, and then a rigid mode
+        and a bending one come out as two mixtures, at frequencies that belong
+        to neither. The modes together still span the right motions, so they
+        are projected on the stiffness once more, with that projection summed
+        from the elements, each one's rigid motion taken off first
+        (`_projected_stiffness`), which has neither round-off.
+        """
+        # The sparse solver was the first thought for the dense one's trouble
+        # (2026-12-29): it cannot give every mode, and its own products put a
+        # sheet at 1/10,000 6 % off.
+        if whole:
+            order = np.argsort(eigenvalues, kind='stable')
+            round_off = np.finfo(float).eps * float(np.abs(eigenvalues).max())
+            # and one past the reach, which is elastic whatever the rest are
+            count = int((eigenvalues <= MIXING_REACH * round_off).sum()) + 1
+            low = order[:count]
+        else:
+            quiet = _strains_nothing(shapes, stiffness)
+            if not (quiet & ~self._rigid(shapes, stiffness, eigenvalues)).any():
+                return eigenvalues, shapes
+            low = np.flatnonzero(quiet)
+        projected = self._projected_stiffness(shapes[:, low])
+        values, turn = np.linalg.eigh(projected)
+        # the softest mode that strains something, however soft: under this
+        # are only traces of the modes past the reach
+        elastic = values[values > MIXING_TRACE * values[-1]].min()
+        own = np.diag(projected)
+        size = np.maximum(np.abs(own), elastic)
+        error = np.abs(projected - np.diag(eigenvalues[low]))
+        if (error <= MIXED_MODES * np.maximum(size[:, None], size)).all():
+            return eigenvalues, shapes
+        eigenvalues, shapes = eigenvalues.copy(), shapes.copy()
+        shapes[:, low] = shapes[:, low] @ turn
+        # each mode's own energy, not eigh's value, whose round-off is a share
+        # of the largest of these
+        eigenvalues[low] = np.diag(self._projected_stiffness(shapes[:, low]))
+        return eigenvalues, shapes
+
+    def _projected_stiffness(self, shapes: np.ndarray) -> np.ndarray:
+        """shapes^T K shapes, summed over the elements with each one's own
+        rigid motion taken off (`_without_rigid_motion`), so a motion that is
+        nearly rigid leaves no round-off in it."""
+        positions = np.array([self._nodes[node] for node in self.node_ids], dtype=np.float64)
+        total = np.zeros((shapes.shape[1],) * 2)
+        for rows, k, _m in self._batches():
+            if k is None:
+                continue
+            phi = shapes[rows]
+            bent, free = _without_rigid_motion(phi, k, rows, positions)
+            for motion, own in ((bent, k[free]), (phi[~free], k[~free])):
+                total += np.einsum('erc,erd->cd', motion, own @ motion, optimize=True)
+        return (total + total.T) / 2.0
+
+    def _rigid(self, shapes: np.ndarray, stiffness: np.ndarray,
+               eigenvalues: np.ndarray) -> np.ndarray:
+        """Which of these mass-normalized modes, one a column at every degree
+        of freedom, strain nothing and so are at 0 Hz.
+
+        The whole structure's sum picks the ones that may be
+        (`_strains_nothing`), and the elements then have their say
+        (`_strains_no_element`): a soft suspension's bounce strains only
+        its springs, a part in 1e13 of a stiff board's sum (2026-10-26),
+        and a very thin sheet of solids bends with as little (2026-12-28,
+        `RIGID_ENERGY`). Raises ValueError where the elements are too thin
+        for that energy to say (`RESOLVED_ENERGY`).
+        """
+        still = _strains_nothing(shapes, stiffness)
+        if not still.any():
+            return still
+        maybe = np.flatnonzero(still)
+        quiet, energy, share, digits = self._strains_no_element(shapes[:, maybe])
+        if (digits < RESOLVED_ENERGY).any():
+            raise ValueError(
+                'the lowest modes cannot be told from rigid body motion: the solid '
+                'elements are too thin for their width. Use plate elements for the '
+                'thin parts, or smaller elements')
+        still[maybe] = quiet
+        above = np.delete(eigenvalues, maybe)
+        following = float(above.min()) if len(above) else None
+        rigid, elastic = RIGID_ENERGY
+        for k in np.argsort(-energy, kind='stable'):
+            if not quiet[k] or share[k] <= rigid:
+                continue
+            if share[k] > elastic if following is None else (
+                    energy[k] > NEXT_MODE_SHARE * following):
+                still[maybe[k]] = False
+                following = float(energy[k])
+        return still
+
+    def _strains_no_element(self, shapes: np.ndarray
+                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Which of these modes (one per column, at every degree of
         freedom) strain no element: in each element, the energy is under
         `ZERO_ELEMENT_ENERGY` of what that element would hold moved by
@@ -2957,6 +3153,16 @@ class Model:
         because a spring with one end grounded cancels nothing, and the
         trace of a nearby soft mode that the solver leaves in a rigid one
         would read as a full stretch.
+
+        Nor can it tell a rigid motion from the bending of a very thin
+        sheet of solids, where every element strains by less than either
+        limit. So the elements' energy is summed again with each one's
+        own rigid motion taken off, which leaves no round-off to hide in,
+        and is returned too: as it is, over the mode's sum with every
+        cancellation removed, and over that sum of its own (1 for a motion
+        with no such energy), which says how many digits it has. An element that resists a rigid motion (a
+        spring to ground, a slightly warped quadrilateral) is left out of
+        that sum and judged by its own share alone.
         """
         rotation = (np.arange(shapes.shape[0]) % 6) >= 3
         largest = np.abs(shapes)
@@ -2972,7 +3178,11 @@ class Model:
         if reach > 0.0:
             turned = np.where(turned * reach < RIGID_TRACE * moved, moved / reach, turned)
         scale = np.where(rotation[:, None], turned, moved)
+        positions = np.array([self._nodes[node] for node in self.node_ids], dtype=np.float64)
         worst = np.zeros(shapes.shape[1])
+        strained = np.zeros(shapes.shape[1])
+        terms = np.zeros(shapes.shape[1])
+        magnitude = np.zeros(shapes.shape[1])
         for rows, k, _m in self._batches():
             if k is None:
                 continue
@@ -2983,7 +3193,16 @@ class Model:
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = np.nan_to_num(np.abs(energy) / size, nan=0.0)
             worst = np.maximum(worst, ratio.max(axis=0))
-        return worst < ZERO_ELEMENT_ENERGY
+            bent, free = _without_rigid_motion(phi, k, rows, positions)
+            strained += np.einsum('erc,ers,esc->c', bent, k[free], bent, optimize=True)
+            size = np.abs(bent)
+            terms += np.einsum('erc,ers,esc->c', size, np.abs(k[free]), size, optimize=True)
+            size = np.abs(phi)
+            magnitude += np.einsum('erc,ers,esc->c', size, np.abs(k), size, optimize=True)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            share = np.nan_to_num(strained / magnitude, nan=0.0)
+            digits = np.nan_to_num(np.abs(strained) / terms, nan=1.0)
+        return worst < ZERO_ELEMENT_ENERGY, strained, share, digits
 
     def _in_displacement_frames(self, full):
         """`full` (six rows per node in `dof_strings` order, a column per
@@ -3219,13 +3438,7 @@ class Model:
                                          stiffness, maximum_frequency, num_modes,
                                          refused, eigen)
         except RuntimeError as failure:
-            empty = np.flatnonzero((reduced_m.diagonal() <= 0.0)
-                                   & (reduced_k.diagonal() <= 0.0))
-            raise ValueError(
-                'the model could not be factored: degrees of freedom '
-                'with neither mass nor stiffness'
-                + (f' ({len(empty)} of them)' if len(empty) else '')
-                + f' — {failure}') from None
+            raise _not_factored(reduced_k, reduced_m, failure) from None
         # the iterations' solves count against the eigen share
         ticker = eigen
 
@@ -3241,6 +3454,7 @@ class Model:
         limit = (None if maximum_frequency is None
                  else (2.0 * np.pi * float(maximum_frequency)) ** 2)
         wanted = int(num_modes) if num_modes is not None else 24
+        counted = 0
         if limit is not None and num_modes is None:
             # Every mode up to a frequency: counted first, from the
             # signs of one more factorization (`sparse_solve.count_below`),
@@ -3257,7 +3471,8 @@ class Model:
             if ticker is not None:
                 ticker.busy()
             try:
-                wanted = count_below(reduced_k, reduced_m, limit, held=factor.memory) + 2
+                counted = count_below(reduced_k, reduced_m, limit, held=factor.memory)
+                wanted = counted + 2
             except (RuntimeError, FactorTooLarge):
                 pass
         while True:
@@ -3268,13 +3483,7 @@ class Model:
                     ticker.extend_to(EIGEN_SOLVES_PER_MODE * count)
                 eigenvalues, vectors = nearest(count)
             except RuntimeError as failure:
-                empty = np.flatnonzero((reduced_m.diagonal() <= 0.0)
-                                       & (reduced_k.diagonal() <= 0.0))
-                raise ValueError(
-                    'the model could not be factored: degrees of freedom '
-                    'with neither mass nor stiffness'
-                    + (f' ({len(empty)} of them)' if len(empty) else '')
-                    + f' — {failure}') from None
+                raise _not_factored(reduced_k, reduced_m, failure) from None
             # the wanted modes, not the guard, have to reach the limit:
             # the guard is what keeps the last of them clean, and a
             # guard mode is never the answer to "every mode up to"
@@ -3292,6 +3501,15 @@ class Model:
             expected = predicted_count(eigenvalues[:wanted], limit)
             wanted = (2 * wanted if expected is None
                       else max(wanted + 1, math.ceil(SEARCH_MARGIN * expected)))
+        # the count holds the answer too, not only the search's size: a
+        # solve short of it has missed modes, and nothing else would say so
+        found = int(np.count_nonzero(eigenvalues <= limit * (1.0 + ON_THE_LIMIT))) \
+            if counted else 0
+        if found < counted:
+            import warnings
+            warnings.warn(f'the solve found {found} modes up to {float(maximum_frequency):g} Hz '
+                          f'and the factorization counts {counted}: some are missing',
+                          stacklevel=3)
         # Polish: block inverse iteration with the shifted factor, each
         # step followed by Rayleigh-Ritz, until the residuals say the
         # modes are converged (`polish_modes`). What is left of the
@@ -3340,8 +3558,11 @@ class Model:
         _values, combinations = dense_eigh(near_null.T @ (shifted @ near_null + sigma * moved),
                                           near_null.T @ moved)
         motions = near_null @ combinations
-        still = _strains_nothing(transform @ (scale @ motions), stiffness)
+        share = _strain_share(transform @ (scale @ motions), stiffness)
+        still = share < ZERO_ENERGY
         deflated = motions[:, still]
+        # on a soft suspension the others are nearly modes of their own
+        soft = motions[:, ~still & (share < SOFT_ENERGY)]
         # every node's degrees of freedom kept alike (a solid's three
         # translations, a shell's six), so the multigrid aggregates nodes
         blocksize = None
@@ -3355,7 +3576,7 @@ class Model:
         held = sum(_nbytes(matrix) for matrix in (reduced_m, stiffness, transform.tocsr()))
         solver = IterativeSolver(shifted, reduced_m, sigma, near_null, deflated,
                                  blocksize, held, self.num_dof, refused,
-                                 weak=self._weak_for_multigrid(), ticker=ticker)
+                                 weak=self._weak_for_multigrid(), ticker=ticker, soft=soft)
         # the solver keeps the multigrid's copy of K - sigma M once it is built
         del shifted
         limit = (None if maximum_frequency is None
@@ -4037,6 +4258,20 @@ def mated_ties(geometry: Geometry) -> list[tuple]:
     return ties
 
 
+def solved_positions(geometry: Geometry) -> np.ndarray:
+    """Where each of the geometry's nodes is in the model `from_geometry`
+    builds of it, (nodes, 3) in the geometry's order: its own place, or
+    for a node a mated surface ties, the point it is tied to
+    (`mated_ties`)."""
+    positions = np.asarray(geometry.node_xyz, dtype=np.float64).copy()
+    ties = mated_ties(geometry)
+    if ties:
+        row = {int(n): k for k, n in enumerate(geometry.node_id)}
+        for _mated, _nodes, _weights, node, _normal, point in ties:
+            positions[row[int(node)]] = point
+    return positions
+
+
 def _bring_to(model: Model, total_mass: float) -> None:
     """Make up the difference between what the model already weighs and
     `total_mass`, shared over the beams (`distribute_mass`)."""
@@ -4256,6 +4491,42 @@ def _displacement_frames(geometry: Any) -> dict[int, np.ndarray]:
 ENERGY_CHUNK = 8
 
 
+def _without_rigid_motion(phi: np.ndarray, k: np.ndarray, rows: np.ndarray,
+                          positions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each element's motion less its own best-fit rigid motion, and which
+    elements that was done for: (motion, free), the motion of the free
+    elements alone. `phi` is (elements, rows, modes), `k` their stiffness,
+    `rows` their rows in the model, six to a node, and `positions` the
+    nodes'. An element whose stiffness resists a rigid motion is not free."""
+    corners = positions[rows // 6]
+    corners = corners - corners.mean(axis=1, keepdims=True)
+    kind = rows % 6
+    # rotations are measured in the element's own size, so that they weigh
+    # as much in the fit as the translations they go with
+    reach = np.abs(corners).max(axis=(1, 2))
+    reach = np.where(reach > 0.0, reach, 1.0)[:, None]
+    rigid = np.zeros(rows.shape + (6,))
+    for axis in range(3):
+        rigid[:, :, axis] = kind == axis
+        turned = np.cross(np.eye(3)[axis], corners) / reach[:, :, None]
+        along = np.take_along_axis(turned, (kind % 3)[:, :, None], axis=2)[:, :, 0]
+        rigid[:, :, 3 + axis] = np.where(kind < 3, along, (kind == 3 + axis) / reach)
+    largest = np.abs(k).max(axis=(1, 2)) * np.abs(rigid).max(axis=(1, 2))
+    free = np.abs(k @ rigid).max(axis=(1, 2)) <= 1e-9 * largest
+    # fewer rows than rigid motions: a spring, whose fit takes off its stretch
+    free &= rows.shape[1] > 6
+    if not free.any():
+        return np.zeros((0,) + phi.shape[1:]), free
+    weight = np.where(kind < 3, 1.0, reach)[free][:, :, None]
+    rigid, bent = rigid[free], phi[free]
+    fit = (rigid * weight).transpose(0, 2, 1)
+    normal = fit @ (rigid * weight)
+    # the second pass takes off what the first one's round-off left
+    for _ in range(2):
+        bent = bent - rigid @ np.linalg.solve(normal, fit @ (bent * weight))
+    return bent, free
+
+
 def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
     """Which of these modes store no strain energy, and so sit at 0 Hz.
 
@@ -4266,6 +4537,12 @@ def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
     motion. Both really are at zero frequency; the distinction between
     them is a modeling question, not a numerical one.
     """
+    return _strain_share(shapes, stiffness) < ZERO_ENERGY
+
+
+def _strain_share(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
+    """Each mode's strain energy over the same sum with every cancellation
+    removed (`ZERO_ENERGY`)."""
     # a few modes at a time, so a model of millions of degrees of freedom
     # holds a few of its products at once rather than four of them whole
     absolute = abs(stiffness)
@@ -4280,7 +4557,7 @@ def _strains_nothing(shapes: np.ndarray, stiffness: np.ndarray) -> np.ndarray:
         magnitude[lo:lo + ENERGY_CHUNK] = np.sum(size * (absolute @ size), axis=0)
     with np.errstate(divide='ignore', invalid='ignore'):
         ratio = np.abs(energy) / magnitude
-    return np.nan_to_num(ratio, nan=0.0) < ZERO_ENERGY
+    return np.nan_to_num(ratio, nan=0.0)
 
 
 #: how close to a mode's largest magnitude a component counts as tied with
@@ -4481,6 +4758,20 @@ def _quad_matrices(material: Material, thickness: float,
     element's own plane, in order around its normal. Bilinear
     isoparametric throughout: the membrane, the curvatures, the drilling
     tie and the mass integrate 2x2 Gauss with the Jacobian at each point.
+
+    The membrane also has Wilson's incompatible modes, 1 - xi^2 and
+    1 - eta^2 in each of the two directions, condensed out of the
+    stiffness. A bilinear membrane bent in its own plane cannot curve,
+    and shears instead: an element five times as long as it is deep held
+    eleven times a beam's energy, so a rib or a web one or two elements
+    deep came out far too stiff. The modes' strains are taken through
+    the center's Jacobian and scaled by its determinant over the
+    point's, as the brick's are (`_solid_gradients`), so their integral
+    vanishes under a constant stress and a distorted element still
+    passes the patch test. They are not in the mass or the drilling tie.
+    A trapezoid bends in its own plane little better than the bilinear
+    element does, as such elements are known to.
+
     The transverse shear is MITC4 (Bathe and Dvorkin), in its covariant
     form so that any convex quad is valid:
 
@@ -4543,12 +4834,22 @@ def _quad_matrices(material: Material, thickness: float,
 
     stiffness = np.zeros((24, 24))
     consistent = np.zeros((24, 24))
+    # the incompatible modes' stiffness, and theirs with the corners
+    bubbled = np.zeros((4, 4))
+    coupled = np.zeros((4, 24))
+    _n, _dx, _dy, central, central_det = basis(0.0, 0.0)
     gauss = 1.0 / math.sqrt(3.0)
     spin = rho * t ** 3 / 12.0
     weights = np.diag([rho * t] * 3 + [spin, spin, spin * 1e-3])
     for xi in (-gauss, gauss):
         for eta in (-gauss, gauss):
             n, dx, dy, jacobian, det = basis(xi, eta)
+            # rows x and y, a column for each mode
+            slopes = central_det / det * np.linalg.solve(
+                central, np.diag([-2.0 * xi, -2.0 * eta]))
+            b_bubble = np.zeros((3, 4))
+            b_bubble[0, 0::2] = b_bubble[2, 1::2] = slopes[0]
+            b_bubble[1, 1::2] = b_bubble[2, 0::2] = slopes[1]
             b_membrane = np.zeros((3, 24))
             b_bending = np.zeros((3, 24))
             b_drilling = np.zeros((1, 24))
@@ -4575,6 +4876,8 @@ def _quad_matrices(material: Material, thickness: float,
                 ((1 - eta) * tie_xi[-1.0] + (1 + eta) * tie_xi[1.0]) / 2.0,
                 ((1 - xi) * tie_eta[-1.0] + (1 + xi) * tie_eta[1.0]) / 2.0])
             b_shear = np.linalg.solve(jacobian, covariant)
+            bubbled += det * (b_bubble.T @ d_membrane @ b_bubble)
+            coupled += det * (b_bubble.T @ d_membrane @ b_membrane)
             stiffness += det * (
                 b_membrane.T @ d_membrane @ b_membrane
                 + b_bending.T @ d_bending @ b_bending
@@ -4590,7 +4893,7 @@ def _quad_matrices(material: Material, thickness: float,
             # grew a wall of a hundred and sixty fake modes at 4.2 kHz,
             # mid-band; at a thousandth they sit near 130 kHz
             consistent += det * (fields.T @ weights @ fields)
-    return stiffness, consistent
+    return stiffness - coupled.T @ np.linalg.solve(bubbled, coupled), consistent
 
 
 def _triangle_frame(p1: np.ndarray, p2: np.ndarray,
@@ -4878,6 +5181,11 @@ def _hex_basis(xi: float, eta: float, zeta: float
     return n, d
 
 
+#: the brick's six added shear strains: the two natural coordinates each one
+#: shears, and which of them it varies with, times the third (`_hex_matrices`)
+_BRICK_SHEARS = tuple((a, b, own) for a, b in ((0, 1), (1, 2), (0, 2)) for own in (a, b))
+
+
 def _hex_matrices(material: Material, xyz: np.ndarray
                   ) -> tuple[np.ndarray, np.ndarray]:
     """Stiffness and consistent mass of the eight-node hexahedron with
@@ -4891,7 +5199,22 @@ def _hex_matrices(material: Material, xyz: np.ndarray
     a parallelepiped still represent a constant strain exactly. Without
     the modes a trilinear brick in bending carries parasitic shear and
     comes out much too stiff; with them one layer through a plate's
-    thickness bends like the plate. Integrated 2x2x2, exact for the
+    thickness bends like the plate.
+
+    Six more shear strains ride along with them, two to each shear, each
+    varying as the product of one of that shear's own two coordinates and
+    the third: xz as xi eta and as zeta eta. Wilson's modes relieve the
+    shear that varies along one direction alone, which is enough for a
+    beam; a plate bends both ways at once, and a brick 25 times as wide
+    as it is thick held the rest of that shear, so that a simply
+    supported plate of 4x4 of them on a quarter deflected 0.41 of what it
+    should (2026-12-28). Evaluating the shears on the midplanes instead cures the same
+    plate and was rejected: it stiffens a parallelepiped that is not a
+    box tenfold in bending. These only add freedom, so no motion is
+    carried more stiffly than before, and the products' averages over the
+    element are zero, so a constant strain is still exact.
+
+    Integrated 2x2x2, exact for the
     mass of a parallelepiped and standard for the stiffness. The
     Jacobian's sign is taken as read: an element numbered the other way
     round is the same element.
@@ -4903,8 +5226,8 @@ def _hex_matrices(material: Material, xyz: np.ndarray
     det_0 = abs(np.linalg.det(jacobian_0))
     inverse_0_t = np.linalg.inv(jacobian_0).T
     k_uu = np.zeros((24, 24))
-    k_ua = np.zeros((24, 9))
-    k_aa = np.zeros((9, 9))
+    k_ua = np.zeros((24, 15))
+    k_aa = np.zeros((15, 15))
     mass = np.zeros((24, 24))
     for xi in _GAUSS_2:
         for eta in _GAUSS_2:
@@ -4916,7 +5239,16 @@ def _hex_matrices(material: Material, xyz: np.ndarray
                 # the bubble modes' natural derivatives, through the
                 # centroid's Jacobian
                 bubble = np.diag([-2.0 * xi, -2.0 * eta, -2.0 * zeta])
-                b_a = _strain_rows(bubble @ inverse_0_t) * (det_0 / det)
+                b_a = np.zeros((6, 15))
+                b_a[:, :9] = _strain_rows(bubble @ inverse_0_t)
+                point = (xi, eta, zeta)
+                for column, (a, b, own) in enumerate(_BRICK_SHEARS, start=9):
+                    along, across = inverse_0_t[a], inverse_0_t[b]
+                    shear = np.outer(along, across) + np.outer(across, along)
+                    b_a[:, column] = point[own] * point[3 - a - b] * np.array(
+                        [shear[0, 0] / 2, shear[1, 1] / 2, shear[2, 2] / 2,
+                         shear[0, 1], shear[1, 2], shear[0, 2]])
+                b_a *= det_0 / det
                 k_uu += det * (b_u.T @ d @ b_u)
                 k_ua += det * (b_u.T @ d @ b_a)
                 k_aa += det * (b_a.T @ d @ b_a)
@@ -5188,14 +5520,16 @@ def _solid_gradients(xyz: np.ndarray, centroid: bool = False,
 
     Returns (shapes (points, nodes), weights (elements, points),
     gradients (elements, points, nodes, 3), bubbles (elements, points,
-    3, 3) or None). The points are the element's volume rule (the
+    9, 3) or None). The points are the element's volume rule (the
     brick's 2x2x2, the wedge's six, the ten-node tetrahedron's 27, the
     constant-strain tetrahedron's one), each weighted by its share of
     the volume; with `centroid`, the centroid comes first, weighted
-    zero, so it adds nothing to an integral. `bubbles` are the brick's
-    three incompatible modes' gradients, through the centroid's
-    Jacobian and scaled by its determinant over the point's (Taylor,
-    Beresford and Wilson, 1976); at the centroid they vanish. With `at`,
+    zero, so it adds nothing to an integral. `bubbles` are the gradients
+    of the brick's internal strains, its three incompatible modes' and
+    then its six added shears', through the centroid's Jacobian and
+    scaled by its determinant over the point's (Taylor, Beresford and
+    Wilson, 1976); at the centroid they vanish. `_brick_internal` says
+    how they combine. With `at`,
     a natural point (a corner, where a gauge sits), that point alone in
     place of the rule, weighted zero.
     """
@@ -5246,10 +5580,43 @@ def _solid_gradients(xyz: np.ndarray, centroid: bool = False,
             points = np.asarray([at], dtype=np.float64)
         elif centroid:
             points = np.vstack([np.zeros(3), points])
-        bubble = -2.0 * points[:, :, None] * np.eye(3)[None]
+        bubble = np.zeros((len(points), 9, 3))
+        bubble[:, :3] = -2.0 * points[:, :, None] * np.eye(3)[None]
+        for row, (a, b, own) in enumerate(_BRICK_SHEARS, start=3):
+            bubble[:, row, b] = points[:, own] * points[:, 3 - a - b]
         bubbles = (np.matmul(bubble[None], inverse_0.transpose(0, 2, 1)[:, None])
                    * (det_0[:, None] / determinants)[:, :, None, None])
     return shapes, weights, gradients, bubbles
+
+
+def _brick_internal(xyz: np.ndarray) -> np.ndarray:
+    """How each brick's fifteen internal amounts make up the motions its
+    `_solid_gradients` bubbles stand for: (elements, 27, 15), the bubbles'
+    three directions each. An incompatible mode moves in any direction,
+    nine amounts. An added shear is one amount, moving along the first of
+    its two natural directions as it varies along the second."""
+    _n0, d0 = _hex_basis(0.0, 0.0, 0.0)
+    inverse_0, _det_0 = _invert_3x3(np.matmul(d0.T[None], xyz))
+    along = inverse_0.transpose(0, 2, 1)
+    along = along / np.linalg.norm(along, axis=2, keepdims=True)
+    combine = np.zeros((len(xyz), 27, 15))
+    combine[:, :9, :9] = np.eye(9)
+    for column, (a, _b, _own) in enumerate(_BRICK_SHEARS, start=9):
+        first = 9 + 3 * (column - 9)
+        combine[:, first:first + 3, column] = along[:, a]
+    return combine
+
+
+def _brick_condensation(lame: float, mu: float, xyz: np.ndarray, weights: np.ndarray,
+                        gradients: np.ndarray, bubbles: np.ndarray
+                        ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(k_ua, k_aa, combine): the coupling of each brick's nodes with its
+    fifteen internal amounts, their own stiffness, and `_brick_internal`."""
+    combine = _brick_internal(xyz)
+    k_ua = _stiffness_from_gradients(lame, mu, weights, gradients, bubbles) @ combine
+    k_aa = combine.transpose(0, 2, 1) @ _stiffness_from_gradients(
+        lame, mu, weights, bubbles, bubbles) @ combine
+    return k_ua, k_aa, combine
 
 
 def _solid_matrices_many(material: Material, xyz: np.ndarray
@@ -5259,7 +5626,7 @@ def _solid_matrices_many(material: Material, xyz: np.ndarray
     mass), each (elements, 3 nodes, 3 nodes).
 
     The same integration as the one-element functions — the brick's
-    2x2x2 rule with Wilson's bubble modes condensed out through the
+    2x2x2 rule with its internal strains condensed out through the
     centroid's Jacobian, the wedge's and the ten-node tetrahedron's
     rules, the constant-strain tetrahedron in closed form — with the
     Jacobians, their inverses and the stiffness products taken over
@@ -5275,8 +5642,7 @@ def _solid_matrices_many(material: Material, xyz: np.ndarray
     shapes, weights, gradients, bubbles = _solid_gradients(xyz)
     stiffness = _stiffness_from_gradients(lame, mu, weights, gradients, gradients)
     if bubbles is not None:
-        k_ua = _stiffness_from_gradients(lame, mu, weights, gradients, bubbles)
-        k_aa = _stiffness_from_gradients(lame, mu, weights, bubbles, bubbles)
+        k_ua, k_aa, _combine = _brick_condensation(lame, mu, xyz, weights, gradients, bubbles)
         stiffness = stiffness - k_ua @ np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1))
     if nodes == 4:
         products = (1.0 + np.eye(4))[None] * (rho * weights[:, 0] / 20.0)[:, None, None]
@@ -5307,11 +5673,12 @@ def _solid_strains_many(material: Material, xyz: np.ndarray, motion: np.ndarray,
     sum over the rule's points of weight times stress dot strain is
     u^T K u to round-off.
 
-    The brick's three incompatible modes are recovered first: they were
-    condensed out of the stiffness statically, so for nodal motion u
+    The brick's internal strains are recovered first, its incompatible
+    modes' and its added shears': they were condensed out of the
+    stiffness statically, so for nodal motion u
     they stand at a = -K_aa^-1 K_au u, and the strain is B_u u + B_a a.
     Left out, the integration-point strains of a brick in bending carry
-    the parasitic shear the modes were added to remove, and the strain
+    the parasitic shear they were added to remove, and the strain
     energy is that of the stiffer, uncondensed element. Their strains
     vanish at the centroid, so the centroid value is B_u u alone.
 
@@ -5338,11 +5705,11 @@ def _solid_strains_many(material: Material, xyz: np.ndarray, motion: np.ndarray,
     if bubbles is not None:
         # condensed out over the rule, whatever point the strain is read at
         _s, rule_weights, rule_gradients, rule_bubbles = _solid_gradients(xyz)
-        k_ua = _stiffness_from_gradients(lame, mu, rule_weights, rule_gradients, rule_bubbles)
-        k_aa = _stiffness_from_gradients(lame, mu, rule_weights, rule_bubbles, rule_bubbles)
-        internal = -np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1) @ motion)
+        k_ua, k_aa, combine = _brick_condensation(lame, mu, xyz, rule_weights,
+                                                  rule_gradients, rule_bubbles)
+        internal = -combine @ np.linalg.solve(k_aa, k_ua.transpose(0, 2, 1) @ motion)
         grad = grad + np.matmul(bubbles.transpose(0, 1, 3, 2),
-                                internal.reshape(count, 3, 3 * motions)[:, None])
+                                internal.reshape(count, 9, 3 * motions)[:, None])
     grad = grad.reshape(count, points, 3, 3, motions)
     strain = np.empty((count, points, 6, motions), dtype=grad.dtype)
     for row, (i, j) in enumerate(((0, 0), (1, 1), (2, 2))):

@@ -132,6 +132,8 @@
 		{/each}
 	</div>
 
+	<Findings items={mimo.referenceFindings} testid="ref-findings" />
+
 	<div class="cols">
 		<div class="stack" role="tabpanel" aria-label={TABS.find((t) => t.id === r.method)?.label}>
 			{#if r.method === 'import'}
@@ -151,7 +153,6 @@
 					</div>
 					<div class="aq-actions go">
 						<button class="btn primary sm" disabled={locked || !r.importPath.trim() || importing || !mimo.connected} onclick={() => mimo.importReference()} data-testid="ref-import-go">{importing ? 'Reading' : 'Import'}</button>
-						<Findings items={(E['reference.import'] ?? []).map((message) => ({ level: 'error' as const, message }))} />
 					</div>
 					<div class="accepts aq-small">
 						<h3>What It Reads</h3>

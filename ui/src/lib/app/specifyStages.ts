@@ -6,7 +6,7 @@ import type { OperationDescriptor, ParamDescriptor, SourceClass, ProjectObject, 
 
 export interface Stage {
 	name: string;
-	/** In the service's words: Not started, In work, Done, Needs a person or Inputs changed since issue. */
+	/** In the service's words: Not started, Not needed, In work, Done, Needs a person or Inputs changed since issue. */
 	state: string;
 	summary: string;
 	/** The ids of the operations offered at it, in order. */
@@ -221,10 +221,14 @@ export interface Stages {
 	opensWith: Record<string, string[]>;
 	/** The steps Bring Up to Date runs again, in order, and why one cannot be run without a person; none where nothing is stale. */
 	toRun: { step: string; operation: string; why: string }[];
+	/** What a step read that is called something else now, made again or replaced since. */
+	readsNow: { step: string; on: string; now: string }[];
 	/** The steps that are no longer in it: which it was, what became of it, and by whom. */
 	left: { was: string; became: string; what: string; by: string; at: string }[];
 	/** What Undo would take back, as the service names it: a step, or bringing the derivation up to date as the one act it was. Empty where it says nothing of it. */
 	undoes: string;
+	/** What was accepted, as it is read in the units on show, in the order of the derivation's own list. */
+	accepted: string[];
 	/** What the form that issues opens with, by the param, and why. */
 	asks: Record<string, { opens: string; said: string }>;
 	/** The objects of the project that state no unit. */
@@ -295,8 +299,14 @@ export function byKind(findings: Finding[]): Finding[][] {
 	return [...kinds.values()];
 }
 
-/** What clears a finding, its steps left to the list beside it where there are several. */
-export const clears = (finding: Finding): string => (finding.steps.length > 1 ? finding.action.replace(AGAIN, '$1o each of these steps again') : finding.action);
+/** What clears a finding, its steps left to the list beside it where there are several, and nothing of accepting it where that is not offered. */
+export function clears(finding: Finding, accepted = true): string {
+	const said = accepted ? finding.action : finding.action.replace(/, or accept (?:it as it is|them as they are)(?=\.?$)/, '');
+	return finding.steps.length > 1 ? said.replace(AGAIN, '$1o each of these steps again') : said;
+}
+
+/** Whether a finding only says what a step did, which doing the step again would say once more. */
+export const asksNothing = (finding: Finding): boolean => /^nothing to do\b/i.test(finding.action);
 
 /** What a stale step rests on that a later step has made again, as its finding says it. */
 export interface Stale {
@@ -444,6 +454,8 @@ export function readStages(views: View[], known: ReadonlySet<string> = new Set()
 		})),
 		opensWith: Object.fromEntries(rowsWith(views, 'Operation', 'Sources').map((r) => [r.Operation, r.Sources.split('\n').filter(Boolean)])),
 		toRun: rowsWith(views, 'Step', 'Operation', 'Not by itself').map((r) => ({ step: r.Step, operation: r.Operation, why: r['Not by itself'] })),
+		readsNow: rowsWith(views, 'Step', 'It read', 'Now').map((r) => ({ step: r.Step, on: r['It read'], now: r.Now })),
+		accepted: rowsWith(views, 'Acceptance', 'As it is read').map((r) => r['As it is read']),
 		left: rowsWith(views, 'Was step', 'What became of it').map((r) => ({ was: r['Was step'], became: r['What became of it'], what: r.What ?? '', by: r.By ?? '', at: r.At ?? '' })),
 		undoes: rowsWith(views, 'Undo takes back', 'Steps')[0]?.['Undo takes back'] ?? '',
 		asks: Object.fromEntries(rowsWith(views, 'Param', 'Opens with', 'Said').map((r) => [r.Param, { opens: r['Opens with'], said: r.Said }])),
@@ -555,7 +567,7 @@ const GROUPS: [string, RegExp][] = [
 	['Send to a test', /^project\.(issue_to_\w+|write_reference_folder)$/],
 	['Tailor to a model of the structure', /^project\.(tailor_\w+|\w+_article_model|set_model_ledger|new_tailoring_policy)$/],
 	['Test series', /^project\.(\w*series\w*|pretest_exposure)$/],
-	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replicate_shock|replication_reference)$/],
+	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replication_reference)$/],
 	['Swept sine', /^project\.((limit|shape|margin|notch|sweep)_sines?|track_sweep|suggest_test_track)$/],
 	['Time on test', /^project\.(set_test_duration|set_number_of_shocks|damage_test|compress_test|fatigue)$/],
 	['Margin', /^project\.(add_margin|scale_specification|damage_test_margin)$/],

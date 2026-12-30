@@ -55,7 +55,7 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
 section names both. The control row can be monitored (Limits); the run measures no other row, so a
@@ -96,7 +96,10 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
 The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
 of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
 hold on, the run waits after identification with the identified system on the Identification page;
-**Proceed** in the run bar goes on.
+**Proceed** in the run bar goes on. The pre-run checks there say the volts the largest pulse of the
+schedule needs, against the drive ceiling and the drive abort: over the abort, the run would stop
+before its first pulse. The pulse a new setup opens with is 2 g for 11 ms, which the simulator plays
+at about 4.2 V; 20 g for 11 ms needs 42 V of it, and no drive is over 10 V.
 
 The block sets the line spacing, the sample rate over the block length, and the default is 8192
 points: 6.25 Hz at 51.2 kHz. The shoulders that compensate a pulse last several times as long as

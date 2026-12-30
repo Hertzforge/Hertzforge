@@ -447,6 +447,44 @@ NOT_RECORDED = '<p class="finding-none">Not recorded: who accepted D-1.</p>'
 FAILED = '<p>The article FAILED; accepted by Someone</p>'
 
 
+def _overlay_shapes(project, name):
+    return {series.get('shape', 'line')
+            for block in views.page_blocks(project[name], project, None,
+                                           object_groups=project.object_groups)
+            for view in block.get('views', ()) if view['view'] == 'spectrum'
+            for series in view['series']}
+
+
+def test_a_report_issued_with_joined_overlays_is_written_as_it_was_issued(earlier, tmp_path,
+                                                                         monkeypatch):
+    """Two densities overlaid are drawn flat across their bins since, which is another figure: a
+    report issued before keeps its lines and is written again, and its amendment has the bins."""
+    from hertzforge import report
+    from hertzforge.core.data import Psd
+
+    f = np.arange(1.0, 65.0)
+    for name, scale in (('Loud', 1.0), ('Quiet', 1e-4)):
+        earlier.add(name, Psd(f, scale * (1.0 + np.random.default_rng(4).random((1, f.size))),
+                              response_dof=['1Z+'], ordinate_dim='acceleration**2/frequency',
+                              ordinate_unit='m/s**2'))
+    earlier.add('Overlay', Report('Overlay', [{
+        'kind': 'plot', 'mode': 'pair', 'source': 'Loud', 'floor': 'Quiet', 'caption': 'Both'}]))
+    earlier.report_features('Overlay', enable=[ri.FEATURE])
+    with monkeypatch.context() as before:
+        before.setattr(report, 'drawing_shape', lambda *_: 'line')
+        entry = _reissued(earlier, 'Overlay', tmp_path)
+    held = earlier['Overlay'].identity
+    del held['record'][-1]['overlays']      # as the record of an earlier build
+    earlier['Overlay'].identity = held
+    assert _overlay_shapes(earlier, 'Overlay') == {'line'}
+    assert Path(_exported(earlier, 'Overlay', tmp_path)).is_file()
+
+    now = _reissued(earlier, 'Overlay', tmp_path)
+    assert now['content'] != entry['content']
+    assert _overlay_shapes(earlier, 'Overlay') == {'steps'}
+    assert Path(_exported(earlier, 'Overlay', tmp_path)).is_file()
+
+
 @pytest.mark.parametrize('key', ['stamp', 'unrecorded'])
 @pytest.mark.parametrize('issued', ['before', 'now'])
 @pytest.mark.parametrize('words', [

@@ -49,10 +49,11 @@ import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -141,18 +142,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -167,19 +156,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 // ---- checks -----------------------------------------------------------------------------------
@@ -371,11 +347,13 @@ async function reference(p) {
 
 /** Proceed to Run with the setup applied. */
 async function toRun(p) {
+	// Proceed to Run opens a new run when the last one has ended; Run, above, shows the last one
 	if (await tid(p, 'proceed-to-run').isVisible()) await tid(p, 'proceed-to-run').click();
-	else await tid(p, 'flow-run').click();
-	// the last run stays on the page until a new one is asked for
-	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await run(p)), 30_000);
-	if ((await run(p)) === 'finished') await tid(p, 'act-reset').click();
+	else {
+		await tid(p, 'flow-run').click();
+		await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await run(p)), 30_000);
+		if ((await run(p)) === 'finished') await tid(p, 'act-reset').click();
+	}
 	await until(p, 'the setup applied', async () => (await run(p)) === 'configured', 30_000);
 }
 
@@ -519,8 +497,6 @@ const finderState = (p) => attr(p, 'mf-run', 'data-state');
 async function climb(p) {
 	await until(p, 'a setup with nothing missing', async () => (await attr(p, 'mf-ready', 'data-ready')) === 'true', 60_000);
 	await tid(p, 'proceed-to-run').click();
-	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await finderState(p)), 30_000);
-	if ((await finderState(p)) === 'finished') await tid(p, 'act-reset').click();
 	await until(p, 'Start', async () => (await finderState(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
 	await tid(p, 'act-start').click();
 }
@@ -792,7 +768,7 @@ steps: try {
 	await fill(tid(a, 'model-level'), String(levels[1]));
 	await load(a, 'Step');
 	const report = await text(a, 'model-report');
-	check('the level asked for is the one that is read', report.includes(`Level 2 of 2, the nearest to ${levels[1]} dB`), report.match(/Level read.{0,40}/)?.[0]);
+	check('the level asked for is the one that is read', report.includes(`Level 1, the nearest to ${levels[1]} dB of the 2 stored`), report.match(/Level read.{0,40}/)?.[0]);
 	await startToCheck(a);
 	await tid(a, 'model-check-go').click();
 	await until(a, 'the run going on from the quieter level', goesOn, 180_000);

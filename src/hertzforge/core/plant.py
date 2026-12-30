@@ -8,8 +8,11 @@ channel table's rows, and writes the file.
 The table is the one the test will run on, read as the control service
 reads it (`io.run_convert.rows_from_channel_table`). Each enabled row
 with the Drive flag is a drive of the plant, in volts, at the row's node
-and direction. Every other enabled row is an output: an acceleration at
-its DOF, or the force of the drive at its DOF, in the row's own unit.
+and direction. A reference row beside them is the drive read back, which
+the simulator answers itself, and is no output. Every other enabled row is
+an output: an acceleration at its DOF, or the force of the drive at its
+DOF, in the row's own unit. A table with no Drive row makes a modal plant
+driven at its force references, each of which is then a row that reads.
 The service finds a table's rows on a plant by DOF, type and unit, so
 the plant's rows are written exactly as those rows are sent.
 
@@ -30,11 +33,12 @@ k_j times the volts of the drive at its DOF, a constant the file holds
 in `residual`. The file's `feedthrough` is written as zero.
 
 Three changes are made to the set as it stands, and the plant says how
-many modes each touched:
+many modes it left out and how many it moved up:
 
 - Every mode at or above `maximum_frequency` is left out. The simulator
-  refuses a mode at or above half the run's sample rate, and so does
-  this module when it is told the rate.
+  refuses the plain filter of a mode at or above half the run's sample
+  rate, and so does this module when it is told the rate. With a fitted
+  band such a mode is kept, and played without its resonance.
 - Every mode below `rigid_frequency` is moved up to it. A rigid-body
   mode at 0 Hz has no filter the simulator can run; resting on a soft
   suspension at 1 Hz its acceleration above a few hertz is unchanged.
@@ -537,7 +541,7 @@ def _drives_from_references(rows: list[dict[str, Any]]
     references = [row for row in rows if row['enabled'] and row['role'] == 'reference']
     if not references:
         raise ValueError('the table has no enabled Drive row and no reference row, so '
-                         'the plant has nothing to drive it; mark where the structure is '
+                         'the structure has nothing to drive it; mark where the structure is '
                          'driven as a reference')
     out = [dict(row, role='monitor') if row in references else row for row in rows]
     number = max(row['index'] for row in rows)
@@ -658,13 +662,13 @@ def soften(plant: ModalPlant, specification: Any, fraction: float, *,
         raise ValueError('the softening is the largest drop of a mode\'s frequency as a '
                          'fraction of it, above 0 and below 1')
     if plant.band_hz is None:
-        raise ValueError('a plant that softens is played from modes fitted over a band; '
+        raise ValueError('a structure that softens is played from modes fitted over a band; '
                          'give the band')
     asked = _drives_asked(plant, specification, sample_rate, SOFTENING_TRUNCATION)
     if asked is None:
         raise ValueError('the softening is set by how far each mode moves at the '
                          "specification's full level, and the specification asks nothing of "
-                         "this plant: its channels are not all accelerations the plant reads, "
+                         "this structure: its channels are not all accelerations the structure reads, "
                          'or it has no line below half the sample rate')
     lines, spacing, drives = asked
     floor = max(plant.rigid_hz, 0.0 if above_hz is None else float(above_hz))
@@ -677,7 +681,7 @@ def soften(plant: ModalPlant, specification: Any, fraction: float, *,
     rms = np.sqrt(np.maximum(density, 0.0).sum(axis=0) * spacing)
     modes = np.flatnonzero(elastic & (rms > 0.0))
     if not len(modes):
-        raise ValueError(f'no mode of the plant can soften: none above {floor:g} Hz is '
+        raise ValueError(f'no mode of the structure can soften: none above {floor:g} Hz is '
                          'reached by the drives')
     rate = None if plant.half_rate_hz is None else 2.0 * plant.half_rate_hz
     plant.softening = Softening(
@@ -750,12 +754,11 @@ def _settings(transport_delay_samples: int, noise_rms: float) -> None:
         raise ValueError('the noise is a standard deviation, 0 or more')
 
 
-def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
-          ) -> tuple[list[PlantRow], list[PlantRow]]:
+def _rows(table: ChannelTable) -> tuple[list[PlantRow], list[PlantRow]]:
     """(drives, outputs) of `table`, each in table order, read as the
     control service is sent it: the enabled Drive rows, in volts, and
-    every other enabled row. `quantities` are the types an output may
-    have, or None for any type its unit is a unit of."""
+    every other enabled row but a reference, of any type its unit is a
+    unit of."""
     from ..io.run_convert import rows_from_channel_table
 
     if not table.has_controller_settings:
@@ -764,7 +767,7 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
         table.add_controller_settings()
     sent = [row for row in rows_from_channel_table(table) if row['enabled']]
     if not any(row['role'] == 'drive' for row in sent):
-        raise ValueError('the table has no enabled Drive row, so the plant has '
+        raise ValueError('the table has no enabled Drive row, so the structure has '
                          'nothing to drive it; mark each shaker output as a drive')
     drives: list[PlantRow] = []
     outputs: list[PlantRow] = []
@@ -773,26 +776,25 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
         node, direction = row.get('node'), str(row.get('direction', '')).strip()
         if node is None or not direction:
             raise ValueError(f'channel {number} has no node or direction, and a '
-                             "plant's rows are found by them")
+                             "structure's rows are found by them")
         dof = f'{node}{direction}'
+        if row['role'] == 'reference':
+            # the drive read back, as in `modal_plant`: the simulator answers it itself
+            continue
         if row['role'] == 'drive':
             if row['units'] != 'V':
                 raise ValueError(f'channel {number} is a drive in {row["units"]}; '
                                  'a drive here is in V')
             if any(_split_sign(d.dof)[0] == _split_sign(dof)[0] for d in drives):
                 raise ValueError(f'channel {number} is a second drive at '
-                                 f'{_split_sign(dof)[0]}; a plant has one drive at a DOF')
+                                 f'{_split_sign(dof)[0]}; a structure has one drive at a DOF')
             drives.append(PlantRow(dof, '', 'V', number))
             continue
         quantity = str(row.get('channel_type', '')).strip()
         if not quantity:
             raise ValueError(
-                f'channel {number} has no type, so the plant cannot tell what it reads; '
-                'set its type' + (' to acceleration or force' if quantities else ''))
-        if quantities is not None and quantity not in quantities:
-            raise ValueError(
-                f'channel {number} is a {quantity}; a plant from modes reads '
-                "accelerations and its drives' forces")
+                f'channel {number} has no type, so the structure cannot tell what it reads; '
+                'set its type')
         if any(o.dof == dof and o.quantity == quantity for o in outputs):
             raise ValueError(f'channel {number} is a second {quantity} at {dof}')
         # refuses a unit that is not of the row's type, by name
@@ -800,7 +802,7 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
         outputs.append(PlantRow(dof, quantity, row['units'], number))
     if not outputs:
         raise ValueError('the table has no enabled row but its drives, so the '
-                         'plant has nothing to read')
+                         'structure has nothing to read')
     return drives, outputs
 
 
@@ -808,7 +810,7 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
                 force_per_volt: float | Sequence[float] | None = None,
                 force_unit: str = 'N',
                 controls: Sequence[str] | None = None,
-                name: str = 'Plant',
+                name: str = 'Structure',
                 maximum_frequency: float | None = None,
                 rigid_frequency: float = 1.0,
                 sample_rate: float | None = None,
@@ -825,16 +827,24 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         the DOF of every enabled row.
     table : ChannelTable
         The test's channel table. Its enabled Drive rows are the
-        plant's drives and its other enabled rows the outputs, each in
-        table order. A table without the controller's columns has no
-        Drive row, and is refused for that.
-    force_per_volt : float or sequence of float
+        plant's drives and its other enabled rows but its references
+        the outputs, each in table order. A table with no enabled Drive
+        row, as one without the controller's columns, is driven at its
+        enabled force references instead, a unit of each drive being a
+        unit of that force; a table with neither is refused.
+    force_per_volt : float or sequence of float, optional
         The force a volt of drive puts on the structure, in
         `force_unit`: one value for every drive, or one for each in
-        table order. It has no default.
+        table order. A volt is one unit of force when omitted, in the
+        unit of the table's first force row, or in `force_unit` when it
+        has none. Not read when the drives are force references.
     force_unit : str, default 'N'
         The unit `force_per_volt` is in.
-    name : str, default 'Plant'
+    controls : sequence of str, optional
+        The DOFs control goes on: the acceleration rows there are given
+        the control role and every other output is a monitor. The
+        table's own roles are kept when omitted.
+    name : str, default 'Structure'
         The plant's name, which a run's record states.
     maximum_frequency : float, optional
         Modes at or above this frequency, in Hz, are left out. Every
@@ -843,13 +853,15 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         Modes below this frequency, in Hz, are moved up to it.
     sample_rate : float, optional
         The sample rate the plant will be played at, in Hz. When given,
-        a kept mode or a fitted band at or above half of it is refused
-        here, as the simulator would refuse it at the start of the run.
+        a fitted band that reaches half of it is refused here, as the
+        simulator would refuse it at the start of the run, and so is a
+        kept mode at or above half of it unless `band_hz` is given.
     band_hz : float, optional
         The top of the band, in Hz, that each mode's filter is fitted
         over, below half the run's sample rate. When omitted the plant
         uses the file's plain filter, which reads low near half the
-        sample rate.
+        sample rate. A mode at or above half the sample rate is kept
+        for what it adds below it, and played without its resonance.
     transport_delay_samples : int, default 0
         A delay common to every path, in samples.
     noise_rms : float, default 1e-4
@@ -868,22 +880,24 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
     ------
     ValueError
         If the set is complex, has no mass unit or no drive-point scale,
-        or holds a value that is not finite; if the table has no
-        enabled Drive row or no enabled output;
+        or holds a value that is not finite; if the table has neither
+        an enabled Drive row nor an enabled reference, a reference it
+        would be driven at is not a force, or it has no enabled output;
         if a row has no node or direction, a Drive row is not in volts,
         two drives or two outputs of one type share a DOF, an output is
         not an acceleration or a force, or a force row has no drive at
-        its DOF; if the set has no coefficient at a row's DOF; if a
+        its DOF; if `controls` names a DOF with no enabled acceleration
+        row; if the set has no coefficient at a row's DOF; if a
         kept mode above the rigid frequency has no damping; if the
-        maximum frequency leaves out every mode; if a kept mode or the
-        fitted band is at or above half the sample rate given; or if a
-        setting is out of range.
+        maximum frequency leaves out every mode; if the fitted band, or
+        with no band a kept mode, is at or above half the sample rate
+        given; or if a setting is out of range.
     """
     if shapes.is_complex or np.iscomplexobj(shapes.modal_mass):
-        raise ValueError('the shape set is complex; a plant here is built '
+        raise ValueError('the shape set is complex; a structure here is built '
                          'from real modes')
     if not shapes.units_defined:
-        raise ValueError('the shape set has no mass unit, so the plant '
+        raise ValueError('the shape set has no mass unit, so the structure '
                          'would have no physical scale; declare it first')
     if shapes.unscaled:
         raise ValueError('the shape set was fitted with no drive point, so '
@@ -929,7 +943,7 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         node, direction = row.get('node'), str(row.get('direction', '')).strip()
         if node is None or not direction:
             raise ValueError(f'channel {number} has no node or direction, and a '
-                             "plant's rows are found by them")
+                             "structure's rows are found by them")
         dof = f'{node}{direction}'
         if row['role'] == 'reference':
             # with Drive rows in the table a reference is the drive read back, which the
@@ -941,16 +955,16 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
                                  'a drive here is in V')
             if any(_split_sign(d.dof)[0] == _split_sign(dof)[0] for d in drives):
                 raise ValueError(f'channel {number} is a second drive at '
-                                 f'{_split_sign(dof)[0]}; a plant has one drive at a DOF')
+                                 f'{_split_sign(dof)[0]}; a structure has one drive at a DOF')
             drives.append(PlantRow(dof, '', 'V', number))
             continue
         quantity = str(row.get('channel_type', '')).strip()
         if not quantity:
-            raise ValueError(f'channel {number} has no type, so the plant cannot tell '
+            raise ValueError(f'channel {number} has no type, so the structure cannot tell '
                              'what it reads; set its type to acceleration or force')
         if quantity not in OUTPUT_QUANTITIES:
             raise ValueError(
-                f'channel {number} is a {quantity}; a plant from modes reads '
+                f'channel {number} is a {quantity}; a structure from modes reads '
                 "accelerations and its drives' forces")
         if any(o.dof == dof and o.quantity == quantity for o in outputs):
             raise ValueError(f'channel {number} is a second {quantity} at {dof}')
@@ -959,7 +973,7 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         outputs.append(PlantRow(dof, quantity, row['units'], number))
     if not outputs:
         raise ValueError('the table has no enabled row but its drives, so the '
-                         'plant has nothing to read')
+                         'structure has nothing to read')
     if own_force:
         per_volt = np.array([own_force[row.channel] for row in drives])
     elif force_per_volt is None:
@@ -1030,12 +1044,12 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         at = [j for j, drive in enumerate(drives) if _split_sign(drive.dof)[0] == base]
         if not at:
             raise ValueError(f'the force row at {row.dof} has no drive at its DOF; '
-                             "a plant from modes reads its drives' forces only")
+                             "a structure from modes reads its drives' forces only")
         residual[i, at[0]] = sign * _split_sign(drives[at[0]].dof)[1] * per_volt[at[0]] / unit
     if not (np.all(np.isfinite(drive_shape)) and np.all(np.isfinite(output_shape))
             and np.all(np.isfinite(frequency)) and np.all(np.isfinite(zeta))):
         raise ValueError('the shape set holds a value that is not finite at the '
-                         "table's DOFs, so the plant cannot be played")
+                         "table's DOFs, so the structure cannot be played")
     made = ModalPlant(name=name, outputs=outputs, drives=drives, frequency=frequency,
                       q=1.0 / (2.0 * zeta), drive_shape=drive_shape,
                       output_shape=output_shape, residual=residual,
@@ -1080,7 +1094,7 @@ def _even_lines(lines: np.ndarray) -> tuple[float, int]:
     of FRFs whose lines are evenly spaced on a grid from 0 Hz; refused
     otherwise, with the place named."""
     if len(lines) < 2:
-        raise ValueError('the FRFs have one line; a plant plays two or more, '
+        raise ValueError('the FRFs have one line; a structure plays two or more, '
                          'evenly spaced')
     if not np.all(np.isfinite(lines)) or lines[0] < 0.0:
         raise ValueError("the FRFs' frequencies are not all finite and 0 Hz or more")
@@ -1092,19 +1106,19 @@ def _even_lines(lines: np.ndarray) -> tuple[float, int]:
         raise ValueError(
             f"the FRFs' lines are not evenly spaced: {steps[at]:.6g} Hz from "
             f'{lines[at]:.6g} Hz to the next line, and {spacing:.6g} Hz on average; '
-            'a plant plays evenly spaced lines')
+            'a structure plays evenly spaced lines')
     first = float(lines[0]) / spacing
     if abs(first - round(first)) > LINE_TOLERANCE:
         raise ValueError(
             f"the FRFs' first line, {lines[0]:.6g} Hz, is not a whole number of their "
-            f'{spacing:.6g} Hz spacing from 0 Hz, where a plant\'s lines are counted from')
+            f'{spacing:.6g} Hz spacing from 0 Hz, where a structure\'s lines are counted from')
     return spacing, round(first)
 
 
 def frf_plant(frf: Any, table: ChannelTable, *,
               force_per_volt: float | Sequence[float] | None = None,
               force_unit: str = 'N',
-              name: str = 'Plant',
+              name: str = 'Structure',
               records: Sequence[int] | None = None,
               sample_rate: float | None = None,
               block_frames: int = FRF_BLOCK_FRAMES,
@@ -1122,8 +1136,8 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         one or the other.
     table : ChannelTable
         The test's channel table. Its enabled Drive rows are the
-        plant's drives and its other enabled rows the outputs, each in
-        table order.
+        plant's drives and its other enabled rows but its references
+        the outputs, each in table order.
     force_per_volt : float or sequence of float, optional
         The force a volt of drive puts on the structure, in
         `force_unit`: one value for every drive, or one for each in
@@ -1131,7 +1145,7 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         drive are played as they are, and it is refused for them.
     force_unit : str, default 'N'
         The unit `force_per_volt` is in.
-    name : str, default 'Plant'
+    name : str, default 'Structure'
         The plant's name, which a run's record states.
     records : sequence of int, optional
         The records the plant is read from; all of them when omitted.
@@ -1178,10 +1192,10 @@ def frf_plant(frf: Any, table: ChannelTable, *,
     wanted = (list(range(frf.num_records)) if records is None
               else [int(i) for i in records])
     if not wanted:
-        raise ValueError('no FRF is picked, so the plant has nothing to play')
+        raise ValueError('no FRF is picked, so the structure has nothing to play')
     lines = np.asarray(frf.abscissa, dtype=float)
     spacing, first = _even_lines(lines)
-    drives, outputs = _rows(table, None)
+    drives, outputs = _rows(table)
 
     def said(i: int) -> str:
         return f'record {i + 1} ({frf.response_dof[i]} / {frf.reference_dof[i]})'
@@ -1217,17 +1231,17 @@ def frf_plant(frf: Any, table: ChannelTable, *,
                              'a drive is one of them, so pick the records of one')
         if found[0] not in REFERENCE_QUANTITIES:
             raise ValueError(f'the FRFs at {base} are per unit of {found[0]}; a '
-                             "plant's drive is a force or the drive voltage")
+                             "structure's drive is a force or the drive voltage")
         kinds.append(found[0])
     if len(set(kinds)) > 1:
         listed = ', '.join(f'a {quantity} at {_split_sign(drive.dof)[0]}'
                            for drive, quantity in zip(drives, kinds, strict=True))
-        raise ValueError(f'the FRFs are referenced to {listed}; a plant is made from '
+        raise ValueError(f'the FRFs are referenced to {listed}; a structure is made from '
                          'FRFs per unit force or per volt of drive, not both')
     reference = kinds[0]
     if reference == 'force':
         if force_per_volt is None:
-            raise ValueError('the FRFs are per unit force, so the plant needs the force '
+            raise ValueError('the FRFs are per unit force, so the structure needs the force '
                              'a volt of drive makes; give the force per volt')
         per_volt = _per_drive(force_per_volt, len(drives)) * si_factor(force_unit, 'force')
     else:
@@ -1270,13 +1284,13 @@ def frf_plant(frf: Any, table: ChannelTable, *,
             if not np.all(np.isfinite(values)):
                 at = int(np.flatnonzero(~np.isfinite(values))[0])
                 raise ValueError(f'{said(record)} is not finite at {lines[at]:.6g} Hz, '
-                                 'so the plant cannot be played')
+                                 'so the structure cannot be played')
             # the stored values are SI: per newton they are scaled by the drive's
             # newtons per volt, and each output is put in its own unit
             matrix[first:, i, j] = values * (sign * turned * _split_sign(drives[j].dof)[1]
                                              * per_volt[j] / unit)
     if not np.any(matrix):
-        raise ValueError('every FRF the table reads is zero, so the plant would '
+        raise ValueError('every FRF the table reads is zero, so the structure would '
                          'not respond')
     plant = FrfPlant(name=name, outputs=outputs, drives=drives, df_hz=spacing,
                      matrix=matrix, first_line=first, reference=reference,

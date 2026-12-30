@@ -6,6 +6,7 @@ inside the service (`protocol.core_refusals`)."""
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,8 @@ def test_a_value_error_is_refused_in_its_own_words():
 
 @pytest.mark.parametrize('error, words', [
     (FileNotFoundError(2, 'No such file or directory', '/x/report.md'),
-     'There is no folder /x: make it first, or choose another (No such file or directory)'),
+     (f'There is no folder {os.path.abspath("/x")}: make it first, or choose another '
+      '(No such file or directory)')),
     (PermissionError(13, 'Permission denied', '/x'), 'Permission denied: /x'),
     (FileNotFoundError('no run log at /x/a.hflog'), 'no run log at /x/a.hflog')])
 def test_a_file_that_cannot_be_read_or_written_is_refused_in_words(error, words):

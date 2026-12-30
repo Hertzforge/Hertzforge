@@ -107,11 +107,7 @@ impl Limits<'_> {
         };
         let controlled = hertzforge_sdm::linalg::diagonals(&controlled);
         let p = &cfg.protections;
-        let allowed = abort_count(
-            p.envelope_abort_lines,
-            p.envelope_abort_percent,
-            band.1 - band.0,
-        );
+        let allowed = p.envelope_abort_count(band.1 - band.0);
         let n_r = cfg.n_reference();
         let upper = &cfg.reference.tolerances.abort_upper;
         let mut out: Vec<Limited> = (0..n_r)

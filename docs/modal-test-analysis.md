@@ -83,6 +83,42 @@ badly off when the damping is very small and poorly estimated, since the window'
 then most of what was fitted. Capturing more of the decay (a longer frame, a finer line
 spacing) is better than correcting for a short time constant.
 
+## One Mode At A Time
+
+Fit Modes fits a mode at a peak of the CMIF, subtracts it and shows the next one in what is
+left. Refine then fits the poles again, together where their bands overlap. Fitting and
+subtracting one mode at a time, and then going back over each mode with the others removed,
+was published earlier as the algorithm of mode isolation (Ginsberg and Allen, 2004).
+Hertzforge's fitting was developed separately and has its own computations.
+
+The first mode fitted of a close pair is a little off, so subtracting it leaves a peak that can
+look like another mode. Beside a fitted mode, Find Mode therefore counts the modes the
+measurement shows. It puts the fitted modes back, fits one pole there with a residue free to
+have any rank, and counts the singular values of the residue that are at least a tenth of the
+largest. When the fitted modes are already that many, the peak is not offered. This count is
+also from the algorithm of mode isolation (Allen and Ginsberg, 2005). It needs more
+references than there are fitted modes at the peak.
+
+Two modes much closer than a bandwidth, or one that the references barely excite beside one
+they excite well, can count as one, and the second then has no peak of its own. Use Refine and
+then Find Mode again. Once the fitted modes are refined, Find Mode also looks under each of
+them for a second mode. It fits the modes at the peak again as well as they can be fitted,
+with the second mode and without it, and offers the second mode when it takes out at least 0.8
+of what the others leave above the noise. Refine again after confirming it.
+
+A structure that changes a little during a test, from added mass or temperature, has one mode
+at slightly different frequencies in different records, and that leaves something under the
+mode too. It has the mode's own shape, or the same ratios between the references, and Find
+Mode leaves out what has either. A shift can still occasionally give a false mode. A real
+second mode that the references excite in the same ratios as the first is left out too. When
+one is known to be there, put the cursor on it and confirm it by hand.
+
+With one reference a close pair shows as one peak, and the count cannot tell a second mode
+there from what the fit of the first one left. Find Mode does not offer a second mode inside a
+peak that is already fitted, and its note says so once nothing else is left. Put the cursor on
+the peak and confirm the second mode by hand, then use Refine to fit the two together. More than
+one reference in the test is the better answer when close modes are expected.
+
 ## The Shapes A Fit Publishes
 
 A shape set holds one value per DOF and mode, and a mode's residue between a response and a
@@ -109,6 +145,22 @@ force gauge's calibration, a shaker loading the structure, a structure that chan
 runs), and no shape set can close the difference. Edit Fit, opening a set, fits each mode's
 shape and participation to the FRFs again with the poles held, so it opens on a residual no
 larger than the one the set was published from.
+
+## Real Or Complex Modes
+
+A fit holds real normal modes, where every point moves in phase or in antiphase, or complex
+modes, where each point has its own phase because the damping couples the modes. The kind is
+chosen before the first mode is confirmed. The MPC column says which one the data asks for. It
+is the modal phase collinearity of each mode's complex shape: 1 for a real mode, and lower as
+the phases of its points spread.
+
+Confirm reads the number from the residual at the mode's line. A close neighbor that is not
+fitted yet turns the phases there, so a real mode can read well below 1. Refine reads it again
+with the modes whose bands overlap fitted together, so with close modes the number is to be
+read after Refine, once every mode is confirmed. A mode missed beside another still lowers
+it, and so does noise on a weak mode. In a complex fit the refined number is that of the fitted
+shape. In a real fit of close complex modes it is only near the true value, since the poles of
+the real fit are not the true ones, but it still falls below 1.
 
 ## A Negative Drive Point
 
@@ -180,3 +232,11 @@ expanded = project.expand(modal, 'RC Plate Channels')
   (equation 27), with its caution for very light damping.
 - Fladung, W. A. (1997). "Windows Used for Impact Testing." *Proceedings of IMAC XV*. The
   force window, and the exponential window applied to the force and the response alike.
+- Ginsberg, J. H., and Allen, M. (2004). "A linear least-squares version of the algorithm of
+  mode isolation for identifying modal properties. Part I: Conceptual development." *The
+  Journal of the Acoustical Society of America* 116(2), 900-907.
+  [doi:10.1121/1.1765195](https://doi.org/10.1121/1.1765195). One mode fitted and subtracted
+  at a time, then each one fitted again with the others removed.
+- Allen, M. S., and Ginsberg, J. H. (2005). "Modal Identification of the Z24 Bridge Using
+  MIMO-AMI." *Proceedings of IMAC XXIII*. The number of modes at a peak from the singular values
+  of the residue fitted there.

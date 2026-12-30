@@ -191,8 +191,23 @@ export function errorSaid(c: MimoShockControlVerdict, tolerance: SrsTolerance | 
 	const worst = c.srs.worst_err_db;
 	const at = ` at ${num(c.srs.worst_band_hz)} Hz`;
 	if (over) return { value: signedDb(c.over_test_db), said: `Over the ${signedDb(hi)} limit${worst > 0 ? at : ''}` };
-	// the worst band is the farthest from the target on either side: where it is over, inside its limit, no number is held for the low one
+	const low = c.srs.low_err_db;
+	if (low !== null && low !== undefined && low < lo) return { value: signedDb(low), said: `Under the ${signedDb(lo)} limit at ${num(c.srs.low_band_hz ?? NaN)} Hz` };
+	// the worst band is the farthest from the target on either side: where it is over, inside its limit, an earlier service gives no number for the low one
 	return worst < lo ? { value: signedDb(worst), said: `Under the ${signedDb(lo)} limit${at}` } : { value: `Below ${signedDb(lo)}`, said: `Under the ${signedDb(lo)} limit` };
+}
+
+/** How many controls of a pulse failed, and on what: what its verdict turns on. Null when none did. */
+export function failedWords(row: MimoShockPulseRow, tolerance: SrsTolerance | null): string | null {
+	const failed = row.controls.filter((c) => c.reasons.length);
+	if (!failed.length) return null;
+	const n = (word: string, some: MimoShockControlVerdict[]) => (some.length ? [`${some.length} ${word}`] : []);
+	const on = (why: string) => failed.filter((c) => c.reasons.some((r) => r === why));
+	const over = on('tolerance').filter((c) => tolerance && c.over_test_db > tolerance[1]);
+	const sides = tolerance
+		? [...n('under-test', on('tolerance').filter((c) => !over.includes(c))), ...n('over-test', over)]
+		: n('outside tolerance', on('tolerance'));
+	return `${failed.length} of ${row.controls.length} controls: ${[...sides, ...n('on timing', on('timing')), ...n('on polarity', on('polarity')), ...n('on duration', on('duration'))].join(', ')}`;
 }
 
 /** One control's verdict in a sentence. */

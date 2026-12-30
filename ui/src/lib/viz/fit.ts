@@ -56,3 +56,14 @@ export function homeFit(home: Home | undefined, box: Box3, centre: Vector3, dir:
 	const target = framed ? framed.getCenter(new Vector3()) : centre.clone();
 	return { target, distance: fitDistance(framed ?? box, target, dir, up, fovDeg, aspect) };
 }
+
+/**
+ * How far off a kept camera stands in a pane of another shape: `distance`, from a pane of aspect
+ * `then`, taken to one of aspect `now` by how the fitted distance changes between the two. A view
+ * left fitted opens fitted and one left zoomed in stays zoomed in by as much, so a long model
+ * fitted in a wide, short pane is not cut off in a squarer one. The same shape changes nothing.
+ */
+export function keptDistance(distance: number, home: Home | undefined, box: Box3, centre: Vector3, dir: Vector3, up: Vector3, fovDeg: number, then: number, now: number): number {
+	const fitted = (aspect: number) => homeFit(home, box, centre, dir, up, fovDeg, aspect).distance;
+	return then === now ? distance : (distance * fitted(now)) / fitted(then);
+}

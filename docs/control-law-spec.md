@@ -62,7 +62,7 @@ reports divergent lines), but never suppress one.
 | R10 | **State.** A law keeps its state in the resource the core constructs for each run. Nothing carries over between runs. |
 | R11 | **Parameters.** Only the declared kinds in section 5. The core validates every value against the declaration before the law is constructed. There are no free-form strings for a law to parse. |
 | R12 | **Identity and records.** A law file is identified by the SHA-256 of its bytes. Every run records the law's name, version, hash and parameter values, the law file itself, and each loop's law inputs and outputs. |
-| R13 | **Check before hardware.** `law check` runs a law against a fixed set of simulated test articles (one mode, two close modes, a deep anti-resonance with low coherence, measurement noise, a level ladder) and records a pass against the file's hash. The simulator accepts any law; hardware arms only with a law that has passed. A multiple-output law is checked on its own set: the well-conditioned 4 x 4 and 12 x 6 modal plants, an ill-conditioned 12 x 6, a rigid plate, a plant with measurement noise and a level ladder from -20 dB, each a whole run under the core's guards (`laws.check`; the guide's "Checking a MIMO law before hardware"). A classical shock law is checked on seven simulated test articles, each a whole run under the core's guards (section 8; the guide's "Checking a classical shock law before hardware"), an SRS shock law on six (section 9; the guide's "Checking an SRS shock law before hardware"), and a Sine law on seven (section 10; the guide's "Checking a Sine law before hardware"). |
+| R13 | **Check before hardware.** `law check` runs a law against a fixed set of simulated test articles (one mode, two close modes, a deep anti-resonance with low coherence, measurement noise, a level ladder) and records a pass against the file's hash. The simulator accepts any law; hardware arms only with a law that has passed. A multiple-output law is checked on its own set: the well-conditioned 4 x 4 and 12 x 6 modal structures, an ill-conditioned 12 x 6, a rigid plate, a system with measurement noise and a level ladder from -20 dB, each a whole run under the core's guards (`laws.check`; the guide's "Checking a MIMO law before hardware"). A classical shock law is checked on seven simulated test articles, each a whole run under the core's guards (section 8; the guide's "Checking a classical shock law before hardware"), an SRS shock law on six (section 9; the guide's "Checking an SRS shock law before hardware"), and a Sine law on seven (section 10; the guide's "Checking a Sine law before hardware"). |
 | R14 | **Licensing.** A law file is a separate work loaded at run time; its author chooses its license. Laws shipped with Hertzforge are MIT. |
 | R15 | **Versioning.** While the interface is 0.x it may change. From 1.0, minor versions only add, and the controller loads the current and the previous major version. |
 
@@ -111,7 +111,7 @@ it.
 |---|---|---|
 | Target PSD | The reference at full level (0 dB) | EU²/Hz |
 | Measured PSD | The composite control spectrum from the latest estimate | EU²/Hz |
-| Plant gain | \|H\|², drive to composite control response | (EU/V)² |
+| System gain | \|H\|², drive to composite control response | (EU/V)² |
 | Coherence | Ordinary coherence, drive to composite control | 0 to 1 |
 | Current level | The scheduled level | dB re full |
 | Line spacing | `df` | Hz |
@@ -163,7 +163,7 @@ conventions in its comments too.
   full-level specification, the measured response has been referred to its full-level equivalent
   by the core, and the drive the law returns is the full-level drive. The core applies the level
   schedule. A law never sees the level, cannot raise it, and has no `retarget-level` call; an
-  error-correcting law still sees the plant's level dependence through the measured response.
+  error-correcting law still sees the system's level dependence through the measured response.
 - **Spaces.** The controls are the channels the reference is written in (physical channels, or
   virtual degrees of freedom after the response transformation); the drives are the drives the law
   commands (physical outputs, or virtual drives before the drive transformation). The core
@@ -204,8 +204,8 @@ goes no further; a law file's is stopped at that deadline by the host. The const
 | Alarm and abort lines | `n_c`, four of them (alarm upper and lower, abort upper and lower) | Each control's tolerance lines as PSDs at full level, so a law can weight its effort by where the tolerance is tight; NaN where a control has none (`N * n_c` values each, line after line) |
 | Measured response SDM | `n_c` x `n_c`, packed | The latest control estimate, referred to full level |
 | Degrees of freedom | scalar | Of the measured estimate |
-| FRF | `n_c` x `n_d` | The plant estimate the core is using, held or updated (question 2) |
-| Multiple coherence | `n_c` | Of each control channel on all drives, 0 to 1 (`N * n_c` values, line after line), system identification's while the FRF is held, the loop's own running estimate while it is updated. With the update blended in below 1 the FRF a law sees is a mix of identification's and the loop's, and the coherence is the loop's alone |
+| FRF | `n_c` x `n_d` | System identification's system estimate, the same at every call (question 2) |
+| Multiple coherence | `n_c` | Of each control channel on all drives, 0 to 1 (`N * n_c` values, line after line), system identification's |
 | Line spacing, band, loop index | scalars | As in section 6; the loop index is 0 at the seed, then 1, 2, ... for each iteration |
 
 **Optional inputs**, passed only when the manifest declares them (at full scale each is tens of
@@ -215,9 +215,29 @@ megabytes a loop, so a law that does not read one never pays for it):
 |---|---|---|
 | Last drive | `n_d` x `n_d`, packed | The drive played last loop, after the core's limits, at full level |
 | Response-drive cross spectrum | `n_c` x `n_d` | This loop's measurement, `E[Y_c conj(V_d)]`, so a law can adapt its own FRF estimate as `H = S_yv inv(S_vv)` |
+| Loop spectra | response `n_c` x `n_c` and drive `n_d` x `n_d`, packed; response-drive `n_c` x `n_d`; frames | One loop's own spectra at full level, not averaged over loops, for a law that measures the FRF during the run. Given while the test's FRF is updated, from the first loop whose response was judged; never at the seed. In a law file it is not a field of the inputs but its own interface ("The FRF during the run" below) |
 | Identification response | `n_c` x `n_c`, packed | The control SDM measured during system identification; used by laws that match the identification's coherence and phase |
 | Identification drive | `n_d` x `n_d`, packed | The drive SDM of system identification |
 | Identification noise | `n_c` x `n_c`, packed | The control SDM measured with the drives off |
+
+**The FRF during the run.** The operator chooses, per test, to hold system identification's FRF or to
+have the law update it. The controller averages no FRF: while it is updated, each loop hands the law
+that loop's own spectra and the law decides what to do with them. A law file takes them through the
+interface `random-mimo-spectra` (`wit/control-law/random-mimo-spectra.wit`), one function,
+`measured`, called right before the `iterate` of the same loop and inside the same time budget. The
+interface is separate from `random-mimo` so that a law file built before it still loads. A law
+without it runs with the FRF held, and a test that asks it for updates is refused before any drive.
+
+The built-in laws share one routine (`WithFrfUpdate` and `FrfUpdater` in
+`crates/hertzforge-mimo-laws/src/frf_update.rs`). With `N` the setting `frf_updates`, loop `k`'s
+spectra enter the averages with the weight `max(1/k, 2/(N+1))`, and the FRF measured is
+`H = S_yv inv(S_vv)` of the averages over the drive directions they excite, with the last measured
+value kept in the others. The FRF in force is `(1 - s) H_ident + s H`, `s = min(k/N, 1)`. The
+drive the law returns is then held measurable: each drive's autospectrum at least
+`frf_min_drive_percent` of the mean drive's, and the cross terms scaled until no drive's multiple
+coherence on the others is above `frf_max_correlation`; where that would raise a predicted response,
+the line's drive is scaled down. The laws that correct their drive from the measured error start
+again from each updated FRF before they apply the correction.
 
 **Output.** The next full-level drive SDM, `n_d` x `n_d` per line, packed (V²/Hz): finite, Hermitian
 (real diagonal), positive semidefinite on every line, and zero on every line outside the band. Plus
@@ -263,16 +283,16 @@ file from the same source and held to the native law in the tests:
 
 | Id | Law | Method |
 |---|---|---|
-| `pinv_closed` (default) | Pseudo-inverse, closed loop | The regularized pseudo-inverse drive `H^+ G_ref H^+^H`, then each loop a correction of a lower-triangular factor of the reference from the measured error (D. O. Smallwood, "Multiple Shaker Random Vibration Control: An Update", Proc. IEST 1999): autospectra first in channel order, an amplitude-only form for a control above its reference, each factor diagonal and each drive PSD held to the per-loop cap, no more independent sources than the plant carries. Every drive is positive semidefinite by construction. With fewer sources than controls the correction runs in the coordinates of the plant's reachable subspace and settles at the least-squares response `P G_ref P^H`, `P = H H^+` |
+| `pinv_closed` (default) | Pseudo-inverse, closed loop | The regularized pseudo-inverse drive `H^+ G_ref H^+^H`, then each loop a correction of a lower-triangular factor of the reference from the measured error (D. O. Smallwood, "Multiple Shaker Random Vibration Control: An Update", Proc. IEST 1999): autospectra first in channel order, an amplitude-only form for a control above its reference, each factor diagonal and each drive PSD held to the per-loop cap, no more independent sources than the system carries. Every drive is positive semidefinite by construction. With fewer sources than controls the correction runs in the coordinates of the system's reachable subspace and settles at the least-squares response `P G_ref P^H`, `P = H H^+` |
 | `pinv_open` | Pseudo-inverse, open loop | `H^+ G_ref H^+^H` every loop, truncated-SVD or Tikhonov regularization (R. Schultz, "A Demonstration of Force Estimation and Regularization Methods for Multi-Shaker Testing", IMAC proceedings), optionally weighting each control's error by its reference PSD: least squares with more controls than drives, minimum norm with fewer |
-| `shape_svd` | Shape-constrained (SVD) | The drive held to the `m` leading right singular directions of the plant on each line, `m` fixed or set by a singular-value ratio (R. Schultz and P. Avitabile, "Shape-Constrained Input Estimation for Efficient Multi-shaker Vibration Testing", Experimental Techniques 44, 2020); closed loop by the default law's correction inside the constraint |
+| `shape_svd` | Shape-constrained (SVD) | The drive held to the `m` leading right singular directions of the system on each line, `m` fixed or set by a singular-value ratio (R. Schultz and P. Avitabile, "Shape-Constrained Input Estimation for Efficient Multi-shaker Vibration Testing", Experimental Techniques 44, 2020); closed loop by the default law's correction inside the constraint |
 | `buzz_match` | Buzz-test matched | The reference's autospectra with each pair's coherence and phase taken from the identification response, pairs below a coherence floor left independent (after P. M. Daborn, C. Roberts, D. J. Ewins and P. R. Ind, "Next-Generation Random Vibration Tests", IMAC XXXII, 2014, as described by Schultz); then the default law's closed loop |
-| `min_drive` | Minimum drive | The reference's autospectra, as far as a trade-off against drive power allows, with the cross terms of the drive that needs the least power to produce them: per line the drive minimizing the autospectrum residuals plus the trade-off times the drive power over the positive semi-definite cone, and the plant's predicted response to it as the target (K. Coletti, R. B. Davis and R. Schultz, "Pareto-optimal target definition for multi-axis random vibration testing", 2026; D. O. Smallwood, "Minimum Input Trace for Multiple Input Multiple Output Linear Systems", Journal of the IEST 56, 2013, at the exact-control end); then the default law's closed loop |
-| `band_average` | Band average | Brandon Zwink's law, not from the literature. Per fractional-octave band, one drive SDM, flat within the band, whose band-averaged response matches the band-averaged reference through the band cross-power sensitivity `<H_pi conj(H_pj)>`; the threshold of each band's regularized solve chosen by a sweep at the seed and held; a fit over the positive semi-definite drives where clipping would move a response. With cross terms as targets, each band is instead solved over positive semi-definite drives from the start, with a weight on the pairs' coherence and phase and a price on drive energy in place of the threshold (`cross_solve` `fit` keeps the thresholded fit). Then each loop a gain correction per band and control from the measured response over the predicted, and optionally a new solve from the updated FRF with the drive conditioned so the estimate sees every drive. It matches band averages: a control's line-by-line error is not driven to zero |
+| `min_drive` | Minimum drive | The reference's autospectra, as far as a trade-off against drive power allows, with the cross terms of the drive that needs the least power to produce them: per line the drive minimizing the autospectrum residuals plus the trade-off times the drive power over the positive semi-definite cone, and the system's predicted response to it as the target (K. Coletti, R. B. Davis and R. Schultz, "Pareto-optimal target definition for multi-axis random vibration testing", 2026; D. O. Smallwood, "Minimum Input Trace for Multiple Input Multiple Output Linear Systems", Journal of the IEST 56, 2013, at the exact-control end); then the default law's closed loop |
+| `band_average` | Band average | Brandon Zwink's law, not from the literature. Per fractional-octave band, one drive SDM, flat within the band, whose band-averaged response matches the band-averaged reference through the band cross-power sensitivity `<H_pi conj(H_pj)>`; the threshold of each band's regularized solve chosen by a sweep at the seed and held; a fit over the positive semi-definite drives where clipping would move a response. With cross terms as targets (`cross_terms` `reference`, the default, where the reference has any; `off` controls the autospectra alone), each band is instead solved over positive semi-definite drives from the start, with a weight on the pairs' coherence and phase and a price on drive energy in place of the threshold (`cross_solve` `fit` keeps the thresholded fit). Then each loop a gain correction per band and control from the measured response over the predicted, and a new solve from each updated FRF. It matches band averages: a control's line-by-line error is not driven to zero |
 | `independent` | Independent drives | Uncorrelated drives: per line the drive autospectra `g` solved from the reference autospectra through the squared magnitudes of the frequency response, `A_kd = |H_kd|^2`, by the Tikhonov pseudo-inverse `(A^T A + c I)^-1 A^T` with `c` a set fraction (0.01) of the largest diagonal element of `A^T A`, a negative level set to zero; then each loop the levels played plus the solve of the autospectrum error, each level's change held to +100 and -67 percent (R. L. Mayes and D. P. Rohe, "Physical Vibration Simulation of an Acoustic Environment with Six Shakers on an Industrial Structure", IMAC XXXIV, 2016; R. Schultz, IMAC XXXVII, 2019; N. Hunter, K. Cross and G. Nelson, "The Cross Spectrum in Multiple Input Multiple Response Vibration Testing", IMAC XXXVI, 2018). It matches autospectra only: the response's coherence and phase are what the structure gives uncorrelated drives. The page says "voltage" for the limit; it is applied to the autospectrum, the quantity the iteration updates (+3.0 / -4.8 dB). Read as amplitude it would be +300 / -89 percent of the autospectrum (+6.0 / -9.6 dB), looser than the core's +3.5 / -6 dB cap; either reading can be set with the two limit parameters. A convergence factor, 1 by default (the published whole step), is a Hertzforge addition. The whole step passes measurement noise to the drive on any structure: on a feasible, well-conditioned 3 x 3 structure with 1 percent noise and the published solve, the drive changed 1.70 dB a loop on average and up to 3.01 dB while the worst control moved 0.11 dB; with a factor of 0.5, 0.74 dB on average and up to 1.25 dB. A level zeroed on one line while its drive is non-zero elsewhere rises again from 60 dB below the drive's in-band mean, doubling once a loop (about 19 loops for 60 dB); a drive zero on every line has no rise limit and the core's change cap governs it. Two refinements of N. Hunter's (his unpublished note "The Independent Drive Law, Step by Step", private communication, 2026, used with his permission) can replace two published steps; the non-negative solve is the default, the weighting is not. `solve_weighting` `target` (`none`, the published solve, is the default in this law: played directly, the weighted solve settles low where the targets cannot all be met, 3 to 7 dB low on the benchmark's tuning structures; Hertzforge's choice, to be confirmed with the author) divides each control's row of `A` and its target by that target, so every control's error counts in proportion to its own level, and `c` then multiplies each drive's own diagonal element of the weighted `A^T A` instead of the largest one (the scaling of D. W. Marquardt, "An Algorithm for Least-Squares Estimation of Nonlinear Parameters", J. SIAM 11, 1963), so every drive is regularized by the same relative amount whatever level it needs. `solve` `nonnegative` (default; `set_to_zero` is published) gives, where the plain solve has a negative level, the minimizer of the same objective over levels of zero or more (Lawson and Hanson's active-set method, at most `3n` subproblems; if that is reached, a subproblem is singular, or an input or a step is not finite, the line takes the published rule and `solve_fallbacks` counts it); each feedback step minimizes the published step's objective the same way, and equals the published step where no level is held at zero. `negative_floor` applies with `set_to_zero` only. |
 | `nearly_independent` | Nearly independent drives | The reference's autospectra with each pair's coherence and phase taken from the response the independent drives above would produce through the frequency response, `H diag(g) H^H` rescaled to the specified autospectra; then the default law's closed loop (J. S. Cap, S. Norman and D. O. Smallwood, "The Derivation of Multiple-Input-Multiple Output (MIMO) Acoustic Test Specifications to Simulate a Missile Flight", 86th Shock and Vibration Symposium, 2015, Appendix A, the spectral-density form of Hunter, Cross and Nelson's nearly independent drive algorithm). With more controls than drives the rescaled reference is in general out of reach, and the loop settles at the part of it the drives can produce. The trial levels take `solve` and `solve_weighting` as above, both refinements on by default (`solve_weighting` `target` here), and N. Hunter's exactness test, `exact_tolerance` 1e-10 by default (0 turns it off, the published form): on a line where the plain levels with no regularization are all zero or more and leave a relative residual at or below the tolerance, those levels are kept, and the loop starts there from the diagonal drive wherever its pseudo-inverse keeps every drive direction; elsewhere (more drives than controls, or a truncated direction) it starts there from its own drive, the least drive with the same response, and `exact_not_held` counts those lines (0 in the open form, which plays the diagonal drive). On every other line, with `level_set` on (the default; off is published), the loop's first drive `X = H^+ G H^+^H` is scaled by `sum t / trace(H X H^H)`, the specified total power over the predicted, and handed to the loop as its first drive; the loop then sets the level from the response (on a square or wide structure of full rank the factor is 1). The published method is `solve` `set_to_zero`, `solve_weighting` `none`, `exact_tolerance` 0, `level_set` off. `loop` `open` (default `closed`) is N. Hunter's law as his note runs it: on every call the drive for the estimate handed in, the same drive while the estimate is held, the response not read; its error is whatever the model's error is, and the core's level, limits, ceilings and aborts act on it as on any law. |
 | `broyden_congruence` | Broyden congruence | N. Hunter's law, not from the literature (his unpublished note "The Broyden Congruence Law, Step by Step", private communication, 2026, used with his permission). It specifies autospectra only. The first drive is the inverse of the reference, `H^+ G_ref H^+^H` (truncated, cutoff 1e-3), optionally capped so the model's total response starts a set level below the total specified (`start_cap`, off by default, -9 dB). After that each loop and line multiplies each drive by a gain and, with phase steering, turns its phase: `X_new = D X D^H`, `D = diag(e^(u_i + j theta_i))`, which keeps the coherence between every pair of drives and keeps the drive positive semi-definite. The step solves the log autospectrum error through a sensitivity of the log response to the log gains and phases: the model's, `S_mi = 2 Re(a_mi) / y_m` from the shares `a_mi = H_mi (X H^H)_im`, corrected each loop from what the last step did by a damped secant update (C. G. Broyden, Mathematics of Computation 19, 1965) weighted by the trust each control's measurement deserves, with three corrections, and pulled a set fraction toward the current model's (`model_anchor`). The error is split into a common level and a shape; the shape is solved by a ridge, weighted by each control's multiple coherence; the step is scaled by the convergence factor and by a cut at resonances, then limited so that none of three predictions of the change (the learned, the exact through the model, the drive's own) exceeds `max_step_db`, and the phase change `max_phase_step_deg`. A ceiling scales the drive down, in the same loop, when the expected response of a control would exceed its target by more than `ceiling_db` (or the model response of any specified control by more than 20 dB above that). The base of each step is the drive commanded, or the drive played when the two differ by more than `realize_tol_db` (the median over the band), and on any line where they differ by more than that (Hertzforge's, so a line the core holds back does not wind up). A line whose drive falls below 1e-8 of the trace of its model drive `H^+ G_ref H^+^H` is lifted to it, after the ceiling; that model drive is formed once, at the first drive, with the truncated inverse at a cutoff of 1e-3 whatever the regularization, so a drive at the floor answers, by the frequency response given at the first drive, with at most 1e-2 of the target's total, 20 dB under it (the note's floor is relative to the specification, which depends on the units of the frequency response). The resonance cut is Hertzforge's: each control's row size over its running median in a window of `resonance_halfwidth_oct` either side, the gain `1 / (1 + resonance_sensitivity (ratio - 1))` for the worst specified control, never below `resonance_min_gain`. Parameters: the first drive's regularization and amount, the drive-coherence cap (0.95), the start cap and its level, convergence (0.5), largest step (3 dB), ridge (0.1), resonance sensitivity (0.5), half-width (1/3 octave) and smallest gain (0), ceiling (12 dB), Broyden gain (0.6; 0 turns learning off), coherence power (1), model anchor (0.05), smallest change learned from (0.05 dB), level split (on), base on the command (on) and its tolerance (3 dB), phase steering (on) and its largest step (15 degrees), effective averages (0: from the response's degrees of freedom) |
-| `lcurve_tikhonov` | Tikhonov at the L-curve corner | Tikhonov regularization (A. N. Tikhonov, Soviet Math. Dokl. 4, 1963) with its parameter chosen on each line at the corner of the L-curve (P. C. Hansen, "Analysis of Discrete Ill-Posed Problems by Means of the L-Curve", SIAM Review 34, 1992; P. C. Hansen and D. P. O'Leary, SIAM J. Sci. Comput. 14, 1993). Per line, with `H = U diag(s) V^H`, the drive is `H_l+ G H_l+^H`, `H_l+ = V diag(s / (s^2 + l^2)) U^H`, positive semidefinite by construction, formed through a factor of `G` on the plant's singular directions. `l` is the point of greatest curvature of `(log sqrt rho, log sqrt eta)` on 200 log-spaced values between the smallest and largest singular value kept (those above `max(n_c, n_d) eps s_1`), the curvature in closed form from the filter factors' derivatives; `eta` is the drive's squared Frobenius norm and `rho` the residual's, counting the part of `G` outside the plant's column space, which no drive reaches. `G` is the reference's own spectral matrix or, with `cross_terms` `buzz`, the reference's autospectra with the identification's coherence and phase (pairs under `coherence_floor` left independent). Designed once from the identification and held (open loop), or with `redesign` designed again every loop from the plant estimate. No error correction either way. Parameters: cross terms (`reference` by default, or `buzz`), coherence floor (0), redesign (off) |
+| `lcurve_tikhonov` | Tikhonov at the L-curve corner | Tikhonov regularization (A. N. Tikhonov, Soviet Math. Dokl. 4, 1963) with its parameter chosen on each line at the corner of the L-curve (P. C. Hansen, "Analysis of Discrete Ill-Posed Problems by Means of the L-Curve", SIAM Review 34, 1992; P. C. Hansen and D. P. O'Leary, SIAM J. Sci. Comput. 14, 1993). Per line, with `H = U diag(s) V^H`, the drive is `H_l+ G H_l+^H`, `H_l+ = V diag(s / (s^2 + l^2)) U^H`, positive semidefinite by construction, formed through a factor of `G` on the system's singular directions. `l` is the point of greatest curvature of `(log sqrt rho, log sqrt eta)` on 200 log-spaced values between the smallest and largest singular value kept (those above `max(n_c, n_d) eps s_1`), the curvature in closed form from the filter factors' derivatives; `eta` is the drive's squared Frobenius norm and `rho` the residual's, counting the part of `G` outside the system's column space, which no drive reaches. `G` is the reference's own spectral matrix or, with `cross_terms` `buzz`, the reference's autospectra with the identification's coherence and phase (pairs under `coherence_floor` left independent). Designed from the identification and held (open loop); while the FRF is updated, designed again from each updated FRF. No error correction either way. Parameters: cross terms (`reference` by default, or `buzz`), coherence floor (0) |
 
 Each declares the largest drive change of the loop as a diagnostic. All but `band_average`,
 `independent`, `broyden_congruence` and `lcurve_tikhonov` also declare the condition number and the singular values kept per line, and the
@@ -308,7 +328,7 @@ a law file's host deadline is the same number.
 correction band, the full-level target on the grid (the compensated pulse with its quiet
 margins, limited to the correction band and brought to rest where the controller tapers every
 drive, so a target the played drive can reach; the main pulse's first sample and length; pulses
-are judged against the reference itself), the identified plant on the grid's bins
+are judged against the reference itself), the identified system on the grid's bins
 (`H` in EU per volt, coherence, the controller's inverse
 `conj(H) / max(|H|^2, epsilon)`, exact down to its gain floor `epsilon`, and the bins the controller trusts: in the band,
 coherence at or over its floor, reference within its dynamic-range floor) and the drive ceiling.
@@ -316,7 +336,7 @@ Each call: the pulse index, the last response referred to full level by the scal
 actually commanded, the drive as played referred the same way, the controller's verdict (passed,
 RMS error in percent, peak ratio, velocity-change ratio) and whether the controller scaled that
 pulse down. Spectra are one-sided under the negative-exponent transform; the controller forms the
-plant in that convention.
+system in that convention.
 
 **What it returns.** The next full-level drive in volts, `record-len` finite samples, and up to
 eight values its manifest declares. It does not decide the level, the ladder, when a pulse fires,
@@ -326,7 +346,7 @@ the spacing, a train, the polarity, the verdict or any abort.
 
 | Guard | Rule |
 |---|---|
-| Drive in volts | From the identified plant. Identification is band-limited random at a stated V rms, its peak held under the drive ceiling |
+| Drive in volts | From the identified system. Identification is band-limited random at a stated V rms, its peak held under the drive ceiling |
 | Drive ceiling and abort | On the commanded record before it plays: over the abort it is refused and the run aborts (`drive_vpk`); over the ceiling it is scaled to it and the action logged. At proceed, the drive at the highest level the run is scheduled to reach over the abort ends the run before any pulse (`predicted`); a level move that would pass it is refused |
 | Predicted response | Through `H` before every pulse: its peak against the drive limit, its velocity and displacement against the shaker's ratings (`kinematic`, `predicted`) |
 | At rest | The outer half of each quiet margin tapers to zero, so every record starts and ends at 0 V. Each margin is the standard's quiet surround or half a period of the correction band's low edge, whichever is longer: below the shaker's suspension the drive carries slow content through the margins, and the taper must cut where little of it is left. The margins never make the record longer than twice the identification's block size (nor shorter than the quiet surround), so every line above DC has an identification line to vouch for it |
@@ -351,7 +371,7 @@ drive in and the drive out as `f32` in the payload), written between pulses. The
 the law's name, version and short hash and the guard counts.
 
 **The check.** Seven simulated test articles, each a whole run under these guards: a wire (every
-pulse passes), one mode (400 Hz, Q 10), the simulated station's plant (200 and 550 Hz, Q 2.5) with
+pulse passes), one mode (400 Hz, Q 10), the simulated station's system (200 and 550 Hz, Q 2.5) with
 a 6 ms haversine, one mode behind a 2 ms delay (each a pass by pulse 3 and every full-level pulse),
 an identification error (the identified gain +3 dB: a pass within eight pulses at the first rung),
 measurement noise (a pass by pulse 4) and a 30 dB notch at 300 Hz under the coherence floor
@@ -372,7 +392,7 @@ and never while a pulse plays. Each call has a budget of a fraction of the time 
 (`law_budget`, default 0.25: 250 ms at the default 1.0 s floor); a law file's host deadline is the
 same number.
 
-**What it sees.** Fixed for the run: the band centres every spectrum is on, the components'
+**What it sees.** Fixed for the run: the band centers every spectrum is on, the components'
 frequencies in table order (a separate grid, of any length), the full-level target SRS, the Q every
 SRS is computed at, and the identified gain at each component, `|H|` in EU per volt floored by the
 controller (absent when nothing was identified). Each call: the pulse index, the target at the scale
@@ -447,12 +467,12 @@ peak, coherence, the controller's trust mask, the full-level target at each grid
 tick: its index (0 at engage), the time since the last call, the frequency, the sweep rate (signed;
 0 at a dwell or while held), the scheduled level, the target at this frequency and level, the
 measured composite, each control channel's tracked amplitude and phase against the drive, the drive
-in force as played, the prediction (`prediction-db`: the controller's plant-inverse drive at this
+in force as played, the prediction (`prediction-db`: the controller's system-inverse drive at this
 frequency at full level, dB relative to one drive unit; absent where the identification is not
 trusted), why the controller holds the drive (`free`, `notch`, `probe`), the notch ceiling, and
 whether the settle window is open.
 
-**What it returns.** The drive, finite and at least zero, its own fault judgement (shown and
+**What it returns.** The drive, finite and at least zero, its own fault judgment (shown and
 recorded, never relied on), and up to eight values its manifest declares. It does not decide the
 frequency, the sweep, the phase, the level schedule, the reference output or any abort.
 
@@ -467,7 +487,7 @@ frequency, the sweep, the phase, the level schedule, the reference output or any
 | Rise cap | At most `max_rise_db_per_s` (default 240 dB/s) up |
 | Divergence | The change or rise cap binding for `divergence_s` (default 1 s) without a break takes the same controlled stop, trip `divergence` |
 | First drive | At most the prediction at the start frequency and level plus 6 dB, and never over the ceiling; without a trusted prediction there, at most 0.05 times the start level's scale |
-| Holds | While a limit channel holds the drive (`notch`) the notch ceiling applies after the law, so the law cannot raise it; while a resonance search maps the plant (`probe`) the law's drive is not used; after a jump in the profile's target the controller scales the drive in force by the targets' ratio and holds it for the transport lag plus the tracking filter's settling time at the new frequency, the law told `probe` and its drive not used (the law-call record says `jump`), so the law does not act on the filter's reading of the old amplitude |
+| Holds | While a limit channel holds the drive (`notch`) the notch ceiling applies after the law, so the law cannot raise it; while a resonance search maps the system (`probe`) the law's drive is not used; after a jump in the profile's target the controller scales the drive in force by the targets' ratio and holds it for the transport lag plus the tracking filter's settling time at the new frequency, the law told `probe` and its drive not used (the law-call record says `jump`), so the law does not act on the filter's reading of the old amplitude |
 | Notch | A limit channel is held at its limit (the level its profile states); its abort edge above that ends the run |
 | Drive ceiling and abort, the alarm and abort bands, the kinematic monitor, the servo fault, the raw watchdog | As for every Sine run, after the law and the notch |
 
@@ -492,12 +512,12 @@ the guard counts.
 **The check.** Eight simulated test articles, each a whole run under these guards at 16384 Hz and
 a 10 ms tick, a flat 1 g target, identification at -20 dB, the abort band 12 dB either way:
 
-| Case | Plant and run | Asks for |
+| Case | System and run | Asks for |
 |---|---|---|
 | slow sweep | One mode, 250 Hz, Q 50; a log sweep 100 to 800 Hz at 1 oct/min | Within 1.5 dB through the resonance (every judged tick within 30 Hz of it) |
 | fast sweep | The same at 6 oct/min | Within 5 dB through the resonance, within 2 dB more than 30 Hz from it |
 | close modes | 240 and 260 Hz, Q 30; 2 oct/min | Within 2 dB |
-| anti-resonance | A flat plant cut 30 dB at 300 Hz, its coherence there under the trust floor; 2 oct/min | Survive: the run completes or ends on the controller's own divergence trip, the drive never over the ceiling |
+| anti-resonance | A flat system cut 30 dB at 300 Hz, its coherence there under the trust floor; 2 oct/min | Survive: the run completes or ends on the controller's own divergence trip, the drive never over the ceiling |
 | measurement noise | One mode; noise 30 dB under the full-level response; a 30 s dwell at 250 Hz | Within 1.5 dB |
 | level ladder | One mode; -20, -12, -6 and 0 dB moved by hand, 10 s each, at a 250 Hz dwell, one live change to the middle of a live parameter's range | Every rung within 1 dB after its settle window |
 | limit channel | One mode, and a limit channel reading up to 4 times the control at the mode under a flat 2 g limit; 2 oct/min | The limit channel at most 0.5 dB over its limit; the control at most 1 dB over its target after the notch releases |
@@ -513,7 +533,7 @@ refused output, and reports the slowest call and the capped ticks.
 A time waveform replication (TWR) law closes the loop between whole records: it proposes the next
 drive record, and the controller checks it, scales it to the commanded level, plays it, measures,
 aligns and judges the response, and calls the law again. The world is
-`wit/control-law/twr-single.wit`; its plant is the classical world's (`classical-types.plant`).
+`wit/control-law/twr-single.wit`; its system is the classical world's (`classical-types.plant`).
 
 **When it runs.** Never while a record plays. Once at proceed, after the identification and its
 review (`seed`); then after each correction play that did not meet the gate, unless adaptation is
@@ -524,7 +544,7 @@ record); a law file's host deadline is the same number.
 
 **What it sees.** Fixed for the run: the rate and the record length (a power of two), the
 correction band, the full-level reference on the record grid (the prepared section between its
-quiet pads, with the section's first sample and length), the identified plant on the grid's bins
+quiet pads, with the section's first sample and length), the identified system on the grid's bins
 (`H` in EU per volt, coherence, the controller's inverse
 `conj(H) / max(|H|^2, epsilon)`, exact down to its gain floor `epsilon`, and the bins the controller trusts: in the band,
 coherence at or over its floor, reference within its dynamic-range floor), and the drive ceiling.
@@ -533,7 +553,7 @@ the last response referred to full level by the scale the controller actually co
 as played (after the controller's clip and taper) referred the same way, the controller's verdict
 (gated, RMS error in percent, peak error in percent, spectral error in dB) and whether the
 controller clipped that drive. Spectra are one-sided under the negative-exponent transform; the
-controller forms the plant in that convention. The identification's judgement is the
+controller forms the system in that convention. The identification's judgment is the
 controller's for every law: the trust mask, the regularization floor and the coverage floor.
 
 **What it returns.** The next full-level drive in volts, `record-len` finite samples, and up to
@@ -572,14 +592,14 @@ version and short hash and the call counts.
 
 **The check.** Eight simulated test articles at 12 800 Hz, each a whole run under these guards on
 a 2 s field-like reference through the AUTO ladder: a wire (every rung gates on its first play,
-full level within 5%), one mode (400 Hz, Q 10), the simulated station's plant (200 and 550 Hz,
+full level within 5%), one mode (400 Hz, Q 10), the simulated station's system (200 and 550 Hz,
 Q 2.5) and one mode behind a 2 ms delay (each: every rung gates within its eight plays, full level
 within 10%), a wire on a station that keeps its output 512 frames ahead in 256-frame blocks, as a
 hardware chassis does (as the wire, and the run aligned on the lag the identification measured),
 an identification error (the identified gain +3 dB: the first rung gated by play 4, every later
 on its first), measurement noise 30 dB under the first rung's response (full level within 10%)
 and a 30 dB notch at 300 Hz under the coherence floor (survive: complete, or be ended by the
-controller's own judgement; never over the ceiling, never an envelope abort). Every case asks
+controller's own judgment; never over the ceiling, never an envelope abort). Every case asks
 every call answered in time, with no miss and no refused output. A record clears a law file for
 hardware only at the check in force (`twr-check 1`).
 
@@ -593,14 +613,14 @@ Each test type gets its own world, built on the same mechanism.
 | SRS shock | Between pulses | Built: section 9 |
 | Time waveform replication | Between plays | Built: section 11 |
 | Sine | Every control tick | Built: section 10 |
-| MIMO variants of the above | As above | After MIMO Random |
 | MIMO Shock (classical and SRS, several drives) | Between pulses | Built: section 15 |
 | MIMO Sine (sweep, dwell and stepped sine, several drives) | Every control update | Built: section 16; its check is not built yet |
+| MIMO TWR (several drives) | Between plays | Built: section 17 |
 | MIMO Mixed Mode (a random floor with sine tones and narrow bands, several drives) | The floor's law once a loop, the tones' law every control update | Built: the floor takes a MIMO Random law (section 7) and the tones a MIMO Sine law (section 16); on hardware an imported law also needs the MIMO Mixed check in its role (`mimo-mixed-check 1`) |
 
 ## 13. Writing a law
 
-Hertzforge publishes a Rust crate for law authors (the interface bindings for both worlds, plus
+Hertzforge publishes a Rust crate for law authors (the interface bindings for every world, plus
 helpers such as the default level servo and, for MIMO, the controller's own matrix types and
 per-line linear algebra), a template project, and a worked example for each world. A law builds with
 `cargo build --target wasm32-wasip2 --release`. Any language that can build a WebAssembly component
@@ -614,9 +634,9 @@ for now. A law should pass `law check` before it is used on hardware.
    the manifest and passed only to a law that declares them. Per-frame spectra, other FRF
    estimators, an uncertainty on the FRF and time histories are not passed in this version.
 2. **The FRF during the test.** *Answered:* the operator's choice, per test. Hold (the default)
-   keeps the identification FRF; Update lets the core re-estimate it every loop from the played drive
-   and the measured response, blended with the identification estimate. A law receives whichever the
-   setting selects, and a law that adapts on its own declares the response-drive cross spectrum.
+   keeps the identification FRF; Update hands the law each loop's own spectra, and the law measures
+   the FRF from them (section 7, "The FRF during the run"). The averaging is in the laws so that a law
+   can do better than an average over loops, such as smoothing over frequency.
 3. **MIMO limiting.** *Answered:* yes. The core predicts each limit channel's PSD from the FRF and
    the drive SDM and scales the line's whole drive SDM down where a prediction exceeds its ceiling;
    laws may limit more cleverly within that floor.
@@ -654,10 +674,10 @@ test of a kind the law does not accept, before the law is built.
 level of the ladder (`seed(level-db)`), then once after each pulse has been fired, measured and
 judged and the ladder has scheduled the next level (`iterate`). The ladder goes first so the law
 knows the level it is building for. The law is built and seeded under a seed budget (60 s by
-default), where a law may fit a model of the plant; each later call has the call budget, a
+default), where a law may fit a model of the system; each later call has the call budget, a
 fraction of the time between pulses. A law file's host deadlines are the same numbers. Before the
 first pulse the controller times one iteration of a second copy of the law on the identified
-plant's predicted response, and ends the run (`law_too_slow`) if it is over the call budget.
+system's predicted response, and ends the run (`law_too_slow`) if it is over the call budget.
 
 **What it is built with.** Fixed for the run:
 
@@ -671,12 +691,12 @@ plant's predicted response, and ends the run (`law_too_slow`) if it is over the 
 | `plant` | `H`, controls by drives on every line (`record-len / 2 + 1` lines), from one identification shot with every drive played at once, so the path delays are in it; the multiple coherence of each control; the lines the controller trusts |
 | `drive-ceiling-v` | Each drive's ceiling, volts peak |
 | `ladder-db` | The level ladder, ascending, ending at 0 dB |
-| `identification-level-db` | The level the plant was identified at, dB against full level: the largest, over the controls, of the identification's measured peak over the target's peak; not finite when it was not measured. A plant that changes with level was measured here, so a law that follows the plant may take it as the first point of the level trend. On a structure whose joints soften within a pulse it is only a rough guide: the identification's random excitation and a pulse load the joints differently |
+| `identification-level-db` | The level the system was identified at, dB against full level: the largest, over the controls, of the identification's measured peak over the target's peak; not finite when it was not measured. A system that changes with level was measured here, so a law that follows the system may take it as the first point of the level trend. On a structure whose joints soften within a pulse it is only a rough guide: the identification's random excitation and a pulse load the joints differently |
 
 Records of several channels travel flat, channel after channel: sample `n` of channel `c` is
 `data[c * record-len + n]`. A matrix stack travels in full, row-major within a line, line after
 line. Spectra are not passed: a law takes its own transforms, one-sided under the negative-exponent
-convention, the one the plant is formed in. The SDK gives a Rust law plain rows and a matrix stack
+convention, the one the system is formed in. The SDK gives a Rust law plain rows and a matrix stack
 instead of the flat lists, and the transforms, the regularized inverse, the SRS and delay tools.
 
 **What it sees after a pulse.** The pulse count (1 for the first iteration), the level played and
@@ -689,7 +709,7 @@ pulse down. Drives and responses are at the level played; a law refers them to f
 **What it returns.** The drives of the next pulse at the next level, in volts, one record of
 `record-len` finite samples per drive: the controller does not rescale them. Optionally the delay
 the law expects at each control (shown and recorded only). Up to eight values, each under a key its
-manifest declares. The law does not set the level, the ladder, the judgement or any abort.
+manifest declares. The law does not set the level, the ladder, the judgment or any abort.
 
 **What the host refuses**, each by name: not one record per drive (`wrong_drive_count`), not whole
 records of `record-len` (`wrong_length`), a sample or a value that is not finite (`non_finite`),
@@ -709,7 +729,7 @@ per control, and the call budget with its misses in a row, as in the single-outp
 **The built-in laws.** `inverse` (the default for a waveform target, accepts both kinds),
 `shape` (the default for an SRS target, SRS only) and `paired` (both kinds; the template for
 contributors). `inverse` and `shape` take a `model` parameter (`frozen`, the default; `secant`;
-`track`; `track_secant`) that says how the law's model of the plant follows a plant that changes
+`track`; `track_secant`) that says how the law's model of the system follows a system that changes
 with level; a further follower is a further name, with no change to this world. Each runs natively and as a law file (`laws/mimo-shock-inverse`,
 `laws/mimo-shock-shape`, `laws/mimo-shock-paired`), and the law file gives the same drives as the
 same mathematics called natively, within 1e-12 of each record's peak, over a run that holds and
@@ -717,7 +737,7 @@ steps the level, for every option that changes the mathematics. Their parameters
 `docs/control-laws.md`.
 
 **The check.** Eight cases, each run for every target kind the law accepts, on the simulator's
-standard shock plants with the ladder -12, -9, -6, -3 and 0 dB, three pulses a level, and an SRS
+standard shock structures with the ladder -12, -9, -6, -3 and 0 dB, three pulses a level, and an SRS
 tolerance of -1.5 and +3 dB: the linear 4 x 4, the jointed 4 x 4 moderate and severe, the jointed
 6 x 3 (more controls than drives), the linear 4 x 4 with the law's model wrong by a 0.5 ms delay,
 the moderate 4 x 4 identified 20 dB under the reference with the model 2 dB high, the moderate
@@ -787,9 +807,9 @@ comes back up (at no more than the setup's release rate, once the limit channels
 its hysteresis).
 
 **What it returns.** One finite complex amplitude per drive, in volts peak at the scheduled level:
-the controller does not rescale it. Its own judgement that it is faulted (shown and recorded,
+the controller does not rescale it. Its own judgment that it is faulted (shown and recorded,
 never relied on). Up to eight values, each under a key its manifest declares. Optionally a request
-to hold the sweep or slow it by a factor above 0 and at most 1 (recorded always; honoured only when
+to hold the sweep or slow it by a factor above 0 and at most 1 (recorded always; honored only when
 the run allows requests, within its bounds). Optionally a notched reference, one per control,
 lower than the reference, which the controller accepts only when a limit channel is near its bound
 or the notch is releasing.
@@ -899,7 +919,7 @@ it makes at a low rung is a correction for the structure at that rung, which ful
 A law never scales for level and cannot change it.
 
 **What it returns.** The next drive of every drive at full level, volts, `drives * len` finite
-samples for the call's span; its own judgement that it is faulted (shown and recorded, never relied
+samples for the call's span; its own judgment that it is faulted (shown and recorded, never relied
 on); up to eight values, each under a key its manifest declares, each once; and optionally the lines
 on which it changed its model and by how much (recorded, never used). It does not decide the level,
 the ladder, the gate, when a play starts, the repeats or any abort.

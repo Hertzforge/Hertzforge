@@ -223,3 +223,33 @@ def test_a_shape_coordinate_is_a_dof_like_any_other():
 
     with pytest.raises(ValueError, match='coordinate'):
         ShapeSet([10.0], [0.01], ['gibberish'], [[1.0]])
+
+
+def _modes(count=3, **more):
+    from hertzforge.core.shapes import ShapeSet
+
+    return ShapeSet(np.arange(1.0, count + 1) * 10.0, np.full(count, 0.01), ['1X+', '2X+'],
+                    np.ones((count, 2)), **more)
+
+
+def test_sets_of_different_size_are_unequal():
+    """Two sets of two and three modes raised a broadcast error in place of False."""
+    assert _modes(2) != _modes(3)
+    assert _modes(3) != _modes(2)
+    assert _modes(1) != _modes(3)
+    assert _modes(3) == _modes(3)
+    assert _modes(3) != _modes(3).kept([0, 1])
+
+
+@pytest.mark.parametrize('field, value', [
+    ('unscaled', True), ('modal_damping', [0.1 + 1.0j, 0.2 + 2.0j, np.nan]),
+    ('modal_damping', None), ('reference_only', ['2X+'])])
+def test_equality_sees_what_a_sets_scale_is_worth(field, value):
+    """A set with no drive point, the complex damping a file gave and the DOFs measured only as
+    references each say what the numbers are; equality compared none of the three. A mode with no
+    modal damping holds NaN there and is the same as another with none."""
+    given = {'modal_damping': [0.1 + 1.0j, 0.2 + 2.0j, 0.3 + 3.0j]}
+    assert _modes(**given) == _modes(**given)
+    changed = _modes(**{**given, field: value})
+    assert changed != _modes(**given)
+    assert changed == _modes(**{**given, field: value})

@@ -5,11 +5,10 @@ interface are on the machine, a project opened, an object picked, a reading run 
 from __future__ import annotations
 
 import json
-import struct
-from pathlib import Path
 
 import numpy as np
 import pytest
+from pictures import png_size
 
 import hertzforge
 from hertzforge.__main__ import main
@@ -24,12 +23,6 @@ def _project() -> hertzforge.Project:
     project.add('History', TimeHistory(t, x, ['1Z+'], ordinate_dim=['acceleration']))
     project.add('Again', TimeHistory(t, 0.5 * x, ['1Z+'], ordinate_dim=['acceleration']))
     return project
-
-
-def _png_size(path: Path) -> tuple[int, int]:
-    head = path.read_bytes()[:24]
-    assert head[:8] == b'\x89PNG\r\n\x1a\n'
-    return struct.unpack('>II', head[16:24])
 
 
 @pytest.mark.parametrize('kwargs, words', [
@@ -148,7 +141,7 @@ def test_a_reading_is_pictured_in_the_window_with_its_control_marked(tmp_path):
         assert screens._js(_PICKED) == ['object-History']
         screens.action('project.time_statistics')
         reading = screens.shot(tmp_path / 'reading.png')
-    assert _png_size(plain) == _png_size(reading) == (1024, 700)
+    assert png_size(plain) == png_size(reading) == (1024, 700)
     assert marked.read_bytes() != plain.read_bytes()
     assert unmarked.read_bytes() == plain.read_bytes()
     assert reading.stat().st_size > 20_000
@@ -168,7 +161,7 @@ def test_the_command_runs_a_steps_file(tmp_path, capsys):
     assert main(['screens', str(steps), '-o', str(out), '--size', '800x600', '--scale', '1',
                  '--theme', 'dark']) == 0
     assert f'wrote {out / "statistics.png"}' in capsys.readouterr().out
-    assert _png_size(out / 'statistics.png') == (800, 600)
+    assert png_size(out / 'statistics.png') == (800, 600)
 
 
 @pytest.mark.slow

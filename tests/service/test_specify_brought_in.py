@@ -113,7 +113,8 @@ def test_a_report_an_agent_brings_goes_nowhere_as_a_persons(tmp_path, suffix):
     source = reported()
     source['Report'].identity = {'status': 'issued', 'record': [
         {'number': 'R-1', 'status': 'issued', 'sha256': '0' * 64}]}
-    assert acts(source['Report']) == 2
+    # the finding, who wrote the fact in it (each part of a finding names its writer), the issue
+    assert acts(source['Report']) == 3
     source.save(tmp_path / 'a.hforge')
     client, _ = imported(str(tmp_path / 'a.hforge'), 'Helper')
     client.project.save(tmp_path / f'b{suffix}')

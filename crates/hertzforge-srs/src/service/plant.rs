@@ -22,7 +22,7 @@
 //!   and no V/I observability.
 
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_hal::{Backend, InputOverload, InputRanges};
+use hertzforge_hal::{Backend, HalError, InputOverload, InputRanges};
 use hertzforge_shock_common::{NoHooks, Prepared, ShotHooks};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -393,6 +393,9 @@ pub struct HalPulsePlant<B: Backend> {
     /// it false, so the next fire re-arms. Tracked rather than re-derived because
     /// `Backend::arm()` REFUSES from `Armed` - "arm twice" is an error, not a no-op.
     armed: bool,
+    /// Why the next shot is not heard as late as the last one, when it is not: it is not
+    /// fired.
+    delay_lost: Option<HalError>,
 }
 
 impl<B: Backend> HalPulsePlant<B> {
@@ -439,6 +442,7 @@ impl<B: Backend> HalPulsePlant<B> {
             in_scratch: Vec::new(),
             drive_scratch: Vec::new(),
             armed: false,
+            delay_lost: None,
         })
     }
 
@@ -557,10 +561,13 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
         hooks: &mut dyn ShotHooks,
     ) -> Result<FiredResponses, PlantError> {
         if !self.opened {
-            return Err(PlantError::Failed("plant not open (arm first)".into()));
+            return Err(PlantError::Failed("station not open (arm first)".into()));
         }
         // COLD TASK, per shot. Re-arm if the previous fire's stop parked
         // the task; the very first fire after `ensure_open` is already armed.
+        if let Some(lost) = &self.delay_lost {
+            return Err(PlantError::Failed(lost.to_string()));
+        }
         let armed_at = Instant::now();
         if !self.armed {
             self.backend
@@ -709,10 +716,7 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
         // record already ends in `ring_out_samples` zeros, so the backend's stop
         // taper starts from 0.0 and is a measured no-op here - the park is the
         // unreserve, not the ramp.
-        self.backend
-            .pause()
-            .map_err(|e| PlantError::Failed(e.to_string()))?;
-        self.armed = false;
+        self.pause().map_err(PlantError::Failed)?;
 
         Ok(FiredResponses {
             control_g: control,
@@ -731,7 +735,12 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
 
     fn pause(&mut self) -> Result<(), String> {
         self.armed = false;
-        self.backend.pause().map(drop).map_err(|e| e.to_string())
+        let paused = self.backend.pause();
+        // A run is paused again for a review, and the first loss says what ended it.
+        if self.delay_lost.is_none() {
+            self.delay_lost = hertzforge_hal::delay_lost(&self.backend, &paused);
+        }
+        paused.map(drop).map_err(|e| e.to_string())
     }
 
     fn emergency_stop(&mut self) -> Result<(), String> {

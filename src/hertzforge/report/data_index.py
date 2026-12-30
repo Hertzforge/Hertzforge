@@ -43,10 +43,10 @@ import html
 import io
 import os
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
 from ..core.data_index import CHANGED, MATCHES, NOT_FOUND, DataIndex
+from ..core.wording import when_said
 from .identity import STAMP
 
 #: the feature's key in `report.features`
@@ -93,13 +93,9 @@ LOG_CAPTION = ('Run log: each test brought into the project, with the hash '
 
 
 def _when(stamp: str) -> str:
-    """'2026-10-24 14:02 UTC' from an index's ISO time; the stamp as it
-    is when it cannot be read."""
-    try:
-        moment = datetime.fromisoformat(stamp)
-    except ValueError:
-        return stamp
-    return moment.strftime('%Y-%m-%d %H:%M UTC')
+    """An index's ISO time on the clock of this machine; the stamp as it is when it cannot be
+    read."""
+    return when_said(stamp)
 
 
 def _check(entry: Any) -> str:

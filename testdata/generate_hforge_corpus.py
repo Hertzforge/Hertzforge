@@ -20,7 +20,8 @@ free brick's two lowest elastic modes read as strain and stress. From
 schema 7 it also holds a time comparison of two small sets of time
 responses, with its pairs and scoring window. From schema 10 it also holds
 a service life with one event and a specification issued from it, with
-its derivation record. From schema 11 it also holds a region of two channels
+its derivation record. From schema 11 it also holds two element stresses
+and the comparison of them. From schema 12 it also holds a region of two channels
 and a component, one of whose data sets says what stood in its place, and a map from
 one to the other. The run
 log extract is
@@ -59,6 +60,7 @@ from hertzforge.core.sine import (
 from hertzforge.io.native import (
     COMPONENT_SCHEMA,
     ELEMENT_SHAPES_SCHEMA,
+    ELEMENT_STRESS_SCHEMA,
     ENVIRONMENT_SCHEMA,
     RUN_RECORD_SCHEMA,
     SCHEMA_VERSION,
@@ -212,13 +214,15 @@ def build_project() -> hertzforge.Project:
         add_time_comparison(project)
     if SCHEMA_VERSION >= ENVIRONMENT_SCHEMA:
         add_environment(project)
+    if SCHEMA_VERSION >= ELEMENT_STRESS_SCHEMA:
+        add_element_stress(project)
     if SCHEMA_VERSION >= COMPONENT_SCHEMA:
         add_component(project)
     return project
 
 
 def add_component(project: hertzforge.Project) -> None:
-    """Schema 11 is the component, the region and the map between them."""
+    """Schema 12 is the component, the region and the map between them."""
     from hertzforge.core.component import Component, Region
     from hertzforge.core.component_map import ComponentMap
 
@@ -241,7 +245,7 @@ def add_environment(project: hertzforge.Project) -> None:
     """Schema 10 is the service life and the derivation record. One event
     with two sources, a specification derived over both and issued as
     revision A, one of its values chosen by an agent and approved."""
-    from hertzforge.core.derivation import choice
+    from hertzforge.core.derivation import choice, open_findings
 
     f = np.arange(20.0, 501.0, 5.0)
     for name, level, label in (('Flight 1', 1.0, 'HARDWARE'), ('Model 1', 2.0, 'SIM')):
@@ -262,7 +266,31 @@ def add_environment(project: hertzforge.Project) -> None:
                         {'source': 'person', 'more': 'person', 'statistic': 'person',
                          'margin_db': choice('agent', 'helper')}, sources, [made])
     project[record].accept('One flight', 'A. Person', 'schema exercise')
+    # the weights and the uncertainty stated of the sources are applied by no step here, and no
+    # check was made: a person says so of each before the issue
+    held = project[life]
+    for each in open_findings(project, project[record], held, held.event('Cruise'), made):
+        if each.severity == 'blocks' and each.accepts:
+            project[record].accept(each.finding, 'A. Person', 'schema exercise')
     project.issue_derivation(record, 'A. Person', approve_agent=True)
+
+
+def add_element_stress(project: hertzforge.Project) -> None:
+    """Schema 11 is the element stress and the comparison of two. The brick's
+    rms stress with its two modes moving apart, the same at half the level
+    from a simulated run on a model numbered otherwise, and the one over the
+    other."""
+    from hertzforge.core.element_stress import element_stress
+
+    covariance = 1e-14 * np.array([[2.0, -1.0], [-1.0, 1.0]])
+    for name, level, first, label in (('Brick RMS Stress', 1.0, 0, None),
+                                      ('Field RMS Stress', 0.25, 100, 'SIM')):
+        stress = element_stress(project['Brick Modes Strain/Stress'], level * covariance,
+                                (20.0, 2000.0), 'two modes that move apart')
+        stress.element, stress.source = stress.element + first, label
+        project.add(name, stress)
+    project.compare_element_stresses('Brick RMS Stress', 'Field RMS Stress',
+                                     name='Brick over Field')
 
 
 def add_time_comparison(project: hertzforge.Project) -> None:

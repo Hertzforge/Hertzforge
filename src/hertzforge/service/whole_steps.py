@@ -53,7 +53,9 @@ def _copied(value: Any) -> Any:
 
 
 def _fields(obj: Any) -> dict[str, Any]:
-    return {key: _copied(value) for key, value in getattr(obj, '__dict__', {}).items()}
+    # taken in one go first: the reader thread keeps what it read ahead on a shape set
+    # (`projects.read_ahead`) while a step begins, and a dict that grows cannot be looped over
+    return {key: _copied(value) for key, value in dict(getattr(obj, '__dict__', {})).items()}
 
 
 class AsItWas:
@@ -80,6 +82,14 @@ class AsItWas:
         if obj is not None and id(obj) not in self.whole:
             self.whole.add(id(obj))
             self.held[id(obj)] = obj, copy.deepcopy(self.held[id(obj)][1])
+
+    def objects_then(self, name: str) -> Any:
+        """An object as it was, for one kept whole (`keep`)."""
+        obj = self.objects[name]
+        then = copy.copy(obj)
+        vars(then).clear()
+        vars(then).update(self.held[id(obj)][1])
+        return then
 
     def __call__(self) -> None:
         dict.clear(self.project)

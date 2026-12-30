@@ -27,13 +27,14 @@ note says what was left out.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from hertzforge.core.ranges import low_to_high
 
+from . import display_units
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
 from .parsing import picks_text
@@ -66,9 +67,9 @@ def _is_data(obj: Any) -> bool:
 
 
 #: what a run record shows of its run, by the names its report reads (`report.run_records`)
-RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'operator'),
-             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'start'),
-             ('Levels', 'levels'), ('Outcome', 'outcome'), ('Against its tolerances', 'met'),
+RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'run_operator'),
+             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'run_start'),
+             ('Levels', 'run_level_times'), ('At full level', 'run_full_level'), ('Outcome', 'outcome'), ('Against its tolerances', 'run_judgment'),
              ('What the record lacked', 'missing'))
 
 #: how the window reads data, kept across selections: the stage or the flat plot, the
@@ -662,11 +663,17 @@ def _alone(project: Any, name: str, picks: list[int],
         return views, []
     from hertzforge.core.article_model import ArticleModel
     from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.report import Report
     from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import TestSetup
 
     if isinstance(obj, ElementShapeSet):
         return _element_table(name, obj, picks)
+    if isinstance(obj, (ElementStress, StressComparison)):
+        from .ops_element_stress import stress_views
+
+        return stress_views(project, name), []
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -682,7 +689,58 @@ def _alone(project: Any, name: str, picks: list[int],
             for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
+    if isinstance(obj, TestSetup):
+        origin = obj.origin.get('standing') or {}
+        words = str(origin.get('words') or '') if isinstance(origin, Mapping) else ''
+        held = obj.describe()
+        return [v.reading(name, [
+            v.row('Title', obj.title or name, None, 'info'),
+            v.row('Holds', held[:1].upper() + held[1:], None, 'info'),
+            *([v.row('Where it stands', words, None, 'info')] if words else []),
+            *([v.row('Notes', obj.notes, None, 'info')] if obj.notes else []),
+            v.row('Opened in', 'the setup of its test, in Acquire & Control', None, 'info')])], []
+    from hertzforge.core.derivation import DerivationRecord
+    from hertzforge.core.environment import Environment
+
+    if isinstance(obj, Environment):
+        return _environment(name, obj), []
+    if isinstance(obj, DerivationRecord):
+        return _derivation(name, obj), []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
+
+
+def _environment(name: str, life: Any) -> list[dict]:
+    """A service life to look at: its events, what describes each, and what was issued. It is
+    changed in the Specify workspace."""
+    from hertzforge.core.ranges import lasting_whole
+
+    events = [[each['name'], each['kind'].replace('_', ' '), lasting_whole(each['duration_s']),
+               str(each['occurrences']), each['location'] or 'not stated',
+               ', '.join(source['object'] for source in each['sources']) or 'none yet']
+              for each in life.events]
+    issued = [[each['name'], each['event'], last['revision'], last['by'], last['specification']]
+              for each in life.specifications for last in [each['revisions'][-1]]]
+    views = [v.table(f'{name}: events of the life', (
+        'Event', 'Kind', 'Lasts each time', 'Times in the life', 'Where', 'Sources'), events)]
+    if issued:
+        views.append(v.table(f'{name}: specifications issued', (
+            'Specification', 'Event', 'Latest revision', 'Issued by', 'Object'), issued))
+    return [*views, v.reading(name, [v.row('Edited in', 'the Specify workspace', None, 'info')])]
+
+
+def _derivation(name: str, record: Any) -> list[dict]:
+    """A derivation to look at: what each step did, in order."""
+    from hertzforge.report.labels import title_of
+
+    steps = [[str(k + 1), title_of(step['operation']) or 'Recorded by hand',
+              ', '.join(each['name'] for each in step['produced']), step['note']]
+             for k, step in enumerate(record.steps)]
+    return [v.table(f'{name}: steps', ('Step', 'What was done', 'What it made', 'Note'), steps),
+            v.reading(name, [
+                v.row('Of', f'{record.environment}, event {record.event}', None, 'info'),
+                v.row('State', f'Issued, revision {record.revision}' if record.frozen
+                      else 'Not issued yet', None, 'info'),
+                v.row('Edited in', 'the Specify workspace', None, 'info')])]
 
 
 def _article_model(name: str, held: Any) -> dict:
@@ -1444,7 +1502,7 @@ def element_values(project: Any, objects: list[str], records: dict[str, list[int
             played, values, dim = _modes_played(data, modal, project[basis].num_shapes)
             colors = _element_field(project, found[1], basis, picked.history, played, dim,
                                     values, coloring, faces=False)
-            unit = 'm'
+            unit = display_units.MOTION
     return {'element_values': _with_choices({'element_values': colors}, coloring)[
         'element_values'], 'motion_unit': unit}
 
@@ -1740,6 +1798,7 @@ def _on_the_one_geometry(project: Any, objects: list[str]) -> tuple[str | None, 
     drawn on it, so that each shape or strain set, matched modes or comparison is still on
     the geometry picked for it. (None, []) with none or several geometries selected."""
     from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -1748,8 +1807,26 @@ def _on_the_one_geometry(project: Any, objects: list[str]) -> tuple[str | None, 
         return None, []
     held = [name for name in objects
             if isinstance(project[name], (ShapeSet, ElementShapeSet))
-            and stage_for(project, name, stages) is not None]
+            and stage_for(project, name, stages) is not None
+            or isinstance(project[name], (ElementStress, StressComparison))
+            and not _stress_apart(project, [name, *stages])]
     return (stages[0], held) if held else (None, [])
+
+
+def _stress_apart(project: Any, objects: list[str]) -> str:
+    """Why a stress or a comparison is not drawn on the one geometry selected with it: it
+    belongs to another. '' when it is drawn there, or the selection is something else."""
+    from hertzforge.core.element_stress import ElementStress, StressComparison
+    from hertzforge.core.geometry import Geometry
+
+    from .ops_element_stress import not_its_model, read_from
+
+    stages = _of_type(project, objects, Geometry)
+    if len(stages) != 1:
+        return ''
+    held = [name for name in objects if isinstance(project[name], (ElementStress, StressComparison))]
+    return next(filter(None, (not_its_model(project, read_from(project, name), stages[0])
+                              for name in held)), '')
 
 
 def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
@@ -2034,6 +2111,7 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         TimeHistory,
         TransientSpecification,
     )
+    from hertzforge.core.element_stress import ElementStress, StressComparison
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -2061,6 +2139,12 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
 
         if isinstance(obj, TimeComparison):
             return _comparison_shown(project, other, picks, geometry), []
+        if isinstance(obj, (ElementStress, StressComparison)):
+            from .ops_element_stress import stress_views
+
+            # on another geometry than its own nothing is drawn there, and `_why_apart` says so
+            return None if _stress_apart(project, [first, second]) else (
+                stress_views(project, other, geometry), [])
         if (matched := _matched_stages(project, [first, second])) is not None:
             return _matched_shown(project, other, picks, matched[1:])
         if isinstance(obj, ChannelTable):
@@ -2205,8 +2289,7 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
                               component=component)
     lines = []
     for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True):
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(frf.record_label(record), 'measured', x[kept], y[kept]))
+        lines.append(v.drawable(frf.record_label(record), 'measured', x, y))
     pairs = {(frf.response_dof[r], frf.reference_dof[r]): k
              for k, r in enumerate(arrays['drawn'])}
     synth_arrays = waterfall_arrays(synth, list(range(int(synth.num_records))),
@@ -2216,9 +2299,8 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
         k = pairs.get((synth.response_dof[record], synth.reference_dof[record]))
         if k is None:
             continue
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured', x[kept], y[kept],
-                              follows=k, autoscale=False))
+        lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured',
+                              *v.drawable_points(x, y), follows=k, autoscale=False))
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)
@@ -2366,8 +2448,9 @@ def _without_table(project: Any, objects: list[str]) -> list[str] | None:
 
 
 def _why_apart(project: Any, objects: list[str]) -> str:
-    """For two shape sets on two geometries, what else to select to compare them, and for a
-    set and a channel table on two, that nothing reads them together; '' otherwise."""
+    """For two shape sets on two geometries, what else to select to compare them; for a
+    set and a channel table on two, that nothing reads them together; for a stress and a
+    geometry that is not its own, which one is; '' otherwise."""
     from hertzforge.core.shapes import ShapeSet
 
     sets = _of_type(project, objects, ShapeSet)
@@ -2377,7 +2460,7 @@ def _why_apart(project: Any, objects: list[str]) -> str:
         return (f'{sets[0]} is on {homes[0]} and {table[0]} on {homes[1]}, so the channels '
                 'are not at its nodes')
     if len(sets) != 2 or not apart(project, *sets):
-        return ''
+        return _stress_apart(project, objects)
     homes = [project.geometry_for(name)[0] for name in sets]
     return (f'{sets[0]} is on {homes[0]} and {sets[1]} on {homes[1]}: select both geometries '
             'too to compare them')

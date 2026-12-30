@@ -104,6 +104,9 @@ pub mod station;
 pub mod stored_model;
 pub mod table;
 pub mod table_keep;
+#[cfg(test)]
+#[path = "../tests/support/temp_folder.rs"]
+mod temp_folder;
 pub mod twr;
 pub mod views;
 

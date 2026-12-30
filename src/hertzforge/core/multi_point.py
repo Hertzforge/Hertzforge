@@ -139,7 +139,7 @@ class MultiPointReading:
     #: draws these, so the curves drawn are the curves judged against
     composite_band: Specification
     individual_band: Specification
-    #: each band in words: '−3/+3 dB', or 'the warning limits'
+    #: each band in words: '−3/+3 dB', or 'the alarm limits'
     composite_text: str
     individual_text: str
     #: `compliance.compare` of the composite against the composite

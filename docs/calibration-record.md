@@ -250,7 +250,7 @@ the reference instruments and their own calibration, the conditions, the acknowl
 decision rule, each point as found and as left with its tolerance, uncertainty, TUR and result,
 the corrections, and the record's statements. Each result is printed in words with its own shape
 (✓ Pass, ◐ Pass in the guard band, ◑ Fail in the guard band, ✗ Fail, • Indication), never by
-colour alone. The record passes when every point's standing result (as left where it was measured
+color alone. The record passes when every point's standing result (as left where it was measured
 again, else as found) is a pass, a pass in the guard band, or an indication. A record of another
 form, or one missing a member, is refused by name.
 The same command draws a sensor calibration record, told apart by its format

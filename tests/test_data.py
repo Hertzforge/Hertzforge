@@ -437,3 +437,22 @@ def test_a_simulated_banded_density_round_trips_whole(tmp_path):
     back = hertzforge.load(path)
     assert back.source == 'SIM'
     assert back == psd
+
+
+def test_data_of_different_length_is_unequal():
+    """Ten samples against twelve raised a broadcast error in place of False."""
+    def history(samples, records=1):
+        return hertzforge.TimeHistory(np.arange(samples) / 100.0, np.ones((records, samples)),
+                                      response_dof=[f'{k + 1}X+' for k in range(records)])
+
+    assert history(10) != history(12)
+    assert history(12) != history(10)
+    assert history(1) != history(12)
+    assert history(10, 2) != history(10, 3)
+    assert history(10) == history(10)
+    f = np.array([20.0, 80.0, 2000.0])
+    spec = hertzforge.Specification(f, np.ones((1, 3)), response_dof='1X+',
+                                    ordinate_dim='acceleration**2/frequency')
+    shorter = hertzforge.Specification(f[:2], np.ones((1, 2)), response_dof='1X+',
+                                       ordinate_dim='acceleration**2/frequency')
+    assert spec != shorter

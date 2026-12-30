@@ -463,7 +463,7 @@ pub fn validate_inputs(i: &LoopInputs<'_>, n: usize) -> Result<(), LawError> {
     let check = || -> Result<(), String> {
         spectrum("target", i.target_psd, n)?;
         spectrum("measured", i.measured_psd, n)?;
-        spectrum("plant gain", i.h_mag2, n)?;
+        spectrum("system gain", i.h_mag2, n)?;
         spectrum("coherence", i.coherence, n)?;
         if !i.notched_bins.is_empty() && i.notched_bins.len() != n {
             return Err(format!(

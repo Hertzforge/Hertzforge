@@ -361,19 +361,22 @@ def test_a_fixed_smoothing_is_used_as_given():
     assert levels.cycles == 20.0
 
 
-def test_the_sampled_levels_read_the_scatter_quickly():
+def test_the_sampled_levels_read_the_scatter_from_short_solves(monkeypatch):
     """The sine view's preview and the automatic's measurement: a
     handful of short solves, the noise floor and the predicted scatter
     beside each reading."""
-    import time
+    import scipy.linalg
 
     from hertzforge.core.sine import sample_levels
 
+    solved, real = [], scipy.linalg.solve_banded
+    monkeypatch.setattr(scipy.linalg, 'solve_banded', lambda bands, ab, rhs, **k: (
+        solved.append(len(rhs)), real(bands, ab, rhs, **k))[1])
     loud, spec = _flat_sweep(noise=6.0)
-    started = time.perf_counter()
-    sampled = sample_levels(loud, spec, cycles=10.0)
-    assert time.perf_counter() - started < 2.0
-    (reading,) = sampled
+    (reading,) = sample_levels(loud, spec, cycles=10.0)
+    assert len(solved) == 2 * 8, 'one solve for each channel at each point'
+    # two unknowns a sample, and the sweep is 28,673 samples long
+    assert max(solved) < 0.1 * 2 * len(spec.tones[0].argument(1.0 / FS))
     assert reading['tone'] == 'Up' and reading['cycles'] == 10.0
     assert reading['amplitude'].shape == reading['floor'].shape == (2, 8)
     assert np.all(np.diff(reading['frequency']) > 0)

@@ -129,6 +129,12 @@ export interface Series {
 	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
 	dash?: number[];
 	dash_name?: string;
+	/**
+	 * Which side of a `tolerance` or `abort` curve is out of limits, and shaded: above an `upper` limit,
+	 * below a `lower` one, and neither for `none`, a band that is no limit. Absent, its name says
+	 * (`limitSide`).
+	 */
+	limit_side?: 'upper' | 'lower' | 'none';
 }
 
 /** One width of octave bands a run's spectrum is sent on. */
@@ -162,7 +168,7 @@ export interface SpectrumView {
 	handles?: SpectrumHandle[];
 	/** Sets of series shown one at a time, chosen from a list: a channel each, say. */
 	groups?: SeriesGroup[];
-	/** Zones shaded behind the curves, each between two edges at `x` (null: the plot's edge on that side): past a warning limit, over or under an abort. */
+	/** Zones shaded behind the curves, each between two edges at `x` (null: the plot's edge on that side): past an alarm limit, over or under an abort. */
 	bands?: { kind: 'warning' | 'over' | 'under'; x: (number | null)[]; lower: (number | null)[] | null; upper: (number | null)[] | null }[];
 	/** The legend's lines for the zones and marks: a code (`warning`, `above`, `below`, `exceed_over`, `exceed_under`) and its words. */
 	key?: [string, string][];
@@ -313,6 +319,32 @@ export interface ElementValues {
 	choice?: string;
 }
 
+/**
+ * Elements each colored by one value that does not move (schema/PROTOCOL.md, `element_map`): an rms
+ * stress, or with `tolerance_db` the ratio in dB of one stress to another.
+ */
+export interface ElementMap {
+	/** What the legend says, such as 'RMS von Mises stress'. */
+	label: string;
+	unit: string;
+	/** The number of colored elements, E. */
+	elements: number;
+	/** u32 [T, 3]: the colored elements' drawn faces, rows of `nodes`. */
+	triangles: Uint32Array;
+	/** u32 [T]: the element each face belongs to, 0 to E - 1. */
+	owner: Uint32Array;
+	/** f32 [E]: each element's value in `unit`; not a number for one that was not judged, drawn as the rest of the model. */
+	values: Float32Array;
+	/** The top of the color scale, from 0; for a ratio the scale runs in steps of the tolerance instead. */
+	max: number;
+	/** Whether `max` was stated rather than taken from the largest value. */
+	stated?: boolean;
+	/** The values are a ratio in dB, and this one, up or down, counts as agreement. */
+	tolerance_db?: number;
+	/** The lines written over the legend: what the map scores. */
+	scores?: string[];
+}
+
 /** `project.element_values`: another choice's colors for a drawing already there, without its faces. */
 export type ElementColors = Omit<ElementValues, 'triangles' | 'owner'>;
 
@@ -340,6 +372,8 @@ export interface Shape3DView {
 	motion?: Motion;
 	/** Elements colored by stress as the model moves, through `motion.modes` or `modes`. */
 	element_values?: ElementValues;
+	/** Elements each colored by one value that does not move. */
+	element_map?: ElementMap;
 	/** The drawn nodes' ids, for the hover captions; absent on a view that is not a geometry's. */
 	node_ids?: Uint32Array;
 	/** The way the view opens looking from: `eye` the direction from the model to the camera, `up` the way up on screen (the geometry's own view), from the front right, Z up, when absent; `frame` the box (`lo`, `hi`) the camera is fitted to in place of the whole model. */
@@ -616,6 +650,8 @@ export interface HeatmapView {
 	value: { label: string; unit: string | null };
 	/** Each row's alarm and abort bands, `[below, above]` dB: the color breaks. Empty for a coherence map, whose values run 0 to 1. */
 	row_bands: { alarm_db: [number, number]; abort_db: [number, number] }[];
+	/** Per row, the lines past its alarm band (those past its abort band among them) and past its abort band, of every line and not only those drawn. */
+	lines_beyond?: [number, number][];
 	/** f64 [C + 1]: a coherence map's bin edges, line i drawn from `edges[i]` to `edges[i+1]`; left out for a single line, which has no bin. */
 	edges?: Float64Array;
 }
@@ -740,7 +776,31 @@ export interface BarsView {
 	floor?: number | null;
 }
 
-export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView;
+/**
+ * A point a thing (an element), one quantity read two ways and set against itself. The axes share
+ * their unit, their scale and the range they are drawn over, so a point on the diagonal reads the
+ * same both ways.
+ */
+export interface ScatterView {
+	view: 'scatter';
+	title: string;
+	x: Axis;
+	y: Axis;
+	/** f64 [N]. */
+	x_values: Float64Array;
+	/** f64 [N]. */
+	y_values: Float64Array;
+	/** u32 [N]: which thing each point is. */
+	ids: Uint32Array;
+	/** What one point is ("Element"). */
+	point: string;
+	/** A third value said at a point, f32 [N]; not finite where there is none. */
+	reads: { label: string; unit: string; values: Float32Array };
+	/** Lines through the origin, y a factor of x. */
+	lines: { label: string; factors: number[]; dashed: boolean }[];
+}
+
+export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView | ScatterView;
 export type ViewKind = View['view'];
 
 // ---------------------------------------------------------------------------------------------
@@ -1073,7 +1133,7 @@ export interface Shown {
 	/** Which of the bar's choices this selection takes. */
 	offers?: {
 		flat: boolean;
-		/** An object with warning and abort limits, which the 2-D plot draws or leaves off (`prefs.limits`). */
+		/** An object with alarm and abort limits, which the 2-D plot draws or leaves off (`prefs.limits`). */
 		limits: boolean;
 		complex: boolean;
 		projection: boolean;
@@ -1108,7 +1168,7 @@ export interface ShowPrefs {
 	line?: number | null;
 	/** Two shape sets on two geometries: animate the second projected onto the first's geometry. */
 	projection: boolean;
-	/** The warning and abort limits of a specification, drawn on its 2-D plot. */
+	/** The alarm and abort limits of a specification, drawn on its 2-D plot. */
 	limits: boolean;
 	/** Where and in what form a lone shape set's values are read. */
 	values_dofs: string;
@@ -1244,6 +1304,8 @@ export interface FitStateView {
 	scale_references?: string[];
 	/** A sentence for the drive points negative at most modes, a sensor that looks reversed; empty when none is. */
 	drive_points?: string[];
+	/** Why the peak Find Mode went to is not taken for a mode, or '' when it is one. */
+	find_note?: string;
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */
@@ -2139,7 +2201,7 @@ export interface FeasibilityVerdict {
 }
 
 /** A pre-run check's stable name. */
-export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'drive_resolution' | 'none_apply';
+export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'drive_resolution' | 'error_floor' | 'reference_highpass' | 'none_apply';
 
 /**
  * One pre-run check's finding: what the setup and the identified system predict about the run.

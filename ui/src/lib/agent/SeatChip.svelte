@@ -2,7 +2,7 @@
 	/**
 	 * Who holds the seat, by shape and words: a dashed edge and a diamond for an agent client, a
 	 * solid edge and a dot for a person, each with the holder's name, and for an agent its level,
-	 * scope, who handed it off and whether it waits for a person. Never by colour alone.
+	 * scope, who handed it off and whether it waits for a person. Never by color alone.
 	 */
 	import type { AgentSeatState } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';

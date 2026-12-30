@@ -54,7 +54,7 @@ each part it covers, so a part changed later is found by comparing.
 | `chosen` | Every change made to the series: `operation`, `test`, `at` and, in `chosen`, who chose each value (below) | Specify | |
 
 `policy`, `envelope`, `signatures`, `earlier_signatures` and `chosen` are absent when there is none. Make Test
-Series fills the terms with `step`, `step` and `person`, and records each one nobody changed as a default. A file
+Series fills each of the terms with `person`, and records each one nobody changed as a default. A file
 without a term reads as `person`, for each of the three: silence never lets a runner go on by itself.
 
 What the table gives to an agent, an agent writes at the level *Plan* or above. A change that would leave
@@ -83,7 +83,7 @@ Each of `tests` has all of these fields. What nobody has said is blank.
 | `start_mode` | How the test is started. A text Specify keeps and does not read | A person or an agent | Both, in `said` |
 | `setup` | Null, or the part of the module's setup that the **untailored** specification fills: `object`, `sha256` and, in the file, `content` | Specify | Both, in `said`, by `sha256` |
 | `recipes` | What judges the run by code: each `name`, `version` and `digest` | A person or an agent | Both, in `said` |
-| `source` | `SIM`, `HARDWARE` or null, as the specification is labelled | Specify | |
+| `source` | `SIM`, `HARDWARE` or null, as the specification is labeled | Specify | |
 | `note` | A text | A person or an agent | |
 
 `content` is `module`, `sets`, `protective`, `imports` and `origin`, as an issue to that module fills them:

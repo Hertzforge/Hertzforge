@@ -289,20 +289,21 @@ rung; the level ramp under Control sets how fast the level moves between rungs.
 ### The Control Law
 
 The **Control Law** panel lists the laws that can run this test, each with its name, version, and
-whether it is built in. Nine are built in, all but Band average and Broyden congruence written
+whether it is built in. Ten are built in, all but Band average and Broyden congruence written
 from the published literature:
 
 | Law | What it does | When to choose it |
 |---|---|---|
 | Pseudo-inverse, closed loop (the default) | Starts from the regularized pseudo-inverse drive, then every loop corrects a lower-triangular factor of the reference from the measured error, autospectra first. Every drive it asks for is realizable by construction. Each drive's PSD moves at most a set amount per loop, and the drive is not raised where the response does not follow it | Most tests |
-| Pseudo-inverse, open loop | The regularized pseudo-inverse drive, computed again every loop from the plant estimate alone: least squares with more controls than drives, minimum norm with fewer | To see what the plant does with the drive the FRF implies; with the FRF updated, it follows the plant |
-| Shape-constrained (SVD) | Holds the drive on each line to the directions the plant responds to most (its leading right singular vectors), and runs the default law's correction inside that constraint | When the unconstrained drive is too high: much lower drive for some loss of fidelity in the cross terms between modes |
+| Pseudo-inverse, open loop | The regularized pseudo-inverse drive, computed again every loop from the system estimate alone: least squares with more controls than drives, minimum norm with fewer | To see what the system does with the drive the FRF implies; with the FRF updated, it follows the system |
+| Shape-constrained (SVD) | Holds the drive on each line to the directions the system responds to most (its leading right singular vectors), and runs the default law's correction inside that constraint | When the unconstrained drive is too high: much lower drive for some loss of fidelity in the cross terms between modes |
 | Buzz-test matched | Keeps the reference's autospectra and takes each pair's coherence and phase from the identification response, the structure's own response to uncorrelated drive; pairs below a coherence floor are left independent. Then runs the default law on that reference | When the reference's cross terms are unknown or should be what the structure does naturally |
 | Minimum drive | Keeps the reference's autospectra as far as a trade-off against drive power allows, and takes its cross terms from the drive that needs the least power to produce them (the Pareto-optimal target of Coletti, Davis and Schultz; Smallwood's minimum input trace at the exact-control end). The trade-off is picked at the knee of drive against residual, among those that keep every control's autospectrum within a largest shortfall of its specification on average over the band (3 dB by default) and inside the alarm lines, or set. Then runs the default law on that target | When the cross terms are free to choose and drive is the cost: the target that needs the least shaker power for the autospectra, at a trade-off you can see |
-| Band average | Solves, for each fractional-octave band, one drive cross-spectral matrix, flat across the band, so that each control's band-averaged response matches the reference's band average; how correlated the drives are comes out of the solve, so they can be fully correlated, uncorrelated or partly correlated, then corrects each band's gain from the measured response. Averaging the FRF over a band before inverting it keeps identification noise out of the drive. With its cross terms on, it also controls each pair's band-averaged coherence and phase, and searches only the drives that can be played, with a price on drive energy. That solve suits about a dozen drives; with two dozen it can outlast the loop, and its Cross-term solve can be set to Fit | When a per-line inverse asks for too much drive or follows the noise in the FRF: lower drive and a smoother drive spectrum, for a line-by-line error that stays a decibel or two inside a band with resonances in it. It can also follow a plant that changes with level, with its FRF update on and the test's FRF mode at update |
+| Band average | Solves, for each fractional-octave band, one drive cross-spectral matrix, flat across the band, so that each control's band-averaged response matches the reference's band average; how correlated the drives are comes out of the solve, so they can be fully correlated, uncorrelated or partly correlated, then corrects each band's gain from the measured response. Averaging the FRF over a band before inverting it keeps identification noise out of the drive. It also controls each pair's band-averaged coherence and phase, where the reference has cross terms, and searches only the drives that can be played, with a price on drive energy; with Cross terms set to Off it controls the autospectra alone. The cross-term solve suits about a dozen drives; with two dozen it can outlast the loop, and Cross terms should be set to Off or Cross-term solve to Fit | When a per-line inverse asks for too much drive or follows the noise in the FRF: lower drive and a smoother drive spectrum, for a line-by-line error that stays a decibel or two inside a band with resonances in it. It can also follow a system that changes with level, with the FRF updated during the run |
 | Independent drives | Drives the shakers uncorrelated, and solves each drive's PSD on each line from the reference's autospectra through the squared magnitudes of the FRF; a drive whose solved PSD is negative is set to zero. Every loop it adds the solve of the measured autospectrum error, times the convergence factor, to the PSDs played, each PSD moving at most +100 or -67 percent a loop (+3.0 / -4.8 dB; the paper says "voltage", and read as amplitude the limit would be +300 / -89 percent of the PSD, looser than the core's own cap: set the two limits to choose). The negative-level count is, per line, the drive PSDs solved below zero before the negative rule and the limit: at the start it shows where uncorrelated drives cannot meet the autospectra; later it also counts a step that overshoots, and a counted PSD may still be played above zero where the fall limit holds it. A PSD set to zero on one line comes back from 60 dB below the drive's mean, doubling once a loop (about 19 loops for 60 dB); a negative-level floor above zero shortens this. A drive at zero on every line has no rise limit, and the core's change cap governs it | When only the autospectra are specified and the shakers should be independent, as for an acoustic-like environment. It does not match coherence or phase. Where no uncorrelated drives produce the autospectra, it settles off the reference. The convergence factor is 1 by default, the published whole step, which passes measurement noise to the drive on any structure: on a feasible, well-conditioned 3 x 3 structure with 1 percent noise and the published solve, the drive changed 1.70 dB a loop on average and up to 3.01 dB, while the worst control moved 0.11 dB; at 0.5, 0.74 dB on average and up to 1.25 dB. Lower it when the drive should be steadier. On an infeasible 3 x 3 structure with 1 percent noise, over loops 10 to 30, the defaults (Level solve nonnegative, Solve weighting none) moved the worst control 0.27 dB and the drive 0.45 dB a loop on average, against 0.30 dB and 0.48 dB for the published method. With Solve weighting set to target as well, where some PSDs are held at zero, noise moves the loop more: 0.63 dB and 2.65 dB, as the number of PSDs held at zero changed on 4 of those 21 loops; a convergence factor of 0.5 brought that to 0.41 dB and 1.43 dB. Uncorrelated drives can over-test where the field's own coherence is high (Schultz). By default it carries N. Hunter's non-negative least squares where the plain solve gives a negative PSD, instead of setting that PSD to zero; set Level solve to set_to_zero for the published method. His solve weighted by each control's target, so every control's error counts in proportion to its own level (the regularization then scaled to each drive's own column), can be set with Solve weighting, and is off by default here: Played directly, the weighted solve settles low where the targets cannot all be met, because an overshoot of a control costs more than the same undershoot; in N. Hunter's own law the weighted solve gives only the trial drives, whose level is set afterward. On the benchmark's tuning structures it ran 3 to 7 dB low on every case, and the non-negative solve without it had the level right. This default is Hertzforge's, to be confirmed with the author. |
 | Nearly independent drives | Keeps the reference's autospectra and takes each pair's coherence and phase from the response the independent drives would produce through the FRF; then runs the default law on that reference | When the cross terms are unknown and should be those of uncorrelated drive through this structure, with the autospectra met more closely than independent drives meet them. With more controls than drives the reference is in general out of reach: the loop settles at the part the drives can produce, a few decibels off on some controls. The weighting changes the trial PSDs and so the reference's coherence, so with more controls than drives the loop can settle further from the specified autospectra than the published method does, or closer: on the crate's 6 x 4 test structure 0.04 dB closer, on two other 6 x 4 structures 0.52 dB further and 0.57 dB closer. By default the trial PSDs are solved with both of N. Hunter's refinements above, the weighting included (here the trial PSDs only shape the reference, whose level is the specified one), and on a line where uncorrelated drives meet the autospectra exactly (relative residual 1e-10 or less) the loop starts from those uncorrelated drives where it can hold them. With more shakers than controls it cannot (nor where the FRF's inverse drops a direction): there it starts from its own drive, the least drive with the same response, and the Exact lines not held count says on how many lines. It also scales the first drive on every other line by N. Hunter's level set, so the total predicted power equals the total specified (with as many controls as drives or fewer the factor is 1). Set Level solve to set_to_zero, Solve weighting to none, Exactness tolerance to 0 and Level set off for the published method. Setting Loop to open gives his law as his note runs it: the same drive on every call while the FRF is held, formed again when the FRF changes, with the uncorrelated drives on every exact line. The open form does not correct from the response, so its error is whatever the FRF model's error is; the core's level, limits, ceilings and aborts act on it as on any law |
 | Broyden congruence | N. Hunter's law, from his unpublished note, used with his permission. Starts from the pseudo-inverse drive, then never forms a drive again: every loop it raises or lowers each drive and, with phase steering on, turns its phase, so the coherence between the drives stays what the first drive gave, except on a line where the law builds on the drive as played (it then carries that drive's coherence) or where the coherence cap acts. How far to move each drive comes from how each control's response follows each drive's level: first what the FRF says, then corrected every loop from what the last step actually did (a Broyden update), weighted by how far each measurement can be trusted and pulled a little back toward the FRF each loop. Each step is smaller at resonances, held so that no prediction of it exceeds the largest step (3 dB by default), and the drive is scaled down at once if a control would be driven far above its target. Broyden gain 0 turns the learning off | When only the autospectra are specified and the FRF may be wrong in level, as on a structure whose response changes with level: the learning corrects the sensitivity the FRF gave. It does not match coherence or phase. The author's own note calls it a prototype: on a nonlinear structure it settled 3.2 to 3.6 dB above the best a matched drive could do, and phase steering's benefit mostly disappears with realistic 30-average estimates (about 0.15 dB better where the response is noisy, 0.1 to 0.6 dB worse where the FRF is wrong) and needs the hardware to reproduce the phase between drives. On the simulator, on a resonant structure with a 5 percent complex FRF error, after 30 loops: with a reference the structure can reach exactly, learning made no difference (6 x 4: 0.079 dB rms either way); with a random reference whose autospectra the first drive's coherence cannot all meet, learning on ended at 2.38 dB rms against 4.23 dB off (6 x 4) and 1.37 against 2.25 dB (12 x 6). A line the controller holds back is stepped from the drive as played, so its command does not wind up. A limit of the method as built: the law moves each drive by a factor, so a drive pushed very far down on a line has almost no share in any response, gets almost no step, and does not come back on its own; in review, with a control reading 40 dB high on four lines for 60 loops, 140 loops after the reading returned the worst control there was still 3.09 dB off at the defaults (0.09 dB without the fault); with phase steering off it was 5.15 dB off (0.21 dB without the fault), one drive was 67 dB down on one of those lines, and a fault of 10 loops recovered |
+| Tikhonov at the L-curve corner | Tikhonov regularization with its amount picked on each line, at the corner of the L-curve (Hansen): the point where a smaller amount stops reducing the error and only adds drive. The drive is designed from the identification's FRF and held; with the FRF updated during the run, it is designed again from each updated FRF. With Cross terms set to buzz it takes the buzz-test reference in place of the reference's own cross terms | When you would rather not choose the amount of regularization. It does not correct from the measured error, so its error is whatever the FRF's error is. The curve does not see the error in the FRF: on a structure whose singular values spread over several decades the corner can fall where too little is regularized |
 
 The details card under the list describes the chosen law, its author, its file hash and whether
 it is cleared for hardware. Its parameters appear below as a form built from the law's own
@@ -317,15 +318,30 @@ MIMO laws are listed apart, and a single-output law is refused here.
 ### FRF During the Run
 
 - **Hold** (the default): the law uses the FRF from identification for the whole run.
-- **Update**: the FRF is estimated again every loop from the drive played and the response
-  measured, and blended with identification's (the blend sets the weight of each loop's estimate,
-  0.5 by default). A loop measures the FRF only in the drive directions its drive excites; in a
-  direction whose drive power is at most a thousandth of the strongest direction's on that line,
-  the FRF in force is kept as it is rather than set to zero. So the FRF follows a structure whose
-  response changes with level, and a direction the drive rarely excites keeps its last estimate.
-  The Drive
-  and Plant page shows the live estimate. A law that reads the multiple coherence is given the
-  loop's own alongside, in place of identification's.
+- **Update**: the control law measures the FRF again during the run, for a structure whose
+  response changes with level. Each loop hands the law the response and drive spectra that loop
+  measured, and the law averages them itself. All of the built-in laws use the same averaging, and
+  these settings appear when Update is chosen:
+  - **Updates to replace the System ID FRF** (30 loops by default). The FRF moves from
+    identification's to the measured one in equal steps, and after this many loops the measured one
+    has replaced it. From then on it is a running average over about this many loops. Fewer loops
+    follow the structure sooner; more average out more noise.
+  - **Minimum drive (0: off)** (1 % by default). Every shaker keeps at least this much of the mean drive
+    power on each line. A shaker whose drive falls to nothing on a line cannot have its FRF measured
+    there.
+  - **Maximum shaker correlation (1: off)** (0.99 by default). At most this much of a shaker's power may be
+    predictable from the other shakers, so that their responses can be told apart.
+
+  The two limits change the drive a little, and the line's drive is then scaled down if the change
+  would raise a predicted response. A drive direction the drive does not excite on a line keeps the
+  FRF it had. A law that corrects its drive from the measured error starts from the updated FRF each
+  loop and then applies its correction. The controller itself keeps identification's FRF for its
+  own limits and predictions, and that is the FRF the Drives and FRF page shows during the run.
+
+  An imported law can be run with Update only if it measures the FRF from the loops' spectra; the
+  setup refuses it otherwise. The setup warns when the updates and the frames per loop together
+  average fewer than five frames per shaker. On a structure that does not change with level, Hold
+  gives the more accurate drive.
 
 ### Estimation
 
@@ -451,13 +467,13 @@ a limit acting over a wide part of the band.
 ## Feasibility per Drive
 
 **Feasibility per Drive** sits under Channels, below the channel wiring. The station, the
-simulator or the NI hardware, is set for every test type in the Configure view, opened from
+simulator or the hardware, is set for every test type in the Configure view, opened from
 **Configure** at the upper right of Acquire & Control. Before identification the drive the test
 needs is not known, so each drive reads **After identification**; the Predict page gives the
 numbers. A drive with no shaker record is not checked for feasibility.
 
-The simulator and the NI station are the two stations. A run on the simulator is labeled SIM in
-every record.
+A run on the simulator is labeled SIM in every record. The hardware this test drives is the NI
+station: a DT9837A and a LAN-XI module refuse a run that drives.
 
 ## Running the Test
 
@@ -501,7 +517,9 @@ The outputs are stopped while it runs. The page then shows:
   as a tick. A drive over its ceiling would be capped during the run, leaving its controls short of
   the reference.
 - **Error per Control.** Each control's predicted rms error over the band against its bands, with a
-  verdict in words. The darker band is the alarm band, the lighter the abort band.
+  verdict in words. The error says how far the lines are from the reference on either side, so it has
+  no sign: its mark stands on both sides, and the narrower side of each band judges it. The darker band is
+  the alarm band, the lighter the abort band.
 - **The Law.** The law and its parameters, which can be changed here. **Predict Again** reruns the
   prediction with the law and parameters shown, feeding the predicted response back as if measured,
   so a closed-loop law shows where it would settle. The law shown here is the one that engages.
@@ -510,7 +528,8 @@ With more controls than drives, the drives cannot reach every reference exactly;
 and the predicted error per control shows where the reference will be met only in the
 least-squares sense.
 
-**Engage** starts the schedule. While the prediction asks a drive for more than its ceiling,
+**Engage** starts the schedule. The page says at its top that the run waits for you, with a button that
+goes to Engage, and names in both places the drives over their ceilings and the controls predicted outside abort. While the prediction asks a drive for more than its ceiling,
 Engage is blocked: lower the reference, raise the ceiling if the shaker allows it, or change the
 law (the shape-constrained law usually needs much less drive).
 
@@ -546,7 +565,8 @@ How to read it:
   Meaning never rests on hue alone: the sign of an error is in the number under the cursor as well
   as the color.
 - **The right-hand column** is each control's rms error over the band. Beside it, a filled square
-  and a count mark lines beyond abort, and an open triangle and a count mark lines beyond alarm.
+  and a count mark lines beyond abort, and an open triangle and a count mark lines beyond alarm. Every
+  line of the band is counted, however many columns the window has room to draw.
 - **The cursor** reads the control, the frequency, the error in dB and the band it falls in, in
   words. The legend shows the bands of the row under the cursor.
 - **Order.** **Setup Order** or **Largest Error First**. The toolbar counts the controls with any
@@ -563,8 +583,9 @@ A converging test reads as rows fading toward the background, loop by loop.
 
 A grid of small plots for a window of up to eight controls:
 
-- **The diagonal** is each control's PSD, measured (solid) against the reference (dashed) and its
-  alarm (dotted) and abort (dash-dot) lines, drawn as steps over each line's width.
+- **The diagonal** is each control's PSD: the measurement a bold line over a thin gray reference,
+  both drawn flat across each line's width, with the zones past its alarm and abort limits shaded
+  behind them and each line past abort marked.
 - **Above the diagonal**, coherence from 0 to 1 against the reference's. **Below**, phase from -180
   to 180 degrees against the reference's. **Cross Spectrum** switches the off-diagonal cells to
   cross-spectrum magnitude.
@@ -575,12 +596,26 @@ A grid of small plots for a window of up to eight controls:
   rest scroll (P from the keyboard).
 - **Click a cell** to open it full size with the single-output plot's tools.
 
+### The Error Spread
+
+Two plots of how close all the controls are to the reference, judged as the envelope abort judges
+them, on lines or on bands.
+
+- **Error Spread.** The lowest, median and highest control error in dB at each frequency, with the
+  alarm and abort lines of the tightest control. A line or band where a control is past its own
+  abort lines is marked.
+- **Outside Tolerance.** Loop by loop over the run, the share of all controls' judged lines (or
+  bands) outside the alarm lines and outside the abort lines, and the share outside its abort lines
+  of the control with the largest. The shaded zone starts at the share where that control's
+  envelope abort trips. Lines outside alarm do not stop the run.
+
 ### Drives and FRF
 
 What the controller is doing and what it is working with:
 
 - **Drive.** The PSD of the chosen drive, and every drive's rms against its ceiling.
-- **Frequency Response.** The FRF from a chosen drive to a chosen control, magnitude and phase.
+- **Frequency Response.** Identification's FRF from a chosen drive to a chosen control, magnitude
+  and phase.
 - **Singular Values.** The FRF's singular values per line. A singular value far below the others
   marks a direction the shakers can barely push.
 - **Condition Number.** The FRF's condition number per line with the gate's limit.
@@ -609,9 +644,9 @@ The controller also ends a run on its own:
 
 | Protection | What trips it |
 |---|---|
-| Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
+| Envelope | Too many of a control's lines (or bands) outside its abort lines in one loop (Envelope Abort, above); with fewer, or with lines outside its alarm lines, the run alarms |
 | Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
-| Divergence | The controller's own judgement that the error is growing, over the set number of loops |
+| Divergence | The controller's own judgment that the error is growing, over the set number of loops |
 | Drive voltage | A drive's rms beyond its abort level |
 | Kinematic and input overload | As in single-output Random |
 | Law fault | Too many unusable law calls in a row: the run ends in a controlled stop |
@@ -624,13 +659,14 @@ a start from rest. The run's log says how many samples it held. The clip is not 
 on. While the level climbs, the rms that is held against the abort level is the one the climb reaches
 by the end of the loop and of the drive fed after it.
 
-The error the divergence judgement reads depends on the law. For a law that controls every line it
+The error the divergence judgment reads depends on the law. For a law that controls every line it
 is each control's error line by line. The built-in band-average law sets one level per band and
 leaves the lines inside a band to the structure, so its line error does not fall as it converges:
 it is judged on each control's error in its own bands, the response summed over a band's lines
 against the reference summed over the same lines. The floor and the number of loops are the same,
-the envelope still judges every line, and a divergence stop says which error it counted. The
-band-average law imported as a law file is judged line by line, as every law file is.
+the envelope is judged on lines or on bands, as its own setting says, and a divergence stop says
+which error it counted. The band-average law imported as a law file is judged line by line, as every
+law file is.
 
 Coherence and phase errors are shown and recorded; they do not trip the run. The report says how
 the run ended and why.
@@ -733,7 +769,10 @@ shows the last verdict the model had on its own unit and setup.
 **On the screen.** The choice is on the Identification tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
 stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
-levels and its last verdict, and compares it with the setup the control service holds. Say what is
+levels and its last verdict, and compares it with the setup the control service holds. When the
+response jumped at a level of the climb that made it, or the closing survey did not read unchanged, the
+card says so in the words of the model's own page. A level is named by its number in the model, from 0,
+the same everywhere. Say what is
 on the station now, compare again, and load. Loading applies the setup first when it has changed.
 Start at Level can be chosen once a preview or a load has found the same unit on an untouched
 setup. The card is the one Random, Mixed Mode and TWR have ([random.md](random.md), "On the Screen").
@@ -761,6 +800,10 @@ ceiling or an abort line of the test is cut there, before it could end the run, 
 The time the check drove the article, and the rms and the peak of every drive and gauge, are in the
 run's record and the ledger.
 
+The check compares with the model's survey, its level 0, and not with the louder level the run starts
+from: a louder level is measured with a drive shaped to the article, which reads a narrow resonance
+otherwise than a flat one does. When the two levels differ the card names both.
+
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
 at the worst gauge by itself, whichever is larger. It is compared with two gates, which come from
@@ -770,10 +813,11 @@ stored from a test has none.
 | Verdict | Meaning | What the run does |
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
+| Any verdict, with bands named | The bands named could not be judged, since noise alone could make what they read. The verdict is of the others, and a change in a band named cannot be seen | As the verdict says. A drift with bands named makes no refresh of the model. |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
 | Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
-| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, fewer than half of the band's lines could be compared, or noise alone could make what a band read and that band holds a resonance (or more than one band in five is so, or the model names no resonances). Of what the other bands read, only Changed stands then | Plays it once more, then holds. Compare plays no burst: its run screen says Not Judged. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
@@ -930,9 +974,11 @@ the law files and the check.
 
 ## What the Simulator Is For
 
-The simulator plays a cross-coupled modal plant: real resonances, with every drive reaching every
+The simulator plays a cross-coupled modal structure: real resonances, with every drive reaching every
 control, sized to the channel table (4 controls by 4 drives, 12 by 6, 24 by 24, or 72 by 24; a
-table of another size is refused, naming the sizes it has). Use it to:
+table of another size is refused, naming the sizes it has). A structure from a file
+([plant-file.md](plant-file.md)) takes the place of these, and is played on the rows of the channel
+table that it holds. Use it to:
 
 - rehearse a setup, its reference and its schedule before hardware time,
 - learn how a law and its parameters behave, with no risk to an article,

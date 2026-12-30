@@ -11,7 +11,7 @@
 // minutes. Not part of `npm test`.
 //
 // 1. The chooser offers Mixed Mode; its screen opens on Setup, and the screen takes control. The
-//    SIM badge is checked at every step: a simulated run never shows LIVE.
+//    station sign is checked at every step: a simulated run never shows LIVE.
 // 2. Limits: the summed drive's ceiling and abort, which have no default; the line that a limit
 //    lowers the random part only.
 // 3. Sine-on-random: the floor and two tones (one standing, one sweeping), entered in the tones
@@ -30,10 +30,11 @@
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -59,18 +60,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -87,19 +76,6 @@ function start(name, cmd, argv, opts = {}) {
 	return { child, log };
 }
 
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
-}
-
 // ---- checks -----------------------------------------------------------------------------------
 const results = [];
 function check(name, ok, detail = '') {
@@ -114,19 +90,10 @@ const field = (page, id) => page.locator(`input[data-testid="${id}"], select[dat
 const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
 const attr = (page, id, name) => tid(page, id).getAttribute(name);
 const until = (page, what, fn, ms) => waitFor(what, () => fn(page), ms);
-const shots = [];
+const { shot, shots } = screenshots(SHOTS, PREFIX);
 /** What a failed end adds to its words (set once the page exists). */
 let failNote = () => '';
 
-async function shot(page, name) {
-	const file = path.join(SHOTS, `${PREFIX}_${name}.png`);
-	await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-	await page.waitForTimeout(400);
-	await page.screenshot({ path: file });
-	const kb = Math.round(fs.statSync(file).size / 1024);
-	shots.push({ file, kb });
-	console.log(`      screenshot ${file} (${kb} kB)`);
-}
 async function fill(page, id, value) {
 	const f = field(page, id);
 	if ((await f.evaluate((e) => e.tagName)) === 'SELECT') await f.selectOption(String(value));

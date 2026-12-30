@@ -28,7 +28,7 @@ looks for it.
   date, whether it passed, the sensitivity accepted, and its due date
   judged against the test's dates as the Expiration is (in date through
   the due date), or that the record states none. Records are found in the data folder's
-  `calibration/sensors/` (and, labelled as on the simulator,
+  `calibration/sensors/` (and, labeled as on the simulator,
   `calibration/sensors/simulated/`) and where a run record in the
   project cites one (`run.json` `sensor_record`); a serial's newest
   record not made on the simulator is named first.

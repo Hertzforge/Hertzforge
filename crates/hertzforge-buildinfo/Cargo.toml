@@ -1,7 +1,8 @@
 # hertzforge-buildinfo - the CORE (Rust) build stamp, embedded at compile time.
 #
-# NO runtime dependencies beyond serde (already ubiquitous in this workspace and
-# required so `BuildInfo` can ride the `Hello` handshake and a Tauri command return).
+# NO runtime dependencies beyond serde (already ubiquitous in this workspace), which
+# gives `BuildInfo` its JSON form. The `Hello` handshake carries the protocol's own
+# mirror of it.
 # The build script uses `std::process::Command` only - see build.rs.
 
 [package]

@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -42,9 +42,12 @@ stamped 8. Schema 9 adds the article model (`article_model/`, below), and only
 a file holding one is stamped 9. Schema 10 adds the service life (`environment/`,
 below), the record of a derivation from one (`derivation/`, below), the
 tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
-and only a file holding one of them is stamped 10. Schema 11 adds the component
-(`component/`, below), the region (`region/`) and the map to a component
-(`component_map/`), and only a file holding one of them is stamped 11.
+and only a file holding one of them is stamped 10. Schema 11 adds the element
+stress (`element_stress/`, below) and the comparison of two
+(`stress_comparison/`, below), and only a file holding one of them is stamped 11.
+Schema 12 adds the component (`component/`, below), the region (`region/`) and the
+map to a component (`component_map/`), and only a file holding one of them is
+stamped 12.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -73,7 +76,8 @@ A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
 `predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
-`article_model/`, `tailoring_policy/`, `test_series/`, `component/`, `region/`, `component_map/`, `element_shapes/` or
+`article_model/`, `tailoring_policy/`, `test_series/`, `element_shapes/`, `element_stress/`,
+`stress_comparison/`, `component/`, `region/`, `component_map/` or
 `scan/`. The loader recognizes the file by
 the group it finds.
 
@@ -250,7 +254,20 @@ the project's `data_index`, as every imported file is.
                                    family it was made for, 'quads'}, where
                                    an empty group is listed (only when
                                    there are any)
-    dsets   node_id, node_xyz, node_def_cs, node_disp_cs, node_color,
+            blank_xyz              JSON, {node id: its blank coordinates,
+                                   letters of 'xyz'}: a node with one has
+                                   no known position, and node_xyz is only
+                                   where it is drawn (only when there are
+                                   any)
+    dsets   inferred               JSON text, what the signals gave of a
+                                   layout Infer Geometry made, before it
+                                   was aligned to anything: {sensors:
+                                   {node id: {axes, reversed, frame, xyz,
+                                   error, misfit}}, sized, image_open,
+                                   sense_open, clear, relied}, positions
+                                   and errors in the layout's own length
+                                   (only when Infer Geometry made it)
+            node_id, node_xyz, node_def_cs, node_disp_cs, node_color,
             cs_id, cs_name, cs_type, cs_matrix,
             elem_id, elem_type, elem_color, elem_conn_flat / _offsets,
             elem_group         the element group of each element
@@ -300,7 +317,8 @@ Present only where they mean something:
 
     dsets   reference_dof     records that have a reference (FRF, coherence)
             block             which repeat a record is, for stacked captures
-            limit_<name>      a specification's warning and abort lines
+            limit_<name>      a specification's alarm (`warning_*`) and
+                              abort lines
             bandwidth         band widths, where the bins are not the
                               midpoints between lines (octave bands)
             statistical_dof   a PSD's statistical degrees of freedom,
@@ -335,7 +353,7 @@ Present only where they mean something:
             sine_cycles (when set), sine_target_db, sine_refine,
             sine_chosen (when set)   the sine extraction setting
             source                   'SIM' for values from a simulated
-                                     plant, 'HARDWARE' for values measured
+                                     structure, 'HARDWARE' for values measured
                                      on real hardware; absent when not
                                      known. A Rattlesnake run sets it from
                                      its hardware, and what a project
@@ -434,6 +452,49 @@ three normal strains, plus twice shear times each normal strain; shear
 times each shear strain. A schema 6 or 7 file stores `strain` and `stress`
 and no elasticity. Its elasticity is found from the two when it is opened.
 
+## `element_stress/`
+
+Each element's rms von Mises stress under a random response, summed over a
+band.
+
+    attributes
+      band        float64 (2,), the band summed over, Hz
+      comment     one line, what it was read from
+      source      'SIM' or 'HARDWARE' as in `data/`; absent when not known
+    datasets
+      element     (elements,) integer, the element ids
+      xyz         float64 (elements, 3), each element's centroid
+      volume      float64 (elements,), each element's volume
+      rms         float64 (elements,), the rms von Mises stress, Pa
+
+The centroid and the volume say which element each value belongs to, so two
+stresses read on two models that hold one component can be compared though
+their elements are numbered otherwise.
+
+## `stress_comparison/`
+
+One element stress over another, the test over the field, on the elements
+both hold.
+
+    attributes
+      tolerance_db   the ratio, up or down, that counts as agreement
+      error_db       the RMS of the ratio weighted by volume, dB
+      mean_db        its mean weighted by volume, dB
+      within         the share of the volume within the tolerance, 0 to 1
+      judged         how many elements the scores cover
+      unmatched      integer (2,), how many of the test's elements, and of
+                     the field's, the other does not hold
+      source         'SIM' when either stress is, 'HARDWARE' when both are;
+                     absent otherwise
+    datasets
+      element        (matched,) integer, the test's element ids
+      field_element  (matched,) integer, the field's
+      xyz            float64 (matched, 3), the elements' centroids
+      volume         float64 (matched,), the elements' volumes
+      test, field    float64 (matched,), the two rms stresses, Pa
+      ratio_db       float64 (matched,), 20 log10(test / field), NaN where
+                     the element was not judged
+
 ## `channel_table/`
 
 One table for a test and its analysis: what the analysis reads (each
@@ -528,7 +589,7 @@ bands `alarm_below_db`, `alarm_above_db`, `abort_below_db` and
                          dsets: response_dof, tone_order
                          tones/<k>/: attrs name, start_time; dsets
                          frequency, amplitude, phase, segment_type,
-                         segment_rate, and any warning or abort limits
+                         segment_rate, and any alarm or abort limits
                          (the file's own breakpoints, per tone)
     sine_levels/         attrs: sine_cycles (when set), source (as in
                          `shapes/`)
@@ -662,6 +723,9 @@ attribute of its own, so a file written before it reads the same.
                             known; {} when not recorded
                    origin   JSON: where it came from (below)
                    notes    the operator's notes, plain text
+                   reference_name  optional: what the reference `config`
+                            gives by SHA-256 is called, plain text;
+                            left out when not known
 
 One test module's setup, saved so it can be opened again. `module` is
 the test it is for, by the name a run's manifest gives its test:

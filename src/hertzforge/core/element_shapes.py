@@ -14,8 +14,8 @@ would double the set.
 
 The values come from the element's own strain matrix and elasticity
 (`fem._solid_strains_many`, the gradients its stiffness is built from),
-so nothing about the element is written twice. For the brick, Wilson's
-incompatible modes are recovered from the nodal displacements before
+so nothing about the element is written twice. For the brick, its
+internal strains are recovered from the nodal displacements before
 the strain is formed, through the same static condensation the
 stiffness used. Read at the rule's points with their weights, the
 stress and strain give back each mode's strain energy: for a
@@ -526,7 +526,7 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
     from its own strain matrix and elasticity (`fem._solid_strains_many`),
     in the coordinates the model was solved in: a node a mated surface
     ties is moved onto the point it is tied to, as `fem.Model.from_geometry`
-    moves it. The brick's incompatible modes are recovered from the nodal
+    moves it. The brick's internal strains are recovered from the nodal
     displacements first.
 
     Parameters
@@ -549,7 +549,7 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
     -------
     ElementShapeSet
     """
-    from .fem import _lame, _solid_strains_many, mated_ties
+    from .fem import _lame, _solid_strains_many, solved_positions
 
     picked = _picked_modes(shapes, modes)
     rows = _elements_chosen(geometry, groups)
@@ -577,11 +577,8 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
             raise ValueError(f'{label} holds solids and has {props.kind} properties: '
                              'a group of solids takes a material alone')
 
-    positions = np.asarray(geometry.node_xyz, dtype=np.float64).copy()
+    positions = solved_positions(geometry)
     index = {int(n): k for k, n in enumerate(geometry.node_id)}
-    if getattr(geometry, 'mates', None):
-        for _mated, _nodes, _weights, node, _normal, point in mated_ties(geometry):
-            positions[index[int(node)]] = point
     connectivity = [np.asarray(geometry.elem_conn[r], dtype=np.int64) for r in rows]
     used = np.unique(np.concatenate(connectivity))
     motion = _translations(shapes, geometry, used, picked)
@@ -683,7 +680,7 @@ def gauge_strains(geometry: Geometry, shapes: ShapeSet,
 
     Each solid meeting at the node is read at that node through its own
     strain matrix (`fem._solid_strains_many` at the node's natural
-    coordinates, the brick's incompatible modes recovered), and the
+    coordinates, the brick's internal strains recovered), and the
     tensors are averaged over those solids. The gauge reads the normal
     strain along its direction d, the tensor's d . E . d, so a gauge
     turned end for end reads the same. It is the strain at a point: a

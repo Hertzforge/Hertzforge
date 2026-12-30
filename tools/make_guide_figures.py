@@ -64,7 +64,7 @@ def psd_reading():
 
 def _breakpoints():
     """The four-breakpoint specification every compliance figure judges
-    against: a decade of flat top with power-law skirts, warning at
+    against: a decade of flat top with power-law skirts, alarm at
     ±3 dB and abort at ±6 dB."""
     import numpy as np
 
@@ -1050,7 +1050,7 @@ def amplitude_spectrum():
 def comparison_chance():
     """Lines outside a band by chance: white noise averaged over sixty
     unwindowed frames (120 degrees of freedom) against a flat
-    specification at its true level, warning at 1.5 dB and abort at
+    specification at its true level, alarm at 1.5 dB and abort at
     3 dB, with sixteen adjacent lines raised 2.5 dB as a real excursion
     would be. Judged eight lines at a time, the scatter goes and the
     excursion stays."""
@@ -1483,7 +1483,7 @@ def text_import():
 
 def report_caption():
     """A report plot to convention: one control channel's ASD against
-    its profile, the warning band and the abort limits shaded, and the
+    its profile, the alarm band and the abort limits shaded, and the
     caption block under it read off the record by the project."""
     import numpy as np
     from guide_readings import plot_captioned
@@ -1494,7 +1494,7 @@ def report_caption():
 
     g, fs, seconds = 9.80665, 4096.0, 40.0
     # the profile: +3 dB/octave to 80 Hz, 0.04 g²/Hz to 1000 Hz,
-    # -6 dB/octave to 2000 Hz; warning at 3 dB and abort at 6 dB
+    # -6 dB/octave to 2000 Hz; alarm at 3 dB and abort at 6 dB
     corners = np.array([20.0, 80.0, 1000.0, 2000.0])
     level = np.array([0.01, 0.04, 0.04, 0.01]) * g ** 2
     profile = hertzforge.Specification(

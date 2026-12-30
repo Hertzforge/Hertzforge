@@ -279,7 +279,9 @@ def test_what_the_use_of_a_map_rests_on_is_in_the_step(bar):
             'map_check_failed', 'map_checked_on_own_data', 'map_chosen_on_check'} <= set(held)
     assert not any(each.person_only or each.severity == 'blocking' for each in held.values())
     past = held['rigid_band_past']
-    assert (past.measured, past.limit) == pytest.approx((900.0, 0.31 * 710.515), rel=1e-4)
+    # the first mode is the model's own, which moves with the element it is solved with
+    first = bar['Bar Modes'].frequency[bar['Bar Modes'].frequency > 1.0].min()
+    assert (past.measured, past.limit) == pytest.approx((900.0, 0.31 * first), rel=1e-4)
     assert all(each.details['sheet'].endswith('.') for kind, each in held.items()
                if kind.startswith(('map_', 'rigid_', 'modal_')))
 

@@ -1,7 +1,7 @@
 import type { View } from '$lib/protocol/types';
 
 /** The views that fill whatever height they are given; a table or a reading takes its rows. */
-const FILLS = new Set<View['view']>(['spectrum', 'waterfall', 'matrix', 'shape3d']);
+const FILLS = new Set<View['view']>(['spectrum', 'waterfall', 'matrix', 'shape3d', 'scatter']);
 
 /** A reading of one plot, which fills its frame instead of keeping a plot's height in a column. */
 export function lonePlot(views: View[]): boolean {
@@ -70,3 +70,9 @@ export function dragDivider(heights: number[], grows: number[], i: number, dy: n
 export function columnShare(x: number, left: number, width: number): number {
 	return Math.min(0.8, Math.max(0.2, (x - left) / width));
 }
+
+/** The screen width, px, under which a page read across has the tree and the action table folded: beside both it would keep less than half the screen. */
+export const FOLD_BELOW = 1300;
+
+/** Whether the project tree and the action table start folded beside what is shown. */
+export const foldsBeside = (screenWidth: number, readAcross: boolean): boolean => readAcross && screenWidth < FOLD_BELOW;

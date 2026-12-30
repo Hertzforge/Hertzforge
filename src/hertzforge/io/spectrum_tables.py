@@ -53,8 +53,10 @@ from typing import Any
 
 import numpy as np
 
+from ..core.wording import count_of
 from . import delimited, tables
 from .channel_records import say
+from .notes import Routine
 from .stated_units import unit_problem
 
 #: what an inherited table's comments begin with
@@ -320,7 +322,8 @@ def _asd(grid: Any, name: str, dof: str | Sequence[str], frequency_unit: str | N
 
 
 def _unplaced(dofs: Sequence[str]) -> list[str]:
-    said = "the table names no point it applies to; give dof, such as '101Z+'"
+    said = ('the table names no point it applies to: state the DOF it is written at, such as '
+            '101Z+, where it is used')
     return [] if all(dofs) else [said]
 
 
@@ -411,7 +414,7 @@ def _sine(grid: Any, name: str, dof: str | Sequence[str], amplitude: str | None,
     stated = _AMPLITUDE[said[1].lower()] if said else amplitude
     found = [(k, heading, column) for k, heading in enumerate(headings[1:], 1)
              if (column := _amplitude_column(heading))]
-    notes = [f'read "{headings[0]}" as frequency in {x_unit}']
+    notes: list[str] = [Routine(f'read "{headings[0]}" as frequency in {x_unit}')]
     left = [heading for k, heading in enumerate(headings[1:], 1)
             if heading and k not in {each[0] for each in found}]
     rows = [(line, [tables._number(cell) for cell in cells]) for line, cells in grid.rows[1:]]
@@ -452,15 +455,16 @@ def _sine(grid: Any, name: str, dof: str | Sequence[str], amplitude: str | None,
         read = (f'"{heading}" read as {quantity} in {unit}, '
                 + (UNSTATED if what is None else shown if what == 'peak' else
                    f'{shown}, and held as peak'))
-        notes.append(read)
+        # one that does not say peak or RMS is read as one of them, which a person has to know
+        notes.append(read if what is None else Routine(read))
         dims.append(dim)
         units.append(unit)
         comments.append(f'{INHERITED}: sine amplitude from {name}, {read}')
     if left:
         notes.append(f'left out {", ".join(repr(each) for each in left)}, which '
                      f'{"are" if len(left) > 1 else "is"} no amplitude')
-    notes.append('taken as the amplitude of a sine against frequency; a shock response spectrum '
-                 'has "SRS" in its heading')
+    notes.append(Routine('taken as the amplitude of a sine against frequency; a shock response '
+                         'spectrum has "SRS" in its heading'))
     dofs = [dof] * len(found) if isinstance(dof, str) else list(dof)
     if len(dofs) != len(found):
         raise ValueError(f'{len(dofs)} points were given for {len(found)} columns of amplitude')
@@ -485,13 +489,43 @@ def _file_grid(path: str | os.PathLike) -> Any:
     return tables._delimited_rows(str(path), form)
 
 
+#: a line of a table typed with spaces that holds values, `.5 1` as much as `20 1`
+_VALUES = re.compile(r'\s*[+-]?\.?\d')
+
+#: where one heading ends and the next begins in such a table, tried in order: at two spaces or
+#: more, else at each space but one before a unit in brackets
+_BETWEEN_HEADINGS = (r'\s{2,}', r'\s+(?![(\[])')
+
+
 def _pasted(text: str) -> Any:
     # a spreadsheet copies as tabs, a document as commas; a table typed
     # with spaces has neither
-    if not re.search(r'[\t,;]', text):
-        text = '\n'.join(re.sub(r'\s+', '\t', line.strip()) if line.strip()[:1].isdigit()
-                         else line for line in text.splitlines())
-    return tables._text_rows(text, 'pasted text', 'tsv')
+    lines = text.splitlines()
+    held = [i for i, line in enumerate(lines)
+            if line.strip() and tables._comment(line) is None]
+    if not any(re.search(r'[\t,;]', lines[i]) for i in held):
+        rows = {i: lines[i].split() for i in held if _VALUES.match(lines[i])}
+        if rows and held[0] not in rows:
+            rows[held[0]] = _headings(lines[held[0]], rows)
+        lines = ['\t'.join(rows[i]) if i in rows else line for i, line in enumerate(lines)]
+    return tables._text_rows('\n'.join(lines), 'pasted text', 'tsv')
+
+
+def _headings(line: str, rows: dict[int, list[str]]) -> list[str]:
+    """The heading row of a table typed with spaces, as many headings as its `rows` have values.
+    A row with fewer is refused: nothing says which of its columns is the blank one."""
+    count = max(len(cells) for cells in rows.values())
+    for at, cells in rows.items():
+        if len(cells) < count:
+            raise ValueError(f'line {at + 1} has {count_of(len(cells), "value")} where another has '
+                             f'{count}, and spaces do not say which column is blank: separate the '
+                             'columns with commas')
+    for between in _BETWEEN_HEADINGS:
+        headings = re.split(between, line.strip())
+        if len(headings) == count:
+            return headings
+    raise ValueError(f'the heading {line.strip()!r} does not split at its spaces into the '
+                     f'{count_of(count, "column")} below it: separate the columns with commas')
 
 
 def load_asd(path: str | os.PathLike, dof: str | Sequence[str] = '',
@@ -527,7 +561,8 @@ def load_asd(path: str | os.PathLike, dof: str | Sequence[str] = '',
 def asd_from_text(text: str, dof: str | Sequence[str] = '',
                   frequency_unit: str | None = None, level_unit: str | None = None) -> Any:
     """`load_asd` for a table pasted as text: from a spreadsheet (tabs), as
-    comma-separated text, or as columns split by spaces."""
+    comma-separated text, or as columns split by spaces, with a heading row or
+    without."""
     return _refusing('pasted text', lambda: _asd(_pasted(text), 'pasted text', dof,
                                                  frequency_unit, level_unit))
 

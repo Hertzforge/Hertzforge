@@ -694,6 +694,9 @@ pub struct BackendPulseFirer<B: Backend> {
     /// Frames a single-drive play is heard late, taken off what is read
     /// ([`PulseFirer::set_delay_frames`]).
     delay_frames: usize,
+    /// Why the next play is not heard as late as the last one, when it is not: it is not
+    /// played.
+    delay_lost: Option<HalError>,
     /// Frames per write/read block, from what the backend CONFIGURED. Set in
     /// `arm()`; 1 until then.
     block_frames: usize,
@@ -786,6 +789,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             input_roles,
             quiet_frames: 0,
             delay_frames: 0,
+            delay_lost: None,
             block_frames: 1,
             requested_block: None,
             requested_rate_hz: None,
@@ -962,6 +966,13 @@ impl<B: Backend> BackendPulseFirer<B> {
 }
 
 impl<B: Backend> BackendPulseFirer<B> {
+    /// Park between two plays.
+    fn pause(&mut self) -> Result<(), ServiceError> {
+        let paused = self.backend.pause();
+        self.delay_lost = hertzforge_hal::delay_lost(&self.backend, &paused);
+        paused.map(drop).map_err(hal_err)
+    }
+
     /// Enabled Drive rows of the table: the frame width [`Self::fire_rows`] takes.
     pub fn n_drives(&self) -> usize {
         self.n_drives
@@ -1243,6 +1254,9 @@ impl<B: Backend> BackendPulseFirer<B> {
 
         // 1 + 2 + 3: cold task, the whole record in front of the clock, then
         // release.
+        if let Some(lost) = &self.delay_lost {
+            return Err(ServiceError::Fire(lost.to_string()));
+        }
         let armed_at = Instant::now();
         self.backend.arm().map_err(hal_err)?;
         let committed_at = Instant::now();
@@ -1338,7 +1352,7 @@ impl<B: Backend> BackendPulseFirer<B> {
 
         // 5: park. It runs on the cancel path too - a cancelled fire must not
         // leave a started task behind it.
-        let stopped = self.backend.pause().map_err(hal_err);
+        let stopped = self.pause();
         played?;
         stopped?;
         Ok(PulseRows {
@@ -1488,11 +1502,12 @@ impl<B: Backend> BackendPulseFirer<B> {
             },
         );
 
+        let (channels, roles) = (self.input_channels.clone(), self.input_roles.clone());
         let captured = |rows: Vec<Vec<f64>>, frames: usize| PulseRows {
             frames,
             quiet_frames: q,
-            channels: self.input_channels.clone(),
-            roles: self.input_roles.clone(),
+            channels,
+            roles,
             rows,
         };
         match played {
@@ -1553,7 +1568,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             // 5: park. The record played whole; the watch is given its budget
             // to answer the blocks it still holds, unless the operator cancels.
             Ok(_) => {
-                self.backend.pause().map_err(hal_err)?;
+                self.pause()?;
                 let Some(end) = feed.finish(cancel) else {
                     return Err(ServiceError::Cancelled {
                         frames_done: record_frames,
@@ -1972,6 +1987,7 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
     fn arm(&mut self) -> Result<(), ServiceError> {
         // A run is read as it comes until its own delay has been measured.
         self.delay_frames = 0;
+        self.delay_lost = None;
         // After a watched play's emergency stop, a fresh bring-up: closed
         // first (safe from any state on every backend), then opened as at the
         // first arm. A firer no watch has stopped never takes this branch.

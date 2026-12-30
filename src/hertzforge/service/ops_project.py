@@ -53,7 +53,7 @@ def waterfall(project: Any, params: dict[str, Any]) -> list[dict]:
                            shade_limits=params.get('limits', True))]
 
 
-RECORDS = Param('records', 'Records', 'string', default='')
+RECORDS = Param('records', 'Records (blank: all)', 'string', default='')
 LIMITS = Param('limits', 'Alarm and abort limits', 'boolean', default=True)
 
 #: the records a plot draws when none are named
@@ -72,7 +72,7 @@ def plot(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.plot`: chosen records of a data object as curves on one
     plot, a density drawn flat across its bins (`_curve`). Records of another
     quantity than the first are left out, since they do not share an axis; the
-    view's title says how many. With `limits`, the warning and abort limits of
+    view's title says how many. With `limits`, the alarm and abort limits of
     an object that carries them follow its records (`_limit_lines`)."""
     import hertzforge as hz
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
@@ -123,12 +123,11 @@ def _curve(name: str, role: Any, data: Any, x: np.ndarray, y: np.ndarray,
             first, last = drawn[[0, -1]]
             values, edges = values[first:last + 1], edges[first:last + 2]
         return v.series(name, role, 0.5 * (edges[:-1] + edges[1:]), values, 'steps', edges)
-    kept = np.isfinite(x) & np.isfinite(y)
-    return v.series(name, role, x[kept], y[kept])
+    return v.drawable(name, role, x, y)
 
 
 def _limit_lines(data: Any, records: list[int], project: Any = None, of: str = '') -> list[dict]:
-    """The warning and abort limits of the records drawn, for an object that carries
+    """The alarm and abort limits of the records drawn, for an object that carries
     them (a specification): each drawn the way the specification is, as the object its
     `limit` returns, and named by its record when more than one is drawn. A record with
     no limit (not a control channel) adds no curve. The limits a derivation made with nobody
@@ -178,7 +177,7 @@ def _derived(project: Any, call: Any) -> list[dict]:
 #: records picked under each, a line apiece: filled from the tree when several are picked and
 #: left off the form, blank for one
 MORE = Param('more', 'More time histories', 'string', default='')
-MORE_RECORDS = Param('more_records', 'Records of the more', 'string', default='')
+MORE_RECORDS = Param('more_records', 'Records of the more (blank: all)', 'string', default='')
 
 
 def more_histories(params: dict[str, Any]) -> list[str]:
@@ -568,12 +567,13 @@ def solve_modes(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def _iterative_reading(name: str, shapes: Any) -> list[dict]:
-    """For modes from the iterative solve, a reading that says so and how
-    far each converged; nothing for the direct solve's, which converge to
+    """For modes from the iterative solve, a reading that says so, how far
+    each converged and that none was counted; nothing for the direct solve's, which converge to
     round-off."""
     from hertzforge.core.iterative_modes import (
         ITERATIVE_ACCEPT,
         ITERATIVE_RESIDUAL,
+        UNCOUNTED_NOTE,
         iterative_residual,
     )
 
@@ -586,7 +586,7 @@ def _iterative_reading(name: str, shapes: Any) -> list[dict]:
         "this model's factor would not fit in memory, so its modes come from the "
         'iterative solve (LOBPCG preconditioned by algebraic multigrid), which runs each '
         f'mode to a relative residual of {ITERATIVE_RESIDUAL:.0e} and refuses one above '
-        f'{ITERATIVE_ACCEPT:.0e}. The worst of these is at {worst:.1e}')])
+        f'{ITERATIVE_ACCEPT:.0e}. The worst of these is at {worst:.1e}'), UNCOUNTED_NOTE])
     for k, value in enumerate(read):
         if isinstance(value, float):
             rows.append(v.row(f'Mode {k + 1} residual', value, None,
@@ -1036,7 +1036,7 @@ def rescale(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rescale`: some or all of a time history's records times a
     factor, typed or the recorded sensitivity over the correct one
     (`Project.rescale`). Without `keep`, the picked records drawn as
-    recorded and rescaled, the rescaled dashed in each one's colour, and
+    recorded and rescaled, the rescaled dashed in each one's color, and
     the factor, how many records it applies to and the largest value
     before and after; with it, `<name> Rescaled` added. With several
     histories picked (`more`) the first is previewed, and Apply adds a

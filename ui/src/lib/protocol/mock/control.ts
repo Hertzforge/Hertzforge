@@ -1148,7 +1148,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1169,7 +1169,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1186,7 +1186,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1206,7 +1206,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1226,7 +1226,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1245,7 +1245,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1263,7 +1263,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1284,7 +1284,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1304,7 +1304,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1323,7 +1323,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1343,7 +1343,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		structure: () => (selection.kind === 'sim' ? (simModels.twr_structure ?? null) : null),
@@ -1363,7 +1363,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = devicesOf(sel);
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1408,6 +1408,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	const lanxiDevices = (): LanxiDevice[] => lanxiAddresses.map(lanxiAt).filter((d) => d !== null);
 	/** The scan of a station kind; the simulator has no devices. */
 	const scanOf = (kind: StationKind): NiDevice[] => ({ sim: [], ni: scan, dt9837: dtScan, lanxi: lanxiDevices() })[kind];
+	const devicesOf = (sel: ReturnType<typeof selected>) => scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 	const scannedAt = Math.floor(Date.now() / 1000);
 	let revision = 1;
 	let rows: ChannelRow[] = [newRow(1, 'Control', 'control', 'g'), newRow(2, 'Drive', 'drive', 'V')];
@@ -1655,7 +1656,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 
 	function newRun(config: RandomConfig, derived: Derived): RandomRun {
 		const sel = selected();
-		const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+		const devices = devicesOf(sel);
 		const ctl = withDefaults(config.control);
 		return {
 			id: `r-${String(++runCount).padStart(4, '0')}`,

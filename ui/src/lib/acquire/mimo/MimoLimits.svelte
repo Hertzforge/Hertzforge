@@ -4,6 +4,7 @@
 	 * response may be outside its abort lines, how long an error may grow, and the limits on
 	 * combinations of controls. Limit channels have their ceilings on their rows, under Channels.
 	 */
+	import GivenAs from '../GivenAs.svelte';
 	import NumberField from '../NumberField.svelte';
 	import MimoFields, { type FieldSpec } from './MimoFields.svelte';
 	import { ABORT_KEYS, defaultMimoSetup } from './mimoSetup';
@@ -49,13 +50,7 @@
 				</p>
 			</div>
 			<div class="aq-fields">
-				<div class="as">
-					<span class="lbl" id="ml-as">{what} out given as</span>
-					<div class="aq-seg" role="radiogroup" aria-labelledby="ml-as">
-						<button type="button" role="radio" aria-checked={c.lines_out_as === 'percent'} disabled={locked} onclick={() => (c.lines_out_as = 'percent')} data-testid="lines-out-percent">Percent</button>
-						<button type="button" role="radio" aria-checked={c.lines_out_as === 'count'} disabled={locked} onclick={() => (c.lines_out_as = 'count')} data-testid="lines-out-count">Count</button>
-					</div>
-				</div>
+				<GivenAs id="ml-as" label="{what} out given as" bind:value={c.lines_out_as} disabled={locked} testid="lines-out" />
 				{#if c.lines_out_as === 'percent'}
 					<NumberField id="mc-max-lines-out-pct" label="{what} out to abort" unit="%" step={1} min={0} max={100} bind:value={c.max_lines_out_percent} errors={E['control.max_lines_out_percent'] ?? []} warnings={W['control.max_lines_out_percent'] ?? []} help="Percent of the {what.toLowerCase()} with abort lines on one control that, outside them in one loop, abort the run; rounded up, at least 1. Fewer show in the alarm. Usual: 10." disabled={locked} testid="mimo-max_lines_out_percent" />
 				{:else}
@@ -96,18 +91,5 @@
 		flex: 1;
 		min-width: 240px;
 		margin: 0;
-	}
-
-	.as {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 4px;
-	}
-
-	.lbl {
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium);
-		color: var(--text-2);
 	}
 </style>

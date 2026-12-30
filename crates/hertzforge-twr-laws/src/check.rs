@@ -256,7 +256,7 @@ impl TwrCheckCase {
         match self {
             TwrCheckCase::Flat => "flat",
             TwrCheckCase::OneMode => "one mode",
-            TwrCheckCase::StationPlant => "station plant",
+            TwrCheckCase::StationPlant => "station structure",
             TwrCheckCase::Delay => "transport delay",
             TwrCheckCase::DeepQueue => "deep queue",
             TwrCheckCase::IdentificationError => "identification error",

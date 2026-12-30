@@ -54,10 +54,6 @@ from ..core import acts
 #: the feature's key in `report.features`
 FEATURE = 'report_identity'
 
-#: a report's status: a draft (including an amendment being prepared),
-#: issued, or an issued amendment
-STATUSES = ('draft', 'issued', 'amended')
-
 #: the statement on the first page while `full_only` is on (the default)
 FULL_ONLY = ('This report shall not be reproduced except in full without '
              'the written approval of the laboratory.')
@@ -243,6 +239,12 @@ def _by_whom(held: Mapping[str, Any]) -> list[dict[str, Any] | None]:
     return [done.get(what) for what, _person in _named(held)]
 
 
+def named_by(report: Any) -> list[tuple[str, dict[str, Any] | None]]:
+    """(each person named to authorize `report`, who named them; None where not recorded)."""
+    held = _identity(report)
+    return list(zip(held.get('authorized', []), _by_whom(held), strict=True))
+
+
 def named(report: Any) -> list[str]:
     """Who named each person authorizing `report`, a line each."""
     held = _identity(report)
@@ -289,6 +291,34 @@ def record_edit(report: Any, done: str, words: Any, by: Any) -> str:
 def edits(report: Any) -> list[str]:
     """Who last did each thing in the report editor, a line each."""
     return [acts.line(each['act'], each) for each in acts.checked(_identity(report).get('edits'))]
+
+
+#: where a report issued keeps whether it drew on a derivation
+OF_A_DERIVATION = 'of_a_derivation'
+
+#: where a report keeps who turned off a feature that held entries, each act by its key
+TURNED_OFF = 'turned_off'
+
+
+def record_off(report: Any, off: Mapping[str, str], by: Any) -> None:
+    """Keep that `by` turned off the features `off`, each {its key: its title}, and forget it
+    of each one that is on again."""
+    from .features import enabled
+
+    held = _identity(report)
+    kept = {key: act for key, act in {**held.get(TURNED_OFF, {}), **{
+        key: acts.act(f'{title} turned off', by, title) for key, title in off.items()}}.items()
+        if key not in enabled(report)}
+    held.pop(TURNED_OFF, None)
+    report.identity = {**held, TURNED_OFF: kept} if kept else held
+
+
+def turned_off(report: Any) -> list[str]:
+    """Who turned off each feature that held entries and is still off, a line each."""
+    from .features import enabled
+
+    return [acts.line(each['act'], each) for key, act in _identity(report).get(
+        TURNED_OFF, {}).items() if key not in enabled(report) for each in acts.checked([act])]
 
 
 def _name(held: Mapping[str, Any]) -> str:
@@ -367,6 +397,10 @@ def outside(block: Mapping[str, Any], first_form: bool = False) -> bool:
 #: digit (`report.first_form`).
 FORM = 2
 
+#: how an issue record says its overlaid densities were drawn (`overlays`), one that says nothing
+#: having joined their points (`joined_overlays`)
+STEPPED = 'steps'
+
 #: a computed number is hashed as its sign and the whole step its logarithm falls in, a step being
 #: one part in a million of the number, wherever it stands on a logarithmic axis. The steps begin
 #: off the round numbers an axis is made of, so that no last digit takes one across.
@@ -377,9 +411,10 @@ _OFFSET = 0.1234567
 _FLOOR = 1e-9
 
 #: how a view or a page is drawn rather than what it says, out of `content_hash`: a line's dash,
-#: a plot's height, the legend of small plots, and the block of the report a page block came from
+#: the side of a limit that is shaded, a plot's height, the legend of small plots, and the block
+#: of the report a page block came from
 _BLOCK_STYLE = ('block', 'index', 'short', 'panels')
-_VIEW_STYLE = ('dash', 'dash_name')
+_VIEW_STYLE = ('dash', 'dash_name', 'limit_side')
 #: and what the core's own page is told to draw with
 _PAGE_STYLE = ('edit', 'fill', 'theme', 'viridis', 'marks_color', 'curve_width', 'curve_colors')
 _CORE_DATA = '<script id="data" type="application/json">'
@@ -567,6 +602,14 @@ def needs_first_form(report: Any) -> bool:
     return entry is not None and 'form' not in entry
 
 
+def joined_overlays(report: Any) -> bool:
+    """Whether the revision a report carries was issued with two overlaid densities each drawn
+    as a line through its points, as every one was until they were drawn flat across their bins.
+    It is drawn so again, since a copy of an issued report is the report as issued."""
+    entry = _issued_entry(_identity(report))
+    return entry is not None and entry.get('overlays') != STEPPED
+
+
 def issued_index(report: Any) -> dict[str, Any] | None:
     """What the data index of the revision a report carries listed when it was issued
     (`data_index.as_printed`); None for a draft, and where the record does not hold it."""
@@ -695,6 +738,11 @@ def issue_ready(report: Any, objects: Mapping[str, Any] | None = None,
         raise ValueError(f'{_name(held)} cannot be issued: '
                          f'{", ".join(gaps)} {"is" if len(gaps) == 1 else "are"}'
                          f' {NOT_ENTERED}')
+    if objects is not None:
+        from .persons import unsettled
+
+        if waiting := unsettled(report, objects):
+            raise ValueError(f'{_name(held)} cannot be issued: {"; ".join(waiting)}')
     from .flash import FEATURE as FLASH
     from .skeleton import FEATURE as SKELETON
 
@@ -732,16 +780,23 @@ def settled(held: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def mark_issued(report: Any, status: str) -> dict[str, Any]:
+def mark_issued(report: Any, status: str,
+                objects: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Set the status `issue_ready` returned: around rendering the issued
     page (the page says it is issued), and when the issue is recorded.
-    Returns the identity as it was, for `unmark`."""
+    With the project's `objects`, whether the report draws on a derivation is
+    kept with it, so the page says afterward what it was issued saying
+    (`persons.marks`). Returns the identity as it was, for `unmark`."""
     if status not in ('issued', 'amended'):
         raise ValueError(f'a report is issued as issued or amended, not '
                          f'{status!r}')
     before = _identity(report)
     held = dict(before)
     held['status'] = status
+    if objects is not None:
+        from .persons import marks
+
+        held[OF_A_DERIVATION] = marks(report, objects)
     report.identity = held
     return before
 
@@ -755,8 +810,9 @@ def record_issue(report: Any, page: str, pdf: bytes, file: str = '') -> dict:
     """Add the revision just issued to the issue record: its number,
     revision, status and date of issue as entered, the SHA-256 of the
     PDF and of what the page it was printed from says, with the form of
-    that hash (`FORM`), the file written, and what its data index listed
-    (`index`), when it has one. Returns the entry."""
+    that hash (`FORM`), how its overlaid densities are drawn (`overlays`),
+    the file written, and what its data index listed (`index`), when it
+    has one. Returns the entry."""
     from .data_index import FEATURE as INDEX
     from .data_index import as_printed
     from .features import enabled
@@ -769,6 +825,7 @@ def record_issue(report: Any, page: str, pdf: bytes, file: str = '') -> dict:
              'sha256': hashlib.sha256(pdf).hexdigest(),
              'content': content_hash(page),
              'form': FORM,
+             'overlays': STEPPED,
              'file': str(file)}
     if INDEX in enabled(report):
         entry['index'] = as_printed(_held(page)['blocks'])

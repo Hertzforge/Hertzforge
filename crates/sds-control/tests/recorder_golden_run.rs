@@ -119,7 +119,7 @@ async fn golden_run() -> PathBuf {
     // The outcome names who sent the stop.
     let outcome = &read_json(&folder.join("end.json"))["outcome"];
     assert_eq!(outcome["reason"], "stop", "{outcome}");
-    assert_eq!(outcome["by"], "Shell (controller)", "{outcome}");
+    assert_eq!(outcome["by"], "Operator at Shell (controller)", "{outcome}");
     folder
 }
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from work import calls
 
 from hertzforge.core.shapes import ShapeSet, aligned_mode
 
@@ -77,21 +78,30 @@ def test_alignment_phases_are_the_factors_of_every_pair():
     assert alignment_phases(a, [], b, [0]).shape == (0, 1)
 
 
-def test_a_large_set_pairs_in_seconds():
+def test_a_large_set_looks_its_dofs_up_once_for_every_pair():
     """The Frame-Wing's 393,510 DOFs hung the service for good in the auto-
     MAC's overlay phases (2026-11-05): `list.index` per DOF per pair. The
-    lookup is linear now, so twelve modes over 400,000 DOFs pair at once."""
-    import time
-
+    lookup is made once for all the pairs, by a dictionary and not a search."""
     from hertzforge.core.shapes import alignment_phases, cross_mac
 
-    n = 400_000
-    dofs = [f'{k // 3 + 1}{"XYZ"[k % 3]}+' for k in range(n)]
-    rng = np.random.default_rng(1)
-    a = ShapeSet(np.arange(1.0, 13.0), np.full(12, 0.01), dofs, rng.standard_normal((12, n)))
-    started = time.perf_counter()
-    phases = alignment_phases(a, range(12), a, range(12))
-    matrix = cross_mac(a, a)
-    assert time.perf_counter() - started < 10.0
-    assert phases.shape == (12, 12) and np.allclose(np.diag(phases), 0.0)
-    assert np.allclose(np.diag(matrix), 1.0)
+    class Unsearched(list):
+        def index(self, *_):
+            raise AssertionError('a DOF was searched for')
+        __contains__ = index
+
+    def shapes(count, modes):
+        dofs = Unsearched(f'{k // 3 + 1}{"XYZ"[k % 3]}+' for k in range(count))
+        a = ShapeSet(np.arange(1.0, modes + 1), np.full(modes, 0.01), dofs,
+                     np.random.default_rng(1).standard_normal((modes, count)))
+        a.coordinate = dofs
+        return a
+
+    def paired(a):
+        every = range(a.num_shapes)
+        made, (phases, matrix) = calls(
+            lambda: (alignment_phases(a, every, a, every), cross_mac(a, a)))
+        assert np.allclose(np.diag(phases), 0.0) and np.allclose(np.diag(matrix), 1.0)
+        return made
+
+    assert paired(shapes(300, 2)) == paired(shapes(300, 12)), 'as many for 4 pairs as for 144'
+    assert paired(shapes(3000, 2)) < 11 * paired(shapes(300, 2))

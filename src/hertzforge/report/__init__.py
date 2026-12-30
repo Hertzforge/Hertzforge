@@ -166,8 +166,10 @@ def render_html(report: Report, objects: Mapping[str, Any],
             # the run log's part of the flash page, set tight; a page
             # without a run log keeps its stylesheet as it was
             css += LOG_CSS
-    from .standing import margin_css, standing_words
+    from .standing import margin_css, number_css, standing_words
 
+    if 'report_identity' not in active:
+        css += number_css(report)
     if standing_words(report):
         css += margin_css(report)
     return _page_html(payload, active, css)
@@ -243,6 +245,9 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     # identity and issue: the identification block first, the end mark
     # last, and the printed page's margins (`report/identity.py`)
     identity = 'report_identity' in active
+    from .identity import joined_overlays
+
+    joined = identity and joined_overlays(report)
     # the test requirement: its words and its result table, and the
     # pass/fail box read from it (or labeled a screening)
     required = 'test_requirement' in active
@@ -258,6 +263,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         from .plot_conventions import figure_kind
     #: (built block, its figure kind) for the plot conventions
     kinded: list[tuple[dict[str, Any], str | None]] = []
+    from .identity import turned_off
+    from .persons import an_agents, marks
+
+    #: whether the page says which words an agent wrote
+    marked = marks(report, objects)
     figures = tables = 0
     if 'check_blocks' in active:
         from . import check_blocks
@@ -307,9 +317,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             # a skeleton section's own words: drawn only while the
             # feature is on, as the head of their section
             if skeleton:
+                worded = _build_block(block, objects, us, object_groups)
+                if worded is not None and marked:
+                    worded['written'] = an_agents(block, 'text')
                 held.setdefault(str(block['section']), []).append(
-                    (index, block, _build_block(block, objects, us,
-                                                object_groups)))
+                    (index, block, worded))
             continue
         if block.get('kind') == 'prediction':
             # responses against prediction: drawn only while the
@@ -324,8 +336,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
 
             built = build_article_model(block, objects, object_groups)
         else:
-            built = _build_block(_captioned(block) if captions else block,
-                                 objects, us, object_groups)
+            given = _captioned(block) if captions else block
+            if joined and block.get('mode') == 'pair':
+                given = {**given, 'joined': True}
+            built = _build_block(given, objects, us, object_groups)
             if required and block.get('kind') == 'verdict':
                 from .requirement import verdict as requirement_verdict
 
@@ -357,6 +371,9 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         # one. They share the block's index, so the editor edits the
         # block whichever of its figures was clicked.
         drawn = built if isinstance(built, list) else [built]
+        if marked and (by_agent := an_agents(block, 'text' if block.get('kind') == 'text'
+                                             else 'caption')):
+            drawn[-1]['written'] = by_agent
         for built in drawn:
             if built['kind'] in _FIGURE_KINDS:
                 figures += 1
@@ -474,10 +491,17 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             tight = built.pop('tight', False)
             exact, entry = built.pop('exact', False), built.pop('entry', 0)
             heads, sign = built.pop('heads', False), built.pop('sign', False)
-            bare = not built['text']
+            bare, by_agent = not built['text'], built.pop('written', '')
+            lab_page = built.pop('lab_page', '')
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
                 tables=skeleton or tables, beside=one_page.BESIDE if tight else '', exact=exact)
+            if by_agent:
+                built['html'] += _written_by(by_agent)
+            if lab_page:
+                from .lab_pages import set_out
+
+                built['html'] = set_out(built['html'], lab_page)
             if tight:
                 size = one_page.CLOSE if tight == 'close' else one_page.TIGHT
                 built['html'] = (f'<div class="tight" style="white-space: normal; zoom: {size}">'
@@ -496,6 +520,11 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             if entry:
                 parts.append((entry, built['html']))
                 built['html'] = f'<div id="{contents.part(len(parts))}">{built["html"]}</div>'
+    for at in reversed(range(len(payload['blocks']))):
+        # a figure's caption an agent wrote: said after it, since a reference is by the caption
+        if by_agent := payload['blocks'][at].pop('written', ''):
+            payload['blocks'].insert(at + 1, {'kind': 'text', 'html': _written_by(
+                f'caption {by_agent}')})
     contents.fill(payload['blocks'], parts)
     if checks:
         check_blocks.finish(payload['blocks'])
@@ -540,14 +569,30 @@ def _report_payload(report, objects, unit_system=None, edit=False,
                 'kind': 'text',
                 'html': f'<p class="endmark">'
                         f'{html_escape.escape(end_mark(report))}</p>'})
-    if identity and not_recorded(report):
-        at = next(k for k, block in enumerate(payload['blocks']) if block is first)
-        payload['blocks'].insert(at + 1, unrecorded_block(not_recorded(report)))
+    if identity or registered is not None:
+        from .persons import on_the_page, words
+
+        named, settled = map(words, on_the_page(report, objects))
+        if identity:
+            at = next(k for k, block in enumerate(payload['blocks']) if block is first)
+            payload['blocks'][at + 1:at + 1] = [
+                unrecorded_block(said) for said in (not_recorded(report), named) if said]
+    if marked and (off := turned_off(report)):
+        at = next((k + 1 for k, block in enumerate(payload['blocks'])
+                   if identity and block is first), 0)
+        payload['blocks'][at:at] = [{'kind': 'text', 'html': _written_by(line)} for line in off]
     if registered is not None:
         from .findings import draw as draw_findings
 
+        registered.unrecorded = ' '.join(filter(None, (registered.unrecorded, settled)))
+
         draw_findings(registered, payload['blocks'])
     return payload
+
+
+def _written_by(words: str) -> str:
+    """Who did it, as the page says it of a block's words or a section."""
+    return f'<p class="finding-none">{html_escape.escape(words[0].upper() + words[1:])}.</p>'
 
 
 def _page_html(payload, features=(), extra_css='') -> str:
@@ -660,6 +705,30 @@ def _decimate(x, y, budget=None):
     return _compacted(cx), _compacted(cy)
 
 
+def _own_edges(source, x):
+    """The bin edges a density is drawn flat between, on its lines `x`: the
+    object's own, not midpoints between centers. An octave band's center is
+    the geometric mean of its edges, so midpoints miss them by several
+    percent of a band. The JS cannot work these out: it never sees
+    `bandwidth`."""
+    own = getattr(source, 'bin_edges', None)
+    widths = own() if own is not None and getattr(
+        source, 'bandwidth', None) is not None else None
+    return bin_edges(x, widths)
+
+
+def _decimate_steps(x, y, edges, budget):
+    """`_decimate` for a density, drawn flat across its bins: (x, y, edges)
+    of the bins that keep its extremes, each running to the next one kept.
+    The edges are in whatever `edges` is in, hertz or decades."""
+    from ..decimate import kept_edges, shared_peak_indices
+
+    y = np.asarray(y, dtype=float)
+    keep = shared_peak_indices(y[np.newaxis], budget)
+    return (_compacted(np.asarray(x)[keep]), _compacted(y[keep]),
+            kept_edges(edges, keep))
+
+
 _REFERENCE = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
 
 
@@ -733,10 +802,14 @@ def _field_value(obj, field, us):
         return None
     # a data array: counts first, then whatever its abscissa can say
     n = len(obj.abscissa)
+    from ..core.report import channels_held
+
     channels = len({(dof, obj.known_dim(i))
                     for i, dof in enumerate(obj.response_dof)})
     counts = {'num_records': obj.num_records,
               'num_channels': channels,
+              # as a report made since counts them; one issued before reads as it did
+              'num_inputs': channels_held(obj),
               'num_averages': obj.num_records // max(channels, 1),
               'num_samples': n}
     if field in counts:
@@ -975,9 +1048,18 @@ def _build_block(block, objects, us, object_groups=None):
             block['caption'], objects, us, object_groups)
     kind = block.get('kind')
     if kind == 'text':
+        if block.get('lab_page'):
+            from .lab_pages import text_of
+
+            # worked out here, so that it is of the levels drawn beside it
+            words = text_of(block, objects, us)
+            if not words:
+                return None
+        else:
+            words = resolve_references(block.get('text', ''), objects, us, object_groups)
         # markdown waits: figure references need every label assigned
-        return {'kind': 'text', 'text': resolve_references(
-            block.get('text', ''), objects, us, object_groups),
+        return {'kind': 'text', 'text': words, **(
+            {'lab_page': block['lab_page']} if block.get('lab_page') else {}),
             **{key: block[key] for key in ('tables', 'new_page', 'tight', 'exact', 'entry',
                                                'contents', 'heads', 'sign') if block.get(key)}}
     if kind == 'plot':
@@ -988,6 +1070,12 @@ def _build_block(block, objects, us, object_groups=None):
             return None
         if block.get('usual_limits'):
             source = _in_usual_limits(source)
+        if block.get('judged'):
+            from .run_judged import judged_plot
+
+            built = judged_plot(block, objects, us, object_groups)
+            if built is not None:
+                return _without_records(built)
         against = objects.get(block.get('specification') or '')
         drawn, records = _full_level(source, block.get('source'), against,
                                      objects, object_groups, bool(block.get('as_run')))
@@ -1008,6 +1096,10 @@ def _build_block(block, objects, us, object_groups=None):
                      if block['mode'] == 'mixed'
                      else figures.tones_block(block, drawn, us) if block['mode'] == 'tones'
                      else figures.coherence_block(block, drawn))
+        elif block.get('mode') == 'run_pulses':
+            from .run_shock import pulses_figure
+
+            return pulses_figure(block, drawn, objects, us, object_groups)
         elif block.get('mode') == 'run_drives':
             from .run_figures import drives_block
 
@@ -1022,6 +1114,13 @@ def _build_block(block, objects, us, object_groups=None):
             for each in built if isinstance(built, list) else [built]:
                 if each is not None:
                     each['short'] = True
+        if built and block.get('names_curves') and len(built.get('channels') or ()) == 1:
+            # one channel: its number on both curves told the requirement from nothing
+            only = built['channels'][0]
+            only['label'] = built['curves'][0]['label'] = 'Requirement'
+            for response in only.get('responses') or ():
+                if len(only['responses']) == 1:
+                    response['label'] = str(block['names_curves'])
         if built is not None and block.get('record_caption'):
             _records_onto(built, records)
             _caption_figures(built, block, source, objects, us)
@@ -1045,10 +1144,11 @@ def _build_block(block, objects, us, object_groups=None):
             from .own_record import own_table
 
             return own_table(block, source)
-        if block.get('form') == 'pulses':
+        if block.get('form') in ('pulses', 'judged_pulses'):
             from .run_figures import pulses_table
+            from .run_shock import judged_table
 
-            built = pulses_table(source)
+            built = (pulses_table if block['form'] == 'pulses' else judged_table)(source)
             return None if built is None else {
                 'kind': 'table', 'caption': block.get('caption', ''),
                 'headers': built[0], 'rows': built[1]}
@@ -1269,9 +1369,16 @@ def _caption_figures(built, block, source, objects, us):
     # lines under a plot against a requirement
     quiet = () if against is None else ('Channel', 'Location and axis', 'Requirement')
 
+    # a recorded run was judged by its controller: a second count by another rule would stand
+    # beside that verdict and say other than it, and what the run did not record is no fact
+    judged = bool(block.get('judged_by_run'))
+    if judged:
+        quiet = (*quiet, 'Points rule', 'Run')
+
     def rows(caption, only=None):
         return [list(row) for row in caption.rows()
-                if (only is None or row[0] in only) and row[0] not in quiet]
+                if (only is None or row[0] in only) and row[0] not in quiet
+                and not (judged and row[1] == 'not recorded')]
 
     def channels_of(figure):
         return [channel for channel in figure.get('channels') or []
@@ -1796,10 +1903,13 @@ def _scalogram_candidates(block, source):
     select = block.get('select', '')
     wanted_dim = select[4:] if select.startswith('dim:') else None
     dims = list(np.atleast_1d(source.ordinate_dim))
+    # a shock run's history holds every pulse; its report names the one read
+    pulse, blocks = block.get('pulse'), getattr(source, 'block', None)
     return [i for i in range(len(source.response_dof))
-            if wanted_dim is None
-            or base_quantity(str(dims[min(i, len(dims) - 1)]))
-            == wanted_dim]
+            if (wanted_dim is None
+                or base_quantity(str(dims[min(i, len(dims) - 1)]))
+                == wanted_dim)
+            and (pulse is None or blocks is None or blocks[i] == f'pulse {pulse}')]
 
 
 def scalogram_channel_options(block: Mapping[str, Any], objects: Mapping[str, Any],
@@ -2148,6 +2258,11 @@ def _plot_block(block, source, objects, us):
         quiet = np.asarray(floor_object.display_ordinate(
             us, [j for _i, j, _d, _q in shared])).real
         logy = source.log_scaled()
+        # flat across each bin, as either density is drawn alone; a
+        # report issued with the points joined is drawn as it was issued
+        # (`identity.joined_overlays`)
+        edges = (_own_edges(source, x) if not block.get('joined')
+                 and drawing_shape(source) == 'steps' else None)
 
         thinned = [0, 0]
 
@@ -2164,11 +2279,17 @@ def _plot_block(block, source, objects, us):
                                  np.log10(np.maximum(y, 1e-300)), np.nan)
             if not np.isfinite(y).any():
                 return None
-            cx, cy = _decimate(x, y)
+            kept = None
+            if edges is not None and len(x) > MAX_POINTS_PER_CURVE:
+                cx, cy, kept = _decimate_steps(x, y, edges, MAX_POINTS_PER_CURVE)
+            else:
+                cx, cy = _decimate(x, y)
             thinned[:] = [max(thinned[0], len(x)), max(thinned[1], len(cx))]
             built_curve = {'label': label, 'color': position,
                            'x': (cx if len(cx) != len(x) else None),
                            'y': _finite(cy)}
+            if kept is not None:
+                built_curve['edges'] = _finite(kept)
             if dashed:
                 built_curve['dash'] = True
             return built_curve
@@ -2202,6 +2323,8 @@ def _plot_block(block, source, objects, us):
                  'xlabel': f'frequency [{us.label_text("frequency")}]',
                  'ylabel': _axis_text(source, us, shared[0][0]),
                  'curves': curves}
+        if edges is not None:
+            built.update(steps=True, edges=_finite(edges))
         thinning = _thinned_note(thinned[1], thinned[0])
         if thinning:
             built['note'] = thinning
@@ -2492,14 +2615,7 @@ def _plot_block(block, source, objects, us):
     rounded_x = _compacted(x)
     full_edges = None
     if shape == 'steps':
-        # the object's *own* edges, not midpoints between centers: an
-        # octave band's center is the geometric mean of its edges, so
-        # midpoints miss them by several percent of a band. The JS
-        # cannot work these out — it never sees `bandwidth`.
-        own = getattr(source, 'bin_edges', None)
-        widths = own() if own is not None and getattr(
-            source, 'bandwidth', None) is not None else None
-        full_edges = bin_edges(x, widths)
+        full_edges = _own_edges(source, x)
     curves = []
     thinned_from = thinned_to = 0
     for position, i in enumerate(wanted):
@@ -2528,13 +2644,9 @@ def _plot_block(block, source, objects, us):
         if full_edges is not None and len(law_x) > limit:
             # a density thinned stays flat across its bins: the bins that
             # keep its extremes, each drawn out to the next one kept
-            # (`decimate.kept_edges`), with edges of its own
-            from ..decimate import kept_edges, shared_peak_indices
-
-            keep = shared_peak_indices(np.asarray(y, dtype=float)[np.newaxis], limit)
-            cx = _compacted(np.asarray(law_x)[keep])
-            cy = _compacted(np.asarray(y, dtype=float)[keep])
-            stepped_edges = _finite(_decades(kept_edges(full_edges, keep), logx))
+            # (`_decimate_steps`), with edges of its own
+            cx, cy, kept = _decimate_steps(law_x, y, full_edges, limit)
+            stepped_edges = _finite(_decades(kept, logx))
         else:
             cx, cy = _decimate(law_x, np.asarray(y, dtype=float), budget)
         thinned_from = max(thinned_from, len(law_x))
@@ -2546,7 +2658,7 @@ def _plot_block(block, source, objects, us):
         # is a geometric mean, so the rounded copy of the *same* grid
         # compared unequal. The curve then carried an `x` and no
         # `edges`, and the page reads that as "on its own grid, edges
-        # unknown" — which dropped the warning and abort zones off
+        # unknown" — which dropped the alarm and abort zones off
         # their steps (Brandon, 2026-09-21). Compared like with like.
         curves.append({'label': source.record_label(i),
                        'x': (_finite(_decades(cx, logx))
@@ -3027,7 +3139,7 @@ def _overlay_block(block, objects, us, object_groups=None):
 
 
 #: the zones a response must not be in, as the app shades them: between
-#: warning and abort in warm, past abort in hot, read the same way above
+#: alarm and abort in warm, past abort in hot, read the same way above
 #: the target and below it. `None` means the edge of the plot — the zone
 #: past abort has no far side.
 LIMIT_ZONES = (
@@ -3406,6 +3518,12 @@ def _srs_comparison_block(block, measured, specification, us, caption):
                 {'lower': None if pair[0] is None else mapped(pair[0]),
                  'upper': None if pair[1] is None else mapped(pair[1]),
                  'severity': severity})
+        if block.get('lone_band') and not zones:
+            # a band with no abort limits beyond it bounded no zone, and the figure showed none
+            zones = [{'lower': mapped(edges[name]) if above else None,
+                      'upper': None if above else mapped(edges[name]), 'severity': 'warning'}
+                     for name, above in (('warning_upper', True), ('warning_lower', False))
+                     if edges.get(name) is not None]
         rows = events[_pair_key(specification, record)]
         responses = []
         for i in rows:
@@ -3762,6 +3880,8 @@ def _kurtosis_bars(block, source):
     # cannot reconcile the number with the spectra beside it unless
     # the figure says which one it is
     _spans, phrase = analyzed_span(source)
+    if block.get('at_full_level'):
+        phrase = 'over the time at full level'
     caption = f"{block.get('caption', '')}, {phrase}".strip(', ')
     if silent:
         caption += (f' — {silent} channel{"s" * (silent != 1)} recorded '
@@ -4167,6 +4287,9 @@ def _table_block(block, source, geometry=None, us=None):
     if block.get('project_units') and isinstance(source, ChannelTable):
         # a table made before is headed as it was: an issued report says what it said
         headers, rows = _in_project_units(source, headers, rows, us)
+    if block.get('yes_no'):
+        rows = [[{'True': 'Yes', 'False': 'No'}.get(str(cell), cell) for cell in row]
+                for row in rows]
     caption = block.get('caption', '')
     if isinstance(source, ShapeSet) and getattr(source, 'unscaled', False):
         # the reader must know: without a drive point the shapes carry

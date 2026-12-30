@@ -539,12 +539,13 @@ impl Runtime {
     /// Park the station after the identification: the drive has ramped to
     /// zero; the controlled stop takes the device off drive, so the gate and
     /// the review hold wait with nothing playing and nothing unwatched (Sine's
-    /// park). [`Self::restart`] brings it back at engage.
+    /// park). [`Self::restart`] brings it back at engage, unless the delay the identification
+    /// is read with was lost here.
     pub(crate) fn park(&mut self) -> Result<(), MixedError> {
         self.engine = None;
-        self.backend
-            .pause()
-            .map(drop)
+        let paused = self.backend.pause();
+        hertzforge_hal::delay_lost(self.backend.as_ref(), &paused)
+            .map_or(paused.map(drop), Err)
             .map_err(|e| MixedError::Plant(format!("parking the station: {e}")))
     }
 

@@ -53,6 +53,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { freePort, waitFor } from './harness.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -77,18 +79,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -103,19 +93,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 // ---- checks -----------------------------------------------------------------------------------
@@ -328,6 +305,17 @@ async function keysOnScreen(a) {
 		});
 		return { lines: out, height: innerHeight, scrolled: (document.scrollingElement?.scrollTop ?? 0) > 0 };
 	});
+}
+
+/** The key written on each verb's button, and whether a person sees it there. */
+async function keysOnButtons(a) {
+	return a.evaluate(() => [['accept', 'Enter or A'], ['reject', 'Backspace or R'], ['undo', 'U'], ['previous', '←'], ['next', '→'], ['arm', 'Space']].map(([id, key]) => {
+		const el = document.querySelector(`[data-testid="mt-${id}"] .keys`);
+		if (!el) return { id, text: 'none', seen: false };
+		const r = el.getBoundingClientRect();
+		const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return { id, text: el.textContent.trim(), seen: el.textContent.trim() === key && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && !!at && el.contains(at) };
+	}));
 }
 
 /** Record every wording of the state line from now on, so a short state is not missed. */
@@ -590,8 +578,9 @@ async function impact(theme, full) {
 	check('every line of the Keys card is on screen at 1440 by 900', k900.lines.length >= 5 && k900.lines.every((l) => l.seen) && !k900.scrolled, k900.lines.map((l) => `${l.text}@${l.bottom}${l.seen ? '' : ' (cut)'}`).join('; '));
 	await a.setViewportSize({ width: 1280, height: 800 });
 	await a.waitForTimeout(400);
-	const k800 = await keysOnScreen(a);
-	check('every line of the Keys card is on screen at 1280 by 800', k800.lines.length >= 5 && k800.lines.every((l) => l.seen), k800.lines.map((l) => `${l.text}@${l.bottom}${l.seen ? '' : ' (cut)'}`).join('; '));
+	// In a short window the card gives its room to the points, and each key stands on its own button.
+	const k800 = await keysOnButtons(a);
+	check('every key is on its button, on screen, at 1280 by 800', k800.every((k) => k.seen), k800.map((k) => `${k.id} ${k.text}${k.seen ? '' : ' (not seen)'}`).join('; '));
 	const e800 = await endOnScreen(a);
 	check('End Test is on screen at 1280 by 800', e800.seen, e800.at);
 	await a.screenshot({ path: path.join(SHOTS, 'modal_test_keys_1280x800.png') });

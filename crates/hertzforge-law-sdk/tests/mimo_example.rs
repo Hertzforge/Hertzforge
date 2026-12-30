@@ -122,6 +122,7 @@ fn the_worked_example_returns_the_pseudo_inverse_drive() {
         sysid_response: None,
         sysid_drive: None,
         sysid_noise: None,
+        loop_spectra: None,
     };
     let out = law.seed(&inputs).expect("seeds");
     // Out of band, nothing; in band, a drive the plant turns into the

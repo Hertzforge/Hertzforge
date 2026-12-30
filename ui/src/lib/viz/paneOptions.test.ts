@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { markerIndices, minorSplits, plotKey, panBy, translucent, zoomAbout } from './paneOptions';
-import { DASH_STYLES, ROLE_STYLES, TRACE_COLORS, traceColor } from './roles';
+import { DASH_STYLES, ROLE_STYLES, seriesLooks, TRACE_COLORS, traceColor } from './roles';
 
 describe('minor grid lines', () => {
 	it('puts every whole mantissa of each decade on a log axis, leaving the major lines out', () => {
@@ -74,7 +74,7 @@ describe('marker places', () => {
 	});
 });
 
-describe('the colours a line may be given', () => {
+describe('the colors a line may be given', () => {
 	it('are named, distinct and matched without regard to case', () => {
 		const hexes = TRACE_COLORS.map((c) => c.hex);
 		expect(new Set(hexes).size).toBe(hexes.length);
@@ -115,9 +115,15 @@ describe('the keys of a plot', () => {
 });
 
 describe('a translucent line', () => {
-	it('takes its color at the opacity asked, from either hex form, and leaves any other color alone', () => {
+	it('takes its color at the opacity asked, from either hex form or rgb(), and leaves any other color alone', () => {
 		expect(translucent('#1f6fb2', 0.35)).toBe('rgba(31, 111, 178, 0.35)');
 		expect(translucent(' #fa0 ', 0.5)).toBe('rgba(255, 170, 0, 0.5)');
-		expect(translucent('rgb(1, 2, 3)', 0.5)).toBe('rgb(1, 2, 3)');
+		expect(translucent('rgb(1, 2, 3)', 0.5)).toBe('rgba(1, 2, 3, 0.5)');
+		expect(translucent('teal', 0.5)).toBe('teal');
+	});
+
+	it('takes the color of every curve of a plot of many, so the lines behind their bands stay faint', () => {
+		const colors = seriesLooks(Array.from({ length: 5 }, () => ({ role: 'measured' as const }))).map((l) => l.color!);
+		expect(colors.map((c) => translucent(c, 0.35)).filter((c) => !/^rgba\(\d+, \d+, \d+, 0\.35\)$/.test(c))).toEqual([]);
 	});
 });

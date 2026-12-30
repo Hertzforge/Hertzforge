@@ -30,6 +30,9 @@ def test_every_number_of_a_list_is_said_in_the_unit_after_it(text, dimension, na
 
 def test_a_number_that_belongs_to_a_name_stays():
     assert quantities_in_words('Flight 2, 9.80665 m/s²', 'in-slinch-lbf-s (g)') == 'Flight 2, 1 g'
+    # by hand: 0.0254 m/s is 1 in/s and 0.0508 is 2
+    assert quantities_in_words('(0.0254 to 0.0508) m/s at the end, 61 % of its peak',
+                               'in-slinch-lbf-s (g)') == '(1 to 2) in/s at the end, 61 % of its peak'
 
 
 def test_a_psd_is_called_one_in_every_text_the_service_has():

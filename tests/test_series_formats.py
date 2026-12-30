@@ -20,9 +20,15 @@ from hertzforge.core.data import SIM, Specification
 from hertzforge.core.series_setup import modules_for, setup_of
 from hertzforge.core.tailoring_policy import SIGN_AGAIN, TailoringPolicy
 from hertzforge.core.test_series import TestSeries
+from hertzforge.io import seeds
 from hertzforge.recipes.recipe import every
 
 THEN = '2026-12-01T00:00:00+00:00'
+#: the derivations of `data/derivations_issued_on_main.hforge`, by the hash each was issued with
+ISSUED_BEFORE = {
+    'Of Cruise': '675d91c09e6d725acd566535b4ade2e34827713ad7d404fd1ccbb66f8eb4eeda',
+    'Of Cruise B': 'a1e3e8a899f03d22abfa350973cb04b935181adc8b16c6012eff943f559a71ab',
+    'Of Handling': 'e9a803611415d7d27e7128a2fa04f2740f9f29fdcd62947ae936452a9a412385'}
 
 
 def spec(level=1.0, dofs=('1Z+',)):
@@ -56,18 +62,50 @@ def test_the_hashes_of_what_specify_issues_are_as_they_were(monkeypatch):
     assert p[record].sha256 == revision['record_sha256']
     # an issue keeps the findings that stood at it, each with its key, so the record has another hash, and with it
     # the revision and a series that tests it
+    # a step recorded from 2026-12-26 on also says which sources its event listed (`listed`), so that one
+    # added later is told from one left out; that is all that is new in it, and a record without it has the
+    # hash it had (`test_what_was_issued_before_reads_as_it_was_issued`)
     assert p[record].sha256 == \
+        '3cd156a0aeffc10b718f382d3577a55df141c1c1decca1f1eef3e137009367d1'
+    held = p[record].as_dict()
+    assert [step['environment'].pop('listed') for step in held['steps']] == [[]]
+    assert digest(held) == \
         '51d76094928565f177e6a68ea86e422b6139161eb710d60b3544aa7816a9e5f0'
-    assert digest(revision) == \
+    assert digest({**revision, 'record_sha256': digest(held)}) == \
         'f88c504f5e5ec60d4aeff8eb8d9e7657d7b65ed2a69c75870908f7b1e2d99d62'
     # but for those, the hashes are what they were
-    held = p[record].as_dict()
     assert [each['kind'] for each in held['issued'].pop('findings')] == ['no_test_time']
     # and a record issued before keeps the hash it had, with nothing put in
     assert derivation.DerivationRecord.from_json(json.dumps(held)).sha256 == digest(held)
     assert digest(held) == '229570e5e3b6df162f9108deeef143032e637520028aaa12e077f36806e851f3'
     assert digest({**revision, 'record_sha256': digest(held)}) == \
         '94fa23db62715ca266798da7f34d5a4e5ec49baca71ad93e8f30904e2daafd18'
+
+
+def test_what_was_issued_before_reads_as_it_was_issued(tmp_path):
+    """A file of issued specifications written by the code of commit 11946667c
+    (`testdata/generate_issued_derivations.py`), whose steps say nothing of the sources
+    their event listed, one of them left out: each hash is the one that code gave."""
+    earlier = pathlib.Path(__file__).parent / 'data' / 'derivations_issued_on_main.hforge'
+    p = Project.open(shutil.copy(earlier, tmp_path / 'earlier.hforge'))
+    p.save(tmp_path / 'again.hforge')
+    for project in (p, Project.open(tmp_path / 'again.hforge')):
+        life = project['Life']
+        for name, sha256 in ISSUED_BEFORE.items():
+            record = project[name]
+            assert all('listed' not in step['environment'] for step in record.steps)
+            assert record.sha256 == sha256 and record.intact and record.frozen
+            assert not derivation.open_findings(project, record, life, life.event(record.event))
+        revisions = {each['record']: each for held in life.specifications
+                     for each in held['revisions']}
+        assert {name: each['record_sha256'] for name, each in revisions.items()} == ISSUED_BEFORE
+        for each in revisions.values():
+            assert not life.issued_state(each, project)
+        said = {name: seeds.standing_of(project, each['specification'], seeds.issue_of(
+            project, each['specification'])) for name, each in revisions.items()}
+        assert {name: each['state'] for name, each in said.items()} == {
+            'Of Cruise': 'superseded', 'Of Cruise B': 'issued', 'Of Handling': 'issued'}
+        assert not any('changed' in each['words'] for each in said.values())
 
 
 # ---- the terms -------------------------------------------------------------------------------

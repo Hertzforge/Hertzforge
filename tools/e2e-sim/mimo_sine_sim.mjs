@@ -37,6 +37,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { freePort, waitFor } from './harness.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -61,18 +63,6 @@ const stopAll = () => {
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
-
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 	const log = [];
@@ -87,19 +77,6 @@ function start(name, cmd, argv, opts = {}) {
 	});
 	children.push(child);
 	return { child, log };
-}
-
-async function waitFor(what, test, ms = 60_000) {
-	const t0 = Date.now();
-	for (;;) {
-		try {
-			if (await test()) return;
-		} catch {
-			/* not yet */
-		}
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 200));
-	}
 }
 
 const results = [];
@@ -264,9 +241,10 @@ try {
 	const why = await text(a, 'msine-refused-secant');
 	check('a law that cannot run a sweep is listed apart, with why', /secant/.test(why) && /sweep/i.test(why), why);
 	await shot(a, 'law');
+	await section(a, 'record');
+	await fill(a, '[data-testid="rec-operator"]', RECORD.operator);
+	await fill(a, '[data-testid="rec-article"]', RECORD.article);
 	await section(a, 'channels');
-	await fill(a, '#msine-operator', RECORD.operator);
-	await fill(a, '#msine-article', RECORD.article);
 	await until(a, 'the setup checked clean by the control service', async (p) => (await attr(p, 'msine-ready', 'data-ready')) === 'true', 60_000);
 	await shot(a, 'setup');
 

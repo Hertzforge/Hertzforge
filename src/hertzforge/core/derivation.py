@@ -81,7 +81,7 @@ from .lazy_copy import lazy_copy
 from .person_name import named as _signer
 from .person_name import same_name
 from .progress import Cancelled
-from .ranges import lasting
+from .ranges import digits, lasting
 from .remembered import Remembered
 from .specify_findings import SEVERITIES, FindingName, SpecifyFinding, as_one, key_of, ways_out
 from .wording import Needs, at_revision, count_of, unmarked
@@ -110,8 +110,12 @@ TAILORED_BY = {'policy': 'tailoring policy', 'article_model': 'article model'}
 CLEARED_BY = {
     'outside_policy': ' inside the policy',
     'gaps_filled': ' without the line',
+    'ends_held': ' over a band the data cover',
     'model_not_current': ', once Update Model Checks has taken a check that reads current',
     'model_band': ' with an article model that holds these lines'}
+
+#: what doing the step again, with any value, only says once more
+SAID_ONLY = {'end_bands_left_out': 'Nothing to do: the data do not fill those bands'}
 
 #: what a replay says of a step beside the four verdicts of a comparison
 #: (`IDENTICAL`, `WITHIN`, `UNCONFIRMED` and `DIFFERS`, the worst of its
@@ -262,6 +266,12 @@ def _renamed_event(line: str, old: str, new: str, known: Collection[str]) -> str
     of = max((name for name in {old, *known} if said == name
               or said.startswith((f'{name} event ', f'{name}, '))), key=len, default=None)
     return new + said[len(old):] if of == old else line
+
+
+def line_names(line: str, name: str, known: Collection[str]) -> bool:
+    """Whether a line that names an event or a channel of a record, as `_renamed_event` reads it,
+    names this record."""
+    return _renamed_event(line, name, '\0', known).startswith('\0')
 
 
 def _renamed_text(said: str, old: str, new: str, known: Collection[str]) -> str:
@@ -477,6 +487,9 @@ def _rename_in(step: dict[str, Any], old: str, new: str, known: Collection[str])
     used = step.get('environment', {}).get('sources', {})
     if old in used:
         used[new] = used.pop(old)
+    listed = step.get('environment', {}).get('listed')
+    if listed and old in listed:
+        step['environment']['listed'] = [new if each == old else each for each in listed]
 
 
 def _form() -> dict[str, Any]:
@@ -966,7 +979,9 @@ class DerivationRecord:
         used = None if environment is None else {
             'event': _text(environment['event']),
             'sources': {_text(name): _text(sha256)
-                        for name, sha256 in environment.get('sources', {}).items()}}
+                        for name, sha256 in environment.get('sources', {}).items()},
+            **({'listed': [_text(name) for name in environment['listed']]}
+               if 'listed' in environment else {})}
         # only in a step that has them: a record without says nothing of either
         said = {'quality': _quality_entries(quality, {each['name']: each['sha256']
                                                      for each in entries['reads']}),
@@ -1015,7 +1030,7 @@ class DerivationRecord:
         self._steps.insert(at, made)
         self._history.append({
             'what': 'done_again', 'number': number + 1, 'by': checked_choice(by), 'at': now(),
-            'step': old, 'instead': _instead(old, made)})
+            'step': old, 'instead': _instead(old, made, self.replaced)})
         self._follow(self._history[-1]['instead'])
         order = self._after(at, number, old)
         if order is not None:
@@ -1213,7 +1228,7 @@ class DerivationRecord:
             self._steps, stood = _unordered(self._steps, stands, was.get('order'))
             made = self._steps.pop(stood)
             self._steps.insert(place, old)
-            instead = _instead(made, old)
+            instead = _instead(made, old, self.replaced)
             self._history.append({'what': 'undone', 'number': stands + 1, 'by': who, 'at': at,
                                   'step': made, 'instead': instead, 'back': j + 1})
             self._follow(instead)
@@ -1781,14 +1796,33 @@ def same_step(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     return one is other or said(one) == said(other)
 
 
-def _instead(old: Mapping[str, Any], made: Mapping[str, Any]) -> list[list[str]]:
+def _instead(old: Mapping[str, Any], made: Mapping[str, Any],
+             stands: Callable[[str, str], tuple[str, str] | None]) -> list[list[str]]:
     """What stands for each product of a step in those of the step that did it again: that of the
-    same name, or, where both made as many, the one in its place."""
+    same name; or the one made of the same things, by what `stands` for each now, though they and
+    it have other names since; or, where both made as many, the one in its place."""
+    def by_origin(step: Mapping[str, Any], but: Collection[str]) -> dict[tuple, list[int]]:
+        read = {entry['name']: entry['sha256'] for entry in step['reads']}
+        out: dict[tuple, list[int]] = {}
+        for k, entry in enumerate(step['produced']):
+            if entry['name'] not in but:
+                out.setdefault(tuple(sorted(
+                    (stands(name, read.get(name, '')) or (name,))[0]
+                    for name in made_from(step, k))), []).append(k)
+        return out
+
     now_made = {entry['name']: entry for entry in made['produced']}
     alike = len(old['produced']) == len(made['produced'])
+    was_made = {entry['name'] for entry in old['produced']}
+    theirs, ours = by_origin(old, now_made), by_origin(made, was_made)
+    same = {k: j for of, held in theirs.items() if len(held) == len(ours.get(of, ()))
+            for k, j in zip(held, ours[of], strict=True)}
     out = []
     for k, entry in enumerate(old['produced']):
-        new = now_made.get(entry['name']) or (made['produced'][k] if alike else None)
+        new = now_made.get(entry['name']) or (
+            made['produced'][same[k]] if k in same else None)
+        if new is None and alike and made['produced'][k]['name'] not in was_made:
+            new = made['produced'][k]           # one of a name of its own stands for no other
         if new is not None:
             out.append([entry['name'], entry['sha256'], new['name'], new['sha256']])
     return out
@@ -1850,7 +1884,8 @@ class OpenFinding(NamedTuple):
         `finding` as it is shown, with the unit of what it is held against;
         '' where they are the same.
     about : str
-        The source of the event it is about, by name; '' for any other.
+        The source of the event it is about, or for a check not made the specification, by
+        name; '' for any other.
     issued_as : str
         The revision that was issued with it open, for a finding of an issued
         record; '' for any other. It is settled in the next revision.
@@ -1899,7 +1934,7 @@ class OpenFinding(NamedTuple):
     @property
     def clearing(self) -> str:
         """`action`, and that a person can accept it where one can and `action` does not say so."""
-        said = not self.accepts or self.kind in ('source_changed', 'steps_stale') \
+        said = not self.accepts or self.kind in ('source_changed', 'step_stale', 'steps_stale') \
             or 'accept' in self.action
         return self.action if said else f'{self.action}, or accept it as it is'
 
@@ -1925,6 +1960,14 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     'agent_chose': 'What an agent chose is approved, by the person who issues it, and not '
                    'accepted.',
     'input_changed': '', 'link_changed': '', 'life_changed': '',
+    # what was added since is read, or is no source of the specification
+    'source_added': 'The step ran before it was there. Bring the steps up to date, which reads it, '
+                    'or take the source out of the event.',
+    'source_unread': 'It was not there to be read when the derivation ran. Do a step again '
+                     'with it, or take it out of the event.',
+    'source_beside': '',
+    'mark_outside': 'Nothing can be read of a shock past the end of its record. Mark it where it '
+                    'is, or remove the step.',
     # where a step recorded by hand says the change, a person can accept it
     'product_changed': 'No step says what changed it, so the record would not say how it was '
                        'made.',
@@ -1938,6 +1981,10 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     # a model whose check is out of date can be accepted; one that was refreshed cannot
     'model_changed': 'The model it was tailored to was replaced by a later one.',
     'revision_since': '',
+    # a notch or a limit of a person's that what is to be issued does not hold (`persons_notches`)
+    'person_set_undone': '',
+    # and one set in another derivation from the same data
+    'person_set_elsewhere': '',
     'record_changed': 'The record is not what was issued.',
     'input_blocked': 'It is open in the derivation this one reads, and is settled there.',
     'product_missing': '', 'no_test_time': '', 'no_floor': '', 'no_shock_count': '',
@@ -2441,8 +2488,9 @@ def _superseded(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
 
 
 #: how a thing a step rests on stands now (`what_stands`)
-STANDS, SUPERSEDED, REPLACED, SINCE_CHANGED, TAKEN_OUT, SCREENED_SINCE, GONE = (
-    'stands', 'superseded', 'replaced', 'since_changed', 'taken_out', 'screened_since', 'gone')
+STANDS, SUPERSEDED, REPLACED, SINCE_CHANGED, TAKEN_OUT, SCREENED_SINCE, GONE, LEFT = (
+    'stands', 'superseded', 'replaced', 'since_changed', 'taken_out', 'screened_since', 'gone',
+    'left')
 
 
 class Rest(NamedTuple):
@@ -2456,12 +2504,15 @@ class Rest(NamedTuple):
         `STANDS`; `SUPERSEDED`, a later step made what takes its place; `REPLACED`, its own step
         was done again and gave something else; `SINCE_CHANGED`, it is the replaced product as a
         step changed it afterwards; `TAKEN_OUT`, its step was; `SCREENED_SINCE`, Screen worked on
-        the record again under its name; `GONE`, a step made it and it is not in the project.
+        the record again under its name; `GONE`, a step made it and it is not in the project;
+        `LEFT`, it is a source that was taken out of the event since, or was made of such alone.
     now : (str, str) or None
         The name and hash of what stands in its place, which is itself while it stands; None
         where nothing does.
     by : int or None
         The step, from 0, that made what stands; None for what no step here made.
+    of : tuple of str
+        Of one that `LEFT`, the sources that were taken out of the event.
     """
 
     name: str
@@ -2469,6 +2520,204 @@ class Rest(NamedTuple):
     state: str
     now: tuple[str, str] | None
     by: int | None
+    of: tuple[str, ...] = ()
+
+
+def _left_the_event(objects: Mapping[str, Any], record: DerivationRecord
+                    ) -> tuple[Callable[[Mapping[str, Any], str], bool],
+                               dict[tuple[str, str], tuple[str, ...]]]:
+    """Whether what a step read was a source of the event then and is none now, and {(name, hash):
+    the sources} of each product, of a step in the record or in its history, that was made of
+    nothing but such ones. One the event never listed while a step read it left nothing: whoever
+    read it chose to."""
+    life = objects.get(record.aliases.get(record.environment, record.environment))
+    event = None if record.frozen else next(
+        (each for each in getattr(life, 'events', ()) if each['name'] == record.event), None)
+    listed = None if event is None else {source['object'] for source in event['sources']}
+
+    every = [*(each['step'] for each in record._history if 'step' in each), *record._steps]
+    once = {name for step in every for name in step.get('environment', {}).get('sources', ())}
+
+    def gone(step: Mapping[str, Any], name: str) -> bool:
+        return (listed is not None and name in once
+                and any(entry['name'] == name for entry in step['reads'])
+                and record.aliases.get(name, name) not in listed and name not in listed)
+
+    if listed is None:
+        return gone, {}
+
+    def made_of_gone(stands_for: Collection[tuple[str, str]] | None
+                     ) -> dict[tuple[str, str], tuple[str, ...]]:
+        """The products made of nothing else; not those of what has another in its place that is
+        not one of `stands_for`, on which their steps are done again."""
+        products: dict[tuple[str, str], tuple[str, ...]] = {}
+
+        def of_read(step: Mapping[str, Any], name: str, sha256: str) -> tuple[str, ...]:
+            if gone(step, name):
+                return (name,)
+            now_is = None if stands_for is None else record.replaced(name, sha256)
+            return () if now_is is not None and now_is != (name, sha256) \
+                and now_is not in stands_for else products.get((name, sha256), ())
+
+        more = True
+        while more:
+            more = False
+            for step in every:
+                read = {entry['name']: entry['sha256'] for entry in step['reads']}
+                for k, entry in enumerate(step['produced']):
+                    key = entry['name'], entry['sha256']
+                    if key in products or _left_as_read(step, entry):
+                        continue
+                    of = [of_read(step, name, read.get(name, '')) for name in made_from(step, k)]
+                    if of and all(of):
+                        products[key] = tuple(dict.fromkeys(name for each in of for name in each))
+                        more = True
+        return products
+
+    products = made_of_gone(None)
+    if products:
+        products = made_of_gone(products)
+    return gone, products
+
+
+def sources_left(objects: Mapping[str, Any], record: DerivationRecord, step: Mapping[str, Any]
+                 ) -> list[str]:
+    """The sources a step read that were taken out of the event since."""
+    gone, _products = _left_the_event(objects, record)
+    return [name for name in dict.fromkeys(entry['name'] for entry in step['reads'])
+            if gone(step, name)]
+
+
+#: the classes of source that are data of the event itself: what a form that reads sources opens
+#: with ticked. A table or a prediction is added to a step by a person
+MEASURED = ('field', 'lab')
+#: the stages whose steps read the sources, or what was made of each of them
+_READS_SOURCES = ('sources', 'screen', 'reduce', 'combine')
+
+
+def _marks_outside(objects: Mapping[str, Any], record: DerivationRecord) -> list[OpenFinding]:
+    """A finding for each shock a person marked by hand that is not inside its record as that is
+    now: it is the person's, so it is neither moved nor dropped, and nothing can be made of it."""
+    out = []
+    for k, step in enumerate(record._steps):
+        held = next((each for each in step.get('quality') or () if 'marks' in each), None) \
+            if step.get('by_hand') else None
+        name = '' if held is None else record.aliases.get(held['record'], held['record'])
+        clock = getattr(objects.get(name), 'abscissa', None)
+        if held is None or clock is None or not len(clock):
+            continue
+        first, lasts = float(clock[0]), float(clock[-1] - clock[0])
+        for start, duration in held['marks']:
+            if start + duration > lasts * (1 + 1e-9):
+                span = f'{digits(first + start)} to {digits(first + start + duration)} s'
+                out.append(OpenFinding(
+                    step['stage'], _of('mark_outside', f'The shock marked by hand on {name} at '
+                                       f'{span} is not inside the record, which ends at '
+                                       f'{digits(first + lasts)} s now', name, span),
+                    f'Mark it where it is on {name} now, which does step {k + 1} again, or remove '
+                    'the step', False, 'blocks', k, about=name, kind='mark_outside', steps=(k,)))
+    return out
+
+
+def _own_data(event: Mapping[str, Any]) -> list[str]:
+    """The sources of an event that its steps are to read: what was measured, or all of them where
+    nothing was."""
+    return [each['object'] for each in event['sources'] if each['class'] in MEASURED] \
+        or [each['object'] for each in event['sources']]
+
+
+def sources_added(objects: Mapping[str, Any], record: DerivationRecord,
+                  event: Mapping[str, Any] | None) -> dict[int, list[str]]:
+    """{step, from 0: the sources} added to the event after each step that reads several of its
+    sources, or what was made of them, ran: it would have read them. A step recorded before a step
+    said what the event listed then says nothing of it, and one that reads one thing alone is
+    another source's no more than it was."""
+    if record.frozen or event is None:
+        return {}
+    steps, wanted = record._steps, _own_data(event)
+    made: set[str] = set()                      # what was made of a source, by name
+    fits: set[str] = set()                      # the sources a step before took, or could have
+    out: dict[int, list[str]] = {}
+    for k, step in enumerate(steps):
+        used = step.get('environment', {})
+        read = {entry['name'] for entry in step['reads']}
+        of_sources = read & (set(used.get('sources', ())) | made)
+        if of_sources and step['stage'] in _READS_SOURCES:
+            made |= {entry['name'] for entry in step['produced']}
+        if not of_sources or step.get('by_hand') or step['stage'] not in _READS_SOURCES \
+                or not {'source', 'more'} <= set(step['params']) or 'listed' not in used:
+            continue
+        kinds = {type(objects[called]).__name__ for each in of_sources
+                 if (called := record.aliases.get(each, each)) in objects}
+        fits.update(name for name in wanted if name in objects
+                    and type(objects[name]).__name__ in kinds)
+        since = [name for name in wanted if name in fits and name not in used['listed']
+                 and name not in read]
+        if since:
+            out[k] = since
+    return out
+
+
+def sources_unread(objects: Mapping[str, Any], record: DerivationRecord,
+                   event: Mapping[str, Any], specification: str) -> list[str]:
+    """The sources an event lists that nothing on the way to a specification read, here or in a
+    derivation it goes on from."""
+    steps = record._steps
+    of = (specification, *(each['name'] for each in record.sines_with(specification)))
+    read = _all_behind(objects, {
+        record.aliases.get(entry['name'], entry['name'])
+        for k in _rests_on(steps, of) for entry in steps[k]['reads']})
+    return [each['object'] for each in event['sources']
+            if each['object'] not in read and each['object'] in objects]
+
+
+def _came_after(record: DerivationRecord) -> Callable[[str], bool]:
+    """Whether a source was added to the event after a step of the derivation that reads sources ran,
+    also one done again since: no choice of that step's left it out. One the event had by then was
+    there to be read, and leaving it out was somebody's choice."""
+    ran = [step for step in (*record._steps, *(each['step'] for each in record._history
+                                               if 'step' in each))
+           if step['stage'] in _READS_SOURCES and not step.get('by_hand')
+           and step.get('environment', {}).get('sources') and 'listed' in step['environment']]
+    return lambda name: any(name not in step['environment']['listed'] for step in ran)
+
+
+def _listed_and_not_read(objects: Mapping[str, Any], record: DerivationRecord,
+                         event: Mapping[str, Any], specification: str,
+                         told: Collection[str]) -> list[OpenFinding]:
+    """A finding for each source added to an event after the derivation ran that a specification does
+    not rest on (`_came_after`), but for those `told` already. What was measured holds the issue: a
+    sheet that counts one record and an event that lists two cannot both be read. A table or a
+    prediction beside it is a look, since the sheet says by itself that it was not read, and so is
+    any source of one that rests on none of them, such as one typed or imported."""
+    of, steps, out = _own_data(event), record._steps, []
+    came_after = _came_after(record)
+    reads = next((k for k, step in enumerate(steps) if step.get('environment', {}).get('sources')),
+                 None)
+    again = '' if reads is None else f'Do step {reads + 1} again with it, or '
+    said_of = {each['object']: source_hash(each) for each in event['sources']}
+    unread = sources_unread(objects, record, event, specification)
+    counts = any(name not in unread for name in of)
+    for name in unread:
+        if name in told or not came_after(name):
+            continue
+        must = counts and name in of
+        out.append(OpenFinding(
+            'sources', _of('source_unread' if must else 'source_beside',
+                           f'{name} was added after the derivation ran and is not in this '
+                           'specification: no step on the way to it read it', name, said_of[name]),
+            (again + 'remove it from the event with Remove Source').replace('remove', 'Remove', not again),
+            not must, 'blocks' if must else 'look', about=name,
+            kind='source_unread' if must else 'source_beside'))
+    return out
+
+
+def nothing_left(step: Mapping[str, Any], rests: Iterable[Rest]) -> bool:
+    """Whether all the data a step read left the event (`LEFT`), so that there is nothing to do it
+    again on."""
+    beside = {entry['name'] for entry in step['reads'] if _beside(entry)}
+    data = [each for each in rests if each.name not in beside]
+    return bool(data) and all(each.state == LEFT for each in data)
 
 
 def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[list[Rest]]:
@@ -2512,6 +2761,8 @@ def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[li
             line = [each for each in line if each.step is None or each.step < k] or line
         return (line[-1].name, line[-1].sha256) if line else stands
 
+    gone_from, made_of_gone = _left_the_event(objects, record)
+
     out: list[list[Rest]] = []
     last: dict[str, str] = {}
     #: what the steps before made: a step that leaves its input as it was does not make its own
@@ -2546,7 +2797,11 @@ def what_stands(objects: Mapping[str, Any], record: DerivationRecord) -> list[li
                 by = maker.get(now_is)
             elif by is not None and by < k and called not in objects:
                 state, now_is = GONE, None
-            rests.append(Rest(name, sha256, state, now_is, by))
+            of = (name,) if gone_from(step, name) else made_of_gone.get(read, ()) \
+                if now_is is None or now_is in made_of_gone else ()
+            if of:
+                state, now_is = LEFT, None
+            rests.append(Rest(name, sha256, state, now_is, by, of))
         out.append(rests)
         last.update({entry['name']: entry['sha256'] for entry in step['produced']})
         before.update({(entry['name'], entry['sha256']): k for entry in step['produced']})
@@ -2586,8 +2841,8 @@ def _stale_steps(objects: Mapping[str, Any], record: DerivationRecord,
     record made. It names the step, what it read and what stands in its place. What Screen changed
     in place under one name is told where that is (`_screened_since`), and a product that is not in
     the project by `_products_deleted`."""
-    steps = record._steps
-    _later, again = _superseded(_by_first_names(objects, record), steps, gone=record._gone())
+    steps, was_made = record._steps, record._gone()
+    _later, again = _superseded(_by_first_names(objects, record), steps, gone=was_made)
     out, since = [], []
 
     def said_of(each: Rest) -> str:
@@ -2636,6 +2891,11 @@ def _stale_steps(objects: Mapping[str, Any], record: DerivationRecord,
                             f'({each.now[1][:8]})')
                 facts.append((each.name, each.sha256, each.now[1]))
                 clears.append(f'Do step {k + 1} again')
+            elif each.state == LEFT and (each.name, each.sha256) in was_made:
+                said.append(f'{each.name} ({each.sha256[:8]}), made of '
+                            f'{" and ".join(each.of)}, which left the event')
+                facts.append((each.name, each.sha256, 'left'))
+                clears.append(f'Do step {k + 1} again without {each.name}')
         if said:
             kind = 'input_taken_out' if any(each.state == TAKEN_OUT for each in held) \
                 else 'step_stale'
@@ -3039,7 +3299,7 @@ def findings_since_issue(objects: Mapping[str, Any], record: DerivationRecord
     found = [each.finding for each in open_findings(
         _Stand(objects, record, stand), stand, life, event,
         record.aliases.get(record.specification['name'], record.specification['name']))
-        if each.kind not in ('agent_chose', 'revision_since')]
+        if each.kind not in ('agent_chose', 'revision_since', 'person_set_undone')]
     return {'new': [each for each in found if not any(accepts(held, each, ()) for held in then)],
             'gone': [held['finding'] for held in then
                      if not any(accepts(held, each, ()) for each in found)]}
@@ -3117,8 +3377,10 @@ def life_since(record: DerivationRecord, environment: Any) -> list[str]:
     apart = [f'{said} went from {before} to {after}'
              for (_key, said), before, after in zip(_SAYS, then, now, strict=True)
              if before != after]
-    then, now = ([(record.aliases.get(each['object'], each['object']), source_hash(each))
-                  for each in of['sources']] for of in (held, event))
+    # who measured or simulated one was not read by a step: `origin_since` says it
+    then, now = ([(record.aliases.get(each['object'], each['object']),
+                   source_hash(before_origin(each))) for each in of['sources']]
+                 for of in (held, event))
     for each in list(then):
         same = next((other for other in now if other == each), None) or next(
             (other for other in now if other[1] == each[1] and other not in then), None)
@@ -3136,6 +3398,30 @@ def life_since(record: DerivationRecord, environment: Any) -> list[str]:
                                record.steps, environment, record.event, record.event_names))
     return ([f'the event {called}: {", ".join(apart)}'] if apart else []) + [
         said[0].lower() + said[1:] for said in others]
+
+
+def origin_since(record: Any, objects: Mapping[str, Any]) -> list[str]:
+    """In words, each source whose origin was stated, or stated otherwise, since a record was issued.
+    No step read it, so nothing is to be done again; but the sheet of the revision says what was
+    said at the issue. Empty for one not issued, or that another took the place of."""
+    life = objects.get(record.aliases.get(record.environment, record.environment)) \
+        if isinstance(record, DerivationRecord) and record.frozen else None
+    if life is None or record.event_held is None \
+            or life.superseded_by({'record_sha256': record.sha256}) is not None:
+        return []
+    called = event_of(record, life)
+    event = next((each for each in life.events if each['name'] == called), None)
+    now = {each['object']: each for each in ([] if event is None else event['sources'])}
+    out = []
+    for held in record.event_held['sources']:
+        name = record.aliases.get(held['object'], held['object'])
+        source = now.get(name)
+        if source is not None and source_hash(source) != source_hash(held) \
+                and source_hash(before_origin(source)) == source_hash(before_origin(held)):
+            out.append(f'The origin of {name} was changed since issue. No step is to be done again; '
+                       f'revision {record.revision} and its sheet keep what was said at the issue, '
+                       'and a new revision is needed to say otherwise')
+    return out
 
 
 def resting(project: Any) -> dict[str, str]:
@@ -3388,6 +3674,30 @@ def _repaired_since(steps: Sequence[Mapping[str, Any]], k: int, record: str | No
     return False
 
 
+def _drew(steps: Sequence[Mapping[str, Any]], k: int, held: Mapping[str, Any]) -> int | None:
+    """The step that can clear what step `k` recorded: itself, but for a slope one that drew the
+    levels, as a tolerance moves none. None where a step that this one's levels come from has the
+    same slope, which says it there. One of other levels, or with no slope stated, is its own."""
+    if held.get('kind') != 'profile_slope':
+        return k
+
+    def slope(each: Mapping[str, Any]) -> tuple[Any, ...]:
+        return (each.get('kind'), each.get('channel_name'), each.get('measured'), [
+            [f'{value:.6g}' for value in (*band, slope)] for band, slope in zip(
+                each.get('bands') or (), (each.get('facts') or {}).get('slopes') or (),
+                strict=False)])
+
+    behind = _rests_on(steps[:k], [entry['name'] for entry in steps[k]['reads']])
+    if any(slope(each) == slope(held) for j in behind for entry in steps[j].get('quality', ())
+           for each in entry.get('findings') or ()):
+        return None
+    if steps[k]['operation'] != SET_TOLERANCE:
+        return k
+    read = {entry['name'] for entry in steps[k]['reads']}
+    return next((j for j in range(k - 1, -1, -1) if steps[j]['operation'] != SET_TOLERANCE
+                 and read & {entry['name'] for entry in steps[j]['produced']}), k)
+
+
 def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                     specification: str | None) -> list[OpenFinding]:
     """The findings the steps recorded of the records they read; not those of
@@ -3411,12 +3721,15 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                     {**held, 'record_name': held.get('record_name') or entry['record']})
                 if _repaired_since(steps, k, entry.get('record'), found) or settled(step, entry, found):
                     continue
+                at = _drew(steps, k, held)
+                if at is None or at in stale:
+                    continue
                 name = _finding_name(step, found)
                 out.append(OpenFinding(
                     step['stage'], name,
-                    as_one(ways_out(found),
-                           f'do step {k + 1} again{CLEARED_BY.get(found.kind, "")}'),
-                    True, found.severity, k, '' if found.measured is None else found.effect,
+                    SAID_ONLY.get(found.kind) or as_one(
+                        ways_out(found), f'do step {at + 1} again{CLEARED_BY.get(found.kind, "")}'),
+                    True, found.severity, at, '' if found.measured is None else found.effect,
                     _content_of(step, entry['record'], name), kind=found.kind,
                     said=found.in_words(name), **_for_sheet(found)))
     return out
@@ -3559,7 +3872,8 @@ def _unchecked(objects: Any, record: DerivationRecord, event: Mapping[str, Any],
         _of('no_check', f'No check was made of {specification}', specification, levels),
         'Make it with Check Feasibility at Check and issue, or accept it by name', True,
         effect='Nothing says whether a station can run it: its peak acceleration, velocity, '
-               'travel and force were held against no limit.', of=(levels,), kind='no_check')]
+               'travel and force were held against no limit.', of=(levels,), kind='no_check',
+        about=called)]
 
 
 def _checked_over(objects: Any, record: DerivationRecord, specification: str
@@ -3894,6 +4208,21 @@ def _nobody_screened(name: str) -> SpecifyFinding:
                'in the specification.')
 
 
+def unscreened_sources(objects: Mapping[str, Any], event: Mapping[str, Any] | None,
+                       record: DerivationRecord | None = None) -> list[str]:
+    """The time histories an event lists that nobody screened, in any derivation or on import, and
+    that nobody accepted as they are in `record`."""
+    from .screen_record import screen_of
+
+    screened = _looked_at(objects)
+    return [name for name in dict.fromkeys(
+                source['object'] for source in (() if event is None else event['sources']))
+            if type(objects.get(name)).__name__ == 'TimeHistory' and name not in screened
+            and screen_of(objects[name]) is None and not any(
+                accepts(given, _nobody_screened(name).name, (content_hash(objects[name]),))
+                for given in (() if record is None else record.acceptances))]
+
+
 def _stands_of_a_source(objects: Mapping[str, Any], event: Mapping[str, Any] | None,
                         finding: str) -> bool:
     """Whether `finding` is that nobody screened a record the event lists, which is so before
@@ -3983,10 +4312,10 @@ def _sources_unseen(objects: Mapping[str, Any], record: DerivationRecord, enviro
         contents = {each.kind: (of[each.kind],) if each.kind in of else () for each in found}
         out += [OpenFinding(
             'screen', each.name,
-            ('Screen it and do the step again from the screened copy'
+            ('Screen it with Screen Data, and do the step again from the screened copy'
              if each.kind == 'not_screened' else 'Look at where it came from'), True, each.severity,
             k if held is record else None, each.effect, contents[each.kind], kind=each.kind,
-            said=each.in_words(each.name))
+            about=behind if each.kind == 'not_screened' else '', said=each.in_words(each.name))
             for each in found if not any(accepts(given, each.name, contents[each.kind])
                                          for given in held.acceptances)]
     return list(dict.fromkeys(out))
@@ -4001,7 +4330,9 @@ def _not_listed(record: DerivationRecord, held: DerivationRecord, step: int, nam
         effect='No event lists it and no step here made it, so what it is of is not recorded.')
     if any(accepts(given, found.name, (sha256,)) for given in held.acceptances):
         return []
-    return [OpenFinding('sources', found.name, 'List it as a source of the event', True,
+    return [OpenFinding('sources', found.name, 'List it as a source of the event'
+                        + (f', or do step {step + 1} again without it' if held is record else ''),
+                        True,
                         found.severity, step if held is record else None, found.effect, (sha256,),
                         kind=found.kind, said=found.in_words(found.name))]
 
@@ -4275,7 +4606,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 gone.append(name)
                 say('sources', f'{name} is not in the project',
                     'Import it again under that name, or remove the source from the event', True,
-                    kind='source_missing', facts=[name])
+                    kind='source_missing', facts=[name], about=name)
             elif state == CHANGED:
                 finding = _changed_source(name, objects[name])
                 out.append(OpenFinding(
@@ -4407,6 +4738,26 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                      f'used it ({"not listed now" if sha256 is None else sha256[:8]})'),
                     'Do the step again', True, waits[0], kind='life_changed', steps=waits,
                     facts=[*of, sha256, [k + 1 for k in waits]])
+        out += _marks_outside(objects, record)
+        added: dict[str, list[int]] = {}
+        for k, names in sources_added(objects, record, event).items():
+            for name in names:
+                added.setdefault(name, []).append(k)
+        for name, touched in added.items():
+            waits = left(record.invalidated({}, touched))
+            if waits:
+                last = max(touched)
+                say(steps[waits[0]]['stage'],
+                    (f'{name} was added after step {last + 1} ran and is not in this '
+                     'specification'),
+                    'Bring everything up to date, or remove the source from the event', False,
+                    waits[0], kind='source_added', steps=waits, about=name,
+                    facts=[name, last + 1])
+            else:
+                added[name] = []
+        if specification is not None:
+            out += _listed_and_not_read(objects, record, event, specification,
+                                        [name for name, waits in added.items() if waits])
     if environment is not None:
         # mission and damage: the other events of the life a step used
         for k, _name, said in _life_changed(steps, environment, record.event):
@@ -4459,6 +4810,10 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     # end of the Screen and Reduce findings
     out += _stale_steps(objects, record, rests)
     out += _model_since(steps, objects, specification)
+    if event is not None and specification is not None:
+        from .persons_notches import elsewhere, undone  # it reads this module
+
+        out += undone(objects, record, specification) + elsewhere(objects, record, specification)
     if record.supersedes is not None and environment is not None:
         entry = next((each for each in environment.specifications
                       if any(revision['record_sha256'] == record.supersedes['sha256']
@@ -4919,12 +5274,47 @@ def void_acceptances(record: DerivationRecord, objects: Mapping[str, Any] | None
     bare = copy.copy(record)
     bare._acceptances = []
     found = open_findings(objects, bare, environment, event)
+    left = _of_removed(record, event)
     kinds = {_kind_of({'finding': str(each.finding), 'key': getattr(each.finding, 'key', '')})
              for each in found}
-    return [{**given, 'why': why} for given in record.acceptances
-            if (why := _carried_void(given, kinds) if given.get('carried_from') else
+    of_removed = {k: f'{said} was removed from the event' for k, given in enumerate(
+        record.acceptances) if (said := ' and '.join(dict.fromkeys(
+            source for name in _about(given) for source in left.get(name, ()))))}
+    return [{**given, 'why': why} for k, given in enumerate(record.acceptances)
+            if (why := of_removed.get(k)) or (why := _carried_void(given, kinds) if given.get('carried_from') else
                 DATA_CHANGED if _kind_of(given) in kinds else '')
             and not any(accepts(given, each.finding, each.of) for each in found)]
+
+
+def _about(given: Mapping[str, Any]) -> list[str]:
+    """The names of the objects an acceptance is of, as its finding names them."""
+    parts = str(given.get('key') or '').split(' | ')[1:4]
+    return [name for part in parts for name in (part, *part.split(', ')) if name] or [
+        str(given['finding']).partition(' (')[2].partition('): ')[0]]
+
+
+def _of_removed(record: DerivationRecord, event: Mapping[str, Any] | None
+                ) -> dict[str, list[str]]:
+    """{object: the sources} of each source a step read that the event does not list now, and of
+    each object made of such ones and of nothing else."""
+    if event is None:
+        return {}
+    listed = {each['object'] for each in event['sources']}
+    steps = [each['step'] for each in record._history if 'step' in each] + record._steps
+    used = {name for step in steps for name in step.get('environment', {}).get('sources', ())}
+    gone = {name for name in used if record.aliases.get(name, name) not in listed}
+    behind = {name: {name} for name in used}
+    more = bool(gone)
+    while more:
+        more = False
+        for step in steps:
+            for i, made in enumerate(step['produced']):
+                of = set().union(*(behind.get(each, ()) for each in made_from(step, i)))
+                if made['name'] not in used and not of <= behind.setdefault(made['name'], set()):
+                    behind[made['name']] |= of
+                    more = True
+    return {record.aliases.get(name, name): sorted(record.aliases.get(each, each) for each in of)
+            for name, of in behind.items() if of and of <= gone}
 
 
 def _carried_void(given: Mapping[str, Any], there: Collection[tuple[str, str]]) -> str:

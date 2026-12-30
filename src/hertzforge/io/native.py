@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core.report import is_banded
 from ..core.stored_rows import StoredRows, pieces
 from ..project import Project
 from .apart import open_hdf5
@@ -86,10 +87,12 @@ STAMP = 'hertzforge_schema'
 #: an element shape set's elasticity in place of its stress; schema 9
 #: adds the article model; schema 10 adds the service life, the derivation
 #: record, the tailoring policy and the test series; schema 11 adds the
-#: component, the region and the map to a component. The schema grows by addition, and a file is
-#: stamped with the earliest version that holds everything in it, so an older
-#: build opens every file that does not need a later one.
-SCHEMA_VERSION = 11
+#: element stress and the comparison of two; schema 12 adds the component,
+#: the region and the map to a component. The schema grows by
+#: addition, and a file is stamped with the earliest version that holds
+#: everything in it, so an older build opens every file that does not need a
+#: later one.
+SCHEMA_VERSION = 12
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -139,10 +142,14 @@ ARTICLE_MODEL_SCHEMA = 9
 #: or a test series
 ENVIRONMENT_SCHEMA = 10
 
+#: the stamp of a file holding an element stress or a comparison of two
+#: (`core.element_stress`)
+ELEMENT_STRESS_SCHEMA = 11
+
 #: the stamp of a file holding a component, a region (`core.component`) or a
 #: map to a component (`core.component_map`):
 #: what a specification is written for, and a named set of channels
-COMPONENT_SCHEMA = 11
+COMPONENT_SCHEMA = 12
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -489,6 +496,19 @@ def save_geometry(geom: Geometry, group: h5py.Group) -> None:
         import json
 
         group.attrs['group_family'] = json.dumps({str(k): v for k, v in families.items()})
+    # which coordinates of a node are blank; absent when none is, so a file from before it
+    # reads back the same
+    blank = getattr(geom, 'blank_xyz', None) or {}
+    if blank:
+        import json
+
+        group.attrs['blank_xyz'] = json.dumps({str(k): v for k, v in blank.items()})
+    # the layout the signals gave, of a geometry Infer Geometry made; a dataset and not an
+    # attribute, which HDF5 holds to 64 kB. Absent for every other geometry
+    if getattr(geom, 'inferred', None):
+        import json
+
+        group.create_dataset('inferred', data=json.dumps(geom.inferred))
     # what each element group is made of, one subgroup per element group that has it:
     # the material's numbers, and a thickness or a section — the model
     # a geometry can build of itself (2026-09-25) — or, for an element group of
@@ -680,6 +700,15 @@ def load_geometry(group: h5py.Group) -> Geometry:
 
         geometry.group_family = {int(k): str(v)
                                  for k, v in json.loads(group.attrs['group_family']).items()}
+    if 'blank_xyz' in group.attrs:
+        import json
+
+        geometry.blank_xyz = {int(k): str(v)
+                              for k, v in json.loads(group.attrs['blank_xyz']).items()}
+    if 'inferred' in group:
+        import json
+
+        geometry.inferred = json.loads(group['inferred'][()])
     return geometry
 
 
@@ -851,7 +880,7 @@ def _save_data_fields(data: DataArray, group: h5py.Group) -> None:
     # fixed number of them
     # the width of each band, for a spectrum whose bins are not the
     # midpoints between its own lines
-    if getattr(data, 'bandwidth', None) is not None:
+    if is_banded(data):
         group.create_dataset('bandwidth', data=np.asarray(data.bandwidth))
     # what each record's average is worth. It travels because it cannot
     # be worked out from the spectrum: the frames it came from are the
@@ -1246,6 +1275,59 @@ def load_element_shapes(group: h5py.Group) -> Any:
         mass_unit=group.attrs['mass_unit'] or None,
         length_unit=group.attrs['length_unit'] or None,
         comment=str(group.attrs.get('comment', ''))), group)
+
+
+def save_element_stress(stress: Any, group: h5py.Group) -> None:
+    """Write an element stress into `group`: each element's id, centroid, volume and rms von
+    Mises stress, with the band it was summed over. `source` is written only when it has one."""
+    group.attrs['band'] = np.asarray(stress.band, dtype=np.float64)
+    group.attrs['comment'] = stress.comment
+    if stress.source:
+        group.attrs['source'] = stress.source
+    for name in ('element', 'xyz', 'volume', 'rms'):
+        _write_array(group, name, getattr(stress, name))
+
+
+def load_element_stress(group: h5py.Group) -> Any:
+    """Read an element stress written by `save_element_stress`."""
+    from ..core.element_stress import ElementStress
+
+    low, high = (float(v) for v in group.attrs['band'])
+    return ElementStress(
+        *(np.asarray(group[name][()]) for name in ('element', 'xyz', 'volume', 'rms')),
+        band=(low, high), comment=str(group.attrs.get('comment', '')),
+        source=str(group.attrs['source']) if 'source' in group.attrs else None)
+
+
+#: what a stress comparison holds, by how it is stored: one value per element, and one in all
+_COMPARED = ('element', 'field_element', 'xyz', 'volume', 'test', 'field', 'ratio_db')
+_SCORED = ('tolerance_db', 'error_db', 'mean_db', 'within')
+
+
+def save_stress_comparison(compared: Any, group: h5py.Group) -> None:
+    """Write a comparison of two element stresses into `group`: the elements matched, by both
+    models' ids, both stresses, the ratio and the scores. `source` is written only when it has
+    one."""
+    for name in _SCORED:
+        group.attrs[name] = float(getattr(compared, name))
+    group.attrs['judged'] = int(compared.judged)
+    group.attrs['unmatched'] = np.asarray(compared.unmatched, dtype=np.int64)
+    if compared.source:
+        group.attrs['source'] = compared.source
+    for name in _COMPARED:
+        _write_array(group, name, getattr(compared, name))
+
+
+def load_stress_comparison(group: h5py.Group) -> Any:
+    """Read a comparison written by `save_stress_comparison`."""
+    from ..core.element_stress import StressComparison
+
+    first, second = (int(v) for v in group.attrs['unmatched'])
+    return StressComparison(
+        **{name: np.asarray(group[name][()]) for name in _COMPARED},
+        **{name: float(group.attrs[name]) for name in _SCORED},
+        judged=int(group.attrs['judged']), unmatched=(first, second),
+        source=str(group.attrs['source']) if 'source' in group.attrs else None)
 
 
 def save_report(report: Report, group: h5py.Group) -> None:
@@ -1668,7 +1750,7 @@ def save_test_setup(setup: TestSetup, group: h5py.Group) -> None:
     """Write a `TestSetup` into `group`: its module, protocol, title and
     origin kind as attributes, and its configuration, channel table,
     origin and notes each as one UTF-8 string dataset, the first three
-    as JSON."""
+    as JSON; its reference's name as another, only where it has one."""
     import json
 
     import h5py
@@ -1685,6 +1767,8 @@ def save_test_setup(setup: TestSetup, group: h5py.Group) -> None:
     text('table', json.dumps(setup.table))
     text('origin', json.dumps(setup.origin))
     text('notes', setup.notes)
+    if setup.reference_name:
+        text('reference_name', setup.reference_name)
 
 
 def load_test_setup(group: h5py.Group) -> TestSetup:
@@ -1708,7 +1792,8 @@ def load_test_setup(group: h5py.Group) -> TestSetup:
                      protocol=attr('protocol', PROTOCOL),
                      table=json.loads(table) if table else None, title=attr('title', ''),
                      notes=text('notes') or '',
-                     origin=json.loads(held_origin) if held_origin else None)
+                     origin=json.loads(held_origin) if held_origin else None,
+                     reference_name=text('reference_name') or '')
 
 
 def _text_in(group: h5py.Group, name: str) -> str:
@@ -2014,6 +2099,7 @@ def _savers():
     from ..core.data import DataArray, TimeComparison
     from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
+    from ..core.element_stress import ElementStress, StressComparison
     from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
@@ -2047,6 +2133,8 @@ def _savers():
             (DataArray, 'data', save_data),
             (ShapeSet, 'shapes', save_shapes),
             (ElementShapeSet, 'element_shapes', save_element_shapes),
+            (ElementStress, 'element_stress', save_element_stress),
+            (StressComparison, 'stress_comparison', save_stress_comparison),
             (Report, 'report', save_report),
             (Photos, 'photos', save_photos),
             (MatchedModes, 'matches', save_matches),
@@ -2062,6 +2150,8 @@ _LOADERS = {'geometry': load_geometry,
             'time_comparison': load_data,
             'shapes': load_shapes,
             'element_shapes': load_element_shapes,
+            'element_stress': load_element_stress,
+            'stress_comparison': load_stress_comparison,
             'report': load_report,
             'photos': load_photos,
             'scan': load_scan,
@@ -2119,8 +2209,9 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     int
         `COMPONENT_SCHEMA` when any is a component, a region or a map to
         a component, otherwise
-        `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
-        record, a tailoring policy or a test series, otherwise
+        `ELEMENT_STRESS_SCHEMA` when any is an element stress or a comparison
+        of two, otherwise `ENVIRONMENT_SCHEMA` when any is an environment, a
+        derivation record, a tailoring policy or a test series, otherwise
         `ARTICLE_MODEL_SCHEMA` when any is an article model, otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
@@ -2133,6 +2224,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     kinds = set(kinds)
     if kinds & {'component', 'region', 'component_map'}:
         return COMPONENT_SCHEMA
+    if kinds & {'element_stress', 'stress_comparison'}:
+        return ELEMENT_STRESS_SCHEMA
     if kinds & {'environment', 'derivation', 'tailoring_policy', 'test_series'}:
         return ENVIRONMENT_SCHEMA
     if 'article_model' in kinds:
@@ -2163,14 +2256,14 @@ def _saver_for(obj):
 
 
 def hforge_path(path: str | os.PathLike) -> str:
-    """`path` with `.hforge` added when it does not end in it. A `.vdyn`
-    path is refused: `.vdyn` files are opened, never written."""
+    """`path` with `.hforge` added when it does not end in it, in capitals or
+    not. A `.vdyn` path is refused: `.vdyn` files are opened, never written."""
     path = str(path)
-    if path.endswith('.vdyn'):
+    if path.lower().endswith('.vdyn'):
         raise ValueError(
             f'{path}: Hertzforge saves .hforge files. A .vdyn file opens, '
             'and saving it again writes .hforge.')
-    return path if path.endswith(SUFFIX) else path + SUFFIX
+    return path if path.lower().endswith(SUFFIX) else path + SUFFIX
 
 
 def save(obj: Any, path: str | os.PathLike, compress: bool = False) -> None:

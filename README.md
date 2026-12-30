@@ -45,13 +45,14 @@ theme setting.
 | `src/hertzforge/` | Python | The `hertzforge` package: the analysis core, its readers and writers, reports, and the `hertzforge` command |
 | `src/hertzforge/service/` | Python | The analysis service: the core behind the protocol, started by `hertzforge serve` |
 | `schema/` | JSON | The protocol (`PROTOCOL.md`, `protocol.schema.json`) and golden frames every codec is tested against |
-| `crates/sds-control/` | Rust | The control service. Runs closed-loop Random on the simulator or on NI-DAQmx hardware, on loopback |
-| `crates/hertzforge-*/`, `modules/`, `abi/` | Rust, C header | The controller: control laws, the hardware abstraction with its Sim and NI backends, data formats, and the module ABI |
+| `crates/sds-control/` | Rust | The control service. Runs the tests on the simulator, on NI-DAQmx hardware, and on two experimental stations, the DT9837A and LAN-XI modules; it listens on loopback |
+| `crates/hertzforge-*/`, `modules/`, `abi/` | Rust, C header | The controller: control laws, the hardware abstraction with its simulator, NI-DAQmx, DT9837A and LAN-XI backends, and the module ABI |
 | `ui/` | TypeScript, Svelte 5 | The shell: workspaces, command palette, the viz kit, and panels built from operation descriptors |
 | `desktop/` | Rust | The desktop app: the shell in a window of its own, with both services and a bundled Python |
 | `tools/demo-video/` | JavaScript | A scripted walkthrough of the shell, recorded to video |
-| `tools/e2e-sim/` | JavaScript | Closed-loop Random on the simulator, end to end through the real control service and the shell |
-| `scripts/` | shell | Developer entry points |
+| `tools/e2e-sim/` | JavaScript | The tests on the simulator, end to end through the real control service and the shell |
+| `scripts/` | shell, Python | Developer entry points |
+| `skills/` | Markdown | The agent playbook the MCP adapter serves |
 | `site/` | HTML | The hertzforge.com page, deployed by `.github/workflows/site.yml` when it changes on `main` |
 
 The control service and the controller crates are one Cargo workspace
@@ -139,14 +140,19 @@ after a change to a screen or to what the control service answers.
 | [`docs/mixed.md`](docs/mixed.md) | Mixed Mode: sine or narrow-band random over a random floor |
 | [`docs/twr.md`](docs/twr.md) | TWR: time waveform replication |
 | [`docs/mimo-random.md`](docs/mimo-random.md) | MIMO Random: random control with several shakers |
+| [`docs/mimo-sine.md`](docs/mimo-sine.md) | MIMO Sine: a sweep, a dwell or a stepped sine on several shakers |
+| [`docs/mimo-twr.md`](docs/mimo-twr.md) | MIMO TWR: recorded time histories reproduced at several controls with several shakers |
+| [`docs/mimo-mixed.md`](docs/mimo-mixed.md) | MIMO Mixed Mode: sine tones and narrowband random over a random floor, with several shakers |
 | [`docs/model-finder.md`](docs/model-finder.md) | Model Finder: measuring how an article answers its drives at rising levels (on the simulator only) |
 | [`docs/model-finder-screens.md`](docs/model-finder-screens.md) | Model Finder's screens: its setup, the climb, a hold, and the model it stores |
+| [`docs/model-finder-service.md`](docs/model-finder-service.md) | Model Finder's service: its methods in order, and what it refuses |
 | [`docs/mimo-shock.md`](docs/mimo-shock.md) | MIMO Shock: classical pulses and SRS with several shakers |
 | [`docs/explorer.md`](docs/explorer.md) | Explorer: one sine tone steered by hand |
 | [`docs/recorder.md`](docs/recorder.md) | Recorder: the station's inputs recorded, nothing driven |
 | [`docs/lanxi.md`](docs/lanxi.md) | LAN-XI: adding a module by its address, what runs on it and what is refused |
 | [`docs/playback.md`](docs/playback.md), [`docs/drive-file.md`](docs/drive-file.md) | Playback: a drive file you made, played open loop on every drive; and the drive folder's layout |
 | [`docs/modal-test.md`](docs/modal-test.md) | Modal Test: FRFs at every point of a structure, by hammer or by shakers, for the modal fit |
+| [`docs/modal-test-analysis.md`](docs/modal-test-analysis.md) | Modal Test Analysis: what a Modal Test run becomes in a project, and how it reaches the modal fit |
 | [`docs/control-laws.md`](docs/control-laws.md), [`docs/control-law-spec.md`](docs/control-law-spec.md) | Writing a control law as a law file, and the interface it is written against |
 | [`docs/specify.md`](docs/specify.md) | Specify: a test specification derived from field data, step by step, with who chose each value and what it rests on |
 | [`docs/series-files.md`](docs/series-files.md) | The test series and tailoring policy files a runner reads, field by field, with who writes each and which signature covers it |
@@ -154,23 +160,25 @@ after a change to a screen or to what the control service answers.
 | [`docs/reference-file.md`](docs/reference-file.md), [`docs/reference-from-field-data.md`](docs/reference-from-field-data.md) | Reference files, and references from field data |
 | [`docs/calibration-record.md`](docs/calibration-record.md) | Station calibration records and the specification files they are judged by: the record's contents, the uncertainty budget and decision rule, corrections, and a station's calibration status |
 | [`docs/sensor-calibration.md`](docs/sensor-calibration.md) | Accelerometer calibration by comparison with a reference accelerometer: the reference and its class, the channel swap, the uncertainty budget, the record, sensor specification files, and the procedure |
-| [`docs/plant-file.md`](docs/plant-file.md) | The plant file: a test article's modes or FRFs given to the simulator, and how a channel table's rows are found on it |
+| [`docs/plant-file.md`](docs/plant-file.md) | The structure file: a test article's modes or FRFs given to the simulator, and how a channel table's rows are found on it |
 | [`docs/article-model.md`](docs/article-model.md) | The article model: a test article's measured response at rising levels, its identity, block file and content hash, and the ledger of the checks made of it |
 | [`docs/series.md`](docs/series.md) | Running a test series by rules: its steps, its two signatures, the rule for every outcome, and where it stops for a person |
 | [`docs/importing-data.md`](docs/importing-data.md) | Importing recordings, spectrum tables and model results: the formats, what each needs stated, and what is not read |
 | [`docs/sensor-positions.md`](docs/sensor-positions.md) | Sensor positions from a measuring arm: accelerometers fitted to probed points, and the test geometry and channel table made from them |
-| [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
+| [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions and directions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
 | [`docs/rigid-body-check.md`](docs/rigid-body-check.md) | A geometry checked against the motion its sensors measured: each channel scored by TRAC and sTRAC against the rigid motion of the others |
-| [`docs/strain-and-stress.md`](docs/strain-and-stress.md) | Strain and stress shapes: a solved model's modes read element by element, and how far to trust them |
+| [`docs/strain-and-stress.md`](docs/strain-and-stress.md) | Strain and stress shapes: a solved model's modes read element by element, the RMS stress of a random response, and two compared |
 | [`docs/time-response-comparison.md`](docs/time-response-comparison.md) | Test and model time responses paired station by station and scored with TRAC |
 | [`docs/hforge-format.md`](docs/hforge-format.md) | The layout inside a `.hforge` file (projects, measurements, tables), for reading one without Hertzforge |
 | [`docs/run-folder.md`](docs/run-folder.md) | The run folder a control run leaves on disk, and what a Random run saves |
 | [`docs/desktop-app.md`](docs/desktop-app.md) | The desktop app |
 | [`docs/agent-seat.md`](docs/agent-seat.md) | The agent seat setting: turning it on at the station, installing agent clients, the agent listener |
 | [`docs/client.md`](docs/client.md) | The command-line client and the Python library: the control and analysis services from scripts, every analysis operation by name |
+| [`docs/screens.md`](docs/screens.md) | Pictures of the app made from a script, for a guide or a paper |
 | [`docs/documentation.md`](docs/documentation.md) | Documentation and typing conventions for contributors |
 | [`docs/drive-path.md`](docs/drive-path.md) | The drive path: its invariants, its safety tests, and what a pull request that touches it carries |
 | [`docs/run-data.md`](docs/run-data.md) | Run data: what a run's record holds, the rules a change to it follows, and the Run data section |
+| [`docs/cleanup-pass.md`](docs/cleanup-pass.md) | The cleanup pass: what it looks for, what it leaves alone, and how its pull requests are made |
 
 ## License
 

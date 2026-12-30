@@ -25,7 +25,10 @@ from hertzforge.core.derivation import (
     _left_as_read,
     _same_work,
     marks_replaced,
+    nothing_left,
     resting,
+    sources_left,
+    what_stands,
 )
 from hertzforge.core.environment import content_hash
 
@@ -147,9 +150,15 @@ def step_done_again(project: Any, record: DerivationRecord, op_id: str, stage: s
         return asked
     if op_id == SCREEN and reads:
         named = {entry['name'] for entry in reads}
-        return next((k for k, step in enumerate(steps) if step['operation'] == SCREEN
-                     and not step.get('by_hand') and {record.aliases.get(
-                         each['name'], each['name']) for each in step['reads']} <= named), None)
+        for k, step in enumerate(steps):
+            if step['operation'] != SCREEN or step.get('by_hand'):
+                continue
+            left = sources_left(project, record, step)
+            theirs = {record.aliases.get(each['name'], each['name']) for each in step['reads']
+                      if each['name'] not in left}
+            if theirs and theirs <= named:
+                return k
+        return _of_what_left(project, record, op_id, stage, params)
     if not reads or op_id in _BY_THEMSELVES:
         return None
     this = {'stage': stage, 'operation': op_id, 'reads': reads, 'produced': []}
@@ -172,7 +181,43 @@ def step_done_again(project: Any, record: DerivationRecord, op_id: str, stage: s
         if in_place and _current(steps, k) and not _states_anew(step, reads):
             continue                    # a second edit in place goes on from the first
         return k
+    stale = _stale_on(project, record, this, params, wanted)
+    return stale if stale is not None else _of_what_left(project, record, op_id, stage, params)
+
+
+def _stale_on(project: Any, record: DerivationRecord, this: Mapping[str, Any],
+              params: Mapping[str, Any], wanted: tuple) -> int | None:
+    """The stale check that a run is of: the last of the same operation whose data, by what each is
+    called now that it was made again or replaced, is what this run reads. One that made something is
+    told by that, and a later run of its work stands for it."""
+    steps, key = record.steps, _same_work([*record.steps, this])
+    for k, rests in reversed(list(enumerate(what_stands(project, record)))):
+        step, now = steps[k], {each.name: each.now[0] for each in rests
+                              if each.now is not None and each.now[0] != each.name}
+        if not now or step['produced'] or step.get('by_hand') or step['operation'] != this['operation'] \
+                or acting.agent() is not None and not _agent_s(step):
+            continue
+        reads = [{**entry, 'name': now.get(entry['name'], entry['name'])} for entry in step['reads']]
+        held = {name: '\n'.join(now.get(each, each) for each in value.split('\n'))
+                if isinstance(value, str) else value for name, value in step['params'].items()}
+        if key({**step, 'reads': reads}) == wanted and _same_thing(this['operation'], held, params):
+            return k
     return None
+
+
+def _of_what_left(project: Any, record: DerivationRecord, op_id: str, stage: str,
+                  params: Mapping[str, Any]) -> int | None:
+    """The step of an operation all of whose data left the event, which a run on other data takes the
+    place of; None where another step of the operation still has some, beside which it stands."""
+    of = [k for k, step in enumerate(record.steps) if step['operation'] == op_id
+          and step['stage'] == stage and not step.get('by_hand')
+          and (acting.agent() is None or _agent_s(step))]
+    if not of:
+        return None
+    stands = what_stands(project, record)
+    if not all(nothing_left(record.steps[k], stands[k]) for k in of):
+        return None
+    return next((k for k in of if _same_thing(op_id, record.steps[k]['params'], params)), None)
 
 
 def replaceable(project: Any, derivation: str, produced: Iterable[Mapping[str, Any]],

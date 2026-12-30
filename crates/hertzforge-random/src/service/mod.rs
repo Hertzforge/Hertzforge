@@ -581,7 +581,7 @@ impl Grid {
         let inband_energy: f64 = full_target[band.0..band.1].iter().sum();
         if inband_energy <= 0.0 {
             return Err(ServiceError::Config(ConfigError::BadConfig(
-                "reference has no energy in the plant's resolvable band".into(),
+                "reference has no energy in the system's resolvable band".into(),
             )));
         }
 
@@ -1379,7 +1379,9 @@ impl RandomService {
                 };
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "sysID drive check (nfft {}): commanded band-RMS {commanded:.6},                          realized {realized:.6}, ratio {ratio:.4} (1.0 = synthesis                          delivers what was asked)",
+                        "sysID drive check (nfft {}): commanded band-RMS {commanded:.6} V, \
+                         realized {realized:.6} V, ratio {ratio:.4} (1.0 = synthesis \
+                         delivers what was asked)",
                         self.loop_cfg.nfft
                     ),
                 });
@@ -1421,8 +1423,8 @@ impl RandomService {
                 };
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "sysID response check (nfft {}): in-band RMS {:.6}, total RMS \
-                         {:.6}, in-band fraction {frac:.4} (near 1.0 = the response \
+                        "sysID response check (nfft {}): in-band RMS {:.6} g, total RMS \
+                         {:.6} g, in-band fraction {frac:.4} (near 1.0 = the response \
                          carries the band we drove)",
                         self.loop_cfg.nfft,
                         (inband * df).max(0.0).sqrt(),
@@ -1884,7 +1886,7 @@ impl RandomService {
                 self.log.push(EventKind::Note {
                     text: format!(
                         "identification level step {probes}: the response the drive does not \
-                         explain grew with the drive, from {} to {} rms; the level is judged \
+                         explain grew with the drive, from {} to {} g rms; the level is judged \
                          on the total response from here",
                         sig3(quietest),
                         sig3(noise)
@@ -1904,8 +1906,8 @@ impl RandomService {
             };
             self.log.push(EventKind::Note {
                 text: format!(
-                    "identification level step {probes}: drive {} rms, control {} rms ({} rms \
-                     correlated with the drive) against {} rms ({err_db:+.1} dB)",
+                    "identification level step {probes}: drive {} rms, control {} g rms ({} g rms \
+                     correlated with the drive) against {} g rms ({err_db:+.1} dB)",
                     vrms_words(v),
                     sig3(reading.total_rms),
                     sig3(reading.correlated_rms),
@@ -1915,7 +1917,7 @@ impl RandomService {
             if err_db.abs() <= tol {
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "identification at {} rms: the control response is {} rms, {} rms of it \
+                        "identification at {} rms: the control response is {} g rms, {} g rms of it \
                          correlated with the drive, {:+.1} dB against the reference \
                          ({level_db:+.1} dB asked)",
                         vrms_words(v),
@@ -2327,10 +2329,10 @@ impl RandomService {
         // the ordinary stop path).
         if self.review_after_sysid {
             self.log.push(EventKind::Note {
-                text: "SYSID COMPLETE - holding for operator review. The FRF and \
-                       coherence are final; nothing drives until Proceed. Disable \
-                       'Pause after sysID for review' in Control to let a repeat \
-                       test run straight through."
+                text: "Identification complete, holding for review. The FRF and \
+                       coherence are final; nothing drives until Proceed. Turn off \
+                       'Hold for review after identification' on the Control tab to \
+                       let a repeat test run straight through."
                     .into(),
             });
             self.transition(RunState::AwaitingReview);
@@ -4109,7 +4111,7 @@ impl RandomService {
     ) -> Result<engine::SegmentResult, ServiceError> {
         self.plant_loop
             .as_ref()
-            .ok_or_else(|| ServiceError::BadState("no plant loop (not armed)".into()))?;
+            .ok_or_else(|| ServiceError::BadState("no station loop (not armed)".into()))?;
         // MEASUREMENT: the two candidate producers of the measured
         // per-segment drive dropout, timed at their source.
         //  * `gap_ms` = the INTER-SEGMENT window - wall-clock from the previous

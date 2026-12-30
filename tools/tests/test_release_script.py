@@ -224,9 +224,14 @@ def test_the_upload_runs_the_tests_in_the_setup_the_merge_ran_them_in():
     whose tag is made and whose apps are out."""
     workflows = ROOT / '.github' / 'workflows'
     release = (workflows / 'release.yml').read_text(encoding='utf-8')
+    ci = (workflows / 'ci.yml').read_text(encoding='utf-8')
     installs = "pip install {}-e '.[mcp,tdms]' pytest pytest-xdist "
-    assert installs.format('') in (workflows / 'ci.yml').read_text(encoding='utf-8')
+    assert installs.format('') in ci
     assert installs.format('-q ') in release
+    # the same tests need the same limit on memory, or the machine is lost partway
+    limit = "          MALLOC_ARENA_MAX: '2'\n"
+    assert limit in ci.split('- name: Test\n')[1].split('- name:')[0]
+    assert limit in release.split('- name: Test\n')[1].split('- name:')[0]
     # the tests come before anything is copied into the package
     assert 0 < release.index('python -m pytest tests') < release.index('src/hertzforge/')
 

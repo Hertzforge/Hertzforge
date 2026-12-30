@@ -47,6 +47,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { freePort } from './harness.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -66,18 +68,6 @@ const stopAll = () => {
 };
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
-
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
 
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
@@ -608,9 +598,7 @@ try {
 	light = await openScreen(contexts.light, url('light'), true);
 	await ready(light);
 	await tid(light, 'proceed-to-run').click();
-	// the same setup as the last run's, so the service still holds it: a new run from it
-	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
-	await tid(light, 'act-reset').click();
+	// the same setup as the last run's, so the service still holds it: Proceed to Run opens a new run from it
 	await until(light, 'a new run', async (p) => (await state(p)) === 'configured', 30_000);
 	await light.close();
 	// The simulator needs none typed, so the screen asks for none before the climb.
@@ -650,9 +638,7 @@ try {
 	dark = await openScreen(contexts.dark, url('dark'), false);
 	await ready(light);
 	await tid(light, 'proceed-to-run').click();
-	// the same setup as the last run's, so the service still holds it: a new run from it
-	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
-	await tid(light, 'act-reset').click();
+	// the same setup as the last run's, so the service still holds it: Proceed to Run opens a new run from it
 	await until(light, 'Start offered', async (p) => (await state(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
 	await tid(light, 'act-start').click();
 	await until(light, 'the hold', async (p) => (await state(p)) === 'held', 180_000);

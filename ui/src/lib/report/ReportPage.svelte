@@ -14,6 +14,7 @@
 	import { columnParts } from './paper';
 	import { oneX } from '$lib/viz/axes';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import ZoneKey from './ZoneKey.svelte';
 
 	interface Props {
 		page: ReportPageData;
@@ -59,6 +60,15 @@
 		return { ...view, x: { ...view.x, label: '', unit: null }, y: { ...view.y, label: '', unit: null } };
 	}
 
+	/** A sheet handed on alone begins with the report's own title as its heading: it is not written twice. */
+	const titled = $derived.by(() => {
+		const first = shown[0]?.kind === 'text' ? (shown[0].html ?? '') : '';
+		const heading = /^\s*(?:<div[^>]*>\s*)*<h[23][^>]*>([\s\S]*?)<\/h[23]>/.exec(first)?.[1];
+		if (heading === undefined) return false;
+		const plain = heading.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(39|x27);/g, "'").replace(/&amp;/g, '&');
+		return plain.trim() === page.title.trim();
+	});
+
 	function choose(e: MouseEvent, block: number | null) {
 		if (!editing) return;
 		e.stopPropagation();
@@ -83,20 +93,11 @@
 	}
 </script>
 
-<!-- the words for a plot's shaded zones and marks, under it: in a grid's cell and under a figure of one channel alike -->
-{#snippet zoneKey(view: View)}
-	{#if view.view === 'spectrum' && view.key?.length}
-		<p class="key">
-			{#each view.key as [code, words] (code)}<span class="keyed"><i class="swatch {code}"></i>{words}</span>{/each}
-		</p>
-	{/if}
-{/snippet}
-
 <!-- a click between the blocks selects the report itself; the blocks take the keyboard -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <article class="page" class:editing data-testid="report-page" onclick={(e) => choose(e, null)}>
 	{#if page.marking}<p class="marking" data-testid="report-marking-top">{page.marking}</p>{/if}
-	<h1 class="title">{page.title}</h1>
+	{#if !titled}<h1 class="title">{page.title}</h1>{/if}
 	{#each shown as block, k (k)}
 		{@const picked = editing && block.block !== null && block.block === selected}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -128,7 +129,7 @@
 											<div class="cell">
 												<p class="celltitle"><b>{placed.caption}</b></p>
 												<div class="panel">
-													<ViewRenderer view={untitled(view)} showTitle={false} minHeight={130} legend="off" />
+													<ViewRenderer view={untitled(view)} printed showTitle={false} minHeight={130} legend="off" />
 												</div>
 											</div>
 										{/if}
@@ -159,9 +160,9 @@
 											{@const view = block.views?.[placed.view]}
 											{#if view}
 												<div class="view" style:height="260px">
-													<ViewRenderer {view} showTitle={false} minHeight={200} />
+													<ViewRenderer {view} printed showTitle={false} minHeight={200} />
 												</div>
-												{@render zoneKey(view)}
+												<ZoneKey {view} />
 												<p class="celltitle"><b>{placed.caption}</b>{placed.note ? ` (${placed.note})` : ''}</p>
 												{#each placed.facts ?? [] as [label, text] (label)}
 													<p class="fact"><b>{label}:</b> {text}</p>
@@ -177,16 +178,16 @@
 						{@const parts = printedIn(view)}
 						<!-- a plot has its legend and its readout under it: in a box as high as the plot alone, the legend was cut and the caption behind it -->
 						<div class="view" class:onscreen={parts.length > 0} style:height={height(block) && (block.short || view.view !== 'spectrum') ? `${height(block)}px` : undefined}>
-							<ViewRenderer {view} showTitle={false} minHeight={block.short ? 200 : height(block) || (view.view === 'spectrum' ? 240 : 160)} whole />
+							<ViewRenderer {view} printed showTitle={false} minHeight={block.short ? 200 : height(block) || (view.view === 'spectrum' ? 240 : 160)} whole />
 						</div>
 						{#each parts as part, p (p)}
 							<div class="view onpaper" data-testid="report-table-part">
 								{#if p}<p class="continued">The same rows, their other columns</p>{/if}
-								<ViewRenderer view={part} showTitle={false} minHeight={160} whole />
+								<ViewRenderer view={part} printed showTitle={false} minHeight={160} whole />
 							</div>
 						{/each}
 						<p class="key lowsaid">Lower values not shown</p>
-						{@render zoneKey(view)}
+						<ZoneKey {view} />
 					{/each}
 					{/if}
 					{#if block.label || block.caption}
@@ -330,33 +331,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-	}
-
-	.swatch {
-		display: inline-block;
-		width: 12px;
-		height: 10px;
-		border-radius: 2px;
-	}
-
-	.swatch.warning {
-		background: color-mix(in srgb, var(--series-tolerance) 40%, transparent);
-	}
-
-	.swatch.above {
-		background: color-mix(in srgb, var(--series-abort) 40%, transparent);
-	}
-
-	.swatch.below {
-		background: color-mix(in srgb, var(--series-abort-low) 40%, transparent);
-	}
-
-	.swatch.exceed_over {
-		background: var(--series-abort);
-	}
-
-	.swatch.exceed_under {
-		background: var(--series-abort-low);
 	}
 
 	/* the window's whole width, so a large screen gives the plots their room */

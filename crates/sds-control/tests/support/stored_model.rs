@@ -1392,14 +1392,13 @@ pub async fn a_hardware_station_takes_no_model_in_place_of_an_identification(kin
 }
 
 /// The bench's structure after `steps` small ones: the resonances of its lower half and of
-/// its upper half come down by a little in turn, by less than a change each time.
-fn walked(b: &Bench, steps: i32) -> (String, String) {
-    const STEP: f64 = 0.998;
+/// its upper half come down by a little in turn, by less than a change each time: to `step` of what they were.
+fn walked(b: &Bench, steps: i32, step: f64) -> (String, String) {
     let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
     let half = p.modes.len() / 2;
     for (i, m) in p.modes.iter_mut().enumerate() {
         let mine = if i < half { (steps + 1) / 2 } else { steps / 2 };
-        m.f_hz *= STEP.powi(mine);
+        m.f_hz *= step.powi(mine);
     }
     structure_file(&b.dir, &format!("walk-{steps}"), &p)
 }
@@ -1503,7 +1502,11 @@ pub async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_fro
 
 /// Resonances that walk down a little from test to test. Every step is small against the
 /// refresh before it, and the article still ends as changed from the one that was measured.
-pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: fn() -> Value) {
+pub async fn many_small_drifts_add_up_to_a_change(
+    kind: &'static Kind,
+    config: fn() -> Value,
+    step: f64,
+) {
     let b = Bench::new(kind, "walk");
     let hash = b.store(&b.original()).await;
     let measured = std::fs::read(b.model().join("model.json")).unwrap();
@@ -1511,7 +1514,7 @@ pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: f
     let end = loop {
         tests += 1;
         assert!(tests <= 12, "it walked away without a word");
-        let mut c = b.service(&walked(&b, tests)).await;
+        let mut c = b.service(&walked(&b, tests, step)).await;
         let d = compared_run(&b, &mut c, &hash, config()).await;
         assert_eq!(d["end"]["outcome"], "completed", "{d}");
         let after = &d["model"]["checks"][1];
@@ -1543,7 +1546,7 @@ pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: f
     assert_eq!(now, measured, "the measurement is never written again");
 
     // The next run that would use the model waits for a person.
-    let mut c = b.service(&walked(&b, tests)).await;
+    let mut c = b.service(&walked(&b, tests, step)).await;
     c.done("model.load", b.load(&hash, "step")).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(m["waiting"], "acknowledge", "{m}");

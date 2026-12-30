@@ -1367,6 +1367,9 @@ impl Actor {
         }
         let phasors = svc.tone_phasors();
         self.histories(&st, &phasors);
+        if st.state == MimoMixedState::Running && !stopping {
+            self.view.at_level = Some(st.clone());
+        }
         self.view.status = Some(st);
     }
 

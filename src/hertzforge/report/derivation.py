@@ -44,6 +44,7 @@ from ..core.data import (
     TimeHistory,
     TransientSpecification,
     autospectrum,
+    parse_dof,
 )
 from ..core.data_index import CHANGED, NOT_FOUND
 from ..core.derivation import (
@@ -165,6 +166,9 @@ def _measure(obj: Any) -> dict[str, Any]:
         if across and rows != across:
             # a matrix has a record for each pair of its channels
             out['records'] = len(set(rows))
+        places = {parse_dof(dof)[0] for k, dof in enumerate(rows)
+                  if str(obj.known_dim(k) or '').startswith('acceleration')} - {None}
+        out['locations'] = len(places)
     if type(obj).__name__ == 'TimeHistory' and len(obj.abscissa) > 1:
         out['length_s'] = float(obj.abscissa[-1] - obj.abscissa[0])
         try:
@@ -247,10 +251,12 @@ def _in_its_life(record: DerivationRecord, environment: Environment | None
 
 
 def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
-            life: Mapping[tuple[str, str], Mapping[str, Any]] = {}
-            ) -> dict[str, dict[str, list[str]]]:
+            life: Mapping[tuple[str, str], Mapping[str, Any]] = {},
+            chain: Sequence[Mapping[str, Any]] = ()) -> dict[str, dict[str, list[str]]]:
     """{mark: `in`, the names of what carries it, `unknown`, why it cannot be said that
-    nothing else does, and `silent`, the names of what does not say}, from what every step says it
+    nothing else does, `silent`, the names of what does not say, and `unread`, the sources of the
+    event that carry it and that no step read, of this derivation or of the `chain` it rests on,
+    where every step says what it read}, from what every step says it
     read and made and the sources of the event as it was issued, and for simulated data from the
     project (`_simulated`), and from the `life` for a source of another of its events
     (`_in_its_life`). Nothing carries a mark only where every one of them says so."""
@@ -262,11 +268,16 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
     made = next(entry for step in reversed(steps) for entry in step['produced']
                 if entry['name'] == record.specification['name'])
     simulated = _simulated(record, objects)
+    # by the name it has now as well, which is what a derivation of the chain read it under
+    read |= {record.aliases.get(name, name) for name in read}
+    elsewhere = {name for link in chain for step in link['steps'] for name in step['read']}
+    all_say = all(step['reads'] for step in steps)
     out: dict[str, dict[str, list[str]]] = {}
     for mark in MARKS:
         found = simulated if mark == 'simulated' else ()
         held: list[str] = []
         silent: list[str] = []
+        unread: list[str] = []
         unknown = [f'step {k + 1} does not say what it read' for k, step in enumerate(steps)
                    if not step['reads']]
         if not listed:
@@ -286,6 +297,8 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
             said = source['object'] in found or _is(mark, source)
             if said and source['object'] in read:
                 held.append(source['object'])
+            elif said and all_say and source['object'] not in elsewhere:
+                unread.append(source['object'])
             elif said:
                 unknown.append(f'{_said(source["object"])} is a source of the event, and no step says it '
                                'read it')
@@ -300,7 +313,7 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
             if made.get('label') not in (SIM, HARDWARE) and not stated:
                 unknown.append('the specification does not say')
         out[mark] = {'in': list(dict.fromkeys(held)), 'unknown': list(dict.fromkeys(unknown)),
-                     'silent': list(dict.fromkeys(silent))}
+                     'silent': list(dict.fromkeys(silent)), 'unread': list(dict.fromkeys(unread))}
     return out
 
 
@@ -310,6 +323,7 @@ def _data(title: Mapping[str, Any]) -> list[str]:
     lines, absent = [], []
     for mark, words in MARKS.items():
         held, unknown = title['marks'][mark]['in'], title['marks'][mark]['unknown']
+        unread = title['marks'][mark]['unread']
         why = '; '.join(unknown)
         if held:
             lines.append(f'{words} {"is" if mark == "simulated" else "are"} in it: '
@@ -317,6 +331,10 @@ def _data(title: Mapping[str, Any]) -> list[str]:
                          + (f'. Whether more is, is not recorded: {why}' if unknown else ''))
         elif unknown:
             lines.append(f'{words}: not recorded whether any is in it: {why}')
+        elif unread:
+            lines.append(f'{words}: none in it. {", ".join(map(_said, unread))} '
+                         f'{"is a source" if len(unread) == 1 else "are sources"} of the event, '
+                         'and no step read ' + ('it' if len(unread) == 1 else 'them'))
         else:
             absent.append(words[0].lower() + words[1:])
     if absent:
@@ -380,7 +398,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
              for entry in step['reads']}
     life = _in_its_life(record, environment)
-    marks = _marked(record, objects, life)
+    chain = kinds.chain_of(record, objects)
+    marks = _marked(record, objects, life, chain)
     on_event = [{'of': of, 'param': 'origin' if name == 'label' else name,
                  'value': LABEL_WORDS.get(each.get(name), each.get(name)) if name == 'label'
                  else each.get(name), **who}
@@ -420,7 +439,6 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                for k, step in enumerate(steps) for entry in step.get('presets', ())]
     inputs = []
     roles = roles_of(record, record.specification['name']) | _no_data(record)
-    chain = kinds.chain_of(record, objects)
     for name, sha256 in record.inputs().items():
         source, read = life.get((name, sha256), {}), reads[name, sha256]
         said = {**source, **read}
@@ -542,6 +560,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     tailoring = tailoring_of(objects, record) or kinds.tailoring_said(record, objects)
     if tailoring is not None and tailoring['inside'] is not True:
         limits.insert(0, f'{body.prose(tailoring["says"])}.')
+    differences = kinds.known_differences(record, objects, inputs, held.get('kind'))
+    limits[:0] = map(body.prose, differences)
     before = record.supersedes or {}
     if before.get('intact') is False:
         limits.insert(0, f'Started from revision {before["revision"]} when that record was not as '
@@ -569,7 +589,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 for revision in entry['revisions']
                 if revision['record_sha256'] == record.sha256), ''),
             'change': None if objects is None else change_since(objects, record)},
-        'chain': chain, 'tailoring': tailoring, 'lists': sheet_lists.of(record.issued),
+        'chain': chain, 'tailoring': tailoring, 'known_differences': differences,
+        'lists': sheet_lists.of(record.issued),
         'inputs': inputs, 'quality': quality, 'findings': found, 'stages': stages,
         'orders': [{'step': k + 1, 'order': order} for k, order in orders_of(steps)],
         **{key: [{'step': each['step'], 'operation': each['operation'],
@@ -1309,14 +1330,17 @@ def _panels(spec: Any) -> list[dict[str, Any]]:
 
 
 def _between(spec: Any, specified: Mapping[str, Any]) -> dict[str, Any] | None:
-    """How many pairs of a matrix's channels have a cross term, of how many there are, and the
-    least and the most coherence among them; None for one channel or a kind with none."""
+    """How many pairs of a matrix's channels have a cross term, of how many there are and how many
+    are written, and the least and the most coherence among them; None for one channel or a kind
+    with none. A pair written as zero at every line has none."""
     channels = len(_panels(spec)) if isinstance(spec, Psd) else 0
     if channels < 2:
         return None
     pairs = next((each['rows'] for each in specified['tables']
                   if each['title'] == BETWEEN), [])
-    return {'channels': channels, 'pairs': len(pairs), 'of': channels * (channels - 1) // 2,
+    written, pairs = len(pairs), [row for row in pairs if row[2] is None or row[2] > 0.0]
+    return {'channels': channels, 'pairs': len(pairs), 'written': written,
+            'of': channels * (channels - 1) // 2,
             'least': min((row[1] for row in pairs if row[1] is not None), default=None),
             'most': max((row[2] for row in pairs if row[2] is not None), default=None),
             'records': _crossed(spec)}
@@ -1481,6 +1505,11 @@ def _with_plot(page: dict[str, Any], every: Sequence[list[tuple[str, str]]], eve
     first points and says that it goes on in the derivation report, which has it whole
     (`points`)."""
     laid, one = _laid_out(page), len(page['plot']['panels']) == 1
+    if one and laid['plots_left'] and not page['table']['rows']:
+        # a waveform has no table, so its plot is all the page shows of it
+        small = {**page, 'small': True}
+        small['facts'] = _facts_that_fit(small, every)
+        return page if _laid_out(small)['plots_left'] else small
     if not page['table']['rows'] or not page['plot']['panels'] or not (
             one and laid['plots_left'] or _points_left(laid) and not laid['plots_left']):
         return page
@@ -1962,8 +1991,14 @@ def _statistic(held: Mapping[str, Any], most: int = SHEET_TEXTS[0]) -> str:
 def _statistic_by(held: Mapping[str, Any], led: Sequence[dict[str, Any]], most: int) -> str:
     out: list[str] = []
     for k, step in reversed(list(enumerate(led))):
-        if _read_by(step).get('statistic'):
-            out.append(_statistic_of(held, step, most))
+        if name := _read_by(step).get('statistic'):
+            # an envelope of limits says nothing of how each was found
+            under = next((each for each in reversed(led[:k])
+                          if _read_by(each).get('statistic') not in (None, 'envelope')),
+                         None) if name == 'envelope' else None
+            out.append(_statistic_of(held, step, most)
+                       + (f'; over levels found as {_statistic_of(held, under, most)}'
+                          if under else ''))
             break
         if (one := next((each['one_record'] for each in held.get('quality', ())
                          if each['step'] == step['step'] and each.get('one_record')), None)) \
@@ -2267,13 +2302,15 @@ def _between_said(held: Mapping[str, Any], between: Mapping[str, Any], most: int
     made = f'cross terms: {_whole(filled, most)}' if filled else \
         'no step says what the cross terms are'
     if not between['pairs']:
-        return f'{count_of(between["channels"], "channel")}, levels only; {made}'
+        none = 'every cross term zero' if between['written'] else 'levels only'
+        return f'{count_of(between["channels"], "channel")}, {none}; {made}'
     ranged = '' if between['least'] is None else (
         f'; coherence {low_to_high(_numbers(between["least"], 3), _numbers(between["most"], 3))}')
     pairs = f'the {count_of(between["of"], "pair")} of {count_of(between["channels"], "channel")}'
     return (f'The{pairs[3:]} has' if between['of'] == 1 else
             f'{between["pairs"]} of {pairs} {"has" if between["pairs"] == 1 else "have"}'
-            ) + f' a cross term{ranged}; {made}'
+            ) + ' a cross term' + (', the rest zero at every line' * (
+                between['written'] > between['pairs'])) + f'{ranged}; {made}'
 
 
 def _sources(held: Mapping[str, Any]) -> str:
@@ -2350,7 +2387,9 @@ def _marks_said(held: Mapping[str, Any], most: int = SHEET_TEXTS[0]) -> str:
     out = []
     for mark, words in MARKS.items():
         said = ('**in it**' if marks[mark]['in'] else
-                'not recorded' if marks[mark]['unknown'] else 'none')
+                'not recorded' if marks[mark]['unknown'] else
+                f'none read, {len(unread)} listed and not read'
+                if (unread := marks[mark]['unread']) else 'none')
         if mark == 'simulated' and (silent := marks[mark]['silent']):
             named = ', '.join(_name_of(each, SHEET_TEXTS[-1]) for each in silent)
             origin = ('origin not stated for ' + (named if len(named) <= most else
@@ -2462,6 +2501,8 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
             each for each in held['quality']
             if each['step'] in {step['step'] for step in _led_to(held)}])) else []),
         ('Data in it', _marks_said(held, most)),
+        *([('Known differences', body.prose(kinds.differences_said(held)))]
+          if held['known_differences'] else []),
         ('Findings', _findings_said(held)),
         *sheet_lists.fact(held['lists']),
         ('The rest', ('See the derivation report: Derivation of '
@@ -2508,14 +2549,18 @@ def _title_said(title: Mapping[str, Any]) -> str:
 def _caption_said(page: Mapping[str, Any], drawn: int) -> str:
     """The caption under the sheet's first `drawn` plots."""
     title, panels = page['title'], page['plot']['panels']
-    name = _family(title)
     # the tones of a channel are a plot of their own, and not a channel more
     every = sum(not each.get('beside') for each in panels)
     left = f', the first {drawn} of {count_of(every, "channel")}' if drawn < every else \
         ', without the tones beside it' if drawn < len(panels) else ''
+    return _captioned(title) + left + _limits_said(page['plot']['limits'])
+
+
+def _captioned(title: Mapping[str, Any]) -> str:
+    """What a plot of the sheet is of, as its caption has it."""
+    name = _family(title)
     return (f'{name if len(name) <= SHEET_TEXTS[1] else "The specification of this sheet"}, '
-            f'revision {title["revision"]}'
-            + left + _limits_said(page['plot']['limits']))
+            f'revision {title["revision"]}')
 
 
 def _facts_with(page: Mapping[str, Any], laid: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -2654,18 +2699,29 @@ def _named(panels: Sequence[Mapping[str, Any]]) -> str:
     return ', '.join(names)
 
 
+def _on_more_pages(held: Mapping[str, Any], laid: Mapping[str, Any]) -> list[list[dict[str, Any]]]:
+    """The plots of a specification of several channels its sheet's first page has no room for, a
+    list for each page more, so that every control is on the sheet."""
+    left = laid['plots_left'] if len(held['plot']['panels']) > 1 else []
+    return [left[k:k + PLOTS_A_FIGURE] for k in range(0, len(left), PLOTS_A_FIGURE)]
+
+
 def _left_out(held: Mapping[str, Any], laid: Mapping[str, Any]) -> str:
     """What the page has no room for and where that is, '' where it has everything."""
+    pages = len(_on_more_pages(held, laid))
     rows = [(heading, (f'{heading or "the table of its points"}, {len(each)} '
                        f'row{"s" * (len(each) != 1)}'))
             for heading, _columns, each in laid['tables_left']]
     report = [said for heading, said in rows if heading]
-    if laid['plots_left']:
+    if laid['plots_left'] and not pages:
         report.insert(0, ('the plots of ' if laid['plots'] or len(laid['plots_left']) > 1
                           else 'its plot, ') + _named(laid['plots_left']))
     report += [said for heading, said in rows if not heading]
     return ' '.join(filter(None, (
         held['table']['why'],
+        f'On page{"s 2 to" if pages > 1 else ""} {pages + 1} of this sheet: the '
+        f'plot{"s" * (len(laid["plots_left"]) > 1)} of {_named(laid["plots_left"])}.'
+        if pages else '',
         f'In the derivation report: {"; ".join(report)}.' if report else '')))
 
 
@@ -2698,11 +2754,13 @@ def _plot_of(held: Mapping[str, Any], panels: Sequence[Mapping[str, Any]], capti
 
 
 def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`sheet` as a report's blocks, one printed page in all: what the specification is and
+    """`sheet` as a report's blocks, one printed page: what the specification is and
     where it came from, then its plots and its tables. It begins a new page, so it can be handed
-    on alone. Where the page has no room for all of them it says which it left out and where they
-    are; it never cuts a table, a legend or a caption short. What it rests on that has a sentence of
-    its own is on a page after it (`sheet_lists`), and the lines to sign are there."""
+    on alone. Where the page has no room for the plots of all of several channels, the rest are on
+    a second page, or as many more as they take, and the first says so. Of a table it has no room
+    for it says where that is; it never cuts a table, a legend or a caption short. What it rests on
+    that has a sentence of its own is on a page after it (`sheet_lists`), and the lines to sign are
+    there."""
     title, laid = held['title'], _laid_out(held)
     lines = '\n'.join(f'| {name} | {line.replace("|", "\\|")} |'
                       for name, line in _facts_with(held, laid))
@@ -2727,6 +2785,12 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
         out[-1]['sign'] = True
     else:
         out.append({'kind': 'text', 'text': '', 'tables': True, 'exact': True, 'sign': True})
+    pages = _on_more_pages(held, laid)
+    for number, panels in enumerate(pages, 2):
+        out += [{'kind': 'text', 'new_page': True, 'exact': True, 'standing': _standing(title),
+                 'text': f'### {_title_said(title)}, Page {number} of {len(pages) + 1}'},
+                _plot_of(held, panels, f'{_captioned(title)}, page {number} of the sheet'
+                         f'{_limits_said(held["plot"]["limits"])}')]
     return out
 
 
@@ -2761,10 +2825,9 @@ def rest_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     laid = _laid_out(held)
     name = _family(held['title'])
     out: list[dict[str, Any]] = []
-    for k in range(0, len(laid['plots_left']), PLOTS_A_FIGURE):
-        # as many figures as they need, each no more than a page
-        out.append(_plot_of(held, laid['plots_left'][k:k + PLOTS_A_FIGURE],
-                            f'{name}, the channels the sheet has no room for'
+    if laid['plots_left'] and not _on_more_pages(held, laid):
+        out.append(_plot_of(held, laid['plots_left'],
+                            f'{name}, which the sheet has no room for'
                             f'{_limits_said(held["plot"]["limits"])}'))
     if out:
         out.insert(0, {'kind': 'text', 'text': '### Plots Not on the Sheet', 'heads': True,
@@ -2837,7 +2900,7 @@ def _between_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     some more; of many there is a map of them all, the most coherent drawn, and a line to a
     channel. A term that is zero has no phase, so none is drawn or said."""
     between = held['plot']['between']
-    if not between or not between['pairs']:
+    if not between or not between['written']:
         return []
     rows = next(each['rows'] for each in held['specified']['tables'] if each['title'] == BETWEEN)
     columns = next(each['columns'] for each in held['specified']['tables']
@@ -2847,10 +2910,14 @@ def _between_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
              if row[2] is None or row[2] > 0.0]
     drawn = pairs if len(pairs) <= body.PAIRS_DRAWN else sorted(
         pairs, key=lambda each: -(each[1][2] or 0.0))[:body.MOST_COHERENT]
-    said = [f'{count_of(count, "pair")} of channels {"has" if count == 1 else "have"} a cross term']
-    if len(pairs) < count:
-        zero = count - len(pairs)
-        said.append(f'{zero} of them {"is" if zero == 1 else "are"} zero at every line, so '
+    zero = count - len(pairs)
+    said = [f'{count_of(count, "pair")} of channels {"has" if count == 1 else "have"} a cross term'
+            if not zero else f'{len(pairs) or "None"} of the {count_of(count, "pair")} of channels '
+            f'{"has" if len(pairs) < 2 else "have"} a cross term']
+    if zero:
+        said.append(f'{"All" if zero == count > 1 else "The other"}'
+                    f'{f" {zero}" if zero > 1 and pairs else ""} '
+                    f'{"is" if zero == 1 else "are"} zero at every line, so '
                     f'{"it has" if zero == 1 else "they have"} no phase and '
                     f'{"is" if zero == 1 else "are"} not drawn')
     if turning := sum(1 for _k, row in pairs if row[3] is None):
@@ -3464,7 +3531,7 @@ def _derived(read: Read, objects: Mapping[str, Any], within: bool = False) -> li
     held, page, name, record = read
     if held['in_short']:
         return _superseded(held, page)
-    said = {'several': bool((page['plot']['between'] or {}).get('pairs')),
+    said = {'several': bool((page['plot']['between'] or {}).get('written')),
             'appendix': bool(appendix_blocks(page)),
             'system': from_system.blocks(held['lists']['system'], objects)}
     if within:
@@ -3557,6 +3624,8 @@ def specification_blocks(objects: Mapping[str, Any], specification: str | None =
                 *_appendices(in_turn, new_page=True)]
     if specification is not None:
         refuse_stale(objects, specification)
+    from .lab_pages import requirements_block, unissued_blocks
+
     names = [name for name, obj in objects.items() if isinstance(obj, SPECIFICATIONS)
              ] if specification is None else [specification]
     out: list[dict[str, Any]] = []
@@ -3569,12 +3638,9 @@ def specification_blocks(objects: Mapping[str, Any], specification: str | None =
                 f'## {_said(name)}\n\nNot drawn, since it is not to be used. '
                 f'{_said("; ".join(stale))}.')})
             continue
-        said = 'No derivation issued it; it is drawn as the project holds it.'
-        if isinstance(obj, Psd) and not _crossed(obj) and not re.search('[{}]', name):
-            # read when the page is drawn, since it can still be edited
-            said += (f' It covers {{{{{name}.num_records}}}} control channels from '
-                     f'{{{{{name}.min_frequency}}}} to {{{{{name}.max_frequency}}}}.')
-        out += [{'kind': 'text', 'text': f'## {_said(name)}\n\n{said}'},
-                {'kind': 'plot', 'source': name, 'mode': 'curves',
-                 'caption': f'{name}, not issued'}]
+        out += unissued_blocks(name, obj, new_page=bool(out))
+        if specification is not None:
+            # one that was asked for by name is to be run from, so what a laboratory needs besides
+            # its levels goes with it, and says what nobody has settled
+            out.append(requirements_block(name, {}))
     return out

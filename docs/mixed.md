@@ -24,7 +24,7 @@ A run goes through these steps in order:
    them blocks the run until the operator arms past it in their own words.
 2. **Identification.** Random's broadband identification: a noise burst under full level that
    measures how the control channels answer across the band, how well (the coherence), and the
-   delay between the drive and the response. It gives the floor law its plant and each tone its
+   delay between the drive and the response. It gives the floor law its system and each tone its
    feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
    before anything plays at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
@@ -64,7 +64,7 @@ applies the setup and shows the run.
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table
 is shared with every test type. The run controls on the table's
 enabled control rows and drives on its first enabled drive row. Rows are picked by their number, and
@@ -107,7 +107,12 @@ Each part is a row of its table: up to 12 tones and up to 12 narrowbands. A row 
   judged against tolerances widened to that scatter, and its row says so.
 - **On at and off at,** in parts time: when the part ramps in and out. Parts time is 0 when the floor
   has equalized, counts on the station's clock, and stops on a hold. With the automatic ladder, a part
-  whose window opens at or after the schedule's end never plays, and the setup warns of it.
+  whose window opens at or after the schedule's end never plays, and the setup warns of it. The levels
+  before full count too: a run whose tones and narrowbands have all ended is over, so parts that end
+  by a number of seconds shorter than those levels take the run to its end before full level. The
+  setup warns of it, saying how long full level would last, and a run that ends so says it did.
+  A setup made from a specification has no end on its tones: they play to the end of the test, and
+  the time at full level is the specification's.
 
 The service checks every part's motion against the floor's band and keeps two tones at least two
 tracking widths apart through the whole of both motions (two tones that follow one leader are

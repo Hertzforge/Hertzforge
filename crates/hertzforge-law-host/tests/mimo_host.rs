@@ -154,6 +154,7 @@ impl Grid {
             sysid_response: Some(&self.sysid_response),
             sysid_drive: None,
             sysid_noise: Some(&self.sysid_noise),
+            loop_spectra: None,
         }
     }
 }
@@ -592,4 +593,20 @@ fn mimo_handles_move_between_threads() {
         band: BAND,
         df_hz: 1.0,
     };
+}
+
+/// A law file exported without the `random-mimo-spectra` interface, as every file
+/// built before the interface had it was: it loads and runs, does not ask for the
+/// spectra, and is not handed them.
+#[test]
+fn a_law_file_without_the_spectra_export_runs_and_does_not_ask_for_them() {
+    let host = host();
+    for name in [ZERO, MISBEHAVE] {
+        let law = load(&host, name);
+        assert!(!law.manifest().needs.contains(&MimoInput::LoopSpectra));
+    }
+    assert!(load(&host, "hertzforge_law_mimo_pinv")
+        .manifest()
+        .needs
+        .contains(&MimoInput::LoopSpectra));
 }

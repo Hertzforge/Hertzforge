@@ -1,0 +1,194 @@
+{
+ "type": "response",
+ "id": 33,
+ "result": {
+  "views": [
+   {
+    "view": "spectrum",
+    "title": "Kurtosis by frame, 1 outside its band",
+    "x": {
+     "label": "Time",
+     "unit": "s",
+     "scale": "linear"
+    },
+    "y": {
+     "label": "Kurtosis",
+     "unit": null,
+     "scale": "linear"
+    },
+    "series": [
+     {
+      "name": "kurtosis",
+      "role": "measured",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        4
+       ],
+       "values": [
+        0.5,
+        1.5,
+        2.5,
+        3.5
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        4
+       ],
+       "values": [
+        3.0,
+        3.25,
+        4.5,
+        2.75
+       ]
+      }
+     },
+     {
+      "name": "band",
+      "role": "tolerance",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        0.5,
+        3.5
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        2.5,
+        2.5
+       ]
+      },
+      "limit_side": "lower"
+     },
+     {
+      "name": "band, above",
+      "role": "tolerance",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        0.5,
+        3.5
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        3.5,
+        3.5
+       ]
+      },
+      "limit_side": "upper"
+     }
+    ]
+   },
+   {
+    "view": "spectrum",
+    "title": "Tone 1: 1 pass through 1 mode, 0 too fast",
+    "x": {
+     "label": "Time",
+     "unit": "s",
+     "scale": "linear"
+    },
+    "y": {
+     "label": "Frequency",
+     "unit": "Hz",
+     "scale": "log"
+    },
+    "series": [
+     {
+      "name": "Tone 1 sweep",
+      "role": "measured",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        3
+       ],
+       "values": [
+        0.0,
+        30.0,
+        60.0
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        3
+       ],
+       "values": [
+        50.0,
+        100.0,
+        200.0
+       ]
+      }
+     },
+     {
+      "name": "100 Hz, Q 25: half-power band, lower",
+      "role": "tolerance",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        0.0,
+        60.0
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        98.0,
+        98.0
+       ]
+      },
+      "limit_side": "none"
+     },
+     {
+      "name": "100 Hz, Q 25: half-power band, upper",
+      "role": "tolerance",
+      "x": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        0.0,
+        60.0
+       ]
+      },
+      "y": {
+       "dtype": "f64",
+       "shape": [
+        2
+       ],
+       "values": [
+        102.0,
+        102.0
+       ]
+      },
+      "limit_side": "none"
+     }
+    ]
+   }
+  ]
+ }
+}

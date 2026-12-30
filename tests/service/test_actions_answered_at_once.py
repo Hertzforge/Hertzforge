@@ -12,6 +12,7 @@ import time
 
 import numpy as np
 import pytest
+from work import Passed, lines
 
 from hertzforge.core import fem
 from hertzforge.core.geometry import Geometry
@@ -190,56 +191,47 @@ def test_after_the_read_ahead_no_pick_passes_over_a_sets_dofs(tmp_path):
         service.close()
 
 
-@pytest.mark.timing
-def test_a_pick_on_a_model_of_a_million_dofs_is_answered_in_well_under_a_second(tmp_path):
-    # 600 by 600 by 2 nodes: 720,000 nodes, 2,160,000 DOFs in the model's set. Read in
-    # Python string by string, the first pick of the model's modes took 1.8 s and every
-    # pick of the two sets together 0.4 s; behind the project's lock, a pick waited out
-    # whatever held it, a save of a model of 8 GB for minutes. The first pick is made
-    # the moment the project is open, so it waits for what the open reads ahead: counting
-    # the nodes held in fewer than three directions by sorting the DOFs took 0.47 s of it
-    service, connection = _connection(_model(600), tmp_path / 'large.hforge', read_ahead=False)
-    release = threading.Event()
+def test_a_pick_does_the_same_work_on_a_model_of_any_size(tmp_path):
+    """Read in Python string by string, the first pick of the modes of a model of 2,160,000
+    DOFs took 1.8 s, and every pick of its two sets together 0.4 s."""
+    def picked(nodes_along):
+        service, connection = _connection(_model(nodes_along),
+                                          tmp_path / f'{nodes_along}.hforge')
+        try:
+            state = connection.project
+            for name in ('Model Modes', 'Test Modes'):
+                shapes = state.project[name]
+                held, count, parsed = shapes._parsed_kept
+                shapes._parsed_kept = (held, count, tuple(each.view(Passed) for each in parsed))
+            Passed.passes, ran = 0, []
+            for objects in PICKS:
+                ran.append(lines(lambda objects=objects: projects.actions(
+                    state, {'objects': objects, 'records': {}}))[0])
+            return ran, Passed.passes
+        finally:
+            service.close()
 
-    async def picks():
-        took = []
-        for objects in PICKS:
-            started = time.perf_counter()
-            await _ask(connection, objects)
-            took.append(time.perf_counter() - started)
-        async with connection.project_lock:
-            for _ in range(2):
-                service.executor.submit(release.wait)
-            started = time.perf_counter()
-            try:
-                await _ask(connection, ['Model', 'Model Modes'])
-            finally:
-                release.set()
-            took.append(time.perf_counter() - started)
-        return took
-
-    try:
-        took = asyncio.run(picks())
-        print('picks answered in', ', '.join(f'{t * 1000:.0f} ms' for t in took))
-        assert max(took) < 0.2, f'a pick took {max(took):.2f} s'
-    finally:
-        release.set()
-        service.close()
+    picked(4)                              # what a process works out once
+    (few, once), (many, passes) = picked(4), picked(30)
+    # what the drawing of so small a model asks differs by a few lines; its DOFs are 56 times as many
+    assert all(b < 1.05 * a for a, b in zip(few, many, strict=True)), (few, many)
+    # NumPy reads the DOFs once, in four calls, in each of the three picks that hold the model's
+    # modes: whether they move its solids
+    assert once == passes <= 3 * 4, f'the picks passed over the DOFs {passes} times'
 
 
-@pytest.mark.timing
-def test_a_models_dofs_are_read_as_bytes_several_times_faster_than_by_the_expression():
-    # the open parses every DOF of a model's set to check it against its geometry, and a
-    # set of 17 million took 13 s by the regular expression; read as bytes, 2 s. Timed
-    # against each other on the same strings, so a slower machine does not fail it
-    from hertzforge import deform
+def test_the_read_ahead_does_no_python_work_for_each_dof():
+    """The first pick waits for it. Sorting the DOFs to count the nodes held in fewer than
+    three directions took 0.47 s of a model of 2,160,000."""
+    from hertzforge.core import correlate
 
-    dofs = [f'{node}{axis}' for node in range(1, 400_001) for axis in ('X+', 'Y+', 'Z+')]
-    started = time.perf_counter()
-    deform.parse_dofs(dofs)
-    fast = time.perf_counter() - started
-    started = time.perf_counter()
-    deform.parse_dofs([*dofs[:-1], ' ' + dofs[-1]])
-    slow = time.perf_counter() - started
-    print(f'read as bytes {fast:.2f} s, by the expression {slow:.2f} s')
-    assert 3 * fast < slow, (fast, slow)
+    def read(nodes_along):
+        state = projects.OpenProject.__new__(projects.OpenProject)
+        state.project = _model(nodes_along)
+        return lines(lambda: projects.read_ahead(state))[0]
+
+    assert read(4) == read(30)
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ('unique', 'sort', 'argsort', 'lexsort'):
+            patch.delattr(np, name)
+        assert correlate._fewer_than_three(np.repeat(np.arange(1, 5), 3), np.tile(range(3), 4)) == 0

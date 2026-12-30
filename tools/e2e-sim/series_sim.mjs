@@ -47,10 +47,11 @@ import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { freePort } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -76,18 +77,6 @@ const stopAll = () => {
 };
 process.on('exit', stopAll);
 process.on('SIGINT', () => process.exit(130));
-
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const s = net.createServer();
-		s.unref();
-		s.on('error', reject);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => resolve(port));
-		});
-	});
-}
 
 function start(name, cmd, argv, opts = {}) {
 	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
@@ -714,13 +703,20 @@ try {
 	await a.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
 	await tid(a, 'palette-input').fill('New Project');
 	await tid(a, 'palette-row-act:new-project').click();
+	// The series' runs were read into this project and nobody saved it: the app asks first.
+	await until(a, 'the question about the unsaved project', (p) => tid(p, 'ask').isVisible(), 10_000);
+	check('New Project asks before it lets unsaved changes go', /has unsaved changes\. Discard them\?/.test(await text(a, 'ask-text')), await text(a, 'ask-text'));
+	await tid(a, 'ask-ok').click();
+	await until(a, 'the question answered', async (p) => (await tid(p, 'ask').count()) === 0, 10_000);
 	await until(a, 'a project', async (p) => (await attr(p, 'setup-save', 'aria-disabled')) === 'false', 30_000);
 	await tid(a, 'setup-save').click();
 	await fill(tid(a, 'setup-save-name'), 'Bracket Life A');
 	await tid(a, 'setup-save-go').click();
 	await until(a, 'the setup saved', async (p) => (await text(p, 'setup-origin')).includes('Bracket Life A'), 30_000);
-	await tid(a, 'proceed-to-run').click();
+	// The service still holds the series' setup, and Proceed to Run does not replace another's.
+	await tid(a, 'act-apply').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await tid(a, 'proceed-to-run').click();
 	await tid(a, 'act-start').click();
 	await until(a, 'the prediction', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'mimo-predict', 'data-phase')) === 'awaiting_review', 120_000);
 	await tid(a, 'predict-engage-go').click();

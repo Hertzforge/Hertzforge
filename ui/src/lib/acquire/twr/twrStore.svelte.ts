@@ -45,7 +45,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
-import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { errorCount, mergeErrors, type FieldErrors, heldStatus, type HeldKey } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 import type { AcquireState } from '../store.svelte';
@@ -156,7 +156,7 @@ export class TwrStore {
 
 	// ---- the operator's draft --------------------------------------------------------------
 	setup = $state<TwrDraft>(defaultTwrSetup());
-	section = $state<TwrSetupSection>('reference');
+	section = $state<TwrSetupSection>('station');
 	/** Where the operator is: the setup, or the run. */
 	step = $state<'setup' | 'run'>('setup');
 
@@ -190,7 +190,7 @@ export class TwrStore {
 	recordBusy = $state<number | null>(null);
 	log = $state.raw<LogEntry[]>([]);
 	/** The setup this screen applied: the run it made and the setup's key. */
-	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	held = $state.raw<HeldKey | null>(null);
 
 	/** A run started from a stored model: what is entered, what the service said, and its verbs. */
 	readonly model: StoredModel;
@@ -386,9 +386,7 @@ export class TwrStore {
 	get setupStatus(): SetupStatus {
 		const s = this.status;
 		if (!s || s.state === 'unconfigured') return 'none';
-		const held = this.held;
-		if (!held || held.runId !== s.run_id) return 'unread';
-		return held.key === this.key ? 'applied' : 'changed';
+		return heldStatus(this.held, s.run_id, this.key, this.acq.tableRevision);
 	}
 
 	/** Why Apply and Start wait, in words, or null. */
@@ -630,6 +628,8 @@ export class TwrStore {
 
 	/** The run's play rows and log from the start, after a new run or a reconnection. */
 	async loadPlays(runId: string | null): Promise<void> {
+		// Another run's rows never stay: a play row is keyed by its index within its own run.
+		if (runId !== this.playsRun) this.plays = [];
 		this.playsRun = runId;
 		this.record = null;
 		if (!runId) {
@@ -698,7 +698,7 @@ export class TwrStore {
 	adoptServed(): boolean {
 		const c = this.served?.config;
 		if (!c || this.locked) return false;
-		this.setup = fromTwrConfig(c, this.setup.facts);
+		this.setup = fromTwrConfig(c, this.setup.facts, this.setup.reference);
 		return true;
 	}
 
@@ -805,12 +805,15 @@ export class TwrStore {
 	// The run
 
 	private setHeld(h: { runId: string | null; key: string } | null) {
-		this.held = h;
-		write(this.localStore, HELD_KEY, h ? JSON.stringify(h) : null);
+		const held = h && { ...h, table: this.acq.tableRevision };
+		this.held = held;
+		write(this.localStore, HELD_KEY, held ? JSON.stringify(held) : null);
 	}
 
 	/** Send the setup. A table with edits is applied first, since the run uses its rows. */
 	async apply(): Promise<boolean> {
+		if (!this.actions.apply.enabled) return false;
+		if (this.acq.standNow) await this.acq.standNow('twr');
 		return this.actions.apply.enabled && this.send();
 	}
 
@@ -839,7 +842,6 @@ export class TwrStore {
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPlays(res.state.run_id);
 		void this.readServed();
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
 		return true;
 	}
 

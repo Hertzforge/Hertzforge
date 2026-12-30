@@ -112,7 +112,6 @@ export interface MimoIdentification {
 export interface MimoControl {
 	frf?: 'hold' | 'update';
 	/** Under update, the weight of each loop's estimate (above 0, at most 1; default 0.5). */
-	frf_blend?: number;
 	/** Per-loop rise and fall caps on each drive's PSD, dB (defaults 3.5 and 6). */
 	cap_up_db?: number;
 	cap_down_db?: number;
@@ -579,15 +578,32 @@ export interface MimoModelLedgerEntry {
 	decided?: ModelDecided | null;
 }
 
+/** A third-octave band a check could not judge. */
+export interface ModelBandNotJudged {
+	center_hz: number;
+	/** What it read, and what noise alone reads there. */
+	value: number;
+	noise: number;
+	/** Of every gauge together; not, only of the `gauges` named, by the model's channels. */
+	whole: boolean;
+	gauges?: number[];
+	/** The model's resonances in it, where the whole check is not judged for them. */
+	modes?: number[];
+}
+
 /** The number a verdict was decided on, the one to show beside it: the larger of the worst
  * third-octave band of the whole (`channel` null) and the worst gauge's. By `resonance`, one came or
  * went, which reads changed at any value; by `gauge_not_judged`, a value under the lower gate reads
- * drifted. Null when nothing was read. */
+ * drifted; by `resonance_moved`, one moved (`resonance`), so such a value reads drifted too. Null when nothing was read. */
 export interface ModelDecided {
-	by: 'value' | 'resonance' | 'gauge_not_judged';
+	by: 'value' | 'resonance' | 'gauge_not_judged' | 'resonance_moved';
 	value: number;
 	center_hz: number;
 	channel: number | null;
+	/** The resonance that moved the most, when that decided. */
+	resonance?: { mode: number; f_before_hz: number; f_after_hz: number; shift_percent: number } | null;
+	/** The bands that were set aside, as the reading names them. */
+	bands_not_judged?: ModelBandNotJudged[];
 }
 
 /** A hold no person has answered: why that check held, the run it held and the folder that run had
@@ -638,6 +654,12 @@ export interface MimoModelModeAnswer {
 	refusal: { reason: string | null; message: string } | null;
 }
 
+/** The levels where the response jumped in the climb that made a model, and how its closing survey read. */
+export interface ModelClimb {
+	abrupt: { level: number | null; asked_db: number; from_ceiling_db: number; reasons: string[] }[];
+	closing: { state: 'unchanged' | 'not_back' | 'different' | 'not_judged'; /** Over the upper gate by its size. */ changed: boolean } | null;
+}
+
 /** What a stored model is, and what a load of it would answer now. */
 export interface MimoModelPreview {
 	path: string;
@@ -651,6 +673,7 @@ export interface MimoModelPreview {
 	df_hz: number;
 	levels: { overall_db: number | null; seconds: number }[];
 	level: MimoModelStatus['level'];
+	climb?: ModelClimb | null;
 	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; /** The channel table is not the one the run was configured on any more. */ table_changed?: true; lines: MimoModelStatus['lines'] | null } | null;
@@ -703,6 +726,8 @@ export interface MimoModelReading {
 	worst_gauge?: { channel: number; center_hz: number; value: number };
 	/** Gauges judged on under half of the lines, by the model's channels. */
 	gauges_not_judged?: number[];
+	/** Bands over the lower gate that noise alone could make so: set aside, and the verdict is of the others. */
+	bands_not_judged?: ModelBandNotJudged[];
 	resonance_shifts: {
 		mode: number;
 		f_before_hz: number;
@@ -850,7 +875,9 @@ export interface MimoModelStatus {
 	source: DataSource;
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
-	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null };
+	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null; /** The level a check compares with; absent from a service that does not say. */ checked?: number };
+	/** What the climb that made it met; null for a model no climb made. */
+	climb?: ModelClimb | null;
 	/** Where this test asks for more than the model was measured at. */
 	outside: {
 		band_hz: { asked: [number, number]; measured: [number, number] } | null;
@@ -910,7 +937,11 @@ export interface MimoModelEvent {
 /** Which test a law is for: single-output Random, MIMO Random, classical shock, SRS shock, Sine, TWR, MIMO Shock or MIMO Sine. */
 export type LawWorld = 'single' | 'mimo' | 'shock_classical' | 'shock_srs' | 'sine' | 'twr' | 'shock_mimo' | 'sine_mimo' | 'twr_mimo';
 
-export type LawParam = { key: string; label: string; help: string } & (
+/**
+ * `applies_with`: the parameter does something only with that choice of the test's own
+ * (`frf_update`: the FRF is updated during the run); absent, it always applies.
+ */
+export type LawParam = { key: string; label: string; help: string; applies_with?: 'frf_update' } & (
 	| { kind: 'number' | 'per_channel'; unit: string; min: number; max: number; step: number; default: number }
 	| { kind: 'integer'; unit: string; min: number; max: number; step: number; default: number }
 	| { kind: 'toggle'; default: boolean }
@@ -941,7 +972,7 @@ export interface LawEntry {
 	params: LawParam[];
 	diagnostics: { key: string; label: string; unit: string; help: string; layout: LawDiagnosticLayout | null }[];
 	shapes: MimoShape[] | null;
-	needs: ('last_drive' | 'response_drive_csd' | 'sysid_response' | 'sysid_drive' | 'sysid_noise')[] | null;
+	needs: ('last_drive' | 'response_drive_csd' | 'loop_spectra' | 'sysid_response' | 'sysid_drive' | 'sysid_noise')[] | null;
 	/** A Sine law's live parameters (the keys `sine.adjust` takes); only a Sine law's entry has it. */
 	live?: string[];
 }

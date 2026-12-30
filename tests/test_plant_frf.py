@@ -29,6 +29,7 @@ from hertzforge.core.plant import (
     FrfPlant,
     ModalPlant,
     frf_plant,
+    modal_plant,
 )
 from hertzforge.io.run_convert import rows_from_channel_table
 from hertzforge.units import si_factor
@@ -258,7 +259,7 @@ def _changed(index, value):
     (lambda: _joined(_frfs(pairs=PAIRS[::2]),
                      _frfs(pairs=PAIRS[1::2], units=('m/s^2', 'V'))), {'force_per_volt': None},
      'a force at 1X, a voltage at 4Y.*not both'),
-    (_frfs, {'force_per_volt': None}, 'per unit force, so the plant needs the force'),
+    (_frfs, {'force_per_volt': None}, 'per unit force, so the structure needs the force'),
     (_frfs, {'force_per_volt': (1.0, 2.0, 3.0)}, 'one for each of the 2 drives'),
     (lambda: _changed((2, 7), np.nan), {}, r'record 3 \(3X\+ / 1X\+\) is not finite at 224 Hz'),
     (lambda: _changed((1, 0), np.inf), {}, r'record 2 \(2X\+ / 4Y\+\) is not finite at 0 Hz'),
@@ -282,10 +283,25 @@ def test_frfs_the_plant_cannot_be_built_from_are_refused_by_their_cause(frf, set
         _plant(frf(), **settings)
 
 
+@pytest.mark.parametrize('quantity, unit', [('voltage', 'V'), ('force', 'lbf')])
+def test_a_reference_row_is_an_output_of_neither_plant(quantity, unit):
+    """A drive read back is answered by the simulator itself. The FRF plant asked the FRFs for
+    a voltage at 1X, and refused a table the modal plant takes."""
+    table = _table(role=['response', 'response', 'reference', 'monitor', 'monitor'],
+                   channel_type=['acceleration', 'acceleration', quantity, '', ''],
+                   unit=['g', 'm/s^2', unit, 'V', 'V'])
+    modal = modal_plant(_shapes(), table, force_per_volt=PER_VOLT, force_unit='lbf',
+                        maximum_frequency=2000.0)
+    played = _plant(table=table)
+    assert [row.dof for row in played.outputs] == ['2X+', '3X-']
+    assert played.outputs == modal.outputs
+    assert np.array_equal(played.matrix, _plant().matrix[:, :2])
+
+
 def test_the_tables_own_refusals_are_the_modal_plants():
     with pytest.raises(ValueError, match='no enabled Drive row'):
         _plant(table=_table(drives=()))
-    with pytest.raises(ValueError, match='channel 1 has no type, so the plant cannot tell '
+    with pytest.raises(ValueError, match='channel 1 has no type, so the structure cannot tell '
                                          'what it reads; set its type$'):
         _plant(table=_table(channel_type=['', 'acceleration', 'force', '', ''],
                             unit=['', 'm/s^2', 'lbf', 'V', 'V']))
@@ -420,10 +436,10 @@ def test_the_project_builds_either_plant_and_refuses_the_other_ones_settings():
     assert list(project) == ['Modes', 'Measured', 'Channels'], 'no plant is kept in the project'
     for setting in ({'modes': [1]}, {'maximum_frequency': 500.0}, {'rigid_frequency': 2.0},
                     {'band_hz': 900.0}):
-        with pytest.raises(ValueError, match=f'a plant from FRFs takes no {next(iter(setting))}'):
+        with pytest.raises(ValueError, match=f'a structure from FRFs takes no {next(iter(setting))}'):
             project.simulation_plant('Measured', 'Channels', force_per_volt=1.0, **setting)
     for setting in ({'records': [0]}, {'block_frames': 64}):
-        with pytest.raises(ValueError, match=f'a plant from modes takes no {next(iter(setting))}'):
+        with pytest.raises(ValueError, match=f'a structure from modes takes no {next(iter(setting))}'):
             project.simulation_plant('Modes', 'Channels', force_per_volt=1.0, **setting)
     with pytest.raises(TypeError, match="'Channels' is not a shape set or FRFs"):
         project.simulation_plant('Channels', 'Channels', force_per_volt=1.0)

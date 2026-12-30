@@ -94,6 +94,7 @@ from numpy.typing import ArrayLike
 
 from .ranges import hertz, lasting
 from .specify_findings import SpecifyFinding
+from .time_mask import runs_of
 from .wording import agreeing, count_of
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -159,11 +160,6 @@ def _good(history: TimeHistory, valid: ArrayLike | None) -> np.ndarray:
     return good & (marks if marks.ndim == 1 else np.all(marks, axis=0))
 
 
-def _runs(good: np.ndarray) -> list[tuple[int, int]]:
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], good.view(np.int8), [0]))))
-    return [(int(a), int(b)) for a, b in edges.reshape(-1, 2)]
-
-
 def _span(history: TimeHistory, first: int, stop: int) -> SegmentSpan:
     return SegmentSpan(first, stop, float(history.abscissa[first]),
                        float(history.abscissa[stop - 1]))
@@ -201,7 +197,7 @@ def valid_segments(history: TimeHistory, valid: ArrayLike | None,
     shortest = float(min_duration)
     if not (np.isfinite(shortest) and shortest > 0.0):
         raise ValueError('the shortest segment is a positive time')
-    return [_span(history, a, b) for a, b in _runs(_good(history, valid))
+    return [_span(history, a, b) for a, b in runs_of(_good(history, valid))
             if b - a > 1 and (b - a - 1) >= shortest * rate * (1.0 - 1e-9)]
 
 
@@ -398,7 +394,7 @@ def _distances(history: TimeHistory, segments: Sequence[SegmentSpan],
         return np.asarray(rows)[:, 1:], frames
 
     whole, total = np.zeros(1), 0
-    for first, stop in _runs(good):
+    for first, stop in runs_of(good):
         if stop - first >= frame:
             power, frames = psd(first, stop)
             whole, total = whole + frames * power, total + frames
@@ -771,6 +767,50 @@ def ends_findings(waveform: Any, name: str = '') -> list[SpecifyFinding]:
                f'first and last value are within {ENDS_AT_REST:g} of its peak.')]
 
 
+#: how much of its peak or its rms, about the mean, a waveform may lose or gain by its conditioning
+#: before that is a finding, the project's own: half of the 10 % a replication test is usually held to
+LEVEL_KEPT = 0.05
+
+
+def level_changes(channels: Sequence[Any], measured: ArrayLike, played: ArrayLike
+                  ) -> list[dict[str, Any]]:
+    """What conditioning did to the level of each channel: its peak and rms about the mean over
+    the part kept, as measured and as played, a row of samples a channel, in SI. The mean is taken out
+    of both, so that an offset removed is no level lost."""
+    out = []
+    for dof, was, now in zip(channels, np.asarray(measured), np.asarray(played), strict=True):
+        row: dict[str, Any] = {'channel': str(dof)}
+        for when, x in (('before', np.real(was)), ('after', np.real(now))):
+            x = x - x.mean()
+            row[f'peak_{when}'] = float(np.max(np.abs(x)))
+            row[f'rms_{when}'] = float(np.sqrt(np.mean(x ** 2)))
+        out.append(row)
+    return out
+
+
+def level_findings(changes: Sequence[Mapping[str, Any]], name: str = '', scale: float = 1.0
+                   ) -> list[SpecifyFinding]:
+    """A finding for each channel whose peak or rms conditioning moved by more than `LEVEL_KEPT`,
+    beside the `scale` a person gave it, which is a finding of its own."""
+    out = []
+    for k, each in enumerate(changes):
+        moved = {what: each[f'{what}_after'] / (each[f'{what}_before'] * scale) - 1.0
+                 for what in ('peak', 'rms') if each[f'{what}_before'] > 0.0}
+        if not any(abs(by) > LEVEL_KEPT for by in moved.values()):
+            continue
+        said = ', and '.join(
+            f'its {what} is {each[f"{what}_after"]:.4g} m/s², {abs(by) * 100.0:.3g} % '
+            f'{"over" if by > 0.0 else "under"} the {each[f"{what}_before"] * scale:.4g} m/s² '
+            f'{"measured" if scale == 1.0 else "measured and scaled"}'
+            for what, by in moved.items())
+        out.append(SpecifyFinding.of(
+            'level_conditioned', record_name=name, channel=k, channel_name=each['channel'],
+            measured=each['peak_after'], unit='m/s²', measure='at the peak once conditioned',
+            limit=each['peak_before'] * scale, facts=dict(each),
+            effect=f'About the mean, {said}. The test plays the waveform as conditioned.'))
+    return out
+
+
 def _rested(history: TimeHistory
             ) -> tuple[TimeHistory, list[tuple[float, float]], list[list[float]]]:
     """The record at rest at both ends, with each channel's a and b and
@@ -1098,7 +1138,7 @@ def replication_reference(
     if segment is None:
         found = valid_segments(together, good, min_duration)
         if not found:
-            longest = max((b - a - 1 for a, b in _runs(good)), default=0)
+            longest = max((b - a - 1 for a, b in runs_of(good)), default=0)
             raise ValueError(
                 f'no unbroken stretch good on every channel lasts '
                 f'{lasting(float(min_duration))}; the longest is '

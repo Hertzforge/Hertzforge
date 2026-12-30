@@ -273,8 +273,7 @@ const ZONE_FILL = {warning: 'rgba(210, 193, 78, 0.16)',
 const h1 = document.createElement('h1');
 h1.textContent = DATA.title; root.appendChild(h1);
 /* the classification marking: one value, two banners. Blank means
-   unmarked and draws nothing — edit mode replaces these with the
-   editable pair, blank included, so the marking stays reachable. */
+   unmarked and draws nothing. */
 function markingStrips(build) {
   HOST.querySelectorAll('.marking').forEach(e => e.remove());
   BODY.classList.remove('marked');
@@ -290,10 +289,6 @@ function markingStrips(build) {
   }
   return strips;
 }
-// in both modes: the editor's page used to build its own strips with a
-// text box in each, and losing that chrome (2026-09-08) lost the strips
-// with it — the marking is typed in the pane now, and the page shows it
-// the way the export will
 if (DATA.marking)
   markingStrips(true).forEach(s => s.textContent = DATA.marking);
 // every viewer registers its draw here, so a theme flip repaints the
@@ -767,8 +762,7 @@ function curveMarks(g, curve, xs, index, px, py) {
 function plotBlock(block, into) {
   /* `into`: a cell of a grid figure to draw in, rather than a section
      of the page's own — the same figure, smaller, with the pan/zoom
-     hint left to the grid's caption (a cell is not a section: edit
-     mode maps sections to blocks by position) */
+     hint left to the grid's caption */
   const s = into || document.createElement('section');
   if (!into) root.appendChild(s);
   const canvas = document.createElement('canvas'); s.appendChild(canvas);
@@ -1047,7 +1041,7 @@ function plotBlock(block, into) {
       });
     }
     /* the zones a response must not be in, shaded behind everything:
-       warm between warning and abort, hot past abort, read the same way
+       warm between alarm and abort, hot past abort, read the same way
        above the target and below it. A null edge is the edge of the
        plot — the zone past abort has no far side. */
     if (block.channels) {
@@ -2277,9 +2271,7 @@ function stageBlock(block) {
     g.globalAlpha = 0.85;
     /* one list of (station, name) whichever payload this stage
        carries: per-run for curves, per-row for the scalogram's sheet
-       — the sheet has no runs, and reaching for them here is what
-       crashed the whole edit chrome (Brandon, 2026-08-29: the
-       report drew but every control and the Hz labels were gone) */
+       — the sheet has no runs */
     const nameRows = [];
     if (block.sheet) {
       block.sheet.stations.forEach((station, k) => {
@@ -2439,16 +2431,6 @@ DATA.blocks.forEach(block => {
   if (block.kind === 'text') {
     const s = section(null); const d = document.createElement('div');
     d.className = 'text'; d.innerHTML = block.html; s.appendChild(d);
-  } else if (block.kind === 'unbound') {
-    const s = section(null); s.className = 'unbound';
-    // an 'empty' block is bound fine — its objects just hold nothing
-    // to draw (say, an FRF with no drive-point records); telling the
-    // user to pick a source would send them chasing the wrong thing
-    s.textContent = block.empty
-      ? 'Empty ' + block.was + ' block — the bound objects have no '
-        + 'matching data to draw (for a drive point plot, the FRF '
-        + 'needs a response measured at the excitation DOF).'
-      : 'Unbound ' + block.was + ' block — pick a source to fill it in.';
   } else if (block.kind === 'image') {
     const s = section(block);
     const img = document.createElement('img');
@@ -2537,9 +2519,7 @@ function columnParts(columns, rows) {
    exported file, open in a browser, uses the browser's clipboard, with
    the blob handed over as a promise because Safari wants the item built
    inside the click. A grid figure is a canvas per cell and each cell
-   copies on its own; the headings are text the canvases do not hold.
-   The click stays on the button: in edit mode a click on a section
-   selects the block, and copying a figure is not choosing it. */
+   copies on its own; the headings are text the canvases do not hold. */
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"'
   + ' stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>'
   + '<path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'

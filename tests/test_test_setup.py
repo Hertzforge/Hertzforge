@@ -48,6 +48,19 @@ def test_a_setup_reads_back_whole_alone_and_in_a_project(tmp_path):
     assert held.configure == ('random.configure', {'config': CONFIG})
 
 
+def test_a_setup_keeps_what_its_reference_is_called_and_one_without_says_nothing(tmp_path):
+    for held, kept in ((_setup(module='twr', reference_name='Truck Ride'), 'Truck Ride'), (_setup(), '')):
+        native.save(held, tmp_path / 'one')
+        with h5py.File(tmp_path / 'one.hforge') as f:
+            names: list[str] = []
+            f.visit(names.append)
+            assert any(each.endswith('reference_name') for each in names) == bool(kept)
+        read = native.load(tmp_path / 'one.hforge')
+        assert read == held and read.reference_name == kept
+        assert read.as_dict().get('reference_name', '') == kept
+        assert TestSetup.from_dict(read.as_dict()) == held
+
+
 def test_only_a_file_holding_a_setup_is_stamped_4(tmp_path):
     project = Project('plain')
     project.add('Table', ChannelTable({'channel': [1], 'node': ['1'], 'direction': ['X+'],

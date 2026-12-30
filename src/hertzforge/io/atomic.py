@@ -33,6 +33,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from typing import Any
 
 #: up to what size a file is told apart by its content as well as its size and
 #: time: the size a project's arrays are mapped from rather than read, past
@@ -46,6 +47,11 @@ OTHER_HOST_S = 24 * 3600.0
 
 #: how long a save waits for another program's check and rename of the same file
 LOCK_WAIT_S = 30.0
+
+#: how long a step waits for a file that another program has open. Windows neither replaces nor
+#: opens such a file, and a virus scanner, an indexer or another window reading it is soon done.
+#: Other systems do both at any time, so a refusal there is one of rights, and is told at once
+OPEN_WAIT_S = 2.0 if os.name == 'nt' else 0.0
 
 #: the longest file name, in bytes, a partial file's name repeats whole
 _NAME_BYTES = 180
@@ -132,9 +138,16 @@ def key_of(path: str | os.PathLike) -> str:
         if composes:
             name = unicodedata.normalize('NFD', name)
         if folds:
-            name = name.casefold()
+            name = _folded(name)
         out.append(unicodedata.normalize('NFC', name) if composes else name)
-    return os.path.normcase(drive + os.sep + os.sep.join(out))
+    # the drive alone: each name is in one letter case already where its folder takes two for one
+    return os.path.normcase(drive) + os.sep + os.sep.join(out)
+
+
+def _folded(name: str) -> str:
+    """`name` in the one letter case that stands for all of them. Windows changes case a letter at
+    a time, so there `ß` and `ss` are two names, which `casefold` would make one."""
+    return os.path.normcase(name) if os.name == 'nt' else name.casefold()
 
 
 def _other_case(name: str) -> str:
@@ -170,12 +183,12 @@ def _is_one(there: str, other: str, usual: bool) -> bool:
 def held(path: str | os.PathLike) -> Held | None:
     """The file at `path` as it is now; None where there is no file."""
     try:
-        found = os.stat(path)
+        found = once_free(os.stat, path)
         if not stat.S_ISREG(found.st_mode):
             return None
         said = ''
         if found.st_size <= HASHED_TO_BYTES:
-            with open(path, 'rb') as f:
+            with once_free(open, path, 'rb') as f:
                 said = hashlib.file_digest(f, 'sha256').hexdigest()
         return Held(found.st_size, found.st_mtime_ns, said)
     except FileNotFoundError:
@@ -239,15 +252,44 @@ def _locked(file: int) -> bool:
     return True
 
 
+def once_free[T](call: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """`call(*args, **kwargs)`, asked again for up to `OPEN_WAIT_S` while the system refuses it.
+
+    For each read and rename of a file that another process may be replacing or reading at that
+    moment. What is refused still is the PermissionError of the last try, since a file held open
+    and one this user has no right to are refused alike. A missing file is told at once."""
+    until = time.monotonic() + OPEN_WAIT_S
+    while True:
+        try:
+            return call(*args, **kwargs)
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+        time.sleep(0.01)
+
+
+def _opened(lock: str) -> int:
+    """The lock file at `lock` open, made where there is none, and open only to read where it is
+    another user's. One that another process is removing is there and refused at one moment and gone
+    at the next, so a refusal is asked about again, once at least and for up to `OPEN_WAIT_S`. What
+    is refused still, as in a folder not to write in, is a PermissionError."""
+    until, again = time.monotonic() + OPEN_WAIT_S, False
+    while True:
+        try:
+            return os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
+        except PermissionError:
+            with contextlib.suppress(PermissionError, FileNotFoundError):
+                return os.open(lock, os.O_RDONLY)
+            if again and time.monotonic() >= until:
+                raise
+        again = True
+        time.sleep(0.01)
+
+
 def _taken(lock: str) -> int | None:
     """The lock file at `lock` opened and held by this process; None while another holds it. One
     that was removed while it was being taken is no lock any more, and is left."""
-    try:
-        file = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
-    except PermissionError:                            # another user's, or one about to go
-        if not os.path.exists(lock):
-            raise
-        file = os.open(lock, os.O_RDONLY)
+    file = _opened(lock)
     try:
         if _locked(file) and os.path.samestat(os.fstat(file), os.stat(lock)):
             return file
@@ -279,7 +321,10 @@ def only_here(path: str) -> Iterator[None]:
     while (file := _taken(lock)) is None:
         if time.monotonic() >= until:
             process = ''
-            with contextlib.suppress(OSError, ValueError), open(lock, encoding='ascii') as held_by:
+            # the number's own bytes and no more: Windows refuses a read that reaches the byte
+            # `_locked` holds, and a buffered one asks for thousands
+            with contextlib.suppress(OSError, ValueError), \
+                    open(lock, 'rb', buffering=0) as held_by:
                 process = str(int(held_by.read(16)))
             raise FileBusy(path, process)
         time.sleep(0.01)
@@ -309,11 +354,13 @@ def _begins(name: str) -> str:
     return f'.{name[:40]}~{hashlib.sha256(os.fsencode(name)).hexdigest()[:12]}.'
 
 
-def _running(process: int) -> bool:
+def running(process: int) -> bool:
+    """Whether the process of this number runs on this computer. One that cannot be asked, as
+    another user's, is taken to run."""
+    if process == os.getpid():
+        return True
     if os.name == 'nt':
-        # there a signal of 0 is no question, and a file being written cannot be
-        # removed: `clean` finds out by trying
-        return False
+        return _running_on_windows(process)
     try:
         os.kill(process, 0)
     except ProcessLookupError:
@@ -321,6 +368,27 @@ def _running(process: int) -> bool:
     except (OSError, OverflowError):
         return True
     return True
+
+
+def _running_on_windows(process: int) -> bool:
+    """Whether a process is running, asked of Windows itself: there `os.kill(process, 0)` does
+    not ask, it ends the process."""
+    if process >= 2**32:                               # no process there has such a number
+        return False
+    import ctypes
+
+    kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel.OpenProcess(0x1000, False, process)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        # no such process, or one this user may not ask about (ERROR_ACCESS_DENIED), left alone
+        return kernel.GetLastError() == 5
+    try:
+        code = ctypes.c_ulong()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def clean(path: str | os.PathLike, ended: bool = False) -> list[str]:
@@ -357,7 +425,7 @@ def clean(path: str | os.PathLike, ended: bool = False) -> list[str]:
             elif host not in (None, _HOST):
                 if time.time() - state.st_mtime < OTHER_HOST_S:
                     continue
-            elif process != os.getpid() and _running(process):
+            elif process != os.getpid() and running(process):
                 continue
             os.remove(where)
         except OSError:
@@ -459,7 +527,7 @@ def replacing(path: str | os.PathLike,
             with only_here(path):
                 if before is not None:
                     before(partial)
-                os.replace(partial, path)
+                once_free(os.replace, partial, path)
             _folder_flushed(folder)
         finally:
             with contextlib.suppress(FileNotFoundError):

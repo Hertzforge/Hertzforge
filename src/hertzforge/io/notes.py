@@ -17,3 +17,20 @@ from __future__ import annotations
 class ImportNote(UserWarning):
     """A reader's note about a file it imported: what it read differently
     from how the file wrote it, and why."""
+
+
+class RoutineNote(ImportNote):
+    """A note that nothing is wrong: how a value was read where the file leaves one reading of it,
+    such as times printed to so few digits that they sit a hair off an even step. A script sees it
+    as any other; the app says it after what a person has to look at."""
+
+
+class Routine(str):
+    """The text of a `RoutineNote`, in a list of a reader's notes."""
+
+    __slots__ = ()
+
+
+def noted(name: str, note: str) -> ImportNote:
+    """The warning that gives a note of the file `name`."""
+    return (RoutineNote if isinstance(note, Routine) else ImportNote)(f'{name}: {note}')

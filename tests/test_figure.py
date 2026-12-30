@@ -5,11 +5,11 @@ Two tests draw real pictures when Chrome is on the machine."""
 from __future__ import annotations
 
 import base64
-import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
+from pictures import png_size
 
 import hertzforge
 from hertzforge.__main__ import main
@@ -44,12 +44,6 @@ def _page_figure(page: str) -> dict:
     start = page.index('>', start) + 1
     data = base64.b64decode(page[start:page.index('</script>', start)].strip())
     return frames.decode(data.decode('utf-8') if data[:1] == b'{' else data)['result']['figure']
-
-
-def _png_size(path: Path) -> tuple[int, int]:
-    head = path.read_bytes()[:24]
-    assert head[:8] == b'\x89PNG\r\n\x1a\n'
-    return struct.unpack('>II', head[16:24])
 
 
 def test_a_comparison_is_the_reports_spectrum_with_its_zones():
@@ -152,7 +146,7 @@ def test_a_comparison_draws_to_a_png_of_the_size_asked(tmp_path):
     psd, spec = _pair()
     out = Path(save_figure(tmp_path / 'asd.png', psd, specification=spec, channel='101Z+',
                            width=640, height=400, scale=2))
-    assert _png_size(out) == (1280, 800)
+    assert png_size(out) == (1280, 800)
     # a drawn plot is far more than a blank page of one color
     assert out.stat().st_size > 20_000
 
@@ -167,7 +161,7 @@ def test_the_command_draws_a_history_from_a_project(tmp_path, capsys):
     assert main(['figure', str(path), '-o', str(out), '--data', 'History', '--size', '480x300',
                  '--scale', '1', '--theme', 'dark']) == 0
     assert f'wrote {out}' in capsys.readouterr().out
-    assert _png_size(out) == (480, 300)
+    assert png_size(out) == (480, 300)
 
 
 def test_a_grid_lays_every_control_channel_out_by_node_and_direction():
@@ -306,11 +300,11 @@ def test_a_grid_and_a_reading_draw_to_pngs(tmp_path):
     psd, spec = _pair(dofs=('101X+', '101Y+', '101Z+', '102Z+'))
     grid = Path(psd.plot(tmp_path / 'grid.png', specification=spec, grid=True, width=900,
                          height=600, scale=1))
-    assert _png_size(grid) == (900, 600)
+    assert png_size(grid) == (900, 600)
     views = figure_block(psd, specification=spec, channel='101Z+')['views']
     reading = Path(save_views(tmp_path / 'views.png', views, width=500, height=300, scale=1,
                               fit=False))
-    assert _png_size(reading) == (500, 300)
+    assert png_size(reading) == (500, 300)
 
 
 def test_a_report_prints_to_a_pdf(tmp_path):
@@ -353,8 +347,8 @@ def test_a_reading_grows_to_hold_its_rows(tmp_path):
                             scale=1))
     fixed = Path(save_views(tmp_path / 'fixed.png', views + rows, width=600, height=300,
                             scale=1, fit=False))
-    assert _png_size(fixed) == (600, 300)
-    width, height = _png_size(grown)
+    assert png_size(fixed) == (600, 300)
+    width, height = png_size(grown)
     assert width == 600 and height > 600
 
 def test_a_profile_chrome_still_writes_to_is_removed_once_it_stops(tmp_path, monkeypatch):
@@ -417,5 +411,5 @@ def test_a_reading_draws_to_a_png(tmp_path):
     out = Path(hertzforge.save_reading(tmp_path / 's.png', 'project.time_statistics',
                                        {'History': _history()}, history='History', width=600,
                                        height=300, scale=1))
-    width, _ = _png_size(out)
+    width, _ = png_size(out)
     assert width == 600 and out.stat().st_size > 10_000

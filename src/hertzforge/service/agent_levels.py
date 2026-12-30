@@ -240,6 +240,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.waveform_error': PLAN,
     'project.replication_segments': PLAN,
     'project.element_shapes': PLAN,
+    'project.compute_element_stress': PLAN,
+    'project.compare_element_stresses': PLAN,
     'project.save_as': PREPARE,
     'project.rattlesnake_preview': PLAN,
     'project.import_rattlesnake_part': PLAN,
@@ -296,9 +298,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.projection_overlay': PLAN,
     'project.reprocess_modal_test': PLAN,
     'project.geometry_from_motion': PLAN,
+    'project.orientations_from_motion': PLAN,
+    'project.align_layout': PLAN,
     'project.merge': PLAN,
     'project.report_features': PLAN,
     'project.report_requirement': PLAN,
+    'project.report_test_requirements': PLAN,
     'project.report_finding': PLAN,
     'project.draft_finding_fact': PLAN,
     'project.draft_finding_from_requirement': PLAN,
@@ -572,6 +577,15 @@ def level_of(method: str, params: Any) -> int | None:
 #: for what is a person's alone: what an agent may do instead, and what it tells the person. A
 #: request not named here is told `_ELSE`
 INSTEAD = {
+    'project.claim': (
+        'open a project of your own with project.open or project.new',
+        'which project you want to work on, and that they save it where you may open it'),
+    'project.join': (
+        'open a project of your own with project.open or project.new',
+        'which project you want to work on, and that they save it where you may open it'),
+    'project.station': (
+        'go on: what you do is recorded under your own name',
+        'that their name is not set, and that they give it at the station, in the window'),
     'project.accept_derivation_finding': (
         'run the action that clears the finding',
         ('the finding word for word, what clears it, and that accepting it is theirs, in Specify '
@@ -624,7 +638,9 @@ LEVEL_MAY = {OBSERVE: 'read the project and the station, and run what only shows
 _ELSE = ('go on with what you may do at your level', 'what you wanted this for, so that they do it')
 
 
-def _instead(what: str) -> str:
+def instead(what: str) -> str:
+    """What an agent refused `what`, a method or an operation, does next, and what it tells the
+    person."""
     may, tell = INSTEAD.get(what, _ELSE)
     return f'You may {may}. Tell the person: {tell}'
 
@@ -650,7 +666,7 @@ def admit(level: int, agent: str, method: str, params: Any, holds: bool | None =
     if need is None:
         what = params['op'] if method == 'op.run' else method
         raise refused(f'{what} is a person\'s alone; agent "{agent}" may not call it. '
-                      f'{_instead(what)}',
+                      f'{instead(what)}',
                       'person_only', {'method': method})
     if need == OBSERVE:
         return

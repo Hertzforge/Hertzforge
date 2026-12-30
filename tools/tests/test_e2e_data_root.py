@@ -2,7 +2,8 @@
 
 Every browser script gives the control service a data folder of its own: without one the
 service writes its kept channel table and its runs into the user's own data folder. Every
-script is one `run_all.mjs` runs, and names only elements the shell has."""
+script is one `run_all.mjs` runs, and names only elements the shell has, as the script that
+records the demo video does."""
 
 import re
 from pathlib import Path
@@ -10,6 +11,9 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'e2e-sim'
+DEMO_VIDEO = SCRIPTS.parent / 'demo-video' / 'record.mjs'
+#: what the scripts share, and the one that runs them
+NOT_RUN = {'harness.mjs', 'run_all.mjs'}
 
 
 def without_a_data_root(text):
@@ -38,7 +42,7 @@ def test_every_script_is_one_that_run_all_runs():
     """A script nothing runs goes stale unseen."""
     text = (SCRIPTS / 'run_all.mjs').read_text('utf-8')
     listed = set(re.findall(r"'([a-z_]+\.mjs)'", text))
-    assert listed == {p.name for p in SCRIPTS.glob('*.mjs')} - {'run_all.mjs'}
+    assert listed == {p.name for p in SCRIPTS.glob('*.mjs')} - NOT_RUN
 
 
 def leaves_a_browser(text):
@@ -63,7 +67,7 @@ def test_no_test_starts_a_service_on_the_users_data_folder():
 
 
 UI = SCRIPTS.parents[1] / 'ui/src'
-NAMED = re.compile(r"""(?:tid|attr|text)\((?:\w+, )?['"]([\w-]+)['"]|data-testid="([\w-]+)"\]""")
+NAMED = re.compile(r"""(?:tid|attr|text|\bclick)\((?:\w+, )?['"]([\w-]+)['"]|data-testid="([\w-]+)"\]""")
 
 
 def shell_names():
@@ -92,7 +96,7 @@ def unknown(script, names, starts, ends):
 def test_every_element_a_script_names_is_one_the_shell_has():
     """A check that an element is absent passes for ever once the element is renamed."""
     names = shell_names()
-    gone = {p.name: bad for p in SCRIPTS.glob('*.mjs')
+    gone = {p.name: bad for p in [*SCRIPTS.glob('*.mjs'), DEMO_VIDEO]
             if (bad := unknown(p.read_text('utf-8'), *names))}
     assert gone == {}
 
@@ -102,6 +106,7 @@ def test_an_element_no_screen_shows_is_found():
     old = """await page.locator('[data-testid="live-badge"]').count(); tid(page, 'sim-badge')"""
     assert unknown(old, *names) == ['live-badge', 'sim-badge']
     assert unknown("tid(page, 'screen-station')", *names) == []
+    assert unknown("await click('sim-start', 300);", *names) == ['sim-start']
 
 
 SERVICE = re.compile(r"^.*\bstart\((?:'sds-control'|'stored_model_bench'|NAME),.*$", re.MULTILINE)

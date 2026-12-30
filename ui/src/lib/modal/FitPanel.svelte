@@ -21,7 +21,7 @@
 	/** The kinds of mode the fit can hold, as the toggle offers them. */
 	const KINDS: [boolean, string, string][] = [
 		[false, 'Real', 'Real normal modes: every point moves in phase or in antiphase, the shapes mass-normalized'],
-		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column shows how far a real fit's modes are from real"]
+		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column, after Refine, shows how far a real fit's modes are from real"]
 	];
 	/** What the Scale column sets. */
 	const SCALE_TITLE =
@@ -31,7 +31,7 @@
 		"Draw what the saved shapes give on their own, dotted: the curve anyone who opens the set gets. The fit's dashed curve also has a factor for each reference, which a shape set does not hold, so it can match the FRFs where the saved shapes do not. Where the two part, the references disagree: check Drive Points and Reciprocal Pairs";
 	/** What the MPC column reads, and where it cannot be trusted. */
 	const MPC_TITLE =
-		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
+		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. Where a real fit reads low, part of the mode stays in the residual: fit it as Complex. A close neighbor lowers it until Refine, which reads it again with the neighbors fitted beside it. Noise on a weak mode lowers it too";
 
 	/** What a mark in the Drive point column says, for the drive points named. */
 	function driveTitle(dofs: string[]): string {
@@ -259,7 +259,8 @@
 		<div class="status">
 			{#if fit.error}<p class="error" role="alert" data-testid="fit-error">{fit.error}</p>
 			{:else if fit.busy}<p class="muted" role="status">{fit.busy}.</p>
-			{:else if s.drive_points?.length}<p class="caution" role="status" data-testid="fit-drive-points" title={s.drive_points.join('. ')}>{s.drive_points.join('. ')}</p>{/if}
+			{:else if s.drive_points?.length}<p class="caution" role="status" data-testid="fit-drive-points" title={s.drive_points.join('. ')}>{s.drive_points.join('. ')}</p>
+			{:else if s.find_note}<p class="muted" role="status" data-testid="fit-find-note">{s.find_note}</p>{/if}
 		</div>
 
 		<div class="plot">
@@ -297,7 +298,7 @@
 							<input class="cell num" aria-label="Damping of mode {i + 1}, percent" data-testid="fit-mode-damping-{i}" value={formatFixed(md.damping * 100, 3)}
 								onchange={(e) => editDamping(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
 						</td>
-						<td class="num" data-testid="fit-mode-mpc-{i}" title={md.mpc == null ? 'Adopted from a set: the fit did not measure this mode' : MPC_TITLE}>{md.mpc == null ? '' : formatFixed(md.mpc, 3)}</td>
+						<td class="num" data-testid="fit-mode-mpc-{i}" title={md.mpc == null ? 'Adopted from a set: Refine measures it' : MPC_TITLE}>{md.mpc == null ? '' : formatFixed(md.mpc, 3)}</td>
 						{#if negatives}
 							<td class="flag" data-testid="fit-mode-drive-{i}" title={md.negative_drive?.length ? driveTitle(md.negative_drive) : undefined}>{md.negative_drive?.join(', ') ?? ''}</td>
 						{/if}

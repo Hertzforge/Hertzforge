@@ -29,8 +29,12 @@ A run goes through these steps in order:
    response's lag behind the drive, which aligns every play after it. A mean coherence under the one
    asked for holds the run: nothing drives until a new run.
 4. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   plays until the operator proceeds. No pre-run check applies to time waveform replication yet, and
-   the review says so rather than showing nothing.
+   plays until the operator proceeds. Three pre-run checks are read here. The first is the least error
+   the run can reach: what the correction band leaves out of the reference's energy no play can take
+   back, and it warns when that is over the gate, since no play can then pass. The second is the
+   full-level drive the identification predicts, and it warns when that is over the drive ceiling.
+   The third says what the drift high-pass did to the waveform: its peak and its rms before and
+   after, a warning when either moved by 5 % or more.
 5. **Seed.** The control law is built and gives the first drive. On the automatic ladder, a
    full-level drive the controller predicts over the drive ceiling ends the run here, before any
    play.
@@ -63,7 +67,7 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives on its first enabled **drive** row. The
 reference is in the control row's unit (g unless the row says otherwise); a reference in any other
@@ -80,7 +84,10 @@ unit is refused.
   the run is set up.
 - **Preparation:** resampling to the station's rate (upward only; off, a different rate is
   refused), the detrend (none, the mean, or a straight line), a drift high-pass at or under the
-  correction band's low edge, a scale for a unit correction, and a cosine taper at each end.
+  correction band's low edge, a scale for a unit correction, and a cosine taper at each end. The high-pass is on
+  at 5 Hz unless it is cleared, for a waveform seeded from Specify too, and the screen says under it
+  what it does to the waveform's peak and rms. A replication Specify high-passed itself is seeded with
+  it off. The errors of a run are against the waveform as filtered.
 - **Section and record:** the whole reference, or a section of it by its first sample and length;
   the quiet lead-in and lead-out samples either side (room for the drive's pre-ring and for the
   ring-down); and the rate asked of the station, the reference's own unless given. The record is at
