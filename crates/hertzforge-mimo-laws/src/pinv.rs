@@ -126,7 +126,7 @@ impl MimoControlLaw for PseudoInverseLaw {
     fn iterate(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
         Ok(self
             .inner
-            .iterate(inputs.frf, inputs.response)?
+            .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
             .outputs(true))
     }
 }
@@ -140,7 +140,7 @@ impl BuiltinMimoLaw for PseudoInverseLaw {
         params.push(weighting_param());
         LawSpec {
             name: "pseudo-inverse, closed loop",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge",
             summary: "Starts from the regularized pseudo-inverse drive, then each loop corrects \
                       a lower-triangular factor of the reference from the measured error \

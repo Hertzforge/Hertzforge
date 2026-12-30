@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::Rng;
-use hertzforge_mimo_laws::{FrfUpdateSettings, FrfUpdater, WithFrfUpdate};
+use common::{congruence, line_rel, scaled, Rng, Synthetic};
+use hertzforge_mimo_laws::{BuiltinMimo, FrfUpdateSettings, FrfUpdater, ParamVal, WithFrfUpdate};
 use hertzforge_sdm::law::{
-    LawError, LoopSpectra, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs, MimoShape,
-    Tolerances,
+    DiagnosticData, LawError, LoopSpectra, MimoControlLaw, MimoInput, MimoLoopInputs,
+    MimoLoopOutputs, MimoShape, Tolerances,
 };
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
@@ -271,4 +271,155 @@ fn a_loop_of_another_size_is_refused() {
     let e = u.update(&wrong).unwrap_err();
     assert!(e.0.contains("do not match"), "{e}");
     assert_eq!(u.updates(), 0);
+}
+
+// -------------------------------------------------------------------------
+// The correction of the laws that share the closed loop
+// -------------------------------------------------------------------------
+
+const CORRECTED: [BuiltinMimo; 5] = [
+    BuiltinMimo::PseudoInverse,
+    BuiltinMimo::ShapeConstrained,
+    BuiltinMimo::BuzzMatched,
+    BuiltinMimo::MinimumDrive,
+    BuiltinMimo::NearlyIndependent,
+];
+
+/// A structure whose FRF is known, with no noise, and a reference (and an
+/// identification) one source drives through every shaker: a drive the most
+/// correlation changes on every line.
+fn one_source(seed: u64) -> Synthetic {
+    let mut s = Synthetic::random(seed, 6, 4, 24);
+    s.eps = 0.0;
+    let mut rng = Rng::new(seed + 100);
+    let mut x = HermitianStack::zeros(24, 4);
+    for l in s.setup.band.0..s.setup.band.1 {
+        let v: Vec<C64> = (0..4).map(|_| rng.cnormal()).collect();
+        for r in 0..4 {
+            for c in r..4 {
+                x.set(l, r, c, v[r] * v[c].conj());
+            }
+        }
+    }
+    s.setup.reference = congruence(&s.plant, &x);
+    s.sysid_response = s.setup.reference.clone();
+    s.sysid_drive = x;
+    s
+}
+
+/// The drives of `loops` loops with the FRF updated, each played as the law gave
+/// it, and the lines the two limits changed on the last. `without` is a loop whose
+/// spectra hold a value that is not a number (`true`) or are not there (`false`).
+fn updated_run(
+    law: BuiltinMimo,
+    s: &mut Synthetic,
+    given: &[(&str, ParamVal)],
+    loops: u64,
+    without: Option<(u64, bool)>,
+) -> (Vec<HermitianStack>, f64) {
+    let mut l = law
+        .build(&s.setup, &law.spec().resolve(given).expect("valid"))
+        .expect("builds");
+    let needs = l.needs().to_vec();
+    let mut response = s.sysid_response.clone();
+    let mut last = s.sysid_drive.clone();
+    let (mut drives, mut raised) = (Vec::new(), 0.0);
+    for k in 0..=loops {
+        match without {
+            Some((at, true)) if at == k => {
+                let own = s.loop_spectra.as_mut().expect("a loop was measured");
+                own.response.set(4, 0, 0, C64::new(f64::NAN, 0.0));
+            }
+            Some((at, false)) if at == k => s.loop_spectra = None,
+            _ => {}
+        }
+        let csd = common::cross(&s.plant, &last);
+        let inputs = s.inputs(&response, &last, &csd, k, &needs);
+        let out = if k == 0 {
+            l.seed(&inputs)
+        } else {
+            l.iterate(&inputs)
+        }
+        .unwrap_or_else(|e| panic!("{law:?} loop {k}: {e:?}"));
+        raised = out
+            .diagnostics
+            .iter()
+            .find_map(|d| match (d.key.as_str(), &d.data) {
+                ("frf_raised_lines", DiagnosticData::Scalar(v)) => Some(*v),
+                _ => None,
+            })
+            .expect("reported");
+        last = out.drive.clone();
+        drives.push(out.drive);
+        response = s.respond(&last, k + 1);
+        s.measure(&response.clone(), &last.clone());
+    }
+    (drives, raised)
+}
+
+/// The least drive and most correlation change the drive after the law gave it, and
+/// the response then misses the reference though the FRF is exact. That miss is not
+/// the FRF's, and correcting it raised the drive against the limits every loop.
+#[test]
+fn the_correction_does_not_work_against_the_least_drive_and_most_correlation() {
+    for law in CORRECTED {
+        let mut s = one_source(11);
+        let (drives, raised) = updated_run(law, &mut s, &[], 40, None);
+        assert!(raised > 0.0, "{law:?}: the limits changed no line");
+        let (lo, hi) = s.setup.band;
+        // The first update's drive is the first one held to the limits.
+        let moved = (lo..hi)
+            .map(|l| line_rel(&drives[1], &drives[40], l))
+            .fold(0.0f64, f64::max);
+        println!("{law:?}: {raised} lines changed, the drive moved {moved:.2e} over 39 loops");
+        assert!(moved < 1e-6, "{law:?}: the drive moved {moved:e}");
+    }
+}
+
+/// The part of the miss that is the FRF's is still corrected: with an estimate 3 dB
+/// under the structure, hardly replaced yet, the response comes closer to the
+/// reference than with next to no correction.
+#[test]
+fn the_correction_still_makes_up_for_an_frf_that_is_wrong() {
+    for law in CORRECTED {
+        let miss = |convergence: f64| {
+            let mut s = one_source(12);
+            s.frf = scaled(&s.plant, C64::new(10f64.powf(-3.0 / 20.0), 0.0));
+            let given = [("convergence", ParamVal::Number(convergence))];
+            let (drives, _) = updated_run(law, &mut s, &given, 3, None);
+            let y = congruence(&s.plant, &drives[3]);
+            let (lo, hi) = s.setup.band;
+            let sum = |g: &HermitianStack| -> f64 { (lo..hi).flat_map(|l| g.diagonal(l)).sum() };
+            10.0 * (sum(&y) / sum(&s.setup.reference)).log10()
+        };
+        let (with, without) = (miss(0.5), miss(0.1));
+        println!("{law:?}: {with:+.2} dB corrected, {without:+.2} dB hardly corrected");
+        assert!(without > 0.5, "{law:?}: {without}");
+        assert!(
+            with.abs() < 0.8 * without,
+            "{law:?}: {with} against {without}"
+        );
+    }
+}
+
+/// A loop left out of the update leaves the FRF, and so the factor, as they were: the
+/// correction does not read its spectra either, on any line.
+#[test]
+fn a_loop_left_out_of_the_update_is_left_out_of_the_correction() {
+    for law in CORRECTED {
+        let run = |spoiled: bool| {
+            let mut s = one_source(13);
+            s.frf = scaled(&s.plant, C64::new(10f64.powf(-3.0 / 20.0), 0.0));
+            updated_run(law, &mut s, &[], 4, Some((4, spoiled))).0
+        };
+        let (spoiled, absent) = (run(true), run(false));
+        assert!(
+            spoiled[4] != spoiled[3],
+            "{law:?}: loop 4 corrected nothing"
+        );
+        assert!(
+            spoiled[4] == absent[4],
+            "{law:?}: the spoiled loop was read"
+        );
+    }
 }
