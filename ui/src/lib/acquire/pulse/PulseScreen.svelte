@@ -420,6 +420,10 @@
 		color: var(--text-2);
 	}
 
+	.flownote > svg {
+		flex: none;
+	}
+
 	.flownote.warn {
 		font-weight: var(--weight-strong);
 		color: var(--amber-1);

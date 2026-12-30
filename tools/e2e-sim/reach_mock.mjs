@@ -4,7 +4,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/reach_mock.mjs [--shots <dir>] [--prefix <name>] [--widths <px,px>]
-//                                     [--types <id,id>] [--headed]
+//                                     [--types <id,id>] [--picture <state>] [--headed]
 //
 // A run is not played: its state is put into the shell's store from the golden frame of its test
 // (schema/golden), which draws the screen of a live run without waiting for one. Nothing here is a
@@ -101,8 +101,8 @@ const STATES = [
 	['project 616 and log 490', ({ app, keep }) => (keep({ project: { size: 616 }, runlog: { size: 490 } }, ['project']), (app.runLog.shown = true))],
 	['project and log at their widest', ({ app, keep }) => (keep({ project: { size: 640 }, runlog: { size: 1400 } }, ['project']), (app.runLog.shown = true))],
 	['the same with the menu folded', ({ app, keep }) => (keep({ project: { size: 640 }, runlog: { size: 1400 }, menu: { folded: true } }, ['project']), (app.runLog.shown = true))],
-	['agent activity at its widest', ({ app, keep }) => (keep({ agent: { size: 640 } }, ['project']), (app.acquire.agentSeat = { enabled: true, ceiling: 3 }))],
-	['agent activity, project and log at their widest', ({ app, keep }) => (keep({ agent: { size: 640 }, project: { size: 640 }, runlog: { size: 1400 } }, ['project']), (app.acquire.agentSeat = { enabled: true, ceiling: 3 }), (app.runLog.shown = true))],
+	['agent activity at its widest', ({ app, keep, agent }) => (keep({ agent: { size: 640 } }, ['project']), agent())],
+	['agent activity, project and log at their widest', ({ app, keep, agent }) => (keep({ agent: { size: 640 }, project: { size: 640 }, runlog: { size: 1400 } }, ['project']), agent(), (app.runLog.shown = true))],
 	['console at its highest', ({ keep }) => keep({ console: { size: 600, folded: false } })],
 	['the log fills the window', ({ app }) => ((app.runLog.shown = true), (app.runLog.alone = true))],
 	['another package', ({ app }) => app.go('report')],
@@ -215,6 +215,8 @@ try {
 				if (store === 'acquire') held.tab = 'live';
 				const views = screen ? app[screen] : null;
 				const first = views ? JSON.stringify(views.dock) : '';
+				/** The agent's seat, as the session gives it to the store and to the activity beside a run. */
+				const seat = (now) => (app.acquire.agentSeat = app.acquire.agent.seat = now);
 				globalThis.__reach = {
 					orphan: () => {
 						app.acquire.orphanDeadline = Date.now() + 25_000;
@@ -225,7 +227,7 @@ try {
 						// every state starts from the window as it opens
 						localStorage.removeItem(PANES_KEY);
 						Object.assign(app.runLog, { shown: false, alone: false });
-						app.acquire.agentSeat = { enabled: false, ceiling: 0 };
+						seat({ enabled: false, ceiling: 0 });
 						app.go('acquire');
 						app.tests.view = id;
 						if ('step' in held && id !== 'series') held.step = 'run';
@@ -244,7 +246,7 @@ try {
 								for (const pane of open) panes.set(pane, false);
 							};
 							const press = (testid) => document.querySelector(`[data-testid="${testid}"]`).click();
-							new Function(`return ${body}`)()({ app, panes, screen: views, store: held, keep, press });
+							new Function(`return ${body}`)()({ app, panes, screen: views, store: held, keep, press, agent: () => seat({ enabled: true, ceiling: 3 }) });
 							done();
 						}));
 					}
@@ -255,9 +257,11 @@ try {
 				if (!(await page.evaluate((needs) => globalThis.__reach.has[needs], needs))) continue;
 				await page.evaluate((body) => globalThis.__reach.act(body), act);
 				await page.waitForTimeout(120);
+				// a state that did not come about proves nothing
+				if (name.startsWith('agent activity')) check(`${id} ${width}: ${name}, and it is there`, (await page.locator('[data-pane="agent"]').count()) === 1);
 				const found = await reached(page);
 				const ok = check(`${id} ${width}: ${name}`, found.stop.length > 0 && found.abort.length > 0, `Stop by ${found.stop.join(', ') || 'none'}; Abort by ${found.abort.join(', ') || 'none'}`);
-				if (!ok && shots.length < 40) await shot(page, `${id}_${width}_${name.replace(/\W+/g, '_')}`);
+				if ((!ok && shots.length < 40) || name === flag('--picture')) await shot(page, `${id}_${width}_${name.replace(/\W+/g, '_')}`);
 			}
 			if (width === WIDTHS.at(-1)) await sizedLive(id, width);
 			if (width === WIDTHS[0]) await leastOf(id);

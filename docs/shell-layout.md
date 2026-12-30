@@ -70,12 +70,31 @@ the pane is drawn again either.
 
 A screen that needs the room folds a pane with `panes.tuck(id, why, on)`. The pane goes back to how the
 person had it when the screen is left. A pane the person opens there stays open for that visit. Nothing
-of this is stored. The project pane folds this way while a run screen is on show, and the Summary where
-the channel table beside it would be cut short.
+of this is stored. The project pane folds this way while a run screen is on show, in Simulate too, and
+the Summary where the channel table beside it would be cut short.
 
 What a person must read before a run is never only in a pane that folds by itself. The Summary's strip
-counts the errors, and anything else that keeps a test from running is said above the setup's sections,
-as Model Finder says that it runs only on the simulator.
+counts what stands before a run, and the footer, which is always on show, names each thing that holds
+Start. Two more things stand in the frame, over every workspace, while their own pane is folded or not
+there: what a file act was refused for (`shell/FrameNotices.svelte`), and an agent's request that waits
+for a person (`agent/RequestWaits.svelte`).
+
+## Where the window has no room for its panes
+
+A workspace is never narrower than `WORK_LEAST`, which holds Stop and Abort of every run screen. The
+project pane, the agent's activity and the Run Log give way to it, in two steps:
+
+1. Each is drawn narrower, down to its own least size. The one opened or sized last holds its size
+   longest.
+2. Then they fold for the time being, the project first, then the agent's activity, then the Run Log,
+   and the one opened last after the others.
+
+What a person folded and sized is not touched, and it is back when there is room. An edge that is dragged
+or moved with the arrow keys stops where the workspace is at its least. `givesWay` in `panes.svelte.ts`
+is the rule. A new pane beside every workspace goes in `GIVES_WAY`.
+
+Two windows, or the Simulate frame and its window, hold one record: a pane folded or sized in one is so
+in the other.
 
 ## The room a screen has
 
@@ -111,12 +130,48 @@ Anything a workspace makes goes into the project, where the tree shows it.
 - **A preference**, such as Show Explanations, and **a choice of what is drawn**, such as a trace of a
   plot shown or hidden.
 
-Stop and Abort never move into a pane that folds. Command or Control with the period key aborts from
-anywhere, whatever is folded.
+## Stop and Abort
+
+While a run is live, a Stop and an Abort can be seen and pressed, whatever is folded, widened, filled or
+opened:
+
+- A run screen draws them in its Run card or bar. Where those are not whole on the page (folded, scrolled
+  past, cut off), the line at the top of the screen has them (`acquire/screen/endsSeen.svelte.ts`).
+- Where the run screen is not on show, its pill in the top bar has them: in another workspace, in
+  Configure, and while the Run Log fills the window.
+- A menu opens beside whatever is marked `data-ends`, never over it (`acquire/screen/place.ts`). Mark
+  what holds a new Stop or Abort so.
+- A dialog that asks for an answer covers the page until it is answered.
+
+Command or Control with the period key aborts from anywhere, whatever is folded or open.
+`tools/e2e-sim/reach_mock.mjs` presses at the middle of both, on every test type, in every state above and
+at four widths. A new thing that can cover a run screen is added to its list.
 
 ## The test
 
-`ui/src/lib/shell/pane/oneWay.test.ts` reads every component and fails when a file outside
-`shell/pane/` draws a side column, a fold button or a stored fold of its own, when a button uses another
-pair of words, and when an X folds or an arrow discards. A file that has to differ is listed there with
-its reason.
+`ui/src/lib/shell/pane/oneWay.test.ts` reads the source of every component outside `shell/pane/`. It
+fails on:
+
+- an `aside`, a `complementary` landmark, or a block whose class calls it a side, a sidebar, a drawer, or
+  a left or right bar, pane, panel or column;
+- `resize:` in a style, other than up and down on a box of text, and any sizing cursor;
+- a button, or an element with `role="button"`, that says Fold, Hide, Toggle, Collapse, Minimize or
+  another such word, or only Show, More or Less;
+- a pressed state where the button opens something, an arrow that folds without `aria-expanded`, an X that
+  folds and an arrow that discards;
+- any name stored in the browser that is not in its list, whether it is written in place, through a
+  constant of the same file, or begins with `hertzforge.` or `sds.`.
+
+A file that has to differ is listed there with its reason, and a listed file that no longer needs it
+fails too.
+
+It reads text, and does not draw the page. It does not see:
+
+- a column that is only a track of a grid, with a class of another name;
+- a button of words that are not on the list, such as Show Filters by itself, or words that come from a
+  variable;
+- a drag made with pointer events and no sizing cursor;
+- a stored name of another form given to a helper in another file.
+
+A reviewer looks for those. `tools/e2e-sim/panes_mock.mjs` works every pane there is in a browser, and does
+not find one that nobody told it of.

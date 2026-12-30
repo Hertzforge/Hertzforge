@@ -429,6 +429,29 @@
 		overflow: auto;
 	}
 
+	/* no room for three columns: the acceptance under the run's bar, then the reading, then the plots, and the page scrolls under the bar */
+	@container workspace (max-width: 760px) {
+		.measure {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: none;
+			grid-auto-rows: max-content;
+			grid-template-areas: 'bar' 'right' 'left' 'center';
+			overflow-y: auto;
+		}
+
+		.bar {
+			position: sticky;
+			top: 0;
+			z-index: 2;
+		}
+
+		.left,
+		.right,
+		.center {
+			overflow: visible;
+		}
+	}
+
 	.panel {
 		background: var(--bg-1);
 		border: 1px solid var(--line-1);

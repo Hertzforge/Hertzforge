@@ -100,6 +100,12 @@ describe('the one state between a setup and its run', () => {
 		const start = { visible: true, enabled: false, reason };
 		const held = { ...host({ setup: 'applied' }, 'configured'), startNeeds: ['Choose the structure.', 'Set the rate.'] };
 		expect(flowNoteOf({ ...held, actions: { ...held.actions, start } }, TABS, FREE, null).text).toBe('The service holds this setup. Start waits for 2 things: 1. Choose the structure. 2. Set the rate.');
+		// beside errors in the sections too, which come first
+		const wrong = [{ label: 'Channels', errors: 1, warnings: 0 }];
+		const first = 'Fix the error on Channels first.';
+		expect(flowNoteOf({ ...host(), startNeeds: held.startNeeds }, wrong, FREE, first).text).toBe(`${first} Start waits for 2 things: 1. Choose the structure. 2. Set the rate.`);
+		expect(flowNoteOf(held, wrong, FREE, null).text).toBe(`The service holds this setup. ${first} Start waits for 2 things: 1. Choose the structure. 2. Set the rate.`);
+		expect(flowNoteOf({ ...host(), startNeeds: held.startNeeds }, wrong, FREE, 'Take the seed first.').text, 'another hold is said by itself').toBe('Take the seed first.');
 	});
 
 	it('says Start waits for a stored model not loaded, and why, in the words the model has for it', () => {
