@@ -1907,6 +1907,7 @@ It takes three things:
 | The field level at the component's response points | Response Limits, or the mapped records at those points |
 
 From the motion of a base, the specification goes through the FRFs as it is, with its coherence and phase.
+Several controls along one axis are one base moving, at the average of their levels, and the answer says so.
 From shakers, the drives are worked out first as Preview Lab Test does, by the pseudo-inverse. The FRFs are
 named for this comparison and are not made a part of the component, so to use other ones is to run it again.
 

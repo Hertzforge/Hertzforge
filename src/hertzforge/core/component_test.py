@@ -91,6 +91,23 @@ def column_of(channel: str, drives: Sequence[tuple[str, str]]) -> tuple[int, flo
     return (along[0][0], 1.0 if along[0][1][2] == mine[2] else -1.0) if mine and len(along) == 1 else None
 
 
+def _one_motion(channels: Sequence[str], at: Sequence[tuple[int, float]], target: np.ndarray
+                ) -> tuple[list[int], np.ndarray, dict[int, list[str]]]:
+    """(the motions of the base that are controlled, their matrix, the controls of each that has several).
+    Several controls on one motion are one base moving, at the average of their levels: added as if each
+    were a motion of its own, two of them would double it. A cross term between two motions is the average
+    of those between their controls, which no less than the levels are a motion that can exist."""
+    motions = list(dict.fromkeys(k for k, _sign in at))
+    each = np.array([[sign * (k == motion) for k, sign in at] for motion in motions])
+    each /= np.abs(each).sum(axis=1, keepdims=True)
+    out = each @ target @ each.T
+    own = np.arange(len(motions))
+    out[:, own, own] = np.einsum('mc,kcc->km', np.abs(each), target)
+    named = {motion: [channel for channel, (k, _sign) in zip(channels, at, strict=True) if k == motion]
+             for motion in motions}
+    return motions, out, {motion: names for motion, names in named.items() if len(names) > 1}
+
+
 def predict(frf: Any, frf_name: str, spec: Any, name: str, seconds: float,
             method: str = 'pseudo_inverse') -> Predicted:
     """The response at every point of the FRFs to the test a specification asks for."""
@@ -118,8 +135,12 @@ def predict(frf: Any, frf_name: str, spec: Any, name: str, seconds: float,
             raise Needs(f'{frf_name} has no drive for {first_few(lost, "channels")} of {name}: its drives '
                         f'are the base along {first_few([dof for dof, _q in drives])}. Give FRFs from the '
                         'motions this specification controls', 'frfs')
-        h = held[:, :, [each[0] for each in at if each]] * np.array([each[1] for each in at if each])
+        motions, target, shared = _one_motion(channels, [each for each in at if each], target)
+        h = held[:, :, motions]
         levels = np.real(np.einsum('kra,kab,krb->kr', h.conj(), target, h))
+        notes += [f'{first_few(names, "channels")} of {name} are controls on one motion of the base, along '
+                  f'{drives[k][0]}: it is moved once, at the average of their levels'
+                  for k, names in shared.items()]
         how = 'the base moved as the specification says, through the FRFs'
     else:
         lost = [channel for channel in channels if channel not in points]

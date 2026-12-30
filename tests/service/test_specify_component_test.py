@@ -105,6 +105,31 @@ def test_a_base_that_moves_the_other_way_and_a_node_of_it_are_the_same_axis():
     assert ct.column_of('X+', [*drives, ('2X+', 'acceleration')]) is None, 'two of them, and no telling'
 
 
+@pytest.mark.parametrize('coherent', [0.0, 1.0])
+def test_two_controls_on_one_motion_of_the_base_move_it_once(coherent):
+    """An FRF of 1 from one drive along X, and two controls on it at a density of 1: the base moves at 1,
+    whatever the coherence between the two. With a third along Y, their cross terms are kept."""
+    flat = np.ones(LINES.size, dtype=complex)
+    dofs = ['1X+', '2X+', '3Y+']
+    s = np.eye(3, dtype=complex)
+    s[0, 1] = s[1, 0] = coherent
+    s[:2, 2], s[2, :2] = 0.5j, -0.5j
+
+    def test_of(n, drives):
+        spec = Specification(LINES, np.array([s[i, j] * flat for i in range(n) for j in range(n)]),
+                             response_dof=[a for a in dofs[:n] for _b in dofs[:n]],
+                             reference_dof=dofs[:n] * n, ordinate_dim='acceleration**2/frequency')
+        return ct.predict(frfs(drives), 'On Fixture', spec, 'Test', 60.0)
+
+    alone = test_of(2, {'X+': flat})
+    # the bin of the first line and of the last is half in the specification
+    np.testing.assert_allclose(alone.levels[1:-1, 0], 1.0, rtol=1e-9)
+    assert ['1X+, 2X+ of Test are controls on one motion' in each for each in alone.notes] == [True]
+    both = test_of(3, {'X+': flat, 'Y+': 1j * flat})
+    # conj(1) S_xy 1j and its conjugate, by hand: two of -0.5
+    np.testing.assert_allclose(both.levels[1:-1, 0], 1.0 + 1.0 - 2 * 0.5, rtol=1e-9)
+
+
 def test_shakers_are_driven_to_the_controls_as_a_lab_preview_does(one):
     """One shaker, whose FRFs to the control and to the mass are 2 and 2 T: the drive takes the 2 out."""
     f, t = LINES, resonance()
