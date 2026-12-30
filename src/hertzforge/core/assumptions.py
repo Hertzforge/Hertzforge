@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from . import derivation as dv
 from .derivation import DerivationRecord, OpenFinding
 from .derivation_inputs import read_from
+from .screen_cautions import FEWER_PEAKS, PEAKS_PLAYED, settled_as
+from .screen_record import channels_out, finding_of, in_force, left_out, named
 from .specify_findings import OF_THE_DATA
 from .wording import unmarked
 
@@ -48,6 +51,52 @@ def _screened(record: DerivationRecord, each: OpenFinding) -> list[str]:
         return []
     return max(([entry['name']] for entry in record.steps[each.step]['produced']
                 if entry['name'] in each.sheet), key=lambda name: len(name[0]), default=[])
+
+
+def _numbers(text: str) -> set[int]:
+    """The findings an action named by their numbers, such as '1-3, 7'."""
+    out: set[int] = set()
+    for low, high in re.findall(r'(\d+)(?:\s*-\s*(\d+))?', text):
+        ends = sorted((int(low), int(high or low)))
+        out |= set(range(ends[0], min(ends[1], ends[0] + 10_000) + 1))
+    return out
+
+
+def _settled(objects: Mapping[str, Any], record: DerivationRecord, played: bool
+             ) -> list[dict[str, Any]]:
+    """The lines of what a screen found of the data and somebody settled with an action, which is no
+    open finding any more: what was seen, what was done about it, and in `settled` who decided it,
+    when and why. `played` is where the record is the test and not what one is derived from."""
+    steps, out = record.steps, []
+    for name, _made, screen in dv.screened_now(objects, steps):
+        gone, whole = channels_out(screen), left_out(screen)
+        for number, held in in_force(screen):
+            found, action = finding_of(held), held['action']
+            rejects = action in ('reject_channel', 'reject_record')
+            # not one settled by another's action, nor one of what another left out
+            if not action or held.get('settled') or not rejects and (whole or (
+                    found.channels and all(each in gone for each in found.channels))):
+                continue
+            said = settled_as(replace(found, record_name=name), action)
+            if not said:
+                continue
+            k = next((k for k in reversed(range(len(steps)))
+                      if steps[k]['operation'] == 'project.apply_finding_action'
+                      and steps[k]['params'].get('data') == name
+                      and number in _numbers(str(steps[k]['params'].get('findings', '')))), None)
+            step = {} if k is None else steps[k]
+            who = step.get('chosen', {}).get('action', {})
+            agent = who.get('by') == 'agent'
+            out.append({
+                'sheet': said.replace(FEWER_PEAKS, PEAKS_PLAYED) if played else said,
+                'known_difference': False, 'kind': found.kind, 'severity': 'note',
+                'finding': str(named(found, name)), 'steps': [] if k is None else [k],
+                'derivation': '', 'records': [name], 'accepted': None, 'settled': {
+                    'action': action, 'agent': agent, 'at': step.get('at', ''),
+                    'by': str((who.get('name') if agent else step.get('params', {}).get('by'))
+                              or who.get('name') or '').strip(),
+                    'text': str(step.get('params', {}).get('why') or '').strip()}})
+    return out
 
 
 def _own(record: DerivationRecord, standing: Iterable[Standing]) -> list[dict[str, Any]]:
@@ -90,9 +139,16 @@ def at_issue(objects: Mapping[str, Any], record: DerivationRecord, specification
         of; '' for the record itself), `records` (those it was found in) and `accepted` (None, or
         `by`, `at` and `text`). An acceptance given here of what was open in a derivation below
         stands for it. A line somebody added has the kind `ADDED`, no name, and `added`: `by`
-        (who, as a choice has it) and `at`.
+        (who, as a choice has it) and `at`. One somebody settled with Apply Action has `settled`:
+        the `action`, `by`, whether that is an `agent`, `at` and `text`, why.
     """
+    event = next((each for each in getattr(objects.get(record.aliases.get(
+        record.environment, record.environment)), 'events', ()) if each['name'] == record.event), {})
     out = _own(record, standing)
+    first_added = next((k for k, each in enumerate(out) if 'added' in each), len(out))
+    out[first_added:first_added] = _settled(
+        objects, record, event.get('kind') == 'replication'
+        or dv._replicated(record.steps, specification))
     here = {unmarked(str(each.finding)): given for each, given in standing if given is not None}
     below: dict[tuple[str, str, str], dict[str, Any]] = {}
     seen = _seen | {id(record)}
@@ -134,9 +190,11 @@ def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
         sentence = ' '.join(str(each['sheet']).split()).removeprefix(_MARKED)
         held = out.setdefault(('added' in each, sentence), {
             'sheet': sentence, 'known_difference': False, 'kinds': [], 'records': [],
-            'accepted': [], 'open': 0, 'added': []})
+            'accepted': [], 'open': 0, 'added': [], 'settled': []})
         if 'added' in each:
             held['added'].append(each['added'])
+        if 'settled' in each and each['settled'] not in held['settled']:
+            held['settled'].append(each['settled'])
         held['known_difference'] |= bool(each['known_difference']) \
             or str(each['sheet']).startswith(_MARKED)
         held['kinds'] += [each['kind']] * (each['kind'] not in held['kinds'])
@@ -218,10 +276,12 @@ def _one_of(fixed: tuple[str, ...], mine: Sequence[dict[str, Any]],
         said += [_joined(fixed[2 * k + 1], values), fixed[2 * k + 2]]
     sentence = ''.join(said).replace(_RECORD, f'each of the {len(records)} records')
     accepted: list[Any] = []
+    settled: list[Any] = []
     for each in mine:
         accepted += [one for one in each['accepted'] if one not in accepted]
+        settled += [one for one in each['settled'] if one not in settled]
     return {**mine[0], 'sheet': sentence[:1].upper() + sentence[1:], 'records': records,
-            'accepted': accepted, 'open': sum(each['open'] for each in mine)}
+            'accepted': accepted, 'settled': settled, 'open': sum(each['open'] for each in mine)}
 
 
 __all__ = ['at_issue', 'once']

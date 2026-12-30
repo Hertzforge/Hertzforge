@@ -52,6 +52,24 @@ def _accepted(each: Mapping[str, Any]) -> str:
         f'{"is" if each["open"] == 1 else "are"} open' if each['open'] else '')
 
 
+def _settled(each: Mapping[str, Any]) -> str:
+    """Who settled a line with Apply Action, when and why; '' for one nobody did."""
+    said = []
+    for held in each.get('settled') or ():
+        by = exactly(held['by']) if held['by'] else 'somebody not named'
+        said.append(f'{"Kept" if held["action"] == "keep" else "Decided"} by '
+                    + (f'an agent ({by})' if held['agent'] else by)
+                    + (f', {when_said(held["at"])}' if held['at'] else '')
+                    + (f': {exactly(" ".join(held["text"].split()))}' if held['text'] else ''))
+    return '; '.join(dict.fromkeys(said))
+
+
+def settled(held: Mapping[str, Any]) -> list[str]:
+    """What a screen found and somebody settled with Apply Action, a line each, for the report."""
+    return [_line(each, True).removeprefix('- ')
+            for each in held['assumptions'] if each.get('settled')]
+
+
 def _added(each: Mapping[str, Any]) -> str:
     """That a line was added, by whom and when; '' for one a finding says."""
     said = '; '.join(dict.fromkeys(
@@ -73,7 +91,7 @@ def _line(each: Mapping[str, Any], alike: bool) -> str:
     if len(each['records']) > 1:
         names = few_said(map(exactly, each['records']), NAMED)
         after.append(f'Of {count_of(len(each["records"]), "record")}: {names}')
-    after += [_accepted(each), _added(each)]
+    after += [_accepted(each), _settled(each), _added(each)]
     return ('- ' + ('**Known difference.** ' if each['known_difference'] else '')
             + ' '.join([_sentence(each['sheet']), *(
                 part if part.endswith('.`') else f'{part}.' for part in after if part)]))
@@ -123,4 +141,4 @@ def blocks(held: Mapping[str, Any], title: str) -> list[dict[str, Any]]:
              'text': shown.readings('\n'.join(said).rstrip('\n'))}]
 
 
-__all__ = ['HEADING', 'blocks', 'fact', 'of']
+__all__ = ['HEADING', 'blocks', 'fact', 'of', 'settled']

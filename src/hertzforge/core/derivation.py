@@ -2088,25 +2088,12 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
     quality of the data is a caution with its sentence for the sheet
     (`core.screen_cautions`), one whose default is in force too: what that
     took out of the record is to be said."""
-    from .screen_record import in_default, named, screen_of
+    from .screen_record import in_default, named
     from .screen_record import waiting as unsettled
 
     out = []
-    made = {entry['name']: k for k, step in enumerate(steps) if step['stage'] == 'screen'
-            for entry in step['produced']}
-    # the last screen of a record stands in for one it was not made over
-    last = {tuple(entry['name'] for entry in step['reads']): step for step in steps
-            if step['operation'] == 'project.screen_data' and not step.get('by_hand')}
-    old = {entry['name'] for step in steps if step['operation'] == 'project.screen_data'
-           and not step.get('by_hand')
-           and step is not last[tuple(entry['name'] for entry in step['reads'])]
-           for entry in step['produced']}
-    current = {entry['name'] for step in last.values() for entry in step['produced']}
     read = _read_alike(steps)
-    for name, k in made.items():
-        screen = screen_of(objects.get(name)) if name in objects else None
-        if screen is None or name in old - current:
-            continue
+    for name, k, screen in screened_now(objects, steps):
         out += [OpenFinding('screen', named(finding, name),
                             f'{proposed}. It is finding {number} of {name}'
                             if proposed and 'name_another_pair' in finding.actions else
@@ -2118,6 +2105,27 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
                             **_for_sheet(cautioned(replace(finding, record_name=name))))
                 for number, finding, proposed in (*unsettled(screen), *in_default(screen))]
     return list(dict.fromkeys(out))
+
+
+def screened_now(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]
+                 ) -> list[tuple[str, int, Mapping[str, Any]]]:
+    """Each screened record the steps made that stands, with the step that made it, from 0, and its
+    screen."""
+    from .screen_record import screen_of
+
+    made = {entry['name']: k for k, step in enumerate(steps) if step['stage'] == 'screen'
+            for entry in step['produced']}
+    # the last screen of a record stands in for one it was not made over
+    last = {tuple(entry['name'] for entry in step['reads']): step for step in steps
+            if step['operation'] == 'project.screen_data' and not step.get('by_hand')}
+    old = {entry['name'] for step in steps if step['operation'] == 'project.screen_data'
+           and not step.get('by_hand')
+           and step is not last[tuple(entry['name'] for entry in step['reads'])]
+           for entry in step['produced']}
+    current = {entry['name'] for step in last.values() for entry in step['produced']}
+    screens = [(name, k, screen_of(objects.get(name)) if name in objects else None)
+               for name, k in made.items() if name not in old - current]
+    return [(name, k, screen) for name, k, screen in screens if screen is not None]
 
 
 def _read_alike(steps: Sequence[Mapping[str, Any]]) -> Callable[[str], str]:

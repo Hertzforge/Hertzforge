@@ -177,4 +177,38 @@ def cautioned(finding: SpecifyFinding) -> SpecifyFinding:
     return replace(finding, details={**finding.details, 'sheet': said})
 
 
-__all__ = ['FEWER_PEAKS', 'PEAKS_PLAYED', 'SAID', 'cautioned']
+#: {action: what it did, as a sheet says it after what was seen}
+DONE = {
+    'keep': 'The record was used as it is.',
+    'interpolate': 'A straight line was put in place of those samples.',
+    'reject_channel': 'The channel was left out.', 'reject_record': 'The record was left out.',
+    'remove_mean': 'The mean was taken out of the channel.',
+    'detrend': 'The trend was taken out of the channel.',
+    'high_pass': 'The channel was high-passed.',
+    'align': 'The channel was shifted by it.',
+    'drop_cross_terms': 'The levels were kept, and the cross terms of the two were left out.',
+    'maximax': 'The highest of the short spectra at each frequency was asked for.',
+    'limit_band': 'Those lines are marked not valid.',
+    'overlap': 'The frames were overlapped further.',
+    'shorten_frames': 'Shorter frames were used, with coarser lines.',
+    'drop_channel': 'The channel that costs the most frames was left out.'}
+
+
+def settled_as(finding: SpecifyFinding, action: str) -> str:
+    """The sentence of a finding of the data that somebody settled with `action`: what was seen, and
+    what was done about it; '' for one that is not of the data. One kept as it is has the whole of
+    its caution, but where that says what its default would have taken out."""
+    if finding.kind not in OF_THE_DATA:
+        return ''
+    # a record's name can have a full stop in it, and only what was seen is wanted
+    said = cautioned(replace(finding, record_name='\0')).details['sheet']
+    seen, _stop, after = said.partition('. ')
+    if action == 'keep' and finding.default_action not in ('mask', 'limit_band', 'reject_channel'):
+        done = f'{after} {DONE[action]}'.replace('It was used as it is. ', '').strip()
+    else:
+        done = FRAMES_OUT if action == 'mask' else DONE.get(action, '')
+        seen = seen if action == 'keep' else seen.replace(', which was not taken out', '')
+    return f'{seen.rstrip(".")}. {done}'.strip().replace('\0', finding.record_name)
+
+
+__all__ = ['DONE', 'FEWER_PEAKS', 'PEAKS_PLAYED', 'SAID', 'cautioned', 'settled_as']

@@ -3232,6 +3232,7 @@ def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, 
         ('### Several Shakers', shakers),
         ('### Data Quality', body.quality_text(held, seen, replaced)),
         ('### Findings', findings),
+        ('### Settled at Screen', listed(sheet_lists.settled(held['lists']))),
         # under the findings they settle, and here all of them where any is of none of those
         ('### Acceptances', listed([] if all(
             (unmarked(each['finding']), each['by'], each['at']) in told

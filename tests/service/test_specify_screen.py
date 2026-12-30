@@ -311,6 +311,46 @@ def test_what_a_screen_finds_holds_no_issue_and_is_on_the_sheet_accepted_or_not(
         line for line in lines.splitlines() if 'has an offset' in line)
 
 
+def test_a_finding_somebody_settled_is_still_on_the_sheet_and_in_the_report_with_who_and_why():
+    from hertzforge.report import derivation as told
+
+    p = life({'Flight': flawed(), 'Flight 2': flawed()})
+    run(p, SCREEN, derivation='Record')
+    act(p, 'spike', 'keep', by='A Person', why='A real rattle at the mount')
+    act(p, 'spike', 'mask', name='Flight 2 Screened', by='B Person', why='A loose cable')
+    act(p, 'offset', 'remove_mean')
+    run(p, REDUCE, derivation='Record', spectrum='density')
+    run(p, 'project.derive_specification', source='Flight Screened PSDs',
+        more='Flight 2 Screened PSDs', statistic='envelope', dof='1Z+', derivation='Record',
+        count_repeats=True)
+    accept_no_check(p, 'A Person')
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A Person')
+    sheet = '\n'.join(each.get('text', '') for each in told.sheet_report(p).blocks)
+    report = '\n'.join(each.get('text', '') for each in told.specification_blocks(
+        p, p['Record'].specification['name']))
+    for text in (sheet, report):
+        said = {word: next(line for line in text.splitlines()
+                           if word in line and line.startswith('- In Flight'))
+                for word in ('rattle', 'loose cable', 'The mean was taken out')}
+        assert ('In Flight Screened, channel 2Z+ has 2 spikes, the largest 61.1 times the scatter '
+                'around them. They were not taken out, so if they are false the level reads high. '
+                'The record was used as it is. Kept by `A Person`, 20') in said['rattle']
+        assert 'The frames with them were left out. Decided by `B Person`, 20' in said['loose cable']
+        assert 'not taken out' not in said['loose cable'] + said['The mean was taken out']
+
+
+def test_every_kind_of_caution_that_is_kept_says_what_was_seen_and_that_it_was_kept():
+    from hertzforge.core.screen_cautions import settled_as
+
+    details = {'skew_seconds': 1e-3, 'top_frequency': 500.0, 'against_name': '1Z+', 'margin_db': 3.0}
+    for kind in sorted(OF_THE_DATA):
+        found = SpecifyFinding.of(kind, record_name='Sta. 3', channel=1, channel_name='2Z+',
+                                  measured=7.0, limit=5.0, times=((1.0, 2.0),), details=details)
+        said = settled_as(found, 'keep')
+        assert 'Sta. 3' in said and said.endswith('The record was used as it is.'), kind
+        assert 'left out' not in said and 'marked not valid' not in said, kind
+
+
 def test_every_kind_of_caution_names_its_record_and_what_was_seen():
     from hertzforge.core.screen_cautions import SAID, cautioned
 
