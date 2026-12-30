@@ -23,6 +23,7 @@ web pages, and the project to open in the app.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -136,13 +137,14 @@ def derive() -> tuple[Session, dict[str, Any]]:
     return session, {'system': system, 'at_component': environment, **one_axis(session, environment)}
 
 
-def true_error(session: Session, results: dict[str, Any]) -> list[tuple[str, float, float]]:
+def true_error(session: Session, results: dict[str, Any], bands: str = BANDS
+               ) -> list[tuple[str, float, float]]:
     """By band of the map, how far the mapped flights are from the motion the model gave at the
     mounting points: the median and the largest over points and flights of the level in the band,
     dB. Only a made-up job can be asked this."""
     project, out = session.project, []
     names = [each['object'] for each in project[results['at_component']].event(EVENT)['sources']]
-    for line in BANDS.splitlines():
+    for line in bands.splitlines():
         band, _colon, _route = line.partition(':')
         low, high = map(float, band.split('-'))
         off = []
@@ -165,16 +167,21 @@ def reports(session: Session, specification: str) -> dict[str, str]:
             for what, template in (('sheet', 'specify_sheet'), ('report', 'specify'))}
 
 
-def printed(session: Session, results: dict[str, Any]) -> None:
-    """What the job came to, on the screen. Every number is of simulated records."""
+def printed_map(session: Session, results: dict[str, Any], bands: str) -> None:
+    """How far off the map was, by its check and by what the model knows, on the screen."""
     print('Simulated: every record was computed from a model, none was measured.')
     print('\nThe map against the second lab run, by band:')
     for band in session.project[MAP].checks[-1]['bands']:
         print(f'  {band["low"]:6.4g} to {band["high"]:6.4g} Hz  {band["route"]:9s} median '
               f'{band["median_db"]:5.2f} dB, worst {band["worst_db"]:5.2f} dB at {band["worst_point"]}')
     print('\nThe mapped flights against the motion the model gave there, by band:')
-    for line, median, worst in true_error(session, results):
+    for line, median, worst in true_error(session, results, bands):
         print(f'  {line:20s} median {median:+.2f} dB, largest {worst:+.2f} dB')
+
+
+def printed(session: Session, results: dict[str, Any]) -> None:
+    """What the job came to, on the screen. Every number is of simulated records."""
+    printed_map(session, results, BANDS)
     print('\nThe ladder of levels, before the margin:')
     for row in session.table('add_expansion_allowance', 'Ladder of Levels'):
         print('  ' + ', '.join(filter(None, map(str, row))))
@@ -196,8 +203,8 @@ def write(session: Session, results: dict[str, Any], folder: Path) -> list[Path]
     return out
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+def main(said: str = __doc__, derive: Callable = derive, printed: Callable = printed) -> None:
+    parser = argparse.ArgumentParser(description=said.split('\n\n')[0])
     parser.add_argument('--write', type=Path, help='write the sheet, the report and the project here')
     asked = parser.parse_args()
     session, results = derive()

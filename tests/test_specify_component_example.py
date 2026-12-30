@@ -120,6 +120,75 @@ def test_the_report_of_one_axis_has_the_check_and_the_share_from_the_issued_reco
     assert '1 dB 20 to 400 Hz, 2 dB 400 to 1000 Hz' in said
 
 
+# ---- six motions ---------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope='module')
+def six_motions(examples):
+    example = examples('derive_six_motions')
+    return example, *example.derive()
+
+
+def test_six_motions_are_issued_with_the_limits_of_the_response_point(six_motions):
+    example, session, results = six_motions
+    project = session.project
+    record = project[results['derivation']]
+    assert record.issued and results['final'].startswith(example.TEST_NAME)
+    all_simulated(session)
+    final = project[results['final']]
+    assert set(final.response_dof) == {f'{each}+' for each in ('X', 'Y', 'Z', 'RX', 'RY', 'RZ')}
+    beam = results['system'].at_beam
+    limits = project[results['limits']]
+    assert list(limits.response_dof) == beam and (limits.ordinate.real > 0).all()
+    # as the issued derivation tells them
+    said = '\n'.join(each.get('text', '') for each in told.specification_blocks(project, results['final']))
+    held = said.split('#### Response limits and watched points')[1].split('\n#### ')[0]
+    assert all(f'| `{each}` | `Ceiling` |' in held for each in beam)
+    assert '| Motions | specified: X, Y, Z, RX, RY, RZ;' in sheet(session, results['final'])
+
+
+def test_the_mapped_feet_and_beam_are_near_the_motion_there(six_motions):
+    example, session, results = six_motions
+    for line, median, worst in example.one_axis.true_error(session, results, example.BANDS):
+        assert abs(median) < 0.5 and abs(worst) < 1.0, line
+
+
+def test_the_test_in_six_motions_was_set_beside_the_field_at_the_response_point(six_motions):
+    example, session, results = six_motions
+    rows_of = session.table('compare_component_test', 'Over the Field')
+    assert {row[0] for row in rows_of} == set(results['system'].at_beam)
+    # where the feet move as one body the table gives the field's response and what was added to it
+    low = [float(row[2]) for row in rows_of if row[1] in ('20 to 40 Hz', '40 to 80 Hz')]
+    assert len(low) == 6 and all(0.0 < each < example.MARGIN_DB for each in low)
+
+
+def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motions):
+    example, session, results = six_motions
+    said = sheet(session, results['final'])
+    assert '| Sources | 3 field records, all simulated' in said
+    from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
+    assert 'measured map 60 to 1000 Hz' in from_data and '| Expansion allowance | None was added |' in from_data
+    assert f'### {system_lines.OF_AXIS}' not in said            # it is no test along one axis
+    assumed = said.split(f'### {sheet_lists.HEADING}')[1]
+    assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
+    assert f'At {results["system"].at_beam[0]} the test would be under the level of' in assumed
+    assert '3 accepted by a person' in said
+    way_there = way(session, results['final'])
+    assert len(rows(way_there, 'The Check Against a Lab Test')) == 6
+    assert {row['Field Record'] for row in rows(way_there, 'Share of the Field That the Map Carries')} == {
+        f'{each} Screened CPSDs' for each in ('Flight 1', 'Flight 2', 'Flight 3')}
+
+
+def test_six_motions_print_what_they_made(six_motions, capsys):
+    example, session, results = six_motions
+    example.printed(session, results)
+    said = capsys.readouterr().out
+    assert said.startswith('Simulated') and 'RZ  Specified' in said
+
+
+# ---- run as a script -----------------------------------------------------------------------------
+
+
 def test_one_axis_prints_and_writes_what_it_made(one_axis, capsys, tmp_path):
     example, session, results = one_axis
     example.printed(session, results)
