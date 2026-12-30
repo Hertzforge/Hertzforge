@@ -203,6 +203,30 @@ def report_requirement(project: Any, params: dict[str, Any]) -> list[dict]:
     return [_requirement_reading(project, params['report'], index)]
 
 
+def _lab_entries() -> tuple[Param, ...]:
+    """A field for each line of the page a person writes."""
+    from hertzforge.report.lab_pages import ENTRIES
+
+    return tuple(Param(name, title, 'string', default='')
+                 for rows in ENTRIES.values() for name, title, _what in rows)
+
+
+def report_test_requirements(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.report_test_requirements`: enter what a laboratory needs besides the levels
+    (`Project.report_test_requirements`). A field left empty is left as it is, or with
+    `replace` is taken out."""
+    from hertzforge.report.lab_pages import ENTRIES, NUMBERS, WORDS
+
+    given: dict[str, Any] = {name: params[name] for name in WORDS if params[name].strip()}
+    given |= {name: params[name] for name in NUMBERS if params[name]}
+    index = refusing(project.report_test_requirements, params['report'],
+                     params['specification'], replace=params['replace'], **given)
+    held = project[params['report']].blocks[index]['entries']
+    return [v.reading(f'Test requirements in {params["report"]}', [
+        v.row(title, held.get(name, 'not specified'), None, 'info' if name in held else 'warn')
+        for rows in ENTRIES.values() for name, title, _what in rows])]
+
+
 # ---- the findings register ---------------------------------------------------------
 
 FINDING_COLUMNS = ('Number', 'Kind', 'Run', 'Channel', 'Band', 'Status', 'Fact', 'Cause',
@@ -1078,6 +1102,18 @@ OPERATIONS = (
                 Param('duration_run', 'Time at level', 'number', default=0.0, unit='s',
                       min=0.0, step=10.0)),
         outputs=('reading',), run=report_requirement, edits=True),
+    Operation(
+        id='project.report_test_requirements', title='Test Requirements', workspace='report',
+        summary='What a laboratory needs to run a specification besides its levels, on a page of '
+                'its own beside them. A field left empty is left as it is, and one never entered '
+                'prints as NOT SPECIFIED.',
+        params=(REPORT, SPECIFICATION, *_lab_entries(),
+                Param('moving_mass', 'Moving mass with armature and fixture (0: none)', 'number',
+                      default=0.0, min=0.0, unit='kg', quantity='mass'),
+                Param('time_on_test', 'Time at full level (0: the derivation\'s)', 'number',
+                      default=0.0, min=0.0, unit='s'),
+                Param('replace', 'Take out what is left empty', 'boolean', default=False)),
+        outputs=('reading',), run=report_test_requirements, edits=True),
     Operation(
         id='project.report_finding', title='Finding', workspace='report',
         summary='Enter a deviation, anomaly or nonconformance in the findings register, change '

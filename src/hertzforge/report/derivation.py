@@ -1986,8 +1986,14 @@ def _statistic(held: Mapping[str, Any], most: int = SHEET_TEXTS[0]) -> str:
 def _statistic_by(held: Mapping[str, Any], led: Sequence[dict[str, Any]], most: int) -> str:
     out: list[str] = []
     for k, step in reversed(list(enumerate(led))):
-        if _read_by(step).get('statistic'):
-            out.append(_statistic_of(held, step, most))
+        if name := _read_by(step).get('statistic'):
+            # an envelope of limits says nothing of how each was found
+            under = next((each for each in reversed(led[:k])
+                          if _read_by(each).get('statistic') not in (None, 'envelope')),
+                         None) if name == 'envelope' else None
+            out.append(_statistic_of(held, step, most)
+                       + (f'; over levels found as {_statistic_of(held, under, most)}'
+                          if under else ''))
             break
         if (one := next((each['one_record'] for each in held.get('quality', ())
                          if each['step'] == step['step'] and each.get('one_record')), None)) \
@@ -3605,6 +3611,8 @@ def specification_blocks(objects: Mapping[str, Any], specification: str | None =
                 *_appendices(in_turn, new_page=True)]
     if specification is not None:
         refuse_stale(objects, specification)
+    from .lab_pages import requirements_block, unissued_blocks
+
     names = [name for name, obj in objects.items() if isinstance(obj, SPECIFICATIONS)
              ] if specification is None else [specification]
     out: list[dict[str, Any]] = []
@@ -3617,12 +3625,9 @@ def specification_blocks(objects: Mapping[str, Any], specification: str | None =
                 f'## {_said(name)}\n\nNot drawn, since it is not to be used. '
                 f'{_said("; ".join(stale))}.')})
             continue
-        said = 'No derivation issued it; it is drawn as the project holds it.'
-        if isinstance(obj, Psd) and not _crossed(obj) and not re.search('[{}]', name):
-            # read when the page is drawn, since it can still be edited
-            said += (f' It covers {{{{{name}.num_records}}}} control channels from '
-                     f'{{{{{name}.min_frequency}}}} to {{{{{name}.max_frequency}}}}.')
-        out += [{'kind': 'text', 'text': f'## {_said(name)}\n\n{said}'},
-                {'kind': 'plot', 'source': name, 'mode': 'curves',
-                 'caption': f'{name}, not issued'}]
+        out += unissued_blocks(name, obj, new_page=bool(out))
+        if specification is not None:
+            # one that was asked for by name is to be run from, so what a laboratory needs besides
+            # its levels goes with it, and says what nobody has settled
+            out.append(requirements_block(name, {}))
     return out
