@@ -2431,4 +2431,6 @@ export interface ReportEditor {
 	project?: ProjectSummary;
 	/** Why the report cannot be issued as it stands, and where to put that right; null where it can be asked for. */
 	no_issue?: string | null;
+	/** Each issued specification the report is of; left out where there is none. */
+	issued?: { specification: string; revision: string; by: string; when: string }[];
 }

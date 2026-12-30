@@ -12,16 +12,17 @@ import pytest
 from test_derivation_report import MANY, even, issued
 
 from hertzforge import Project
-from hertzforge.core.derivation import open_findings
+from hertzforge.core.derivation import DerivationRecord, open_findings
 from hertzforge.core.ranges import figures
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.report import derivation as told
 from hertzforge.report import derivation_body as body
 from hertzforge.report import derivation_kinds as kinds
 from hertzforge.report import one_page, standing
 from hertzforge.report.shown import InSI
 from hertzforge.report.viewer import read_viewer
-from hertzforge.service import reports
+from hertzforge.service import report_editor, reports
 
 from .specify_requests import done
 from .test_specify_report_print import revised  # noqa: F401
@@ -122,6 +123,23 @@ def pages(p, name):
     return {'screen': reports.page_views(p, {'name': name})['marking'],
             'print': str(read_viewer(reports.print_page(p, {'name': name, 'anyway': True})['html'])),
             'core': reports.render(p, {'name': name})}
+
+
+def test_the_editor_says_who_issued_the_specification_a_report_is_of(revised, validate):  # noqa: F811
+    p, name = revised
+    made = [reports.generate(p, {'template': 'specify_sheet', 'specification': name, 'revision': letter})
+            for letter in 'AB']
+    records = {each.revision: each for each in p.values() if isinstance(each, DerivationRecord)
+               and each.frozen}
+    for letter, sheet in zip('AB', made, strict=True):
+        said = report_editor.editor(p, sheet, None)
+        validate(said, 'reportEditorResult')
+        ((only),) = said['issued']
+        assert (only['revision'], only['by']) == (letter, records[letter].issued['by'])
+        assert only['when'] == when_said(records[letter].issued['at'])
+    # a report of nothing issued is still offered to be
+    p.add('Notes', Report('Notes', []))
+    assert 'issued' not in report_editor.editor(p, 'Notes', None)
 
 
 def test_a_sheet_made_before_a_later_revision_says_it_is_superseded(revised, tmp_path):  # noqa: F811

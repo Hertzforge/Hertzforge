@@ -265,7 +265,7 @@ The analysis service's `2.2` added `project.declare_component`, `project.state_s
 `project.take_back_assumption`, `project.response_limits`, `project.derive_single_axis` and
 `project.take_axis`; the param `region` of `project.derive_table_reference` and
 `project.expand_field`; the param `resonances` of `project.shape_profile`; the optional member
-`marker` of a curve of a `spectrum` view; and the object kinds
+`marker` of a curve of a `spectrum` view; the optional member `issued` of `report.editor`; and the object kinds
 `component`, `region` and `component_map` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
@@ -2352,7 +2352,9 @@ stands as issued, what was recorded since, and that the page changes only throug
 `report.editor` gives the report editor's pane for the block at `selected`; the shell draws the
 page itself from `report.views`, and a click on a block there asks `report.editor` at that block.
 `title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `no_issue` why it cannot be
-issued yet and where that is put right, null when it can be asked for; `blocks` how many it has;
+issued yet and where that is put right, null when it can be asked for; `issued`, left out of a report
+of nothing issued, each issued specification it is of, with its `specification`, `revision`, `by` whom
+and `when` it was issued, in words, so that the shell does not offer to issue it; `blocks` how many it has;
 `insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
 `block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
 either its `text` (a text block; `special` names a skeleton section, check or requirement block,

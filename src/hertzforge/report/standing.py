@@ -14,7 +14,7 @@ from typing import Any
 
 from ..core.derivation import DerivationRecord, since_issue
 from ..core.environment import Environment
-from ..core.wording import day_said
+from ..core.wording import day_said, unmarked, when_said
 from .identity import MARGINS, _css_string
 
 
@@ -98,6 +98,26 @@ def _record_of(key: Any, issued: Sequence[DerivationRecord]) -> DerivationRecord
         isinstance(key, tuple) and one.revision == key[1] and one.specification is not None
         and key[0] in (one.specification['name'], one.aliases.get(
             one.specification['name'])))), None)
+
+
+def issued_in(report: Any, objects: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Every issued specification a report is of, once each: its `specification` and `revision`, and
+    `by` whom and `when` it was issued, as its derivation in the project records it. None for a
+    report of a run, or of a specification nobody issued."""
+    held = [each for block in getattr(report, 'blocks', ()) if isinstance(block, Mapping)
+            and isinstance(each := block.get('standing'), Mapping) and each.get('revision')]
+    issued = [each for each in objects.values()
+              if isinstance(each, DerivationRecord) and each.frozen] if held else []
+    out: list[dict[str, str]] = []
+    for each in held:
+        record = _record_of(each.get('record') or (each.get('of'), each['revision']), issued)
+        if record is None or record.issued is None:
+            continue
+        said = {'specification': unmarked(str(each.get('of'))), 'revision': str(each['revision']),
+                'by': str(record.issued['by']), 'when': when_said(record.issued['at'])}
+        if said not in out:
+            out.append(said)
+    return out
 
 
 def stands_said(record: DerivationRecord, objects: Mapping[str, Any]) -> str:

@@ -15,6 +15,7 @@ from typing import Any
 
 from hertzforge.report.identity import record_edit
 from hertzforge.report.persons import wrote
+from hertzforge.report.standing import issued_in
 
 from . import acting
 from .protocol import bad_request, refused
@@ -344,6 +345,8 @@ def editor(project: Any, name: str, selected: int | None) -> dict[str, Any]:
     out = pane(project, name, selected)
     out['selected'] = selected
     out['no_issue'] = _no_issue(report, project)
+    if issued := issued_in(report, project):
+        out['issued'] = issued
     return out
 
 

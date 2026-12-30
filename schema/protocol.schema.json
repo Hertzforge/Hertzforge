@@ -1241,6 +1241,10 @@
         "title": {"type": "string"}, "marking": {"type": "string"},
         "marking_color": {"enum": ["ink", "red"]},
         "no_issue": {"type": ["string", "null"]},
+        "issued": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["specification", "revision", "by", "when"],
+          "properties": {"specification": {"type": "string"}, "revision": {"type": "string"},
+                         "by": {"type": "string"}, "when": {"type": "string"}}}},
         "blocks": {"type": "integer", "minimum": 0},
         "insert": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "block": {"oneOf": [{"type": "null"}, {

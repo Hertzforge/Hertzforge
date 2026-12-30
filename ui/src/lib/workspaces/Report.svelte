@@ -215,9 +215,15 @@
 					<button class="btn ghost sm" data-testid="report-print" onclick={() => r.print()} disabled={r.busy !== null}
 						title="Print the page as a reader sees it; the print dialog saves it as a PDF">Print or Save as PDF</button>
 				{/if}
-				<button class="btn ghost sm" data-testid="report-issue" onclick={() => { if (!ed?.no_issue) void r.issue('begin'); }} disabled={r.busy !== null || r.issuing !== null} aria-disabled={!!ed?.no_issue} aria-describedby={ed?.no_issue ? 'report-no-issue' : undefined}
-					title="Print the page as issued, then name the PDF, which issues the report and records its hash">Issue</button>
-				{#if ed?.no_issue}<p class="muted" id="report-no-issue" data-testid="report-no-issue">It cannot be issued yet. {asSentence(ed.no_issue)}</p>{/if}
+				{#if ed?.issued?.length}
+					{#each ed.issued as each (`${each.specification} ${each.revision}`)}
+						<p class="muted" data-testid="report-specification-issued">{each.specification}, revision {each.revision}, was issued by {each.by} on {each.when}.</p>
+					{/each}
+				{:else}
+					<button class="btn ghost sm" data-testid="report-issue" onclick={() => { if (!ed?.no_issue) void r.issue('begin'); }} disabled={r.busy !== null || r.issuing !== null} aria-disabled={!!ed?.no_issue} aria-describedby={ed?.no_issue ? 'report-no-issue' : undefined}
+						title="Print the page as issued, then name the PDF, which issues the report and records its hash">Issue</button>
+					{#if ed?.no_issue}<p class="muted" id="report-no-issue" data-testid="report-no-issue">It cannot be issued yet. {asSentence(ed.no_issue)}</p>{/if}
+				{/if}
 				{#if r.printedNote}<p class="muted" role="status" data-testid="report-print-note">{r.printedNote}</p>{/if}
 				{#if r.issuing}
 					<form class="ask" onsubmit={recordIssue} data-testid="report-issue-form">
