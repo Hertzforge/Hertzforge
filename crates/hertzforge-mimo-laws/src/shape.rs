@@ -134,7 +134,7 @@ impl MimoControlLaw for ShapeConstrainedLaw {
     fn iterate(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
         Ok(self
             .inner
-            .iterate(inputs.frf, inputs.response)?
+            .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
             .outputs(true))
     }
 }
@@ -143,7 +143,7 @@ impl BuiltinMimoLaw for ShapeConstrainedLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "shape-constrained (SVD)",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge",
             summary: "Holds the drive on each line to the m directions the system responds to \
                       most (its leading right singular vectors), so the drive stays where the \

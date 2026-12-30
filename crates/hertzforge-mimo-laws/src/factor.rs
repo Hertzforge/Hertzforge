@@ -62,6 +62,17 @@
 //! drive the new coordinates could not hold: on a 48 by 12 plate whose modes
 //! soften with level the shape-constrained law was 18 dB low after 35 updates.
 //!
+//! A factor that has just started again is corrected by the error of the
+//! estimate, `E = H G_uu H^H - G_measured`: the response the estimate in force
+//! predicts for the drive measured in the loop, less the response measured in
+//! the same frames. The error from the reference, `G_ref - G_measured`, also
+//! holds whatever was done to the drive after the law gave it, such as the
+//! least drive and most correlation the FRF update holds it to
+//! ([`crate::frf_update`]). The new estimate's inverse holds none of that, so
+//! correcting it raised the drive against the limits on every loop. A factor
+//! that is kept from one loop to the next is corrected by the error from the
+//! reference, since it holds the corrections made so far.
+//!
 //! # Safeguards from the source, as implemented here
 //!
 //! - **Diagonal clamp.** No diagonal of `Z` moves by more than the per-loop
@@ -134,7 +145,7 @@ use crate::support::{
     band_hermitian, gram_packed, inverse_diagnostics, largest_change_db, matmul_adj_into,
     matmul_into, over_line_chunks, row_power, Inverse, InverseCache, InverseRule, ZERO,
 };
-use hertzforge_sdm::law::{LawError, MimoSetup};
+use hertzforge_sdm::law::{LawError, LoopSpectra, MimoSetup};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
 /// A pivot below this fraction of its channel's reference PSD is zero: the
@@ -257,6 +268,26 @@ impl LineMap {
             }
         }
     }
+
+    /// `T H G H^H T^H`, the response the plant `h` (controls by drives) predicts for
+    /// the drive `g` on `line`, `q` by `q`, into `out`.
+    fn predict(&self, h: &[C64], g: &HermitianStack, line: usize, nc: usize, out: &mut [C64]) {
+        let (q, nd) = (self.q, g.n());
+        let mut drive = vec![ZERO; nd * nd];
+        for r in 0..nd {
+            for c in 0..nd {
+                drive[r * nd + c] = g.get(line, r, c);
+            }
+        }
+        let mut th = vec![ZERO; q * nd];
+        match &self.t {
+            None => th.copy_from_slice(h),
+            Some(t) => matmul_into(t, h, q, nc, nd, &mut th),
+        }
+        let mut thg = vec![ZERO; q * nd];
+        matmul_into(&th, &drive, q, nd, nd, &mut thg);
+        matmul_adj_into(&thg, &th, q, nd, q, &mut out[..q * q]);
+    }
 }
 
 /// Cholesky with zeros of one `n` by `n` matrix `g` (row-major): `R` lower
@@ -345,13 +376,13 @@ impl FactorLoop {
     /// Bring the coordinates up to the plant estimate `frf`. On a change, the
     /// target is reduced and factored again, and `Z` restarts at `R` or, when
     /// `carry` and a drive is in force, is the factor of that drive in the new
-    /// coordinates.
-    fn refresh(&mut self, frf: &MatrixStack, carry: bool) -> Result<(), LawError> {
+    /// coordinates. Returns whether the estimate changed.
+    fn refresh(&mut self, frf: &MatrixStack, carry: bool) -> Result<bool, LawError> {
         let (nc, nd) = (self.nc, self.nd);
         self.cache.get(frf, self.band, &self.target, self.rule)?;
         let generation = self.cache.generation();
         if generation == self.generation {
-            return Ok(());
+            return Ok(false);
         }
         let inv = self.cache.current().expect("formed above");
         let tol = self.settings.rank_tol;
@@ -415,7 +446,7 @@ impl FactorLoop {
             }
         });
         self.generation = generation;
-        Ok(())
+        Ok(true)
     }
 
     /// The drive, condition numbers and kept counts for the current factor.
@@ -467,17 +498,22 @@ impl FactorLoop {
         })
     }
 
-    /// One loop: correct the factor from the full-level `response`, limit the
-    /// step to the cap, and return the new drive.
+    /// One loop: correct the factor, limit the step to the cap, and return the
+    /// new drive. The correction is from the full-level `response` toward the
+    /// target or, when `frf` has changed and the loop's own spectra are given,
+    /// from their response toward the one `frf` predicts for their drive.
     pub fn iterate(
         &mut self,
         frf: &MatrixStack,
         response: &HermitianStack,
+        spectra: Option<&LoopSpectra>,
     ) -> Result<Step, LawError> {
         let Some(last) = self.last.clone() else {
             return Err(LawError("iterate was called before seed".into()));
         };
-        self.refresh(frf, false)?;
+        let restarted = self.refresh(frf, false)?;
+        // The error to correct is the estimate's for a factor that has started again.
+        let own = spectra.filter(|_| restarted);
         let (nc, nd) = (self.nc, self.nd);
         let s = self.settings;
         let e = s.convergence;
@@ -495,6 +531,7 @@ impl FactorLoop {
             let mut held = 0usize;
             let mut row_held = vec![false; nc];
             let mut measured = vec![ZERO; nc * nc];
+            let mut own_measured = vec![ZERO; nc * nc];
             let mut err = vec![ZERO; nc * nc];
             let mut delta = vec![ZERO; nc * nc];
             let mut second = vec![false; nc * nc];
@@ -517,8 +554,19 @@ impl FactorLoop {
                 }
                 let minz = FLOOR_TOL * gmax.sqrt();
                 map.reduce(response, line, nc, &mut measured);
-                for idx in 0..q * q {
-                    err[idx] = gt[idx] - measured[idx];
+                match own {
+                    Some(own) => {
+                        map.predict(frf.line(line), &own.drive, line, nc, &mut err);
+                        map.reduce(&own.response, line, nc, &mut own_measured);
+                        for idx in 0..q * q {
+                            err[idx] -= own_measured[idx];
+                        }
+                    }
+                    None => {
+                        for idx in 0..q * q {
+                            err[idx] = gt[idx] - measured[idx];
+                        }
+                    }
                 }
 
                 // The correction, column by column.
@@ -928,7 +976,7 @@ mod seed_with_tests {
         let mut drives = vec![first.drive];
         for _ in 0..loops {
             let response = through(h, drives.last().expect("one"));
-            drives.push(lp.iterate(est, &response).expect("loop").drive);
+            drives.push(lp.iterate(est, &response, None).expect("loop").drive);
         }
         drives
     }
@@ -1087,7 +1135,9 @@ mod seed_with_tests {
         // What was returned is what was recorded: the next loop, with the
         // response on the reference, changes nothing beyond rounding, and
         // its change is measured from the drive returned.
-        let next = lp.iterate(&h, &through(&h, &given.drive)).expect("loop");
+        let next = lp
+            .iterate(&h, &through(&h, &given.drive), None)
+            .expect("loop");
         let step = rel(&next.drive, &given.drive);
         println!(
             "next loop: {step:.2e} relative, {:.2e} dB",
