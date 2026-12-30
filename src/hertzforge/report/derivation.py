@@ -2566,6 +2566,11 @@ def _captioned(title: Mapping[str, Any]) -> str:
 def _facts_with(page: Mapping[str, Any], laid: Mapping[str, Any]) -> list[tuple[str, str]]:
     """The page's entries, and what it leaves out where it leaves something out."""
     facts = list(page['facts'])
+    if _on_more_pages(page, laid):
+        # the pages of plots come between
+        lists = [name for name, _line in sheet_lists.fact(page['lists'])]
+        facts = [(name, line.replace('the page after', 'a later page') if name in lists else line)
+                 for name, line in facts]
     if laid.get('lines'):
         left_out = {heading for heading, _columns, _rows in laid['tables_left']}
         said = {each['title']: each['line'] for each in page['specified']['tables']
@@ -2759,8 +2764,8 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     on alone. Where the page has no room for the plots of all of several channels, the rest are on
     a second page, or as many more as they take, and the first says so. Of a table it has no room
     for it says where that is; it never cuts a table, a legend or a caption short. What it rests on
-    that has a sentence of its own is on a page after it (`sheet_lists`), and the lines to sign are
-    there."""
+    that has a sentence of its own is on a page after all of those (`sheet_lists`), and the lines to
+    sign are there."""
     title, laid = held['title'], _laid_out(held)
     lines = '\n'.join(f'| {name} | {line.replace("|", "\\|")} |'
                       for name, line in _facts_with(held, laid))
@@ -2778,20 +2783,22 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
             (f'### {heading}\n\n' if heading else f'{laid["note"]}\n\n' if laid['note'] else '')
             + _pipes(columns, rows) for heading, columns, rows in laid['tables'])})
     lists = sheet_lists.blocks(held['lists'], _title_said(title))
-    out += lists
     # the foot of the sheet, for whoever prepared it and whoever approves it: under everything the
     # signature covers
-    if laid['tables'] or lists:
+    if lists:
+        lists[-1]['sign'] = True
+    elif laid['tables']:
         out[-1]['sign'] = True
     else:
         out.append({'kind': 'text', 'text': '', 'tables': True, 'exact': True, 'sign': True})
+    # the pages of plots are counted with the first, so the lists come after the last of them
     pages = _on_more_pages(held, laid)
     for number, panels in enumerate(pages, 2):
         out += [{'kind': 'text', 'new_page': True, 'exact': True, 'standing': _standing(title),
                  'text': f'### {_title_said(title)}, Page {number} of {len(pages) + 1}'},
                 _plot_of(held, panels, f'{_captioned(title)}, page {number} of the sheet'
                          f'{_limits_said(held["plot"]["limits"])}')]
-    return out
+    return out + lists
 
 
 def _side_by_side(table: Mapping[str, Any], even: bool) -> str:

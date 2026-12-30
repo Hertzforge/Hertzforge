@@ -2188,8 +2188,8 @@ pair for up to 12 pairs, and beyond that it draws the six most coherent and maps
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.
 
-What a specification rests on may need more than the one page. The sheet then has a page after it, the lines to
-sign move under that, and the signature covers all of it. Nothing on it has to be cleared before the issue. It
+What a specification rests on may need more than the one page. The sheet then has a page after it, behind any
+further pages of plots, the lines to sign move under that, and the signature covers all of it. Nothing on it has to be cleared before the issue. It
 has up to three parts, kept as they stood at the issue:
 
 - *From System Data*, for a specification that rests on a map: the system's environment, the field records and how

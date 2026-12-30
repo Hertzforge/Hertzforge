@@ -181,9 +181,11 @@ def put(report: Any, name: str, given: Mapping[str, Any], objects: Mapping[str, 
         return at
     own = [k for k, block in enumerate(report.blocks) if block.get('source') == name]
     at = own[-1] + 1 if own else len(report.blocks)
-    # the tables and the lines to sign that go with the last plot of an issued sheet
+    # the tables and the lines to sign that go with the last plot of an issued sheet, and the page
+    # of its lists, which begins a page and is signed there
     while own and at < len(report.blocks) and report.blocks[at].get('kind') == 'text' \
-            and not report.blocks[at].get('new_page') and not report.blocks[at].get('source'):
+            and not report.blocks[at].get('source') \
+            and (report.blocks[at].get('sign') or not report.blocks[at].get('new_page')):
         at += 1
     report.blocks.insert(at, requirements_block(name, kept))
     return at

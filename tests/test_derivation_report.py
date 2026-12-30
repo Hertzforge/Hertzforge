@@ -95,9 +95,10 @@ def several():
 
 
 def issued(kind, spec, params=None, beside=(), accept='', sources=1, label=HARDWARE, name='Spec',
-           by='A. Person', then=(), **said):
+           by='A. Person', then=(), lines=(), **said):
     """A project with `spec` issued from a record of one step with `params` and whatever else it
-    `said`, and of the steps `then` done over the specification, an operation and its params each."""
+    `said`, and of the steps `then` done over the specification, an operation and its params each,
+    with the `lines` a person added to the sheet's list."""
     p = Project('Report')
     life = Environment('Life')
     life.add_event('Event', kind=kind, duration_s=10.0)
@@ -119,6 +120,8 @@ def issued(kind, spec, params=None, beside=(), accept='', sources=1, label=HARDW
                       {each: 'person' for each in given}, [name], [name])
     if accept:
         p['Record'].accept(accept, 'A. Person', 'Seen.')
+    for line in lines:
+        p['Record'].add_sheet_line(line, 'A. Person')
     accept_no_check(p)
     p.issue_derivation('Record', by, specification=name)
     return p
@@ -956,6 +959,20 @@ def test_a_sheet_with_no_room_for_every_plot_says_which_are_elsewhere(channels, 
                   if block.get('text', '').startswith('### Between Channels')]
     assert f'{channels * (channels - 1) // 2} pairs of channels have a cross term' in between
     assert all(f'| `{k}Z+` | ' in between for k in range(1, channels + 1))
+
+
+def test_the_lists_and_the_lines_to_sign_come_after_the_pages_of_plots():
+    """The pages of plots are numbered on from the first, so nothing comes between."""
+    first, *middle, last = sheet_of(issued('random', matrix(16, 3), MANY, lines=['The bay was empty.']))
+    pages = [block['text'] for block in middle if block.get('new_page')]
+    assert pages and pages[0].endswith(f'Page 2 of {len(pages) + 1}')
+    assert 'On page 2 of this sheet: ' in first['text'] or 'On pages 2 to ' in first['text']
+    assert last['new_page'] and 'The bay was empty.' in last['text']
+    assert last['sign'] and not any(block.get('sign') for block in (first, *middle))
+    assert '| Assumptions | 1, on a later page, which the signature covers |' in first['text']
+    # with no pages of plots it is the next one
+    (first, *_middle, last) = sheet_of(issued('random', random(), MANY, lines=['The bay was empty.']))
+    assert '| Assumptions | 1, on the page after, which' in first['text'] and last['sign']
 
 
 def test_pairs_written_as_zero_at_every_line_are_not_counted_as_cross_terms():
