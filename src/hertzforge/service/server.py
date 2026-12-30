@@ -65,6 +65,7 @@ from . import (
     ops_specify_shock,
     ops_specify_tones,
     project_files,
+    project_tests,
     projects,
     recovery,
     redo,
@@ -108,6 +109,9 @@ EDIT_TITLES = {'project.rename': 'Rename', 'project.retitle': 'Rename Project',
                'project.activate': 'Activate Geometry', 'project.duplicate': 'Duplicate',
                'project.refresh': 'Refresh', 'project.save_setup': 'Save Setup',
                'project.put_channel_table': 'Put Channel Table', 'project.import': 'Import',
+               'project.new_test': 'New Test', 'project.rename_test': 'Rename Test',
+               'project.remove_test': 'Remove Test', 'project.apply_setup': 'Apply Setup',
+               'project.add_run': 'Add Run',
                'project.define_units': 'Define Units', 'report.generate': 'Generate Report',
                'report.operate': 'Edit Report', 'report.issue': 'Issue Report'}
 
@@ -171,6 +175,9 @@ PROJECT_METHODS += ('project.recovery', 'project.recover')
 PROJECT_METHODS += ('project.station',)
 # what the project is of, and what a list of recent files is (`project_files`)
 PROJECT_METHODS += ('project.set_details', 'project.describe')
+# the project's tests and their runs (`project_tests`)
+PROJECT_METHODS += ('project.new_test', 'project.rename_test', 'project.test_holds',
+                    'project.remove_test', 'project.apply_setup', 'project.add_run')
 
 #: the requests, beside operations, that change what a project holds
 CHANGES = frozenset({*EDIT_TITLES, 'project.import', 'project.define_units', 'report.generate',
@@ -187,7 +194,7 @@ KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'projec
 CHANGES_NOTHING = KEEPS_DRAWINGS | {
     'project.seeds', 'project.seed', 'project.checksums', 'project.derivation_status',
     'project.rests_on', 'project.setups', 'project.open_setup', 'project.channel_table',
-    'project.station', 'project.describe', 'files.choose'}
+    'project.station', 'project.describe', 'project.test_holds', 'files.choose'}
 #: the operations that only show where the project stands, asked for after every change
 SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
                    'project.plan_specifications', 'project.compare_revisions'})
@@ -195,7 +202,7 @@ SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
 #: the requests that bring in a project or a file's objects, after which what the action
 #: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed
 #: the project reads ahead too (`Connection.project_op`)
-READS_AHEAD = frozenset({'project.claim', 'project.open', 'project.import'})
+READS_AHEAD = frozenset({'project.claim', 'project.open', 'project.import', 'project.add_run'})
 
 #: the requests a form's Suggest sends the whole form with; the element size reads no number of it
 SUGGESTED_FORMS = frozenset(param.suggest for op in OPERATIONS for param in op.params
@@ -363,7 +370,7 @@ def _whole_preview_copy(project: Any, *names: str) -> Any:
         active_geometry=project.active_geometry,
         object_groups=copy.deepcopy(project.object_groups),
         provenance=copy.deepcopy(project.provenance), made_from=project.made_from,
-        details=project.details,
+        details=project.details, tests=project._tests,
         projections=[{'first': pair[0], 'second': pair[1], **held}
                      for pair, held in project.projections.items()])
 
@@ -1041,6 +1048,27 @@ class Connection:
                  'project.activate': (projects.activate, ('geometry',)),
                  'project.duplicate': (projects.duplicate, ('names',)),
                  'project.refresh': (projects.refresh, ('names',))}
+        tests = {'project.new_test': (project_tests.new_test, ('module', 'name', 'setup', 'table')),
+                 'project.rename_test': (project_tests.rename_test, ('test', 'name')),
+                 'project.remove_test': (project_tests.remove_test, ('test',)),
+                 'project.apply_setup': (project_tests.apply_setup,
+                                         ('test', 'setup', 'channels', 'environments'))}
+        if method in tests:
+            edit, keys = tests[method]
+            _only(params, keys, method)
+            out = await self._edited(EDIT_TITLES[method], edit, params)
+            return {**out, 'project': projects.summary(self.project)}
+        if method == 'project.test_holds':
+            _only(params, ('test',), method)
+            return await call(project_tests.test_holds, self.project, params)
+        if method == 'project.add_run':
+            _only(params, ('path', 'test'), method)
+            path = params.get('path')
+            report = self.progress(path) if isinstance(path, str) else None
+            if self.project is None:
+                self.project = await call(projects.new, {})
+            out = await self._edited(EDIT_TITLES[method], project_tests.add_run, params, report)
+            return {**out, 'project': projects.summary(self.project)}
         if method == 'project.setups':
             _only(params, ('origin',), method)
             return await call(projects.setups, self.project, params)

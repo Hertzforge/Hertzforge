@@ -482,6 +482,9 @@ gives it as the run's "Against its tolerances" line.
   desktop app from the file manager, or dropped on the window, it opens as Open
   in Analysis does, converted first when it has no project file or the run
   changed since.
+- **Adding to a project.** `project.add_run` puts the run in a test of the project that is
+  open, converted first in the same way. The folder stays where it is and is not changed
+  but for its project file. A run that did not end cleanly is added too, and says so.
 - **Showing.** Wherever the shell names a run (the Run card's recording line, a
   finished run's end line, a run record picked in the project), Show Folder
   opens the folder in the file manager (the desktop app) beside Copy Folder Path.

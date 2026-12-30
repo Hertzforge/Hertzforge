@@ -1004,6 +1004,64 @@ export interface ProjectDetails {
 	article_said: string;
 }
 
+/** One test of a project (`tests` in its summary). */
+export interface ProjectTest {
+	/** Names it in every request, and stays through a rename and a save. */
+	id: string;
+	name: string;
+	/** One of the setup modules, or `series`, whose test holds runs of any. */
+	module: string;
+	/** False for one gathered as the project is read, from a file that kept no tests. */
+	kept: boolean;
+	/** Objects of the project, or null. */
+	setup: string | null;
+	table: string | null;
+	/** In time order. */
+	runs: ProjectRun[];
+}
+
+/** One run of a project, all of it from the run's own record. */
+export interface ProjectRun {
+	/** The run record's object name. */
+	record: string;
+	run_uid: string;
+	run_id: string;
+	title: string;
+	module: string;
+	state: 'complete' | 'stopped' | 'aborted' | 'did_not_end' | 'did_not_start' | 'other';
+	/** `state` in Title Case, and the end in a sentence. */
+	label: string;
+	said: string;
+	/** Null where the record does not say: never shown as SIM or HARDWARE. */
+	source: string | null;
+	started_unix: number | null;
+	/** Null for a run that did not end cleanly. */
+	ended_unix: number | null;
+	utc_offset_s: number | null;
+	/** The run's own objects and what was computed from them, the record among them. */
+	objects: string[];
+	/** What the run's folder lacked, a sentence each. */
+	missing: string[];
+	/** Left out where the folder is not there any more. */
+	run_folder?: string;
+}
+
+/** `project.add_run`'s answer. */
+export interface AddedRun {
+	/** The id of the test the run is in. */
+	test: string;
+	record: string;
+	added: string[];
+	was: 'added' | 'already' | 'updated';
+	/** It was in the project already, and is now in this test. */
+	moved: boolean;
+	made_test: boolean;
+	/** Why it went to that test. */
+	by: 'told' | 'held' | 'setup' | 'origin' | 'run' | 'module';
+	notes?: string[];
+	project: ProjectSummary;
+}
+
 /** One file of `project.describe`'s answer: what a recent project is, read without loading it. */
 export interface DescribedFile {
 	path: string;
@@ -1028,6 +1086,10 @@ export interface ProjectSummary {
 	details?: ProjectDetails;
 	modified: boolean;
 	objects: ProjectObject[];
+	/** The project's tests, each with its runs. */
+	tests?: ProjectTest[];
+	/** The runs in no test, in time order. */
+	runs?: ProjectRun[];
 	/** Who saved the file last, where that was an agent: when, and which steps of its derivations are the agent's own, in words. */
 	saved_by?: { agent: string; at: string; steps?: string } | null;
 	/** The geometry data is drawn on when nothing else names one. */

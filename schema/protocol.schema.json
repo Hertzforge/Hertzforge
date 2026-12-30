@@ -1030,6 +1030,8 @@
         "saved_by": {"type": "object", "required": ["agent", "at", "steps"], "additionalProperties": false,
           "properties": {"agent": {"type": "string"}, "at": {"type": "string"}, "steps": {"type": "string"}}},
         "objects": {"type": "array", "items": {"$ref": "#/$defs/projectObject"}},
+        "tests": {"type": "array", "items": {"$ref": "#/$defs/projectTest"}},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}},
         "active_geometry": {"type": ["string", "null"]},
         "links": {"type": "array", "items": {
           "type": "object", "required": ["members", "role", "name"], "additionalProperties": false,
@@ -1065,6 +1067,88 @@
       "properties": {"article": {"type": "string"}, "part_number": {"type": "string"},
         "serial_number": {"type": "string"}, "operator": {"type": "string"}, "notes": {"type": "string"},
         "article_said": {"type": "string"}}
+    },
+    "projectTestModule": {"oneOf": [{"$ref": "#/$defs/testSetupModule"}, {"const": "series"}]},
+    "projectTest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "module", "kept", "setup", "table", "runs"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1},
+        "module": {"type": "string", "minLength": 1}, "kept": {"type": "boolean"},
+        "setup": {"type": ["string", "null"]}, "table": {"type": ["string", "null"]},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}}
+      }
+    },
+    "projectRun": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record", "run_uid", "run_id", "title", "module", "state", "label", "said", "source",
+                   "started_unix", "ended_unix", "utc_offset_s", "objects", "missing"],
+      "properties": {
+        "record": {"type": "string", "minLength": 1}, "run_uid": {"type": "string"},
+        "run_id": {"type": "string"}, "title": {"type": "string"}, "module": {"type": "string"},
+        "state": {"enum": ["complete", "stopped", "aborted", "did_not_end", "did_not_start", "other"]},
+        "label": {"type": "string", "minLength": 1}, "said": {"type": "string"},
+        "source": {"type": ["string", "null"]},
+        "started_unix": {"type": ["number", "null"]}, "ended_unix": {"type": ["number", "null"]},
+        "utc_offset_s": {"type": ["number", "null"]},
+        "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "run_folder": {"type": "string"}
+      }
+    },
+    "projectNewTestParams": {
+      "type": "object", "required": ["module"], "additionalProperties": false,
+      "properties": {"module": {"$ref": "#/$defs/projectTestModule"}, "name": {"type": "string", "minLength": 1},
+        "setup": {"type": "string", "minLength": 1}, "table": {"type": "string", "minLength": 1}}
+    },
+    "projectRenameTestParams": {
+      "type": "object", "required": ["test", "name"], "additionalProperties": false,
+      "properties": {"test": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}}
+    },
+    "projectTestParams": {
+      "type": "object", "required": ["test"], "additionalProperties": false,
+      "properties": {"test": {"type": "string", "minLength": 1}}
+    },
+    "projectTestResult": {
+      "type": "object", "required": ["test", "project"], "additionalProperties": false,
+      "properties": {"test": {"type": "string"}, "project": {"$ref": "#/$defs/project"}}
+    },
+    "projectTestHoldsResult": {
+      "type": "object", "required": ["objects", "runs", "stays", "said"], "additionalProperties": false,
+      "properties": {"objects": {"type": "array", "items": {"type": "string"}},
+        "runs": {"type": "integer", "minimum": 0},
+        "stays": {"type": "array", "items": {"type": "string"}}, "said": {"type": "string"}}
+    },
+    "projectRemoveTestResult": {
+      "type": "object", "required": ["removed", "project"], "additionalProperties": false,
+      "properties": {"removed": {"type": "array", "items": {"type": "string"}},
+        "project": {"$ref": "#/$defs/project"}}
+    },
+    "projectApplySetupParams": {
+      "type": "object", "required": ["setup"], "additionalProperties": false,
+      "properties": {"test": {"type": "string", "minLength": 1},
+        "setup": {"type": "object", "required": ["module", "config"]},
+        "channels": {"type": "array", "items": {"$ref": "#/$defs/channelRow"}},
+        "environments": {"type": "object"}}
+    },
+    "projectApplySetupResult": {
+      "type": "object", "required": ["test", "setup", "table", "project"], "additionalProperties": false,
+      "properties": {"test": {"type": "string"}, "setup": {"type": "string"},
+        "table": {"type": ["string", "null"]}, "project": {"$ref": "#/$defs/project"}}
+    },
+    "projectAddRunParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1}, "test": {"type": "string", "minLength": 1}}
+    },
+    "projectAddRunResult": {
+      "type": "object", "additionalProperties": false,
+      "required": ["test", "record", "added", "was", "moved", "made_test", "by", "project"],
+      "properties": {"test": {"type": "string"}, "record": {"type": "string"},
+        "added": {"type": "array", "items": {"type": "string"}},
+        "was": {"enum": ["added", "already", "updated"]}, "moved": {"type": "boolean"},
+        "made_test": {"type": "boolean"},
+        "by": {"enum": ["told", "held", "setup", "origin", "run", "module"]},
+        "notes": {"type": "array", "items": {"type": "string"}}, "project": {"$ref": "#/$defs/project"}}
     },
     "projectSetDetailsParams": {
       "type": "object", "additionalProperties": false,

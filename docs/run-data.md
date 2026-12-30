@@ -34,6 +34,12 @@ Four things, each with a control-side form and an analysis-side form:
   (`run_record/` in `docs/hforge-format.md`). `docs/run-folder.md` lists, module by
   module, what a run saves; a module that is not listed there does not write the folder yet.
 
+A project keeps each run in a test: a named entry with its module, its setup, its channel table and its
+runs in time order (`tests` in `docs/hforge-format.md`). `Project.add_run`, or `project.add_run` over the
+protocol, adds the run of a folder, and the same `run_uid` twice is one run. The test holds names and
+nothing about the run: how it ended, whether it was SIM or HARDWARE and when it ran are read from its run
+record. A setup applied to a test later does not change what its earlier runs say they ran with.
+
 `tools/run_data_paths.txt` lists the code that decides what these hold, on the control side and at
 the seam. A change to the analysis side alone is not on it.
 

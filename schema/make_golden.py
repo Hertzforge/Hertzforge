@@ -637,6 +637,45 @@ TEXT_GOLDENS = {
                 {'name': 'Geometry', 'kind': 'geometry', 'units_defined': True,
                  'groups': []}]}},
     },
+    # a run that was stopped, added to the test on screen in a project of a person's own
+    'request_project_add_run': {
+        'type': 'request', 'id': 33, 'method': 'project.add_run',
+        'params': {'path': '/Users/someone/tests/runs/r-0003', 'test': '3f2a9c1b7e04'},
+    },
+    'response_project_add_run': {
+        'type': 'response', 'id': 33,
+        'result': {
+            'test': '3f2a9c1b7e04', 'record': 'Run Record', 'added': ['Time History', 'Run Record'],
+            'was': 'added', 'moved': False, 'made_test': False, 'by': 'told',
+            'project': {
+                'title': 'Bracket Survey', 'file': '/Users/someone/tests/bracket/survey.hforge',
+                'units': None, 'modified': True, 'active_geometry': None, 'links': [],
+                'details': {'article': 'Bracket', 'part_number': '123-4', 'serial_number': '',
+                            'operator': '', 'notes': '', 'article_said': 'Bracket, part number 123-4'},
+                'objects': [
+                    {'name': 'Random Setup', 'kind': 'test_setup', 'units_defined': True,
+                     'groups': []},
+                    {'name': 'Random Channel Table', 'kind': 'channel_table',
+                     'units_defined': True, 'groups': []},
+                    {'name': 'Time History', 'kind': 'time_history', 'records': 4, 'source': 'SIM',
+                     'units_defined': True, 'groups': ['Group 1']},
+                    {'name': 'Run Record', 'kind': 'run_record', 'source': 'SIM',
+                     'units_defined': True, 'groups': ['Group 1']}],
+                'tests': [
+                    {'id': '3f2a9c1b7e04', 'name': 'Axis X', 'module': 'random', 'kept': True,
+                     'setup': 'Random Setup', 'table': 'Random Channel Table',
+                     'runs': [{
+                         'record': 'Run Record', 'run_uid': '5d0c', 'run_id': 'r-0003',
+                         'title': 'Level 1', 'module': 'random', 'state': 'stopped',
+                         'label': 'Stopped', 'said': 'operator stop: the operator pressed Stop.',
+                         'source': 'SIM', 'started_unix': 1794240000.25,
+                         'ended_unix': 1794240060.25, 'utc_offset_s': -25200,
+                         'objects': ['Time History', 'Run Record'], 'missing': [],
+                         'run_folder': '/Users/someone/tests/runs/r-0003'}]},
+                    {'id': '9b01de44c7a2', 'name': 'Axis Y', 'module': 'random', 'kept': True,
+                     'setup': None, 'table': None, 'runs': []}],
+                'runs': []}},
+    },
     # a zoomed plot asking again for the request that drew it, over the span it shows
     'request_op_run_span': {
         'type': 'request', 'id': 32, 'method': 'op.run',

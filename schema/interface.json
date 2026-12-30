@@ -12833,6 +12833,26 @@
         ]
       },
       {
+        "name": "project.add_run",
+        "min_level": 1,
+        "params": "`{\"path\",\"test\"?}`",
+        "names": [
+          "path",
+          "test"
+        ]
+      },
+      {
+        "name": "project.apply_setup",
+        "min_level": 2,
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?}`",
+        "names": [
+          "test",
+          "setup",
+          "channels",
+          "environments"
+        ]
+      },
+      {
         "name": "project.averaging",
         "min_level": 1,
         "params": "`{\"name\",\"averaging\"?}`",
@@ -13036,6 +13056,17 @@
         ]
       },
       {
+        "name": "project.new_test",
+        "min_level": 1,
+        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?}`",
+        "names": [
+          "module",
+          "name",
+          "setup",
+          "table"
+        ]
+      },
+      {
         "name": "project.open",
         "min_level": 1,
         "params": "`{\"path\"}` or `{\"upload\"}`",
@@ -13103,6 +13134,14 @@
         ]
       },
       {
+        "name": "project.remove_test",
+        "min_level": 1,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
+        ]
+      },
+      {
         "name": "project.rename",
         "min_level": 1,
         "params": "`{\"name\",\"to\",\"index\"?,\"group\"?,\"solid\"?,\"mate\"?,\"mode\"?}`",
@@ -13114,6 +13153,15 @@
           "solid",
           "mate",
           "mode"
+        ]
+      },
+      {
+        "name": "project.rename_test",
+        "min_level": 1,
+        "params": "`{\"test\",\"name\"}`",
+        "names": [
+          "test",
+          "name"
         ]
       },
       {
@@ -13519,6 +13567,14 @@
           "derivation",
           "dof",
           "level_at"
+        ]
+      },
+      {
+        "name": "project.test_holds",
+        "min_level": 0,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
         ]
       },
       {

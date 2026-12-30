@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import os
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from hertzforge.core.brought_in import WAITS, mark, waits
@@ -45,18 +45,31 @@ def into(project: Any, path: str, notes: list[str] | None = None, **options: Any
     reader said of it (`io.ImportNote`) goes in `notes` where one is given."""
     if notes is None:
         return marked(project, project.import_file(path, **options), path)
+    return marked(project, _noted(notes, lambda: project.import_file(path, **options)), path)
+
+
+def run_into(project: Any, path: str, test: str | None, notes: list[str],
+             progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+    """`Project.add_run`, with who brought what came in recorded, and `notes` as `into` has them."""
+    out = _noted(notes, lambda: project.add_run(path, test=test, progress=progress))
+    marked(project, out['added'], path)
+    return out
+
+
+def _noted(notes: list[str], read: Callable[[], Any]) -> Any:
+    """What `read` gives, with what a file's reader says of the file put in `notes`."""
     from hertzforge.io.notes import ImportNote, Routine, RoutineNote
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        added = marked(project, project.import_file(path, **options), path)
+        out = read()
     for each in caught:
         if issubclass(each.category, ImportNote):
             routine = issubclass(each.category, RoutineNote)
             notes.append((Routine if routine else str)(each.message))
         else:
             warnings.warn_explicit(each.message, each.category, each.filename, each.lineno)
-    return added
+    return out
 
 
 def options_for(path: str, full_scale: Any = None) -> dict[str, Any]:

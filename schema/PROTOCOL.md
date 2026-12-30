@@ -258,7 +258,9 @@ The analysis service's `2.0` added the operation `project.align_layout` and took
 signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes. Its
 `2.1` added the optional member `limit_side` to a curve of a `spectrum` view.
 Its `2.2` added `project.set_details` and `project.describe`, the optional params `details`, `units`, `path` and
-`folder` of `project.new`, and `details` in a project's summary ("Project Details").
+`folder` of `project.new`, `details` in a project's summary ("Project Details"), `project.new_test`,
+`project.rename_test`, `project.test_holds`, `project.remove_test`, `project.apply_setup` and `project.add_run`, and
+`tests` and `runs` in the summary ("Tests in a Project").
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1198,6 +1200,12 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.define_units` | `{"name","units":[{"side","key","unit"}]}` | `{"converted":[record...],"project"}` |
 | `project.setups` | `{"origin"?}` | `{"setups":[...],"runs":[...],"origin"?}`: what a test's screen can open; with the `origin` of a setup on a screen, only what that is now (Test Setups below) |
 | `project.save_setup` | `{"name","setup","replace"?}` | `{"name","project"}` |
+| `project.new_test` | `{"module","name"?,"setup"?,"table"?}` | `{"test","project"}`: a test made in the project, by its id (Tests in a Project below) |
+| `project.rename_test` | `{"test","name"}` | `{"test","project"}` |
+| `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
+| `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
+| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
+| `project.add_run` | `{"path","test"?}` | `{"test","record","added":[name...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
@@ -1945,6 +1953,61 @@ that is not there, with the rest null and `problem` in words. `title` and `runs`
 records, are read beside the objects, none of which is loaded; `tests` is null where the file does not say.
 A `.mat` or ESCDF file, which would have to be read to say, has null for all three. A file that cannot be
 read has why in `problem`. It is answered beside whatever is running, as `project.actions` is.
+
+#### Tests in a Project
+
+A project holds its tests. Its summary carries `tests` and `runs`, all a tree needs to list them:
+
+```json
+{"tests": [{"id": "3f2a9c1b7e04", "name": "Axis X", "module": "random", "kept": true,
+            "setup": "Random Setup", "table": "Random Channel Table",
+            "runs": [{"record": "Run Record", "run_uid": "c1", "run_id": "r-0003", "title": "Level 1",
+                      "module": "random", "state": "stopped", "label": "Stopped",
+                      "said": "operator stop: the operator pressed Stop.", "source": "SIM",
+                      "started_unix": 1794240000.25, "ended_unix": 1794240060.25,
+                      "utc_offset_s": -25200, "objects": ["Time History", "Run Record"],
+                      "missing": [], "run_folder": "/runs/r-0003"}]}],
+ "runs": []}
+```
+
+- `id` names the test in every request, and stays through a rename, a save and an import into another project
+  that has no test of that id. A request takes the test's name in its place.
+- `module` is one of the sixteen setup modules, or `series`, whose test holds runs of any module and has no
+  setup of its own.
+- `setup` and `table` name objects of the project, or are null. A test's runs are in time order, by the start
+  their records give.
+- `state` is how the run ended, from the reason its record gives: `complete`, `stopped`, `aborted`, `did_not_end`
+  (the folder has no end), `did_not_start`, or `other` for a word this build does not read. `label` is that in
+  Title Case and `said` in a sentence. `source` is null where the record does not say.
+- `objects` are the run's own and what was computed from them, but for a specification, which stands by
+  itself. `run_folder` is left out where the folder is not there any more.
+- The top-level `runs` are the runs in no test.
+- `kept` is false for a test gathered as the project is read, from a file saved before projects held tests:
+  the runs that ran the configuration of a setup saved in it, under that setup's name. Reading writes nothing
+  and does not mark the project modified. Its `id` is the same each time, and the first change of the
+  project's tests keeps it.
+
+`project.new_test` makes a test of `module`, named for it unless `name` is given, numbered where the name is
+taken. `setup` and `table` name saved ones for it to start from. `project.apply_setup` makes the test's own
+setup what a screen applies, in place, and its table with `channels`, the rows and the `environments`
+`project.put_channel_table` takes. A setup or a table another test uses too is not changed for one of them:
+the test gets its own. Without `test` a new one is made. The runs made before keep the configuration they ran
+with, which is in their records. The same again changes nothing.
+
+`project.add_run` adds the run of a folder to the open project, an empty one included, which keeps its name,
+its file and its units, and is not saved. With no project open a new one is made first. `was` is `added`; `already`, for a
+run the project holds by its `run_uid`; or `updated`, where the folder has more than the project had, and
+the run's objects were replaced under their names. The run goes to `test`, and moves there where it was in
+another (`moved`). With none told, `by` says why it went where it did: `held`, the test it is in already;
+`setup`, the test whose setup it ran, whatever its title, its operator and its notes; `origin`, the
+test whose setup was made from it; `run`, the test that holds a run of the same configuration; or
+`module`, a new test named for its module (`made_test`). A run that did not end cleanly is added, and `notes` says
+what it lacks. A test takes the runs of its own module, and a series any. A path that is no run
+folder, and a folder that cannot be converted, are refused in words with nothing changed.
+`project.progress` is published as for an import, and what an import holds by reference is held so here.
+
+`project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, the setup or the table
+another test uses. It never deletes a run folder.
 
 Units a file did not state are declared by channel, not by record. `project.units` gives an object's tables: a geometry's one row (`side`
 `object`, key `length`), a shape set's (key `mass`), and a data object's channels, one row per
