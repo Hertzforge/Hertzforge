@@ -1,21 +1,19 @@
 <script lang="ts">
 	/**
 	 * The Model Finder setup in a few lines, beside every section: what the run plays and costs as the
-	 * service plans it, whether the selected station may run it, every refusal and warning in the
-	 * service's own words, and what is left to fix or to read, each a click from its section.
+	 * service plans it, every refusal and warning in the service's own words, and what is left to fix
+	 * or to read, each a click from its section.
 	 */
 	import { timeWords } from '$lib/model/modelWords';
 	import { FINDER_PROTECTIONS } from '$lib/protocol/modelFinder';
-	import FinderHere from './FinderHere.svelte';
 	import { FINDER_SECTIONS, percentWords, type FinderSection } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
 		finder: ModelFinderStore;
 		onopen: (s: FinderSection) => void;
-		onconfigure?: (() => void) | null;
 	}
-	let { finder, onopen, onconfigure = null }: Props = $props();
+	let { finder, onopen }: Props = $props();
 
 	const d = $derived(finder.setup);
 	const plan = $derived(finder.plan);
@@ -32,7 +30,6 @@
 </script>
 
 <div class="summary" data-testid="mf-summary">
-	<FinderHere {finder} {onconfigure} />
 	<dl>
 		<div><dt>Article</dt><dd data-testid="mf-summary-article">{[d.identity.design || d.record.article || 'Not named', d.identity.serial && `serial ${d.identity.serial}`].filter(Boolean).join(', ')}</dd></div>
 		<div><dt>Channels</dt><dd>{count(ch.controls.length, 'control')}, {count(ch.drives.length, 'drive')}, {count(ch.limits.length, 'limit')}, {count(ch.monitors.length, 'other gauge')}</dd></div>
