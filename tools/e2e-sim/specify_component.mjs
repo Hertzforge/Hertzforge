@@ -135,6 +135,7 @@ try {
 		await page.locator('[data-testid^="stage-"]', { has: page.locator('.name', { hasText: new RegExp(`^${name}$`) }) }).first().click();
 	};
 	/** Open the form of an operation at the stage on show, by its title and the heading it is under. */
+	const COMPONENT = 'A component of the system';
 	const open = async (title, heading) => {
 		await idle();
 		const picker = tid('operation-picker');
@@ -197,14 +198,14 @@ try {
 	// ---- 1 ----
 	await stage('Sources');
 	await pictured('sources');
-	await open('Declare Component');
+	await open('Declare Component', COMPONENT);
 	await filled({ name: 'Bench', geometry: 'Box', interface_points: mounts.join('\n'), response_points: String(beam) });
 	await pictured('declare_component');
 	await applied('Declare Component');
 	await pictured('declared');
 
 	for (const [source, stood] of [['Flight 1', 'component'], ['Flight 2', 'component'], ['Flight 3', 'component'], ['Lab Run 1', 'same_design'], ['Lab Run 2', 'same_design']]) {
-		await open("Say What Stood in the Component's Place");
+		await open("Say What Stood in the Component's Place", COMPONENT);
 		await filled({ component: 'Bench', source, stood });
 		if (source === 'Flight 1') await pictured('what_stood');
 		await applied("Say What Stood in the Component's Place");
@@ -217,7 +218,7 @@ try {
 	await pictured('region');
 
 	// ---- 2 ----
-	await open('Make Map to Component');
+	await open('Make Map to Component', COMPONENT);
 	const map = { name: 'Box to Bench', component: 'Bench', region: 'Box Gauges', geometry: 'Box', give: 'interface_points', shapes: 'Model Shapes', shapes_of: 'model', nearest: 8, frfs: 'Lab Run 1 H1 FRFs' };
 	await filled(map);
 	await offeredMatrices();
@@ -249,7 +250,7 @@ try {
 	await pictured('at_component');
 
 	await stage('Combine');
-	await open('Derive Single-Axis Specifications');
+	await open('Derive Single-Axis Specifications', COMPONENT);
 	await fill('axes', 'Z');
 	await previewed('Derive Single-Axis Specifications');
 	await applied('Derive Single-Axis Specifications');

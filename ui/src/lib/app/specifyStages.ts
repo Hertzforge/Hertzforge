@@ -570,15 +570,17 @@ const GROUPS: [string, RegExp][] = [
 	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replication_reference)$/],
 	['Swept sine', /^project\.((limit|shape|margin|notch|sweep)_sines?|track_sweep|suggest_test_track)$/],
 	['Time on test', /^project\.(set_test_duration|set_number_of_shocks|damage_test|compress_test|fatigue)$/],
-	['Margin', /^project\.(add_margin|scale_specification|damage_test_margin)$/],
+	['Margin', /^project\.(add_margin|add_expansion_allowance|scale_specification|damage_test_margin)$/],
 	['Tolerance', /^project\.set_tolerance$/]
 ];
+/** What derives a component's specification from records of the system it is on: under its own heading however short the list. */
+const OF_COMPONENT = /^project\.(declare_component|state_stood|declare_region|\w+_component_map|compare_component_\w+|derive_for_component|map_to_component|map_tones|take_axis|correct_mass_loading|response_limits|derive_single_axis)$/;
 
 /** The operations of a stage as its list shows them: the one it opens on first, then the rest, under headings where there are many. */
 export function grouped(operations: OperationDescriptor[], opensOn: string): { heading: string; operations: OperationDescriptor[] }[] {
 	const usual = operations.filter((op) => op.id === opensOn);
 	const rest = operations.filter((op) => op.id !== opensOn);
-	const under = (op: OperationDescriptor) => (rest.length > 8 && GROUPS.find(([, ids]) => ids.test(op.id))?.[0]) || 'Also here';
-	const headings = ['Swept sine', 'Time on test', 'Margin', 'Tolerance', 'Check', 'Accept and issue', 'Change the derivation', 'Send to a test', 'Tailor to a model of the structure', 'Test series', 'Also here'];
+	const under = (op: OperationDescriptor) => (OF_COMPONENT.test(op.id) ? 'A component of the system' : (rest.length > 8 && GROUPS.find(([, ids]) => ids.test(op.id))?.[0]) || 'Also here');
+	const headings = ['A component of the system', 'Swept sine', 'Time on test', 'Margin', 'Tolerance', 'Check', 'Accept and issue', 'Change the derivation', 'Send to a test', 'Tailor to a model of the structure', 'Test series', 'Also here'];
 	return [{ heading: 'Usual here', operations: usual }, ...headings.map((heading) => ({ heading, operations: rest.filter((op) => under(op) === heading) }))].filter((group) => group.operations.length);
 }

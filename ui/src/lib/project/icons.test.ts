@@ -44,6 +44,12 @@ describe('every kind the tree lists has a drawing of its own', () => {
 		expect(life).not.toContain('<circle cx="32" cy="32" r="16"');
 	});
 
+	it('a component, a region and a map to a component have drawings of their own, told apart by shape', () => {
+		const shapes = ['component', 'region', 'component_map', 'mystery'].map((kind) => drawObject(kind, false, '#000000'));
+		expect(new Set(shapes).size).toBe(4);
+		for (const kind of ['component', 'region', 'component_map']) expect(kindRank(kind)).toBeLessThan(kindRank('environment'));
+	});
+
 	it('an unknown kind falls back to the plain circle, never to nothing', () => {
 		expect(drawObject('mystery')).toContain('<circle');
 	});

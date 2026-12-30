@@ -1327,6 +1327,16 @@ describe('the operation a stage opens on', () => {
 		expect(grouped(ids.slice(0, 3), '').map((g) => g.heading)).toEqual(['Also here']);
 	});
 
+	it('has what is done for a component under its own heading, in a short list too', () => {
+		const ids = (...names: string[]) => names.map((id) => plain(`project.${id}`));
+		const steps = ids('declare_component', 'state_stood', 'declare_region', 'make_component_map', 'compare_component_routes', 'check_component_map', 'derive_for_component');
+		expect(grouped([...ids('add_environment_source'), ...steps, ...ids('import_files')], 'project.add_environment_source').map((g) => [g.heading, g.operations.length])).toEqual([['Usual here', 1], ['A component of the system', 7], ['Also here', 1]]);
+		const later = ids('map_to_component', 'map_tones', 'take_axis', 'correct_mass_loading', 'response_limits', 'derive_single_axis', 'compare_component_test');
+		expect(grouped(later, '')).toEqual([{ heading: 'A component of the system', operations: later }]);
+		const margins = grouped(ids('add_margin', 'add_expansion_allowance', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'), '');
+		expect(margins[0]).toMatchObject({ heading: 'Margin', operations: [{ id: 'project.add_margin' }, { id: 'project.add_expansion_allowance' }] });
+	});
+
 	it('has a place for what changes the derivation, for swept sine and for the time on test', () => {
 		const of = (...names: string[]) => grouped([...names, 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'].map((id) => plain(`project.${id}`)), '').slice(0, -1).map((g) => [g.heading, g.operations.map((op) => op.id.slice(8))]);
 		expect(of('bring_up_to_date', 'remove_derivation_step', 'undo_last_step', 'withdraw_acceptance')).toEqual([['Accept and issue', ['withdraw_acceptance']], ['Change the derivation', ['bring_up_to_date', 'remove_derivation_step', 'undo_last_step']]]);
