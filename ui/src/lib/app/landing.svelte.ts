@@ -2,7 +2,8 @@
  * The landing page: what the window opens on while there is no project. New Project, Open Project and
  * the projects opened lately lead, with a smaller Start Without a Name. It is not shown where the page
  * was opened for something: an address that names a package, a file opened from the desktop, a run that
- * is live, the Simulate frame, a display window or the run log's own.
+ * is live, the Simulate frame, a display window or the run log's own. Nor is it shown before the
+ * service has said that there is no project: a page opened again may have one, with unsaved work.
  */
 import type { DescribedFile } from '$lib/protocol/types';
 import type { ShellConfig } from './config';
@@ -27,8 +28,15 @@ export class LandingState {
 		this.waiting = starts;
 	}
 
+	/** What stands in place of the packages: the landing page, or before it the wait for the project that may have been open. */
+	get page(): 'landing' | 'awaited' | null {
+		if (!this.waiting || this.app.tests.live) return null;
+		if (this.app.project.awaited) return 'awaited';
+		return this.app.project.empty ? 'landing' : null;
+	}
+
 	get shown(): boolean {
-		return this.waiting && this.app.project.empty && !this.app.tests.live;
+		return this.page === 'landing';
 	}
 
 	/** A project was chosen, or none is wanted yet: the packages are shown. */

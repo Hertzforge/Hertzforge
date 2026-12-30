@@ -1,11 +1,13 @@
 import { render } from 'svelte/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import FileBar from '$lib/project/FileBar.svelte';
 import ProjectForm from '$lib/project/ProjectForm.svelte';
 import ProjectFormBox from '$lib/project/ProjectFormBox.svelte';
 import { MOCK_RECENTS, MockProject } from '$lib/protocol/mock/project';
 import { RequestError } from '$lib/protocol/client.svelte';
-import type { MockError } from '$lib/protocol/mock/socket';
+import { MockError } from '$lib/protocol/mock/socket';
 import FrameNotices from '$lib/shell/FrameNotices.svelte';
+import Awaited from '$lib/shell/Awaited.svelte';
 import Landing from '$lib/shell/Landing.svelte';
 import { readConfig } from '$lib/app/config';
 import { LandingState, startsAtLanding } from '$lib/app/landing.svelte';
@@ -90,15 +92,13 @@ describe('the landing page', () => {
 		expect(words(page())).not.toContain('Plate Modal');
 	});
 
-	it('says the service is not ready, offers what works without it, and works once it is', async () => {
+	it('says the service has gone away, and works once it is back', async () => {
 		const { app, at, page, sent } = opened({ ready: false });
 		await app.landing.describe();
 		expect(sent).toEqual([]);
 		let html = page();
-		expect(words(html)).toContain('The analysis service is starting. Projects can be opened once it is ready.');
+		expect(words(html)).toContain('The analysis service is not connected. Projects can be opened once it is back.');
 		expect(tag(html, 'landing-open')).toContain('disabled');
-		expect(tag(html, 'landing-new')).not.toContain('disabled');
-		expect(tag(html, 'landing-unnamed')).not.toContain('disabled');
 		at.ready = true;
 		html = page();
 		expect(html).not.toContain('landing-waits');
@@ -124,6 +124,101 @@ describe('the landing page', () => {
 		// an empty one in its place later is worked on, not chosen
 		await app.project.newProject();
 		expect([app.landing.shown, app.project.empty]).toEqual([false, true]);
+	});
+});
+
+describe('before the service has said whether a project was open', () => {
+	/** The page as it loads: connected, or not yet, and the claim answered when the test says so. */
+	function loading({ ready = true } = {}) {
+		const w = opened({ ready });
+		w.app.project.summary = null;
+		w.app.analysis.status = ready ? 'open' : 'connecting';
+		w.app.analysis.opens = ready ? 1 : 0;
+		const claim: { answer?: (project: unknown) => void; fail?: (why: RequestError) => void } = {};
+		w.service.methods['project.claim'] = () => new Promise((resolve, reject) => ((claim.answer = (project) => resolve({ project })), (claim.fail = reject)));
+		return { ...w, claim };
+	}
+	const OFFERS = ['landing-new', 'landing-open', 'landing-recent-open', 'landing-unnamed', 'notice-recovery'];
+
+	it('is not the landing page and offers nothing that would take the place of the project', () => {
+		for (const ready of [true, false]) {
+			const { app, page } = loading({ ready });
+			expect([app.landing.shown, app.landing.page]).toEqual([false, 'awaited']);
+			const html = page(Awaited);
+			for (const id of OFFERS) expect(html, id).not.toContain(id);
+			expect(html).not.toContain('<button');
+			expect(words(html)).toMatch(ready ? /^Looking for the project that was open here\./ : /^The analysis service is starting\./);
+			const bar = page(FileBar);
+			for (const id of ['project-new', 'project-open', 'project-import']) expect(tag(bar, id), id).toMatch(/ disabled(?=[ =>])/);
+		}
+	});
+
+	it('sends nothing that starts, opens or fills a project, however it is asked for, and says why', async () => {
+		const { app, verbs } = loading();
+		void app.project.connected();
+		await vi.waitFor(() => expect(verbs()).toEqual(['project.claim']));
+		for (const what of ['new', 'open', 'import'] as const) await app.project.fileAct(what);
+		app.project.showForm('new');
+		await app.project.open(MOCK_RECENTS[0].path);
+		await app.project.create(given());
+		await app.project.newProject();
+		await app.project.restore('a');
+		await app.project.dropFiles([new File(['x'], 'a.hforge')]);
+		await expect(app.project.addRun('/data/run')).rejects.toThrow(/has not said yet/);
+		expect([verbs(), app.project.form, app.project.asking]).toEqual([['project.claim'], null, null]);
+		expect(app.project.error).toMatch(/^The analysis service has not said yet whether a project was open here\./);
+	});
+
+	it('becomes the landing page once the claim says there is none', async () => {
+		const { app, claim, service } = loading();
+		const done = app.project.connected();
+		await vi.waitFor(() => expect(claim.answer).toBeDefined());
+		expect(app.landing.page).toBe('awaited');
+		// the empty project a page starts with may be refused: that there was none has been said all the same
+		service.methods['project.new'] = () => { throw new MockError('refused', 'no'); };
+		claim.answer!(null);
+		await done;
+		expect([app.project.summary, app.project.awaited, app.landing.page]).toEqual([null, false, 'landing']);
+	});
+
+	it('gives way to the project that comes back, unsaved work with it', async () => {
+		const { app, claim, service, verbs } = loading();
+		const done = app.project.connected();
+		await vi.waitFor(() => expect(claim.answer).toBeDefined());
+		claim.answer!({ ...service.now, title: 'Bracket', modified: true, objects: [{ name: 'H', kind: 'time_history' }] });
+		await done;
+		expect([app.landing.page, app.project.summary?.title, app.project.summary?.modified]).toEqual([null, 'Bracket', true]);
+		expect(verbs()).not.toContain('project.new');
+	});
+
+	it.each(['timeout', 'disconnected'] as const)('takes a claim that got no answer (%s) for no answer: it starts no project, and the next connection asks again', async (code) => {
+		const { app, claim, verbs } = loading();
+		const done = app.project.connected();
+		await vi.waitFor(() => expect(claim.fail).toBeDefined());
+		claim.fail!({ code, message: 'no response' } as never);
+		await done;
+		expect([app.landing.page, verbs()]).toEqual(['awaited', ['project.claim']]);
+		app.analysis.opens += 1;
+		void app.project.connected();
+		await vi.waitFor(() => expect(verbs()).toEqual(['project.claim', 'project.claim']));
+	});
+
+	it('keeps the project a page still shows when a claim gets no answer', async () => {
+		const { app, claim, service } = loading();
+		app.project.summary = { ...service.now, title: 'Bracket', modified: true };
+		const done = app.project.connected();
+		await vi.waitFor(() => expect(claim.fail).toBeDefined());
+		claim.fail!({ code: 'timeout', message: 'no response' } as never);
+		await done;
+		expect([app.project.summary?.title, app.project.lost]).toEqual(['Bracket', null]);
+	});
+
+	it('leaves the test screens within reach of a service that does not answer', () => {
+		const { app, page } = loading({ ready: false });
+		app.analysis.attempts = 3;
+		const html = page(Awaited);
+		expect(html.match(/<button/g)).toHaveLength(1);
+		expect(words(html)).toMatch(/is not answering\..* Go to Acquire &amp; Control$/);
 	});
 });
 

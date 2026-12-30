@@ -45,7 +45,7 @@
 		</div>
 		{#if !ready}
 			<p class="waits" role="status" data-testid="landing-waits">
-				{app.analysis.attempts > 2 ? `The analysis service at ${app.analysis.url} is not answering. This page keeps trying by itself. If it does not come, start Hertzforge again.` : 'The analysis service is starting. Projects can be opened once it is ready.'}
+				{app.analysis.attempts > 2 ? `The analysis service at ${app.analysis.url} is not answering. This page keeps trying by itself. If it does not come, start Hertzforge again.` : 'The analysis service is not connected. Projects can be opened once it is back.'}
 			</p>
 		{:else if p.busy}
 			<p class="waits" role="status" data-testid="landing-busy">{p.busy}.</p>

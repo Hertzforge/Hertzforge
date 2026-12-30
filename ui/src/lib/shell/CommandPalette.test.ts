@@ -36,6 +36,7 @@ describe('the search box', () => {
 			catalog: null,
 			control: { isOpen: true },
 			analysis: { isOpen: true },
+			project: { awaited: false, fileOff: null },
 			sim: { canStart: true, runState: 'idle', profile: null, values: {} },
 			tests: { types: TEST_TYPES, canChoose: () => true },
 			workspaces: WORKSPACES,

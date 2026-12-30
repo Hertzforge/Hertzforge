@@ -20,6 +20,7 @@
 	import DisplayWindow from './DisplayWindow.svelte';
 	import Report from '$lib/workspaces/Report.svelte';
 	import FrameNotices from './FrameNotices.svelte';
+	import Awaited from './Awaited.svelte';
 	import Landing from './Landing.svelte';
 	import ProjectFormBox from '$lib/project/ProjectFormBox.svelte';
 	import Console from './Console.svelte';
@@ -209,7 +210,7 @@
 </script>
 
 <svelte:window onkeydown={onKey} onbeforeunload={onLeave} />
-<svelte:head>{#if !app.config.popout}<title>{open ? `${open} | ` : ''}{app.landing.shown ? 'Open a Project' : info.title} | Hertzforge</title>{/if}</svelte:head>
+<svelte:head>{#if !app.config.popout}<title>{open ? `${open} | ` : ''}{app.landing.page ? 'Open a Project' : info.title} | Hertzforge</title>{/if}</svelte:head>
 
 {#if app.config.popout}
 	<DisplayWindow {app} />
@@ -225,6 +226,8 @@
 	</div>
 	{#if app.landing.shown}
 	<div class="first" role="main" tabindex="-1" aria-label="Open a Project" bind:this={work}><Landing {app} /></div>
+	{:else if app.landing.page}
+	<div class="first" role="main" tabindex="-1" aria-label="Looking for the Project" bind:this={work}><Awaited {app} /></div>
 	{:else}
 	<div class="body" bind:clientWidth={across} style:--work-least="{least}px" style:--work-least-high="{WORK_LEAST_HIGH}px">
 		<!-- the project, the packages, the package: left to right the same in every one -->

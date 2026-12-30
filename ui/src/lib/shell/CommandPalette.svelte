@@ -87,7 +87,7 @@
 				subtitle: 'A new project in place of this one',
 				keywords: 'new empty blank start project file',
 				icon: 'dataset',
-				disabledReason: app.analysis.isOpen ? null : 'Analysis service is not connected',
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.project.awaited ? app.project.fileOff : null,
 				run: () => app.project.showForm('new')
 			},
 			{
@@ -97,7 +97,7 @@
 				subtitle: 'Name, test article, operator, units and notes',
 				keywords: 'article part serial number operator notes rename',
 				icon: 'dataset',
-				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.landing?.shown ? 'No project is open' : null,
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.landing?.page ? 'No project is open' : null,
 				run: () => app.project.showForm('details')
 			},
 			{

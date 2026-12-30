@@ -108,19 +108,18 @@
 
 
 {#snippet menu(close: () => void)}
-	{@const off = !app.analysis.isOpen || p.busy !== null}
 	{#each [['new', 'New Project'], ['open', 'Open'], ['import', 'Import'], ['save', 'Save'], ['save-as', 'Save As']] as const as [act, label] (act)}
-		<MenuItem {label} disabled={off || (act.startsWith('save') && !p.summary)} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
+		<MenuItem {label} disabled={p.fileOff !== null || (act.startsWith('save') && !p.summary)} reason={p.fileOff ?? 'No project is open.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
 	{/each}
-	<MenuItem label="Project Details" disabled={off || !p.summary} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
+	<MenuItem label="Project Details" disabled={p.fileOff !== null || !p.summary} reason={p.fileOff ?? 'No project is open.'} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
 {/snippet}
 
 {#snippet tools()}
 	{#if p.summary}
 		<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
 	{:else}
-		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
-		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
+		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={p.fileOff !== null}>Open</button>
+		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={p.fileOff !== null}>Import</button>
 	{/if}
 {/snippet}
 
@@ -226,6 +225,8 @@
 		{:else}
 			<p class="muted">Empty. Import a file, or drop one on the window.</p>
 		{/if}
+	{:else if p.awaited}
+		<p class="muted" role="status" data-testid="project-awaited">{app.analysis.isOpen ? 'Looking for the project that was open here. This can take a while when work on it is still in progress.' : 'The analysis service is not connected. The project comes back once it is.'}</p>
 	{:else if !p.asking && !p.busy}
 		<p class="muted">Open a project or import your own files. In the desktop app, drop them on the window.</p>
 	{/if}

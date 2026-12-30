@@ -2130,6 +2130,11 @@ export interface ProjectGiven {
 	details: Omit<ProjectDetails, 'article_said'>;
 }
 
+/** How long the service is given to say which project this page had: as long as it keeps one. */
+const CLAIM_MS = 600_000;
+
+const AWAITED = 'The analysis service has not said yet whether a project was open here. Projects can be started and opened once it has.';
+
 /** Why a form of the project's was refused, and the file that is there already where that is why. */
 export interface FormRefused {
 	words: string;
@@ -2150,6 +2155,8 @@ export class ProjectState {
 	selection = $state.raw<Selection>(EMPTY);
 	/** The connection (`Client.opens`) the page last named itself on (`connected`). */
 	private claimedOn = -1;
+	/** The service has said which project this page had open, or that it had none. */
+	private claimSaid = $state(false);
 	/** The objects whose rows are open in the tree. */
 	expanded = $state.raw<Set<string>>(new Set());
 	/** What each open object holds, as the service last answered. */
@@ -2343,6 +2350,27 @@ export class ProjectState {
 		await this.importPaths(imports);
 	}
 
+	/**
+	 * The service has not yet said whether this page had a project open, which it says only once the
+	 * work in progress on it is done. Nothing is offered or sent meanwhile that starts or opens a
+	 * project: it would take the place of that one, unsaved work with it, and nobody asked. The one
+	 * place that says so: the landing page, the file acts and `send` go by it.
+	 */
+	get awaited(): boolean {
+		return !this.summary && !this.claimSaid && this.app.analysis.status !== 'offline';
+	}
+
+	/** Why no file act can be done now, or null. */
+	get fileOff(): string | null {
+		return !this.app.analysis.isOpen ? 'The analysis service is not connected.' : this.awaited ? AWAITED : this.busy !== null ? 'The project is busy.' : null;
+	}
+
+	/** Refuse an act that would start, open or fill a project while one may still come back, and say so. */
+	private refusedAwaited(): boolean {
+		if (this.awaited) this.error = AWAITED;
+		return this.awaited;
+	}
+
 	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
 	get empty(): boolean {
 		const s = this.summary;
@@ -2380,6 +2408,7 @@ export class ProjectState {
 
 	/** One dropped file sent by its contents, then opened or imported by its upload. */
 	private async received(file: File, doing: string, method: string): Promise<boolean> {
+		if (this.refusedAwaited()) return false;
 		this.busy = `Sending ${file.name}`;
 		this.progress = null;
 		this.error = null;
@@ -2424,6 +2453,7 @@ export class ProjectState {
 	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
 	async addRun(path: string, more: { test?: string; histories?: 'all' } = {}): Promise<AddedRun> {
+		if (this.awaited) throw new RequestError('refused', AWAITED, 'project.add_run');
 		const mine = this.busy === null;
 		if (mine) {
 			this.busy = more.histories ? 'Bringing in the time histories' : 'Adding the run to the project';
@@ -2618,6 +2648,7 @@ export class ProjectState {
 
 	/** Show one of the project's forms, unless a run is live: nothing is asked over one. */
 	showForm(form: 'new' | 'details' | 'name'): void {
+		if (this.refusedAwaited()) return;
 		if (this.app.tests.live) {
 			if (form === 'name') this.saveWaits = true;
 			this.error = form === 'new' ? 'A run is live. A new project can be started once it has ended.' : form === 'details' ? 'A run is live. The project details can be changed once it has ended.' : 'The project has no name yet. It is asked for, and the project saved, once the run has ended.';
@@ -2734,17 +2765,22 @@ export class ProjectState {
 		this.claimedOn = opened;
 		if (this.app.config.embed && this.app.config.projectOf) return this.join();
 		const had = this.summary;
+		if (!had) this.claimSaid = false;
 		try {
-			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
+			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION }, { timeoutMs: CLAIM_MS });
 			void this.readRecovery();
 			if (res.project && this.summary === had) {
 				this.apply(res.project);
+				this.claimSaid = true;
 				if (had) this.kept = res.project.title;
 				return;
 			}
-		} catch {
+		} catch (err) {
+			// no answer is not the answer that there is no project: the next connection asks again
+			if (err instanceof RequestError && ['timeout', 'disconnected', 'offline'].includes(err.code)) return;
 			// the first open or import says what is wrong
 		}
+		this.claimSaid = true;
 		if (had && this.summary === had) {
 			this.lost = { title: had.title, file: had.file, unsaved: had.modified };
 			this.selection = EMPTY;
@@ -2820,6 +2856,7 @@ export class ProjectState {
 			this.showForm('new');
 			return;
 		}
+		if (this.refusedAwaited()) return;
 		// the first save of a project nobody named asks for its name
 		if ((what === 'save' || what === 'save-as') && this.unnamed) {
 			this.showForm('name');
@@ -3246,6 +3283,7 @@ export class ProjectState {
 
 	/** `call`, with the answer: null when it was refused, the refusal shown. */
 	private async send<T extends { project: ProjectSummary }>(doing: string, method: string, params: Record<string, unknown>, show = true): Promise<T | null> {
+		if (this.refusedAwaited()) return null;
 		this.busy = doing;
 		this.progress = null;
 		this.error = null;
@@ -3453,7 +3491,7 @@ export class AppState {
 
 	constructor(config: ShellConfig) {
 		this.config = config;
-		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer((folder) => this.outcomeOf(folder)), 80) : undefined;
+		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer((folder) => this.outcomeOf(folder), config.mockClaimMs), 80) : undefined;
 		// the analysis service names every request it is still working on every few seconds, so a
 		// request to it times out only once it has gone silent, however long the answer takes
 		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory });
@@ -3860,7 +3898,7 @@ export class AppState {
 			this.syncs(this.modelFinder);
 			$effect(() => {
 				// the landing page is no package: a reload comes back to it
-				if (this.landing.shown) return;
+				if (this.landing.page) return;
 				this.address(addressed);
 				addressed = true;
 			});

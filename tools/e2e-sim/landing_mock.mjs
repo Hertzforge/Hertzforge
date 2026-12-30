@@ -60,14 +60,14 @@ const URL_ = `http://127.0.0.1:${shellPort}/?mock=1&mock_speed=10`;
 
 const browser = await chromium.launch({ ...(process.env.HERTZFORGE_CHROME ? { executablePath: process.env.HERTZFORGE_CHROME } : { channel: 'chrome' }), headless: !args.includes('--headed') });
 const wrong = [];
-async function opened({ hash = '', theme = 'dark', width = 1440 } = {}) {
+async function opened({ hash = '', theme = 'dark', width = 1440, more = '' } = {}) {
 	const ctx = await browser.newContext({ viewport: { width, height: 900 } });
 	const page = await ctx.newPage();
 	page.setDefaultTimeout(10_000);
 	page.on('pageerror', (e) => wrong.push(String(e)));
 	// a question of the shell's own is answered by the script; leaving a page with unsaved work is not held up
 	page.on('dialog', (d) => void d.accept());
-	await page.goto(`${URL_}&theme=${theme}${hash}`);
+	await page.goto(`${URL_}&theme=${theme}${more}${hash}`);
 	return page;
 }
 const past = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -124,6 +124,21 @@ try {
 	await page.reload();
 	await tid(page, 'package-menu').waitFor();
 	check('a reload does not come back to the landing page', (await page.locator('[data-testid="landing"]').count()) === 0);
+	await page.context().close();
+	// the service takes its time to say whether this page had a project open
+	const slow = { more: '&mock_claim=5000' };
+	page = await opened(slow);
+	await tid(page, 'awaited').waitFor();
+	check('until the service says whether a project was open, the landing page is not there', (await page.locator('[data-testid="landing"]').count()) === 0, await words(page, 'awaited'));
+	await waitFor('the analysis service', async () => /Looking for the project/.test(await words(page, 'awaited')));
+	check('and New, Open and Import are off', (await tid(page, 'project-new').isDisabled()) && (await tid(page, 'project-open').isDisabled()) && (await tid(page, 'project-import').isDisabled()));
+	await shot(page, 'awaited_dark');
+	await tid(page, 'landing').waitFor({ timeout: 15_000 });
+	check('once it says there was none, the landing page comes', (await page.locator('[data-testid="awaited"]').count()) === 0 && !(await tid(page, 'landing-open').isDisabled()));
+	await page.context().close();
+	page = await opened({ ...slow, hash: '#acquire' });
+	await tid(page, 'project-awaited').waitFor();
+	check('an address with a package says so in the project pane, with New and Open off', (await tid(page, 'project-new').isDisabled()) && (await tid(page, 'panel-open').isDisabled()), await words(page, 'project-awaited'));
 	await page.context().close();
 	page = await opened({ theme: 'light' });
 	await tid(page, 'landing').waitFor();

@@ -51,7 +51,7 @@ const TABLE_KIND_WORDS: Record<string, string> = {
 const tableKindWords = (k: string) => TABLE_KIND_WORDS[k] ?? `a ${k.replace(/_/g, ' ')}`;
 
 /** `outcome`: how the run recorded in a folder ended, which the page has of the mock control service. */
-export function createAnalysisServer(outcome?: (folder: string) => string | null): MockServer {
+export function createAnalysisServer(outcome?: (folder: string) => string | null, claimMs = 0): MockServer {
 	const files = new Map<string, StoredTable>();
 	/** The project's channel tables by name, as the control service's rows and their control loops. */
 	const projectTables = new Map<string, { channels: unknown[]; environments: unknown }>();
@@ -60,6 +60,10 @@ export function createAnalysisServer(outcome?: (folder: string) => string | null
 		hello: { type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0-mock' },
 		methods: {
 			...project.methods,
+			'project.claim': async (params, conn) => {
+				if (claimMs) await new Promise((done) => setTimeout(done, claimMs));
+				return project.methods['project.claim'](params, conn);
+			},
 			'catalog.list': (): Catalog => ({ operations: [] }),
 			// where runs are kept, as the service resolves it; the mock deletes nothing
 			'runs.data_folder': () => ({ path: '~/Hertzforge_Data', source: 'default', exists: true, writable: true }),

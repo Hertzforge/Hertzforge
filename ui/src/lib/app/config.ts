@@ -53,6 +53,8 @@ export interface ShellConfig {
 	 * physical card, the emulator, or both; default neither, as with no driver library).
 	 */
 	mockControl: ControlServerOptions;
+	/** `mock_claim=<ms>`: how long the mock analysis service takes to say whether this page had a project open. */
+	mockClaimMs?: number;
 }
 
 /** `mock_sim=24x8`: the mock simulator's inputs and outputs, each 1 to 64. */
@@ -97,6 +99,7 @@ export function readConfig(search: string): ShellConfig {
 		runLogFile: q.get('runlog_file'),
 		page: q.get('page') && /^[\w-]{1,64}$/.test(q.get('page') as string) ? q.get('page') : null,
 		popoutTest: q.get('test') === 'mimo_random' ? 'mimo_random' : q.get('test') === 'shock' ? 'shock' : q.get('test') === 'srs' ? 'srs' : q.get('test') === 'sine' ? 'sine' : q.get('test') === 'mixed' ? 'mixed' : q.get('test') === 'twr' ? 'twr' : q.get('test') === 'explorer' ? 'explorer' : q.get('test') === 'recorder' ? 'recorder' : q.get('test') === 'mimo_shock' ? 'mimo_shock' : q.get('test') === 'mimo_sine' ? 'mimo_sine' : q.get('test') === 'mimo_mixed' ? 'mimo_mixed' : q.get('test') === 'mimo_twr' ? 'mimo_twr' : 'random',
+		mockClaimMs: num(q.get('mock_claim')),
 		mockControl: {
 			speed: num(q.get('mock_speed')),
 			niReal: q.get('mock_ni') === 'real' ? true : undefined,

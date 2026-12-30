@@ -58,7 +58,7 @@
 			{@const parts = nameParts(named)}
 			<span class="proj" data-testid="bar-project" title="{named}{app.project.summary?.file ? `, saves to ${app.project.summary.file}` : ''}"><span class="start">{parts ? parts[0] : named}</span>{#if parts}<span class="end">{parts[1]}</span>{/if}</span>
 		{:else}
-			<span class="ws">{app.landing?.shown ? 'Open a Project' : app.info.title}</span>
+			<span class="ws">{app.landing?.page ? 'Open a Project' : app.info.title}</span>
 		{/if}
 	</div>
 

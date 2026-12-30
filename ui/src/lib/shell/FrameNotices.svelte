@@ -22,7 +22,7 @@
 
 	const p = $derived(app.project);
 	const a = $derived(app.analysis);
-	const landing = $derived(app.landing?.shown ?? false);
+	const landing = $derived(!!app.landing?.page);
 	const down = $derived(!landing && !a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
 	/** The project pane says what was refused, where it is on show; folded, by hand or by itself, its strip has room for a mark alone. The box a file is asked for in says its own. */
 	const unheard = $derived(!landing && !!p.error && !p.asking && !p.lost && (panes.folded('project') || app.logFills));

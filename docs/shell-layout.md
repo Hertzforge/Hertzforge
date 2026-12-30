@@ -29,7 +29,14 @@ With no project the window opens on the landing page (`shell/Landing.svelte`). I
 Project, Open Project and the projects opened lately, each with its folder, when it was changed and how
 many tests and runs it holds. A project whose file is not there says so and can be taken off the list.
 Work kept from a session that ended without a save is offered there. Start Without a Name goes straight
-to the workspaces. While the analysis service is not ready the page says so, and works once it is.
+to the workspaces.
+
+A page that is loaded again may have a project, with work that is not saved, and the service gives it
+back only once the work in progress on it is done. Until the service has said whether there is one,
+`ProjectState.awaited` is true: a line stands where the landing page would (`shell/Awaited.svelte`),
+New, Open and Import are off, and nothing that starts or opens a project is sent. A claim that gets no
+answer is not taken for an answer. Where the service does not answer at all, the test screens can still
+be gone to.
 
 `app/landing.svelte.ts` decides when it is shown. It is not shown when a file was opened from the
 desktop, when a run is live, when the address names a workspace, in Simulate's frame, or in a display
