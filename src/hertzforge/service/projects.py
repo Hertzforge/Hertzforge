@@ -26,6 +26,7 @@ from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord, resting, void_acceptances
 from hertzforge.core.environment import (
     Environment,
+    by_a_map,
     content_hash,
     how_mapped,
     issued_object,
@@ -296,12 +297,13 @@ def _changed(life: Environment, event: str, project: Any) -> dict[str, Any]:
 
 def _reached(source: Mapping[str, Any], project: Any) -> dict[str, str]:
     """Which routes of a map a source came by, `reached` with the band of each and `reached_short`
-    without; nothing for one that was not mapped."""
+    without, and its `tag` where that is not its class; nothing for one that was not mapped."""
     from hertzforge.core.component_map import reached_short
 
     held = project.get(source['object'])
     how = (source.get('mapped') or {}).get('reached') or ('' if held is None else how_mapped(held))
-    return {'reached': how, 'reached_short': reached_short(how)} if how else {}
+    return {'reached': how, 'reached_short': reached_short(how),
+            **({'tag': 'mapped'} if by_a_map(how) else {})} if how else {}
 
 
 def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:

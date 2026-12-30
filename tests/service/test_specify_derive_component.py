@@ -114,6 +114,9 @@ def test_the_shell_is_sent_what_reached_each_mapped_source_and_what_the_environm
     held = [each['mapped']['reached'] for event in system[OWN].events for each in event['sources']]
     assert held and [each['reached'] for each in sent] == held
     assert {each['reached_short'] for each in sent} == {'reached by a rigid-body map'}
+    # held as a model's class, since no gauge measured it there, and tagged by what is true of any route
+    assert {(each['class'], each['tag']) for each in sent} == {('model', 'mapped')}
+    assert not any('tag' in each for event in entries['Life']['events'] for each in event['sources'])
     assert not any('reached' in each for event in entries['Life']['events'] for each in event['sources'])
     (reading,) = [each for each in show._alone(system, OWN, [])[0] if each['view'] == 'reading']
     assert reading['rows'][0]['value'] == 'the environment Life, the component Box and the map Map'

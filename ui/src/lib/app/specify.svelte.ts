@@ -1479,7 +1479,7 @@ export class SpecifyState {
 		const named = known.filter((b) => series.name === b.object || series.name.startsWith(`${b.object}, `) || series.name.startsWith(`${b.object}: `)).sort((a, b) => b.object.length - a.object.length)[0];
 		const found = named ?? known.find((b) => b.object === title) ?? (of.length === 1 ? known.find((b) => b.object === of[0]) : undefined);
 		const source = found && sources.find((s) => s.object === found.of);
-		return source ? { class: source.class, simulated: source.label === 'SIM', ...(source.reached_short ? { reached: source.reached_short } : {}) } : null;
+		return source ? { class: source.class, simulated: source.label === 'SIM', ...(source.reached_short ? { reached: source.reached_short } : {}), ...(source.tag ? { tag: source.tag } : {}) } : null;
 	}
 
 	/** Ask where the derivation stands; dropped when a later question overtakes it. */

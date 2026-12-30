@@ -71,13 +71,15 @@ def test_the_report_says_the_way_from_the_system_after_the_sources_and_before_th
     assert 'None was added' in said.split('#### The Allowance')[1]
 
 
-def test_a_mapped_record_an_axis_was_taken_of_is_a_model_source_on_the_sheet(limited):  # noqa: F811
+def test_a_mapped_record_an_axis_was_taken_of_is_a_mapped_source_on_the_sheet(limited):  # noqa: F811
     p, name, where = limited
     issue(p, name, where)
     (row,) = [line for line in told.sheet_report(p, name).blocks[0]['text'].splitlines()
               if line.startswith('| Sources |')]
     # as the component's own environment lists it, though the axis has an environment of its own
-    assert 'no class stated' not in row and ' model' in row.split(';')[0]
+    assert 'no class stated' not in row and row.startswith('| Sources | 2 mapped records')
+    said = '\n'.join(each.get('text', '') for each in told.specification_blocks(p, name))
+    assert said.count('| mapped, from measured data, an estimate at the points mapped to |') == 2
 
 
 def test_a_field_record_mapped_in_the_derivation_itself_is_a_field_source_on_the_sheet(_flown):  # noqa: F811

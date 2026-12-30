@@ -521,7 +521,7 @@
 <svelte:window onkeydown={onKey} bind:innerHeight={tall} />
 
 {#snippet tag(source: LifeEvent['sources'][number])}
-	<span class="tag of-{source.class}" data-testid="source-class">{source.class.toUpperCase()}<svg width="35" height="6" aria-hidden="true"><line x1="0" x2="35" y1="3" y2="3" stroke-dasharray={CLASS_PATTERNS[source.class].dash.join(' ') || undefined} /></svg></span>
+	<span class="tag of-{source.class}" data-testid="source-class">{(source.tag ?? source.class).toUpperCase()}<svg width="35" height="6" aria-hidden="true"><line x1="0" x2="35" y1="3" y2="3" stroke-dasharray={CLASS_PATTERNS[source.class].dash.join(' ') || undefined} /></svg></span>
 	{#if source.label === 'SIM'}<span class="tag sim" data-testid="source-sim" title="Simulated data, not hardware">SIM</span>{:else if !source.label}<span class="unstated" data-testid="source-unstated" title="Whether it was measured or simulated is not stated">origin not stated</span>{/if}
 {/snippet}
 
@@ -868,7 +868,7 @@
 								<legend>{legend}</legend>
 								{#if s.combinesEvents && s.pickedByApp}<p class="muted">The events named below are combined, each with its own matrices, and these are not read. Tick or clear one to read it as well.</p>{:else if s.pickedByApp}<p class="muted" data-testid="reads-default"><strong>DEFAULT.</strong> Picked by the app and not by you.</p>{/if}
 								{#each s.readable as source, i (i)}
-									<label><input type="checkbox" aria-label="Read {source.object}, {source.class}" checked={s.picked.includes(source.object)} onchange={() => s.togglePicked(source.object)} /> <span class="name">{source.object} {@render tag(source)}</span></label>
+									<label><input type="checkbox" aria-label="Read {source.object}, {source.tag ?? source.class}" checked={s.picked.includes(source.object)} onchange={() => s.togglePicked(source.object)} /> <span class="name">{source.object} {@render tag(source)}</span></label>
 								{:else}
 									<p class="muted">{s.settling && !s.running ? 'Reading what the last step made.' : s.readsMatrices ? 'The event has no matrix yet. Reduce Data makes one, with Cross-spectral matrix chosen as its spectrum.' : 'The event has no source this reads.'}</p>
 								{/each}

@@ -249,6 +249,13 @@ def how_mapped(*objects: Any) -> str:
     return ', '.join(dict.fromkeys(said))
 
 
+def by_a_map(how: str) -> bool:
+    """Whether what `how_mapped` says is a map to a component, by any of its routes: the record is
+    then a measured or simulated one carried to other points, some of them by no model at all, and is
+    tagged as mapped with its routes beside it, not as a model's record."""
+    return how.startswith(ROUTE_MARKS)
+
+
 def routes_said(how: str) -> list[str]:
     """The words of each route in what `how_mapped` or a mark says, one to a band."""
     return re.split(f', (?={"|".join(ROUTE_MARKS)})', how)

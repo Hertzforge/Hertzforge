@@ -805,7 +805,7 @@
               "change": {"type": "object", "required": ["before", "words"], "additionalProperties": false,
                 "properties": {"before": {"type": "string"}, "words": {"type": "string"}}},
               "sources": {"type": "array", "items": {"type": "object", "required": ["object", "class", "label"], "additionalProperties": false,
-                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}, "reached": {"type": "string"}, "reached_short": {"type": "string"}}}}
+                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}, "reached": {"type": "string"}, "reached_short": {"type": "string"}, "tag": {"enum": ["mapped"]}}}}
             }
           }
         },

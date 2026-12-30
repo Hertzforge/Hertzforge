@@ -64,7 +64,14 @@ from ..core.derivation import (
     stale_in,
     void_acceptances,
 )
-from ..core.environment import Environment, content_hash, form_of, issued_object
+from ..core.environment import (
+    Environment,
+    by_a_map,
+    content_hash,
+    form_of,
+    how_mapped,
+    issued_object,
+)
 from ..core.limit_words import pair_word
 from ..core.mission import (
     FLOOR_NOT_APPLIED,
@@ -464,6 +471,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'applied': _applied_to(quality, name),
             'applied_through': _applied_through(steps, quality, name),
             'inherited': _is('inherited', said), 'predicted': _is('predicted', said),
+            'mapped': by_a_map((said.get('mapped') or {}).get('reached')
+                               or (how_mapped(obj) if same else '')),
             'share_used': min(shares, default=None), 'as_recorded': same,
             'files': _files(objects, record.aliases.get(name, name)) if same else [],
             **(_measure(obj) if same else {})})
@@ -2325,9 +2334,9 @@ def _between_said(held: Mapping[str, Any], between: Mapping[str, Any], most: int
 
 
 def _sources(held: Mapping[str, Any]) -> str:
-    """The sources by count and class, with how many are simulated, inherited or predicted where
-    their class does not say it, and what is not known of the specification; then what was read in
-    a role of its own, which is no source."""
+    """The sources by count and class, one a map to a component gave as mapped, with how many are
+    simulated, inherited or predicted where their class does not say it, and what is not known of the
+    specification; then what was read in a role of its own, which is no source."""
     def counted(entries: Sequence[Mapping[str, Any]]) -> str:
         counts = (('simulated', 'simulated', sum(each['label'] == SIM for each in entries)),
                   ('inherited table', 'inherited tables',
@@ -2345,6 +2354,8 @@ def _sources(held: Mapping[str, Any]) -> str:
         name = each['class'] or ''
         if name == 'table' and each['inherited']:
             name = 'inherited table'
+        if each['mapped']:
+            name = 'mapped'
         classes[name] = classes.get(name, 0) + 1
 
     def noun(count: int, name: str) -> str:
@@ -3004,11 +3015,14 @@ def _sources_text(held: Mapping[str, Any]) -> str:
               if len({other['sha256'] for other in files if other['name'] == file['name']}) > 1}
     rows = []
     for each in held['inputs']:
-        is_a = [*([each['role']] if each['role'] else [each['class'] or 'class not stated']),
-                *([LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated')]
+        is_a = [*([each['role']] if each['role'] else [
+                    'mapped' if each['mapped'] else each['class'] or 'class not stated']),
+                *([(f'from {LABEL_WORDS[each["label"]]} data' if each['mapped'] and each['label'] else
+                    LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated'))]
                   if each['label'] or not each['role'] else []),
                 *(word for word, mark in (('an inherited table', 'inherited'),
-                                          ('predicted by a model', 'predicted')) if each[mark])]
+                                          ('an estimate at the points mapped to' if each['mapped'] else
+                                           'predicted by a model', 'predicted')) if each[mark])]
         said = [*([f'measured on the unit {_said(each["unit"])}'] if each['unit'] else []),
                 *_terms_said(each)]
         if each['share_used'] is not None:

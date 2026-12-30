@@ -1440,8 +1440,8 @@ describe('what the source a curve is of is', () => {
 		expect(s.markOf({ name: 'Model, 1Z+' })).toEqual({ class: 'model', simulated: true });
 		expect(s.markOf({ name: '1Z+' }, ['Flight 1', 'Flight 2'], 'Flight 2')).toEqual({ class: 'lab', simulated: false });
 		expect(s.markOf({ name: '1Z+' }, ['Flight 1'])).toEqual({ class: 'field', simulated: false });
-		s.event!.sources.find((each) => each.object === 'Model')!.reached_short = 'reached by a rigid-body map';
-		expect(s.markOf({ name: 'Model, 1Z+' })).toEqual({ class: 'model', simulated: true, reached: 'reached by a rigid-body map' });
+		Object.assign(s.event!.sources.find((each) => each.object === 'Model')!, { reached_short: 'reached by a rigid-body map', tag: 'mapped' });
+		expect(s.markOf({ name: 'Model, 1Z+' })).toEqual({ class: 'model', simulated: true, reached: 'reached by a rigid-body map', tag: 'mapped' });
 		// a limit made from a source, whose name begins with it, is no source
 		expect(s.markOf({ name: 'Model Limit' }, ['Flight 1', 'Flight 2'], 'Model Limit over 5 records')).toBeNull();
 	});

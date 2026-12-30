@@ -1717,8 +1717,9 @@ Without Make It it shows a table of what it would do and changes nothing. With i
 | A lab test, a model's result or a table | Nothing: only field records are mapped. A lab test checks a map |
 
 An event with nothing to map is made with no source. Only an environment with no record that can be mapped is
-refused. The class of a mapped source is a model's prediction, since the map is one, unless every band is
-direct.
+refused. A mapped source is held in the class of a model's prediction, since no gauge measured it there, unless
+every band is direct. It is tagged MAPPED, not MODEL, with its routes beside it, and the sheet counts it as a
+mapped record: a band of it can come through a measured map, or from a gauge as it is, with no model at all.
 
 **When something behind it changes.** A record measured again, a new record, another map, or a changed
 event, region or component shows as one finding in the component's derivation, *What the records are

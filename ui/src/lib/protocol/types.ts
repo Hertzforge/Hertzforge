@@ -971,8 +971,8 @@ export interface LifeEvent {
 	issued: { specification: string; revision: string }[];
 	/** How its last revision, or the one an open derivation would issue, differs from the one before: `words` as the sheet prints them. */
 	change?: { before: string; words: string } | null;
-	/** `unit` is the article or vehicle it was measured on, there where it is stated; `reached` the route of a map each band of it came by, there where it was mapped, and `reached_short` the routes alone. */
-	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string; reached?: string; reached_short?: string }[];
+	/** `unit` is the article or vehicle it was measured on, there where it is stated; `reached` the route of a map each band of it came by, there where it was mapped, and `reached_short` the routes alone. `tag` is shown in place of the class of one a map to a component gave. */
+	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string; reached?: string; reached_short?: string; tag?: 'mapped' }[];
 }
 
 /** `runs.data_folder`: where the control service keeps runs, as the analysis service resolves it. */

@@ -263,7 +263,7 @@ try {
 	await page.locator('[data-testid^="source-Flight 1"]').first().click();
 	await waitFor('the mapped record to be drawn', () => seen('selected-mark'));
 	const marked = await text('selected-mark');
-	check('and so does its plot', /MODEL prediction, simulated, reached by a rigid-body map/.test(marked), marked);
+	check('and so does its plot', /MAPPED, simulated, reached by a rigid-body map/.test(marked), marked);
 	await pictured('mapped_record');
 	// a saved map is picked in the tree of the project, and opens here
 	await page.evaluate(() => (location.hash = '#signals'));

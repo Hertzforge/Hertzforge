@@ -116,6 +116,8 @@ def test_the_sheet_of_one_axis_says_what_it_rests_on(one_axis):
     said = sheet(session, results['final'])
     for heading in (system_lines.HEADING, system_lines.OF_AXIS, sheet_lists.HEADING):
         assert f'### {heading}' in said
+    # flights carried to the component, a band of them by a measured map, are no model's records
+    assert '| Sources | 3 mapped records, all simulated' in said and 'model record' not in said
     from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
     assert '3, all simulated' in from_data and 'measured map, from simulated data, 400 to 1000 Hz' in from_data
     assert 'Against `Lab Run 2`, simulated' in from_data and example.BASIS in from_data
