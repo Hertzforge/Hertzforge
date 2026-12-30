@@ -15,7 +15,7 @@ import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
 import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
-import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded } from './specifyStages';
+import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded, readSheetLines, type SheetLine } from './specifyStages';
 
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
@@ -92,6 +92,9 @@ const BRING_UP = 'project.bring_up_to_date';
 const UNDO = 'project.undo_last_step';
 const REMOVE_STEP = 'project.remove_derivation_step';
 const WITHDRAW = 'project.withdraw_acceptance';
+const SHEET_LINES = 'project.sheet_assumptions';
+const ADD_LINE = 'project.add_assumption';
+const TAKE_BACK_LINE = 'project.take_back_assumption';
 const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
@@ -1309,6 +1312,9 @@ export class SpecifyState {
 		this.runError = null;
 		this.removing = null;
 		this.withdrawing = null;
+		this.lineForm = null;
+		this.sheetLines = this.linesOf = null;
+		this.linesError = null;
 		this.notDone = null;
 		this.findingError = null;
 		this.sheetError = null;
@@ -2212,6 +2218,7 @@ export class SpecifyState {
 		this.notDone = null;
 	}
 	startWithdraw(finding: string | null): void {
+		if (finding) this.lineForm = null;
 		this.withdrawing = finding;
 		this.whose = '';
 		this.notDone = null;
@@ -2232,6 +2239,57 @@ export class SpecifyState {
 		const done = await this.act(WITHDRAW, { finding: this.withdrawing, by, text: this.why.trim(), ...(whose ? { accepted_by: whose } : {}) }, 'Withdrawing the acceptance');
 		if (done) this.withdrawing = null;
 		return done;
+	}
+
+	/** What the sheet of the derivation lists as assumed or known to differ; null until it is read. */
+	sheetLines = $state.raw<SheetLine[] | null>(null);
+	linesError = $state<string | null>(null);
+	private linesOf: unknown = null;
+	/** Read the lines of the derivation as it stands now, once for each change of the project. It is asked for where the issue is, since it goes through every finding. */
+	async readLines(): Promise<void> {
+		const of = this.readOf;
+		const record = this.record;
+		if (!of || !record || of === this.linesOf || !this.app.catalog?.operations.some((o) => o.id === SHEET_LINES)) return;
+		this.linesOf = of;
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: SHEET_LINES, params: { derivation: record.name } });
+			if (this.linesOf !== of) return;
+			this.sheetLines = readSheetLines(res.views);
+			this.linesError = null;
+		} catch (err) {
+			if (this.linesOf !== of) return;
+			this.sheetLines = null;
+			this.linesError = message(err);
+		}
+	}
+	get canAddLine(): boolean {
+		return !!this.openRecord && this.offered(ADD_LINE);
+	}
+	/** The form open on the list: 'add', or the number of the line being taken back; null for none. */
+	lineForm = $state<string | null>(null);
+	lineSays = $state('');
+	lineKnown = $state(false);
+	openLine(form: string | null): void {
+		if (form) this.withdrawing = null;
+		this.lineForm = form;
+		this.lineSays = '';
+		this.lineKnown = false;
+		this.notDone = null;
+	}
+	/** Add the line written, or take back the one picked, in the name given. */
+	async settleLine(): Promise<boolean> {
+		const form = this.lineForm;
+		const by = this.by.trim();
+		const text = this.lineSays.trim();
+		if (!form) return false;
+		if (form === 'add' && !text) this.notDone = 'Write the line, one sentence.';
+		else if (!by) this.notDone = form === 'add' ? 'Give the name of the person who adds it.' : 'Give the name of the person who takes it back.';
+		else {
+			const done = form === 'add' ? await this.act(ADD_LINE, { text, kind: this.lineKnown ? 'known_difference' : 'assumption', by }, 'Adding the line') : await this.act(TAKE_BACK_LINE, { line: form, by }, 'Taking the line back');
+			if (done) this.openLine(null);
+			return done;
+		}
+		return false;
 	}
 
 	/** The steps as they stood before a press that took one back, took one out or ran several again, until the record is read again. */
@@ -2272,9 +2330,10 @@ export class SpecifyState {
 				this.runError = null;
 				this.settledSaid = '';
 				this.closeFlow();
-				if (op !== WITHDRAW) this.stood = { op, steps: this.steps };
+				if (op !== WITHDRAW && op !== ADD_LINE && op !== TAKE_BACK_LINE) this.stood = { op, steps: this.steps };
 				const views = withoutRecord(res.views.filter((v) => !(v.view === 'reading' && v.title === UNDERSTOOD)));
-				this.result = views.length ? { title: this.app.catalog?.operations.find((o) => o.id === op)?.title ?? doing, views, units: this.app.units.name ?? undefined } : null;
+				// the list a line was added to is on the page
+				if (op !== ADD_LINE && op !== TAKE_BACK_LINE) this.result = views.length ? { title: this.app.catalog?.operations.find((o) => o.id === op)?.title ?? doing, views, units: this.app.units.name ?? undefined } : null;
 			}
 			if (res.project) this.app.project.apply(res.project);
 			else {

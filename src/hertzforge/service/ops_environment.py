@@ -1417,6 +1417,7 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.accept_derivation_finding'),
                     Offered('project.confirm_brought_in'),
                     Offered('project.withdraw_acceptance'),
+                    Offered('project.sheet_assumptions'),
                     Offered('project.add_assumption'), Offered('project.take_back_assumption'),
                     Offered('project.issue_derivation'), _BY_HAND,
                     # check and issue (service.ops_specify_issue)

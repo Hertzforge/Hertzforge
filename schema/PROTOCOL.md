@@ -261,10 +261,10 @@ The analysis service's `2.2` added `project.declare_component`, `project.state_s
 `project.declare_region`, `project.make_component_map`, `project.compare_component_routes`,
 `project.check_component_map`, `project.map_to_component`, `project.map_tones`,
 `project.derive_for_component`, `project.add_expansion_allowance`, `project.compare_component_test`,
-`project.correct_mass_loading`, `project.add_assumption`, `project.take_back_assumption`,
-`project.response_limits`, `project.derive_single_axis` and `project.take_axis`; the param `region` of
-`project.derive_table_reference` and `project.expand_field`; the param `resonances` of
-`project.shape_profile`; and the object kinds `component`, `region` and `component_map` in a
+`project.correct_mass_loading`, `project.sheet_assumptions`, `project.add_assumption`,
+`project.take_back_assumption`, `project.response_limits`, `project.derive_single_axis` and
+`project.take_axis`; the param `region` of `project.derive_table_reference` and
+`project.expand_field`; the param `resonances` of `project.shape_profile`; and the object kinds `component`, `region` and `component_map` in a
 project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match

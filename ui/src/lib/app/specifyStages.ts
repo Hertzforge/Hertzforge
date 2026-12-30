@@ -484,6 +484,22 @@ function fieldNamed(cell: string | undefined): Finding['field'] {
 	}
 }
 
+/** A line the sheet lists under Assumptions and Known Differences. */
+export interface SheetLine {
+	says: string;
+	known: boolean;
+	/** Who added it: '' for one a finding says. */
+	addedBy: string;
+	at: string;
+	/** How many records a finding's line is of; '' where it is of none. */
+	records: string;
+	/** What it is taken back by; '' for one that cannot be taken off this list. */
+	number: string;
+}
+/** What the sheet will list, from `project.sheet_assumptions`; a column with nothing in it is not sent. */
+export const readSheetLines = (views: View[]): SheetLine[] =>
+	rowsWith(views, 'What It Says', 'Kind', 'Said by').map((r) => ({ says: r['What It Says'], known: r.Kind === 'Known difference', addedBy: r.At ? r['Said by'] : '', at: r.At ?? '', records: r.Records ?? '', number: r.Number ?? '' }));
+
 /** The findings of a step that a later one replaced: history, open no more. */
 export const readSuperseded = (views: View[]): Superseded[] =>
 	rowsWith(views, 'Stage', 'Finding', 'Superseded by step').map((r) => ({ stage: r.Stage, said: r.Shown || r.Finding, steps: (r.Steps ?? '').split(', ').filter(Boolean), by: r['Superseded by step'] }));
@@ -563,7 +579,7 @@ export function recorded(p: ParamDescriptor, text: string): ParamValue | undefin
 /** The headings a long list is read under, each with the ids it takes. */
 const GROUPS: [string, RegExp][] = [
 	['Change the derivation', /^project\.(bring_up_to_date|remove_derivation_step|undo_last_step)$/],
-	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|add_assumption|take_back_assumption|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
+	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|sheet_assumptions|add_assumption|take_back_assumption|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
 	['Send to a test', /^project\.(issue_to_\w+|write_reference_folder)$/],
 	['Tailor to a model of the structure', /^project\.(tailor_\w+|\w+_article_model|set_model_ledger|new_tailoring_policy)$/],
 	['Test series', /^project\.(\w*series\w*|pretest_exposure)$/],

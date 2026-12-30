@@ -384,6 +384,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.run_all_stages': 'automatic',
 	// check and issue (service.ops_specify_issue)
 	'project.open_findings': 'report',
+	'project.sheet_assumptions': 'report',
 	'project.check_feasibility': 'drive_prediction',
 	'project.issue_to_random': 'specification',
 	'project.issue_to_sine': 'specification',

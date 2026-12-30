@@ -470,6 +470,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.replay_derivation': PLAN,
     # check and issue (service.ops_specify_issue): each only looks
     'project.open_findings': PLAN,
+    'project.sheet_assumptions': PLAN,
     'project.compare_revisions': PLAN,
     'project.check_feasibility': PLAN,
     'project.issue_to_random': PLAN,

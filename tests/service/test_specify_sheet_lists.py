@@ -175,6 +175,36 @@ def test_a_line_somebody_adds_is_under_the_packages_and_marked_with_who_added_it
     assert not any('Added by' in each for each in lines[:-3])
 
 
+def test_what_the_sheet_will_list_can_be_read_before_the_issue_and_is_what_it_lists_after(limited):
+    p, name, where = limited
+
+    def lines():
+        answer = ask(p, 'sheet_assumptions', derivation=where['derivation'])
+        (view,) = answer.views
+        # a column with nothing in it is not sent
+        rows = [dict(zip(view['columns'], row, strict=True)) for row in view['rows']]
+        return [[row.get(name, '') for name in
+                 ('What It Says', 'Kind', 'Said by', 'At', 'Records', 'Number')] for row in rows]
+
+    found = lines()
+    assert found and {row[2] for row in found} == {'Hertzforge'} and {row[5] for row in found} == {''}
+    assert any(row[4].isdecimal() and int(row[4]) > 1 for row in found)
+    done(p, 'add_assumption', text='The fixture was taken as stiff.', by='C. Person', **where)
+    done(p, 'add_assumption', agent='helper', text='The bay was empty.', kind='known_difference',
+         **where)
+    added = [row for row in lines() if row[5]]
+    # what is a known difference comes first; each has the number it is taken back by
+    assert [(row[0], row[1], row[2], row[5]) for row in added] == [
+        ('The bay was empty.', 'Known difference', 'Agent helper', '2'),
+        ('The fixture was taken as stiff.', 'Assumption', 'C. Person', '1')]
+    done(p, 'take_back_assumption', line=added[0][5], by='A. Person', **where)
+    before = lines()
+    assert [row[0] for row in before if row[5]] == ['The fixture was taken as stiff.']
+    # the finding that nothing checked it is accepted by a line of its own at the issue
+    issue(p, name, where)
+    assert [row[:4] for row in lines()] == [row[:4] for row in before]
+
+
 def test_a_line_is_taken_back_with_both_acts_kept_and_a_persons_only_by_a_person():
     p, _names = state('listed')
     record = p['Record']

@@ -10816,6 +10816,14 @@
         "min_level": null
       },
       {
+        "id": "project.sheet_assumptions",
+        "workspace": "specify",
+        "params": [
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.add_assumption",
         "workspace": "specify",
         "params": [
@@ -14851,6 +14859,9 @@
               "id": "project.withdraw_acceptance"
             },
             {
+              "id": "project.sheet_assumptions"
+            },
+            {
               "id": "project.add_assumption"
             },
             {
@@ -17227,6 +17238,19 @@
               "label": "Accepted by",
               "type": "string",
               "default": ""
+            }
+          ]
+        },
+        {
+          "id": "project.sheet_assumptions",
+          "title": "Assumptions and Known Differences",
+          "summary": "The lines the specification sheet is signed with under this heading: those the findings say, with how many records each is of, and those a person or an agent added.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
             }
           ]
         },

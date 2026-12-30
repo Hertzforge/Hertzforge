@@ -15,7 +15,7 @@
 	import { HAND_CHOOSERS } from '$lib/app/stepByHand';
 	import ImportNotes from '$lib/project/ImportNotes.svelte';
 	import ImportQuestion from '$lib/project/ImportQuestion.svelte';
-	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer } from '$lib/app/specifyStages';
+	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer, type SheetLine } from '$lib/app/specifyStages';
 	import { clockSaid, emptySaid, momentSaid, plainly, newestFirst, timeSaid, timesSaid } from '$lib/app/specifyForm';
 	import { MODULE_TITLES } from '$lib/acquire/setupFiles/setupFile';
 	import TestLinks from '$lib/project/TestLinks.svelte';
@@ -452,6 +452,25 @@
 		const words = reading?.querySelector<HTMLElement>('[data-testid="withdraw-form"]');
 		if (words) inSight(words);
 		words?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+	}
+	// what the sheet lists is read where it is signed, again after each change of the project
+	$effect(() => {
+		if (atIssue && s.record && !s.settling) void s.readLines();
+	});
+	async function openLine(form: string) {
+		s.openLine(form);
+		await tick();
+		const open = reading?.querySelector<HTMLElement>('[data-testid="line-form"]');
+		if (open) inSight(open);
+		open?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+	}
+	async function closeLine() {
+		s.openLine(null);
+		await tick();
+		reading?.querySelector<HTMLElement>('[data-testid="line-add"]')?.focus({ preventScroll: true });
+	}
+	async function settleLine() {
+		if (await s.settleLine()) void closeLine();
 	}
 	async function closeWithdraw(i: number) {
 		s.startWithdraw(null);
@@ -1066,6 +1085,57 @@
 				{/snippet}
 				{#if accepted.stand.length}<ul class="findings">{#each accepted.stand as each, i (i)}{@render entry(each, i)}{/each}</ul>{:else}<p class="muted">None counts now.</p>{/if}
 				{#if accepted.void.length}<details data-testid="accepted-void"><summary>{count(accepted.void.length, 'acceptance')} no longer counted, from earlier revisions or of what has changed since</summary><ul class="findings">{#each accepted.void as each, i (i)}{@render entry(each, i)}{/each}</ul></details>{/if}
+			</section></PaneGuard>
+		{/if}
+
+		{#if atIssue && (s.sheetLines || s.linesError)}
+			{@const lines = s.sheetLines ?? []}
+			{@const found = lines.filter((each) => !each.addedBy)}
+			{@const added = lines.filter((each) => each.addedBy)}
+			{@const known = lines.filter((each) => each.known).length}
+			<PaneGuard of={s.sheetLines}><section class="panel" data-testid="sheet-lines">
+				<header>
+					<h3>Assumptions and Known Differences</h3>
+					<span class="meta">{count(lines.length - known, 'assumption')}, {count(known, 'known difference')}</span>
+				</header>
+				<p class="muted">{s.openRecord ? 'The sheet will list these, and the signature covers them.' : 'The sheet lists these, and the signature covers them.'}</p>
+				{#if s.linesError}<p class="error" role="alert">The list could not be read: {sentence(s.linesError)}</p>{/if}
+				{#snippet entry(each: SheetLine)}
+					<li class="finding"><span class="chip">{each.known ? 'Known difference' : 'Assumption'}</span> {words(each.says)}
+						{#if each.records}<span class="meta">Of {count(Number(each.records), 'record')}.</span>{/if}
+						{#if each.addedBy}<p>Added by {each.addedBy.startsWith('Agent ') ? `an agent, ${each.addedBy.slice(6)}` : each.addedBy}, {each.at}.</p>{/if}
+						{#if s.canAddLine && each.number}
+							{#if s.lineForm === each.number}{@render form()}
+							{:else}<div class="acts"><button class="btn sm" data-testid="line-take-back" aria-label="Take back the line: {words(each.says)}" title="The line leaves the list, and the record keeps both acts" disabled={s.settling} onclick={() => void openLine(each.number)}>Take Back</button></div>{/if}
+						{/if}
+					</li>
+				{/snippet}
+				{#snippet form()}
+					{@const adds = s.lineForm === 'add'}
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<form class="accept" data-testid="line-form" aria-label={adds ? 'Add a line to the list' : 'Take back this line'} onsubmit={(e) => (e.preventDefault(), void settleLine())} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), void closeLine())}>
+						{#if adds}
+							<label>Line, one sentence<textarea class="field" rows="2" data-testid="line-says" bind:value={s.lineSays}></textarea></label>
+							<fieldset class="reads whose">
+								<legend>It is</legend>
+								<label class="tickrow"><input type="radio" name="line-kind" checked={!s.lineKnown} onchange={() => (s.lineKnown = false)} /> An assumption</label>
+								<label class="tickrow"><input type="radio" name="line-kind" data-testid="line-known" checked={s.lineKnown} onchange={() => (s.lineKnown = true)} /> A known difference</label>
+							</fieldset>
+						{/if}
+						<label>{adds ? 'Added by' : 'Taken back by'}<input class="field" autocomplete="off" data-testid="line-by" bind:value={s.by} /></label>
+						{#if s.notDone}<p class="error" role="alert">{sentence(s.notDone)}</p>{/if}
+						<div class="acts"><button class="btn primary sm" type="submit" data-testid="line-settle" disabled={s.settling}>{adds ? 'Add It' : 'Take It Back'}</button><button class="btn ghost sm" type="button" onclick={() => void closeLine()}>Cancel</button></div>
+					</form>
+				{/snippet}
+				{#if found.length}
+					<details class="findings" data-testid="lines-found" open={found.length <= 6}>
+						<summary>{count(found.length, 'line')} the findings say</summary>
+						<ul class="findings">{#each found as each, i (i)}{@render entry(each)}{/each}</ul>
+					</details>
+				{/if}
+				{#if added.length}<h4>Added by Hand</h4><ul class="findings" data-testid="lines-added">{#each added as each, i (i)}{@render entry(each)}{/each}</ul>{/if}
+				{#if !lines.length && !s.linesError}<p class="muted">The list is empty.</p>{/if}
+				{#if s.canAddLine}{#if s.lineForm === 'add'}<div class="findings">{@render form()}</div>{:else}<div class="acts"><button class="btn sm" data-testid="line-add" disabled={s.settling} onclick={() => void openLine('add')}>Add a Line</button></div>{/if}{/if}
 			</section></PaneGuard>
 		{/if}
 

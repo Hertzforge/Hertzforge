@@ -316,6 +316,28 @@ try {
 	await applied('Add Assumption or Known Difference');
 	await pictured('assumption');
 
+	// the list the sheet will carry is on the page, and a line is added to it and taken back there
+	const list = tid('sheet-lines');
+	const listed = async () => squeezed(await list.textContent());
+	const reads = (what, words, there = true) => waitFor(what, async () => (await listed()).includes(words) === there, 60_000);
+	await reads('the added line in the list of the sheet', 'taken to load the box through its bottom corners');
+	check('the list of the sheet has the lines the findings say, with how many records', /\d+ lines the findings say/.test(await listed()) && /Of \d+ records/.test(await listed()));
+	check('the added line says who added it', (await listed()).includes('Added by Example Analyst'));
+	await tid('line-add').click();
+	await tid('line-says').fill('The cable was left off');
+	await tid('line-known').check();
+	await tid('line-by').fill('Example Analyst');
+	await tid('line-form').scrollIntoViewIfNeeded();
+	await pictured('add_line');
+	await tid('line-settle').click();
+	await reads('the line added in the panel', 'The cable was left off');
+	await list.scrollIntoViewIfNeeded();
+	await pictured('sheet_lines');
+	await list.getByRole('button', { name: /^Take back the line: The cable was left off/ }).click();
+	await tid('line-settle').click();
+	await reads('the line taken back', 'The cable was left off', false);
+	check('a line is added to the sheet\'s list and taken back in place', true);
+
 	await open('Issue Revision');
 	await filled({ name: 'Bench Z Axis Random', by: 'Example Analyst' });
 	if (await seen('issue-knowing')) await tid('issue-knowing').check();

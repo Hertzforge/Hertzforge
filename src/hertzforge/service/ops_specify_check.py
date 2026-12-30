@@ -234,6 +234,42 @@ def _added_now(name: str, record: DerivationRecord) -> dict:
          when_said(each['at'])] for k, each in enumerate(record.sheet_lines)])
 
 
+def list_assumptions(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.sheet_assumptions`: the lines the sheet of a derivation lists under Assumptions and
+    Known Differences, as an issue now would keep them, or as its issue kept them. `Records` counts
+    the records a finding's line is of. `Number` is that of a line added here, by which it is taken
+    back; it is empty for one a finding says, which stays, and one of a derivation this rests on."""
+    from hertzforge.core import assumptions
+    from hertzforge.core.derivation import ends_of_chain, standing_at_issue
+    from hertzforge.project import _ISSUED_KINDS
+
+    name = params['derivation']
+    record: DerivationRecord = project[name]
+    if record.issued is not None:
+        held = record.issued.get('assumptions') or ()
+    else:
+        life = project.get(record.aliases.get(record.environment, record.environment))
+        event = next((each for each in getattr(life, 'events', ())
+                      if each['name'] == record.event), None)
+        ends = [each.name for each in ends_of_chain(project, record, _ISSUED_KINDS)]
+        # of several an issue could take, or none yet, the lines of them all
+        of: Any = ends[0] if len(ends) == 1 else None
+        held = assumptions.at_issue(project, record, of,
+                                    standing_at_issue(project, record, life, event, of))
+    own = {' '.join(each['text'].split()): str(k + 1) for k, each in enumerate(record.sheet_lines)}
+    lines = sorted(assumptions.once(held),
+                   key=lambda each: (bool(each['added']), not each['known_difference']))
+    rows = [[each['sheet'], 'Known difference' if each['known_difference'] else 'Assumption',
+             '; '.join(dict.fromkeys(
+                 ('Agent ' if by['by'] == 'agent' else '') + (by.get('name') or 'not named')
+                 for by in (one['by'] for one in each['added']))) or 'Hertzforge',
+             '; '.join(when_said(one['at']) for one in each['added']),
+             str(len(each['records'])) if each['records'] else '',
+             own.get(each['sheet'], '') if each['added'] else ''] for each in lines]
+    return [v.table(f'Assumptions and Known Differences of {name}',
+                    ('What It Says', 'Kind', 'Said by', 'At', 'Records', 'Number'), rows)]
+
+
 def _open_for_lines(project: Any, name: str) -> DerivationRecord:
     record: DerivationRecord = project[name]
     if record.frozen:
@@ -306,6 +342,13 @@ OPERATIONS = all_whole((
                 Param('text', 'Why', 'string', default=''),
                 Param('accepted_by', 'Accepted by', 'string', default='')),
         outputs=('reading',), run=withdraw, edits=True),
+    Operation(
+        id='project.sheet_assumptions', title='Assumptions and Known Differences',
+        workspace='specify',
+        summary='The lines the specification sheet is signed with under this heading: those the '
+                'findings say, with how many records each is of, and those a person or an agent '
+                'added.',
+        params=(DERIVATION,), outputs=('table',), run=list_assumptions),
     Operation(
         id='project.add_assumption', title='Add Assumption or Known Difference',
         workspace='specify',

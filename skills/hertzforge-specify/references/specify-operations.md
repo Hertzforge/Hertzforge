@@ -166,6 +166,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.accept_derivation_finding` (a person's alone)
 - `project.confirm_brought_in` (a person's alone)
 - `project.withdraw_acceptance` (a person's alone)
+- `project.sheet_assumptions` (level 1)
 - `project.add_assumption` (level 1)
 - `project.take_back_assumption` (level 1)
 - `project.issue_derivation` (a person's alone)
@@ -1824,6 +1825,12 @@ Shape Sine Profile. A sine profile over a limit and nowhere under it: constant d
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.sheet_assumptions`
+
+Assumptions and Known Differences. The lines the specification sheet is signed with under this heading: those the findings say, with how many records each is of, and those a person or an agent added.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
 
 ### `project.sign_test_series`
 
