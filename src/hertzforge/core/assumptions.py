@@ -9,6 +9,7 @@ covers is what was true then, and nothing on it has to be settled first."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -115,7 +116,9 @@ def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Each sentence once, however many findings say it: `sheet`, without the words that mark a known
     difference, `known_difference`, `kinds`, `records` (every record of them), and `accepted`, each
     acceptance of one of them, with `open`, how many of them nobody accepted. A line somebody added
-    has who did in `added`, and is after them, apart from one of a finding in the same words."""
+    has who did in `added`, and is after them, apart from one of a finding in the same words.
+    Sentences that say the same of several records, each with its own name and figures, are one
+    (`_of_records`)."""
     out: dict[tuple[bool, str], dict[str, Any]] = {}
     for each in sorted(lines, key=lambda one: 'added' in one):
         sentence = ' '.join(str(each['sheet']).split()).removeprefix(_MARKED)
@@ -132,7 +135,82 @@ def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             held['open'] += 1
         elif each['accepted'] not in held['accepted']:
             held['accepted'].append(each['accepted'])
-    return list(out.values())
+    return _of_records(list(out.values()))
+
+
+#: a number that stands alone, with its sign: not in a name such as 3646X+
+_NUMBER = r'(?<![\w.,/-])[-+\u2212]?\d[\d,]*(?:\.\d+)?(?:e[-+]?\d+)?(?![\w+]|[.,]\d)'
+#: what a measured figure is followed by
+_UNIT = r'(?= ?(?:percent|dB|degrees|averages|times|g\b|kg\b|s\b))'
+#: what may differ between the sentences of two records and still be one thing said: a span of figures,
+#: one figure, or which two axes a figure is between. A frequency may not, since it says where
+_VARIES = re.compile(
+    rf'(?P<low>{_NUMBER}) to (?P<high>{_NUMBER}){_UNIT}|(?P<hertz>{_NUMBER}(?: to {_NUMBER})? Hz)'
+    rf'|(?P<one>{_NUMBER}){_UNIT}|(?P<ratio>(?<![A-Z\d] )(?<![\w.,/-])0\.\d+(?![\w+]|\.\d))'
+    r'|(?P<pair>between [XYZ] and [XYZ])')
+_RECORD = '\0'
+
+
+def _as_number(text: str) -> float:
+    return float(text.replace(',', '').replace('\u2212', '-'))
+
+
+def _parts(sentence: str, records: Iterable[str]) -> tuple[tuple[str, ...], list[tuple[str, ...]]]:
+    """(what every record's sentence has to share, what may differ in it), in the order they stand."""
+    for name in sorted(records, key=len, reverse=True):
+        sentence = re.sub(rf'(?<!\w){re.escape(name)}(?!\w)', _RECORD, sentence)
+    fixed, varies, at = [], [], 0
+    for found in _VARIES.finditer(sentence):
+        if found['hertz']:
+            continue
+        kind = 'span' if found['low'] else 'pair' if found['pair'] else 'one'
+        fixed += [sentence[at:found.start()], kind]
+        varies.append((found['low'], found['high']) if found['low'] else (found[0],))
+        at = found.end()
+    return (*fixed, sentence[at:]), varies
+
+
+def _joined(kind: str, each: Sequence[tuple[str, ...]]) -> str:
+    """One part of a sentence for every record: a figure as its range, and the pairs of axes in turn."""
+    if kind == 'pair':
+        return ' or '.join(dict.fromkeys(value for (value,) in each))
+    ends = [value for values in each for value in values]
+    low, high = min(ends, key=_as_number), max(ends, key=_as_number)
+    return low if _as_number(low) == _as_number(high) and kind == 'one' else f'{low} to {high}'
+
+
+def _of_records(lines: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The lines with those that say one thing of several records made one: they differ in the name of
+    their record, in a figure, which is then given as its range, and in nothing else. Two lines of one
+    record are two."""
+    groups: list[tuple[Any, list[dict[str, Any]], list[list[tuple[str, ...]]]]] = []
+    for each in lines:
+        fixed, varies = _parts(each['sheet'], each['records'])
+        key = (each['known_difference'], tuple(each['kinds']), fixed)
+        for held, mine, parts in groups:
+            if held == key and each['records'] and mine[0]['records'] and not each['added'] and not any(
+                    set(one['records']) & set(each['records']) for one in mine):
+                mine.append(each)
+                parts.append(varies)
+                break
+        else:
+            groups.append((key, [each], [varies]))
+    return [_one_of(key[2], mine, parts) if len(mine) > 1 else mine[0] for key, mine, parts in groups]
+
+
+def _one_of(fixed: tuple[str, ...], mine: Sequence[dict[str, Any]],
+            parts: Sequence[list[tuple[str, ...]]]) -> dict[str, Any]:
+    """One line for several that say the same of the record of each."""
+    records = list(dict.fromkeys(name for each in mine for name in each['records']))
+    said = [fixed[0]]
+    for k, values in enumerate(zip(*parts, strict=True)):
+        said += [_joined(fixed[2 * k + 1], values), fixed[2 * k + 2]]
+    sentence = ''.join(said).replace(_RECORD, f'each of the {len(records)} records')
+    accepted: list[Any] = []
+    for each in mine:
+        accepted += [one for one in each['accepted'] if one not in accepted]
+    return {**mine[0], 'sheet': sentence[:1].upper() + sentence[1:], 'records': records,
+            'accepted': accepted, 'open': sum(each['open'] for each in mine)}
 
 
 __all__ = ['at_issue', 'once']

@@ -121,11 +121,12 @@ def test_the_sheet_of_one_axis_says_what_it_rests_on(one_axis):
     assert 'Against `Lab Run 2`, simulated' in from_data and example.BASIS in from_data
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
-    # the flights had the component, and the lab another unit of it: each record has its own
-    (first,) = [line for line in assumed.splitlines()
-                if line.startswith('- **Known difference.**') and 'Of `Flight 1' in line]
-    assert 'was another unit of the same design, and in Flight 1 Screened CPSDs it was the component ' \
-           'itself.' in first
+    # the flights had the component, and the lab another unit of it: said once, for the three
+    (known,) = [line for line in assumed.splitlines() if line.startswith('- **Known difference.**')]
+    assert 'was another unit of the same design, and in each of the 3 records it was the component ' \
+           'itself.' in known and known.endswith(
+               'Of 3 records: `Flight 1 Screened CPSDs`, `Flight 2 Screened CPSDs`, `Flight 3 Screened CPSDs`.')
+    assert sum(line.startswith('- ') for line in said.splitlines()) == 17
 
 
 def test_the_report_of_one_axis_has_the_check_and_the_share_from_the_issued_record(one_axis):

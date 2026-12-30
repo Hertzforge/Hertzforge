@@ -104,9 +104,44 @@ def test_a_sentence_of_several_records_is_one_line_that_counts_them(limited):
     line = line_with(lines, 'is the envelope over the interface points')
     assert line.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
     assert line_with(listed(p, name), UNCHECKED).endswith('Of 2 records: `Table`, `Run 2`.')
-    # two that differ in their numbers are two lines, each with the record it is of
-    turned = [each for each in lines if 'the three rotations carry' in each]
-    assert [each.rpartition(' Of ')[2] for each in turned] == ['`Table at Box`.', '`Run 2 at Box`.']
+    # two that differ in their numbers are one line, with the range of each number
+    turned = line_with(lines, 'the three rotations carry')
+    assert turned.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
+
+
+def of_record(sheet, record, **other):
+    return {'finding': f'{record}: {sheet}', 'kind': 'x', 'derivation': '', 'records': [record],
+            'sheet': sheet, 'known_difference': False, 'accepted': None, **other}
+
+
+def test_lines_that_differ_in_the_record_and_a_figure_are_one_with_the_range_of_the_figure():
+    said = '20 to 40 Hz: {} percent; 40 to 80 Hz: 0.0 dB. Of {}, 0.9{} of the motion at 3646X+, {}, Table 514.8-II'
+    (one,) = assumptions.once([
+        of_record(said.format('61.3', 'Flight 1', 5, 'between X and Y'), 'Flight 1'),
+        of_record(said.format('52.6', 'Flight 2', 7, 'between X and Z'), 'Flight 2', accepted={'by': 'B', 'at': ''}),
+        of_record(said.format('55', 'Flight 10', 6, 'between X and Y'), 'Flight 10')])
+    assert one['sheet'] == (
+        '20 to 40 Hz: 52.6 to 61.3 percent; 40 to 80 Hz: 0.0 dB. Of each of the 3 records, 0.95 to 0.97 of '
+        'the motion at 3646X+, between X and Y or between X and Z, Table 514.8-II')
+    assert one['records'] == ['Flight 1', 'Flight 2', 'Flight 10']
+    assert (one['open'], len(one['accepted'])) == (2, 1)
+
+
+@pytest.mark.parametrize(('first', 'second'), [
+    ('Off by 2 dB in 20 to 40 Hz', 'Off by 2 dB in 40 to 80 Hz'),           # where it is, no range can say
+    ('Off by 2 dB at 101X+', 'Off by 2 dB at 102X+'),
+    ('The lab test Run 1 has 3 dB', 'The lab test Run 2 has 3 dB'),         # a name that is not its record's
+    ('Rigid body to 100 Hz', 'Rigid body to 120 Hz')])
+def test_lines_that_differ_in_anything_else_stay_two(first, second):
+    assert [each['sheet'] for each in assumptions.once([of_record(first, 'A'), of_record(second, 'B')])] \
+        == [first, second]
+
+
+def test_two_figures_of_one_record_and_a_line_somebody_added_stay_their_own():
+    by = {'by': {'by': 'person', 'name': 'B. Person'}, 'at': ''}
+    held = assumptions.once([of_record('Off by 2 dB', 'A'), of_record('Off by 3 dB', 'A'),
+                             {**of_record('Off by 4 dB', 'B'), 'added': by, 'records': []}])
+    assert [each['sheet'] for each in held] == ['Off by 2 dB', 'Off by 3 dB', 'Off by 4 dB']
 
 
 def test_what_a_derivation_below_found_is_there_with_whichever_acceptance_it_has(limited):
