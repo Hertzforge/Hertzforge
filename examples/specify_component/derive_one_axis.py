@@ -47,6 +47,8 @@ ENGINEER = 'Example Analyst'
 STATION = {'acceleration': 1000.0, 'velocity': 1.8, 'stroke': 0.025, 'force': 50e3,
            'force_is': 'rms', 'moving_mass': 60.0}
 TEST_NAME = 'Bench Z Axis Random'
+#: the time on test: as long as the event lasts in the whole of the life, 10 times 2 min
+TEST_SECONDS = 1200.0
 
 
 def system_records(session: Session) -> System:
@@ -119,6 +121,8 @@ def one_axis(session: Session, environment: str) -> dict[str, str]:
                              allowance=ALLOWANCE, basis=BASIS, keep=True)
     (final,) = session.run('add_margin', derivation=record, specification=allowed, margin_db=3.0,
                            reason='An example of a margin')
+    session.run('set_test_duration', derivation=record, specification=final, test_duration=TEST_SECONDS,
+                reason='As long as the event lasts in the life')
     session.run('check_feasibility', derivation=record, specification=final, **STATION)
     session.run('add_assumption', derivation=record, text=ASSUMED, by=ENGINEER)
     session.run('open_findings', derivation=record)

@@ -235,6 +235,14 @@ def test_what_cannot_be_mapped_is_said_with_what_to_do(bar):
     assert said.kind == 'refused' and 'does not have' in said.said
 
 
+def test_a_band_that_begins_where_the_histories_end_is_not_said_of_them(bar):
+    done(bar, 'make_component_map', **{**MADE, 'frfs': 'Fine FRFs', 'name': 'Two', 'geometry': 'Bar',
+                                       'bands': '100-2000: measured\n2000-: nearest'})
+    mapped(bar, name='Two')
+    said = [each.kind for each in found(last(bar))]
+    assert 'history_stops_below_band' in said and 'rests_on_level_alone' not in said
+
+
 def test_the_taper_stays_clear_of_the_event():
     """An event near the start of its run is whole, and one against the start is said."""
     band = {'low': 0.0, 'high': 2000.0, 'route': 'rigid', 'matrix': [[2.0]]}

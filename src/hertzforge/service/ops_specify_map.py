@@ -1498,7 +1498,9 @@ def histories_to_component(project: Any, params: dict[str, Any], names: Sequence
         place = f'at {(held.read("component") or {"name": "the Component"})["name"]}'
         since, added = _changed(project, held, map_name), []
         over = min(each.low for each in mapped), max(each.high for each in mapped)
-        rests = [*held.findings(map_name, *over),
+        # a band that only begins where the histories end gives them nothing
+        rests = [*(one for one in held.findings(map_name, *over)
+                   if not one.bands or any(low < high for low, high in one.bands)),
                  *component_configuration.findings(project, held, map_name, names, *over)]
         for k, each in enumerate(mapped):
             added.append(mimo._added(project, after(each.name, place), each.made, each.name))

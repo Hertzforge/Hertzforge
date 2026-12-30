@@ -139,6 +139,13 @@ def test_a_time_history_is_raised_in_amplitude_and_its_shock_response_with_it():
     np.testing.assert_allclose(now.ordinate, 2.0 * np.asarray(was.ordinate), rtol=1e-9)
 
 
+def test_what_no_allowance_goes_on_is_refused_with_what_to_do():
+    p = Project('Histories')
+    p.add('Run', history())
+    said = ask(p, ADD, specification=p.compute_srs('Run'), allowance='3', **BASIS).said
+    assert 'use Add Expansion Allowance on the mapped time history, before the later steps' in said
+
+
 def test_a_time_history_raised_by_band_is_raised_there_and_nowhere_else():
     p = Project('Histories')
     p.add('Run', history())
@@ -272,6 +279,10 @@ def test_the_ladder_shows_the_allowance_as_its_own_rung_before_the_margin(flown)
     assert [each['step'] for each in rows] == [
         'environment limit', 'shaped profile', 'after expansion allowance', 'after margin']
     assert [each['step_db'] for each in rows[2:]] == pytest.approx([3.0, 2.0])
+    # the profile adds what the step that shaped it says it adds
+    (shaped,) = [each for each in record.steps if each['operation'] == 'project.shape_profile']
+    (added,) = [each['area_added_db'] for each in shaped['quality'] if 'area_added_db' in each]
+    assert rows[1]['step_db'] == pytest.approx(added, abs=1e-6)
     # and it is nobody's margin
     from hertzforge.core.mission import margins_and_floors
     assert margins_and_floors(record.steps, made)[0] == [('free', 2.0)]

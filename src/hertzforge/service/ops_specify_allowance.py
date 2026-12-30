@@ -35,7 +35,9 @@ from .whole_steps import all_whole
 ADD = ea.ADDS
 
 LEVELS = Param('specification', 'Specification, mapped time history or tones', 'enum',
-               options_from='objects:specification|time_history|sine_sweep_specification')
+               options_from='objects:specification|time_history|sine_sweep_specification',
+               not_taken='For a shock specification or a replication reference, use Add Expansion '
+                         'Allowance on the mapped time history, before the later steps')
 SINES = Param('tones', 'Its sines, for a floor with tones (blank: its own)', 'enum', default='',
               options_from='objects:sine_sweep_specification')
 ALLOWANCE = Param('allowance', 'Allowance in dB: one number, or a band in Hz to a line ("20-100: 3")',

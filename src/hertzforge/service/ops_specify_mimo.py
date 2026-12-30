@@ -1215,7 +1215,9 @@ def _said(findings: Sequence[SpecifyFinding], notes: Sequence[str]) -> list[dict
         out.append(v.table('Findings', ('Finding', 'On', 'What It Does', 'By Default',
                                         'Needs a Person'), [
             [each.title, ', '.join(x for x in (each.record_name, each.channel_name) if x),
-             each.effect, ACTIONS[each.default_action], 'Yes' if each.person_only else 'No']
+             each.effect, ACTIONS[each.default_action],
+             # one that only a person may act on, and that holds nothing up, needs none
+             'Yes' if each.person_only and each.severity == 'blocks' else 'No']
             for each in findings]))
     if notes:
         out.append(v.reading('Notes', v.notes(dict.fromkeys(notes), 'info')))

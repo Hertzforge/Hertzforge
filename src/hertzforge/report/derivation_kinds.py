@@ -381,7 +381,7 @@ def kind_facts(held: Mapping[str, Any], spec: Any, tones: Any = None) -> list[tu
             out.append(('Realizable', str(real['words'])))
     elif not isinstance(spec, TransientSpecification) and (
             any(step['operation'] == CHECKS[0] for steps in held['stages'].values() for step in steps)
-            or held['lists']['system']):
+            or (held.get('lists') or {}).get('system')):
         # a waveform has its station check; one nobody checked is said of a component's alone
         out.append(('Can be run', _run_on_station(held)))
     if over := _over_limit(entries):

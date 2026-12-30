@@ -1902,6 +1902,15 @@ def test_a_saved_report_still_writes_its_points(tmp_path):
     assert list(tmp_path.glob('Out.html.points *.csv'))
 
 
+def test_what_a_person_typed_into_a_step_is_one_statement_of_the_report():
+    from hertzforge.report.derivation_body import clauses
+
+    typed = 'Lab check: under 1.3 dB below 1 kHz; 6.4 dB above it'
+    note = f'6 dB on the profile, for the error of the map: {typed}. Nothing was cut; no line was added'
+    assert clauses(note, [typed]) == [
+        note.split('. Nothing')[0], 'Nothing was cut', 'no line was added']
+
+
 def test_a_value_a_person_set_is_not_said_to_be_the_projects_own():
     """The project's own rule fills in what nobody set; what somebody did is theirs."""
     from hertzforge.core.derivation import STAGES

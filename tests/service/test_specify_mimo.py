@@ -1226,6 +1226,13 @@ def rigid(dofs=TWELVE, label=HARDWARE, bent=None):
     return psd_of(F, out, list(dofs), label, dof=2e6), geometry
 
 
+def test_a_finding_needs_a_person_only_where_it_holds_the_issue():
+    found = SpecifyFinding.of('rigid_fit', record_name='Run', default_action='review', person_only=True,
+                              effect='Said.')
+    (shown,) = mimo._said([replace(found, severity=each) for each in ('look', 'blocks')], ())
+    assert [row[-1] for row in shown['rows']] == ['No', 'Yes']
+
+
 @pytest.fixture
 def table():
     p = Project('Table')

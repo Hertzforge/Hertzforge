@@ -3125,7 +3125,9 @@ def _steps_text(held: Mapping[str, Any], replaced: Mapping[int, str], seen: set[
         if note and note not in seen:
             seen.add(note)
             # and what it said is not said again under Data Quality
-            parts = [body.prose(each) for each in body.clauses(note)]
+            typed = [str(value).strip() for name, value in step.get('params', {}).items()
+                     if name in ('basis', 'reason', 'why') and value]
+            parts = [body.prose(each) for each in body.clauses(note, typed)]
             seen |= {each.removesuffix('.') for each in map(body.prose, re.split(r'; ', note))}
             if len(note) > body.LONG and len(parts) > 1:
                 said += '.\n\n' + '\n'.join(f'- {each[0].upper()}{each[1:]}' for each in parts)

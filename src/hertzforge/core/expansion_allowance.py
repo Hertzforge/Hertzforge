@@ -515,7 +515,7 @@ def ladder_of(objects: Mapping[str, Any], record: DerivationRecord, name: str) -
     now = {then: called for then, called in record.aliases.items()}
     was = {called: then for then, called in now.items()}.get(name, name)
     held: dict[str, Any] = {}
-    steps = record.steps
+    steps, read = record.steps, ''
     for k in range(len(steps) - 1, -1, -1):
         step = steps[k]
         if was not in {each['name'] for each in step['produced']}:
@@ -528,6 +528,9 @@ def ladder_of(objects: Mapping[str, Any], record: DerivationRecord, name: str) -
         made = objects.get(now.get(was, was))
         if rung and type(made).__name__ in ('Psd', 'Specification'):
             held.setdefault(rung, made)
+        if rung == 'profile':
+            read = next((each['limit_area_read'] for each in step['quality'] if each.get('limit_area_read')),
+                        read)
         reads = [each['name'] for each in step['reads']]
         if step['stage'] == 'combine' or not reads:
             break
@@ -535,6 +538,10 @@ def ladder_of(objects: Mapping[str, Any], record: DerivationRecord, name: str) -
     if not held:
         return []
     first = held.pop('environment', None) or held.pop('profile', None)
+    if 'profile' in held and read == 'lines':
+        # the limit's area as the step that shaped it read it, so the two say one figure
+        first = copy.copy(first)
+        first.interpolation = 'log_log'
     try:
         return [] if first is None else ladder(first, **held)
     except ValueError:

@@ -626,12 +626,15 @@ def _alike(said: Sequence[tuple[Sequence[str], Sequence[str]]]) -> list[str]:
     return out
 
 
-def clauses(text: str) -> list[str]:
+def clauses(text: str, typed: Iterable[str] = ()) -> list[str]:
     """The statements of a text a step wrote, those apart by a semicolon or a full stop outside
     code and brackets, and those that say one thing of several events or channels as one that names
-    them all."""
+    them all. What a person `typed` into it is one statement, as they wrote it."""
     out, start, depth, code = [], 0, 0, False
+    kept = {k for each in typed if (at := text.find(each)) >= 0 for k in range(at, at + len(each))}
     for k, each in enumerate(text):
+        if k in kept:
+            continue
         if each == '`':
             code = not code
         elif not code and each in '([':
