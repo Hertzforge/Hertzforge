@@ -495,8 +495,11 @@ gives it as the run's "Against its tolerances" line.
   to `<run name> (2).hforge` beside it, and so on, and the reader says so. Only the files the
   run itself writes are looked at, its log apart. A conversion that would leave less than 256 MiB free on the disk is refused before it
   writes, and one that fails leaves no file. What is added is what the run recorded: a file a person saved is not read for it. Open or
-  import that file to use what was saved in it. Opening the run folder opens the newest file
-  that holds the whole run, and a note names any other that may hold saved work, each time.
+  import that file to use what was saved in it. Opening or importing the
+  run folder gives the file a person saved last there, when it is of the run as it ended and no older
+  than what the run wrote, and else the newest conversion. A note names any other file that may
+  hold saved work, each time. Of a run that did not end cleanly, a note also says when a conversion
+  beside the saved file may have more of it.
 - **Files kept beside each other.** Nothing removes an older conversion: each takes as much
   of the disk as the run's time histories do, until the run is deleted or a person deletes the
   file. Before deleting one, be sure that no project holds its histories by reference: that

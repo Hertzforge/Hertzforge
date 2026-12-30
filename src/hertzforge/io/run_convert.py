@@ -98,7 +98,7 @@ import uuid
 import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -1511,7 +1511,17 @@ def _check_room(folder: str, target: str, histories: int) -> None:
             'again')
 
 
-def without_histories(path: str | os.PathLike) -> tuple[Any, list[dict[str, Any]], dict[str, tuple[int, tuple[str, ...]]]]:
+class HistoryOf(NamedTuple):
+    """What tells a time history of a run with no sample read: how many samples it has, the
+    streams it is of, and the DOF and quantity of each record (none for a Modal Test's frames)."""
+
+    samples: int
+    streams: tuple[str, ...]
+    records: tuple[tuple[str, str], ...]
+
+
+def without_histories(path: str | os.PathLike
+                      ) -> tuple[Any, list[dict[str, Any]], dict[str, HistoryOf]]:
     """A run folder as the project it converts to, but for its time
     histories, which stay in the folder. Nothing is written.
 
@@ -1522,12 +1532,11 @@ def without_histories(path: str | os.PathLike) -> tuple[Any, list[dict[str, Any]
 
     Returns
     -------
-    tuple of (Project, list of dict, dict)
+    tuple of (Project, list of dict, dict of str to HistoryOf)
         The project, as it would be read from the converted file; the
         streams that were left: each its `name`, how many `channels`, its
         `frames`, its `rate_hz`, its `seconds`, and `bytes`, what bringing
-        it in writes; and by its name in the converted file, how many
-        samples each history has and the streams it is of.
+        it in writes; and each history by its name in the converted file.
 
     Raises
     ------
@@ -1550,8 +1559,10 @@ def without_histories(path: str | os.PathLike) -> tuple[Any, list[dict[str, Any]
         {'name': stream.name, 'channels': len(stream.channels), 'frames': stream.frames,
          'rate_hz': stream.rate, 'seconds': stream.frames / stream.rate, 'bytes': sizes[name]}
         for name, stream in run.streams.items() if sizes[name]], {
-            name: (built.objects[name].samples, tuple(held))
-            for name, held in built.histories.items()}
+            name: HistoryOf(built.objects[name].samples, tuple(held), () if header is None else tuple(
+                zip(map(str, header.response_dof), map(str, header.ordinate_dim), strict=True)))
+            for name, held in built.histories.items()
+            for header in (getattr(built.objects[name], 'header', None),)}
 
 
 def _bytes_of(held: Mapping[str, int]) -> int:
@@ -1695,13 +1706,16 @@ def _built(run: run_folder.RunFolder, progress: Callable[[int, int], None] | Non
 
 
 def current(folder: str, recorded: bool = False) -> str | None:
-    """The newest project file beside a run that holds all the run wrote, None where there is none.
+    """The project file beside a run that its folder opens as, None where none holds all the run
+    wrote.
 
-    A conversion says which state of the folder it is of. A file a person saved since, or an
-    earlier build converted, does not: it is taken where it holds the run, as ended as the folder
-    says it is, and is no older than what the run last wrote. For what the run itself `recorded`
-    it never is, since what a person changed in it cannot be told."""
-    state = ''
+    A file a person saved, or an earlier build converted, comes first, the last saved of more: it
+    does not say which state of the folder it is of, so it is taken where it holds the run, as ended
+    as the folder says it is, and is no older than what the run last wrote. Else it is the newest
+    conversion of the folder as it is, which says so. For what the run itself `recorded` it is
+    only that one, since what a person changed in a file cannot be told."""
+    state, conversion = '', None
+    saved: list[str] = []
     manifest = run_folder.manifest_of(folder)
     uid, ended = str(manifest.get('run_uid') or ''), bool(manifest.get('complete'))
     for path in run_folder.project_files(folder):
@@ -1712,18 +1726,19 @@ def current(folder: str, recorded: bool = False) -> str | None:
         if mark is not None:
             state = state or run_folder.state(folder)
             if mark == state:
-                return path
+                conversion = conversion or path
         elif not recorded and (runs.get(uid) is ended or not runs) and \
                 run_folder.last_written(folder) <= os.path.getmtime(path):
-            return path
-    return None
+            saved.append(path)
+    return max(saved, key=os.path.getmtime) if saved else conversion
 
 
 def converted(path: str | os.PathLike,
               progress: Callable[[int, int], None] | None = None,
               notes: list[str] | None = None) -> str:
     """The project file a run folder opens as, converted now only when
-    no file beside it holds what the run wrote (`current`).
+    no file beside it holds what the run wrote (`current`). One a person
+    saved comes before one that is as it was converted.
 
     A file that is there is never written over: a person may have saved it
     since, and other projects may hold its histories by reference. A run
@@ -1758,15 +1773,22 @@ def converted(path: str | os.PathLike,
     say = _say if notes is None else notes.append
     before = run_folder.project_files(folder)
     file = current(folder)
+    others = [each for each in before if each != file and may_hold_work(each)]
     if file is None:
         file = convert(folder, None, progress).path
         if before:
-            say(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
-                f'kept as it is: what the run holds now is in {os.path.basename(file)}')
-    if others := [each for each in before if each != file and may_hold_work(each)]:
+            say(_not_whole(others or before[:1], file) + (
+                f'. {_it(others).capitalize()} may also hold saved work, which is not in what was '
+                f'opened. Open {_it(others, "that file", "those files")} to see it' if others else ''))
+        return file
+    if others:
         say(f'{_names(others)} in the same run folder may hold saved work, which is not in what '
-            f'was opened ({os.path.basename(file)}). Open {"it" if len(others) == 1 else "them"} '
-            'to see that work')
+            f'was opened ({os.path.basename(file)}). Open {_it(others, "that file", "those files")} to see it')
+    if not run_folder.manifest_of(folder).get('complete') and may_hold_work(file) and (
+            whole := current(folder, recorded=True)) is not None:
+        # by its time alone, a file saved from an earlier conversion is no older than the run
+        say(f'The run did not end cleanly, and {os.path.basename(file)}, which was opened, may hold '
+            f'less of it than {os.path.basename(whole)}, which has all it recorded')
     return file
 
 
@@ -1778,12 +1800,11 @@ def converted_as_recorded(folder: str, progress: Callable[[int, int], None] | No
     before = run_folder.project_files(folder)
     file = convert(folder, None, progress).path
     if saved := [each for each in before if may_hold_work(each)]:
-        _say(f'{_names(saved)} may hold saved work, and {"is" if len(saved) == 1 else "are"} kept '
-             f'as {"it is" if len(saved) == 1 else "they are"}: what the run recorded is in '
+        _say(f'{_names(saved)} may hold saved work, and {_it(saved, "is", "are")} kept as '
+             f'{_it(saved, "it is", "they are")}: what the run recorded is in '
              f'{os.path.basename(file)}')
     elif before:
-        _say(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
-             f'kept as it is: what the run holds now is in {os.path.basename(file)}')
+        _say(_not_whole(before[:1], file))
     return file
 
 
@@ -1791,6 +1812,16 @@ def _names(paths: Sequence[str]) -> str:
     """Files by name in a sentence, in the order they were made."""
     names = [os.path.basename(path) for path in reversed(paths)]
     return ' and '.join(filter(None, (', '.join(names[:-1]), names[-1])))
+
+
+def _it(files: Sequence[str], one: str = 'it', more: str = 'they') -> str:
+    return one if len(files) == 1 else more
+
+
+def _not_whole(files: Sequence[str], whole: str) -> str:
+    return (f'{_names(files)} {_it(files, "does", "do")} not hold all the run holds now, and '
+            f'{_it(files, "is", "are")} kept as {_it(files, "it is", "they are")}: what the run '
+            f'holds now is in {os.path.basename(whole)}')
 
 
 def _say(note: str) -> None:

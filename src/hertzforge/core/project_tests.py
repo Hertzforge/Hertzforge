@@ -477,31 +477,66 @@ def content(obj: Any) -> str:
 
 
 def origins_of(project: Any, run: Mapping[str, Any], brought: Mapping[str, Any],
-               waiting: Mapping[str, int], same: bool) -> dict[str, dict[str, Any]]:
+               waiting: Mapping[str, Any], same: bool) -> dict[str, dict[str, Any]]:
     """What each object of a run is in the run, by its name there: `name`, what the project calls
     it, None for one a person removed or merged, and `is`, the digest of what came, None where that
-    is not known. As the run kept it, else told by what the objects hold and then by their names:
-    nothing is told by its kind. `same` is whether the project's objects were read from the very
-    file `brought` was, so that one not found in the project was taken out of it."""
+    is not known. As the run kept it, else told by what the objects hold, by what the index says the
+    file called them, by the records of a history (`waiting`, the run's by name), and then by their
+    names: nothing is told by its kind. `same` is whether the project's objects were read from the
+    very file `brought` was. One not found in the project was taken out of it where that file had
+    it, or where the run's record in the project says that the run had it then (`_had`)."""
     if 'origins' in run:
         return copy.deepcopy(dict(run['origins']))
+    if not run.get('record'):
+        return {}                               # the project has nothing of the run
     mine = {name: project[name] for name in run['objects']
             if name in project and name not in project.provenance}
+    digests = {name: content(obj) for name, obj in brought.items()}
     holds = {content(obj): name for name, obj in reversed(mine.items())} if brought else {}
+    in_file = {name: called for entry in project.data_index
+               for name, called in entry.in_file.items()}
     out: dict[str, dict[str, Any]] = {}
-    for name, obj in brought.items():
-        found = holds.get(content(obj))
-        if found is not None and type(mine.get(found)) is type(obj):
-            out[name] = {'name': found, 'is': content(obj)}
-            del mine[found]
-    for name in (*brought, *waiting):
-        there = mine.get(name)
-        if name not in out and there is not None and type(there) is (
+
+    def found(name: str, there: str | None, known: str | None) -> None:
+        if name not in out and there in mine and type(mine[there]) is (
                 type(brought[name]) if name in brought else TimeHistory):
-            out[name] = {'name': name, 'is': content(brought[name]) if same else None}
-            del mine[name]
-    return {**out, **({name: {'name': None, 'is': content(obj)} for name, obj in brought.items()
-                       if name not in out} if same else {})}
+            out[name] = {'name': there, 'is': known}
+            del mine[there]
+
+    for name, digest in digests.items():
+        found(name, holds.get(digest), digest)
+    for name in (*brought, *waiting):
+        known = digests.get(name) if same else None
+        found(name, next((each for each in mine if in_file.get(each) == name), None), known)
+        found(name, name if in_file.get(name, name) == name else None, known)
+    for name, history in waiting.items():
+        alike = [each for each, obj in mine.items() if isinstance(obj, TimeHistory)
+                 and obj.stored.shape[-1] == history.samples and history.records
+                 and tuple(zip(map(str, obj.response_dof), map(str, obj.ordinate_dim),
+                               strict=True)) == history.records]
+        found(name, alike[0] if len(alike) == 1 else None, None)
+    record = next((project[name] for name in run['objects']
+                   if isinstance(project.get(name), RunRecord)), None)
+    now = next((obj for obj in brought.values() if isinstance(obj, RunRecord)), None)
+    for name in (*brought, *waiting):
+        if name not in out and (same or record is not None and _had(
+                record, now, name, brought.get(name), waiting.get(name))):
+            out[name] = {'name': None, 'is': digests.get(name)}
+    return out
+
+
+def _had(record: RunRecord, now: RunRecord | None, name: str, obj: Any, history: Any) -> bool:
+    """Whether a run had an object when its `record` was taken: all it has `now`, where the record
+    is the same now, and else what the record of then names. One it says something was wrong with
+    may not have been made then."""
+    if now is not None and content(record) == content(now):
+        return True
+    if isinstance(obj, ChannelTable):
+        return True
+    of = history.streams if history is not None else (name,)
+    held = record.streams if history is not None else record.results
+    return all(each in held and not any(repr(each) in said for said in record.missing)
+               for each in of)
 
 
 def paired(project: Mapping[str, Any], names: Sequence[str], added: Sequence[str],

@@ -22,7 +22,7 @@ from hertzforge import Project
 from hertzforge.core import project_tests
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.run_record import RunRecord
-from hertzforge.io import native, run_convert, run_folder
+from hertzforge.io import import_file, native, run_convert, run_folder
 
 Usage = collections.namedtuple('Usage', 'total used free')
 
@@ -553,23 +553,154 @@ def test_histories_asked_for_later_bring_nothing_else(tmp_path, monkeypatch):
     assert {name: contents(project)[name] for name in before} == before
 
 
-def test_every_opening_names_the_other_files_that_may_hold_saved_work(tmp_path):
+OPENED = {'Project.open': Project.open, 'import_file': import_file,
+          'Project.import_file': lambda path: _with(path)}
+
+
+def _with(path):
+    project = Project('Bench')
+    project.import_file(path)
+    return project
+
+
+def renamed(name):
+    return lambda mine: mine.rename('inputs', name)
+
+
+def says(what, notes):
+    """What `what` gives, which gives exactly these notes, each by how it starts."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        out = what()
+    said = [str(each.message) for each in caught]
+    assert len(said) == len(notes) and all(map(str.startswith, said, notes)), said
+    return out
+
+
+@pytest.mark.parametrize('how', OPENED)
+def test_adding_a_run_elsewhere_changes_nothing_of_what_its_folder_opens_as(tmp_path, how):
+    folder = golden(tmp_path)
+    saved_by_a_person(folder, renamed('Accels'))
+    add_quietly(Project('Another'), folder)
+    assert os.path.exists(os.path.join(folder, 'random (2).hforge'))
+    assert 'Accels' in says(lambda: OPENED[how](folder), [])
+
+
+@pytest.mark.parametrize('how', OPENED)
+def test_of_two_files_a_person_saved_the_last_saved_opens_and_the_other_is_named(tmp_path, how):
+    folder = golden(tmp_path)
+    saved_by_a_person(folder, renamed('Accels'))
+    first = run_convert.default_output(folder)
+    second = run_convert.convert(folder).path
+    mine = Project.open(second)
+    renamed('Lid')(mine)
+    mine.save(second)
+    now = os.path.getmtime(second)
+    for last, name, other in ((first, 'Accels', 'random (2).hforge'), (second, 'Lid', 'random.hforge')):
+        now += 10
+        os.utime(last, (now, now))
+        assert name in says(lambda: OPENED[how](folder), [
+            f'{other} in the same run folder may hold saved work'])
+
+
+def test_a_saved_file_older_than_the_run_is_named_at_every_opening(tmp_path):
+    folder = unfinished(tmp_path)
+    saved_by_a_person(folder, renamed('Accels'))
+    ends(folder)
+    later = os.path.getmtime(run_convert.default_output(folder)) + 10
+    for name in ('inputs', 'drives'):
+        os.utime(os.path.join(folder, 'streams', name, 'telemetry.f32'), (later, later))
+    # one note of one file, when it is found and each time after
+    opened = says(lambda: Project.open(folder), ['run.hforge does not hold all the run holds now'])
+    assert os.path.basename(opened.file) == 'run (2).hforge' and 'inputs' in opened
+    assert 'It may also hold saved work' in opened.file_notes[0]
+    for _again in range(2):
+        says(lambda: Project.open(folder), ['run.hforge in the same run folder may hold saved work'])
+
+
+def test_a_saved_file_of_a_run_that_did_not_end_says_where_all_of_it_is(tmp_path):
     folder = unfinished(tmp_path)
     Project.open(folder)
     ends(folder)
-    with pytest.warns(UserWarning, match='does not hold all the run holds now'):
-        assert os.path.basename(Project.open(folder).file) == 'run (2).hforge'
+    says(lambda: Project.open(folder), ['run.hforge does not hold all the run holds now'])
+    mine = Project.open(run_convert.default_output(folder))
+    mine.rename('inputs', 'Accels')
+    mine.save(mine.file)
+    assert 'Accels' in says(lambda: Project.open(folder), [
+        'The run did not end cleanly, and run.hforge, which was opened, may hold less of it than run (2).hforge'])
+
+
+# ---- what a person removed of a run that was opened or imported ----------------------------------
+
+def got(folder, how, tmp_path):
+    """A project that has the run by opening or importing it, without two of its objects."""
+    project = _with(folder) if how == 'imported' else Project.open(folder)
+    project.remove('drives', 'control_psd')
+    project.rename('inputs', 'Accels')
+    if how != 'imported':
+        project.save(project.file if how == 'saved to its own file' else tmp_path / 'mine.hforge')
+        project = Project.open(project.file)
+    return project
+
+
+@pytest.mark.parametrize('histories', ['auto', 'all'])
+@pytest.mark.parametrize('how', ['imported', 'saved to its own file', 'saved elsewhere'])
+def test_what_was_removed_of_a_run_that_was_opened_stays_out(tmp_path, how, histories):
+    folder = golden(tmp_path)
+    project = got(folder, how, tmp_path)
+    before = contents(project)
+    with pytest.warns(UserWarning, match='This project had drives, control_psd with the run and no '
+                                         'longer has them under those names, so they were not'):
+        added = project.add_run(folder, histories=histories)
+    assert contents(project) == before and not added['left'] and not added['added']
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        Project.open(folder)                    # the first is as it was converted
-    mine = Project.open(run_convert.default_output(folder))
-    mine['inputs'].comment[0] = 'Mounted on the lid'
-    mine.save(mine.file)
-    for _again in range(2):
-        with pytest.warns(UserWarning, match='^run.hforge in the same run folder may hold saved work'):
-            assert os.path.basename(Project.open(folder).file) == 'run (2).hforge'
-    with pytest.warns(UserWarning, match='^run.hforge in the same run folder may hold saved work'):
-        Project('Bench').import_file(folder)
+        assert project.add_run(folder, histories=histories)['was'] == 'already'
+
+
+def test_a_run_taken_out_whole_of_the_project_it_was_opened_as_comes_in_again(tmp_path):
+    folder = golden(tmp_path)
+    project = Project.open(folder)
+    before = contents(project)
+    project.remove(*project)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert project.add_run(folder)['was'] == 'added'
+    assert contents(project) == before
+
+
+def test_a_long_history_removed_of_a_run_that_was_opened_is_not_listed_as_left(tmp_path, long):
+    """Told with no sample read: no file beside the run is as it was converted."""
+    folder = golden(tmp_path)
+    project = got(folder, 'saved to its own file', tmp_path)
+    before, there = contents(project), files(folder)
+    with pytest.warns(UserWarning, match='This project had control_psd, drives with the run and no '
+                                         'longer has them'):
+        assert not project.add_run(folder)['left']
+    assert contents(project) == before and files(folder) == there
+
+
+def test_what_a_run_that_was_opened_has_since_is_brought_in_and_said(tmp_path):
+    """What the record of then names was there; what it does not may never have been."""
+    folder = golden(tmp_path, run={'complete': False})
+    held, away = os.path.join(folder, 'results'), tmp_path / 'away'
+    away.mkdir()
+    for name in os.listdir(held):
+        if name.startswith('control_psd'):
+            shutil.move(os.path.join(held, name), away)
+    project = _with(folder)
+    project.remove('drives', 'response_psd', 'Specification')
+    for name in os.listdir(away):
+        shutil.move(away / name, held)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        added = project.add_run(folder)
+    said = ' | '.join(str(each.message) for each in caught)
+    assert 'This project had drives, response_psd with the run and no longer has them' in said
+    assert ('Specification, control_psd came in from the run: this project had none, and whether '
+            'they were removed from it is not known') in said, said
+    assert {'Specification', 'control_psd'} <= set(added['added'])
+    assert not {'drives', 'response_psd'} & set(project)
 
 
 def test_runs_added_at_once_are_each_added(tmp_path, monkeypatch):
