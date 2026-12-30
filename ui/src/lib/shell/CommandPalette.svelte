@@ -84,11 +84,21 @@
 				id: 'act:new-project',
 				group: 'Actions',
 				title: 'New Project',
-				subtitle: 'An empty project in place of this one',
+				subtitle: 'A new project in place of this one',
 				keywords: 'new empty blank start project file',
 				icon: 'dataset',
 				disabledReason: app.analysis.isOpen ? null : 'Analysis service is not connected',
-				run: () => void app.project.newProject()
+				run: () => app.project.showForm('new')
+			},
+			{
+				id: 'act:project-details',
+				group: 'Actions',
+				title: 'Project Details',
+				subtitle: 'Name, test article, operator, units and notes',
+				keywords: 'article part serial number operator notes rename',
+				icon: 'dataset',
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.landing?.shown ? 'No project is open' : null,
+				run: () => app.project.showForm('details')
 			},
 			{
 				id: 'act:retry',

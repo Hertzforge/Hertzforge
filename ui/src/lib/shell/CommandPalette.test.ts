@@ -45,6 +45,6 @@ describe('the search box', () => {
 		expect(rows).toContain('ws:simulate');
 		expect(rows).toContain('random:start');
 		// the commands that act: each is the shell's own, or a run's whose screen is in Acquire & Control
-		expect(rows.filter((id) => /^act:/.test(id) && !/^act:(new-project|retry|update|theme-\w+|pane-\w+)$/.test(id))).toEqual([]);
+		expect(rows.filter((id) => /^act:/.test(id) && !/^act:(new-project|project-details|retry|update|theme-\w+|pane-\w+)$/.test(id))).toEqual([]);
 	});
 });

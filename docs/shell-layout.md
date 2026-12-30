@@ -21,6 +21,36 @@ From left to right:
 The frame of Simulate's test screens and a window opened from the shell draw neither the project pane
 nor the menu.
 
+## How a session starts
+
+![The landing page](screenshots/landing-light.png)
+
+With no project the window opens on the landing page (`shell/Landing.svelte`). It leads with New
+Project, Open Project and the projects opened lately, each with its folder, when it was changed and how
+many tests and runs it holds. A project whose file is not there says so and can be taken off the list.
+Work kept from a session that ended without a save is offered there. Start Without a Name goes straight
+to the workspaces. While the analysis service is not ready the page says so, and works once it is.
+
+`app/landing.svelte.ts` decides when it is shown. It is not shown when a file was opened from the
+desktop, when a run is live, when the address names a workspace, in Simulate's frame, or in a display
+window. Once something is chosen the address names a workspace, so a reload comes back to the project.
+
+`project/ProjectForm.svelte` is the one form of a project, in three kinds:
+
+| Kind | Asks for | Where it opens |
+|---|---|---|
+| New Project | A name. The folder to save in, the display units, the test article with its part and serial numbers, the operator and notes may be left empty. With a folder the file is made at once | The landing page, File > New, the palette |
+| Project Details | The same, but not the folder | The project pane's menu, the palette |
+| Name the Project | A name and a folder | The first save of a project nobody has named |
+
+A project nobody has named is also asked for its name once after its first run, in a notice that holds
+nothing up. No form and no notice of this kind is ever shown over a live run, or before Arm or Abort. A
+save asked for during a run waits for its end.
+
+When the project names its operator, the frame does not ask who is at the station. The operator and the
+article fill the run record of a test where it says nothing (`acquire/record/operator.ts`). What a
+person typed there stays.
+
 ## What each kind of thing does
 
 | What it is | How it hides and comes back | Its words | Drawn by |

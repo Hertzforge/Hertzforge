@@ -26,6 +26,12 @@ demand: a `.dmg` each for macOS on Apple silicon and on Intel, an NSIS installer
 a `.deb` and an AppImage for Linux x64, as workflow artifacts kept for 14 days. It is not a required
 check.
 
+## What It Opens On
+
+Started by itself, the app opens on the landing page: New Project, Open Project, the projects opened
+lately, and Start Without a Name. Started by a file (a double-clicked project, or a run's `run.json`),
+it opens that file instead. [How the shell is laid out](shell-layout.md) says when each is shown.
+
 ## Trying a Change in the App
 
 `scripts/dev_app.sh` opens the app from the checkout without packaging it: the real window, menus

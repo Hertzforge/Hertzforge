@@ -299,6 +299,7 @@ export function recordProblem(record: { problem: string | null } | null | undefi
 const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	format_leaves_out: 'Not All Would Be Saved',
 	file_changed: 'The File Changed',
+	file_exists: 'The File Is Already There',
 	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',
 	not_controller: 'This Screen Is Observing',

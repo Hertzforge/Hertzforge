@@ -14,8 +14,10 @@ import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry, type Syncable } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
-import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
-import { forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { askToReplace, chooseFiles, chooseFolder, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { projectName } from '$lib/project/names';
+import { MOCK_RECENTS } from '$lib/protocol/mock/project';
 import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
 import { StationPerson } from './station.svelte';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
@@ -74,6 +76,8 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	FitStateView,
 	ProjectProgress,
 	UnitsTables,
+	DescribedFile,
+	ProjectDetails,
 	ProjectSummary,
 	ImportAnswer,
 	ImportQuestion,
@@ -91,6 +95,7 @@ import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
 import { tell } from '$lib/shell/ask.svelte';
+import { LandingState, startsAtLanding } from './landing.svelte';
 import { addressOf, isMove, placeAt, type Place } from './places';
 import { readConfig, type ShellConfig } from './config';
 import { askMatrix } from '$lib/viz/askMatrix';
@@ -2114,6 +2119,21 @@ export interface Recovery {
 	said: string;
 }
 
+/** What the project form gives (`ProjectForm`): everything but the name may be blank. */
+export interface ProjectGiven {
+	title: string;
+	/** The folder its file is made in; blank for none yet. */
+	folder: string;
+	units: string | null;
+	details: Omit<ProjectDetails, 'article_said'>;
+}
+
+/** Why a form of the project's was refused, and the file that is there already where that is why. */
+export interface FormRefused {
+	words: string;
+	taken?: string;
+}
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
 	/** How many times another project took the place of the one open: two may name everything alike. */
@@ -2166,6 +2186,16 @@ export class ProjectState {
 	putOff = $state.raw<string[]>([]);
 	/** A save refused because the file changed under the project, or (`without`) because its format does not hold all the project does: its ways on. */
 	changedFile = $state.raw<{ path: string; words: string; without?: boolean } | null>(null);
+	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
+	form = $state<'new' | 'details' | 'name' | null>(null);
+	/** Why the form was refused, said in it. */
+	formRefused = $state.raw<FormRefused | null>(null);
+	/** The first run of a project nobody named has ended: the frame asks for a name, over nothing. */
+	askName = $state(false);
+	/** The name was asked for after a run of this project: once is enough. */
+	private nameAsked = false;
+	/** A save asked for during a live run, of a project with no name: it is asked for when the run has ended. */
+	private saveWaits = false;
 	private answered: ((value: number | string | null) => void) | null = null;
 	/** The analysis service said it shows no file dialogs (`files.choose`): the top bar asks for a path. */
 	private noDialogs = $state(false);
@@ -2311,7 +2341,7 @@ export class ProjectState {
 	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
 	get empty(): boolean {
 		const s = this.summary;
-		return !s || (!s.file && s.objects.length === 0);
+		return !s || (!s.file && s.objects.length === 0 && !s.tests?.length);
 	}
 
 	/**
@@ -2377,6 +2407,7 @@ export class ProjectState {
 		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
 		if (ok) {
 			this.lost = null;
+			this.pastLanding();
 			this.remember();
 			await this.inItsUnits();
 		}
@@ -2457,6 +2488,8 @@ export class ProjectState {
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
 	private ask(ask: ImportQuestion, file: string, refused?: string, typed?: number | string): Promise<number | string | null> {
 		this.answered?.(null);
+		// the question stands in the project pane, which the landing page does not have
+		this.pastLanding();
 		panes.set('project', false);
 		// the path typed has been taken; its box would cover the question
 		this.asking = null;
@@ -2504,7 +2537,8 @@ export class ProjectState {
 	}
 
 	forget(path: string): void {
-		this.recent = forgetProject(path);
+		forgetProject(path);
+		this.recent = this.recent.filter((r) => r.path !== path);
 	}
 
 	/** Take back a copy the service kept, in place of the project. */
@@ -2516,6 +2550,7 @@ export class ProjectState {
 			this.fromAgent = agent;
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
 			this.lost = null;
+			this.pastLanding();
 		}
 		return ok;
 	}
@@ -2536,6 +2571,121 @@ export class ProjectState {
 	async newProject(): Promise<boolean> {
 		if (!(await this.mayDiscard())) return false;
 		return this.call('Starting a project', 'project.new', {}, false);
+	}
+
+	/** There is a project to work on, or something asked in its pane: the packages are shown. */
+	private pastLanding(): void {
+		this.app.landing?.leave();
+	}
+
+	/** Whether nobody has named the project: it has no title and no file. */
+	get unnamed(): boolean {
+		return !!this.summary && projectName(this.summary.title, this.summary.file) === 'Project';
+	}
+
+	/** Show one of the project's forms, unless a run is live: nothing is asked over one. */
+	showForm(form: 'new' | 'details' | 'name'): void {
+		if (this.app.tests.live) {
+			if (form === 'name') this.saveWaits = true;
+			this.error = form === 'new' ? 'A run is live. A new project can be started once it has ended.' : form === 'details' ? 'A run is live. The project details can be changed once it has ended.' : 'The project has no name yet. It is asked for, and the project saved, once the run has ended.';
+			return;
+		}
+		this.formRefused = null;
+		this.form = form;
+	}
+
+	closeForm(): void {
+		this.form = null;
+		this.formRefused = null;
+	}
+
+	/** A new project as its form gives it, in place of this one, after asking when this one has unsaved changes. With a folder its file is made at once. */
+	async create(given: ProjectGiven): Promise<boolean> {
+		if (!(await this.mayDiscard())) return false;
+		const { title, folder, units, details } = given;
+		const ok = await this.call(`Making ${title.trim()}`, 'project.new', { title: title.trim(), details, ...(units ? { units } : {}), ...(folder.trim() ? { folder: folder.trim() } : {}) }, false);
+		if (!ok) return this.refusedForm();
+		this.lost = null;
+		this.closeForm();
+		this.pastLanding();
+		if (units && units !== this.app.units.name) await this.app.units.choose(units).catch(() => undefined);
+		this.remember(units ?? undefined);
+		// who is starting the project is at the station, so it is not asked again
+		if (details.operator.trim() && !this.app.person.name) void this.app.person.answer(details.operator);
+		return true;
+	}
+
+	/** The project's name, details and units as its form gives them now. */
+	async setDetails(given: ProjectGiven): Promise<boolean> {
+		const { units, details } = given;
+		if (!(await this.call('Changing the project details', 'project.set_details', { details, ...(units ? { units } : {}) }, false))) return this.refusedForm();
+		const title = given.title.trim();
+		if (title && title !== projectName(this.summary?.title, this.summary?.file) && !(await this.retitle(title))) return this.refusedForm();
+		this.closeForm();
+		this.pastLanding();
+		if (units && units !== this.app.units.name) await this.app.units.choose(units).catch(() => undefined);
+		return true;
+	}
+
+	/** The first save of a project nobody named: its name, and its file in `folder`, or asked for as any other save's where that is blank. */
+	async nameAndSave(title: string, folder: string): Promise<boolean> {
+		const path = folder.trim() ? fileIn(folder, title) : '';
+		if (path && (await this.isThere(path))) {
+			this.formRefused = { words: `${folder.trim()} already has a file of that name. Give the project another name or another folder, or open that file.`, taken: path };
+			return false;
+		}
+		if (!(await this.retitle(title.trim()))) return this.refusedForm();
+		if (path && !(await this.save(path))) return this.refusedForm();
+		this.closeForm();
+		this.askName = false;
+		this.pastLanding();
+		if (!path) await this.fileAct('save');
+		return true;
+	}
+
+	/** Whether there is a file at `path` already; false where the service cannot say. */
+	private async isThere(path: string): Promise<boolean> {
+		try {
+			return (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] })).files[0]?.exists ?? false;
+		} catch {
+			return false;
+		}
+	}
+
+	/** What was refused is said in the form, and not over the packages as well. */
+	private refusedForm(): false {
+		const taken = this.refusal?.reason === 'file_exists' ? this.refusal.detail?.path : undefined;
+		this.formRefused = { words: this.error ?? this.changedFile?.words ?? 'That did not go through.', ...(typeof taken === 'string' ? { taken } : {}) };
+		this.error = null;
+		this.changedFile = null;
+		return false;
+	}
+
+	/** The project's name given after a run, without a save. */
+	async nameIt(title: string): Promise<boolean> {
+		const ok = await this.retitle(title.trim());
+		if (ok) this.askName = false;
+		return ok;
+	}
+
+	/** A run ended: a project nobody named is asked for its name, once, and a save that waited is taken up. */
+	runEnded(): void {
+		if (!this.unnamed) return;
+		if (this.saveWaits) {
+			this.saveWaits = false;
+			this.nameAsked = true;
+			this.error = null;
+			this.showForm('name');
+		} else if (!this.nameAsked) {
+			this.nameAsked = true;
+			this.askName = true;
+		}
+	}
+
+	/** A folder chosen in the system's dialog; null where it was cancelled or none is shown. */
+	async chooseFolder(start = ''): Promise<string | null> {
+		if (hasNativeFiles()) return chooseFolder('Save In', start);
+		return (await this.dialogPaths('folder', ''))?.[0] ?? null;
 	}
 
 	/**
@@ -2634,7 +2784,12 @@ export class ProjectState {
 	 */
 	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as', browse = false): Promise<void> {
 		if (what === 'new') {
-			await this.newProject();
+			this.showForm('new');
+			return;
+		}
+		// the first save of a project nobody named asks for its name
+		if ((what === 'save' || what === 'save-as') && this.unnamed) {
+			this.showForm('name');
 			return;
 		}
 		if (what === 'save' && this.summary?.file && !this.summary.file.endsWith('.vdyn')) {
@@ -2681,7 +2836,7 @@ export class ProjectState {
 	 * cancelled, null when the service shows none, which is remembered so the next act goes straight
 	 * to the typed path.
 	 */
-	private async dialogPaths(purpose: 'open' | 'import' | 'save', name: string): Promise<string[] | null> {
+	private async dialogPaths(purpose: 'open' | 'import' | 'save' | 'folder', name: string): Promise<string[] | null> {
 		if (this.noDialogs) return null;
 		try {
 			const res = await this.app.analysis.request<{ paths: string[] }>('files.choose', name ? { purpose, name } : { purpose });
@@ -3068,7 +3223,7 @@ export class ProjectState {
 				const left = (res as { recovery?: Recovery[] }).recovery ?? [];
 				this.recovery = [...left, ...this.recovery.filter((copy) => !left.some((each) => each.id === copy.id))];
 			}
-			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.cameIn = []), this.app.report.leave());
+			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.cameIn = []), (this.askName = this.nameAsked = this.saveWaits = false), this.app.report.leave());
 			if (method === 'project.open' || method === 'project.new' || method === 'project.save') this.fromAgent = null;
 			// an import's own notes are kept once its questions are answered
 			if (method !== 'project.import') this.noted(res as { notes?: string[] });
@@ -3144,6 +3299,8 @@ export class AppState {
 
 	readonly analyze: AnalyzeState;
 	readonly project: ProjectState;
+	/** What the window opens on while there is no project. */
+	readonly landing: LandingState;
 	/** The Specify workspace: the service life, its stages and their forms. */
 	readonly specify: SpecifyState;
 	readonly fit: FitState;
@@ -3273,7 +3430,10 @@ export class AppState {
 			return view?.view === 'spectrum' ? view : null;
 		});
 		this.analyze = new AnalyzeState(this);
+		this.landing = new LandingState(this, startsAtLanding(config, typeof location === 'undefined' ? null : location.hash));
 		this.project = new ProjectState(this);
+		// the mock service has a few projects to open; a real one's are those opened here before
+		if (config.mock && !this.project.recent.length) this.project.recent = MOCK_RECENTS;
 		this.specify = new SpecifyState(this);
 		this.fit = new FitState(this);
 		this.report = new ReportState(this);
@@ -3553,8 +3713,8 @@ export class AppState {
 	}
 
 	/**
-	 * A row of the project tree double-clicked: what it is opens where it is read, data in Analysis
-	 * and a report in Report. Nothing leaves the screen of a live run. Setups and runs are opened
+	 * A row of the project tree double-clicked, in any workspace: what it is opens where it is read,
+	 * data in Analysis (which shows it) and a report in Report. Renaming is F2 and the row's menu. Nothing leaves the screen of a live run. Setups and runs are opened
 	 * from here too, once the tree has them.
 	 */
 	openFromTree(name: string): void {
@@ -3608,8 +3768,27 @@ export class AppState {
 			this.syncs(this.modalTest);
 			this.syncs(this.modelFinder);
 			$effect(() => {
+				// the landing page is no package: a reload comes back to it
+				if (this.landing.shown) return;
 				this.address(addressed);
 				addressed = true;
+			});
+			// a run that is live has the window, and one that ended is what a project is named for
+			let ran = false;
+			$effect(() => {
+				// undefined while the control service has not said: a connection that broke ends no run
+				const live = this.liveTest;
+				untrack(() => {
+					if (live) {
+						ran = true;
+						this.landing.leave();
+						this.project.askName = false;
+						if (this.project.form) this.project.closeForm();
+					} else if (live === null && ran) {
+						ran = false;
+						this.project.runEnded();
+					}
+				});
 			});
 		});
 
@@ -3667,6 +3846,7 @@ export class AppState {
 
 	go(workspace: Workspace): void {
 		if (!canOpen(workspace, this.config.control)) workspace = ANALYSIS;
+		this.landing.leave();
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
 		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();

@@ -1,22 +1,26 @@
 /**
- * Who runs the test, put into a setup's run record from the name given at "Who is at the station?".
- * Each draft is offered it once, and only where it names nobody: a name typed stays, and a name
- * cleared stays cleared. When another person says they are at the station, the name the last one
- * was given by goes with them.
+ * Who runs the test and what is tested, put into a setup's run record: the operator from the project,
+ * or from the name given at "Who is at the station?", and the article from the project. Each draft is
+ * offered them once, and only where it says nothing: what was typed stays, and what was cleared stays
+ * cleared. When the project or the person changes, what the last one gave goes with it.
  */
+type Field = 'operator' | 'article';
+
 interface Draft {
-	setup: { record: { operator: string } };
+	setup: { record: Partial<Record<Field, string>> };
 	locked: boolean;
 }
 
-/** The station's name each draft's record was offered. */
-const offered = new WeakMap<object, string>();
+/** What each draft's record was offered. */
+const offered = new WeakMap<object, Partial<Record<Field, string>>>();
 
-export function offerOperator(host: Draft, name: string | null): void {
-	if (!name || host.locked) return;
+export function offerRecord(host: Draft, field: Field, value: string | null | undefined): void {
+	if (host.locked) return;
 	const record = host.setup.record;
-	const before = offered.get(record);
-	if (before === name) return;
-	if (before === undefined ? !record.operator.trim() : record.operator === before) record.operator = name;
-	offered.set(record, name);
+	const was = offered.get(record) ?? {};
+	const before = was[field];
+	const now = value ?? '';
+	if (before === now || (before === undefined && !now)) return;
+	if (before === undefined ? !record[field]?.trim() : record[field] === before) record[field] = now;
+	offered.set(record, { ...was, [field]: now });
 }

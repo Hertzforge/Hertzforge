@@ -1,11 +1,12 @@
 /**
- * Mock analysis service: the hello, an empty catalog, and table files kept in memory by path. The
- * analysis runs on a project, which only the real service can open, so `?mock=1` demonstrates the
- * shell's other halves (the control mock) and leaves Analyze waiting for a file. A table saved here
+ * Mock analysis service: the hello, an empty catalog, the open project as the shell shows it
+ * (`MockProject`), and table files kept in memory by path. Nothing is computed, so `?mock=1`
+ * demonstrates the project, the tests and the control mock, and no analysis. A table saved here
  * opens again from the same path for as long as the page is open.
  */
 
 import type { Catalog } from '../types';
+import { MockProject } from './project';
 import { MockError, type MockServer } from './socket';
 
 type Cell = number | string | boolean | null;
@@ -53,9 +54,11 @@ export function createAnalysisServer(): MockServer {
 	const files = new Map<string, StoredTable>();
 	/** The project's channel tables by name, as the control service's rows and their control loops. */
 	const projectTables = new Map<string, { channels: unknown[]; environments: unknown }>();
+	const project = new MockProject();
 	return {
 		hello: { type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0-mock' },
 		methods: {
+			...project.methods,
 			'catalog.list': (): Catalog => ({ operations: [] }),
 			// where runs are kept, as the service resolves it; the mock deletes nothing
 			'runs.data_folder': () => ({ path: '~/Hertzforge_Data', source: 'default', exists: true, writable: true }),
@@ -99,7 +102,7 @@ export function createAnalysisServer(): MockServer {
 				if (projectTables.has(name) && params.replace !== true) throw new MockError('refused', `the project already holds an object named '${name}'; choose another name or replace a channel table`);
 				const environments = params.environments ?? projectTables.get(name)?.environments ?? {};
 				projectTables.set(name, { channels: structuredClone(params.channels), environments: structuredClone(environments) });
-				return { name, project: { title: 'Mock Project', file: null, modified: true, objects: [] } };
+				return { name, project: project.change() };
 			},
 			'tables.load': (params) => {
 				const path = tablePath(params.path);

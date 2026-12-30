@@ -1298,8 +1298,8 @@ default template ships, with no institution; others are kept in `<data root>/rep
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a
 file where it is. `files.choose` shows the system's own dialog on the service's machine (AppleScript on
 macOS, Windows Forms through PowerShell on Windows, zenity or kdialog on Linux) and answers with the
-paths picked. `purpose` is `open` (one project file), `import` (any number of files) or `save` (where
-to write a project, offered as `name`). Only the service `hertzforge` starts with no command shows them,
+paths picked. `purpose` is `open` (one project file), `import` (any number of files), `save` (where
+to write a project, offered as `name`) or `folder` (one folder, for a new project's file). Only the service `hertzforge` starts with no command shows them,
 since its browser is on the same machine; `hertzforge serve` refuses, as it may run where its client is
 not. A dialog that cannot be shown (no desktop session, no dialog program) is refused with the reason,
 and the shell then asks for a typed path. The desktop app uses its own dialogs and never sends this.

@@ -134,6 +134,12 @@ export async function chooseSavePath(title: string): Promise<string | null> {
 	return dialog.save({ title: 'Save Project', defaultPath: `${title}.hforge`, filters: [{ name: 'Hertzforge project', extensions: ['hforge'] }] });
 }
 
+/** A folder chosen in the desktop app's dialog, or null when cancelled. */
+export async function chooseFolder(title: string, start = ''): Promise<string | null> {
+	const picked = await tauri()?.dialog?.open({ title, directory: true, multiple: false, ...(start ? { defaultPath: start } : {}) });
+	return Array.isArray(picked) ? (picked[0] ?? null) : (picked ?? null);
+}
+
 /** A path for a run log's export chosen in the native save dialog, or null when cancelled. */
 export async function chooseExportPath(title: string, defaultPath: string, filter: DialogFilter): Promise<string | null> {
 	const dialog = tauri()?.dialog;

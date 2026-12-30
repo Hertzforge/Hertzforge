@@ -20,6 +20,8 @@
 	import DisplayWindow from './DisplayWindow.svelte';
 	import Report from '$lib/workspaces/Report.svelte';
 	import FrameNotices from './FrameNotices.svelte';
+	import Landing from './Landing.svelte';
+	import ProjectFormBox from '$lib/project/ProjectFormBox.svelte';
 	import Console from './Console.svelte';
 	import Rail from './Rail.svelte';
 	import Pane from './pane/Pane.svelte';
@@ -67,7 +69,10 @@
 		);
 		// files the app was asked to open (a double-clicked project, a run's run.json): opened
 		// once the analysis service has the project, as a drop opens them
-		const stopOpened = listenForOpenedFiles((paths) => (opening = [...opening, ...paths]));
+		const stopOpened = listenForOpenedFiles((paths) => {
+			app.landing.leave();
+			opening = [...opening, ...paths];
+		});
 		return () => {
 			stopMenu();
 			stopUpdates();
@@ -185,7 +190,7 @@
 </script>
 
 <svelte:window onkeydown={onKey} onbeforeunload={onLeave} />
-<svelte:head>{#if !app.config.popout}<title>{open ? `${open} | ` : ''}{info.title} | Hertzforge</title>{/if}</svelte:head>
+<svelte:head>{#if !app.config.popout}<title>{open ? `${open} | ` : ''}{app.landing.shown ? 'Open a Project' : info.title} | Hertzforge</title>{/if}</svelte:head>
 
 {#if app.config.popout}
 	<DisplayWindow {app} />
@@ -198,6 +203,9 @@
 		<TopBar {app} />
 		<FrameNotices {app} />
 	</div>
+	{#if app.landing.shown}
+	<div class="first" role="main" tabindex="-1" aria-label="Open a Project" bind:this={work}><Landing {app} /></div>
+	{:else}
 	<div class="body">
 		<!-- the project, the packages, the package: left to right the same in every one -->
 		<div class="beside" hidden={alone}><ProjectPanel {app} /></div>
@@ -229,6 +237,8 @@
 			</Pane>
 		{/if}
 	</div>
+	{/if}
+	{#if !(app.landing.shown && app.project.form === 'new')}<ProjectFormBox {app} />{/if}
 	<CommandPalette {app} />
 	<UpdateProgress />
 	<AskBox />
@@ -283,6 +293,19 @@
 	}
 
 	.ws:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+
+	.first {
+		min-height: 0;
+	}
+
+	.first:focus {
+		outline: none;
+	}
+
+	.first:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
 	}

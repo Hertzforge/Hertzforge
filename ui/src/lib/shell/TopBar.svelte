@@ -54,7 +54,7 @@
 			{@const parts = nameParts(named)}
 			<span class="proj" data-testid="bar-project" title="{named}{app.project.summary?.file ? `, saves to ${app.project.summary.file}` : ''}"><span class="start">{parts ? parts[0] : named}</span>{#if parts}<span class="end">{parts[1]}</span>{/if}</span>
 		{:else}
-			<span class="ws">{app.info.title}</span>
+			<span class="ws">{app.landing?.shown ? 'Open a Project' : app.info.title}</span>
 		{/if}
 	</div>
 
@@ -97,7 +97,7 @@
 				{#each app.units.systems as name (name)}<option value={name} title={unitsLong(name)}>{unitsSaid(name)}</option>{/each}
 			</select>
 		{/if}
-		{#if app.person.asked}
+		{#if app.person.asked || app.project.summary?.details?.operator}
 			<button class="btn ghost sm who" data-testid="station-who" title="At the station: {app.person.words}. Click to change." aria-label="At the station: {app.person.words}. Change" onclick={() => (app.person.changing = true)}>{app.person.words}</button>
 		{/if}
 		<button class="btn ghost sm" class:on={app.runLog.shown} data-testid="runlog-toggle" aria-pressed={app.runLog.shown} onclick={() => app.runLog.toggle()}

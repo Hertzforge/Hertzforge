@@ -105,6 +105,7 @@
 	{#each [['new', 'New Project'], ['open', 'Open'], ['import', 'Import'], ['save', 'Save'], ['save-as', 'Save As']] as const as [act, label] (act)}
 		<MenuItem {label} disabled={off || (act.startsWith('save') && !p.summary)} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
 	{/each}
+	<MenuItem label="Project Details" disabled={off || !p.summary} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
 {/snippet}
 
 {#snippet tools()}
