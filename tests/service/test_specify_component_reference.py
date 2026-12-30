@@ -57,6 +57,9 @@ def test_each_band_has_the_motions_of_its_route():
     modal = {**band, 'route': 'modal', 'conditions': {'mode_count': 4},
              'matrix': np.ones((12, 1)) @ np.ones((1, 9))}
     assert cr.motions(modal) == (1, '4 modes')
+    # shapes with a phase: the real part of these is nothing at all
+    turned = {**modal, 'matrix': 1j * np.eye(3), 'conditions': {'mode_count': 3}}
+    assert cr.motions(turned) == (3, '3 modes')
     by_frfs = {'route': 'measured', 'matrix': None, 'conditions': {
         'forces': ['1Z+', '2Z+', '3Z+'], 'by_octave': [{'rank': [2, 3]}, {'rank': [1, 2]}]}}
     assert cr.motions(by_frfs) == (3, '3 forces')

@@ -51,7 +51,7 @@ def motions(band: Mapping[str, Any]) -> tuple[int, str] | None:
         return cm.rank_of(held)[1], (count_of(forces, 'force') if forces else 'the run it is from')
     if route not in ('rigid', 'modal', 'nearest') or band.get('matrix') is None:
         return None
-    rank = int(np.linalg.matrix_rank(np.asarray(band['matrix'], dtype=float)))
+    rank = int(np.linalg.matrix_rank(np.asarray(band['matrix'])))
     if route == 'nearest':
         return rank, 'the nearest gauges, each as it is'
     return rank, 'one rigid body' if route == 'rigid' else count_of(band['conditions']['mode_count'], 'mode')
