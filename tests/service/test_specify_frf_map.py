@@ -127,7 +127,7 @@ def test_the_interfaces_motions_are_the_rigid_body_of_its_points(held):
 @pytest.mark.parametrize('label, typed, route, words, note', [
     (HARDWARE, 'measured', 'measured', 'carried through a measured map', ''),
     (HARDWARE, 'predicted', 'measured', 'carried through a measured map', 'says itself'),
-    (SIM, 'measured', 'measured', 'carried through a measured map', 'does not say'),
+    (SIM, 'measured', 'measured', 'carried through a measured map (from simulated data)', 'does not say'),
     (SIM, 'predicted', 'predicted', 'carried through a model\'s FRFs', 'does not say'),
     (PREDICTED, 'measured', 'predicted', 'carried through a model\'s FRFs', 'says itself'),
 ])

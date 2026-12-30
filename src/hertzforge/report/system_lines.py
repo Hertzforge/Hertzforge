@@ -29,7 +29,7 @@ _ROLES = {'shapes': 'mode shapes', 'frfs': 'FRFs', 'lab': 'lab test', 'check': '
 def _band(each: Mapping[str, Any]) -> str:
     route = cm.ROUTES[each['route']]
     shapes = f', {cm.SHAPES_OF.get(each["shapes"], cm.SHAPES_OF[""])},' if each.get('shapes') is not None \
-        else ''
+        else f', {cm.OF_SIMULATED},' if each.get('simulated') else ''
     return f'{route}{shapes} {cm.span_said(each["low"], each["high"])}'
 
 

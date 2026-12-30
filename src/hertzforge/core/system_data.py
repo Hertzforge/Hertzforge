@@ -174,7 +174,7 @@ def _of_map(objects: Mapping[str, Any], name: str, span: tuple[float, float] | N
         'channels': len(held.inputs),
         'routes': [{'low': a, 'high': b, 'route': each['route'],
                     'shapes': each['conditions'].get('shapes_from', '') if each['route'] == 'modal'
-                    else None} for a, b, each in here],
+                    else None, 'simulated': cm.of_simulated(each)} for a, b, each in here],
         'made_from': _made_from(objects, held),
         # two modes at one frequency are two, and one that two bands use is one
         'modes': reduce(or_, (Counter(each['conditions'].get('modes_hz', ())) for _a, _b, each in here

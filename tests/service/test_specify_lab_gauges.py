@@ -11,6 +11,7 @@ from hertzforge import Project
 from hertzforge.core import component_map as cm
 from hertzforge.core import table_coordinates as tc
 from hertzforge.core.component_map import ComponentMap
+from hertzforge.core.data import HARDWARE, SIM
 from hertzforge.core.environment import how_mapped, marks_of
 
 from .specify_states import RECORD, ask, done
@@ -119,6 +120,18 @@ def test_what_it_is_goes_with_it_in_the_mark_and_as_looks_and_notes(lab):
     assert cm.LAB_ALONE in shown.said
     (table,) = [each for each in shown.views if each['title'].startswith('Each Field Record')]
     assert {row[-1] for row in table['rows']} == {'Yes'} and len(table['rows']) == 3
+
+
+@pytest.mark.parametrize('label, simulated', [(SIM, True), (HARDWARE, False)])
+def test_a_simulated_lab_run_is_never_said_to_be_measured(lab, label, simulated):
+    lab['Lab Run'].source = label
+    made(lab, 'Of It', **LAB)
+    field(lab, 'Alike')
+    product = mapped(lab, 'Of It', 'Alike')
+    (stands,) = of_kind(lab, 'lab_gauges_stand_in')
+    assert ('from simulated data' in stands.details['sheet']) is simulated
+    assert ('measured at the component' in stands.details['sheet']) is not simulated
+    assert ('from simulated data' in how_mapped(product)) is simulated
 
 
 def test_a_record_unlike_the_lab_test_is_a_known_difference_with_what_was_measured(lab):

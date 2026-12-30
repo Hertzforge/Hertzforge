@@ -117,7 +117,7 @@ def test_the_sheet_of_one_axis_says_what_it_rests_on(one_axis):
     for heading in (system_lines.HEADING, system_lines.OF_AXIS, sheet_lists.HEADING):
         assert f'### {heading}' in said
     from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
-    assert '3, all simulated' in from_data and 'measured map 400 to 1000 Hz' in from_data
+    assert '3, all simulated' in from_data and 'measured map, from simulated data, 400 to 1000 Hz' in from_data
     assert 'Against `Lab Run 2`, simulated' in from_data and example.BASIS in from_data
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
@@ -195,7 +195,9 @@ def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motio
     said = sheet(session, results['final'])
     assert '| Sources | 3 field records, all simulated' in said
     from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
-    assert 'measured map 60 to 1000 Hz' in from_data and '| Expansion allowance | None was added |' in from_data
+    assert 'easured map, from simulated data, 60 to 1000 Hz' in from_data
+    assert '| Expansion allowance | None was added |' in from_data
+    assert 'through a measured map (from simulated data), Lab Run 1 H1 FRFs' in said
     assert f'### {system_lines.OF_AXIS}' not in said            # it is no test along one axis
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]
     assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed

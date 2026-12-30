@@ -80,6 +80,20 @@ REACHED_WORDS = {'rigid': 'a rigid-body map', 'modal': 'a modal map', 'nearest':
                  'zone': 'the zone\'s level', 'stated': 'a stated level',
                  'measured': 'a measured map', 'predicted': 'a model\'s FRFs',
                  'lab': 'lab gauges standing in'}
+#: what is said beside a map called measured whose FRFs, or whose run, say they are simulated
+OF_SIMULATED = 'from simulated data'
+
+
+def of_simulated(band: Mapping[str, Any]) -> bool:
+    """Whether a band called measured, or the lab's, was made from what says it is simulated."""
+    return band['route'] in ('measured', 'lab') and bool(band['conditions'].get('simulated'))
+
+
+def reached_words(band: Mapping[str, Any]) -> str:
+    """The words of `REACHED_WORDS` for a band, with what a measured one is of where that is simulated."""
+    return REACHED_WORDS[band['route']] + (f' ({OF_SIMULATED})' if of_simulated(band) else '')
+
+
 def reached_short(how: str) -> str:
     """What a mapped record was reached by with the bands left out, for a plot's legend: 'reached by a
     rigid-body map, a measured map'; as it is where it names no route here."""
@@ -599,7 +613,8 @@ class FrfsAt:
     """FRFs from one set of forces to the gauges and to the points asked for: the `lines`, each by its
     labels, and its values, (lines, DOFs, forces), all of one quantity; the `forces` by name; what
     they were `read` from; and the runs they are known to have been estimated from. With `responses`
-    they are no FRFs but a run's own matrix, from each gauge in the place of each force."""
+    they are no FRFs but a run's own matrix, from each gauge in the place of each force. `simulated`
+    where they say that they are of simulated records."""
 
     lines: np.ndarray
     gauges: tuple[str, ...]
@@ -610,6 +625,7 @@ class FrfsAt:
     read: str
     runs: tuple[str, ...] = ()
     responses: bool = False
+    simulated: bool = False
 
 
 def by_frfs(held: FrfsAt, targets: Sequence[str], low: float, high: float, *,
@@ -640,7 +656,8 @@ def by_frfs(held: FrfsAt, targets: Sequence[str], low: float, high: float, *,
         held.at_gauges[at], held.at_points[at], inverse=inverse, truncation=truncation, weight=weight)
     return _by_lines(made, held.lines[at], held.gauges, held.points, targets, interface, {
         'read': held.read, 'gauges': list(held.gauges), 'forces': list(held.forces),
-        'runs': list(held.runs), **({'from': 'responses'} if held.responses else {})})
+        'runs': list(held.runs), **({'from': 'responses'} if held.responses else {}),
+        **({'simulated': True} if held.simulated else {})})
 
 
 def _by_lines(made: fm.Carried, lines: np.ndarray, gauges: Sequence[str], points: Sequence[str],
@@ -761,7 +778,7 @@ def share_in(held: Mapping[str, Any], lines: np.ndarray, directions: np.ndarray,
 @dataclass(frozen=True, eq=False)
 class LabAt:
     """A lab test's own matrix at the gauges and at the points asked for, each at the same `lines`; what
-    it was `read` from; and the runs behind it."""
+    it was `read` from; and the runs behind it. `simulated` where it says that it is."""
 
     lines: np.ndarray
     gauges: tuple[str, ...]
@@ -770,6 +787,7 @@ class LabAt:
     at_points: np.ndarray
     read: str
     runs: tuple[str, ...] = ()
+    simulated: bool = False
 
 
 #: what the lab's gauges are, and are not, said wherever they are used
@@ -791,7 +809,8 @@ def by_lab(held: LabAt, targets: Sequence[str], low: float, high: float,
                             'the interface points the lab test has')
     return Reached(through(rows[None], held.at_points[at]), missed, {
         'read': held.read, 'gauges': list(held.gauges), 'runs': list(held.runs),
-        'points': list(held.points), 'line_count': last + 1 - first},
+        'points': list(held.points), 'line_count': last + 1 - first,
+        **({'simulated': True} if held.simulated else {})},
         {'lines': np.asarray(held.lines[at], dtype=float), 'at_gauges': held.at_gauges[at]})
 
 
@@ -1210,7 +1229,7 @@ class ComponentMap:
             start = max(each['low'], low or 0.0)
             end = min((x for x in (each['high'], top) if x is not None), default=None)
             if each['route'] in REACHED_WORDS and (end is None or end >= start):
-                words = REACHED_WORDS[each['route']]
+                words = reached_words(each)
                 if each['route'] == 'stated' and all('factor' in term for term in each['stated']):
                     words = 'a stated factor'
                 if each['route'] == 'modal':
@@ -1463,7 +1482,7 @@ class ComponentMap:
         """What the use of a band by FRFs rests on, and what it is stretched by."""
         held = band['conditions']
         alone = by_responses(held)
-        what = (f'is carried through {REACHED_WORDS[band["route"]]}, {held["read"]}, from '
+        what = (f'is carried through {reached_words(band)}, {held["read"]}, from '
                 + ('its responses alone' if alone else count_of(len(held['forces']), 'force'))
                 + (', and is a model\'s prediction' if band['route'] == 'predicted' else ''))
         out = [SpecifyFinding.of(
@@ -1513,7 +1532,8 @@ class ComponentMap:
         """What the use of the lab's own gauges rests on."""
         lab = band['conditions']['read']
         facts = {'lab': lab}
-        stands = (f'the matrix {lab} measured at the component stands in for the field\'s, at the level of '
+        got = f'gives at the component, {OF_SIMULATED},' if of_simulated(band) else 'measured at the component'
+        stands = (f'the matrix {lab} {got} stands in for the field\'s, at the level of '
                   'each field record')
         return [
             SpecifyFinding.of(

@@ -28,6 +28,7 @@ from hertzforge.core import table_coordinates as tc
 from hertzforge.core.brought_in import refuse_waiting
 from hertzforge.core.canonical import text
 from hertzforge.core.component import Component, place_of
+from hertzforge.core.data import SIM
 from hertzforge.core.environment import content_hash, marks_of
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import Needs, count_of
@@ -570,7 +571,7 @@ def _frf_layout(project: Any, params: Mapping[str, Any], channels: Sequence[str]
                      'is read across them')
     return _Frfs(cm.FrfsAt(f[good], tuple(gauges), at_gauges[good], tuple(points), at_points[good],
                            tuple(dof for dof, _quantity in into), name,
-                           tuple(_runs_behind(project, name))),
+                           tuple(_runs_behind(project, name)), simulated=_simulated(project, name)),
                  '', route, interface, point, tuple(notes))
 
 
@@ -594,7 +595,13 @@ def _from_run(project: Any, params: Mapping[str, Any], channels: Sequence[str], 
                      notes=lab.notes)
     return _Frfs(cm.FrfsAt(lab.matrix.f[good], lab.gauges, s[good][:, :count, :count], lab.points,
                            s[good][:, count:, :count], (), name, tuple(_runs_behind(project, name)),
-                           responses=True), '', route, lab.interface, lab.point, lab.notes)
+                           responses=True, simulated=_simulated(project, name)), '', route, lab.interface,
+                 lab.point, lab.notes)
+
+
+def _simulated(project: Any, name: str) -> bool:
+    """Whether an object says it is of simulated records."""
+    return getattr(project[name], 'source', None) == SIM
 
 
 class _Lab(NamedTuple):
@@ -679,7 +686,8 @@ def _lab_gauges(project: Any, params: Mapping[str, Any], channels: Sequence[str]
     if good.sum() < 2:
         return _Held(None, f'{name} has fewer than two lines with a level at the gauges')
     return _Held(cm.LabAt(lab.matrix.f[good], lab.gauges, s[good], lab.points, at[good], name,
-                          tuple(_runs_behind(project, name))), '', lab.interface, lab.point, lab.notes)
+                          tuple(_runs_behind(project, name)), _simulated(project, name)),
+                 '', lab.interface, lab.point, lab.notes)
 
 
 def _to_the_lines(bands: list[dict[str, Any]], frfs: _Frfs, lab: _Held) -> list[str]:
