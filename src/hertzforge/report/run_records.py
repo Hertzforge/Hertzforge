@@ -11,7 +11,10 @@ test keeps (pulses, plays, control loops, recordings).
 
 `facts` reads those out of one record as `RunFacts`, in words a report
 can print. Nothing is invented: a fact the record does not hold is said
-to be not in the run record, never filled in from elsewhere. A
+to be not in the run record, never filled in from elsewhere without
+saying so: the one place is the project's own details, for the article
+(`with_the_projects`), and its words say it. Who ran a test is the record's
+alone to say. A
 simulated run is labeled SIM. `record_of` finds the record a time
 history belongs to, and `field_value` answers the live references a
 report's text makes to a record (`{{@basis:RunRecord.operator}}`), so a
@@ -30,11 +33,12 @@ import datetime as _dt
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core import project_details
 from hertzforge.core.ranges import low_to_high
 
 #: what a fact the record does not hold reads as
@@ -320,6 +324,20 @@ def _end(record: Any) -> dict[str, Any]:
     return dict(end) if isinstance(end, Mapping) else {}
 
 
+def ended_in_words(record: Any) -> str:
+    """How a run ended, as its record says it: 'completed: Test complete.'"""
+    end, outcome = _end(record), record.outcome
+    if not outcome:
+        return 'did not end cleanly: the run record holds no end'
+    words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
+    message = str(end.get('message') or '').strip()
+    left_out = end.get('left_out')  # what the end broke off, which gave no reading
+    if isinstance(left_out, Mapping) and left_out.get('message'):
+        message = f'{message} {left_out["message"]}'.strip()
+    return (f'{words}: {message}' if message else words) + (
+        '; the emergency stop was issued' if end.get('emergency_stop') is True else '')
+
+
 def _plural(n: int, one: str, many: str) -> tuple[int, str]:
     return n, one if n == 1 else many
 
@@ -401,17 +419,7 @@ def facts(record: Any, events: Sequence[Event] | None = None) -> RunFacts:
     if level_db is None and levels:
         level_db = levels[-1][1]
     outcome = record.outcome
-    if outcome:
-        words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
-        message = str(end.get('message') or '').strip()
-        left_out = end.get('left_out')  # what the end broke off, which gave no reading
-        if isinstance(left_out, Mapping) and left_out.get('message'):
-            message = f'{message} {left_out["message"]}'.strip()
-        outcome_text = f'{words}: {message}' if message else words
-        if end.get('emergency_stop') is True:
-            outcome_text += '; the emergency stop was issued'
-    else:
-        outcome_text = 'did not end cleanly: the run record holds no end'
+    outcome_text = ended_in_words(record)
     counts: list[tuple[int, str]] = []
     summary = (record.end or {}).get('summary') if record.end else None
     if isinstance(summary, Mapping):
@@ -984,7 +992,8 @@ FIELDS = {
     'title': lambda r, f: f.title or NOT_RECORDED,
     'source': lambda r, f: f.source,
     'operator': lambda r, f: f.operator,
-    'article': lambda r, f: f.article,
+    # the record's own, else what the project's details say, said to be the project's
+    'article': lambda r, f: with_the_projects(f).article,
     'specification': lambda r, f: f.specification,
     'notes': lambda r, f: f.notes,
     'start': lambda r, f: f.start.replace('T', ' ') or NOT_RECORDED,
@@ -1022,6 +1031,13 @@ FIELDS = {
         'run_full_level', 'run_judgment', 'run_verdict', 'run_standing', 'run_highpass',
         'run_parts', 'run_alarm_list', 'run_pulse_required')},
 }
+
+
+def with_the_projects(found: RunFacts) -> RunFacts:
+    """The facts of a run, with the article the project being read names (`core.project_details`)
+    where the record holds none."""
+    article = project_details.article_instead() if found.article == NOT_RECORDED else ''
+    return replace(found, article=article) if article else found
 
 
 def _anew(record: Any, field: str) -> str:

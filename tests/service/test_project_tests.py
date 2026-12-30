@@ -1,0 +1,253 @@
+"""The tests of a project over the protocol: the summary a tree lists, the requests that change
+them, and a run's folder added to one."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+
+import pytest
+import run_folders
+from test_project_tests import GOLDEN, RUNS, _grown, another, golden, setup_of
+
+from hertzforge import Project
+from hertzforge.core.test_setup import TestSetup
+from hertzforge.service import agent_levels, bring_in, project_tests, projects
+from hertzforge.service.protocol import ProtocolError
+
+from .specify_clients import Client
+from .test_projects import CORPUS, _exchange
+
+
+def ask(*requests):
+    return [got[-1] for got in asyncio.run(_exchange(list(requests)))]
+
+
+@pytest.mark.parametrize('run, module', RUNS.items())
+def test_the_summary_lists_a_run_of_every_module(tmp_path, validate, run, module):
+    folder = golden(tmp_path, run)
+    added, = ask(('project.add_run', {'path': folder}))
+    out = added['result']
+    validate(out, 'projectAddRunResult')
+    test, = out['project']['tests']
+    held, = test['runs']
+    with open(os.path.join(folder, 'run.json'), encoding='utf-8') as file:
+        manifest = json.load(file)
+    stopped = module in ('explorer', 'recorder')
+    assert (out['test'], test['module'], held['module']) == (test['id'], module, module)
+    assert (held['record'], held['run_uid'], held['source'], held['run_folder']) == (
+        out['record'], manifest['run_uid'], 'SIM', folder)
+    assert (held['state'], held['label']) == (
+        ('stopped', 'Stopped') if stopped else ('complete', 'Complete'))
+    assert held['left'] == out['left'] == [] and 'left_in' not in held
+    assert held['started_unix'] == manifest['start']['unix'] and held['ended_unix']
+    # every object is listed once, the run's all among the project's
+    assert sorted(held['objects']) == sorted(each['name'] for each in out['project']['objects'])
+    assert out['project']['runs'] == [] and out['project']['modified']
+
+
+def test_a_run_joins_the_empty_project_that_is_open(tmp_path):
+    folder = golden(tmp_path)
+    _new, added, again, saved, once_more = ask(
+        ('project.new', {'title': 'Bracket Qual', 'details': {'article': 'Bracket'}}),
+        ('project.add_run', {'path': folder}),
+        ('project.add_run', {'path': os.path.join(folder, 'run.json')}),
+        ('project.save', {'path': str(tmp_path / 'saved.hforge')}),
+        ('project.add_run', {'path': folder}))
+    project = added['result']['project']
+    assert (project['title'], project['file'], project['details']['article']) == (
+        'Bracket Qual', None, 'Bracket')
+    assert (added['result']['was'], again['result']['was']) == ('added', 'already')
+    assert again['result']['project']['tests'] == project['tests']
+    # one it holds already does not mark a saved project modified
+    assert not saved['result']['project']['modified']
+    assert not once_more['result']['project']['modified']
+
+
+def test_a_run_that_was_aborted_or_never_ended_says_so(tmp_path):
+    aborted = golden(tmp_path, called='a', run={'run_uid': 'a'}, end={
+        'end': {'outcome': 'aborted'}, 'outcome': {'reason': 'abort'}})
+    cut = golden(tmp_path, called='b', run={'run_uid': 'b', 'complete': False}, end=None)
+    first, second = ask(('project.add_run', {'path': aborted}), ('project.add_run', {'path': cut}))
+    assert 'notes' not in first['result']
+    assert any('did not end cleanly' in note for note in second['result']['notes'])
+    runs = [run for test in second['result']['project']['tests'] for run in test['runs']]
+    assert {run['run_uid']: (run['state'], run['label'], run['ended_unix'] is None)
+            for run in runs} == {'a': ('aborted', 'Aborted', False),
+                                 'b': ('did_not_end', 'Did Not End', True)}
+
+
+def test_long_histories_stay_in_the_folder_and_are_listed(tmp_path, validate, monkeypatch):
+    monkeypatch.setattr('hertzforge.io.run_convert.HISTORIES_UP_TO_BYTES', 1000)
+    folder = golden(tmp_path)
+    before = sorted(os.listdir(folder))
+    first, saved, whole, again, bad = ask(
+        ('project.add_run', {'path': folder}),
+        ('project.save', {'path': str(tmp_path / 'saved.hforge')}),
+        ('project.add_run', {'path': folder, 'histories': 'all'}),
+        ('project.add_run', {'path': folder}),
+        ('project.add_run', {'path': folder, 'histories': 'some'}))
+    out = first['result']
+    validate(out, 'projectAddRunResult')
+    validate(out['project'], 'project')
+    run, = out['project']['tests'][0]['runs']
+    assert run['left'] == out['left'] and {each['name'] for each in out['left']} == {
+        'inputs', 'drives'}
+    assert run['left_in'] == folder == run['run_folder']
+    assert not {'inputs', 'drives'} & {each['name'] for each in out['project']['objects']}
+    out = whole['result']
+    validate(out, 'projectAddRunResult')
+    run, = out['project']['tests'][0]['runs']
+    assert (out['was'], out['left'], run['left'], 'left_in' in run) == ('updated', [], [], False)
+    assert {'inputs', 'drives'} <= set(run['objects'])
+    assert not saved['result']['project']['modified'] and out['project']['modified']
+    assert again['result']['was'] == 'already'
+    assert '"auto", "all" or "none"' in bad['error']['message']
+    assert sorted(os.listdir(folder)) == sorted([*before, 'random.hforge'])
+
+
+def test_a_run_stopped_by_the_service_says_so(tmp_path, validate):
+    folder = golden(tmp_path, end={'end': {'outcome': 'operator_stop'},
+                                   'outcome': {'reason': 'safe_stop'}})
+    added, = ask(('project.add_run', {'path': folder}))
+    validate(added['result'], 'projectAddRunResult')
+    run, = added['result']['project']['tests'][0]['runs']
+    assert (run['state'], run['label']) == ('stopped_by_service', 'Stopped by the Service')
+
+
+def test_an_update_says_what_it_kept(tmp_path):
+    folder = run_folders.random_run(str(tmp_path / 'run'), complete=False)
+    client = Client(Project('Bench'))
+    client.ask('project.add_run', path=folder)
+    client.project['inputs'].comment[0] = 'Mounted on the lid'
+    client.project.remove('drives')
+    _grown(folder)
+    answer = client.ask('project.add_run', path=folder)
+    assert answer.ok and answer.result['was'] == 'updated'
+    said = ' '.join(answer.result['notes'])
+    assert 'inputs was changed in this project and is kept as it is' in said
+    assert 'drives has changed in the run since, and was removed from this project' in said
+
+
+def test_a_source_the_record_does_not_say_is_said_to_be_missing(tmp_path):
+    state = projects.OpenProject(Project('T'))
+    project_tests.add_run(state, {'path': golden(tmp_path)})
+    record = state.project[state.project.tests[0]['runs'][0]['record']]
+    record.source = None
+    run, = project_tests.listed(state.project, {})['tests'][0]['runs']
+    assert run['source'] is None and 'run_folder' not in run
+
+
+def test_a_test_is_made_applied_run_renamed_and_removed(tmp_path, validate):
+    folder = golden(tmp_path)
+    setup = setup_of(folder).as_dict()
+    with open(os.path.join(folder, 'table.json'), encoding='utf-8') as file:
+        rows = json.load(file)['rows']
+    made, = ask(('project.new_test', {'module': 'random', 'name': 'Axis X'}))
+    validate(made['result'], 'projectTestResult')
+    client = Client(Project('T'))
+    test = client.ask('project.new_test', module='random', name='Axis X').result['test']
+    validate({'test': test, 'setup': setup, 'channels': rows, 'environments': {}},
+             'projectApplySetupParams')
+    applied = client.ask('project.apply_setup', test=test, setup=setup, channels=rows).result
+    validate(applied, 'projectApplySetupResult')
+    assert (applied['test'], applied['setup'], applied['table']) == (
+        test, 'Axis X Setup', 'Axis X Channel Table')
+    added = client.ask('project.add_run', path=folder).result
+    assert (added['test'], added['by']) == (test, 'setup')
+    renamed = client.ask('project.rename_test', test=test, name='Axis Y').result
+    assert renamed['test'] == test and renamed['project']['tests'][0]['name'] == 'Axis Y'
+    holds = client.ask('project.test_holds', test=test).result
+    validate(holds, 'projectTestHoldsResult')
+    assert holds['runs'] == 1 and holds['said'].startswith('Axis Y holds 1 run.')
+    removed = client.ask('project.remove_test', test=test).result
+    validate(removed, 'projectRemoveTestResult')
+    assert removed['removed'] == holds['objects']
+    assert (removed['project']['tests'], removed['project']['objects']) == ([], [])
+    assert os.path.isfile(os.path.join(folder, 'run.json'))
+
+
+@pytest.mark.parametrize('method, params, words', [
+    ('project.new_test', {'module': 'shaker'}, 'a test is of one of'),
+    ('project.new_test', {'module': 'random', 'name': ' '}, 'is a name, not empty'),
+    ('project.rename_test', {'test': 'Gone', 'name': 'X'}, 'no test'),
+    ('project.test_holds', {'test': 'Gone'}, 'no test'),
+    ('project.remove_test', {'test': 'Gone'}, 'no test'),
+    ('project.apply_setup', {'setup': {'module': 'sine', 'config': {'a': 1}}, 'test': 'Random'},
+     'the setup is for Sine'),
+    ('project.apply_setup', {'setup': {'module': 'sine'}}, 'needs "setup"'),
+    ('project.add_run', {'path': '{folder}', 'test': 'Gone'}, 'no test'),
+    ('project.add_run', {'path': '{empty}'}, 'not a run folder'),
+    ('project.add_run', {'path': '{gone}'}, 'is not there: it was moved')])
+def test_a_refusal_is_in_words_and_changes_nothing(tmp_path, method, params, words):
+    (tmp_path / 'empty').mkdir()
+    at = {'{folder}': golden(tmp_path), '{empty}': str(tmp_path / 'empty'),
+          '{gone}': str(tmp_path / 'gone')}
+    client = Client(Project('T'))
+    client.ask('project.new_test', module='random')
+    client.connection.project.modified = False
+    before = (client.project.tests, list(client.project.journal))
+    answer = client.ask(method, **{key: at.get(value, value) if isinstance(value, str) else value
+                                   for key, value in params.items()})
+    assert not answer.ok and words in answer.said, answer.said
+    assert (client.project.tests, list(client.project.journal)) == before
+    assert not client.connection.project.modified and not list(client.project)
+
+
+def test_a_run_that_fails_after_it_came_in_changes_nothing(tmp_path, monkeypatch):
+    state = projects.OpenProject(Project('T'))
+    state.project.new_test('random')
+    before = state.project.tests
+
+    def late(project, path, *_rest):
+        project.add_run(path)
+        raise ValueError('not after all')
+    monkeypatch.setattr(bring_in, 'run_into', late)
+    with pytest.raises(ProtocolError, match='random could not be read'):
+        project_tests.add_run(state, {'path': golden(tmp_path)})
+    assert (state.project.tests, list(state.project), state.modified) == (before, [], False)
+
+
+def test_opening_an_older_file_gathers_its_runs_and_marks_nothing(tmp_path, validate):
+    first = golden(tmp_path)
+    old = Project('Old')
+    old.import_file(first)
+    old.import_file(another(tmp_path, 'b', at=60.0))
+    old.import_file(golden(tmp_path, 'srs'))
+    old.add('Bracket X', setup_of(first))
+    old.save(tmp_path / 'old.hforge')
+    path = str(tmp_path / 'old.hforge')
+    opened, described = ask(('project.open', {'path': path}),
+                            ('project.describe', {'paths': [path]}))
+    project = opened['result']['project']
+    validate(project, 'project')
+    test, = project['tests']
+    assert (test['name'], test['setup'], test['kept'], len(test['runs'])) == (
+        'Bracket X', 'Bracket X', False, 2)
+    assert [run['module'] for run in project['runs']] == ['srs'] and not project['modified']
+    assert (described['result']['files'][0]['tests'], described['result']['files'][0]['runs']) == (
+        None, 3)
+
+
+def test_a_file_with_no_run_has_no_tests():
+    opened, = ask(('project.open', {'path': str(CORPUS / 'schema1.hforge')}))
+    project = opened['result']['project']
+    assert (project['tests'], project['runs'], project['modified']) == ([], [], False)
+
+
+def test_what_an_agent_needs_for_each():
+    level = {verb: agent_levels.level_of(f'project.{verb}', {}) for verb in (
+        'test_holds', 'new_test', 'rename_test', 'remove_test', 'add_run', 'apply_setup')}
+    assert level.pop('test_holds') == agent_levels.OBSERVE
+    assert level.pop('apply_setup') == agent_levels.PREPARE
+    assert set(level.values()) == {agent_levels.PLAN}
+    refused = Client(Project('T'), 'agent', agent_levels.PLAN).ask(
+        'project.apply_setup', setup=TestSetup('random', {'a': 1}).as_dict())
+    assert not refused.ok
+
+
+def test_every_module_has_a_run_here():
+    from hertzforge.core.test_setup import MODULES
+
+    assert set(RUNS.values()) == set(MODULES) and os.path.isdir(GOLDEN)

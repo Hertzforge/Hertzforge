@@ -175,6 +175,19 @@ def render_html(report: Report, objects: Mapping[str, Any],
     return _page_html(payload, active, css)
 
 
+def _with_the_projects_details(build):
+    """`build`, reading the details the report is to give (`identity.details_for`)."""
+    @functools.wraps(build)
+    def built(report, objects, *args, **kwargs):
+        from ..core.project_details import reading
+        from .identity import details_for
+
+        with reading(details_for(report, objects)):
+            return build(report, objects, *args, **kwargs)
+    return built
+
+
+@_with_the_projects_details
 @nothing_changes()
 def _report_payload(report, objects, unit_system=None, edit=False,
                     object_groups=None, labels=None,

@@ -59,7 +59,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..core import acts
+from ..core import acts, project_details
 from ..core.runs import (
     DROP_DB,
     ENTERED,
@@ -74,7 +74,7 @@ from ..core.runs import (
     order,
     read_levels,
 )
-from .run_records import RunFacts, facts, record_of
+from .run_records import RunFacts, facts, record_of, with_the_projects
 
 # P27 of the report-features plan (Kevin Cross, 2026-10-24): run
 # identity on each record, the Results section per run, and the
@@ -641,7 +641,8 @@ def chronology(objects: Mapping[str, Any],
             together[first].append(name)
             continue
         together[name] = []
-        held[name] = facts(record)
+        with project_details.reading(getattr(objects, 'details', None)):
+            held[name] = with_the_projects(facts(record))
         kept.append(name)
     names = kept
     identities = [(name, identity(objects, name, groups)) for name in names]

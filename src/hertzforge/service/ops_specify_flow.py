@@ -523,7 +523,8 @@ def _foreseen(project: Any, name: str, op: Operation, left: Sequence[tuple[str, 
     stages before it make, and is known when it is reached."""
     scratch = type(project)(
         project.name, dict(project), project.active_geometry, project.project_type,
-        project.object_groups, copy.deepcopy(project.provenance), made_from=project.made_from)
+        project.object_groups, copy.deepcopy(project.provenance), made_from=project.made_from,
+        details=project.details, tests=project._tests)
     for each, obj in project.items():
         if isinstance(obj, (Environment, DerivationRecord)):
             dict.__setitem__(scratch, each, copy.deepcopy(obj))

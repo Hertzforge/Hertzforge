@@ -993,14 +993,126 @@ export interface RunDeletePlan {
 	deleted: boolean;
 }
 
+/** What a project says it is of (`project.new`, `project.set_details`), each '' where nobody said. */
+export interface ProjectDetails {
+	article: string;
+	part_number: string;
+	serial_number: string;
+	operator: string;
+	notes: string;
+	/** The article on one line, as a test's record takes it. */
+	article_said: string;
+}
+
+/** One test of a project (`tests` in its summary). */
+export interface ProjectTest {
+	/** Names it in every request, and stays through a rename and a save. */
+	id: string;
+	name: string;
+	/** One of the setup modules, or `series`, whose test holds runs of any. */
+	module: string;
+	/** False for one gathered as the project is read, from a file that kept no tests. */
+	kept: boolean;
+	/** Objects of the project, or null. */
+	setup: string | null;
+	table: string | null;
+	/** In time order. */
+	runs: ProjectRun[];
+}
+
+/** A stream whose time histories were left in the run's folder: no object of the project. */
+export interface LeftStream {
+	name: string;
+	channels: number;
+	frames: number;
+	rate_hz: number;
+	seconds: number;
+	/** What bringing it in writes on the disk. */
+	bytes: number;
+}
+
+/** One run of a project, all of it from the run's own record. */
+export interface ProjectRun {
+	/** The run record's object name. */
+	record: string;
+	run_uid: string;
+	run_id: string;
+	title: string;
+	module: string;
+	state:
+		| 'complete'
+		| 'stopped'
+		| 'stopped_by_service'
+		| 'aborted'
+		| 'did_not_end'
+		| 'did_not_start'
+		| 'other';
+	/** `state` in Title Case (of `other`, the record's own words), and the end in a sentence. */
+	label: string;
+	said: string;
+	/** Null where the record does not say: never shown as SIM or HARDWARE. */
+	source: string | null;
+	started_unix: number | null;
+	/** Null for a run that did not end cleanly. */
+	ended_unix: number | null;
+	utc_offset_s: number | null;
+	/** The run's own objects and what was computed from them, the record among them. */
+	objects: string[];
+	/** The streams left in `left_in`, brought in by `project.add_run` with `histories` 'all'. */
+	left: LeftStream[];
+	/** The run's folder, where `left` has any: it may not be there any more. */
+	left_in?: string;
+	/** What the run's folder lacked, a sentence each. */
+	missing: string[];
+	/** Left out where the folder is not there any more. */
+	run_folder?: string;
+}
+
+/** `project.add_run`'s answer. */
+export interface AddedRun {
+	/** The id of the test the run is in. */
+	test: string;
+	record: string;
+	added: string[];
+	left: LeftStream[];
+	was: 'added' | 'already' | 'updated';
+	/** It was in the project already, and is now in this test. */
+	moved: boolean;
+	made_test: boolean;
+	/** Why it went to that test. */
+	by: 'told' | 'held' | 'setup' | 'origin' | 'run' | 'module';
+	notes?: string[];
+	project: ProjectSummary;
+}
+
+/** One file of `project.describe`'s answer: what a recent project is, read without loading it. */
+export interface DescribedFile {
+	path: string;
+	exists: boolean;
+	title: string | null;
+	changed_unix: number | null;
+	size: number | null;
+	/** Null where the file does not say. */
+	tests: number | null;
+	runs: number | null;
+	/** Why it cannot be opened, in words; '' where nothing is wrong. */
+	problem: string;
+}
+
 /** The connection's own project, as `project.*` and project operations return it. */
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
 	/** The unit system the project was saved in, where its file says. */
 	units?: string | null;
+	/** What the project says of its article and its operator, '' where nobody said. */
+	details?: ProjectDetails;
 	modified: boolean;
 	objects: ProjectObject[];
+	/** The project's tests, each with its runs. */
+	tests?: ProjectTest[];
+	/** The runs in no test, in time order. */
+	runs?: ProjectRun[];
 	/** Who saved the file last, where that was an agent: when, and which steps of its derivations are the agent's own, in words. */
 	saved_by?: { agent: string; at: string; steps?: string } | null;
 	/** The geometry data is drawn on when nothing else names one. */

@@ -133,6 +133,9 @@ class IndexEntry:
     file, kept so the report can print it, and otherwise ''. `read_as`
     is what full scale was taken to read, in words ("50 g"), of a file
     of shares of full scale that was read at one, and otherwise ''.
+    `in_file` is what the file calls each of `objects`, by the name the
+    project gave it, where that is another, so that one renamed is still
+    known when the file is read again.
 
     `status` is what the last check found (`MATCHES`, `CHANGED`,
     `NOT_FOUND`, or '' before any check), `checked` when, and `found`
@@ -154,6 +157,7 @@ class IndexEntry:
     checked: str = ''
     found: str = ''
     read_as: str = ''
+    in_file: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for label in ('name', 'path', 'holds', 'source'):
@@ -183,6 +187,9 @@ class IndexEntry:
                              f'one of {", ".join(map(repr, STATUSES))}')
         object.__setattr__(self, 'objects',
                            tuple(str(name) for name in self.objects))
+        object.__setattr__(self, 'in_file', {
+            str(name): str(called) for name, called in dict(self.in_file).items()
+            if name in self.objects})
 
     def record(self) -> dict[str, Any]:
         """The entry as plain values, for the project file. The fields
@@ -192,7 +199,7 @@ class IndexEntry:
         out: dict[str, Any] = {}
         for key in ('name', 'path', 'size', 'sha256', 'holds', 'format',
                     'role', 'source', 'objects', 'indexed', 'text',
-                    'status', 'checked', 'found', 'read_as'):
+                    'status', 'checked', 'found', 'read_as', 'in_file'):
             value = getattr(self, key)
             if key == 'objects':
                 value = list(value)
@@ -257,7 +264,8 @@ class DataIndex:
             objects: Iterable[str] = (),
             checksum: tuple[int, str] | None = None,
             progress: Callable[[int, int], None] | None = None,
-            location: str | None = None, read_as: str = '') -> IndexEntry:
+            location: str | None = None, read_as: str = '',
+            in_file: Mapping[str, str] | None = None) -> IndexEntry:
         """Index the file at `path` and return its entry.
 
         `location` is where the entry says the file is: `path` itself
@@ -314,7 +322,7 @@ class DataIndex:
         recorded = path if location is None else location
         made = IndexEntry(name, recorded, size, sha, holds.strip(), str(format),
                           role, source, tuple(objects), now(), text,
-                          read_as=read_as)
+                          read_as=read_as, in_file=dict(in_file or {}))
         for at, entry in enumerate(self.entries):
             same = (_same_file(entry.path, path) if location is None
                     else (entry.path, entry.name) == (recorded, name))
@@ -322,7 +330,7 @@ class DataIndex:
                 merged = tuple(dict.fromkeys((*entry.objects,
                                               *made.objects)))
                 self.entries[at] = replace(
-                    entry, objects=merged,
+                    entry, objects=merged, in_file={**entry.in_file, **made.in_file},
                     read_as=read_as if read_as == entry.read_as or not entry.objects else '')
                 return self.entries[at]
         self.entries.append(made)
@@ -345,7 +353,8 @@ class DataIndex:
         """Follow a project object renamed from `old` to `new`."""
         self.entries = [
             replace(entry, objects=tuple(new if name == old else name
-                                         for name in entry.objects))
+                                         for name in entry.objects),
+                    in_file={**entry.in_file, new: entry.in_file.get(old, old)})
             if old in entry.objects else entry for entry in self.entries]
 
     def forget_objects(self, names: Iterable[str],
@@ -380,7 +389,9 @@ class DataIndex:
             objects = tuple(dict.fromkeys(
                 (mapping or {}).get(name, name) for name in entry.objects
                 if mapping is None or name in mapping))
-            moved = replace(entry, objects=objects)
+            moved = replace(entry, objects=objects, in_file={
+                new: entry.in_file.get(name, name) for name in entry.objects
+                if (new := (mapping or {}).get(name, name)) != name or name in entry.in_file})
             for at, mine in enumerate(self.entries):
                 # a file sent from a browser has no path ('' for both), so
                 # its name tells it apart, as `add` tells it
@@ -389,7 +400,8 @@ class DataIndex:
                         else _same_file(mine.path, moved.path))
                 if mine.sha256 == moved.sha256 and same:
                     self.entries[at] = replace(mine, objects=tuple(
-                        dict.fromkeys((*mine.objects, *moved.objects))))
+                        dict.fromkeys((*mine.objects, *moved.objects))),
+                        in_file={**mine.in_file, **moved.in_file})
                     break
             else:
                 self.entries.append(moved)

@@ -136,6 +136,77 @@ derivation made has one dataset at the root (absent otherwise):
                       true where that derivation was taken out of the
                       project
 
+A project that says what it is of has one dataset at the root (absent
+otherwise):
+
+    details           JSON, one string: {"article", "part_number",
+                      "serial_number", "operator", "notes"}, each a
+                      string and only where one was given. The form of
+                      a new test starts from the article and the
+                      operator. A report of a run gives the article from
+                      here where the run's own record names none, and
+                      says so, and never the operator. A key a reader
+                      does not know is kept with the project and written
+                      again
+
+A reader older than the dataset opens the file and shows no details, and
+drops them when it saves.
+
+A project of more than 200 objects has one more attribute at the root:
+
+    counts            JSON: {"runs", "tests"}, how many run records and
+                      tests it holds, "tests" null where it keeps none.
+                      A list of recent files reads it, since asking each
+                      object takes seconds. A smaller file is counted,
+                      and a larger one without it is said not to say
+
+A file a run folder was converted to has one more attribute at the root:
+
+    converted_from    the digest of the files the run had written then,
+                      its log apart. Saving the project leaves it out,
+                      so a file that has it holds what the conversion
+                      wrote and nobody has saved it since. One without it
+                      may hold a person's work, and is never written over
+
+A project that holds tests has one dataset at the root (absent
+otherwise):
+
+    tests             JSON, one string: [{"id", "name", "module",
+                      "setup", "table", "runs": [{"record", "objects"},
+                      ...]}, ...], in the order the tests were made.
+                      "id" stays through a rename; "module" is a
+                      control module's name, or "series"; "setup" and
+                      "table" are names of a test setup and a channel
+                      table under objects/, or null; "record" is the
+                      name of a run's record and "objects" the names
+                      that came in with it, the record among them. How
+                      a run ended, its source and its times are in its
+                      record and are not copied here. Every name is of
+                      an object of the file, held whole or by
+                      reference. A key a reader does not know is kept
+                      and written again. Optional, of a test: "own",
+                      which of "setup" and "table" Apply Setup made for
+                      it, which are changed in place and removed with
+                      it; another is someone else's. Optional, of a run:
+                      "origins", {name in the run: {"name", "is"}}, what
+                      each object that came with it is called here, null
+                      for one removed or merged, and the SHA-256 of what
+                      came, null where it is not known; "state", the
+                      digest of the run's files when it was added;
+                      "left", [{"name", "channels", "frames", "rate_hz",
+                      "seconds", "bytes"}, ...], the streams whose time
+                      histories were left in the run's folder; and
+                      "left_in", that folder's path
+
+The list is of its own, and not of object_groups, because a group's
+members are drawn and computed together, an object is in one group, and
+linking two groups makes them one. A reader older than this one opens
+the file with every object and no tests, and drops the list when it
+saves. A file with no list is not rewritten to have one: its runs are
+gathered as it is read, those that ran the configuration of a test setup
+saved in the project under that setup, by its name, and the list is
+written once the project's tests are changed and it is saved.
+
 A project whose data index holds anything also has one dataset at the
 root (absent otherwise):
 
@@ -985,7 +1056,8 @@ module of the control service writes one for every run, as
 FOLDER [-o OUTPUT]`) writes it as an ordinary project file, by default
 `<run name>.hforge` inside the folder. Opening or importing the folder,
 or its `run.json`, opens or imports that file, converting first when
-there is none or the manifest was written after it. The project holds,
+there is none or the manifest was written after it (for a run whose
+manifest does not say it is complete, any file of the run). The project holds,
 in this order, all in one object group named for the run:
 
 - `Channel Table`, a `channel_table/` with the controller's columns.
