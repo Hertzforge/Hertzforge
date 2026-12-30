@@ -19,7 +19,8 @@ from .specify_requests import request, state, words
 READINGS = {'suggest_reduction', 'derivation_stages', 'open_findings', 'replay_derivation',
             'write_reference_folder', 'issue_derivation', 'accept_derivation_finding',
             'answer_changed_source', 'withdraw_acceptance', 'remove_derivation_step',
-            'undo_last_step', 'add_assumption', 'take_back_assumption'}
+            'undo_last_step', 'add_assumption', 'take_back_assumption',
+            'sheet_assumptions'}
 #: runs other operations, and says of one that is refused that it stopped there
 RUNS_OTHERS = {'run_all_stages'}
 #: runs another operation on every record of an environment, each a step of a derivation it starts

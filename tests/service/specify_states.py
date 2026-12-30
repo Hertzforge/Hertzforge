@@ -529,6 +529,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                     'with_open': True, **RECORD}),
     'replay_derivation': ('random', RECORD),
     'withdraw_acceptance': ('accepted', {'finding': 'Something seen', 'by': 'A. Person', **RECORD}),
+    'sheet_assumptions': ('listed', RECORD),
     'add_assumption': ('random', {'text': 'The bay was empty.', 'by': 'A. Person', **RECORD}),
     'take_back_assumption': ('listed', {'line': '1', 'by': 'A. Person', **RECORD}),
     'set_test_duration': ('random', {'specification': '{spec}', 'preset': 'nasa_qualification',

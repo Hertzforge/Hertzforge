@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	ICON_WORDS,
 	CHILD_DRAW,
 	KIND_COLORS,
 	KIND_ORDER,
@@ -48,6 +49,7 @@ describe('every kind the tree lists has a drawing of its own', () => {
 		const shapes = ['component', 'region', 'component_map', 'mystery'].map((kind) => drawObject(kind, false, '#000000'));
 		expect(new Set(shapes).size).toBe(4);
 		for (const kind of ['component', 'region', 'component_map']) expect(kindRank(kind)).toBeLessThan(kindRank('environment'));
+		expect(ICON_WORDS).toEqual({ component: 'Component', region: 'Region', component_map: 'Map to a component' });
 	});
 
 	it('an unknown kind falls back to the plain circle, never to nothing', () => {
