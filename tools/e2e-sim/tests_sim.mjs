@@ -23,6 +23,8 @@
 //    the analysis service started again as it runs, control passed to a second window and to a
 //    script, and the window closed as it runs. No other project gets it, and where its own is not
 //    open a window says that it waits.
+// 7. A setup applied while the analysis service is stopped waits for its project in the same way,
+//    through a reload and a new service.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -345,13 +347,16 @@ try {
 		const from = rows.findIndex((r) => r.startsWith('Sine'));
 		return from < 0 ? [] : rows.slice(from + 1, from + 1 + Number(/(\d+) runs?/.exec(rows[from])?.[1] ?? 0));
 	};
-	const sineRun = async (page) => {
+	const onSine = async (page) => {
 		// opening a project may have left the test screen
 		if (!hash(page).startsWith('#acquire/sine')) {
 			await tid(page, 'rail-acquire').click();
 			await page.waitForTimeout(500);
 			if (await tid(page, 'test-type-sine').isVisible()) await tid(page, 'test-type-sine').click();
 		}
+	};
+	const sineRun = async (page) => {
+		await onSine(page);
 		await until(page, 'the sine screen', async (p) => (await tid(p, 'act-start').isVisible()) || (await tid(p, 'act-reset').isVisible()) || (await tid(p, 'flow-run').isVisible()), 30_000);
 		if (!(await tid(page, 'act-start').isVisible()) && !(await tid(page, 'act-reset').isVisible())) await tid(page, 'flow-run').click();
 		if (await tid(page, 'act-reset').isVisible()) await verb(page, 'act-reset');
@@ -424,6 +429,8 @@ try {
 	const gone = new Promise((resolve) => served.once('exit', resolve));
 	served.kill();
 	await gone;
+	await onSine(a);
+	await until(a, 'the sine screen', async (p) => tid(p, 'flow-setup').isVisible(), 30_000);
 	if (await tid(a, 'act-reset').isVisible()) await verb(a, 'act-reset');
 	await tid(a, 'flow-setup').click();
 	await section(a, 'limits');
@@ -433,16 +440,17 @@ try {
 	await until(a, 'that the setup waits', async (p) => /It is saved in Bracket Qual once the service is back\./.test(await text(p, 'setup-not-kept')), 30_000);
 	await a.reload();
 	served = await analysis();
-	await tid(a, 'landing').waitFor({ timeout: 60_000 });
-	await until(a, 'the setup on the landing page', async (p) => /^1 setup applied in Bracket Qual waits for it\. Sine setup/.test(await heldSaid(p)), 60_000);
-	check('a setup applied while the service was away waits on the landing page after a reload', true, await heldSaid(a));
+	// the address names a workspace, so the page opens there and not on the landing page
+	await connected();
+	await until(a, 'that the setup waits after the reload', async (p) => (await openPane(p, 'project'), /^1 setup applied in Bracket Qual waits for it\. Sine setup/.test(await heldSaid(p))), 60_000);
+	check('a setup applied while the service was away waits after a reload, and the empty project does not get it', (await objects(a)) === 0, await heldSaid(a));
 	await shot(a, 'setup_waits');
 	await tid(a, 'run-held-open').click();
 	await until(a, 'the setup in its project', async (p) => (await text(p, 'project-select')).startsWith('Bracket Qual') && (await openPane(p, 'project'), (await heldSaid(p)) === '') && (await tid(p, 'setup-changed').count()) === 1, 60_000);
 	check('opened again, the project has it, and is not saved by itself', /Unsaved/.test(await text(a, 'project-select')) && (await sineRuns(a)).length === 3, await text(a, 'setup-changed'));
 	await save(a);
 	await connected();
-	await tid(a, 'rail-acquire').click();
+	await onSine(a);
 	await takeControl();
 	// the second window lost its project with the service too
 	await connected(true, b);
