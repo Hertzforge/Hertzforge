@@ -1593,6 +1593,8 @@ pub struct BroydenCongruenceLaw {
     updates: u64,
     record_line: Option<usize>,
     record: Option<LineRecord>,
+    /// The in-band lines that are stepped, when another law has the rest.
+    only: Option<Vec<bool>>,
 }
 
 impl BroydenCongruenceLaw {
@@ -1609,7 +1611,32 @@ impl BroydenCongruenceLaw {
             updates: 0,
             record_line: None,
             record: None,
+            only: None,
         })
+    }
+
+    /// Step only the in-band lines that `on` holds, from the next call. The others keep their
+    /// command and have no say in which drive the step builds on.
+    pub(crate) fn step_only(&mut self, on: Vec<bool>) {
+        self.only = Some(on);
+    }
+
+    /// The lines [`Self::step_only`] set.
+    #[cfg(test)]
+    pub(crate) fn only(&self) -> Option<&[bool]> {
+        self.only.as_deref()
+    }
+
+    /// Take `drive`, given on the in-band lines, as the first drive of the in-band line `i`, with
+    /// nothing kept from before.
+    pub(crate) fn start_from(&mut self, i: usize, drive: &HermitianStack) {
+        let nd = self.setup.drives;
+        let mut x = full_line(drive, i);
+        cap_coherence(&mut x, nd, self.cfg.max_drive_coherence);
+        if let Some(state) = self.state.as_mut() {
+            put_line(&mut state.command, self.setup.band.0 + i, &x);
+            state.memory[i] = None;
+        }
     }
 
     /// Record every intermediate value of `line` on each call from now on
@@ -1767,8 +1794,10 @@ fn realize_db(
     command: &HermitianStack,
     reference: &HermitianStack,
     band: (usize, usize),
+    only: Option<&[bool]>,
 ) -> Option<f64> {
     let mut v: Vec<f64> = (band.0..band.1)
+        .filter(|&l| only.is_none_or(|on| on[l - band.0]))
         .filter(|&l| line_spec(reference, l).trace > 0.0)
         .filter_map(|l| {
             let (a, b) = (played.trace(l), command.trace(l));
@@ -1970,7 +1999,13 @@ impl BroydenCongruenceLaw {
         // Step 1: the base drive (4.1), for the band by its median, and line
         // by line (Choice 19).
         let on_command = self.cfg.base_on_command
-            && match realize_db(played, &state.command, &self.setup.reference, band) {
+            && match realize_db(
+                played,
+                &state.command,
+                &self.setup.reference,
+                band,
+                self.only.as_deref(),
+            ) {
                 Some(db) => db <= self.cfg.realize_tol_db,
                 None => true,
             };
@@ -1991,6 +2026,12 @@ impl BroydenCongruenceLaw {
         let mut updates = 0u64;
         let mut record = None;
         for (i, line) in (band.0..band.1).enumerate() {
+            if self.only.as_ref().is_some_and(|on| !on[i]) {
+                let x = full_line(&state.command, line);
+                put_line(&mut drive, line, &x);
+                put_line(&mut kept, line, &x);
+                continue;
+            }
             let spec = line_spec(&self.setup.reference, line);
             let line_played = on_command
                 && line_off_command(

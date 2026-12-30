@@ -275,7 +275,8 @@ Each case reports the loops it took to converge, the trip if one ended the run, 
 and the drives refused, the drive-lines the controller repaired or held back, and the slowest call
 against its budget. The seven built-in laws from the literature pass, and so does N. Hunter's
 Broyden congruence law, on all six cases within 1 dB one loop after full level and 0.32 to 0.50 dB
-off on its worst control at the end. Uncorrelated drives cannot
+off on its worst control at the end. The optimal diagonal law passes all six within 1 dB one loop
+after full level and ends 0.40 to 0.82 dB off on its worst control. Uncorrelated drives cannot
 produce every control's autospectrum on the four 12 x 6 cases. At its defaults independent
 drives settles 1.5 to 2.1 dB off on its worst control on all four, as it does with the
 published method; with N. Hunter's weighting by the target set (`solve_weighting` `target`) it
@@ -299,15 +300,16 @@ whether the file is cleared for hardware.
 
 ### The built-in MIMO laws
 
-Ten multiple-output laws are built in, each running natively and also built as a law file from
+Eleven multiple-output laws are built in, each running natively and also built as a law file from
 the same source (`laws/mimo-pinv`, `laws/mimo-open-loop`, `laws/mimo-shape`, `laws/mimo-buzz`,
 `laws/mimo-min-drive`, `laws/mimo-band-average`, `laws/mimo-independent`,
-`laws/mimo-nearly-independent`, `laws/mimo-broyden-congruence`, `laws/mimo-lcurve-tikhonov`, all on
-the crate `crates/hertzforge-mimo-laws`). All but the sixth and the ninth are from the published
-literature; the sixth is Brandon Zwink's, the seventh carries one of N. Hunter's unpublished
+`laws/mimo-nearly-independent`, `laws/mimo-broyden-congruence`, `laws/mimo-lcurve-tikhonov`,
+`laws/mimo-optimal-diagonal`, all on the crate `crates/hertzforge-mimo-laws`). All but the sixth, the
+ninth and the eleventh are from the published literature; the sixth is Brandon Zwink's, the seventh carries one of N. Hunter's unpublished
 refinements by default (the non-negative solve) and the eighth both, each of which a parameter
 turns off, and the eighth has an open form that is his law as his note runs it; the ninth is N.
-Hunter's own law, from his unpublished note. There are tests that hold every law file
+Hunter's own law, from his unpublished note, and the eleventh is N. Hunter's method, written here from
+a statement of the problem. There are tests that hold every law file
 to its native law within `1e-12`, relative:
 
 | Id | Law | What it does |
@@ -322,6 +324,7 @@ to its native law within `1e-12`, relative:
 | `nearly_independent` | Nearly independent drives | Keeps the reference's autospectra and takes each pair's coherence and phase from the response the independent drives would produce through the FRF, rescaled to the specified autospectra (J. S. Cap, S. Norman and D. O. Smallwood, 86th Shock and Vibration Symposium, 2015, Appendix A); then the default law's closed loop. With more controls than drives that reference is in general out of reach, and the loop settles at the part of it the drives can produce. By default the levels are solved with both of N. Hunter's refinements above, the weighting included, and his exactness test is applied: on a line where the unregularized levels are all zero or more and meet the autospectra to a relative residual of 1e-10, independent drives are kept there and the loop starts from that diagonal drive where it can hold it; with more drives than controls, or where its inverse is truncated, it cannot, and starts there from its own drive, the least drive with the same response (counted in `exact_not_held`; the open form plays the diagonal drive). On every other line his level set scales the first drive by the specified total power over the predicted total, so the two are equal (the factor is 1 with as many controls as drives or fewer). The published method is `solve` `set_to_zero`, `solve_weighting` `none`, `exact_tolerance` 0 and `level_set` off. `loop` `open` is his law as his note runs it: the same drive on every call while the estimate is held, formed again when it changes, with no correction from the response, so its error is whatever the model's error is; the core's level, limits, ceilings and aborts act on it as on any law. Parameters: the regularization constant, convergence factor (closed loop only), level solve, solve weighting, level set (on by default), loop (`closed` by default, or `open`), exactness tolerance (1e-10 by default, 0 turns the test off) |
 | `broyden_congruence` | Broyden congruence | N. Hunter's law (his unpublished note "The Broyden Congruence Law, Step by Step", private communication, 2026, used with his permission). It specifies autospectra only. The first drive is the inverse of the reference; after that the law never forms a drive again: each loop it multiplies each drive by a gain and, with phase steering, turns its phase, a congruence `D X D^H` that keeps the coherence between every pair of drives and keeps the drive realizable. The gains come from the sensitivity of the log response to the log gains, first the model's from the FRF and the current drive, then corrected each loop from what the last step did by a damped Broyden secant update (C. G. Broyden, Mathematics of Computation 19, 1965) and pulled 5 percent a loop back toward the model's. The error is split into a common level and a shape, the shape solved by a ridge weighted by each control's multiple coherence; the step is cut at resonances, limited so that no prediction of its effect exceeds the largest step, and a ceiling scales the drive down at once when a control would be driven far above its target. The resonance cut is Hertzforge's (the note names a peak detector it does not define). Parameters: the first drive's regularization and amount, the drive-coherence cap, the start cap (off) and its level, convergence factor, largest step, ridge, resonance sensitivity, half-width and smallest gain, ceiling, Broyden gain (0 turns learning off), coherence power, model anchor, smallest change learned from, level split, base on the command and its tolerance, phase steering and its largest step, effective averages |
 | `lcurve_tikhonov` | Tikhonov at the L-curve corner | Tikhonov regularization with its parameter at the corner of the L-curve on each line (Hansen 1992; Hansen and O'Leary 1993): per line, the drive `H_l+ G H_l+^H` with `H_l+ = V diag(s / (s^2 + l^2)) U^H`, `l` at the greatest curvature of the log residual and solution norms. `G` is the reference's own spectral matrix or, with `cross_terms` buzz, the buzz-test reference. Designed from the identification and held (open loop); while the FRF is updated, designed again from each updated FRF; no error correction either way |
+| `optimal_diagonal` | Optimal diagonal | N. Hunter's method, written here from a statement of the problem. It specifies autospectra only. Per line it finds the drive `S` whose predicted autospectra `diag(H S H^H)` are closest to the specified ones by least squares in the units of the spectrum, among positive semi-definite drives in which no two are more coherent than a limit, with a price on drive power; it is solved again each loop from the last loop's answer, so it follows an FRF updated during the run. The solve reads no measured response. With the handoff on (the default), a third-octave range whose error has stopped falling and is still above 1 dB is given to the Broyden congruence law, which starts from the drive reached and corrects from the measured response; the range comes back if its error rises by 5 percent. With the handoff off and the FRF held there is no error correction. Parameters: the handoff, the price of drive power, the largest drive coherence |
 
 The band-average law's arithmetic is `crates/hertzforge-law-band-average-math`, a port of
 Brandon Zwink's Python law that the crate's `parity` example holds to it call for call. It leaves
@@ -331,6 +334,17 @@ routine gives it. Its buzz cross terms are the buzz-test law's reference. It rep
 threshold and gain correction, and counts of the channels its check has left out and the bands it
 has held. On the autospectra alone its first solve runs the sweep: 0.5 to 3 s on a test of 48 controls, 12 drives and 8193
 lines, well inside the first solve's own budget of 120 s, and milliseconds on the law check's structures.
+
+The optimal diagonal law solves a small minimization on every line of every loop, so it holds itself
+to half of the time a call is allowed. When that time is up it stops, and every line still has a drive
+inside the limits: the last loop's where the solve had not come to it, and the lines that have waited
+longest are solved first on the next loop. `lines_cut_short` counts those lines on each loop and
+`loops_cut_short` the loops so far on which it happened. Above 0, the run depended on the speed of the
+computer, and a replay of it on another computer will not repeat it. A law file has no clock, so the
+same law as a law file has no such limit and is stopped by the controller's own budget. No law is told
+the test level. This one takes a pause between its calls, as while the level ramps, for a change of
+level and takes every frequency range back from the Broyden congruence law; a step of level with no
+ramp (`level_ramp_s` 0) is not seen.
 
 Every built-in law also reports `frf_updates`, the loops averaged into its FRF, and
 `frf_raised_lines`, the lines whose drive was changed to keep the FRF measurable; both are 0 while

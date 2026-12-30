@@ -1,0 +1,502 @@
+//! The optimal diagonal law in the loop: which ranges go to the Broyden congruence law and when
+//! they come back, what the handoff corrects, and what the time limit leaves.
+
+mod common;
+
+use common::*;
+use hertzforge_mimo_laws::{
+    with_threads, BuiltinMimo, BuiltinMimoLaw, OptimalDiagonalLaw, ParamVal,
+};
+use hertzforge_sdm::law::{DiagnosticData, MimoControlLaw, MimoLoopOutputs};
+use hertzforge_sdm::{HermitianStack, C64};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+const LINES: usize = 256;
+const BAND: (usize, usize) = (32, 224);
+const DOF: f64 = 128.0;
+
+/// A plant with a specification it can reach, the estimate equal to it.
+fn reachable(seed: u64, nc: usize, nd: usize) -> Synthetic {
+    let plant = well_conditioned(seed, nc, nd, LINES);
+    let reference = reachable_reference(&plant, seed, BAND);
+    run_on(seed, plant.clone(), plant, reference, BAND, 0.0)
+}
+
+fn law(s: &Synthetic, given: &[(&str, ParamVal)]) -> OptimalDiagonalLaw {
+    OptimalDiagonalLaw::with_params(&s.setup, given).expect("builds")
+}
+
+fn off() -> [(&'static str, ParamVal); 1] {
+    [("handoff", ParamVal::Toggle(false))]
+}
+
+/// The third octave of every in-band line, centered on 1000 Hz, from 0.
+fn ranges(s: &Synthetic) -> Vec<usize> {
+    let k = |l: usize| (3.0 * (l as f64 * s.setup.df_hz / 1000.0).log2()).round() as i64;
+    (BAND.0..BAND.1)
+        .map(|l| (k(l) - k(BAND.0)) as usize)
+        .collect()
+}
+
+/// A law that is told the error of each range, whatever it drives.
+struct Told {
+    s: Synthetic,
+    law: OptimalDiagonalLaw,
+    of: Vec<usize>,
+    last: HermitianStack,
+    index: u64,
+    dof: f64,
+}
+
+impl Told {
+    fn new(s: Synthetic, given: &[(&str, ParamVal)]) -> Self {
+        let mut law = law(&s, given);
+        let last = closed_loop(&mut law, &s, 0).last().clone();
+        Told {
+            of: ranges(&s),
+            law,
+            last,
+            index: 0,
+            dof: DOF,
+            s,
+        }
+    }
+
+    fn ranges(&self) -> usize {
+        self.of.last().expect("lines") + 1
+    }
+
+    /// One loop with every control of range `k` off by `error(k)` dB beyond the scatter.
+    fn tell(&mut self, error: impl Fn(usize) -> f64) -> (MimoLoopOutputs, Vec<bool>) {
+        self.index += 1;
+        let scatter = (10.0 / 10f64.ln()).powi(2) / (self.dof / 2.0);
+        let nc = self.s.setup.controls;
+        let mut y = HermitianStack::zeros(LINES, nc);
+        for (i, &k) in self.of.iter().enumerate() {
+            let line = BAND.0 + i;
+            let g = 10f64.powf((error(k).powi(2) + scatter).sqrt() / 10.0);
+            for c in 0..nc {
+                y.set(line, c, c, self.s.setup.reference.get(line, c, c) * g);
+            }
+        }
+        let csd = cross(&self.s.plant, &self.last);
+        let needs = self.law.needs().to_vec();
+        let mut inputs = self.s.inputs(&y, &self.last, &csd, self.index, &needs);
+        inputs.response_dof = self.dof;
+        let out = self.law.iterate(&inputs).expect("a drive");
+        self.last = out.drive.clone();
+        let on = per_line(&out, "with_broyden");
+        let mut has = vec![false; self.ranges()];
+        for (i, &k) in self.of.iter().enumerate() {
+            has[k] = on[BAND.0 + i] == 1.0;
+        }
+        (out, has)
+    }
+}
+
+fn per_line(out: &MimoLoopOutputs, key: &str) -> Vec<f64> {
+    match out
+        .diagnostics
+        .iter()
+        .find(|d| d.key == key)
+        .map(|d| &d.data)
+    {
+        Some(DiagnosticData::PerLine(v)) => v.clone(),
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+fn scalar(out: &MimoLoopOutputs, key: &str) -> f64 {
+    match out
+        .diagnostics
+        .iter()
+        .find(|d| d.key == key)
+        .map(|d| &d.data)
+    {
+        Some(DiagnosticData::Scalar(v)) => *v,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// The largest correlation of any two drives on any line, and the fewest watts of drive.
+fn limits(d: &HermitianStack) -> (f64, f64) {
+    let (mut worst, mut least) = (0.0f64, f64::INFINITY);
+    for line in BAND.0..BAND.1 {
+        least = least.min(d.trace(line));
+        for i in 0..d.n() {
+            for j in i + 1..d.n() {
+                let k = (d.get(line, i, i).re * d.get(line, j, j).re).sqrt();
+                worst = worst.max(d.get(line, i, j).norm() / k);
+            }
+        }
+    }
+    (worst, least)
+}
+
+fn rms_db(s: &Synthetic, d: &HermitianStack) -> f64 {
+    let y = congruence(&s.plant, d);
+    let (mut sum, mut n) = (0.0, 0.0);
+    for line in BAND.0..BAND.1 {
+        for c in 0..s.setup.controls {
+            let e = 10.0 * (y.get(line, c, c).re / s.setup.reference.get(line, c, c).re).log10();
+            sum += e * e;
+            n += 1.0;
+        }
+    }
+    (sum / n).sqrt()
+}
+
+#[test]
+fn only_a_range_that_has_stopped_improving_and_is_still_large_is_handed_over() {
+    let mut t = Told::new(reachable(1, 6, 3), &[]);
+    assert!(t.ranges() >= 5);
+    // Range 0 improves, 1 is stuck, 2 is stuck and small, 3 improves by less than counts.
+    let error = |k: usize, l: i32| match k {
+        0 => 5.0 * 0.95f64.powi(l),
+        1 => 3.0,
+        3 => 3.0 * 0.999f64.powi(l),
+        _ => 0.9,
+    };
+    for l in 0..19 {
+        let (out, has) = t.tell(|k| error(k, l));
+        assert!(!has.contains(&true), "loop {l}: {has:?}");
+        let e = per_line(&out, "range_error_db");
+        for (i, &k) in t.of.iter().enumerate() {
+            assert!((e[BAND.0 + i] - error(k, l)).abs() < 1e-9, "{k}");
+        }
+    }
+    let (out, has) = t.tell(|k| error(k, 19));
+    let want: Vec<bool> = (0..has.len()).map(|k| k == 1 || k == 3).collect();
+    assert_eq!(has, want);
+    assert_eq!(scalar(&out, "ranges_with_broyden"), 2.0);
+}
+
+/// The level goes up in steps with no ramp, which a law cannot see, on a structure whose error
+/// rises with level and then falls as the frequency response is measured again.
+#[test]
+fn an_error_that_rose_and_is_falling_again_has_not_stopped_improving() {
+    let mut t = Told::new(reachable(11, 6, 3), &[]);
+    let error = |l: i32| {
+        if l < 6 {
+            1.5 + 0.6 * l as f64
+        } else {
+            5.0 * 0.98f64.powi(l - 6)
+        }
+    };
+    for l in 0..45 {
+        let (_, has) = t.tell(|_| error(l));
+        assert!(!has.contains(&true), "loop {l}");
+    }
+    let last = error(44);
+    // Once it is level, it goes over when the ten loops before the last ten are level too.
+    let handed = (0..30).position(|_| !t.tell(|_| last).1.contains(&false));
+    assert!(handed.is_some_and(|l| (14..20).contains(&l)), "{handed:?}");
+}
+
+#[test]
+fn a_range_that_gets_worse_comes_back_and_stays_until_the_level_changes() {
+    let mut t = Told::new(reachable(2, 6, 3), &[]);
+    let n = t.ranges();
+    for _ in 0..20 {
+        t.tell(|_| 3.0);
+    }
+    // 4 percent worse is not enough; 10 percent is.
+    let worse = |k: usize| [3.3, 3.12][k.min(1)];
+    for l in 0..10 {
+        let (_, has) = t.tell(worse);
+        assert_eq!(
+            has,
+            (0..n).map(|k| k > 0 || l < 9).collect::<Vec<_>>(),
+            "loop {l}"
+        );
+    }
+    for _ in 0..40 {
+        let (out, has) = t.tell(worse);
+        assert!(!has[0] && has[1..].iter().all(|h| *h));
+        assert_eq!(scalar(&out, "ranges_returned"), 1.0);
+    }
+    // Loops the law was not called for: the level moved.
+    t.index += 2;
+    assert!(!t.tell(|_| 3.0).1.contains(&true));
+    for _ in 0..18 {
+        assert!(!t.tell(|_| 3.0).1.contains(&true));
+    }
+    assert!(
+        !t.tell(|_| 3.0).1.contains(&false),
+        "handed over again, the first range too"
+    );
+    // Averages started again, and each loop on which they are still filling: the same.
+    for quarter in 1..=4 {
+        t.dof = DOF * quarter as f64 / 4.0;
+        assert!(!t.tell(|_| 3.0).1.contains(&true));
+    }
+    for _ in 0..18 {
+        assert!(!t.tell(|_| 3.0).1.contains(&true));
+    }
+    assert!(!t.tell(|_| 3.0).1.contains(&false));
+}
+
+#[test]
+fn a_station_that_is_always_behind_does_not_look_like_a_change_of_level() {
+    let mut t = Told::new(reachable(3, 6, 3), &[]);
+    for _ in 0..19 {
+        t.index += 2;
+        t.tell(|_| 3.0);
+    }
+    t.index += 2;
+    assert!(!t.tell(|_| 3.0).1.contains(&false));
+}
+
+#[test]
+fn the_error_leaves_out_what_the_averages_scatter_and_controls_that_measure_nothing() {
+    let s = reachable(4, 6, 3);
+    let mut law = law(&s, &[]);
+    let last = closed_loop(&mut law, &s, 0).last().clone();
+    let mut rng = Rng::new(9);
+    let mut y = HermitianStack::zeros(LINES, 6);
+    for line in BAND.0..BAND.1 {
+        for c in 0..6usize {
+            // 64 averages of a response that is exactly right.
+            let g = (0..64).map(|_| rng.cnormal().norm_sqr()).sum::<f64>() / 64.0;
+            let g = [g, 0.0, f64::NAN][c.saturating_sub(3)];
+            y.set(line, c, c, s.setup.reference.get(line, c, c) * g);
+        }
+    }
+    let csd = cross(&s.plant, &last);
+    let needs = law.needs().to_vec();
+    let mut inputs = s.inputs(&y, &last, &csd, 1, &needs);
+    inputs.response_dof = 128.0;
+    let out = law.iterate(&inputs).expect("a drive");
+    // The scatter alone is 0.54 dB. The last range has the most lines.
+    let e = per_line(&out, "range_error_db")[BAND.1 - 1];
+    assert!(e < 0.25, "{e} dB");
+    // An error of 2 dB is read as one, whatever the dead controls hold.
+    y.scale_lines(&vec![10f64.powf(0.2); LINES])
+        .expect("scales");
+    let mut inputs = s.inputs(&y, &last, &csd, 2, &needs);
+    inputs.response_dof = 128.0;
+    let out = law.iterate(&inputs).expect("a drive");
+    let e = per_line(&out, "range_error_db")[BAND.1 - 1];
+    assert!((e - 2.0).abs() < 0.2, "{e} dB");
+    assert!(out.drive.is_finite());
+}
+
+#[test]
+fn the_handoff_corrects_an_frf_that_is_wrong_and_without_it_the_drive_is_held() {
+    let mut s = reachable(5, 8, 3);
+    // The structure answers a third as strongly in two controls as the estimate says.
+    let (lines, nc, nd) = s.plant.dims();
+    for line in 0..lines {
+        for c in 0..2 {
+            for d in 0..nd {
+                let v = s.plant.get(line, c, d);
+                s.plant.set(line, c, d, v * 0.3);
+            }
+        }
+    }
+    assert_eq!(nc, 8);
+    let on = closed_loop(&mut law(&s, &[]), &s, 80);
+    let off = closed_loop(&mut law(&s, &off()), &s, 80);
+    let (first, with, without) = (
+        rms_db(&s, &on.outputs[0].drive),
+        rms_db(&s, on.last()),
+        rms_db(&s, off.last()),
+    );
+    println!("first drive {first:.2} dB, with the handoff {with:.2} dB, without {without:.2} dB");
+    assert!(with < 0.8 * first);
+    assert!((without - first).abs() < 0.01);
+    // The frequency response is held, so once solved nothing is left to do.
+    assert!(off.per_line(80, "solver_steps").iter().all(|n| *n == 0.0));
+    assert_eq!(off.scalar(80, "ranges_with_broyden"), 0.0);
+    // Both laws keep the drives apart.
+    for run in [&on, &off] {
+        for d in run.drives() {
+            assert!(limits(d).0 <= 0.95 + 1e-12 && limits(d).1 > 0.0);
+        }
+    }
+}
+
+#[test]
+fn the_settings_do_what_they_say() {
+    let s = reachable(6, 8, 4);
+    let power = |given: &[(&str, ParamVal)]| {
+        let run = closed_loop(&mut law(&s, given), &s, 0);
+        let p: f64 = (BAND.0..BAND.1).map(|l| run.last().trace(l)).sum();
+        (p, limits(run.last()).0)
+    };
+    let price = |v: f64| power(&[("drive_price", ParamVal::Number(v))]).0;
+    assert!(price(100.0) < 0.95 * price(1.0));
+    for c in [0.5, 0.8, 1.0] {
+        let got = power(&[
+            ("max_drive_coherence", ParamVal::Number(c)),
+            ("drive_price", ParamVal::Number(0.001)),
+        ]);
+        assert!(got.1 <= c, "{c}: {got:?}");
+        assert!(c == 1.0 || got.1 > 0.9 * c, "{c}: {got:?}");
+    }
+}
+
+/// A clock that moves a second each time it is read.
+fn ticking() -> Arc<dyn Fn() -> f64 + Send + Sync> {
+    let n = AtomicU64::new(0);
+    Arc::new(move || n.fetch_add(1, Ordering::Relaxed) as f64)
+}
+
+#[test]
+fn stopped_by_the_time_limit_every_line_still_has_a_drive_that_may_be_played() {
+    let mut s = reachable(7, 8, 4);
+    let seconds = Duration::from_secs;
+    with_threads(1, || {
+        // The clock is read before every step, so a call has time for about 50 steps.
+        let mut law = law(&s, &off()).timed_by(ticking(), seconds(100), seconds(200));
+        let run = closed_loop(&mut law, &s, 0);
+        let inband = (BAND.1 - BAND.0) as f64;
+        let short = run.scalar(0, "lines_cut_short");
+        assert!(short > 0.5 * inband && short < inband, "{short}");
+        // Half of the 200 seconds, and a reading of the clock for each step and each line.
+        let steps: f64 = run.per_line(0, "solver_steps").iter().sum();
+        assert!(steps > 80.0 && steps <= 100.0, "{steps}");
+        let mut last = run.last().clone();
+        let mut solved = [false; LINES];
+        for l in 1..=30u64 {
+            assert!(limits(&last).0 <= 0.95 && limits(&last).1 > 0.0, "loop {l}");
+            // A new estimate every loop, so there is always something to solve.
+            s.frf = perturbed(&s.plant, l, 0.02);
+            let y = s.respond(&last, l);
+            let csd = cross(&s.plant, &last);
+            let needs = law.needs().to_vec();
+            let out = law
+                .iterate(&s.inputs(&y, &last, &csd, l, &needs))
+                .expect("a drive");
+            assert!(scalar(&out, "lines_cut_short") > 0.0);
+            assert_eq!(scalar(&out, "loops_cut_short"), (l + 1) as f64);
+            for (d, n) in solved.iter_mut().zip(per_line(&out, "solver_steps")) {
+                *d |= n > 0.0;
+            }
+            last = out.drive;
+        }
+        // The lines left out one loop go first on the next, so none is left out for good.
+        assert!(solved[BAND.0..BAND.1].iter().all(|d| *d));
+    });
+}
+
+#[test]
+fn a_run_with_time_to_spare_is_the_run_without_a_limit_and_reports_no_stop() {
+    let mut s = reachable(8, 8, 4);
+    s.frf = perturbed(&s.plant, 8, 0.1);
+    let free = closed_loop(&mut law(&s, &[]), &s, 25);
+    let minute = Duration::from_secs(60);
+    let held = closed_loop(&mut law(&s, &[]).within(minute, minute), &s, 25);
+    assert_eq!(free.last().data(), held.last().data());
+    assert_eq!(held.scalar(25, "loops_cut_short"), 0.0);
+}
+
+#[test]
+fn the_controllers_budget_reaches_the_law_through_the_catalog() {
+    let s = reachable(9, 6, 3);
+    let id = BuiltinMimo::OptimalDiagonal;
+    let params = id.spec().resolve(&[]).expect("defaults");
+    let none = Duration::ZERO;
+    let mut law = id
+        .build_within(&s.setup, &params, none, none)
+        .expect("builds");
+    let run = closed_loop(law.as_mut(), &s, 1);
+    for l in 0..2 {
+        assert_eq!(run.scalar(l, "lines_cut_short"), (BAND.1 - BAND.0) as f64);
+    }
+    assert!(limits(run.last()).1 > 0.0);
+    // A law with no limit of its own is the same however little time it has.
+    let id = BuiltinMimo::PseudoInverse;
+    let params = id.spec().resolve(&[]).expect("defaults");
+    let mut a = id
+        .build_within(&s.setup, &params, none, none)
+        .expect("builds");
+    let mut b = id.build(&s.setup, &params).expect("builds");
+    let (a, b) = (
+        closed_loop(a.as_mut(), &s, 2),
+        closed_loop(b.as_mut(), &s, 2),
+    );
+    assert_eq!(a.last().data(), b.last().data());
+}
+
+#[test]
+fn a_line_with_no_specification_gets_no_drive_and_bad_inputs_are_refused() {
+    let mut s = reachable(10, 6, 3);
+    for c in 0..6 {
+        for d in c..6 {
+            s.setup.reference.set(100, c, d, C64::new(0.0, 0.0));
+        }
+    }
+    let run = closed_loop(&mut law(&s, &[]), &s, 25);
+    for d in run.drives() {
+        assert_eq!(d.trace(100), 0.0);
+        assert!(d.trace(99) > 0.0);
+    }
+    let needs = law(&s, &[]).needs().to_vec();
+    let (y, last) = (s.sysid_response.clone(), s.sysid_drive.clone());
+    let csd = cross(&s.plant, &last);
+    let refused = |s: &Synthetic, l: u64, y: &HermitianStack| {
+        let mut law = law(s, &off());
+        if l == 0 {
+            law.seed(&s.inputs(y, &last, &csd, 0, &needs))
+                .unwrap_err()
+                .0
+        } else {
+            law.iterate(&s.inputs(y, &last, &csd, l, &needs))
+                .unwrap_err()
+                .0
+        }
+    };
+    assert!(refused(&s, 1, &y).contains("before seed"));
+    assert!(refused(&s, 0, &HermitianStack::zeros(LINES, 2)).contains("the response is"));
+    s.frf.set(50, 0, 0, C64::new(f64::NAN, 0.0));
+    assert!(refused(&s, 0, &y).contains("not finite"));
+}
+
+#[test]
+fn broyden_starts_from_the_mean_of_the_last_ten_solves_and_keeps_nothing_from_before() {
+    let mut t = Told::new(reachable(12, 6, 3), &[]);
+    let right = t.s.frf.clone();
+    // Another estimate every loop, so no two solves are alike. The level changes after the
+    // first pass; the second is given the same as the first.
+    let pass = |t: &mut Told| {
+        let (mut solves, mut after) = (Vec::new(), Vec::new());
+        for l in 0..24 {
+            solves.push(t.last.clone());
+            t.s.frf = perturbed(&right, 100 + l, 0.05);
+            let (out, has) = t.tell(|_| 3.0);
+            assert_eq!(has.contains(&true), l >= 19);
+            if l >= 19 {
+                after.push(out.drive);
+            }
+        }
+        (solves, after)
+    };
+    let (solves, first) = pass(&mut t);
+    let coherence = |x: &dyn Fn(usize, usize) -> C64| {
+        let mut out = Vec::new();
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            out.push(x(i, j).norm() / (x(i, i).re * x(j, j).re).sqrt());
+        }
+        out
+    };
+    for line in BAND.0..BAND.1 {
+        let last_ten = &solves[10..20];
+        let mean = coherence(&|i, j| last_ten.iter().map(|d| d.get(line, i, j)).sum());
+        let got = coherence(&|i, j| first[0].get(line, i, j));
+        for (a, b) in mean.iter().zip(&got) {
+            assert!((a - b).abs() < 1e-9, "line {line}: {mean:?} {got:?}");
+        }
+    }
+    t.index += 5;
+    let (_, second) = pass(&mut t);
+    // What the solves start from differs, so they agree to the solver's tolerance.
+    for (a, b) in first.iter().zip(&second) {
+        for line in BAND.0..BAND.1 {
+            let rel = line_rel(a, b, line);
+            assert!(rel < 1e-2, "line {line}: {rel:e}");
+        }
+    }
+}

@@ -10,8 +10,8 @@
 //! inputs once, as a [`LawSpec`]; the law file's manifest and the controller's
 //! catalog entry are both built from it.
 //!
-//! The ten built-in laws ([`BuiltinMimo`]). All but the sixth and the ninth
-//! are from the published literature, each cited in its module by author,
+//! The eleven built-in laws ([`BuiltinMimo`]). All but the sixth, the ninth and
+//! the eleventh are from the published literature, each cited in its module by author,
 //! title and venue:
 //!
 //! - [`PseudoInverseLaw`], the default: the regularized pseudo-inverse drive,
@@ -57,6 +57,14 @@
 //!   the buzz-test reference, designed once and held (open loop), and again
 //!   whenever the plant estimate changes.
 //!
+//! The eleventh is N. Hunter's method again, written from a statement of the
+//! problem:
+//!
+//! - [`OptimalDiagonalLaw`]: autospectra only. The drive whose autospectra come
+//!   closest to the reference's by least squares, no two drives more coherent
+//!   than a limit, solved again as the plant estimate changes; the frequency
+//!   ranges where that stops improving are handed to [`BroydenCongruenceLaw`].
+//!
 //! Every one of them runs behind [`WithFrfUpdate`], the one routine that averages
 //! each loop's measurement into the FRF a law works from while the operator has the
 //! FRF updated during the run.
@@ -75,8 +83,10 @@ mod factor;
 mod frf_update;
 mod independent;
 mod lcurve;
+mod level_solve;
 mod min_drive;
 mod open_loop;
+mod optimal_diagonal;
 mod pareto;
 mod pinv;
 mod shape;
@@ -105,6 +115,7 @@ pub use independent::{
 pub use lcurve::{LCurveConfig, LCurveTikhonovLaw};
 pub use min_drive::{MinimumDriveConfig, MinimumDriveLaw};
 pub use open_loop::{OpenLoopConfig, OpenLoopLaw};
+pub use optimal_diagonal::{OptimalDiagonalConfig, OptimalDiagonalLaw};
 pub use pinv::{PseudoInverseConfig, PseudoInverseLaw};
 pub use shape::{ShapeConfig, ShapeConstrainedLaw};
 pub use spec::{DiagDecl, DiagKind, LawSpec, ParamDecl, ParamKindDecl, ParamVal};
@@ -112,6 +123,7 @@ pub use support::with_threads;
 pub use zero::ZeroLaw;
 
 use hertzforge_sdm::law::{LawError, MimoControlLaw, MimoSetup};
+use std::time::Duration;
 
 /// The id of the default multiple-output law.
 pub const DEFAULT_MIMO_LAW_ID: &str = "pinv_closed";
@@ -140,11 +152,14 @@ pub enum BuiltinMimo {
     /// Tikhonov regularization at the L-curve corner on each line, designed again
     /// whenever the plant estimate changes.
     LCurveTikhonov,
+    /// N. Hunter's least-squares fit of the autospectra, with its handoff to the
+    /// Broyden congruence law.
+    OptimalDiagonal,
 }
 
 impl BuiltinMimo {
     /// Every built-in law, the default first.
-    pub const ALL: [BuiltinMimo; 10] = [
+    pub const ALL: [BuiltinMimo; 11] = [
         BuiltinMimo::PseudoInverse,
         BuiltinMimo::OpenLoop,
         BuiltinMimo::ShapeConstrained,
@@ -155,6 +170,7 @@ impl BuiltinMimo {
         BuiltinMimo::NearlyIndependent,
         BuiltinMimo::BroydenCongruence,
         BuiltinMimo::LCurveTikhonov,
+        BuiltinMimo::OptimalDiagonal,
     ];
 
     /// The stable id a choice of law names it by.
@@ -170,6 +186,7 @@ impl BuiltinMimo {
             BuiltinMimo::NearlyIndependent => "nearly_independent",
             BuiltinMimo::BroydenCongruence => "broyden_congruence",
             BuiltinMimo::LCurveTikhonov => "lcurve_tikhonov",
+            BuiltinMimo::OptimalDiagonal => "optimal_diagonal",
         }
     }
 
@@ -191,6 +208,7 @@ impl BuiltinMimo {
             BuiltinMimo::NearlyIndependent => WithFrfUpdate::<NearlyIndependentLaw>::spec(),
             BuiltinMimo::BroydenCongruence => WithFrfUpdate::<BroydenCongruenceLaw>::spec(),
             BuiltinMimo::LCurveTikhonov => WithFrfUpdate::<LCurveTikhonovLaw>::spec(),
+            BuiltinMimo::OptimalDiagonal => WithFrfUpdate::<OptimalDiagonalLaw>::spec(),
         }
     }
 
@@ -229,7 +247,30 @@ impl BuiltinMimo {
             BuiltinMimo::LCurveTikhonov => {
                 Box::new(WithFrfUpdate::<LCurveTikhonovLaw>::build(setup, params)?)
             }
+            BuiltinMimo::OptimalDiagonal => {
+                Box::new(WithFrfUpdate::<OptimalDiagonalLaw>::build(setup, params)?)
+            }
         })
+    }
+
+    /// [`Self::build`] for a run that allows `call` for every loop's call and `seed` for the first
+    /// solve. A law that can stop early and still give a sound drive keeps itself inside them; the
+    /// others are the same as without.
+    pub fn build_within(
+        self,
+        setup: &MimoSetup,
+        params: &[(String, ParamVal)],
+        call: Duration,
+        seed: Duration,
+    ) -> Result<Box<dyn MimoControlLaw + Send>, LawError> {
+        match self {
+            BuiltinMimo::OptimalDiagonal => {
+                let (settings, rest) = FrfUpdateSettings::split(params)?;
+                let law = OptimalDiagonalLaw::build(setup, &rest)?.within(call, seed);
+                Ok(Box::new(WithFrfUpdate::new(law, settings)))
+            }
+            other => other.build(setup, params),
+        }
     }
 }
 

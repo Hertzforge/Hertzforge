@@ -445,6 +445,7 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-mimo-min-drive",
     "hertzforge-law-mimo-nearly-independent",
     "hertzforge-law-mimo-open-loop",
+    "hertzforge-law-mimo-optimal-diagonal",
     "hertzforge-law-mimo-pinv",
     "hertzforge-law-mimo-shock-followed",
     "hertzforge-law-mimo-shock-followed-hold",

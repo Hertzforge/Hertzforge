@@ -234,6 +234,8 @@ hertzforge-mimo-random  tests/guards_adversarial.rs            a_badly_indefinit
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_slow_law_misses_three_times_and_the_run_stops_with_the_drive_held  law-guard  a slow multiple-output law stops the run with the drive held
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_trapping_law_is_contained                               law-guard      a trapping multiple-output law is contained
 hertzforge-mimo-random  tests/end_to_end.rs                    a_law_fault_ends_the_run_with_a_controlled_stop           law-guard      a multiple-output law fault ends in a controlled stop
+hertzforge-mimo-laws    tests/optimal_diagonal.rs         stopped_by_the_time_limit_every_line_still_has_a_drive_that_may_be_played law-guard      the optimal diagonal law stopped by its time limit still returns a drive inside its limits
+hertzforge-mimo-laws    src/level_solve.rs                a_solve_stopped_after_any_step_leaves_a_drive_inside_the_limits law-guard      a level solve stopped after any step leaves a drive inside its limits
 hertzforge-sine         tests/law_guards.rs                    a_nan_drive_is_refused_three_times_then_the_run_stops     law-guard      a NaN Sine drive is refused; three stop the run
 hertzforge-sine         tests/law_guards.rs                    a_negative_drive_is_refused_three_times_then_the_run_stops  law-guard    a negative Sine drive is refused
 hertzforge-sine         tests/law_guards.rs                    a_panicking_law_is_caught_per_call                        law-guard      a panicking Sine law is caught on every call

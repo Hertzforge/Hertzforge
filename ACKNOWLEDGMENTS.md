@@ -37,6 +37,10 @@ Hertzforge is written by Brandon Zwink, Kevin Cross and the contributors listed 
   software, Forcefinder, selects its Tikhonov parameter by the L-curve in a MIMO random control
   law, and showed that it was worth trying. The law here was written for Hertzforge and holds no
   code of Forcefinder's.
+- **N. Hunter**, for the optimal diagonal law of MIMO Random: fitting the control autospectra by least
+  squares over the drives that keep a limit on their coherence, and handing what is left to the
+  Broyden congruence law. The law here was written for Hertzforge from a statement of the problem and
+  holds none of N. Hunter's code.
 - **Matt McDowell**, for the idea behind the project tree.
 - **David Soine**, for reading a structure's true deflection under a force, down to its static
   deflection at 0 Hz with the residual flexibility of the modes left out: the idea was his, and

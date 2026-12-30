@@ -117,6 +117,7 @@ fn file_of(law: BuiltinMimo) -> &'static str {
         BuiltinMimo::NearlyIndependent => "hertzforge_law_mimo_nearly_independent",
         BuiltinMimo::BroydenCongruence => "hertzforge_law_mimo_broyden_congruence",
         BuiltinMimo::LCurveTikhonov => "hertzforge_law_mimo_lcurve_tikhonov",
+        BuiltinMimo::OptimalDiagonal => "hertzforge_law_mimo_optimal_diagonal",
     }
 }
 
@@ -241,6 +242,14 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
             ],
             ("coherence_floor", 0.3, 0.303),
         ),
+        BuiltinMimo::OptimalDiagonal => (
+            vec![
+                ("handoff", ParamVal::Toggle(false)),
+                ("drive_price", num(3.0)),
+                ("max_drive_coherence", num(0.8)),
+            ],
+            ("drive_price", 1.0, 1.01),
+        ),
     }
 }
 
@@ -290,6 +299,30 @@ fn every_built_in_law_agrees_native_and_as_a_law_file() {
         }
     }
     println!("worst relative difference, native against law file, every law: {worst:.3e}");
+}
+
+/// Long enough for every range to be handed to the Broyden congruence law, on an estimate far
+/// enough off for that to happen.
+#[test]
+fn the_optimal_diagonal_law_agrees_through_its_handoff() {
+    let law = BuiltinMimo::OptimalDiagonal;
+    let mut s = run_for_parity(23, 6, 4);
+    // One control answers half as strongly as the estimate says.
+    for line in 0..s.setup.lines {
+        for d in 0..4 {
+            s.plant.set(line, 0, d, s.plant.get(line, 0, d) * 0.5);
+        }
+    }
+    let resolved = law.spec().resolve(&[]).expect("valid parameters");
+    let mut native = law.build(&s.setup, &resolved).expect("builds natively");
+    let run = closed_loop(native.as_mut(), &s, 30);
+    assert_eq!(run.scalar(19, "ranges_with_broyden"), 0.0);
+    assert!(run.scalar(30, "ranges_with_broyden") > 0.0);
+    let mut native = law.build(&s.setup, &resolved).expect("builds natively");
+    let mut file = wasm_law(file_of(law), &s.setup, &[]);
+    let p = parity(native.as_mut(), &mut file, &s, 30);
+    println!("{law:?} through its handoff: {p:?}");
+    assert!(p.drive <= PARITY && p.diagnostics <= PARITY, "{p:?}");
 }
 
 #[test]
