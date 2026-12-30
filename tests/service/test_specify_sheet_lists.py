@@ -4,6 +4,7 @@ they stood when it was issued. Every matrix here is simulated."""
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 from issue_checks import accept_no_check
@@ -12,6 +13,7 @@ from hertzforge.core import assumptions, system_data
 from hertzforge.core.derivation import DerivationRecord
 from hertzforge.report import derivation as told
 from hertzforge.report import sheet_lists, system_lines
+from hertzforge.service.ops_specify_issue import of_one_kind
 
 from .specify_clients import Client
 from .specify_states import ask, done, state
@@ -107,6 +109,20 @@ def test_a_sentence_of_several_records_is_one_line_that_counts_them(limited):
     # two that differ in their numbers are one line, with the range of each number
     turned = line_with(lines, 'the three rotations carry')
     assert turned.endswith('Of 2 records: `Table at Box`, `Run 2 at Box`.')
+
+
+def test_findings_of_whole_records_are_counted_with_the_records_on_the_first(limited):
+    p, _name, where = limited
+    listed = next(each for each in ask(p, 'open_findings', derivation=where['derivation']).views
+                  if each.get('title') == 'Open findings')
+    rows = [dict(zip(listed['columns'], row, strict=True)) for row in listed['rows']]
+    turned = [row for row in rows if 'Rotations left out of a single axis' in row['Shown']]
+    assert [row['Of this kind'] for row in turned] == ['2, for Table at Box, Run 2 at Box', '']
+    # and those of the derivation this one rests on, whose words begin with its name
+    below = [SimpleNamespace(stage='reduce', kind='field_share', severity='note', finding=str(k), words=(
+        f'Cruise at Box Derivation: Share of the field the map carries ({name}), at 400 to 1000 Hz: 0.99'))
+        for k, name in enumerate(('Table', 'Run 2'))]
+    assert of_one_kind(below) == {'0': '2, for Table, Run 2'}
 
 
 def of_record(sheet, record, **other):

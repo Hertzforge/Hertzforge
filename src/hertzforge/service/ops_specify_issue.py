@@ -122,7 +122,8 @@ def _cleared(record: DerivationRecord, each: Any) -> str:
 @nothing_changes()
 def of_one_kind(found: Sequence[Any]) -> dict[str, str]:
     """{the first finding of a kind: how many there are and where}, "24 at 4 channels: Drop A
-    event 1 at 1Z+, 2Z+; Drop A event 2 at 1Z+", for each kind open more than once in a stage. The
+    event 1 at 1Z+, 2Z+; Drop A event 2 at 1Z+", for each kind open more than once in a stage, or
+    "3, for Flight 1, Flight 2, Flight 3" where each is of a whole record. The
     findings stay one a channel, each with its own size and its own acceptance; a list of them is
     read by its kinds."""
     kinds: dict[tuple, list[Any]] = {}
@@ -136,6 +137,9 @@ def of_one_kind(found: Sequence[Any]) -> dict[str, str]:
             where = _WHERE.match(each.words)
             record, _comma, channel = (where['where'] if where else '').rpartition(', ')
             at.setdefault(record, []).append(channel)
+        places = list(dict.fromkeys(name for names in at.values() for name in names))
+        if len(held) > 1 and set(at) == {''} and all(places):     # a record each, and no channel
+            out[held[0].finding] = f'{len(held)}, for {", ".join(places)}'
         if len(held) < 2 or not all(at):
             continue
         channels = {each for names in at.values() for each in names}
@@ -144,8 +148,9 @@ def of_one_kind(found: Sequence[Any]) -> dict[str, str]:
     return out
 
 
-#: where a finding is, in its words: "Skew (run 2, 1Z+): ..."
-_WHERE = re.compile(r'[^(:]*\((?P<where>.+?)\)(?::|$)')
+#: where a finding is, in its words: "Skew (run 2, 1Z+): ...", after the name of its derivation where
+#: this one rests on it
+_WHERE = re.compile(r'(?:[^(:]*: )?[^(:]*\((?P<where>.+?)\)(?::|$|, at )')
 
 
 def list_findings(project: Any, params: dict[str, Any]) -> list[dict]:
