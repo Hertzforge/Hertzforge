@@ -10,6 +10,7 @@
 	 * is shown and nothing is sent until the operator chooses. The File menu saves the table, and
 	 * opens one in place of the draft.
 	 */
+	import SideScroll from './SideScroll.svelte';
 	import type { ChannelRole } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, step, within, type RowSelection } from '$lib/tables/selection';
@@ -229,8 +230,7 @@
 	</datalist>
 
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Channel table" onkeydown={onTableKey}>
+	<SideScroll label="Channel table" onkeydown={onTableKey}>
 		<table class="aq-table" data-testid="channel-table">
 			<thead>
 				<tr>
@@ -377,7 +377,7 @@
 				{/each}
 			</tbody>
 		</table>
-	</div>
+	</SideScroll>
 	{#if sized.length}
 		<p class="aq-muted aq-small foot num" data-testid="channel-count">
 			{rowsWord(onCount)} on of {sized.length}{#if missingCount}; {rowsWord(missingCount)} on hardware the station does not have{/if}

@@ -27,8 +27,7 @@
 	const num = (v: number, unit: string) => (Number.isFinite(v) ? `${formatNumber(v, 4)} ${unit}` : '-');
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="shock-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="shock-summary">
 	<dl>
 		<div><dt>Pulse</dt><dd>{shape}, {num(d.pulse.amplitude_g, 'g')}, {num(d.pulse.duration_ms, 'ms')}, {d.pulse.polarity}</dd></div>
 		<div><dt>Shoulders</dt><dd>{d.pulse.compensation.shape.replaceAll('_', ' ')}, {formatNumber(d.pulse.compensation.pre_frac, 3)} times the duration{d.pulse.compensation.symmetric ? '' : ` before, ${formatNumber(d.pulse.compensation.post_frac, 3)} after`}</dd></div>
@@ -67,20 +66,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

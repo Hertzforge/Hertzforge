@@ -7,6 +7,7 @@
 	 * rigid-body motion is animated from the six degrees of freedom's rms, and their errors are
 	 * listed beside it.
 	 */
+	import Pane from '$lib/shell/pane/Pane.svelte';
 	import type { MimoPageSpec } from '$lib/acquire/display/mimoLayout';
 	import type { ReadingView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
@@ -90,7 +91,8 @@
 		{/if}
 	</div>
 
-	<aside class="list" aria-label={virtual ? 'Degrees of freedom' : 'Controls'}>
+	<Pane id="geometry" label={virtual ? 'Degrees of freedom' : 'Control errors'}>
+	<div class="list">
 		{#if virtual}
 			<label class="motion"><input type="checkbox" checked={s.motion} onchange={(e) => views.patch(page.id, { motion: e.currentTarget.checked })} /> Animate the rigid-body motion</label>
 		{/if}
@@ -122,19 +124,21 @@
 				</tbody>
 			</table>
 		{/if}
-	</aside>
+	</div>
+	</Pane>
 </div>
 
 <style>
 	.geo {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 300px;
+		display: flex;
 		gap: var(--sp-3);
 		height: 100%;
 		min-height: 0;
 	}
 
 	.scene {
+		flex: 1;
+		min-width: 0;
 		min-height: 360px;
 	}
 
@@ -183,12 +187,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-3);
-		min-height: 0;
-		padding: var(--sp-3);
-		overflow-y: auto;
-		background: var(--bg-1);
-		border: 1px solid var(--line-1);
-		border-radius: var(--radius-lg);
+		padding: 0 var(--sp-3) var(--sp-3);
 	}
 
 	.motion {

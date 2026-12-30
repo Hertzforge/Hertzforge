@@ -7,11 +7,10 @@
 	import { counted } from '$lib/viz/format';
 	import { STATE_WORDS } from '../words';
 	import { startHold } from '../setupFlow';
-	import { heldFrom } from '../setupFiles/setupFile';
-	import { knownOrigin } from '../setupFiles/setupOrigin.svelte';
 	import type { MimoSection } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
-	import { missingList, missingWords, summarize } from './summary';
+	import { sectionsOf } from './sections';
+	import { missingList, missingWords } from './summary';
 
 	interface Props {
 		mimo: MimoState;
@@ -19,24 +18,7 @@
 	}
 	let { mimo, onopen }: Props = $props();
 
-	const sections = $derived(
-		summarize({
-			draft: mimo.setup,
-			channels: mimo.channels,
-			space: mimo.space,
-			labels: mimo.labels,
-			ref: mimo.ref && mimo.refKey === mimo.refInputKey ? mimo.ref : null,
-			refBusy: mimo.refBusy,
-			held: mimo.setup.reference.method === 'field' && mimo.openedReference ? heldFrom(knownOrigin(mimo)?.origin) : null,
-			law: mimo.law,
-			lawsLoaded: mimo.laws !== null,
-			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
-			counts: mimo.counts,
-			reasons: mimo.reasons,
-			setupStatus: mimo.setupStatus,
-			model: mimo.model.draft.source === 'model' ? { ready: mimo.model.missing === null || mimo.isLive } : null
-		})
-	);
+	const sections = $derived(sectionsOf(mimo));
 	const missing = $derived(missingList(sections));
 	const warnings = $derived(sections.reduce((n, s) => n + s.warnings, 0));
 	const check = $derived(mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null);
@@ -46,9 +28,9 @@
 	const SHAPE: Record<string, string> = { square: 'Square', more_controls_than_drives: 'More controls than drives', fewer_controls_than_drives: 'Fewer controls than drives' };
 </script>
 
-<aside class="aq-panel summary" aria-labelledby="ms-sum-title" data-testid="mimo-summary">
+<div class="summary" data-testid="mimo-summary">
 	<div class="aq-head">
-		<h2 id="ms-sum-title">Setup</h2>
+		<h2>Setup</h2>
 		<span class="aq-spacer"></span>
 		<span class="check aq-small" aria-live="polite" data-testid="mimo-ready" data-ready={missing.length === 0}>
 			{#if mimo.checking}
@@ -105,14 +87,9 @@
 			The service holds a setup{run?.title ? ` ("${run.title}")` : ''} from another screen or an earlier session. Start runs that one; Apply Setup replaces it with this one.
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
 	.check {
 		display: inline-flex;
 		align-items: center;

@@ -9,6 +9,7 @@
 	import { moduleOf, SPECIFY, workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { fuzzyMatch, highlightRuns, listRank } from './fuzzy';
+	import { PANES, panes, type PaneId } from './pane/panes.svelte';
 	import Icon, { type IconName } from './Icon.svelte';
 
 	interface Props {
@@ -114,6 +115,18 @@
 						} satisfies Command
 					]
 				: []),
+			...([...panes.drawn, 'menu'] as PaneId[]).map((id): Command => {
+				const verb = panes.folded(id) ? 'Open' : 'Fold';
+				return {
+					id: `act:pane-${id}`,
+					group: 'Actions',
+					title: `${verb} ${PANES[id].title}`,
+					subtitle: 'Pane',
+					keywords: 'pane panel hide show collapse expand',
+					icon: 'action',
+					run: () => panes.set(id, verb === 'Fold')
+				};
+			}),
 			...(['system', 'dark', 'light'] as const).map(
 				(t): Command => ({
 					id: `act:theme-${t}`,

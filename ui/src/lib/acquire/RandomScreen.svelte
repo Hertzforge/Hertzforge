@@ -10,7 +10,8 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from './setupFlow';
+	import SummaryPane from './SummaryPane.svelte';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew, standing } from './setupFlow';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import AcquisitionEditor from '$lib/acquire/AcquisitionEditor.svelte';
@@ -111,8 +112,8 @@
 
 	let tablist = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
-	/** The height the section is shown in, which the summary beside it keeps to. */
-	let room = $state(600);
+	/** The width the section and the summary share. */
+	let room = $state(0);
 
 	// Each section opens at its top.
 	$effect(() => {
@@ -226,10 +227,9 @@
 	</button>
 	</div>
 
-	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
-		<!-- the width of the screen: a seed's card holds boxes to type limits in, which a narrow column hides -->
+	<div class="beside" bind:clientWidth={room}>
+	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
 		<div class="files"><SetupFileBar {app} module="random" /></div>
-		<div class="withsum">
 			<div class="stack">
 				{#if acq.tab === 'station'}
 					<ChannelTable {acq} />
@@ -250,10 +250,8 @@
 					</ControlEditor>
 				{/if}
 			</div>
-			<div class="side">
-				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => openAt(id as AcquireTab)} />
-			</div>
-		</div>
+	</div>
+	<SummaryPane {room} stand={standing(tabs, 0, acq.model.missing)}><SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => openAt(id as AcquireTab)} /></SummaryPane>
 	</div>
 
 	<footer class="flowbar" data-testid="setup-footer">
@@ -411,6 +409,7 @@
 		/* holds the hidden labels and boxes inside it, or they stretch the page */
 		position: relative;
 		flex: 1;
+		min-width: 0;
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
@@ -444,24 +443,11 @@
 		margin-bottom: var(--sp-3);
 	}
 
-	.withsum {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 300px;
-		gap: var(--sp-3);
-		align-items: start;
-	}
-
-	/* The summary stays in view while a long section scrolls. */
-	.side {
+	/* the section and, at the right of every one, the summary */
+	.beside {
 		display: flex;
-		flex-direction: column;
-		gap: var(--sp-3);
-		min-width: 0;
-		position: sticky;
-		top: 0;
-		max-height: calc(var(--room) - var(--sp-3));
-		--foot: 0px;
-		overflow-y: auto;
+		flex: 1;
+		min-height: 0;
 	}
 
 	.body:focus {

@@ -9,6 +9,7 @@
 	 * unit changed here is changed in the table, which the setup applies with it, and the File menu
 	 * saves and opens it. The wiring to the hardware is the channel table's, beside it.
 	 */
+	import SideScroll from '../SideScroll.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
 	import type { ChannelRow } from '$lib/protocol/types';
@@ -180,8 +181,7 @@
 	<input type="file" accept=".json,application/json" class="visually-hidden" bind:this={fileInput} onchange={onShakerFile} tabindex="-1" aria-hidden="true" />
 
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
+	<SideScroll label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
 		<table class="aq-table roles" data-testid="mimo-channel-table">
 			<thead>
 				<tr>
@@ -300,7 +300,7 @@
 				{/each}
 			</tbody>
 		</table>
-	</div>
+	</SideScroll>
 	<datalist id="mimo-units">{#each UNIT_CHOICES as u (u)}<option value={u}></option>{/each}</datalist>
 
 	<div class="aq-group mass">

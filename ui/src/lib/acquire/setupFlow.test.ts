@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { runActions, type RunContext } from './actions';
 import { NO_MODEL, StoredModel, type ModelHost } from './model/storedModel.svelte';
-import { appliesFirst, flowNoteOf, opensNew, proceedHold, runHold, startHold, type FlowHost } from './setupFlow';
+import { appliesFirst, flowNoteOf, opensNew, proceedHold, runHold, standing, startHold, type FlowHost } from './setupFlow';
 
 /** The screens with a setup footer of their own; every other test's is on the pulse screen's. */
 const SCREENS = ['RandomScreen.svelte', 'pulse/PulseScreen.svelte'];
@@ -23,6 +23,12 @@ function host(over: Partial<RunContext> = {}, state = 'unconfigured'): FlowHost 
 }
 
 describe('the one state between a setup and its run', () => {
+	it('counts what stands before a run for the strip of a folded summary', () => {
+		expect([standing(TABS, 0, null), standing(wrong(3), 0, null), standing(wrong(3), 0, 'Load the stored model.')]).toEqual([0, 3, 4]);
+		// what the start needs says the missing model itself
+		expect(standing(TABS, 2, 'Load the stored model.')).toBe(2);
+	});
+
 	it('never says nothing is missing beside a section with errors', () => {
 		const h = host();
 		const hold = proceedHold(h, wrong(8), FREE);

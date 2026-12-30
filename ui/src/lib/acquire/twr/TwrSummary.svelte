@@ -25,8 +25,7 @@
 	const playback = $derived(d.run.schedule === 'once' ? 'once' : d.run.schedule === 'loop' ? `${d.run.count} times` : `for ${num(d.run.duration_s, 's')} of section time`);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="twr-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="twr-summary">
 	<dl>
 		<div><dt>Reference</dt><dd>{facts ? `${facts.name}, ${formatNumber(facts.duration_s, 4)} s at ${formatNumber(facts.fs_hz, 6)} Hz` : d.reference.sha256 ? d.reference.name || 'A stored reference' : 'None yet'}</dd></div>
 		<div><dt>Identification</dt><dd data-testid="twr-summary-source">{twr.model.sourceWords}</dd></div>
@@ -67,20 +66,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

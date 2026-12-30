@@ -9,7 +9,8 @@
 	 */
 	import { onMount, type Snippet } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from '../setupFlow';
+	import SummaryPane from '../SummaryPane.svelte';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew, standing } from '../setupFlow';
 	import { acquireTable } from '../store.svelte';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import Findings from '../Findings.svelte';
@@ -33,7 +34,7 @@
 		setup: Snippet<[string]>;
 		/** The setup's summary, beside every section; it opens a section by its id. */
 		summary: Snippet<[(id: string) => void]>;
-		/** The setup file bar, across the whole section above it and the summary, where a seed waiting for an answer has room to be read. */
+		/** The setup file bar, above the section, where a seed waiting for an answer has room to be read. */
 		files?: Snippet;
 		/** The prediction, a step between Setup and Run; absent on a test with none. */
 		predict?: Snippet;
@@ -51,11 +52,13 @@
 		liveNote?: string;
 		/** What the setup lacks before a run beyond its fields (a stored model not loaded); null when nothing. */
 		missing?: string | null;
+		/** How many things stand before a run, where the test counts more than its fields' errors. */
+		stand?: number;
 		/** Proceed to Run's title when it can run. */
 		proceedTitle?: string;
 		abortKeys: string;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, files, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, files, predict, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, stand, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -135,8 +138,8 @@
 
 	let tablist = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
-	/** The height the section is shown in: the notices above it and a second row of tabs take from it. */
-	let room = $state(600);
+	/** The width the section and the summary share. */
+	let room = $state(0);
 
 	// Each section opens at its top.
 	$effect(() => {
@@ -196,16 +199,15 @@
 		</button>
 		</div>
 
-		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
+		<div class="beside" bind:clientWidth={room}>
+		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
 			{#if files}<div class="files">{@render files()}</div>{/if}
-			<div class="withsum">
 				<div class="main">
 					<Findings items={general} testid="setup-findings" />
 					{@render setup(section)}
 				</div>
-				<!-- One column, whatever the summary snippet renders: two grid items wrapped under the section. -->
-				<div class="side">{@render summary(openAt)}</div>
-			</div>
+		</div>
+		<SummaryPane {room} stand={stand ?? standing(tabs, host.startNeeds?.length ?? 0, missing)}>{@render summary(openAt)}</SummaryPane>
 		</div>
 
 		<footer class="flowbar" data-testid="setup-footer">
@@ -349,6 +351,7 @@
 		/* holds the hidden labels and boxes inside it, or they stretch the page */
 		position: relative;
 		flex: 1;
+		min-width: 0;
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
@@ -386,28 +389,15 @@
 		margin-bottom: var(--sp-3);
 	}
 
-	.withsum {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 300px;
-		gap: var(--sp-3);
-		align-items: start;
+	/* the section and, at the right of every one, the summary */
+	.beside {
+		display: flex;
+		flex: 1;
+		min-height: 0;
 	}
 
 	.main {
 		min-width: 0;
-	}
-
-	/* The summary stays in view while a long section scrolls. */
-	.side {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-3);
-		min-width: 0;
-		position: sticky;
-		top: 0;
-		max-height: calc(var(--room) - var(--sp-3));
-		--foot: 0px;
-		overflow-y: auto;
 	}
 
 	.flowbar {
@@ -458,19 +448,6 @@
 		flex: 1;
 		min-height: 0;
 		padding: 6px 6px 4px var(--sp-3);
-	}
-
-	@container workspace (max-width: 1016px) {
-		.withsum {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.side {
-			position: static;
-			max-height: none;
-			/* in one column its scroll is the section's, on whose edge a seed's buttons stand */
-			overflow: visible;
-			--foot: var(--sp-6);
-		}
 	}
 
 	@container workspace (max-width: 676px) {

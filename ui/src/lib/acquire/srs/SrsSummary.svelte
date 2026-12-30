@@ -30,8 +30,7 @@
 	const env = $derived(d.envelope.per_band ? 'A pair for each band' : `Alarm ${formatNumber(d.envelope.alarm_db[0], 3)} under, ${formatNumber(d.envelope.alarm_db[1], 3)} over; abort ${formatNumber(d.envelope.abort_db[0], 3)} under, ${formatNumber(d.envelope.abort_db[1], 3)} over (dB)`);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="srs-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="srs-summary">
 	<dl>
 		<div><dt>Target</dt><dd>{target}</dd></div>
 		<div><dt>Band grid</dt><dd>{grid}</dd></div>
@@ -74,20 +73,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

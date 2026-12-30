@@ -26,8 +26,7 @@
 	const num = (v: number, unit: string, sig = 4) => (Number.isFinite(v) ? `${n(v, sig)} ${unit}` : '-');
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="explorer-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="explorer-summary">
 	<dl>
 		<div><dt>Band</dt><dd>{num(d.band_hz[0], 'Hz')} to {num(d.band_hz[1], 'Hz')}, starting at {num(d.start_hz, 'Hz')}</dd></div>
 		<div><dt>Rate</dt><dd>{d.acquisition.fs_hz === null ? 'Usual (8192 Hz)' : num(d.acquisition.fs_hz, 'Hz', 6)}</dd></div>
@@ -65,20 +64,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(EXPLORER_SECTIONS.map((s) => ({ label: s.label, warnings: explorer.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

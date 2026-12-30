@@ -83,6 +83,9 @@ export function startHold(h: Pick<FlowHost, 'isController' | 'busy' | 'run' | 'a
 /** How many things hold a verb, where the screen lists them. */
 export const heldWords = (n: number, verb = 'Start'): string => `${n} things hold ${verb}, each listed with what to do.`;
 
+/** How many things stand before a run: the errors of every section, and what the start still needs or the setup lacks beside them. */
+export const standing = (tabs: FlowTab[], startNeeds: number, missing: string | null): number => tabs.reduce((n, t) => n + t.errors, 0) + (startNeeds || (missing ? 1 : 0));
+
 /** The setup footer's one line. `missing` is what the setup lacks beyond its fields: a stored model not loaded. */
 export function flowNoteOf(h: FlowHost, tabs: FlowTab[], station: FlowStation | null, hold: string | null, liveNote = 'The run is live; the setup is locked until it ends.', missing: string | null = null): FlowNote {
 	if (h.isLive) return { tone: 'info', text: liveNote };

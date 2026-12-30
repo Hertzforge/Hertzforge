@@ -122,12 +122,13 @@ describe('the seed panel', () => {
 		expect(seed()).not.toMatch(/setup-seed-to-typed|class="actions still/);
 	});
 
-	it('has the width of the screen on every test, over the section and never in the column beside it', () => {
+	it('has the width of the section on every test, over it and never in the summary beside it', () => {
 		const screens = ['mimo/MimoRandom', 'mimomixed/MimoMixed', 'mimoshock/MimoShock', 'mimosine/MimoSine', 'mimotwr/MimoTwr', 'twr/Twr', 'explorer/Explorer', 'playback/Playback', 'recorder/Recorder', 'modal_test/ModalTest', 'modelfinder/ModelFinder', 'mixed/Mixed', 'sine/Sine', 'shock/Shock', 'srs/Srs'];
 		for (const each of screens) expect(read(`${each}Screen.svelte`), each).toMatch(/\{#snippet files\(\)\}\s*<SetupFileBar [^>]*\/>\s*\{\/snippet\}[\s\S]*\n\t\{files\}\n/);
 		const screen = read('RandomScreen.svelte');
 		expect(screen.indexOf('<SetupFileBar')).toBeGreaterThan(-1);
-		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="withsum">'));
+		expect(screen.indexOf('<SetupFileBar')).toBeLessThan(screen.indexOf('<div class="stack">'));
+		for (const file of ['RandomScreen.svelte', 'pulse/PulseScreen.svelte']) expect(read(file).split('<SummaryPane')[1].split('</SummaryPane>')[0], file).not.toMatch(/SetupFileBar|files/);
 	});
 
 	it('gives a number box the room its number takes, so no digit is cut', () => {
@@ -144,9 +145,13 @@ describe('the seed panel', () => {
 	});
 
 	it('leaves the column beside a setup as tall as what is in view', () => {
-		const style = read('pulse/PulseScreen.svelte').split('<style>')[1];
-		expect(rule(style, '.side')).toContain('max-height: calc(var(--room)');
-		expect(style).not.toMatch(/100vh/);
+		// a pane beside the section, each with a scroll of its own, in what the header and the footer leave
+		for (const file of ['RandomScreen.svelte', 'pulse/PulseScreen.svelte']) {
+			const style = read(file).split('<style>')[1];
+			expect(rule(style, '.beside'), file).toMatch(/display: flex;[\s\S]*min-height: 0;/);
+			expect(rule(style, '.body'), file).toContain('overflow-y: auto;');
+			expect(style, file).not.toMatch(/100vh/);
+		}
 	});
 });
 

@@ -32,6 +32,8 @@ export interface PulseScreenHost extends RunBarHost, NoticesHost {
 	readonly fieldWarnings: Record<string, string[]>;
 	/** The setup as text: a refusal of another setup is taken down. */
 	readonly key?: string;
+	/** All that holds Start beside the setup itself, where the test can say it before Start. */
+	readonly startNeeds?: string[];
 }
 
 /** How a quantity is offered as a plot type. */

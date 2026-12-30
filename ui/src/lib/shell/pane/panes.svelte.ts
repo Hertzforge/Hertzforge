@@ -35,7 +35,7 @@ export const PANES = {
 	report: { title: 'Report', side: 'left', size: 316, fluid: 'clamp(240px, 30cqw, 316px)', min: 220, max: 640 },
 	simulation: { title: 'Simulation', side: 'left', size: 300, fluid: 'clamp(220px, 26cqw, 300px)', min: 220, max: 560 },
 	summary: { title: 'Summary', side: 'right', size: 300, min: 240, max: 560 },
-	geometry: { title: 'Controls', side: 'right', size: 300, min: 220, max: 560 },
+	geometry: { title: 'Readings', side: 'right', size: 300, min: 220, max: 560 },
 	agent: { title: 'Agent Activity', side: 'right', size: 320, min: 260, max: 640 },
 	runlog: { title: 'Run Log', side: 'right', size: 560, fluid: 'clamp(380px, 34vw, 560px)', min: 380, max: 1400 },
 	console: { title: 'Console', side: 'bottom', size: 208, min: 96, max: 600, folded: true }
