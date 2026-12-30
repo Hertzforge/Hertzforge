@@ -1747,7 +1747,7 @@ Reference in Table Coordinates takes the rotations.
 
 Response Limits makes an object of its own, with an autospectrum for each point, and its step is part of the
 derivation that is issued. It says whose data the levels are of, and counts one record once, as every limit
-does. No test module holds a ceiling yet, so it is reported after the run: name the object as the profile of a
+does. The specification's sheet has a row for them, with the rms at each point. No test module holds a ceiling yet, so it is reported after the run: name the object as the profile of a
 limit channel in the report's test requirement.
 
 What is open on a record in the system's derivation shows in the component's as it does in any derivation

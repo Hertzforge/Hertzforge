@@ -290,6 +290,34 @@ def events_said(held: Mapping[str, Any]) -> str:
     return said + (f'; {lasting_whole(sum(known))} in all' if len(known) == len(events) > 1 else '')
 
 
+#: the dimension of the rms a step that made response limits kept, by the name it kept it under
+_RMS = {'rms_m_per_s2': 'acceleration', 'rms_m_per_s': 'velocity', 'rms_m': 'displacement',
+        'rms_n': 'force'}
+
+
+def response_limits_said(entries: Entries, made: Mapping[int, Sequence[str]]) -> str:
+    """The limits a derivation made beside its specification, for the row of the one page: the points
+    with a ceiling and those only watched, each with its rms, what the levels are and the object that
+    has them; '' where there are none. `made` is what each step made. A point a later step named again
+    is as that one holds it."""
+    points: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    for each in entries:
+        for dof, of in (each.get('response_limits') or {}).items():
+            points[dof] = each['step'], of
+    if not points:
+        return ''
+    said = []
+    for how, words in (('Ceiling', 'Ceiling'), ('Watched', 'Watched, with no ceiling,')):
+        at = [f'{dof}' + ''.join(f' {shown.held(of[key], dimension)} rms' for key, dimension in _RMS.items()
+                                 if key in of)
+              for dof, (_step, of) in points.items() if of['held'] == how]
+        said += [f'{words} at {", ".join(at)}'] if at else []
+    names = dict.fromkeys(name for step, _of in points.values() for name in made.get(step, ()))
+    rules = dict.fromkeys(str(of['limit']) for _step, of in points.values())
+    return '; '.join([*said, f'{", ".join(map(exactly, names))}, {" or ".join(rules)}',
+                      'no test module holds a ceiling, and it is reported after the run'])
+
+
 def margin_delivered(entries: Entries) -> str:
     """What became of the margin asked for on a reference of several channels, '' where no step
     says or where every channel has it."""

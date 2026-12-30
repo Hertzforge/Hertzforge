@@ -198,6 +198,7 @@ def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motio
     from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
     assert 'easured map, from simulated data, 60 to 1000 Hz' in from_data
     assert '| Expansion allowance | None was added |' in from_data
+    assert f'| Response limits | Ceiling at {results["system"].at_beam[0]} ' in said
     assert 'through a measured map (from simulated data), Lab Run 1 H1 FRFs' in said
     assert f'### {system_lines.OF_AXIS}' not in said            # it is no test along one axis
     assumed = said.split(f'### {sheet_lists.HEADING}')[1]

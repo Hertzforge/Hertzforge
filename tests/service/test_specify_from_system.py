@@ -106,6 +106,32 @@ def test_the_report_gives_the_rms_of_a_response_limit_its_unit(_flown):  # noqa:
     assert ':acceleration' in row.split('|')[3]
 
 
+def test_response_limits_have_a_row_on_the_sheet_and_their_step_is_said_to_have_made_them(_flown):  # noqa: F811
+    p = copy.deepcopy(_flown)
+    (where,) = [{'derivation': name} for name, each in p.items() if type(each).__name__ == 'DerivationRecord'
+                and each.environment == OWN]
+    (first, *more) = [each['object'] for each in p[OWN].event('Cruise')['sources']]
+    read = {'source': first, 'more': '\n'.join(more), **where}
+    (name,) = done(p, 'derive_reference_matrix', **read, **SAME)
+    # at other points each is beside the one before it; at the same point the later one replaces it
+    alone = {'statistic': 'envelope', **where}
+    (gone,) = done(p, 'response_limits', source=first, limited='1Z+', **alone)
+    (ceiling,) = done(p, 'response_limits', **read, limited='1Z+\n2Z+')
+    (watched,) = done(p, 'response_limits', source=more[0], watched='3Z+', **alone)
+    issue(p, name, where)
+    page = told.sheet_report(p, name).blocks[0]['text'].splitlines()
+    (row,) = [line for line in page if line.startswith('| Response limits |')]
+    assert row.count('acceleration}} rms') == 3 and 'no test module holds a ceiling' in row
+    assert row.startswith('| Response limits | Ceiling at 1Z+ ')
+    assert row.index('2Z+') < row.index('; Watched, with no ceiling, at 3Z+ ')
+    assert f'`{ceiling}`, `{watched}`' in row and f'`{gone}`' not in row
+    steps = [line for each in told.specification_blocks(p, name) for line in each.get('text', '').splitlines()
+             if 'Response Limits read' in line]
+    beside = 'A step that made the response limits beside this specification.'
+    assert [beside in line for line in steps] == [False, True, True]
+    assert 'that was done again' in steps[0]
+
+
 def test_each_field_record_is_followed_down_by_name_and_hash(limited):  # noqa: F811
     p, name, where = limited
     issue(p, name, where)

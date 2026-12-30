@@ -1887,15 +1887,22 @@ def _replaced(held: Mapping[str, Any]) -> dict[int, str]:
     steps = sorted((step for steps in held['stages'].values() for step in steps),
                    key=lambda step: step['step'])
     led = {step['step'] for step in _led_to(held)}
+    limited = {each['step']: set(each['response_limits']) for each in held.get('quality', ())
+               if each.get('response_limits')}
     out = {}
     for k, step in enumerate(steps):
         if step['step'] in led:
             continue
+        # limits at other points are beside these, and do not replace them
+        points = limited.get(step['step'], set())
         again = next((each['step'] for each in reversed(steps[k + 1:])
                       if each['operation'] == step['operation']
-                      and (step['made'] or each['read'] == step['read'])), None)
+                      and (step['made'] or each['read'] == step['read'])
+                      and points <= limited.get(each['step'], points)), None)
         if again is not None:
             out[step['step']] = f'that was done again as step {again}'
+        elif points:
+            out[step['step']] = body.MADE_LIMITS
         elif step['made']:
             out[step['step']] = 'this specification does not come from'
     return out
@@ -2498,6 +2505,9 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
         *([('Area added', f'{area}; {kinds.damage_added(held["quality"])}')]
           if (area := kinds.area_added(held['quality'])) else []),
         ('Margin', _margin(held, most)),
+        *([('Response limits', _whole(limits, most))] if (limits := kinds.response_limits_said(
+            held['quality'], {step['step']: step['made'] for steps in held['stages'].values()
+                              for step in steps})) else []),
         ('Duration', _duration(held, most)),
         *([('Events in it', _whole(events, most))] if (events := kinds.events_said(held)) else []),
         ('Sources', _sources(held)),

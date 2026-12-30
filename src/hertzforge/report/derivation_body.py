@@ -744,6 +744,8 @@ def _set_out(step: str, who: str, texts: Sequence[str]) -> list[list[str]]:
 #: where a finding of no step is listed, of those that are not of a source: the last stage by its
 #: check alone, since what a report is of is issued
 _STAGE_SAID = {'check_issue': 'Check'}
+#: what a step is that no level comes from and whose limits the sheet has a row for
+MADE_LIMITS = 'that made the response limits beside this specification'
 
 
 def open_by_severity(findings: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
@@ -769,7 +771,8 @@ def findings_text(held: Mapping[str, Any], replaced: Mapping[int, str],
     groups: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
     for each in held['findings']:
         after = replaced.get(each['step'] or 0)
-        said = f'; of a step {after}, so nothing issued rests on it' \
+        rests = '' if after == MADE_LIMITS else ', so nothing issued rests on it'
+        said = f'; of a step {after}{rests}' \
             if after and each['accepted'] is None and each['in_use'] is None else settled(each)
         if not after and not each.get('at_issue', True) and each['accepted'] is None \
                 and each['in_use'] is None:
