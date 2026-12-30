@@ -74,7 +74,7 @@ def test_the_map_of_one_axis_was_checked_by_the_operation_and_is_near_the_motion
     assert {each['route'] for each in check['bands']} == {'rigid', 'modal', 'measured'}
     # what the model gave there, which the job itself cannot know
     for line, median, worst in example.true_error(session, results):
-        assert abs(median) < 0.5 and abs(worst) < 1.5, line
+        assert abs(median) < 0.3 and abs(worst) < 0.65, line
 
 
 def test_the_allowance_for_the_map_is_a_rung_of_its_own(one_axis):
@@ -150,7 +150,7 @@ def test_six_motions_are_issued_with_the_limits_of_the_response_point(six_motion
 def test_the_mapped_feet_and_beam_are_near_the_motion_there(six_motions):
     example, session, results = six_motions
     for line, median, worst in example.one_axis.true_error(session, results, example.BANDS):
-        assert abs(median) < 0.5 and abs(worst) < 1.0, line
+        assert abs(median) < 0.3 and abs(worst) < 0.65, line
 
 
 def test_the_test_in_six_motions_was_set_beside_the_field_at_the_response_point(six_motions):
@@ -160,6 +160,9 @@ def test_the_test_in_six_motions_was_set_beside_the_field_at_the_response_point(
     # where the feet move as one body the table gives the field's response and what was added to it
     low = [float(row[2]) for row in rows_of if row[1] in ('20 to 40 Hz', '40 to 80 Hz')]
     assert len(low) == 6 and all(0.0 < each < example.MARGIN_DB for each in low)
+    # and where they bend it does not, as the guide says
+    bent = {row[0][-2]: float(row[2]) for row in rows_of if row[1] == '160 to 320 Hz'}
+    assert bent['X'] == pytest.approx(-13, abs=1) and bent['Y'] == pytest.approx(-13, abs=1)
 
 
 def test_the_sheet_and_the_report_of_six_motions_say_what_they_rest_on(six_motions):

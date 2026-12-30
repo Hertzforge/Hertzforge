@@ -2536,6 +2536,29 @@ forces were:
 Every method meets the controls. The pseudo-inverse does it with a drive thousands of times larger than the
 regularized methods need, and still misses a gauge nobody controlled. This is why the preview shows both.
 
+### A Component, from Records of the System It Is On
+
+Two more examples go from records at a system's gauges to the test of a
+component on it, by the steps of [From System Gauges to a Component](#from-system-gauges-to-a-component).
+**All of it is simulated.** The system is the same box, and the component is the beam and brackets on it. There
+are three flights with six triaxial gauges on the box and none at the component, and a lab test of another unit
+with gauges at both, run twice. The flights also push on the box's side walls, and the lab does not. Each
+takes some 13 seconds, prints what it came to, and with `--write some/folder` saves the specification sheet, the
+derivation report and the project (about 190 MB) there.
+
+| Example | What It Shows |
+| --- | --- |
+| `examples/specify_component/derive_one_axis.py` | A map by three routes: a rigid body to 60 Hz, the model's mode shapes to 400 Hz, and the lab test's FRFs above. Its check with the lab's second run, which finds one band past the 3 dB allowed. The test along Z, its profile, an allowance for the map with its basis, the margin and the issue |
+| `examples/specify_component/derive_six_motions.py` | The same flights mapped to the component's feet and to a point on its beam. The six motions of the interface with their coherence, as a table's reference; a ceiling for the point on the beam; and the response the test would give there, beside the field's |
+
+Neither waits for a clean answer. The first adds less than the worst error the check found, in one band at one
+point, and the sheet says so. In the second the feet bend, which no table can make: the analyst accepts the
+rigid fit in words, and the sheet says that the test would leave the beam about 13 dB under the field from 160 to
+320 Hz along X and Y. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
+
+In a made-up job the motion at the component is known, so each example also prints how far the mapped flights are
+from it: within 0.6 dB in every band of the map. A real job has no such figure.
+
 ## Limits and What Has Not Been Verified
 
 **Everything was checked on simulated and synthetic data.** Nothing here has been run on hardware, and no field
