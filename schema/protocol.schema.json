@@ -1025,6 +1025,7 @@
         "title": {"type": "string"},
         "file": {"type": ["string", "null"]},
         "units": {"type": ["string", "null"]},
+        "details": {"$ref": "#/$defs/projectDetails"},
         "modified": {"type": "boolean"},
         "saved_by": {"type": "object", "required": ["agent", "at", "steps"], "additionalProperties": false,
           "properties": {"agent": {"type": "string"}, "at": {"type": "string"}, "steps": {"type": "string"}}},
@@ -1049,7 +1050,39 @@
     },
     "projectNewParams": {
       "type": "object", "additionalProperties": false,
-      "properties": {"title": {"type": "string", "minLength": 1}}
+      "properties": {"title": {"type": "string", "minLength": 1},
+        "details": {"$ref": "#/$defs/projectDetailsGiven"}, "units": {"type": ["string", "null"]},
+        "path": {"type": "string", "minLength": 1}, "folder": {"type": "string", "minLength": 1}}
+    },
+    "projectDetailsGiven": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"article": {"type": "string"}, "part_number": {"type": "string"},
+        "serial_number": {"type": "string"}, "operator": {"type": "string"}, "notes": {"type": "string"}}
+    },
+    "projectDetails": {
+      "type": "object", "additionalProperties": false,
+      "required": ["article", "part_number", "serial_number", "operator", "notes", "article_said"],
+      "properties": {"article": {"type": "string"}, "part_number": {"type": "string"},
+        "serial_number": {"type": "string"}, "operator": {"type": "string"}, "notes": {"type": "string"},
+        "article_said": {"type": "string"}}
+    },
+    "projectSetDetailsParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"details": {"$ref": "#/$defs/projectDetailsGiven"}, "units": {"type": ["string", "null"]}}
+    },
+    "projectDescribeParams": {
+      "type": "object", "required": ["paths"], "additionalProperties": false,
+      "properties": {"paths": {"type": "array", "maxItems": 100, "items": {"type": "string", "minLength": 1}}}
+    },
+    "projectDescribeResult": {
+      "type": "object", "required": ["files"], "additionalProperties": false,
+      "properties": {"files": {"type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "exists", "title", "changed_unix", "size", "tests", "runs", "problem"],
+        "properties": {"path": {"type": "string"}, "exists": {"type": "boolean"},
+          "title": {"type": ["string", "null"]}, "changed_unix": {"type": ["number", "null"]},
+          "size": {"type": ["integer", "null"]}, "tests": {"type": ["integer", "null"]},
+          "runs": {"type": ["integer", "null"]}, "problem": {"type": "string"}}}}}
     },
     "projectOpenParams": {
       "type": "object", "required": ["path"], "additionalProperties": false,

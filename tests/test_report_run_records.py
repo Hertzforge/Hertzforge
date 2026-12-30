@@ -255,7 +255,7 @@ def test_the_mimo_shock_template_says_what_waits_for_its_record(projects):
                for b in blocks)
     # an empty project keeps the outline
     outline = TEMPLATE_BUILDERS['mimo_shock']({}, None)
-    assert any('{{@basis:RunRecord.run_operator}}' in b.get('text', '')
+    assert any('{{@basis:RunRecord.known_operator}}' in b.get('text', '')
                for b in outline.blocks)
 
 

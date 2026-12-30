@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import numpy as np
 
 from .core import made_from as origins_of
+from .core import project_details
 from .core.article_model import ArticleModel
 from .core.band_cover import MEAN_SQUARE as _FIELD_BAND_RULE
 from .core.calibration import CalibrationCheck
@@ -679,6 +680,8 @@ class Project(dict):
             nothing else is named.
         name: The project's name, used as the title of a saved `.hforge`
             and of a rendered report.
+        details: The test article, the operator and the notes, each only
+            where one was given (`set_details`).
     """
 
     if TYPE_CHECKING:
@@ -754,7 +757,8 @@ class Project(dict):
                  data_index: DataIndex | Iterable[Mapping[str, Any]]
                  | None = None,
                  projections: Iterable[Mapping[str, Any]] | None = None,
-                 made_from: Mapping[str, list[dict[str, Any]]] | None = None
+                 made_from: Mapping[str, list[dict[str, Any]]] | None = None,
+                 details: Mapping[str, Any] | None = None
                  ) -> None:
         super().__init__(objects or {})
         self.name: str = str(name)
@@ -843,6 +847,11 @@ class Project(dict):
         #: the unit system the project was shown in when it was last saved, by name (`shown_in`);
         #: None when not known. The values are SI whatever it says
         self.display_units: str | None = None
+        #: the test article, the operator and the notes, by the names `core.project_details`
+        #: gives them, each only where a person said it (`set_details`). One a later build
+        #: wrote in the file is kept with them
+        self.details: dict[str, Any] = {name: value for name, value in dict(details or {}).items()
+                                        if value}
         #: what each file was agreed not to hold (`left_out_of`), by path: not asked twice
         self.agreed_left_out: dict[str, list[str]] = {}
         #: this sitting's acts, each a runnable line of Python — what
@@ -870,6 +879,10 @@ class Project(dict):
         head = f'Project: {self.name}'
         if self.project_type:
             head += f'  [{self.project_type}]'
+        article = project_details.article_said(self.details)
+        said = [f'  {title}: {words}' for title, words in (
+            ('Test article', article), ('Operator', self.details.get('operator'))) if words]
+        head = '\n'.join([head, *said])
         if not self:
             return head + '\n  (empty)'
         width = max(len(name) for name in self)
@@ -1223,6 +1236,7 @@ class Project(dict):
             if was_empty:
                 self.name = result.name or self.name
                 self.display_units = result.display_units
+                self.details = self.details or dict(result.details)
                 self.project_type = result.project_type
                 if result.active_geometry in mapping:
                     self.active_geometry = mapping[result.active_geometry]
@@ -9679,6 +9693,51 @@ class Project(dict):
         name = system.decode('utf-8', 'replace') if isinstance(system, bytes) else system
         self.display_units = name if isinstance(name, str) and name in SYSTEMS else None
 
+    def set_details(self, *, article: str | None = None, part_number: str | None = None,
+                    serial_number: str | None = None, operator: str | None = None,
+                    notes: str | None = None, display_units: str | None = None) -> None:
+        """Say what the project is of: the article under test, who runs the
+        test, notes, and the unit system to show it in.
+
+        All of it is optional. A report of a run gives the article and the
+        operator from here where the run's own record says neither, and says
+        that it did.
+
+        Parameters
+        ----------
+        article, part_number, serial_number : str, optional
+            The test article, by name, part number and serial number.
+        operator : str, optional
+            Who runs the test.
+        notes : str, optional
+            Anything else worth keeping with the project.
+        display_units : str, optional
+            The unit system's name, as `hertzforge.units.SYSTEMS` lists it.
+
+            Each one left out stays as it is, and '' clears it.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            For a unit system there is none of. Nothing is changed.
+        """
+        from .units import SYSTEMS
+
+        given = {name: value for name, value in (
+            ('article', article), ('part_number', part_number), ('serial_number', serial_number),
+            ('operator', operator), ('notes', notes)) if value is not None}
+        if display_units and display_units not in SYSTEMS:
+            raise ValueError(f'there is no unit system {display_units!r}: they are '
+                             f'{", ".join(SYSTEMS)}')
+        said = project_details.checked(given)
+        self.details = {name: value for name, value in {**self.details, **said}.items() if value}
+        if display_units is not None:
+            self.shown_in(display_units or None)
+
     def left_out_of(self, path: str | os.PathLike) -> list[str]:
         """What the project holds that a file at `path` would not, in
         words: a `.mat` or an ESCDF file has no place for the data index,
@@ -14118,7 +14177,8 @@ class Project(dict):
                   provenance=self.provenance, projections=self.projection_records(),
                   data_index=self.data_index.records(), compress=compress,
                   references={**kept, **self.unresolved}, before=before,
-                  display_units=self.display_units, made_from=self.made_from)
+                  display_units=self.display_units, made_from=self.made_from,
+                  details=self.details)
 
     def _say(self, notes: Sequence[str]) -> None:
         """Say what opening or saving a file found beside it: a warning in a
@@ -15063,6 +15123,7 @@ def _solids_take_a_material_alone(geometry: Geometry, groups: Sequence[int]) -> 
 
 
 _JOURNALED_VERBS = (
+    'set_details',
     'add', 'import_file', 'remove', 'rename', 'rename_dof', 'link', 'unlink',
     'name_object_group',
     'place', 'set_role', 'set_basis', 'merge', 'set_channel_role',

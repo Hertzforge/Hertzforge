@@ -32,6 +32,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from hertzforge.core import project_details
 from hertzforge.core.ranges import low_to_high
 
 from . import display_units
@@ -67,8 +68,8 @@ def _is_data(obj: Any) -> bool:
 
 
 #: what a run record shows of its run, by the names its report reads (`report.run_records`)
-RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'run_operator'),
-             ('Article', 'article'), ('Specification', 'specification'), ('Started', 'run_start'),
+RUN_FACTS = (('Test', 'test'), ('Run', 'run_id'), ('Source', 'source'), ('Operator', 'known_operator'),
+             ('Article', 'known_article'), ('Specification', 'specification'), ('Started', 'run_start'),
              ('Levels', 'run_level_times'), ('At full level', 'run_full_level'), ('Outcome', 'outcome'), ('Against its tolerances', 'run_judgment'),
              ('What the record lacked', 'missing'))
 
@@ -683,10 +684,11 @@ def _alone(project: Any, name: str, picks: list[int],
     if isinstance(obj, RunRecord):
         from hertzforge.report.run_records import field_value
 
-        return [v.reading(name, [
-            v.row(label, field_value(obj, field) or '', None,
-                  'warn' if field == 'outcome' and obj.outcome != 'completed' else 'info')
-            for label, field in RUN_FACTS])], []
+        with project_details.reading(project.details):
+            return [v.reading(name, [
+                v.row(label, field_value(obj, field) or '', None,
+                      'warn' if field == 'outcome' and obj.outcome != 'completed' else 'info')
+                for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
     if isinstance(obj, TestSetup):

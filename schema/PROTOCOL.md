@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.6` and the analysis service `2.1`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `2.2`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -257,6 +257,8 @@ The analysis service's `2.0` added the operation `project.align_layout` and took
 `seen`, `handle` and `slide_by`. An `op.run` that names one of them is refused. Infer Geometry reads the
 signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes. Its
 `2.1` added the optional member `limit_side` to a curve of a `spectrum` view.
+Its `2.2` added `project.set_details` and `project.describe`, the optional params `details`, `units`, `path` and
+`folder` of `project.new`, and `details` in a project's summary ("Project Details").
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1151,7 +1153,9 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `op.run` | `{"op","params":{...},"preview"?,"span"?,"derivation"?,"preselected"?,"ask_replace"?}` | `{"views":[view...],"project"}`; `preselected` lists the params sent whose values the form filled in and nobody touched, which a derivation records as the program's choice and not the person's (an agent's request is its own choice whatever it lists); `derivation` is `{"built_for","open"}`, the derivation a form was filled in for and the one on screen, and an operation whose form is of another one is refused; with `ask_replace` true, an operation that would do a step of the derivation again and take its place changes nothing and is refused with the reason `replaces_step` and the question as its message (`detail` is `{"step","operation","title","reads"}`): ask it, and send the request again without `ask_replace` for yes |
 | `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept. The project of a connection that broke off is kept for 10 minutes, and of a page that went away (close code 1001: a reload, or a closed tab) for 1 minute; a page keeps its session across a reload. Its recovery copy is offered to every other page meanwhile (`project.recovery`), and one that takes it or discards it ends the wait |
 | `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
-| `project.new` | `{"title"?}` | `{"project"}` |
+| `project.new` | `{"title"?,"details"?,"units"?,"path"?,"folder"?}` | `{"project"}`: with `path` or `folder` its file is written at once (Project Details below) |
+| `project.set_details` | `{"details"?,"units"?}` | `{"project"}`: what the project says of its article and its operator (Project Details below) |
+| `project.describe` | `{"paths"}` | `{"files":[{"path","exists","title","changed_unix","size","tests","runs","problem"}...]}`: what each file of a list of recent projects is, read without loading it (Project Details below) |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project","notes"?,"recovery"?}`, `recovery` the copies of work on that file not saved, as `project.recovery` gives them |
 | `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, from the moment it did, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
 | `project.recover` | `{"id","action"}` | `{"project"}`: `restore` opens the copy, modified and bound to the file it is of, and what a person did in an agent's copy waits to be confirmed; `discard` removes it |
@@ -1904,7 +1908,7 @@ connection that saves it, and its summary says it as `units`, null when no save 
 project asks for that system (`units.system`), so it comes back as it was shown. An agent's save changes it
 only where there is none. `project.open` and `project.save` answer `notes`, in words, when they found and
 removed what an earlier save, stopped before the end, had left beside the file. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
-empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
+empty one; it takes an optional `title` and defaults it to "Project" (Project Details below has the rest). `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that
 index, from 0), and the report blocks that show it follow. With `group`, `solid` or `mate`, it renames one element group, solid or set of mated surfaces of a geometry instead, by its id, and with `mode` it writes the description of one mode of a shape set, numbered from 1. `project.remove` takes `names`, a list,
@@ -1917,6 +1921,30 @@ nothing else names one. `project.duplicate` adds a copy of each object in `names
 its source, in place and under its own name; an empty list refreshes every stale object, sources
 first. Each answers with the project. A `.png`, `.jpg` or `.jpeg` path is a photo: it is added to the project's Photos object,
 made on first use, and `added` names that object.
+
+#### Project Details
+
+A project says what it is of, all of it optional. Its summary carries `details`, every member a string,
+'' where nobody said: `article`, `part_number`, `serial_number`, `operator`, `notes`, and `article_said`,
+the article on one line as a test's record takes it ("Bracket, part number 123-4, serial number 007").
+A shell fills the article and the operator of a new test from it where its form has none; a report gives
+them where the run's own record says neither, and says they are the project's. A run's record, or an entry
+of a report, always wins. An issued report keeps the ones it was issued with.
+
+`project.new` takes `details` (any of the first five) and `units`, the name of a unit system. With `path`,
+a file on the service's machine, or `folder`, where a file named for the title goes, the project is written
+at once and that is its file. The folder is made where there is none. A file already there is refused with
+`reason` `file_exists` and `detail` `{"path"}`; a place that cannot be written is refused in words. Either
+way nothing is written, no folder is left made, and the project that was open stays open. An agent needs
+Prepare for a `project.new` that writes a file, and Plan for one that does not.
+
+`project.set_details` changes them: one left out stays, '' clears it. The project is then modified.
+
+`project.describe` takes at most 100 `paths` and answers one entry for each, in order. `exists` is false for a file
+that is not there, with the rest null and `problem` in words. `title` and `runs`, the number of run
+records, are read beside the objects, none of which is loaded; `tests` is null where the file does not say.
+A `.mat` or ESCDF file, which would have to be read to say, has null for all three. A file that cannot be
+read has why in `problem`. It is answered beside whatever is running, as `project.actions` is.
 
 Units a file did not state are declared by channel, not by record. `project.units` gives an object's tables: a geometry's one row (`side`
 `object`, key `length`), a shape set's (key `mass`), and a data object's channels, one row per

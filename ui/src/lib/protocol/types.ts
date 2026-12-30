@@ -993,12 +993,39 @@ export interface RunDeletePlan {
 	deleted: boolean;
 }
 
+/** What a project says it is of (`project.new`, `project.set_details`), each '' where nobody said. */
+export interface ProjectDetails {
+	article: string;
+	part_number: string;
+	serial_number: string;
+	operator: string;
+	notes: string;
+	/** The article on one line, as a test's record takes it. */
+	article_said: string;
+}
+
+/** One file of `project.describe`'s answer: what a recent project is, read without loading it. */
+export interface DescribedFile {
+	path: string;
+	exists: boolean;
+	title: string | null;
+	changed_unix: number | null;
+	size: number | null;
+	/** Null where the file does not say. */
+	tests: number | null;
+	runs: number | null;
+	/** Why it cannot be opened, in words; '' where nothing is wrong. */
+	problem: string;
+}
+
 /** The connection's own project, as `project.*` and project operations return it. */
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
 	/** The unit system the project was saved in, where its file says. */
 	units?: string | null;
+	/** What the project says of its article and its operator, '' where nobody said. */
+	details?: ProjectDetails;
 	modified: boolean;
 	objects: ProjectObject[];
 	/** Who saved the file last, where that was an agent: when, and which steps of its derivations are the agent's own, in words. */

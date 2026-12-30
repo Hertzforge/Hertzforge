@@ -153,6 +153,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
     whether its units are declared, the groups it is in, the core verbs
     that apply to it, the analysis settings it carries, and why it is
     stale when its source's settings changed after it was computed."""
+    from . import project_files  # it reads this module
+
     project = state.project
     labels = [group.get('role') or group.get('name') or f'Group {k + 1}'
               for k, group in enumerate(project.object_groups)]
@@ -234,7 +236,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
            'links': [{'members': [m for m in group['members'] if m in project],
                       'role': group.get('role'), 'name': group.get('name') or ''}
                      for group in project.object_groups
-                     if any(m in project for m in group['members'])]}
+                     if any(m in project for m in group['members'])],
+           'details': project_files.details_of(project)}
     if state.saved_by is not None and state.saved_by['agent']:
         at = str(state.saved_by['at'])
         out['saved_by'] = {'agent': state.saved_by['agent'], 'steps': state.saved_by['steps'],

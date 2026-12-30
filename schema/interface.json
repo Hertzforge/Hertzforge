@@ -7809,7 +7809,7 @@
     ]
   },
   "analysis": {
-    "interface": "2.1",
+    "interface": "2.2",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -12900,6 +12900,14 @@
         ]
       },
       {
+        "name": "project.describe",
+        "min_level": 0,
+        "params": "`{\"paths\"}`",
+        "names": [
+          "paths"
+        ]
+      },
+      {
         "name": "project.drag_out",
         "min_level": 2,
         "params": "`{\"project\":true}` or `{\"names\"}`",
@@ -13018,9 +13026,13 @@
       {
         "name": "project.new",
         "min_level": 1,
-        "params": "`{\"title\"?}`",
+        "params": "`{\"title\"?,\"details\"?,\"units\"?,\"path\"?,\"folder\"?}`",
         "names": [
-          "title"
+          "title",
+          "details",
+          "units",
+          "path",
+          "folder"
         ]
       },
       {
@@ -13162,6 +13174,15 @@
         "params": "`{\"module\"}`",
         "names": [
           "module"
+        ]
+      },
+      {
+        "name": "project.set_details",
+        "min_level": 1,
+        "params": "`{\"details\"?,\"units\"?}`",
+        "names": [
+          "details",
+          "units"
         ]
       },
       {

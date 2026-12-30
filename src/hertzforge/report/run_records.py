@@ -11,7 +11,9 @@ test keeps (pulses, plays, control loops, recordings).
 
 `facts` reads those out of one record as `RunFacts`, in words a report
 can print. Nothing is invented: a fact the record does not hold is said
-to be not in the run record, never filled in from elsewhere. A
+to be not in the run record, never filled in from elsewhere without
+saying so: the one place is the project's own details, for the article
+and the operator (`with_the_projects`), and their words say it. A
 simulated run is labeled SIM. `record_of` finds the record a time
 history belongs to, and `field_value` answers the live references a
 report's text makes to a record (`{{@basis:RunRecord.operator}}`), so a
@@ -30,11 +32,12 @@ import datetime as _dt
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from hertzforge.core import project_details
 from hertzforge.core.ranges import low_to_high
 
 #: what a fact the record does not hold reads as
@@ -1016,12 +1019,28 @@ FIELDS = {
     'own_verdict': lambda r, f: _own(r, 'verdict_text'),
     'level_reached': lambda r, f: _own(r, 'level_reached_text'),
     'schedule': lambda r, f: _own(r, 'schedule_text'),
+    # the record's own, else what the project's details say, said to be the project's
+    'known_operator': lambda r, f: _known(f, 'operator') or _anew(r, 'run_operator'),
+    'known_article': lambda r, f: _known(f, 'article') or f.article,
     **{field: lambda r, f, field=field: _anew(r, field) for field in (
         'run_levels', 'run_interruptions', 'run_alarms', 'run_overloads', 'run_counts', 'run_met',
         'run_pulses', 'run_steering', 'run_operator', 'run_start', 'run_level_times',
         'run_full_level', 'run_judgment', 'run_verdict', 'run_standing', 'run_highpass',
         'run_parts', 'run_alarm_list', 'run_pulse_required')},
 }
+
+
+def _known(found: RunFacts, field: str) -> str:
+    """The project's word for a fact the run's record does not hold (`core.project_details`), ''
+    where the record holds it or the project says nothing."""
+    return project_details.instead(field) if getattr(found, field) == NOT_RECORDED else ''
+
+
+def with_the_projects(found: RunFacts) -> RunFacts:
+    """The facts of a run with the article and the operator the project being read gives, where the
+    record holds none."""
+    known = {field: _known(found, field) for field in ('operator', 'article')}
+    return replace(found, **{field: said for field, said in known.items() if said})
 
 
 def _anew(record: Any, field: str) -> str:

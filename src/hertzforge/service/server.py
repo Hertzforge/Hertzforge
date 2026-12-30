@@ -64,6 +64,7 @@ from . import (
     ops_simulate,
     ops_specify_shock,
     ops_specify_tones,
+    project_files,
     projects,
     recovery,
     redo,
@@ -102,6 +103,7 @@ _VOIDS: ContextVar[bool] = ContextVar('request_voids', default=False)
 
 #: what a derivation calls each change of a project no operation makes, where it was made in place
 EDIT_TITLES = {'project.rename': 'Rename', 'project.retitle': 'Rename Project',
+               'project.set_details': 'Project Details',
                'project.remove': 'Remove', 'project.delete_parts': 'Delete Parts',
                'project.activate': 'Activate Geometry', 'project.duplicate': 'Duplicate',
                'project.refresh': 'Refresh', 'project.save_setup': 'Save Setup',
@@ -167,6 +169,8 @@ PROJECT_METHODS += ('project.derivation_status',)
 PROJECT_METHODS += ('project.recovery', 'project.recover')
 # who is at the station
 PROJECT_METHODS += ('project.station',)
+# what the project is of, and what a list of recent files is (`project_files`)
+PROJECT_METHODS += ('project.set_details', 'project.describe')
 
 #: the requests, beside operations, that change what a project holds
 CHANGES = frozenset({*EDIT_TITLES, 'project.import', 'project.define_units', 'report.generate',
@@ -183,7 +187,7 @@ KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'projec
 CHANGES_NOTHING = KEEPS_DRAWINGS | {
     'project.seeds', 'project.seed', 'project.checksums', 'project.derivation_status',
     'project.rests_on', 'project.setups', 'project.open_setup', 'project.channel_table',
-    'project.station', 'files.choose'}
+    'project.station', 'project.describe', 'files.choose'}
 #: the operations that only show where the project stands, asked for after every change
 SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
                    'project.plan_specifications', 'project.compare_revisions'})
@@ -359,6 +363,7 @@ def _whole_preview_copy(project: Any, *names: str) -> Any:
         active_geometry=project.active_geometry,
         object_groups=copy.deepcopy(project.object_groups),
         provenance=copy.deepcopy(project.provenance), made_from=project.made_from,
+        details=project.details,
         projections=[{'first': pair[0], 'second': pair[1], **held}
                      for pair, held in project.projections.items()])
 
@@ -851,6 +856,10 @@ class Connection:
         (`actions`)."""
         if method == 'project.actions':
             return await self.actions(params)
+        if method == 'project.describe':
+            # of files, not of this project, and a drive that does not answer holds up nothing else
+            _only(params, ('paths',), method)
+            return await asyncio.to_thread(project_files.describe, params)
         async with self.project_lock:
             answer = await self._project_request(method, params)
             if method in SUGGESTED_FORMS or method == 'project.derivation_status':
@@ -940,8 +949,9 @@ class Connection:
             self.follows = page
             return {'project': projects.summary(self.project)}
         if method == 'project.new':
-            _only(params, ('title',), method)
-            new = await call(projects.new, params)
+            _only(params, ('title', 'details', 'units', 'path', 'folder'), method)
+            new = await call(acting.running_as, self._asker(), project_files.new, params,
+                             self.page.units)
             if self.agent is None:              # a person's choice throws away what was not saved
                 await call(self.page._aside.drop)
             else:
@@ -1025,6 +1035,7 @@ class Connection:
             return await call(rests_on.answer, self.project, params)
         edits = {'project.rename': (projects.rename, ('name', 'to', 'index', *projects.SUB_ITEMS)),
                  'project.retitle': (projects.retitle, ('title',)),
+                 'project.set_details': (project_files.set_details, ('details', 'units')),
                  'project.remove': (projects.remove, ('names',)),
                  'project.delete_parts': (projects.delete_parts, ('parts',)),
                  'project.activate': (projects.activate, ('geometry',)),

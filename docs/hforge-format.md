@@ -136,6 +136,17 @@ derivation made has one dataset at the root (absent otherwise):
                       true where that derivation was taken out of the
                       project
 
+A project that says what it is of has one dataset at the root (absent
+otherwise):
+
+    details           JSON, one string: {"article", "part_number",
+                      "serial_number", "operator", "notes"}, each a
+                      string and only where one was given. A report of a
+                      run gives the article and the operator from here
+                      where the run's own record says neither, and says
+                      so. A key a reader does not know is kept with the
+                      project and written again
+
 A project whose data index holds anything also has one dataset at the
 root (absent otherwise):
 
