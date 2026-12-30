@@ -9,6 +9,7 @@ import pytest
 from hertzforge.core import mass_loading as ml
 from hertzforge.core.data import HARDWARE, Frf, Psd
 from hertzforge.core.environment import marks_of
+from hertzforge.core.ranges import hertz
 from hertzforge.core.specify_findings import KINDS, severity_of
 
 from .specify_states import RECORD, ask, done, mass, state
@@ -77,6 +78,17 @@ def test_lines_the_weights_do_not_cover_stay_as_measured_and_are_counted(p):
     drop = fell(p)
     assert np.allclose(drop[:, f < 100.0], 20.0 * np.log10(2.0)) and np.allclose(drop[:, f >= 100.0], 0.0)
     assert f'{int((f >= 100.0).sum())} of {f.size} lines' in said.said
+    (one,) = [each for each in found(p['Record'].steps[-1]) if each.kind == KIND]
+    assert f'The correction is of {hertz(f[0], f[f < 100.0][-1])}' in one.details['sheet']
+    assert f'{hertz(f[f >= 100.0][0], f[-1])}, are as they were measured' in one.details['sheet']
+
+
+def test_lines_on_both_sides_of_the_weights_are_said_and_a_whole_correction_says_nothing_of_them():
+    f, by = np.arange(10.0, 60.0, 10.0), np.array([np.nan, 4.0, 4.0, np.nan, np.nan])
+    (said,) = ml.not_covered(f, by, ['A', 'B'])
+    assert '20 to 30 Hz' in said and '3 of 5 lines, 10 Hz, 40 to 50 Hz, are' in said
+    whole = ml.finding('Flight', 'Box', 'A', 'B', 'X', f, np.full(5, 4.0))
+    assert 'as they were measured' not in whole.details['sheet']
 
 
 def test_the_phase_and_coherence_between_points_are_kept(p):

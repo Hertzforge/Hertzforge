@@ -1687,7 +1687,7 @@ before any limit. A limit, an envelope over points and a maximax spectrum are re
 the notches this is about. Data taken with a mass simulator is not corrected: its own load would have to be
 taken out first. There the finding above states the difference, and the work goes on. A line the two do not
 cover stays as measured, and the step counts them. The result is a new object beside the record, marked a
-model's prediction, and the note *Corrected for a load by a model* carries the sentence for the sheet.
+model's prediction, and the note *Corrected for a load by a model* carries the sentence for the sheet, with the band corrected and the lines that were left as measured.
 
 ### A Component's Own Environment
 

@@ -133,6 +133,7 @@ def finding(record: str, called: str, item: str, structure: str, axis: str, freq
     sizes = [f'{verb} by up to {abs(levels[k]):.1f} dB, at {hertz(float(f[k]))}'
              for verb, k, moved in (('lowered', low, levels[low] < 0.0), ('raised', high, levels[high] > 0.0))
              if moved] or ['left as it was']
+    left = not_covered(frequency, by, (item, structure))
     words = (f'{record}, measured with nothing in the place of {called}, was {" and ".join(sizes)}, for the '
              f'load {called} puts on its mount along {axis} ({CLAUSE})')
     return SpecifyFinding.of(
@@ -143,7 +144,7 @@ def finding(record: str, called: str, item: str, structure: str, axis: str, freq
         effect='The levels are a model\'s prediction of what the mount would do with the component on it, '
                'and as good as the two apparent weights.',
         details={'sheet': f'{words}. It is a model\'s prediction, from the apparent weights in {item} and '
-                          f'{structure}.'})
+                          f'{structure}.' + ''.join(f' {each[0].upper()}{each[1:]}.' for each in left)})
 
 
 def corrected(values: np.ndarray, by: np.ndarray) -> np.ndarray:
@@ -153,12 +154,16 @@ def corrected(values: np.ndarray, by: np.ndarray) -> np.ndarray:
 
 
 def not_covered(frequency: np.ndarray, by: np.ndarray, names: Sequence[str]) -> list[str]:
-    """What is said of the lines that no factor is known for."""
+    """What is said of the lines that no factor is known for, and of the band there is one over."""
     lost = ~np.isfinite(by)
-    if not lost.any():
+    if not lost.any() or lost.all():
         return []
-    first, last = (hertz(float(frequency[lost][k])) for k in (0, -1))
-    return [(f'{int(lost.sum())} of {lost.size} lines, from {first} to {last}, are as they were measured: '
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], lost, [False])).astype(int)))
+    spans = [hertz(float(frequency[a])) if b - a == 1 else hertz(float(frequency[a]), float(frequency[b - 1]))
+             for a, b in edges.reshape(-1, 2)]
+    known = frequency[~lost]
+    return [(f'the correction is of {hertz(float(known[0]), float(known[-1]))}, and {int(lost.sum())} of '
+             f'{lost.size} lines, {first_few(spans, "stretches")}, are as they were measured: '
              f'{" and ".join(names)} do not both cover them')]
 
 
