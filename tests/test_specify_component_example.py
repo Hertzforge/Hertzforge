@@ -1,0 +1,130 @@
+"""The two examples of a component's specification derived from records of the system it is on
+(`examples/specify_component`): each runs from end to end, and what an issued record says on the
+sheet and in the report is there. Every record is simulated."""
+
+from __future__ import annotations
+
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+
+from hertzforge.core.data import SIM
+from hertzforge.report import derivation as told
+from hertzforge.report import from_system, sheet_lists, system_lines
+
+FOLDER = Path(__file__).resolve().parents[1] / 'examples' / 'specify_component'
+
+
+@pytest.fixture(scope='module')
+def examples():
+    """The examples' own folder on the path, as Python puts it there when one is run."""
+    sys.path.insert(0, str(FOLDER))
+    yield importlib.import_module
+    sys.path.remove(str(FOLDER))
+
+
+@pytest.fixture(scope='module')
+def one_axis(examples):
+    example = examples('derive_one_axis')
+    return example, *example.derive()
+
+
+def sheet(session, name):
+    return '\n'.join(each.get('text', '') for each in told.sheet_report(session.project, name).blocks)
+
+
+def way(session, name):
+    """The report's section From the System to the Component, of an issued specification."""
+    (said,) = [each['text'] for each in told.specification_blocks(session.project, name)
+               if each.get('text', '').startswith(f'### {from_system.HEADING}')]
+    return said
+
+
+def rows(said, heading):
+    """The rows of the table under a heading, each by the names of its columns."""
+    part = said.split(f'#### {heading}\n')[1].split('\n#### ')[0]
+    lines = [each.strip('| ').split(' | ') for each in part.splitlines() if each.startswith('| ')]
+    return [dict(zip(lines[0], each, strict=True)) for each in lines[2:]]
+
+
+def all_simulated(session):
+    """Every object that has numbers of a record is marked simulated."""
+    marked = {name: each.source for name, each in session.project.items() if hasattr(each, 'ordinate')}
+    assert marked and set(marked.values()) == {SIM}, marked
+
+
+# ---- one axis ------------------------------------------------------------------------------------
+
+
+def test_one_axis_is_issued_from_the_flights_and_every_number_is_marked_simulated(one_axis):
+    example, session, results = one_axis
+    project = session.project
+    assert project[results['derivation']].issued and results['final'].startswith(example.TEST_NAME)
+    all_simulated(session)
+    final = project[results['final']]
+    assert list(final.response_dof) == ['Z+']
+    assert final.abscissa[0] == 20.0 and final.abscissa[-1] == 1000.0
+
+
+def test_the_map_of_one_axis_was_checked_by_the_operation_and_is_near_the_motion_there(one_axis):
+    example, session, results = one_axis
+    (check,) = session.project[example.MAP].checks
+    assert {each['route'] for each in check['bands']} == {'rigid', 'modal', 'measured'}
+    # what the model gave there, which the job itself cannot know
+    for line, median, worst in example.true_error(session, results):
+        assert abs(median) < 0.5 and abs(worst) < 1.5, line
+
+
+def test_the_allowance_for_the_map_is_a_rung_of_its_own(one_axis):
+    _example, session, _results = one_axis
+    ladder = session.table('add_expansion_allowance', 'Ladder of Levels')
+    names = [row[0] for row in ladder]
+    assert names == ['Environment limit', 'Shaped profile', 'After expansion allowance']
+    # 1 dB below 400 Hz and 2 dB above, so the overall level rises by something between
+    assert 1.0 < float(ladder[-1][2]) < 2.0
+
+
+def test_the_sheet_of_one_axis_says_what_it_rests_on(one_axis):
+    example, session, results = one_axis
+    said = sheet(session, results['final'])
+    for heading in (system_lines.HEADING, system_lines.OF_AXIS, sheet_lists.HEADING):
+        assert f'### {heading}' in said
+    from_data = said.split(f'### {system_lines.HEADING}')[1].split('\n### ')[0]
+    assert '3, all simulated' in from_data and 'measured map 400 to 1000 Hz' in from_data
+    assert 'Against `Lab Run 2`, simulated' in from_data and example.BASIS in from_data
+    assumed = said.split(f'### {sheet_lists.HEADING}')[1]
+    assert f'{example.ASSUMED}. Added by `{example.ENGINEER}`' in assumed
+    # the flights had the component, and the lab another unit of it: each record has its own
+    (first,) = [line for line in assumed.splitlines()
+                if line.startswith('- **Known difference.**') and 'Of `Flight 1' in line]
+    assert 'was another unit of the same design, and in Flight 1 Screened CPSDs it was the component ' \
+           'itself.' in first
+
+
+def test_the_report_of_one_axis_has_the_check_and_the_share_from_the_issued_record(one_axis):
+    example, session, results = one_axis
+    said = way(session, results['final'])
+    held = rows(said, 'The Check Against a Lab Test')
+    found = session.project[example.MAP].checks[-1]['bands']
+    assert len(held) == len(found) > 3 and 'which is simulated' in said
+    for row, band in zip(held, found, strict=True):
+        assert float(row['Worst (dB)']) == pytest.approx(band['worst_db'], abs=0.006)
+        assert row['Worst point'] == band['worst_point']
+    # the forces on the walls are none of the lab's, and the share says how much that took away
+    shares = rows(said, 'Share of the Field That the Map Carries')
+    assert [row['Field Record'] for row in shares] == [f'{each} Screened CPSDs' for each in (
+        'Flight 1', 'Flight 2', 'Flight 3')]
+    assert all(0.9 < float(row['Share']) < 1.0 for row in shares)
+    assert '1 dB 20 to 400 Hz, 2 dB 400 to 1000 Hz' in said
+
+
+def test_one_axis_prints_and_writes_what_it_made(one_axis, capsys, tmp_path):
+    example, session, results = one_axis
+    example.printed(session, results)
+    said = capsys.readouterr().out
+    assert said.startswith('Simulated') and 'After expansion allowance' in said
+    pages = example.write(session, results, tmp_path / 'out')
+    assert [each.suffix for each in pages] == ['.html', '.html', '.hforge']
+    assert all(each.stat().st_size for each in pages)
