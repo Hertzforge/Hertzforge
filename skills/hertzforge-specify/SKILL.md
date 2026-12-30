@@ -144,7 +144,9 @@ Call `project.derivation_status` with `{"derivation":"<name>"}` after each stage
   `Inputs changed since issue`: tell the person what `issued.inputs_changed` lists) and the operations
   offered there.
 - `findings`: what is wrong or worth knowing. `severity` `blocks` holds the issue; any other is to
-  be read and told. `effect` says what it does to the result. `clears` says what settles it.
+  be read and told. What Screen Data finds of the data, such as a spike or a level that is not steady, is a
+  `look`: it stops nothing, and the sheet states it, accepted or not. Whether a spike is real is still the
+  person's to say. `effect` says what it does to the result. `clears` says what settles it.
   `can_be_accepted` true means a person may accept it by name instead. Where it is false,
   `why_not_accepted` says why nobody can: a stale step, say, is cleared only by doing it again.
 - `suggestions`: for a form's `param`, a `value` and the `reason` for it. They come from plain rules

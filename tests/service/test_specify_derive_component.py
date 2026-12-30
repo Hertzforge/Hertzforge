@@ -417,7 +417,9 @@ def test_what_an_open_finding_of_a_record_says_shows_in_the_components_derivatio
     assert sources(system, 'Climb')['Raw 2']['mapped']['matrix'] == made
     assert {each.kind for each in theirs} >= {'not_screened', 'few_averages'}
     (shown,) = [each for each in still_open(system, 'Climb') if each.kind == 'input_blocked']
-    assert f'{first}, which made {made}, is itself blocked by 2 findings' in shown.finding
+    assert f'{first}, which made {made}, is itself blocked by 1 finding' in shown.finding
+    few = next(each for each in theirs if each.kind == 'few_averages')
+    assert few.severity == 'look', 'a caution of the data, which blocks neither'
 
 
 # ---- an agent, and what was issued --------------------------------------------------------------

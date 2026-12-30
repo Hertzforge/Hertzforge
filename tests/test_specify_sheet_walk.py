@@ -384,12 +384,13 @@ def test_the_limits_go_by_one_name_on_the_plot_and_in_the_table(controls):
 
 @pytest.mark.parametrize('of', ['compressed', 'uncompressed', 'example_project'])
 def test_one_control_of_a_few_points_has_its_plot_and_its_table(of, request, tmp_path):
-    """On one printed page, with nothing left out."""
+    """On one printed page, with nothing left out, and what a screen found of the data on the next."""
     project = request.getfixturevalue(of)
     blocks = told.derivation_blocks(project)
     after = next(k for k, block in enumerate(blocks)
                  if block.get('text', '').startswith('## Derivation of'))
-    assert [block['kind'] for block in blocks[:after]] == ['text', 'plot', 'text']
+    assert [block['kind'] for block in blocks[:after]] == ['text', 'plot', 'text', 'text']
+    assert blocks[3]['new_page'] and '400 samples with no value' in blocks[3]['text']
     assert blocks[1]['caption'].startswith(f'{blocks[1]["source"]}, revision A')
     assert 'Not here' not in blocks[0]['text']
     note, _blank, heads, *_lines = blocks[2]['text'].splitlines()
@@ -406,19 +407,21 @@ def test_one_control_of_a_few_points_has_its_plot_and_its_table(of, request, tmp
         {'kind': 'text', 'text': 'Before.'}, *blocks[:after],
         {'kind': 'text', 'text': 'After.', 'new_page': True}]))
     with open(printed.export_report_pdf('Sheet', str(tmp_path / 'sheet.pdf')), 'rb') as file:
-        assert pages(file.read()) == 3
+        assert pages(file.read()) == 4, 'before, the sheet, its list, after'
 
 
 @pytest.mark.parametrize('of', ['compressed', 'uncompressed'])
-def test_the_sheet_alone_is_the_sheet_and_one_printed_page(of, request, tmp_path):
+def test_the_sheet_alone_is_one_printed_page_and_the_page_of_what_it_rests_on(of, request, tmp_path):
     project = request.getfixturevalue(of)
     whole = told.derivation_blocks(project)
     end = next(k for k, block in enumerate(whole)
                if block.get('text', '').startswith('## Derivation of'))
     alone = told.sheet_report(project)
     name = project[example.ONE].specification['name']
-    assert alone.blocks == [{key: each for key, each in block.items() if key != 'new_page'}
-                            for block in whole[:end]]
+    *sheet, rests_on = whole[:end]
+    assert rests_on['new_page'] and rests_on['text'].startswith('### Assumptions and Known')
+    assert alone.blocks == [*({key: each for key, each in block.items() if key != 'new_page'}
+                              for block in sheet), rests_on]
     assert alone.title == f'Specification Sheet: {name}, Revision A' and alone.marking == ''
     assert told.sheet_report(project, whole[1]['source']).blocks == alone.blocks
     # its heading is its title, drawn once
@@ -433,8 +436,8 @@ def test_the_sheet_alone_is_the_sheet_and_one_printed_page(of, request, tmp_path
     printed.add('Sheet', alone)
     path = printed.export_report_pdf('Sheet', str(tmp_path / 'sheet.pdf'))
     with open(path, 'rb') as file:
-        assert pages(file.read()) == 1
-    (words,) = said_on_each_page(path)
+        assert pages(file.read()) == 2
+    words, _rests_on = said_on_each_page(path)
     assert words.count('Specification Sheet') == 1 and 'UNCLASSIFIED' not in words
 
 

@@ -1196,6 +1196,8 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                 'near_range', channel, where=(at, at, 's'),
                 size=(100.0 * share, '%', 'of the range at the largest peak'),
                 limit=100.0 * SUSPECT_SHARE,
+                # a peak is what a shock is specified from, so a person settles this one
+                severity='blocks',
                 effect=f'The peak is {100.0 * share:.1f} % of the range, close '
                 'enough that it may have been limited.'))
     known = ('It is under the stated range, so it was cut off ahead of the '

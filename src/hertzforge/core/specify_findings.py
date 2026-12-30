@@ -200,9 +200,20 @@ SEVERITIES: dict[str, str] = {
 TITLE_OF = {('levels_out_of_reach', 'minimum_drive'):
             'Levels no drives can give, by the minimum drive'}
 
+#: what Screen Data finds of the quality of a record. The best estimate the record supports is
+#: derived from it all the same, and the finding is a caution the specification's sheet states
+#: (`core.screen_cautions`). Not among them: a record nobody could read or screen, and a check
+#: that was not made, which are of what is not known of a record
+OF_THE_DATA = frozenset((
+    'gap', 'missing', 'gaps_filled', 'flat', 'empty', 'dead', 'level_outlier', 'clipped',
+    'near_range', 'beyond_range', 'spike', 'offset', 'trend', 'kurtosis', 'unsteady',
+    'noise_floor', 'few_averages', 'losses_follow_level', 'skew', 'drift',
+    'skew_not_determined', 'drift_not_determined'))
+
 #: the kinds whose severity does not follow from who can settle them. A
 #: station that cannot run a specification does not make it wrong
 SEVERITY_OF: dict[str, str] = {
+    **dict.fromkeys(OF_THE_DATA, 'look'),
     'pseudo_velocity': 'note', 'timing_open': 'note',
     # a check before issue against one station (`core.specify_check`)
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',

@@ -90,7 +90,7 @@ def test_an_acceptance_of_what_changed_since_no_longer_holds_and_is_not_counted(
     done(derived, 'bring_up_to_date', **RECORD)
     left = [each.finding for each in found_in(derived) if each.step is not None]
     assert len(left) == 3, left    # what was said of Run 2 was of the data it had
-    # one of them holds an issue, and a person accepts it of what the record is now
+    # a person accepts one of them again, of what the record is now
     done(derived, 'accept_derivation_finding', finding=left[0], by='B. Person', text='Seen again',
          **RECORD)
     text = text_of(derived)
@@ -104,7 +104,7 @@ def test_an_acceptance_of_what_changed_since_no_longer_holds_and_is_not_counted(
 
 def test_a_finding_is_at_the_step_the_app_has_it_at_and_an_acceptance_is_said_once(derived):
     text = text_of(derived)
-    assert '- Step 1, blocks issue: Level not steady' in text
+    assert '- Step 1, needs a look: Level not steady' in text
     assert '| Findings | 4 accepted by a person; 1 open, needs a look: No time on test' in text
     # each is under its finding, so there is no list of some of them
     assert text.count('; accepted by `A. Person`') == 3 and '### Acceptances' not in text

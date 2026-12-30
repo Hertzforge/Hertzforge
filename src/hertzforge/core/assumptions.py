@@ -16,6 +16,7 @@ from typing import Any
 from . import derivation as dv
 from .derivation import DerivationRecord, OpenFinding
 from .derivation_inputs import read_from
+from .specify_findings import OF_THE_DATA
 from .wording import unmarked
 
 #: how a sentence of a known difference may start, which a list that marks it says beside it
@@ -41,13 +42,22 @@ def _found_in(record: DerivationRecord) -> dict[str, list[str]]:
     return out
 
 
+def _screened(record: DerivationRecord, each: OpenFinding) -> list[str]:
+    """The record a finding of a screen is of, which the record itself keeps and no step's quality."""
+    if each.kind not in OF_THE_DATA or each.step is None:
+        return []
+    return max(([entry['name']] for entry in record.steps[each.step]['produced']
+                if entry['name'] in each.sheet), key=lambda name: len(name[0]), default=[])
+
+
 def _own(record: DerivationRecord, standing: Iterable[Standing]) -> list[dict[str, Any]]:
     """The lines of a record's own findings, and after them those added to it."""
     found_in = _found_in(record)
     said = [{'sheet': each.sheet, 'known_difference': each.known_difference, 'kind': each.kind,
              'severity': each.severity, 'finding': str(each.finding),
              'steps': list(each.steps), 'derivation': '',
-             'records': found_in.get(str(each.finding), []), 'accepted': dv.acceptance_kept(given)}
+             'records': found_in.get(str(each.finding)) or _screened(record, each),
+             'accepted': dv.acceptance_kept(given)}
             for each, given in standing if each.sheet]
     return said + [
         {'sheet': each['text'], 'known_difference': each['known_difference'], 'kind': ADDED,
@@ -141,7 +151,8 @@ def once(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 #: a number that stands alone, with its sign: not in a name such as 3646X+
 _NUMBER = r'(?<![\w.,/-])[-+\u2212]?\d[\d,]*(?:\.\d+)?(?:e[-+]?\d+)?(?![\w+]|[.,]\d)'
 #: what a measured figure is followed by
-_UNIT = r'(?= ?(?:percent|dB|degrees|averages|times|g\b|kg\b|s\b))'
+_UNIT = (r'(?= ?(?:percent|dB|degrees|averages|times|spikes|samples|in its highest frame'
+         r'|g\b|kg\b|s\b))')
 #: what may differ between the sentences of two records and still be one thing said: a span of figures,
 #: one figure, or which two axes a figure is between. A frequency may not, since it says where
 _VARIES = re.compile(

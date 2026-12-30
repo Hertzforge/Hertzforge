@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from issue_checks import accept_no_check
 
@@ -596,16 +597,28 @@ def test_nobody_records_by_hand_an_operation_that_records_itself(cruise):
 
 @pytest.fixture
 def ranged():
-    """A record a person screened with a range it goes beyond: a finding that blocks."""
-    p = scr.life({'Flight': scr.flawed()})
+    """A record a person screened, with a channel no check could be made of, a finding that blocks,
+    and with a range it goes beyond, a caution."""
+    p = scr.life({'Flight': unread()})
     scr.run(p, scr.SCREEN, derivation='Record', full_scale=2.0)
     return p
 
 
-def blocking(project, event='Cruise'):
+def unread():
+    """The flawed record, its last channel with a value lost in every second."""
+    held = scr.flawed()
+    held.ordinate[2, ::400] = np.nan
+    return held
+
+
+def standing(project, event='Cruise', severities=('blocks', 'look')):
     record, life = project['Record'], project['Life']
     return {each.finding for each in open_findings(project, record, life, life.event(event))
-            if each.severity == 'blocks' and each.accepts}
+            if each.severity in severities and each.accepts}
+
+
+def blocking(project, event='Cruise'):
+    return standing(project, event, ('blocks',))
 
 
 def again(project, agent=None, **given):
@@ -615,11 +628,12 @@ def again(project, agent=None, **given):
 @pytest.mark.parametrize('given', [{}, {'full_scale': 0.0}, {'full_scale': 1e6},
                                    {'signal': 'shock'}, {'source': 'Flight'}])
 def test_no_agents_re_run_clears_what_a_persons_screen_found(ranged, given):
-    before = blocking(ranged)
-    assert any('beyond the range' in each for each in before)
+    before, all_of = blocking(ranged), standing(ranged)
+    assert any('Check not made' in each for each in before)
+    assert any('beyond the range' in each for each in all_of)
     for _twice in range(2):
         views = again(ranged, 'helper', **given)
-        assert before <= blocking(ranged)
+        assert before <= blocking(ranged) and all_of <= standing(ranged)
     step = ranged['Record'].steps[-1]
     assert step['params']['full_scale'] == 2.0
     assert step['chosen']['full_scale'] == {'by': 'person'}
@@ -631,11 +645,12 @@ def test_no_agents_re_run_clears_what_a_persons_screen_found(ranged, given):
 
 
 def test_a_persons_re_run_keeps_the_range_until_a_person_changes_it(ranged):
-    before = blocking(ranged)
+    before = standing(ranged)
+    assert any('beyond the range' in each for each in before)
     again(ranged)
-    assert blocking(ranged) == before
+    assert standing(ranged) == before
     again(ranged, full_scale=1e6)
-    assert not any('beyond the range' in each for each in blocking(ranged))
+    assert not any('beyond the range' in each for each in standing(ranged))
     assert ranged['Record'].steps[-1]['params']['full_scale'] == 1e6
 
 
@@ -643,11 +658,12 @@ def test_a_persons_re_run_keeps_the_range_until_a_person_changes_it(ranged):
 def test_a_re_run_keeps_what_a_person_decided_and_accepted(ranged, agent):
     scr.act(ranged, 'offset', 'remove_mean')
     scr.act(ranged, 'spike', 'mask')
-    accepted = next(each for each in blocking(ranged) if 'beyond the range' in each)
-    scr.run(ranged, 'project.accept_derivation_finding', finding=accepted, by='A. Person')
-    before, copy = blocking(ranged), content_hash(ranged['Flight Screened'])
+    for said in ('Check not made', 'beyond the range'):
+        accepted = next(each for each in standing(ranged) if said in each)
+        scr.run(ranged, 'project.accept_derivation_finding', finding=accepted, by='A. Person')
+    before, copy = standing(ranged), content_hash(ranged['Flight Screened'])
     again(ranged, agent)
-    assert blocking(ranged) == before
+    assert standing(ranged) == before
     assert content_hash(ranged['Flight Screened']) == copy
     done = ranged['Record'].steps[-2:]
     assert [each['params']['action'] for each in done] == ['remove_mean', 'mask']
@@ -751,9 +767,9 @@ def test_no_route_of_an_agent_clears_a_blocking_finding():
     """Each project that holds findings which block: a hand step like each of its steps, and each
     of its operations run again by an agent with nothing filled in but what it reads."""
     def reduced():
-        p = scr.life({'Flight': scr.flawed()})
+        p = scr.life({'Flight': unread()})
         scr.run(p, scr.SCREEN, derivation='Record', full_scale=2.0)
-        scr.run(p, scr.REDUCE, derivation='Record', spectrum='density')
+        scr.run(p, scr.REDUCE, derivation='Record', spectrum='density', frame_s=0.5)
         return p
 
     def unscreened():

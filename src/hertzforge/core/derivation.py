@@ -47,6 +47,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
@@ -83,7 +84,16 @@ from .person_name import same_name
 from .progress import Cancelled
 from .ranges import digits, lasting
 from .remembered import Remembered
-from .specify_findings import SEVERITIES, FindingName, SpecifyFinding, as_one, key_of, ways_out
+from .screen_cautions import FEWER_PEAKS, PEAKS_PLAYED, cautioned
+from .specify_findings import (
+    SEVERITIES,
+    FindingName,
+    SpecifyFinding,
+    as_one,
+    key_of,
+    severity_of,
+    ways_out,
+)
 from .wording import Needs, at_revision, count_of, unmarked
 
 #: the record's schema
@@ -441,6 +451,8 @@ def _renamed_quality(entry: dict[str, Any], old: str, new: str, known: Collectio
                  'effect': follow(held.get('effect', ''))}
         if (held.get('details') or {}).get('facts'):
             moved['details'] = {**held['details'], 'facts': follow_all(held['details']['facts'])}
+        if (held.get('details') or {}).get('sheet'):
+            moved['details'] = {**moved['details'], 'sheet': follow(held['details']['sheet'])}
         after = SpecifyFinding.from_dict(
             {**moved, 'record_name': moved['record_name'] or follow(entry['record'])})
         entry['findings'][k] = moved
@@ -2072,8 +2084,11 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
     one by name leaves the data as they are, and settles it also where a
     reduction of the record recorded it (`_found_by_steps`). Each is of the
     record as it is, so one accepted is open again once that is another; what
-    was only decided of its findings does not make it another."""
-    from .screen_record import named, screen_of
+    was only decided of its findings does not make it another. One of the
+    quality of the data is a caution with its sentence for the sheet
+    (`core.screen_cautions`), one whose default is in force too: what that
+    took out of the record is to be said."""
+    from .screen_record import in_default, named, screen_of
     from .screen_record import waiting as unsettled
 
     out = []
@@ -2096,11 +2111,12 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
                             f'{proposed}. It is finding {number} of {name}'
                             if proposed and 'name_another_pair' in finding.actions else
                             f'{proposed}, with Apply Action, finding {number} of {name}' if proposed
-                            else f'Look at finding {number} of {name}', True, step=k,
+                            else f'Look at finding {number} of {name}', True,
+                            severity_of(finding.kind, finding.person_only), step=k,
                             of=(read(content_hash(objects[name])),),
                             said=finding.in_words(named(finding, name)), kind=finding.kind,
-                            **_for_sheet(finding))
-                for number, finding, proposed in unsettled(screen)]
+                            **_for_sheet(cautioned(replace(finding, record_name=name))))
+                for number, finding, proposed in (*unsettled(screen), *in_default(screen))]
     return list(dict.fromkeys(out))
 
 
@@ -4805,8 +4821,8 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 if each not in told_already]
     if (event or {}).get('kind') == 'replication' or _replicated(steps, specification):
         # a record played as it was keeps its peaks: the finding is of a Gaussian test
-        out = [each._replace(severity='note', effect='The record is played as it was measured, so '
-                             'its high peaks are in the test.')
+        out = [each._replace(severity='note', effect=PEAKS_PLAYED,
+                             sheet=each.sheet.replace(FEWER_PEAKS, PEAKS_PLAYED))
                if each.kind == 'kurtosis' else each for each in out]
     # what is open in another derivation whose products were read is open here
     from .derivation_inputs import from_inputs

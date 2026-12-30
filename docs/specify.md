@@ -119,7 +119,10 @@ step that says so, a model that was replaced by a later one, an environment or a
 gone, a record that is not what was issued, and a value an agent chose, which is approved instead.
 Open Findings says for each whether it can be accepted, and why where it cannot. What a step found
 that was replaced or done again since is **superseded**: it stays in the record and is listed with the
-step that replaced it, and it neither counts as open nor blocks. **Open Findings**
+step that replaced it, and it neither counts as open nor blocks. What Screen Data finds of a record's own
+data (spikes, a level that is not steady, clipping, lost samples) is a caution: it needs a look, it
+does not block, and the specification sheet says it under *Assumptions and Known Differences*, accepted or
+not. **Open Findings**
 lists all of them, stage by stage. Several findings of one kind are one line, with how many there are
 and at which channels; it opens to each. **Accept All** takes them with one name and one reason, and
 each is recorded.
@@ -295,6 +298,11 @@ and who took it, and the share of the record left valid.
 | Positive and negative spectra apart | 6 dB | This project's own |
 | Share missing in a shock, at most | 5 % | This project's own |
 
+What Screen Data finds of the data is a look, from Lost samples to Drift between channels not determined
+below. The issue goes ahead with *Issue with these open* ticked, and the sheet names the record, the channel and
+what was seen. A record that was not screened, a check that could not be made and times that cannot be read still
+block, and so does what a screen finds of a shock where the table says so.
+
 | Finding | What clears it |
 |---|---|
 | Background not to be relied on | State the background or a threshold in Propose Shocks. It does not block |
@@ -307,7 +315,7 @@ and who took it, and the share of the record left valid.
 | Near the noise floor | The band under the floor is marked not valid |
 | Few averages | Overlapped or shorter frames, or the channel that costs the most left out. Where single samples lost here and there are the cause, the finding says how many frames a straight line across them gives back |
 | Gaps filled with a straight line | A look: screen the record afresh and leave the gaps masked, or a person accepts it. It says what the line did to this record |
-| Losses follow the level | A finding to settle, given once, at Reduce: the loud part was lost, so the spectrum reads low. Leave the record out, or a person accepts it by name. It stays on the sheet |
+| Losses follow the level | A look, given once, at Reduce: the loud part was lost, so the spectrum reads low. Leave the record out, or a person accepts it by name. It stays on the sheet |
 | Skew between channels | Says which channel is late. Aligned by a shared signal, or the cross terms dropped |
 | Drift between channels | The skew changes along the record. Aligning takes out the skew alone, so the cross terms are dropped, or a person accepts it |
 | Skew between channels not determined | A look, on the step that made cross terms with it: neither channel is shifted. Name two recordings of one signal, or a shared event; or drop the cross terms; or a person accepts it |
@@ -331,7 +339,7 @@ and who took it, and the share of the record left valid.
 | Part of the waveform outside what TWR corrects | A look, given when TWR is seeded: the waveform has energy TWR cannot correct at its rate, and the finding says what error that leaves against the draft's gate. Make the reference again with the high-pass and the low-pass the finding names |
 | Record ends while still ringing | The channel is left out for that event, or a person keeps it. A longer record settles it |
 
-![Simulated: the Screen stage after Screen Data, with two findings that block the issue and the actions each allows](screenshots/specify-stage-screen.png)
+![Simulated: the Screen stage after Screen Data, with two findings and the actions each allows](screenshots/specify-stage-screen.png)
 
 **Long records.** A record opened from a file is read a piece at a time, so Screen Data and Reduce Data do not
 need room for all of it. Sixteen channels at 51.2 kHz, simulated, took 1.8 GB to screen and 1.4 GB to reduce for
@@ -2430,9 +2438,9 @@ filled. A negative last column means the frames left out were quieter than the r
 **Combine, Shape and Margin.** The spectra are averaged into 1/6 octave bands (Octave Bands, at
 Reduce), combined and shaped with straight lines. The records reach past the band the test is asked over, so
 Shape Profile is given the band, 20 to 2000 Hz. The last band the records fill whole is centered at 1884 Hz, so
-the level there is held flat to 2000 Hz by choice. The profile covers its limit within the overshoot wanted. Three
+the level there is held flat to 2000 Hz by choice. The profile covers its limit within the overshoot wanted. Four
 findings are left, and none blocks: the end bands left out and the level held past the data, which are there to be
-read, and *Slope steeper than wanted*, which is there to be looked at. A protoflight margin is added and the
+read, and *Missing values* in the second descent and *Slope steeper than wanted*, which are there to be looked at. A protoflight margin is added and the
 revision is issued and run again.
 
 **The steep segments.** Four segments are steeper than 12 dB per octave: the sides of the peaks at 211 and
@@ -2458,7 +2466,7 @@ who accepted it and why.
 | The specification, 20 to 2000 Hz | 1.94 g rms |
 | Steepest segment | -49.2 dB per octave, from 211.3 to 237.1 Hz |
 | Findings accepted by a person, with a reason | 1 |
-| Findings open at the issue | 3 |
+| Findings open at the issue | 4 |
 | Run again | Every step gave what was recorded, to the bit |
 <!-- end of example -->
 

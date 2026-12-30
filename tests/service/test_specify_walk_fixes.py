@@ -22,6 +22,7 @@ from hertzforge.service.protocol import ProtocolError
 
 from . import test_specify_mimo as mimo
 from .test_specify_end_to_end import (
+    RATE,
     WEIGHED,
     Served,
     SyncClient,
@@ -229,7 +230,10 @@ def words(views):
 
 
 def test_what_would_run_names_the_findings_that_then_stop_the_run(walk):
-    walk.open(flights()).begin('random', WEIGHED)
+    unread = flights()                 # with a value lost in every second, no frame can be checked
+    for name in ('Flight 1', 'Flight 2'):
+        unread[name].ordinate[0, ::int(RATE / 2)] = np.nan
+    walk.open(unread).begin('random', WEIGHED)
     told = walk.look('run_all_stages', derivation=walk.record)
     assert not [
         name for name in walk.objects if name.endswith('Screened')], 'nothing was run'
@@ -239,7 +243,7 @@ def test_what_would_run_names_the_findings_that_then_stop_the_run(walk):
         assert [row['Stage'] for row in tables(views)[table]] == ['Screen']
     first, second = tables(told)['Findings that stop it'], tables(done)['Findings that stop it']
     assert first == second and [row['Finding'].split(' (')[0] for row in first] == [
-        'Spikes', 'High kurtosis']
+        'Check not made', 'Check not made']
     assert words(told)['Finding'] == unmarked(first[0]['Finding'])
     assert 'and 1 more' in words(told)['Why'] and 'Open Findings' in words(told)['A person supplies']
 
