@@ -5,8 +5,18 @@
   "test": "3f2a9c1b7e04",
   "record": "Run Record",
   "added": [
-   "Time History",
+   "response_psd",
    "Run Record"
+  ],
+  "left": [
+   {
+    "name": "inputs",
+    "channels": 4,
+    "frames": 92160000,
+    "rate_hz": 25600.0,
+    "seconds": 3600.0,
+    "bytes": 2211840000
+   }
   ],
   "was": "added",
   "moved": false,
@@ -41,8 +51,8 @@
      "groups": []
     },
     {
-     "name": "Time History",
-     "kind": "time_history",
+     "name": "response_psd",
+     "kind": "psd",
      "records": 4,
      "source": "SIM",
      "units_defined": true,
@@ -80,12 +90,23 @@
        "said": "operator stop: the operator pressed Stop.",
        "source": "SIM",
        "started_unix": 1794240000.25,
-       "ended_unix": 1794240060.25,
+       "ended_unix": 1794243600.25,
        "utc_offset_s": -25200,
        "objects": [
-        "Time History",
+        "response_psd",
         "Run Record"
        ],
+       "left": [
+        {
+         "name": "inputs",
+         "channels": 4,
+         "frames": 92160000,
+         "rate_hz": 25600.0,
+         "seconds": 3600.0,
+         "bytes": 2211840000
+        }
+       ],
+       "left_in": "/Users/someone/tests/runs/r-0003",
        "missing": [],
        "run_folder": "/Users/someone/tests/runs/r-0003"
       }

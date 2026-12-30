@@ -49,9 +49,11 @@ def into(project: Any, path: str, notes: list[str] | None = None, **options: Any
 
 
 def run_into(project: Any, path: str, test: str | None, notes: list[str],
-             progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+             progress: Callable[[int, int], None] | None = None,
+             histories: Any = 'auto') -> dict[str, Any]:
     """`Project.add_run`, with who brought what came in recorded, and `notes` as `into` has them."""
-    out = _noted(notes, lambda: project.add_run(path, test=test, progress=progress))
+    out = _noted(notes, lambda: project.add_run(
+        path, test=test, histories=histories, progress=progress))
     marked(project, out['added'], path)
     return out
 

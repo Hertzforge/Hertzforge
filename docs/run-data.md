@@ -39,6 +39,8 @@ runs in time order (`tests` in `docs/hforge-format.md`). `Project.add_run`, or `
 protocol, adds the run of a folder, and the same `run_uid` twice is one run. The test holds names and
 nothing about the run: how it ended, whether it was SIM or HARDWARE and when it ran are read from its run
 record. A setup applied to a test later does not change what its earlier runs say they ran with.
+Long time histories stay in the run folder until they are asked for, and the test says which and where
+(`docs/run-folder.md`, Adding to a project).
 
 `tools/run_data_paths.txt` lists the code that decides what these hold, on the control side and at
 the seam. A change to the analysis side alone is not on it.

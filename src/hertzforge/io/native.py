@@ -273,15 +273,11 @@ def mapped_files() -> list[str]:
 
 def is_run_file(path: str | os.PathLike) -> bool:
     """Whether `path` is a control run's converted project file: the
-    `<run name>.hforge` inside its own run folder, beside the folder's
-    `run.json` (`run_convert.default_output`). Nothing replaces it in
+    `<run name>.hforge` inside its own run folder, or a later one numbered
+    beside it (`run_folder.project_files`). Nothing replaces it in
     place while it is mapped, so it can be mapped on Windows too."""
-    path = os.path.abspath(os.fspath(path))
-    folder = os.path.dirname(path)
-    if os.path.basename(path) != os.path.basename(folder) + SUFFIX:
-        return False
-    from .run_folder import folder_of
-    return folder_of(folder) is not None
+    from .run_folder import MANIFEST, recorded_in
+    return os.path.basename(os.fspath(path)) != MANIFEST and recorded_in(path) is not None
 
 
 class MappedFileError(PermissionError):
@@ -1642,6 +1638,11 @@ class StreamedHistory:
         self.blocks: Callable[[], Iterable[StreamBlock]] = blocks
         self.dtype: np.dtype = np.dtype(dtype)
 
+    @property
+    def stored_bytes(self) -> int:
+        """What its samples and its time axis take in a file."""
+        return self.samples * (8 + self.header.num_records * self.dtype.itemsize)
+
 
 def save_streamed_history(history: StreamedHistory, group: h5py.Group) -> None:
     """Write a `StreamedHistory` into `group` in the layout `save_data`
@@ -2416,32 +2417,69 @@ def _tests_in(f: h5py.File) -> list[dict[str, Any]] | None:
     return json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
 
 
+#: the attribute that marks a file a run folder was converted to, and nobody saved since
+CONVERTED_FROM = 'converted_from'
+
+
+def run_file_says(path: str | os.PathLike) -> tuple[str | None, dict[str, bool]]:
+    """What a run's project file says without an object loaded: the state of the folder it was
+    converted from, None for one a person saved since or an earlier build converted, and the
+    `run_uid` of each run it holds with whether that run had ended."""
+    with open_hdf5(path) as f:
+        mark = f.attrs.get(CONVERTED_FROM)
+        held = [group['run_record'].attrs for group in f.get('objects', {}).values()
+                if group.attrs.get('kind') == 'run_record' and 'run_record' in group]
+        return None if mark is None else str(mark), {
+            str(each.get('run_uid', '')): bool(each.get('complete')) for each in held}
+
+
+#: how many objects `glance` goes through to count the runs among them. A file of more says its
+#: counts itself (`COUNTS`), since each object asked costs near a millisecond
+MOST_GLANCED = 200
+#: the attribute with those counts
+COUNTS = 'counts'
+
+
 def glance(path: str | os.PathLike) -> dict[str, Any]:
     """What a project file says it is, with no object loaded: its `title`
     and how many `runs` (run records) and `tests` it holds. `tests` is None
-    for a file that keeps none, and all are None for one that holds no
-    project, or is of another format, which would have to be read to say.
+    for a file that keeps none, and all are None for one that holds a
+    single object, or is of another format, which would have to be read to
+    say. `runs` is None too for a file of many objects that an earlier build
+    saved, which does not say how many are runs.
 
     Raises
     ------
     ValueError
-        For a damaged file, or one written by a newer Hertzforge.
+        For a damaged file, one written by a newer Hertzforge, or one that
+        Hertzforge did not write.
     """
+    import json
+
     import h5py
 
     out: dict[str, Any] = {'title': None, 'runs': None, 'tests': None}
     if not h5py.is_hdf5(path):
+        if str(path).lower().endswith(SUFFIX):
+            raise ValueError(f'it is not a Hertzforge file, though its name ends in {SUFFIX}')
         return out
     with open_hdf5(path) as f:
         if 'objects' not in f or 'test_name' not in f.attrs:
+            if str(path).lower().endswith(SUFFIX) and not any(kind in f for kind in _LOADERS):
+                raise ValueError('it holds nothing Hertzforge wrote')
             return out
         if int(f.attrs.get(STAMP, 0)) > SCHEMA_VERSION:
             raise ValueError(f'it was written by a newer Hertzforge (schema '
                              f'{int(f.attrs[STAMP])}; this build reads up to {SCHEMA_VERSION})')
-        kinds = [str(group.attrs['kind']) for group in f['objects'].values()]
+        out['title'] = str(f.attrs['test_name'])
+        if COUNTS in f.attrs:
+            return {**out, **json.loads(f.attrs[COUNTS])}
         tests = _tests_in(f)
-        return {'title': str(f.attrs['test_name']), 'runs': kinds.count('run_record'),
-                'tests': None if tests is None else len(tests)}
+        out['tests'] = None if tests is None else len(tests)
+        if len(f['objects']) <= MOST_GLANCED:
+            out['runs'] = sum(str(group.attrs['kind']) == 'run_record'
+                              for group in f['objects'].values())
+        return out
 
 
 def _write_reference(group: h5py.Group, reference: Reference,
@@ -2543,7 +2581,8 @@ def save_test(path: str | os.PathLike, name: str,
               display_units: str | None = None,
               made_from: Mapping[str, Any] | None = None,
               details: Mapping[str, Any] | None = None,
-              tests: Sequence[Mapping[str, Any]] | None = None) -> None:
+              tests: Sequence[Mapping[str, Any]] | None = None,
+              converted_from: str | None = None) -> None:
     """Save a whole test, every named object, to one .hforge file.
 
     Objects go in numbered groups with the name as an attribute, so a
@@ -2569,6 +2608,8 @@ def save_test(path: str | os.PathLike, name: str,
     was shown in when it was saved, to show it in again. `details` is what
     the project says of its article and its operator (`Project.details`),
     and `tests` its tests, each with its runs (`Project.tests`).
+    `converted_from` marks a file a run folder was converted to with the
+    folder's state then.
     """
     import h5py
 
@@ -2577,6 +2618,10 @@ def save_test(path: str | os.PathLike, name: str,
         save_test_into(f, name, objects, active_geometry, project_type,
                        object_groups, provenance, data_index, references, projections,
                        display_units, made_from, details, tests)
+        if converted_from:
+            # what of a run folder the file was converted from (`run_folder.state`). No save of a
+            # project writes it, so a file that has it holds what the conversion wrote
+            f.attrs[CONVERTED_FROM] = converted_from
 
 
 def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
@@ -2651,6 +2696,12 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
     folder = (os.path.dirname(os.path.abspath(f.filename))
               if f.driver != 'core' else '')
     names = [*objects, *(name for name in references if name not in objects)]
+    if len(names) > MOST_GLANCED:
+        # what a list of recent files says of it, which would take seconds to count
+        f.attrs[COUNTS] = json.dumps({
+            'runs': sum((references[each].kind if each in references
+                         else _saver_for(objects[each])[0]) == 'run_record' for each in names),
+            'tests': len(tests) if tests else None})
     for i, obj_name in enumerate(names):
         group = container.create_group(f'{i:04d}')
         group.attrs['name'] = obj_name

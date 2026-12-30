@@ -51,17 +51,23 @@ _STANDS = (Specification, ShockSpecification, TransientSpecification, SineSweepS
 
 #: how a run ended, by its outcome summary's reason
 _BY_REASON = {'completed': 'complete', 'stop': 'stopped', 'abort': 'aborted',
-              'protection': 'aborted', 'safe_stop': 'aborted', 'fault': 'aborted',
+              'protection': 'aborted', 'fault': 'aborted', 'safe_stop': 'stopped_by_service',
               'not_started': 'did_not_start'}
-#: and by its end's own word, for a run that kept no summary
-_BY_OUTCOME = {'completed': 'complete', 'operator_stop': 'stopped', 'stopped': 'stopped',
-               'held': 'stopped', 'aborted': 'aborted', 'law_fault': 'aborted',
-               'run_panicked': 'aborted', 'source_failed': 'aborted', 'reset': 'did_not_start',
-               'cleared': 'did_not_start', 'run_not_started': 'did_not_start'}
+#: and by its end's own word, for a run that kept no summary: as the control service reads them
+_BY_OUTCOME = {
+    'completed': 'complete', 'operator_stop': 'stopped', 'stopped': 'stopped',
+    'safe_stop': 'stopped_by_service',
+    **dict.fromkeys(('operator_abort', 'aborted', 'not_converged', 'held', 'limit_stop',
+                     'sysid_level_unreachable', 'response_abort', 'drive_ceiling',
+                     'input_overload', 'fault', 'law_fault', 'faulted', 'run_panicked',
+                     'write_failed', 'write_behind', 'drive_underrun', 'loop_panicked',
+                     'loop_faulted', 'reader_failed', 'source_failed'), 'aborted'),
+    **dict.fromkeys(('reset', 'cleared', 'start_withdrawn', 'not_started', 'arm_refused',
+                     'run_not_started'), 'did_not_start')}
 
 #: each state a run ends in, as a person reads it
 STATES = {'complete': 'Complete', 'stopped': 'Stopped', 'aborted': 'Aborted',
-          'did_not_end': 'Did Not End', 'did_not_start': 'Did Not Start', 'other': 'Ended'}
+          'stopped_by_service': 'Stopped by the Service', 'did_not_end': 'Did Not End', 'did_not_start': 'Did Not Start', 'other': 'Ended'}
 
 
 def module_name(module: str) -> str:
@@ -77,8 +83,23 @@ def state_of(record: RunRecord) -> str:
     'other', and its own words say it."""
     if record.end is None:
         return 'did_not_end'
+    reason = _reason(record)
+    if reason and reason != 'other':
+        return _BY_REASON.get(reason, 'other')
+    return _BY_OUTCOME.get(record.outcome, 'other')
+
+
+def _reason(record: RunRecord) -> str:
     reason = (record.outcome_summary or {}).get('reason')
-    return _BY_REASON.get(reason) or _BY_OUTCOME.get(record.outcome, 'other')
+    return reason if isinstance(reason, str) else ''
+
+
+def label_of(record: RunRecord) -> str:
+    """How a run ended, as a person reads it: its state's words, or for an end this build has none
+    for, the record's own."""
+    state, reason = state_of(record), _reason(record)
+    own = reason if reason != 'other' and reason else record.outcome
+    return own.replace('_', ' ').title() if state == 'other' and own else STATES[state]
 
 
 def _number(value: Any) -> float | None:
@@ -110,12 +131,18 @@ def _each_name(tests: Iterable[dict[str, Any]], of: Callable[[str], str | None])
     for test in tests:
         for key in ('setup', 'table'):
             test[key] = of(test[key]) if test[key] else None
+        if 'own' in test:
+            test['own'] = [key for key in test['own'] if test[key]]
         kept = []
         for run in test['runs']:
             record = of(run['record'])
             if record:
                 kept.append({**run, 'record': record,
-                             'objects': [new for new in map(of, run['objects']) if new]})
+                             'objects': [new for new in map(of, run['objects']) if new],
+                             **({'origins': {
+                                 key: {**each, 'name': of(each['name']) if each['name'] else None}
+                                 for key, each in run['origins'].items()}}
+                                if 'origins' in run else {})})
         test['runs'] = kept
 
 
@@ -242,11 +269,11 @@ def records_in(project: Mapping[str, Any]) -> list[str]:
 def given_by(project: Any, record: str) -> list[str]:
     """What came into the project with a run, where no test says: what its file is listed to hold,
     else what it is grouped with, where that is this run and no other."""
-    from ..io.native import is_run_file
+    from ..io.run_folder import recorded_in
 
     records, listed = set(records_in(project)), []
     for entry in project.data_index:
-        if entry.path and is_run_file(entry.path):
+        if entry.path and recorded_in(entry.path):
             listed.append(entry.objects)
     groups = [group['members'] for group in project.object_groups]
     others = {name for entry in project.data_index if record not in entry.objects
@@ -307,12 +334,14 @@ def _computed(project: Any, runs: Sequence[dict[str, Any]], others: Collection[s
 
 def all_of(project: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The project's tests, and its runs in none, as they are read: only what the project holds, in
-    time order, each run with what was computed from its data. `kept` is whether the project keeps
-    the test, or it was gathered now from a file saved before."""
+    time order, each run with what was computed from its data and what was `left` in its folder.
+    `kept` is whether the project keeps the test, or it was gathered now from a file saved
+    before."""
     kept = {test['id'] for test in project._tests}
     tests, loose = to_keep(project)
     for test in tests:
         test['kept'] = test['id'] in kept
+        test.pop('own', None)                   # how it is kept, and nothing to read
         for key in ('setup', 'table'):
             test[key] = test[key] if test[key] in project else None
         test['runs'] = sorted((
@@ -322,6 +351,9 @@ def all_of(project: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     runs = [run for test in tests for run in test['runs']] + loose
     for run in runs:
         run['objects'] = list(dict.fromkeys([*run['objects'], run['record']]))
+        run.setdefault('left', [])
+        for key in ('origins', 'state'):        # how it is kept, and nothing to read
+            run.pop(key, None)
     _computed(project, runs, {test[key] for test in tests for key in ('setup', 'table')
                               if test[key]})
     return tests, loose
@@ -379,60 +411,126 @@ def users(tests: Iterable[Mapping[str, Any]], name: str) -> list[str]:
     return [test['id'] for test in tests if name in (test['setup'], test['table'])]
 
 
-def holds(project: Any, test: str) -> tuple[dict[str, Any], list[str], list[str]]:
-    """What goes with a test when it is removed, and what stays since another test uses it: the
-    test, the objects that go, and those that stay."""
+def its_own(project: Any, test: Mapping[str, Any]) -> list[str]:
+    """Which of a test's 'setup' and 'table' are changed in place and go with it: those Apply Setup
+    made for it, that no other test uses. One it was started from is someone else's, and a run's
+    says what the run was made with."""
+    tests, loose = to_keep(project)
+    of_runs = {name for run in (*loose, *(run for each in tests for run in each['runs']))
+               for name in run['objects']}
+    return [key for key in ('setup', 'table') if key in test.get('own', ())
+            and test[key] in project and test[key] not in of_runs
+            and users(tests, test[key]) == [test['id']]]
+
+
+def holds(project: Any, test: str) -> tuple[dict[str, Any], list[str], dict[str, str]]:
+    """What goes with a test when it is removed, and what stays: the test, the objects that go, and
+    those that stay, each with why: 'used', by another test, or 'started', what the test was only
+    started from."""
     tests, _loose = to_keep(project)
     entry = find(tests, test)
     read = find(all_of(project)[0], entry['id'])
-    names = [*filter(None, (entry['setup'], entry['table'])),
-             *(name for run in entry['runs'] for name in (*run['objects'], run['record'])),
-             *(name for run in read['runs'] for name in run['objects'])]
-    stays, goes = [], []
-    for name in dict.fromkeys(names):
-        if name in project or name in project.unresolved:
-            (stays if any(each != entry['id'] for each in users(tests, name)) else goes).append(name)
+    own, stays = its_own(project, entry), {}
+    goes = [entry[key] for key in own]
+    for name in dict.fromkeys(
+            [*(name for run in entry['runs'] for name in (*run['objects'], run['record'])),
+             *(name for run in read['runs'] for name in run['objects'])]):
+        if any(each != entry['id'] for each in users(tests, name)):
+            stays[name] = 'used'
+        elif name in project or name in project.unresolved:
+            goes.append(name)
+    for key in ('setup', 'table'):
+        if entry[key] and entry[key] in project and entry[key] not in goes:
+            stays[entry[key]] = 'used' if users(tests, entry[key]) != [entry['id']] else 'started'
     return entry, goes, stays
 
 
-def removal_said(entry: Mapping[str, Any], goes: Sequence[str], stays: Sequence[str]) -> str:
+def removal_said(entry: Mapping[str, Any], goes: Sequence[str], stays: Mapping[str, str]) -> str:
     """What removing a test does, in the words to ask it with."""
     runs = len(entry['runs'])
     said = [f'{entry["name"]} holds {count_of(runs, "run")}.',
             f'Removing it removes {count_of(len(goes), "object")} from the project.' if goes
             else 'Removing it removes no object from the project.']
-    if stays:
-        said.append(f'{" and ".join(stays)} {"stays" if len(stays) == 1 else "stay"}: another test '
-                    f'uses {"it" if len(stays) == 1 else "them"}.')
+    for why, words in (('used', 'another test uses {}'),
+                       ('started', 'the test was started from {}, and did not make {}')):
+        names = [name for name, reason in stays.items() if reason == why]
+        if names:
+            them = 'it' if len(names) == 1 else 'them'
+            said.append(f'{" and ".join(names)} {"stays" if len(names) == 1 else "stay"}: '
+                        f'{words.format(them, them)}.')
     if runs:
         said.append('The run\'s folder on the disk stays.' if runs == 1
                     else 'The runs\' folders on the disk stay.')
     return ' '.join(said)
 
 
-def has_more(now: Iterable[Any], then: Iterable[Any], record: RunRecord) -> bool:
-    """Whether a run's file holds something the objects it gave before do not: another record, its
-    log apart, or longer histories. One a person removed is not something more."""
-    def samples(objects: Iterable[Any]) -> list[int]:
-        return [obj.stored.shape[-1] for obj in objects if isinstance(obj, TimeHistory)]
+def content(obj: Any) -> str:
+    """A digest of what an object holds, the same before and after a save. A run's record is told
+    without its log, which is given notes long after the run ended."""
+    from .environment import content_hash
 
-    now = list(now)
-    theirs = copy.copy(next(obj for obj in now if isinstance(obj, RunRecord)))
-    theirs.log = record.log
-    new, old = samples(now), samples(then)
-    return theirs != record or len(new) == len(old) and sum(new) > sum(old)
+    if isinstance(obj, RunRecord):
+        obj = copy.copy(obj)
+        obj.log = []
+    return content_hash(obj)
 
 
-def paired(project: Mapping[str, Any], names: Iterable[str], added: Iterable[str]
-           ) -> Iterator[tuple[str | None, str]]:
-    """Each object a file gave now, with the one of its kind that came from the file before, in the
-    order the file has them; None for one that came from none. One of the same name, but for the
-    number that tells the two apart, is the one before any other."""
+def of_the_run(brought: Any, run_uid: str) -> list[str]:
+    """The objects of one run in a project read from the file beside it, which a person may have
+    put more in; [] where it holds no record of that run."""
+    records = [name for name in records_in(brought) if brought[name].run_uid == run_uid]
+    if not records:
+        return []
+    tests, loose = to_keep(brought)
+    run = next(run for run in (*(run for test in tests for run in test['runs']), *loose)
+               if run['record'] == records[0])
+    held = {*run['objects'], records[0]}
+    return [name for name in brought if name in held]
+
+
+def origins_of(project: Any, run: Mapping[str, Any], brought: Mapping[str, Any],
+               waiting: Mapping[str, int], same: bool) -> dict[str, dict[str, Any]]:
+    """What each object of a run is in the run, by its name there: `name`, what the project calls
+    it, None for one a person removed or merged, and `is`, the digest of what came, None where that
+    is not known. As the run kept it, else told by what the objects hold and then by their names:
+    nothing is told by its kind. `same` is whether the project's objects were read from the very
+    file `brought` was, so that one not found in the project was taken out of it."""
+    if 'origins' in run:
+        return copy.deepcopy(dict(run['origins']))
+    mine = {name: project[name] for name in run['objects']
+            if name in project and name not in project.provenance}
+    holds = {content(obj): name for name, obj in reversed(mine.items())} if brought else {}
+    out: dict[str, dict[str, Any]] = {}
+    for name, obj in brought.items():
+        found = holds.get(content(obj))
+        if found is not None and type(mine.get(found)) is type(obj):
+            out[name] = {'name': found, 'is': content(obj)}
+            del mine[found]
+    for name in (*brought, *waiting):
+        there = mine.get(name)
+        if name not in out and there is not None and type(there) is (
+                type(brought[name]) if name in brought else TimeHistory):
+            out[name] = {'name': name, 'is': content(brought[name]) if same else None}
+            del mine[name]
+    return {**out, **({name: {'name': None, 'is': content(obj)} for name, obj in brought.items()
+                       if name not in out} if same else {})}
+
+
+def paired(project: Mapping[str, Any], names: Sequence[str], added: Sequence[str],
+           in_file: Mapping[str, str]) -> Iterator[tuple[str | None, str]]:
+    """Each object a file gave now, with the one that came from the file before that is the same
+    in it, in the order the file has them; None for one that came from none. `in_file` is what each
+    was called in the file, where the index says. One of another name is the one before only where
+    the file gave a single object both times: its kind alone tells nothing."""
+    def called(name: str) -> str:
+        return in_file.get(name) or re.sub(r' \(\d+\)$', '', name)
+
     left = list(names)
     for new in added:
         same = [name for name in left if type(project[name]) is type(project[new])]
-        called = re.sub(r' \(\d+\)$', '', new)
-        old = next((name for name in same if name == called), same[0] if same else None)
+        old = next((name for name in same if called(name) == called(new)), None)
+        if old is None and len(names) == len(added) == 1:
+            old = next(iter(same), None)
         if old is not None:
             left.remove(old)
         yield old, new

@@ -1020,6 +1020,17 @@ export interface ProjectTest {
 	runs: ProjectRun[];
 }
 
+/** A stream whose time histories were left in the run's folder: no object of the project. */
+export interface LeftStream {
+	name: string;
+	channels: number;
+	frames: number;
+	rate_hz: number;
+	seconds: number;
+	/** What bringing it in writes on the disk. */
+	bytes: number;
+}
+
 /** One run of a project, all of it from the run's own record. */
 export interface ProjectRun {
 	/** The run record's object name. */
@@ -1028,8 +1039,15 @@ export interface ProjectRun {
 	run_id: string;
 	title: string;
 	module: string;
-	state: 'complete' | 'stopped' | 'aborted' | 'did_not_end' | 'did_not_start' | 'other';
-	/** `state` in Title Case, and the end in a sentence. */
+	state:
+		| 'complete'
+		| 'stopped'
+		| 'stopped_by_service'
+		| 'aborted'
+		| 'did_not_end'
+		| 'did_not_start'
+		| 'other';
+	/** `state` in Title Case (of `other`, the record's own words), and the end in a sentence. */
 	label: string;
 	said: string;
 	/** Null where the record does not say: never shown as SIM or HARDWARE. */
@@ -1040,6 +1058,10 @@ export interface ProjectRun {
 	utc_offset_s: number | null;
 	/** The run's own objects and what was computed from them, the record among them. */
 	objects: string[];
+	/** The streams left in `left_in`, brought in by `project.add_run` with `histories` 'all'. */
+	left: LeftStream[];
+	/** The run's folder, where `left` has any: it may not be there any more. */
+	left_in?: string;
 	/** What the run's folder lacked, a sentence each. */
 	missing: string[];
 	/** Left out where the folder is not there any more. */
@@ -1052,6 +1074,7 @@ export interface AddedRun {
 	test: string;
 	record: string;
 	added: string[];
+	left: LeftStream[];
 	was: 'added' | 'already' | 'updated';
 	/** It was in the project already, and is now in this test. */
 	moved: boolean;

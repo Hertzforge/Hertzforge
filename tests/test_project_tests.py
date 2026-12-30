@@ -23,6 +23,7 @@ from hertzforge.core.run_record import RunRecord
 from hertzforge.core.test_setup import TestSetup
 from hertzforge.io import native, run_convert
 from hertzforge.io.run_convert import rows_from_channel_table
+from hertzforge.io.tables import channel_table_of_rows
 
 HERE = os.path.dirname(__file__)
 GOLDEN = os.path.join(HERE, '..', 'schema', 'golden', 'runs')
@@ -124,8 +125,10 @@ def test_an_empty_project_stays_the_one_it_was(tmp_path):
 @pytest.mark.parametrize('reason, outcome, state', [
     ('completed', 'ended', 'complete'), ('stop', 'operator_stop', 'stopped'),
     ('abort', 'aborted', 'aborted'), ('protection', 'aborted', 'aborted'),
-    ('safe_stop', 'operator_stop', 'aborted'), ('fault', 'law_fault', 'aborted'),
+    ('safe_stop', 'operator_stop', 'stopped_by_service'), ('fault', 'law_fault', 'aborted'),
     ('not_started', 'reset', 'did_not_start'), ('other', 'ended', 'other'),
+    ('quenched', 'aborted', 'other'), (None, 'safe_stop', 'stopped_by_service'),
+    (None, 'held', 'aborted'), (None, 'limit_stop', 'aborted'), (None, 'arm_refused', 'did_not_start'),
     (None, 'completed', 'complete'), (None, 'operator_stop', 'stopped'),
     (None, 'aborted', 'aborted'), (None, 'cleared', 'did_not_start'), (None, 'a_later_word', 'other')])
 def test_how_a_run_ended_is_what_its_record_says(tmp_path, reason, outcome, state):
@@ -300,21 +303,9 @@ def test_a_run_that_went_on_is_brought_up_to_date_in_place(tmp_path):
     assert project['Accels'].ordinate.shape[-1] == 2 * samples
     assert project.tests[0]['id'] == test and len(project.tests[0]['runs']) == 1
     assert psd in project.stale()                       # and what was made of it says so
-    assert len([entry for entry in project.data_index]) == 1
+    # the file converted before is kept: another project may hold the histories in it
+    assert sorted(entry.name for entry in project.data_index) == ['run (2).hforge', 'run.hforge']
     assert project.add_run(folder)['was'] == 'already'
-
-
-def test_longer_histories_are_something_more_and_a_removed_one_is_not(monkeypatch):
-    def history(samples):
-        return TimeHistory(np.arange(samples, dtype=float), np.zeros((1, samples)), '1X+')
-
-    record = RunRecord({'test': 'random', 'run_uid': 'a'}, {}, {})
-    then = [history(4), record]
-    # a long one is not read whole to count its samples
-    monkeypatch.setattr(TimeHistory, 'ordinate', property(lambda _self: pytest.fail('read')))
-    assert project_tests.has_more([history(8), record], then, record)
-    assert not project_tests.has_more([history(4), record], then, record)
-    assert not project_tests.has_more([history(4), history(4), record], then, record)
 
 
 def test_an_entry_the_log_got_after_the_end_is_brought_in(tmp_path):
@@ -511,6 +502,66 @@ def test_a_setup_two_tests_use_is_not_changed_for_one_of_them(bench):
     first, second = bench.tests
     assert (first['setup'], second['setup']) == ('Random Setup', 'Axis Y Setup')
     assert 'df_hz' not in bench['Random Setup'].config
+
+
+@pytest.mark.parametrize('started', ['told', 'gathered'])
+def test_what_a_test_was_started_from_is_copied_at_the_first_apply(tmp_path, started):
+    folder = golden(tmp_path)
+    project = Project('Bench')
+    project.add('Master Setup', setup_of(folder))
+    project.add('Master Table', channel_table_of_rows(_read(
+        os.path.join(folder, 'table.json'))['rows']))
+    if started == 'told':
+        project.new_test('random', setup='Master Setup', table='Master Table')
+    else:                                   # an older file: the run says which setup it ran
+        project.add_run(folder)
+        project._tests = []
+    test, = project.tests
+    assert test['setup'] == 'Master Setup' and 'own' not in test
+    masters = {name: project_tests.content(project[name]) for name in ('Master Setup', 'Master Table')}
+    # the same setup is a copy too: what is changed next is the test's
+    for step in (None, 7.0, 8.0):
+        setup = TestSetup.from_dict(project['Master Setup'].as_dict())
+        if step:
+            setup.config['df_hz'] = step
+        project.apply_setup(setup, test['id'], channels=_read(
+            os.path.join(folder, 'table.json'))['rows'])
+        now, = project.tests
+        assert (now['setup'], now['table']) == (
+            f'{test["name"]} Setup', f'{test["name"]} Channel Table')
+        assert {name: project_tests.content(project[name]) for name in masters} == masters
+    project.save(tmp_path / 'saved.hforge')
+    project = Project.open(tmp_path / 'saved.hforge')
+    holds = project.test_holds(test['id'])
+    assert now['setup'] in holds and now['table'] in holds and not masters.keys() & set(holds)
+    project.remove_test(test['id'])
+    assert set(project) == set(masters)
+
+
+def test_a_test_started_from_a_setup_leaves_it_when_it_is_removed(tmp_path):
+    project = Project('Bench')
+    project.add('Master Setup', setup_of(golden(tmp_path)))
+    project.new_test('random', 'A', setup='Master Setup')
+    assert project_tests.removal_said(*project_tests.holds(project, 'A')) == (
+        'A holds 0 runs. Removing it removes no object from the project. Master Setup stays: the '
+        'test was started from it, and did not make it.')
+    assert project.remove_test('A') == [] and set(project) == {'Master Setup'}
+
+
+def test_the_table_a_run_recorded_is_no_other_tests_to_change_or_remove(tmp_path):
+    folder = golden(tmp_path)
+    project = Project('Bench')
+    project.add_run(folder)
+    before = project_tests.content(project['Channel Table'])
+    project.new_test('random', 'B', table='Channel Table')
+    rows = rows_from_channel_table(project['Channel Table'])
+    rows[0]['sensitivity_mv_per_eu'] = 12.5
+    project.apply_setup(setup_of(folder), 'B', channels=rows)
+    assert project_tests.content(project['Channel Table']) == before
+    assert project.tests[1]['table'] == 'B Channel Table'
+    assert sorted(project.remove_test('B')) == ['B Channel Table', 'B Setup']
+    project.new_test('random', 'C', table='Channel Table')
+    assert project.remove_test('C') == [] and 'Channel Table' in project
 
 
 def test_a_setup_of_another_module_is_refused(bench):

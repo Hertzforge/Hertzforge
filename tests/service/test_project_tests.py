@@ -8,7 +8,8 @@ import json
 import os
 
 import pytest
-from test_project_tests import GOLDEN, RUNS, another, golden, setup_of
+import run_folders
+from test_project_tests import GOLDEN, RUNS, _grown, another, golden, setup_of
 
 from hertzforge import Project
 from hertzforge.core.test_setup import TestSetup
@@ -39,6 +40,7 @@ def test_the_summary_lists_a_run_of_every_module(tmp_path, validate, run, module
         out['record'], manifest['run_uid'], 'SIM', folder)
     assert (held['state'], held['label']) == (
         ('stopped', 'Stopped') if stopped else ('complete', 'Complete'))
+    assert held['left'] == out['left'] == [] and 'left_in' not in held
     assert held['started_unix'] == manifest['start']['unix'] and held['ended_unix']
     # every object is listed once, the run's all among the project's
     assert sorted(held['objects']) == sorted(each['name'] for each in out['project']['objects'])
@@ -74,6 +76,58 @@ def test_a_run_that_was_aborted_or_never_ended_says_so(tmp_path):
     assert {run['run_uid']: (run['state'], run['label'], run['ended_unix'] is None)
             for run in runs} == {'a': ('aborted', 'Aborted', False),
                                  'b': ('did_not_end', 'Did Not End', True)}
+
+
+def test_long_histories_stay_in_the_folder_and_are_listed(tmp_path, validate, monkeypatch):
+    monkeypatch.setattr('hertzforge.io.run_convert.HISTORIES_UP_TO_BYTES', 1000)
+    folder = golden(tmp_path)
+    before = sorted(os.listdir(folder))
+    first, saved, whole, again, bad = ask(
+        ('project.add_run', {'path': folder}),
+        ('project.save', {'path': str(tmp_path / 'saved.hforge')}),
+        ('project.add_run', {'path': folder, 'histories': 'all'}),
+        ('project.add_run', {'path': folder}),
+        ('project.add_run', {'path': folder, 'histories': 'some'}))
+    out = first['result']
+    validate(out, 'projectAddRunResult')
+    validate(out['project'], 'project')
+    run, = out['project']['tests'][0]['runs']
+    assert run['left'] == out['left'] and {each['name'] for each in out['left']} == {
+        'inputs', 'drives'}
+    assert run['left_in'] == folder == run['run_folder']
+    assert not {'inputs', 'drives'} & {each['name'] for each in out['project']['objects']}
+    out = whole['result']
+    validate(out, 'projectAddRunResult')
+    run, = out['project']['tests'][0]['runs']
+    assert (out['was'], out['left'], run['left'], 'left_in' in run) == ('updated', [], [], False)
+    assert {'inputs', 'drives'} <= set(run['objects'])
+    assert not saved['result']['project']['modified'] and out['project']['modified']
+    assert again['result']['was'] == 'already'
+    assert '"auto", "all" or "none"' in bad['error']['message']
+    assert sorted(os.listdir(folder)) == sorted([*before, 'random.hforge'])
+
+
+def test_a_run_stopped_by_the_service_says_so(tmp_path, validate):
+    folder = golden(tmp_path, end={'end': {'outcome': 'operator_stop'},
+                                   'outcome': {'reason': 'safe_stop'}})
+    added, = ask(('project.add_run', {'path': folder}))
+    validate(added['result'], 'projectAddRunResult')
+    run, = added['result']['project']['tests'][0]['runs']
+    assert (run['state'], run['label']) == ('stopped_by_service', 'Stopped by the Service')
+
+
+def test_an_update_says_what_it_kept(tmp_path):
+    folder = run_folders.random_run(str(tmp_path / 'run'), complete=False)
+    client = Client(Project('Bench'))
+    client.ask('project.add_run', path=folder)
+    client.project['inputs'].comment[0] = 'Mounted on the lid'
+    client.project.remove('drives')
+    _grown(folder)
+    answer = client.ask('project.add_run', path=folder)
+    assert answer.ok and answer.result['was'] == 'updated'
+    said = ' '.join(answer.result['notes'])
+    assert 'inputs was changed in this project and is kept as it is' in said
+    assert 'drives has changed in the run since, and was removed from this project' in said
 
 
 def test_a_source_the_record_does_not_say_is_said_to_be_missing(tmp_path):
@@ -125,7 +179,7 @@ def test_a_test_is_made_applied_run_renamed_and_removed(tmp_path, validate):
     ('project.apply_setup', {'setup': {'module': 'sine'}}, 'needs "setup"'),
     ('project.add_run', {'path': '{folder}', 'test': 'Gone'}, 'no test'),
     ('project.add_run', {'path': '{empty}'}, 'not a run folder'),
-    ('project.add_run', {'path': '{gone}'}, 'not a run folder')])
+    ('project.add_run', {'path': '{gone}'}, 'is not there: it was moved')])
 def test_a_refusal_is_in_words_and_changes_nothing(tmp_path, method, params, words):
     (tmp_path / 'empty').mkdir()
     at = {'{folder}': golden(tmp_path), '{empty}': str(tmp_path / 'empty'),

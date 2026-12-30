@@ -1079,19 +1079,31 @@
         "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}}
       }
     },
+    "projectRunLeft": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "channels", "frames", "rate_hz", "seconds", "bytes"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1}, "channels": {"type": "integer", "minimum": 1},
+        "frames": {"type": "integer", "minimum": 1}, "rate_hz": {"type": "number", "exclusiveMinimum": 0},
+        "seconds": {"type": "number", "exclusiveMinimum": 0}, "bytes": {"type": "integer", "minimum": 1}
+      }
+    },
     "projectRun": {
       "type": "object", "additionalProperties": false,
       "required": ["record", "run_uid", "run_id", "title", "module", "state", "label", "said", "source",
-                   "started_unix", "ended_unix", "utc_offset_s", "objects", "missing"],
+                   "started_unix", "ended_unix", "utc_offset_s", "objects", "left", "missing"],
       "properties": {
         "record": {"type": "string", "minLength": 1}, "run_uid": {"type": "string"},
         "run_id": {"type": "string"}, "title": {"type": "string"}, "module": {"type": "string"},
-        "state": {"enum": ["complete", "stopped", "aborted", "did_not_end", "did_not_start", "other"]},
+        "state": {"enum": ["complete", "stopped", "stopped_by_service", "aborted", "did_not_end", "did_not_start",
+                           "other"]},
         "label": {"type": "string", "minLength": 1}, "said": {"type": "string"},
         "source": {"type": ["string", "null"]},
         "started_unix": {"type": ["number", "null"]}, "ended_unix": {"type": ["number", "null"]},
         "utc_offset_s": {"type": ["number", "null"]},
         "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "left": {"type": "array", "items": {"$ref": "#/$defs/projectRunLeft"}},
+        "left_in": {"type": "string"},
         "missing": {"type": "array", "items": {"type": "string"}},
         "run_folder": {"type": "string"}
       }
@@ -1138,13 +1150,15 @@
     },
     "projectAddRunParams": {
       "type": "object", "required": ["path"], "additionalProperties": false,
-      "properties": {"path": {"type": "string", "minLength": 1}, "test": {"type": "string", "minLength": 1}}
+      "properties": {"path": {"type": "string", "minLength": 1}, "test": {"type": "string", "minLength": 1},
+        "histories": {"enum": ["auto", "all", "none"]}}
     },
     "projectAddRunResult": {
       "type": "object", "additionalProperties": false,
-      "required": ["test", "record", "added", "was", "moved", "made_test", "by", "project"],
+      "required": ["test", "record", "added", "left", "was", "moved", "made_test", "by", "project"],
       "properties": {"test": {"type": "string"}, "record": {"type": "string"},
         "added": {"type": "array", "items": {"type": "string"}},
+        "left": {"type": "array", "items": {"$ref": "#/$defs/projectRunLeft"}},
         "was": {"enum": ["added", "already", "updated"]}, "moved": {"type": "boolean"},
         "made_test": {"type": "boolean"},
         "by": {"enum": ["told", "held", "setup", "origin", "run", "module"]},

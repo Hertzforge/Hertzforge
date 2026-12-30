@@ -311,9 +311,10 @@ def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
 
 def _run_folders(project: Any) -> dict[str, str]:
     """The run folder each run record came from, by object name, where
-    that folder is still there: the folder of a run's converted file the
-    project was opened from or imported, for Show Folder and Delete Run."""
+    that folder is still there: the folder of a run's own file, or its
+    converted one, the project was opened from or imported, for Show Folder and Delete Run."""
     from hertzforge.io.native import is_run_file
+    from hertzforge.io.run_folder import recorded_in
 
     records = [name for name, obj in project.items() if kind_of(obj) == 'run_record']
     if not records:
@@ -321,10 +322,11 @@ def _run_folders(project: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for entry in project.data_index.records():
         path = entry.get('path')
-        if isinstance(path, str) and path and is_run_file(path):
+        folder = recorded_in(path) if isinstance(path, str) and path else None
+        if folder is not None:
             for name in entry.get('objects', ()):
                 if name in records:
-                    out[name] = os.path.dirname(os.path.abspath(path))
+                    out[name] = folder
     if project.file and is_run_file(project.file):
         for name in records:
             out.setdefault(name, os.path.dirname(os.path.abspath(project.file)))
@@ -467,10 +469,10 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
     with no location (`Project.import_file`). What the file's reader said of
     it goes in `notes` where one is given."""
     import hertzforge as hz
+    from hertzforge.core.as_it_was import as_it_was
     from hertzforge.io import wav
 
     from . import bring_in  # these read modules that read this one
-    from .whole_steps import as_it_was
 
     path = _path(params, 'project.import')
     # the journal names a received file as the person had it, to be imported from beside the

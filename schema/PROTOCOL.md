@@ -1205,7 +1205,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
 | `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
 | `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
-| `project.add_run` | `{"path","test"?}` | `{"test","record","added":[name...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project |
+| `project.add_run` | `{"path","test"?,"histories"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
@@ -1935,15 +1935,17 @@ made on first use, and `added` names that object.
 A project says what it is of, all of it optional. Its summary carries `details`, every member a string,
 '' where nobody said: `article`, `part_number`, `serial_number`, `operator`, `notes`, and `article_said`,
 the article on one line as a test's record takes it ("Bracket, part number 123-4, serial number 007").
-A shell fills the article and the operator of a new test from it where its form has none; a report gives
-them where the run's own record says neither, and says they are the project's. A run's record, or an entry
-of a report, always wins. An issued report keeps the ones it was issued with.
+A shell fills the article and the operator of a new test from it where its form has none. A report gives the
+article where the run's own record names none, and says it is the project's; the project's operator is never
+put on a run already made. A run's record, or an entry of a report, always wins. An issued report keeps the
+article it was issued with.
 
 `project.new` takes `details` (any of the first five) and `units`, the name of a unit system. With `path`,
 a file on the service's machine, or `folder`, where a file named for the title goes, the project is written
 at once and that is its file. The folder is made where there is none. A file already there is refused with
-`reason` `file_exists` and `detail` `{"path"}`; a place that cannot be written is refused in words. Either
-way nothing is written, no folder is left made, and the project that was open stays open. An agent needs
+`reason` `file_exists` and `detail` `{"path"}`, found and taken in one step, so of two that ask at once one
+is refused; a place that cannot be written, and a format a project is not kept in (`.vdyn`), are refused in
+words. Either way nothing is written, no folder is left made, and the project that was open stays open. An agent needs
 Prepare for a `project.new` that writes a file, and Plan for one that does not.
 
 `project.set_details` changes them: one left out stays, '' clears it. The project is then modified.
@@ -1951,8 +1953,9 @@ Prepare for a `project.new` that writes a file, and Plan for one that does not.
 `project.describe` takes at most 100 `paths` and answers one entry for each, in order. `exists` is false for a file
 that is not there, with the rest null and `problem` in words. `title` and `runs`, the number of run
 records, are read beside the objects, none of which is loaded; `tests` is null where the file does not say.
-A `.mat` or ESCDF file, which would have to be read to say, has null for all three. A file that cannot be
-read has why in `problem`. It is answered beside whatever is running, as `project.actions` is.
+A `.mat` or ESCDF file, which would have to be read to say, has null for all three, and a file of more than 200
+objects that an earlier build saved has null for `runs`. An empty file, a folder no control run recorded, a
+picture or a document, a file named `.hforge` that is none, and one that cannot be read have why in `problem`. It is answered beside whatever is running, as `project.actions` is.
 
 #### Tests in a Project
 
@@ -1966,7 +1969,7 @@ A project holds its tests. Its summary carries `tests` and `runs`, all a tree ne
                       "said": "operator stop: the operator pressed Stop.", "source": "SIM",
                       "started_unix": 1794240000.25, "ended_unix": 1794240060.25,
                       "utc_offset_s": -25200, "objects": ["Time History", "Run Record"],
-                      "missing": [], "run_folder": "/runs/r-0003"}]}],
+                      "left": [], "missing": [], "run_folder": "/runs/r-0003"}]}],
  "runs": []}
 ```
 
@@ -1976,11 +1979,15 @@ A project holds its tests. Its summary carries `tests` and `runs`, all a tree ne
   setup of its own.
 - `setup` and `table` name objects of the project, or are null. A test's runs are in time order, by the start
   their records give.
-- `state` is how the run ended, from the reason its record gives: `complete`, `stopped`, `aborted`, `did_not_end`
-  (the folder has no end), `did_not_start`, or `other` for a word this build does not read. `label` is that in
-  Title Case and `said` in a sentence. `source` is null where the record does not say.
+- `state` is how the run ended, from the reason its record gives: `complete`; `stopped`, by a person;
+  `stopped_by_service`, by the control service itself; `aborted`, by an abort command, a protection or a fault;
+  `did_not_end` (the folder has no end); `did_not_start`; or `other` for a word this build does not read. `label`
+  is that in Title Case, the record's own word for `other`, and `said` in a sentence. `source` is null where the record does not say.
 - `objects` are the run's own and what was computed from them, but for a specification, which stands by
   itself. `run_folder` is left out where the folder is not there any more.
+- `left` lists the streams whose time histories were left in the run's folder, `left_in`, each with its `name`,
+  `channels`, `frames`, `rate_hz`, `seconds` and the `bytes` bringing it in writes. They are no objects of the
+  project. It is [] where nothing was left.
 - The top-level `runs` are the runs in no test.
 - `kept` is false for a test gathered as the project is read, from a file saved before projects held tests:
   the runs that ran the configuration of a setup saved in it, under that setup's name. Reading writes nothing
@@ -1990,14 +1997,17 @@ A project holds its tests. Its summary carries `tests` and `runs`, all a tree ne
 `project.new_test` makes a test of `module`, named for it unless `name` is given, numbered where the name is
 taken. `setup` and `table` name saved ones for it to start from. `project.apply_setup` makes the test's own
 setup what a screen applies, in place, and its table with `channels`, the rows and the `environments`
-`project.put_channel_table` takes. A setup or a table another test uses too is not changed for one of them:
-the test gets its own. Without `test` a new one is made. The runs made before keep the configuration they ran
+`project.put_channel_table` takes. Only what an earlier Apply made for the test is changed in place: a setup or
+a table it was started from, one another test uses and one a run recorded stay as they are, and the test
+gets its own at the first Apply. Without `test` a new one is made. The runs made before keep the configuration they ran
 with, which is in their records. The same again changes nothing.
 
 `project.add_run` adds the run of a folder to the open project, an empty one included, which keeps its name,
 its file and its units, and is not saved. With no project open a new one is made first. `was` is `added`; `already`, for a
-run the project holds by its `run_uid`; or `updated`, where the folder has more than the project had, and
-the run's objects were replaced under their names. The run goes to `test`, and moves there where it was in
+run the project holds by its `run_uid`; or `updated`, where the folder has more than the project had. Each
+object is known by what it is in the run, whatever it was renamed: one that changed in the folder is replaced
+under its name, one that is new there comes in as new, one a person changed is kept and the new data comes in
+beside it, and one a person removed or merged stays so. `notes` says each of these but the first two. The run goes to `test`, and moves there where it was in
 another (`moved`). With none told, `by` says why it went where it did: `held`, the test it is in already;
 `setup`, the test whose setup it ran, whatever its title, its operator and its notes; `origin`, the
 test whose setup was made from it; `run`, the test that holds a run of the same configuration; or
@@ -2006,8 +2016,18 @@ what it lacks. A test takes the runs of its own module, and a series any. A path
 folder, and a folder that cannot be converted, are refused in words with nothing changed.
 `project.progress` is published as for an import, and what an import holds by reference is held so here.
 
-`project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, the setup or the table
-another test uses. It never deletes a run folder.
+`histories` says whether the run's time histories come in with the rest. They are converted to a file in the run
+folder, which takes about two and a half times what the run recorded. `auto`, where it is not given, brings
+them in where they take 256 MiB at most together, or where the run was converted already; longer ones, and any the
+disk has no room for, are left in the folder, nothing of them is written, and the run lists them in `left`. `all` brings
+them in whatever they take, and `none` leaves them. The same run added again with `all` is `updated`: the
+histories join its objects, and nothing else of the project changes. A conversion that would leave less than
+256 MiB free on the disk is refused before it writes, with the size it needs and the size free. A converted file
+is never written over: where the run has more since, what it holds now goes in a new file beside it.
+`project.open` and `project.import` of a run folder bring in all of it.
+
+`project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, what another test uses
+and the setup or the table the test was only started from. It never deletes a run folder.
 
 Units a file did not state are declared by channel, not by record. `project.units` gives an object's tables: a geometry's one row (`side`
 `object`, key `length`), a shape set's (key `mass`), and a data object's channels, one row per

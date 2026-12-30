@@ -93,6 +93,8 @@ from __future__ import annotations
 import datetime as _dt
 import functools
 import os
+import shutil
+import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -100,6 +102,8 @@ from typing import Any
 import numpy as np
 
 from . import modal_run, native, run_folder
+from .atomic import bytes_said
+from .notes import ImportNote
 from .rattlesnake import _stream_offsets, _unit_scale
 
 #: the project type each test is a run of; a test not here sets none
@@ -136,6 +140,19 @@ SINE_TONE = 'Tone 1'
 #: the record line (`why`) of the spectra a run kept at full level, before
 #: its controlled stop ramps down; the record a report compares
 FULL_LEVEL = 'full_level'
+
+
+#: the most a run's time histories may take, in bytes written, for a run added to a project
+#: (`Project.add_run`) to bring them in when nobody asked for them
+HISTORIES_UP_TO_BYTES = 256 * 2**20
+
+#: what a conversion leaves free on the disk it writes to, in bytes: the next run records there
+KEEP_FREE_BYTES = 256 * 2**20
+
+
+class NoRoomError(run_folder.RunFolderError):
+    """A conversion that would leave less than `KEEP_FREE_BYTES` on the disk. Nothing is
+    written."""
 
 
 @dataclass
@@ -626,10 +643,11 @@ def _shot_groups(spans: Sequence[tuple[int, int, float, Any, Mapping[str, Any]]]
 
 
 def _histories(run: run_folder.RunFolder, table: Any, lacked: list[str],
-               progress: Callable[[int, int], None] | None
+               progress: Callable[[int, int], None] | None, sizes: list[dict[str, int]]
                ) -> list[tuple[str, native.StreamedHistory]]:
     """A `native.StreamedHistory` per stream, or per shot of a pulse
-    stream whose shots differ in length or timing."""
+    stream whose shots differ in length or timing. No sample is read
+    here; what each takes, saved, of which stream is put in `sizes`."""
     from ..core.runs import level_text
 
     rows = {int(i): k for k, i in enumerate(table['channel'])}
@@ -676,6 +694,7 @@ def _histories(run: run_folder.RunFolder, table: Any, lacked: list[str],
             out.append((stream.name, native.StreamedHistory(
                 history, stream.frames, _first_instant(run, stream), stream.rate,
                 copy.continuous)))
+            sizes.append({stream.name: out[-1][1].stored_bytes})
             continue
         # a pulse module's stream: one record per shot for the shots that
         # share a length, a place relative to their firing and what they
@@ -706,6 +725,7 @@ def _histories(run: run_folder.RunFolder, table: Any, lacked: list[str],
             out.append((name, native.StreamedHistory(
                 history, spans[members[0]][1], spans[members[0]][2], stream.rate,
                 functools.partial(copy.shots, [spans[k][:2] for k in members]))))
+            sizes.append({stream.name: out[-1][1].stored_bytes})
     return out
 
 
@@ -1406,8 +1426,10 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
     path : str or os.PathLike
         The run folder, or its `run.json`.
     output : str or os.PathLike, optional
-        The file to write; `default_output` when omitted. `.hforge` is
-        added when it is not there.
+        The file to write; when omitted, `default_output`, or one
+        numbered beside it where that is there (`free_output`). `.hforge`
+        is added when it is not there. A file that is there is written
+        over only where a conversion wrote it and nobody saved it since.
     progress : callable, optional
         Called as ``progress(frames copied, frames in every stream)``.
 
@@ -1420,12 +1442,126 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
     ------
     RunFolderError
         For a folder `run_folder.read` refuses, or a stream naming a
-        channel the table does not hold. Nothing is written then.
+        channel the table does not hold, and `NoRoomError` for a disk
+        the file would leave less than `KEEP_FREE_BYTES` on, or an
+        `output` that holds anything else. Nothing is written then.
     """
-    from ..core.run_record import RunRecord
+    folder = run_folder.folder_of(path)
+    # taken before the folder is read: what the run writes meanwhile is more than this
+    state = run_folder.state(folder) if folder is not None else ''
+    run = run_folder.read(path)
+    target = native.hforge_path(output if output is not None else free_output(run.path))
+    if os.path.lexists(target) and not _is_conversion(target):
+        raise run_folder.RunFolderError(
+            f'{target} is not a file a run was converted to, or was saved since, and is not '
+            'written over. Convert the run to another file')
+    built = _built(run, progress)
+    _check_room(run.path, target, sum(map(_bytes_of, built.histories.values())))
+    native.save_test(target, **_saved(run, built.objects), converted_from=state)
+    return Conversion(target, list(built.objects), built.lacked)
+
+
+def _is_conversion(path: str) -> bool:
+    """Whether a file is what a conversion wrote, and nobody saved it since."""
+    try:
+        return native.run_file_says(path)[0] is not None
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+@dataclass
+class _Built:
+    """What a run folder holds as a project: its objects; its time histories by name, which say
+    only their `samples` where they were not asked for, each with the bytes it takes on the disk of
+    which stream; and what the run lacked."""
+
+    objects: dict[str, Any]
+    histories: dict[str, dict[str, int]]
+    lacked: list[str]
+
+
+def _saved(run: run_folder.RunFolder, objects: Mapping[str, Any]) -> dict[str, Any]:
+    """What `native.save_test_into` takes for a run's objects."""
+    return {'name': str(run.manifest.get('title') or '') or run.name, 'objects': objects,
+            'project_type': PROJECT_TYPES.get(run.test),
+            'object_groups': [{'members': list(objects), 'role': None, 'name': run.name}]}
+
+
+def _check_room(folder: str, target: str, histories: int) -> None:
+    """Refuse a conversion the disk has no room for, before anything is written: its time
+    histories and, at most, what the folder's other files take."""
+    where = os.path.dirname(os.path.abspath(target))
+    try:
+        free = shutil.disk_usage(where).free
+    except OSError:
+        return                                  # the write says what is wrong with the place
+    needed = histories + 2**20
+    for held, _folders, files in os.walk(folder):
+        if os.path.basename(held) in ('streams', 'backups') or f'{os.sep}streams{os.sep}' in held:
+            continue
+        needed += sum(os.path.getsize(os.path.join(held, name)) for name in files
+                      if not name.endswith((native.SUFFIX, '.partial')))
+    if free - needed < KEEP_FREE_BYTES:
+        raise NoRoomError(
+            f'the project file of {os.path.basename(folder)} needs {bytes_said(needed)}, and '
+            f'{where} has {bytes_said(free)} free, of which {bytes_said(KEEP_FREE_BYTES)} is '
+            'kept for the next run. Nothing was written. Free some space on that disk and try '
+            'again')
+
+
+def without_histories(path: str | os.PathLike) -> tuple[Any, list[dict[str, Any]], dict[str, tuple[int, tuple[str, ...]]]]:
+    """A run folder as the project it converts to, but for its time
+    histories, which stay in the folder. Nothing is written.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The run folder, or its `run.json`.
+
+    Returns
+    -------
+    tuple of (Project, list of dict, dict)
+        The project, as it would be read from the converted file; the
+        streams that were left: each its `name`, how many `channels`, its
+        `frames`, its `rate_hz`, its `seconds`, and `bytes`, what bringing
+        it in writes; and by its name in the converted file, how many
+        samples each history has and the streams it is of.
+
+    Raises
+    ------
+    RunFolderError
+        For a folder `convert` refuses.
+    """
+    import h5py
 
     run = run_folder.read(path)
+    built = _built(run, None, histories=False)
+    objects = {name: obj for name, obj in built.objects.items() if name not in built.histories}
+    # a file in memory, so what is read is what the converted file would give
+    with h5py.File('run.hforge', 'w', driver='core', backing_store=False) as f:
+        native.save_test_into(f, **_saved(run, objects))
+        project = native.load_from(f, path=run.path)
+    sizes = {name: sum(held.get(name, 0) for held in built.histories.values())
+             for name in run.streams}
+    return project, [
+        {'name': stream.name, 'channels': len(stream.channels), 'frames': stream.frames,
+         'rate_hz': stream.rate, 'seconds': stream.frames / stream.rate, 'bytes': sizes[name]}
+        for name, stream in run.streams.items() if sizes[name]], {
+            name: (built.objects[name].samples, tuple(held))
+            for name, held in built.histories.items()}
+
+
+def _bytes_of(held: Mapping[str, int]) -> int:
+    return sum(held.values())
+
+
+def _built(run: run_folder.RunFolder, progress: Callable[[int, int], None] | None,
+           histories: bool = True) -> _Built:
+    """The objects of a run. Without `histories` no sample of a stream is read."""
+    from ..core.run_record import RunRecord
+
     lacked = list(run.missing)
+    sizes: list[dict[str, int]] = []
     table = channel_table_from_rows(run.rows)
     objects: dict[str, Any] = {'Channel Table': table}
     modal = run.test == modal_run.WIRE['test']
@@ -1435,10 +1571,16 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
         for index in modal_run.reference_rows(run):
             if index in rows:
                 table.set_cell('role', rows[index], 'reference')
-    measured = (modal_run.frames(run, table, lacked) if modal
-                else _histories(run, table, lacked, progress))
-    for name, history in measured:
-        objects[_unique(name, objects)] = history
+    if not modal:
+        measured = _histories(run, table, lacked, progress, sizes)
+    else:
+        measured = modal_run.frames(run, table, lacked, sizes)
+        if histories:                           # the sizes said the same of what it lacks
+            measured = modal_run.frames(run, table, [])
+    named = {}
+    for (name, history), size in zip(measured, sizes, strict=True):
+        name = _unique(name, objects)
+        named[name], objects[name] = size, history
     units = {int(row['index']): str(row.get('units', '') or '') for row in run.rows}
     handled: set[str] = set()
     unmapped: dict[str, dict[str, np.ndarray]] = {}
@@ -1546,58 +1688,86 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
                        streams={name: s.description for name, s in run.streams.items()},
                        results=descriptions, arrays=unmapped, missing=lacked)
     objects[_unique('Run Record', objects)] = record
-    target = native.hforge_path(output if output is not None else default_output(run.path))
-    title = str(run.manifest.get('title') or '') or run.name
-    native.save_test(target, title, objects,
-                     project_type=PROJECT_TYPES.get(run.test),
-                     object_groups=[{'members': list(objects), 'role': None,
-                                     'name': run.name}])
-    return Conversion(target, list(objects), lacked)
+    return _Built(objects, named, lacked)
+
+
+def current(folder: str, adding: bool = False) -> str | None:
+    """The newest project file beside a run that holds all the run wrote, None where there is none.
+
+    A conversion says which state of the folder it is of. A file a person saved since, or an
+    earlier build converted, does not: it is taken where it holds the run, as ended as the folder
+    says it is, and is no older than what the run last wrote. `adding`, one that holds no record of
+    the run is not taken either, since what is the run's cannot be told in it."""
+    state = ''
+    manifest = run_folder.manifest_of(folder)
+    uid, ended = str(manifest.get('run_uid') or ''), bool(manifest.get('complete'))
+    for path in run_folder.project_files(folder):
+        try:
+            mark, runs = native.run_file_says(path)
+        except (OSError, ValueError, KeyError):
+            continue                            # a damaged file holds nothing of the run
+        if mark is not None:
+            state = state or run_folder.state(folder)
+            if mark == state:
+                return path
+        elif (runs.get(uid) is ended or not runs and not adding) and \
+                run_folder.last_written(folder) <= os.path.getmtime(path):
+            return path
+    return None
 
 
 def converted(path: str | os.PathLike,
-              progress: Callable[[int, int], None] | None = None) -> str:
-    """The project file of the run folder `path` names, converting the
-    folder when it has none yet, or when its manifest was written after
-    the file (the run went on, or ended, after a conversion). So is one
-    that did not end cleanly when anything of the run was written after the
-    file: nothing marks its last sample. A file converted since is opened as
-    it is, edits and all.
+              progress: Callable[[int, int], None] | None = None, adding: bool = False) -> str:
+    """The project file a run folder converts to, converted now only when
+    no file beside it holds what the run wrote (`current`).
+
+    A file that is there is never written over: a person may have saved it
+    since, and other projects may hold its histories by reference. A run
+    that has more than it is converted to a file numbered beside it, and
+    a note says so.
 
     Parameters
     ----------
     path : str or os.PathLike
         The run folder, or its `run.json`.
     progress : callable, optional
-        What `convert` calls, where the folder is converted.
+        Called as ``progress(blocks written, blocks in all)`` while the
+        run is converted; not called when the file is already there.
+    adding : bool, optional
+        Whether the run is to be told from anything else the file holds.
 
     Returns
     -------
     str
-        The project file, `default_output` of the folder.
+        The project file (`run_folder.project_files`).
 
     Raises
     ------
     RunFolderError
-        For a folder `run_folder.read` refuses.
+        For a folder `run_folder.read` refuses, and `NoRoomError` for a
+        disk with no room for the file.
     """
     folder = run_folder.folder_of(path)
     if folder is None:
         raise run_folder.RunFolderError(f'{path} is not a run folder')
-    target = default_output(folder)
-    if not os.path.isfile(target) or _written(folder) > os.path.getmtime(target):
-        convert(folder, target, progress)
-    return target
+    there = current(folder, adding)
+    if there is not None:
+        return there
+    before = run_folder.project_files(folder)
+    file = convert(folder, None, progress).path
+    if before:
+        warnings.warn(f'{os.path.basename(before[0])} does not hold all the run holds now, and is '
+                      f'kept as it is: what the run holds now is in {os.path.basename(file)}',
+                      ImportNote, stacklevel=2)
+    return file
 
 
-def _written(folder: str) -> float:
-    """When the run in a folder last wrote what it is converted from: its manifest, which is the
-    last thing a run that ends writes, and for one that did not end, any file of it."""
-    manifest = os.path.join(folder, run_folder.MANIFEST)
-    if run_folder.manifest_of(folder).get('complete'):
-        return os.path.getmtime(manifest)
-    own = [manifest, *(os.path.join(folder, name) for name in ('log.jsonl', 'end.json'))]
-    for part in ('streams', 'results', 'instruments'):
-        for where, _folders, files in os.walk(os.path.join(folder, part)):
-            own += [os.path.join(where, name) for name in files]
-    return max(os.path.getmtime(each) for each in own if os.path.isfile(each))
+def free_output(folder: str | os.PathLike) -> str:
+    """Where a run folder is converted to now: `default_output`, numbered
+    where a file is there."""
+    first = default_output(folder)
+    stem, path, k = first[:-len(native.SUFFIX)], first, 1
+    while os.path.lexists(path):
+        k += 1
+        path = f'{stem} ({k}){native.SUFFIX}'
+    return path

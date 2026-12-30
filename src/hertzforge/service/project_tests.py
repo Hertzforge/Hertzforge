@@ -27,17 +27,21 @@ def listed(project: Any, run_folders: Mapping[str, str]) -> dict[str, list[dict[
 
 
 def _run(project: Any, run: Mapping[str, Any], run_folders: Mapping[str, str]) -> dict[str, Any]:
+    from hertzforge.io.run_folder import folder_of
     from hertzforge.report.run_records import ended_in_words
 
     record = project[run['record']]
     state = project_tests.state_of(record)
     started, ended, offset = project_tests.times_of(record)
-    folder = run_folders.get(run['record'])
+    folder = run_folders.get(run['record']) or (
+        folder_of(run['left_in']) if run['left'] else None)
     return {'record': run['record'], 'run_uid': record.run_uid, 'run_id': record.run_id,
             'title': record.title, 'module': record.test, 'state': state,
-            'label': project_tests.STATES[state], 'said': ended_in_words(record),
+            'label': project_tests.label_of(record), 'said': ended_in_words(record),
             'source': record.source, 'started_unix': started, 'ended_unix': ended,
-            'utc_offset_s': offset, 'objects': run['objects'], 'missing': list(record.missing),
+            'utc_offset_s': offset, 'objects': run['objects'],
+            'left': run['left'], 'missing': list(record.missing),
+            **({'left_in': run['left_in']} if run['left'] else {}),
             **({'run_folder': folder} if folder else {})}
 
 
@@ -100,7 +104,7 @@ def test_holds(state: projects.OpenProject | None, params: Mapping[str, Any]) ->
     state = projects._open(state, method)
     with core_refusals():
         entry, goes, stays = project_tests.holds(state.project, _test(params, method))
-    return {'objects': goes, 'runs': len(entry['runs']), 'stays': stays,
+    return {'objects': goes, 'runs': len(entry['runs']), 'stays': list(stays),
             'said': project_tests.removal_said(entry, goes, stays)}
 
 
@@ -136,10 +140,10 @@ def apply_setup(state: projects.OpenProject | None, params: Mapping[str, Any]) -
 
     def apply(project: Any) -> str:
         if test is not None:
-            held = project_tests.find(project.tests, test)
+            held = project_tests.find(project_tests.to_keep(project)[0], test)
             projects.a_persons_to_remove(project, [
-                held[key] for key, there in (('setup', True), ('table', bool(params.get('channels'))))
-                if there and held[key]], 'replacing')
+                held[key] for key in project_tests.its_own(project, held)
+                if key == 'setup' or params.get('channels')], 'replacing')
         return project.apply_setup(setup, test=test, channels=params.get('channels'),
                                    environments=params.get('environments'))
     name = _changed(state, method, apply)
@@ -152,16 +156,20 @@ def add_run(state: projects.OpenProject | None, params: Mapping[str, Any],
     """`project.add_run`: the run a folder holds, in a test of the project. The project stays the
     one open, and is not saved. A folder that is no run, or that cannot be converted, is refused
     with nothing changed."""
+    from hertzforge.core.as_it_was import as_it_was
+
     from . import bring_in  # it reads modules that read this one
-    from .whole_steps import as_it_was
 
     method = 'project.add_run'
     state = projects._open(state, method)
     path, test = projects._path(params, method), _test(params, method, needed=False)
+    histories = params.get('histories', 'auto')
+    if histories not in ('auto', 'all', 'none'):
+        raise bad_request(f'{method} "histories" is "auto", "all" or "none"')
     put_back, notes = as_it_was(state.project), []
     lines = len(state.project.journal)
     try:
-        out = bring_in.run_into(state.project, path, test, notes, progress)
+        out = bring_in.run_into(state.project, path, test, notes, progress, histories)
     except BaseException as error:
         put_back()
         if isinstance(error, ProtocolError | Cancelled) or not isinstance(error, Exception):

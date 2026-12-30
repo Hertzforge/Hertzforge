@@ -12835,10 +12835,11 @@
       {
         "name": "project.add_run",
         "min_level": 1,
-        "params": "`{\"path\",\"test\"?}`",
+        "params": "`{\"path\",\"test\"?,\"histories\"?}`",
         "names": [
           "path",
-          "test"
+          "test",
+          "histories"
         ]
       },
       {

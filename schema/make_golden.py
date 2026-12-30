@@ -637,7 +637,8 @@ TEXT_GOLDENS = {
                 {'name': 'Geometry', 'kind': 'geometry', 'units_defined': True,
                  'groups': []}]}},
     },
-    # a run that was stopped, added to the test on screen in a project of a person's own
+    # a long run that was stopped, added to the test on screen in a project of a person's own, its
+    # time histories left in its folder
     'request_project_add_run': {
         'type': 'request', 'id': 33, 'method': 'project.add_run',
         'params': {'path': '/Users/someone/tests/runs/r-0003', 'test': '3f2a9c1b7e04'},
@@ -645,7 +646,9 @@ TEXT_GOLDENS = {
     'response_project_add_run': {
         'type': 'response', 'id': 33,
         'result': {
-            'test': '3f2a9c1b7e04', 'record': 'Run Record', 'added': ['Time History', 'Run Record'],
+            'test': '3f2a9c1b7e04', 'record': 'Run Record', 'added': ['response_psd', 'Run Record'],
+            'left': [{'name': 'inputs', 'channels': 4, 'frames': 92160000, 'rate_hz': 25600.0,
+                      'seconds': 3600.0, 'bytes': 2211840000}],
             'was': 'added', 'moved': False, 'made_test': False, 'by': 'told',
             'project': {
                 'title': 'Bracket Survey', 'file': '/Users/someone/tests/bracket/survey.hforge',
@@ -657,7 +660,7 @@ TEXT_GOLDENS = {
                      'groups': []},
                     {'name': 'Random Channel Table', 'kind': 'channel_table',
                      'units_defined': True, 'groups': []},
-                    {'name': 'Time History', 'kind': 'time_history', 'records': 4, 'source': 'SIM',
+                    {'name': 'response_psd', 'kind': 'psd', 'records': 4, 'source': 'SIM',
                      'units_defined': True, 'groups': ['Group 1']},
                     {'name': 'Run Record', 'kind': 'run_record', 'source': 'SIM',
                      'units_defined': True, 'groups': ['Group 1']}],
@@ -669,8 +672,11 @@ TEXT_GOLDENS = {
                          'title': 'Level 1', 'module': 'random', 'state': 'stopped',
                          'label': 'Stopped', 'said': 'operator stop: the operator pressed Stop.',
                          'source': 'SIM', 'started_unix': 1794240000.25,
-                         'ended_unix': 1794240060.25, 'utc_offset_s': -25200,
-                         'objects': ['Time History', 'Run Record'], 'missing': [],
+                         'ended_unix': 1794243600.25, 'utc_offset_s': -25200,
+                         'objects': ['response_psd', 'Run Record'],
+                         'left': [{'name': 'inputs', 'channels': 4, 'frames': 92160000,
+                                   'rate_hz': 25600.0, 'seconds': 3600.0, 'bytes': 2211840000}],
+                         'left_in': '/Users/someone/tests/runs/r-0003', 'missing': [],
                          'run_folder': '/Users/someone/tests/runs/r-0003'}]},
                     {'id': '9b01de44c7a2', 'name': 'Axis Y', 'module': 'random', 'kept': True,
                      'setup': None, 'table': None, 'runs': []}],
