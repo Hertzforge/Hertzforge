@@ -175,6 +175,44 @@ def test_a_history_stops_where_the_map_gives_a_level_alone_and_says_so(bar):
     assert none.kind == 'refused' and 'no band of the map gives a waveform' in none.said
 
 
+def test_a_shock_through_a_map_whose_low_band_is_a_level_says_what_it_lost(bar):
+    done(bar, 'make_component_map', **{**MADE, 'frfs': 'Fine FRFs', 'name': 'Split', 'geometry': 'Bar',
+                                       'bands': '20-400: zone\n400-3000: measured'})
+    assert mh.held_by(mapped(bar, name='Split')) == (400.0, 3000.0)
+    (under,) = [each for each in found(last(bar)) if each.kind == 'history_starts_above_band']
+    assert under.bands == ((20.0, 400.0),) and "the zone's level" in under.details['sheet']
+
+
+def through(*bands):
+    """What is said of a record sampled at RATE through bands of one point: findings and notes."""
+    link = cm.ComponentMap('points', ['1X+'], ['2X+'], [
+        {'low': low, 'high': high, 'route': route, 'matrix': [[1.0]]} for low, high, route in bands])
+    got = mh.through_history(link, record(np.ones((1, COUNT)), ['1X+']))
+    return {each.kind: each for each in mh.findings('Event', got, RATE)}, ' '.join(mh.said(got, RATE)), got
+
+
+def test_a_low_band_that_is_a_level_is_said_and_is_not_where_the_map_begins():
+    some, notes, got = through((0.0, 200.0, 'nearest'), (200.0, None, 'rigid'))
+    assert set(some) == {'history_starts_above_band'} and got.reach.low == 200.0
+    under = some['history_starts_above_band']
+    assert under.severity == 'look' and under.bands == ((0.0, 200.0),) and under.measured == 200.0
+    assert "the nearest gauge's level" in under.details['sheet']
+    assert 'no motion under that' in under.details['sheet']
+    assert 'where the map begins' not in notes and "the nearest gauge's level" in notes
+    some, notes, _got = through((200.0, None, 'rigid'))
+    assert not some and 'where the map begins' in notes
+
+
+@pytest.mark.parametrize('between', [(), ((200.0, 300.0, 'zone'),)])
+def test_a_history_that_stops_at_a_gap_says_where_a_waveform_is_given_again(between):
+    some, _notes, got = through((20.0, 200.0, 'rigid'), *between, (300.0, 2560.0, 'direct'))
+    assert got.reach.high == 200.0 and set(some) == {'history_stops_below_band'}
+    sheet = some['history_stops_below_band'].details['sheet']
+    assert 'gives a waveform again from 300 Hz' in sheet and 'no waveform above' not in sheet
+    assert ("the zone's level" in sheet) == bool(between)
+    assert ('gives nothing from there to 300 Hz' in sheet) != bool(between)
+
+
 def test_what_cannot_be_mapped_is_said_with_what_to_do(bar):
     mixed = ask(bar, 'map_to_component', source='Event', more='Flight', map='Fine', **RECORD)
     assert mixed.kind == 'refused' and 'in a step each' in mixed.said

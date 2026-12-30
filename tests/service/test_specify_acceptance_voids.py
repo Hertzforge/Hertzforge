@@ -66,6 +66,7 @@ VOIDS = {
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
     'history_stops_below_band': 'record measured limit bands from stops_at',
+    'history_starts_above_band': 'record measured bands routes',
     'map_level_not_the_shocks': 'record bands of',
     'map_on_pyroshock': 'record',
     'lines_outside_mapped_band': 'record bands mapped',
@@ -372,6 +373,9 @@ STEPS = {
     'test_specify_issue': (
         'test_drives_and_notches_are_read_where_an_frf_is_given',
         'test_each_kind_is_held_to_every_limit[shock]',
+    ),
+    'test_specify_map_history': (
+        'test_a_shock_through_a_map_whose_low_band_is_a_level_says_what_it_lost',
     ),
     'test_specify_map_shock': (
         'test_the_lines_of_a_shock_response_past_the_mapped_band_are_named',

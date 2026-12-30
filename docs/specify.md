@@ -1595,7 +1595,9 @@ Name histories in place of matrices, all of one kind in a step:
   through it. The nearest gauge, a zone's level, the lab's gauges and a stated level give a level and no
   waveform, so the mapped history stops at the first of them above the bands it goes through. It is issued
   up to there, and *Mapped history stops below the band asked* says where, for the sheet too. The band asked is
-  what the record is good to, the sample rate over 2.56.
+  what the record is good to, the sample rate over 2.56. Bands under the first that gives a waveform are left
+  out in the same way, and *Mapped history starts above a band that is a level* names them. It stops at a gap in
+  the map too, and says where the map gives a waveform again.
 - *How.* A map that is one constant matrix over every line, such as `rigid` alone, is applied to each sample
   and is exact. Any other is applied line by line to each unbroken run. The run's ends are tapered over up to
   0.05 of it, shortened to stay clear of a marked event and of the largest sample. Bands that meet are blended
@@ -1639,6 +1641,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Finding | What It Says | What Clears It |
 |---|---|---|
 | Mapped history stops below the band asked | A look: the highest line mapped, and which route is above it | Another route in that band, or use it as it is |
+| Mapped history starts above a band that is a level | A look: the lowest line mapped, and which routes are under it | Another route in that band, or use it as it is |
 | Lines outside the mapped band | A note: the lines of a spectrum of a mapped history that are outside the band it holds | Nothing |
 | Map made at another level than the shock | A look: which bands went through a map of a run or a model | Another route in that band, or use it as it is |
 | Pyroshock taken through a map | A look: near its source a pyroshock is a stress wave, far above the first modes | More gauges, at the component, or use it as it is |

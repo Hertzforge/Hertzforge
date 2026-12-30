@@ -79,12 +79,16 @@ class Piece(NamedTuple):
 
 class Reach(NamedTuple):
     """How far a history goes through a map: the `pieces`, from `low` to `high` Hz, and `stops`,
-    the route of the band the history stops at, '' where the map or the record ends there."""
+    the route of the band the history stops at, '' where the map or the record ends there or the map
+    has a gap. `below` is the bands under it that give a level alone, each its route, from and to,
+    and `again` where the map next gives a waveform above `high`, None where it does not."""
 
     pieces: tuple[Piece, ...]
     low: float
     high: float
     stops: str
+    below: tuple[tuple[str, float, float], ...] = ()
+    again: float | None = None
 
     @property
     def said(self) -> str:
@@ -120,29 +124,33 @@ def reach(held: cm.ComponentMap, rate: float) -> Reach:
     """The bands of a map a record sampled at `rate` goes through; `Needs` where there is none."""
     nyquist = rate / 2.0
     pieces: list[Piece] = []
-    stops = ''
+    stops, below, again, ended = '', [], None, False
     for k, band in enumerate(held.bands):
         low, high = band['low'], np.inf if band['high'] is None else band['high']
         if low >= nyquist:
             break
         if band['route'] not in WAVEFORMS or (
                 'lines' not in band and np.ndim(band['matrix']) != 2):
-            if pieces:
+            if not pieces:
+                below.append((band['route'], low, min(high, nyquist)))
+            elif not ended:
                 stops = band['route'] if low <= pieces[-1].high * (1.0 + 1e-9) else ''
-                break
+                ended = True
             continue
         if 'lines' in band:
             low, high = max(low, float(band['lines'][0])), min(high, float(band['lines'][-1]))
-        if pieces and low > pieces[-1].high * (1.0 + 1e-9):
+        if not low < min(high, nyquist):
+            continue
+        if ended or (pieces and low > pieces[-1].high * (1.0 + 1e-9)):
+            again = low
             break
-        if high > low:
-            pieces.append(Piece(k, low, min(high, nyquist)))
+        pieces.append(Piece(k, low, min(high, nyquist)))
     if not pieces:
         raise Needs('no band of the map gives a waveform in the band of the record: a time history goes '
                     'through a direct, rigid, modal, measured or predicted band, and not through a level '
                     'or the lab\'s gauges. Map the record\'s spectral density matrix, or make the map '
                     'with one of those routes', 'map')
-    return Reach(tuple(pieces), pieces[0].low, pieces[-1].high, stops)
+    return Reach(tuple(pieces), pieces[0].low, pieces[-1].high, stops, tuple(below), again)
 
 
 def _rise(f: np.ndarray, low: float, high: float) -> np.ndarray:
@@ -392,13 +400,31 @@ def held_by(obj: Any) -> tuple[float, float] | None:
 
 
 def findings(name: str, mapped: Mapped, rate: float) -> list[SpecifyFinding]:
-    """That a mapped history stops under the lines its record is good to, where it does."""
+    """That a mapped history stops under the lines its record is good to, and that it starts above a
+    band of the map that gives a level alone, where it does."""
     over, asked = mapped.reach, USABLE * rate
+    out = []
+    if over.below:
+        spans = tuple((low, high) for _route, low, high in over.below)
+        why = f'Under it the map is by {_levels(over)}, which gives a level and no waveform'
+        out.append(SpecifyFinding.of(
+            'history_starts_above_band', record_name=name, bands=spans,
+            measured=over.low, unit='Hz', measure='the lowest line mapped',
+            facts={'routes': [route for route, _low, _high in over.below]},
+            effect=f'{why}. What is made from the history holds down to there, and what is under it is '
+                   'left out and not estimated.',
+            details={'sheet': (
+                f'The motion of the component against time was mapped {over.said}. {why}. The shock '
+                'response, the replication or the tones made from it hold no motion under that.')}))
     if over.high >= asked * (1.0 - 1e-6):
-        return []
+        return out
     why = (f'The band above it is by {ROUTE_SAID[over.stops]}, which gives a level and no waveform'
-           if over.stops else 'The map gives no waveform above it')
-    return [SpecifyFinding.of(
+           if over.stops else 'The map gives no waveform above it' if over.again is None
+           else f'The map gives nothing from there to {hertz(over.again)}')
+    if over.again is not None:
+        why += (f'. It gives a waveform again from {hertz(over.again)}, which is not used, as a history '
+                'is mapped over one unbroken band')
+    return [*out, SpecifyFinding.of(
         'history_stops_below_band', record_name=name, bands=((over.high, asked),),
         measured=over.high, unit='Hz', measure='the highest line mapped', limit=asked,
         facts={'stops_at': over.stops, 'from': over.low},
@@ -410,9 +436,15 @@ def findings(name: str, mapped: Mapped, rate: float) -> list[SpecifyFinding]:
             'motion above that.')})]
 
 
+def _levels(over: Reach) -> str:
+    """The bands under a reach that give a level alone, in words: how each is reached, and over what."""
+    return ' and '.join(f'{ROUTE_SAID[route]} {cm.span_said(low, high)}'
+                        for route, low, high in over.below)
+
+
 #: the kinds of finding what a waveform through a map rests on is told by
-OF_WAVEFORMS = ('history_stops_below_band', 'map_level_not_the_shocks', 'map_on_pyroshock',
-                'lines_outside_mapped_band')
+OF_WAVEFORMS = ('history_stops_below_band', 'history_starts_above_band', 'map_level_not_the_shocks',
+                'map_on_pyroshock', 'lines_outside_mapped_band')
 #: the routes whose matrix is of a structure at the level it was measured or modeled at
 OF_A_LEVEL = ('modal', *cm.BY_FRFS)
 
@@ -488,7 +520,9 @@ def said(mapped: Mapped, rate: float) -> list[str]:
                f'added; its ends were tapered over up to {ends:.3g} s, and bands blended over '
                f'{EDGE:.3g} octave, this project\'s own')]
         if mapped.reach.low > 0.0:
-            out.append(f'nothing is mapped under {hertz(mapped.reach.low)}, where the map begins, and the '
+            why = (f'where the map is by {_levels(mapped.reach)}, a level and no waveform'
+                   if mapped.reach.below else 'where the map begins')
+            out.append(f'nothing is mapped under {hertz(mapped.reach.low)}, {why}, and the '
                        'motion there is left out')
     if mapped.in_taper:
         out.append('a marked event begins or ends where its run does, so there is no room there to taper '

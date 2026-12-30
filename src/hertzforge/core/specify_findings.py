@@ -224,7 +224,8 @@ SEVERITY_OF: dict[str, str] = {
     'component_differs': 'look', 'component_loads_mount': 'look', 'map_level_differs': 'look',
     'outside_lab_band': 'look', 'map_not_at_component': 'look',
     # a map applied to a waveform
-    'history_stops_below_band': 'look', 'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
+    'history_stops_below_band': 'look', 'history_starts_above_band': 'look',
+    'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
     'lines_outside_mapped_band': 'note', 'tone_off_the_axes': 'look', 'tone_not_mapped': 'look',
     # one axis of an interface: descriptions, and never a test
     'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
@@ -542,6 +543,8 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # a map applied to a time history (`core.map_history`), with its `details['sheet']`
     'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
                                  ('map_by_another_route',), False),
+    'history_starts_above_band': ('Mapped history starts above a band that is a level', 'keep',
+                                  ('map_by_another_route',), False),
     'map_level_not_the_shocks': ('Map made at another level than the shock', 'keep',
                                  ('map_by_another_route',), False),
     'map_on_pyroshock': ('Pyroshock taken through a map', 'keep', ('add_gauges',), False),
