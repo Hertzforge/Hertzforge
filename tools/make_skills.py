@@ -433,7 +433,8 @@ def specify_operations(interface: Mapping[str, Any]) -> str:
         level = levels_of[op['id']]
         lines.append(f'\n### {_code(op["id"])}\n\n{op["title"]}. {op["summary"]}\n\n')
         if level is None:
-            lines.append('**A person\'s alone. Never call it.**\n')
+            lines.append('**A person\'s alone. Never call it.** In a person\'s own script it takes '
+                         f'{", ".join(_code(param["name"]) for param in op["params"])}.\n')
             continue
         lines += [_specify_param(param) for param in op['params']]
         if op.get('commits'):

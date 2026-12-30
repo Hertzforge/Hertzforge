@@ -26767,7 +26767,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF (blank: the source's)",
+              "label": "Written at DOF, or several (\"1Z+, 2Z+\"; blank: the source's)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"

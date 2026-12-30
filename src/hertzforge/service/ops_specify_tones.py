@@ -2205,7 +2205,7 @@ OPERATIONS = all_whole((
                 'left are combined and shaped as any random spectra; the sines and narrow bands '
                 'are kept for the mixed specification. Name several controls in Written at DOF, '
                 f'separated by commas, to write the tones at each, at its own level there. {IN_PHASE} {ACCURACY}',
-        params=(*FINDER, Param('dof', 'Written at DOF (blank: the source\'s)', 'string', default='', offers='source.dofs'),
+        params=(*FINDER, Param('dof', 'Written at DOF, or several ("1Z+, 2Z+"; blank: the source\'s)', 'string', default='', offers='source.dofs'),
                 Param('level_at', 'Level at each control', 'enum', default=OWN_LEVEL, options=(
                     Option(OWN_LEVEL, 'Its own, over the records there'),
                     Option(ONE_LEVEL, 'One at every control, over all the records'))), INSIDE),

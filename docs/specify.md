@@ -937,7 +937,8 @@ What to expect, on synthetic records:
 
 Issue to Mixed Mode hands over the tones the floor was issued with, found by their hash.
 
-**A tone at several controls.** Name the controls in Written at DOF of Lift Tones, separated by commas. The tone
+**A tone at several controls.** Name the controls in Written at DOF of Lift Tones, separated by commas (in a script,
+`dof='1Z+, 2Z+'`). The tone
 has its own level at each: the level over the records at that control, taken as Level over the records says. A
 control whose records do not have the tone gets the most that tone can be there, which is all the record holds
 at its frequency, and a note says so. To write one level at every control, the level over all the records, choose
@@ -1381,7 +1382,7 @@ the first band where any gauge fails.
 | Model checked in part | Stops there too, unless a person accepts the band by name |
 | Reference derived before its mapping | A look: map the measured matrices and derive again |
 | Rests on a mapping | A note, said once for a derivation with its mapped records counted. It names the routes, and calls the result a model's prediction only where a route is by a model's shapes or a model's FRFs |
-| Averages inherited through a mapping | A note. The mapped matrix takes the least count among the field's records. It stands for the field's scatter and not for the model's error |
+| Averages inherited through a mapping | A note. The mapped matrix takes the least count among the field's records. It stands for the field's scatter and not for the mapping's error |
 
 **What the leave-one-out check can and cannot tell.** It was measured on this project's simulated box and
 component, with exact shapes and no noise, over 59 triaxial candidate points, 901 lines from 100 to
@@ -1458,6 +1459,12 @@ and applied to every measured matrix, in Reduce, before a reference is derived.
    `rigid` alone is every line.
 4. Map to Component takes each measured matrix, or time history, through the map. Derive for a Component does it for every
    record of an environment at once: see [A Component's Own Environment](#a-components-own-environment).
+
+Three things a component's test often needs are not of the map, and are where they are for any specification. A
+workmanship or minimum level is Apply Workmanship Floor, in [Shape](#shape), and its order with the margin is in
+[Margin and Duration](#margin-and-duration). Variability from record to record is in the statistic of
+[Combine](#combine), with a stated deviation where the records are too few to give one. Several places on the interface
+as one zone is a way to take an axis, in [One Axis at a Time](#one-axis-at-a-time).
 
 | Route | Typed As | What It Is |
 |---|---|---|
@@ -1901,11 +1908,13 @@ Add Expansion Allowance, in Margin and Duration, opens on what is known of that 
 | Column | What It Is |
 |---|---|
 | Lab Check, Median and Worst | How far the map was from a lab test at its check points, from the checks the map holds |
+| Map Over Lab There, Mean | Which way it was off, at the check point named beside it: over zero the map read high there on average, and under zero low |
 | Gauge Left Out, Worst | How far a modal band was from a gauge left out of the fit |
 | Share of the Field Carried | The least share of a record's gauge motion that the map's motions hold |
 | Gain on Gauge Error | How much an error at the gauges is raised at the component |
 
-None of them is the error at the component in service, which nothing measured. What two routes disagree by is
+For a specification along one axis the lab check's columns are of the check points in that direction, where the check
+has any. None of them is the error at the component in service, which nothing measured. What two routes disagree by is
 read in Compare Routes, which holds nothing, so it is not in the table.
 
 **The amount is yours.** The form has none in it, none is suggested, and none is added by itself. Type one
@@ -1920,12 +1929,15 @@ the table and adds nothing. An agent may add one, and the amount and its basis a
 | Tones, and the sines of a floor | Each amplitude, by what its frequency is given. The phases are as they were. A tone that sweeps through the end of a band has the two breakpoints of a step added there, and keeps its sweep |
 
 A shock specification or a sine profile made from raised histories or tones already has it, so it is not
-offered again there.
+offered again there: add the allowance to the mapped history, before the later steps.
 
 The answer shows the ladder of levels: environment limit, shaped profile, after expansion allowance, after
 margin. The allowance is before the margin on purpose. On a level that already has a margin it is added all
 the same, and said. With no allowance and an error over what the check allows, the finding *Expansion error not
-allowed for* says so once, and it keeps saying so where the allowance is smaller than the error.
+allowed for* says so once, and it keeps saying so where the allowance is smaller than the error. Its line on the sheet
+has a sentence for each band, with that band's own error and its own allowance. It says whether the map read high or low
+there, and that the levels may be low by the difference only where it read low. Where the error at another point or
+direction was larger, that is a figure of its own after it.
 
 ### The Component on Its Own Fixture
 
@@ -2165,6 +2177,21 @@ nobody entered prints as NOT SPECIFIED, and the page counts them at its head. Th
 velocity and the displacement come from the specification: of a random test at 3 sigma, this project's own choice, and
 of any other its peaks. The force needs the moving mass, which is everything the shaker accelerates. A time on test
 is entered only where the derivation sets none.
+
+**From a script.** `Project.generate_report` makes either, `'specify_sheet'` for the sheet and `'specify'` for the
+report, and gives its name in the project. The text is in its blocks, and `Project.export_report` writes the page:
+
+```python
+sheet = project.generate_report('specify_sheet', specification='Bench Z Axis Random Revision A')
+print('\n'.join(each['text'] for each in project[sheet].blocks if each['kind'] == 'text'))
+project.export_report(sheet, 'sheet.html')
+```
+
+A script that calls the package, or the service at the station's own address, is taken as the person at the station. To
+act as an agent it connects to the agent listener with an agent's certificate
+([Connect an Agent](specify-agents.md#connect-an-agent)). It is then refused what is a person's alone, with the reason
+`person_only`: accepting a finding, approving what an agent chose, issuing, and the rest of
+[the list](specify-agents.md#what-each-level-opens).
 
 The Specification template in the Report workspace writes both from the record, so they say what was done.
 The report opens with every specification issued and where it stands, then a contents list. In a PDF the

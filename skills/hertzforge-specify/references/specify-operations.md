@@ -197,7 +197,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 
 Accept a Finding. Record in a derivation that a named person accepts a finding or a condition, by its name and in their own words. Several are each recorded, with the one name and reason. The finding stands, and no longer holds the issue; the report prints it with their name.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `finding`, `by`, `text`.
 
 ### `project.add_assumption`
 
@@ -310,7 +310,7 @@ Add Test to Series. Add a test of the last revision issued of a specification to
 
 Changed Source. Say what is right of a source that changed since it was added: use it as it is now, and do again the steps that used the other, or keep what was recorded. To bring in a file that was sent again, import it, delete the old object in the project tree and give the new one its name.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `source`, `use`, `by`, `text`.
 
 ### `project.apply_finding_action`
 
@@ -343,7 +343,7 @@ Attach Article Model. Name the article model a derivation is tailored to, by its
 
 Bring Up to Date. Run every step that rests on something changed since, and every step after it, again until none is out of date, each with its own recorded values, who chose each kept. A changed source is taken as it is now. If one step cannot be run, nothing is changed. A preview says how many steps it runs, and which.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `keep`.
 
 ### `project.build_series_envelope`
 
@@ -515,7 +515,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Confirm Import. Confirm what an object an agent imported says a person did: a signature, an acceptance, an approval, an issued revision or the checks of a model. It holds nothing until then. Who confirms, when and the hash of the content are kept.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `object`, `by`, `whole_file`.
 
 ### `project.correct_mass_loading`
 
@@ -976,7 +976,7 @@ Import Files. Import several files at once, each path on a line of its own or a 
 
 Issue Revision. Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose is approved by the person who issues it.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `specification`, `name`, `revises`, `with_open`, `unchanged`, `by`, `earlier`, `approve_agent`.
 
 ### `project.issue_to_classical_shock`
 
@@ -1106,7 +1106,7 @@ Lift Tones. Take the tones off each record's spectrum, each by its class: the on
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
 - `classes` (string; default `""`; needed when the tests of a tone found do not agree): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". A class is one of sine, narrowband, not a tone and separate sines. Suggested by `project.suggest_tone_classes`.
-- `dof` (string; default `""`): Written at DOF (blank: the source's).
+- `dof` (string; default `""`): Written at DOF, or several ("1Z+, 2Z+"; blank: the source's).
 - `level_at` (one of `own`, `one`; default `"own"`): Level at each control.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -1288,7 +1288,7 @@ Create Environment. An empty service life, to hold the events an article sees, t
 
 Sign Tailoring Policy. What a tailoring may change, class by class: not at all, with a person, or without one inside the bounds stated. Each class is not allowed until you choose otherwise. It is signed by name. No bound has a published source, so none is filled in. Bands are typed one a line: "250-400; 12; 0.5; 102Z+; owner; basis" for a notch, its limit channel blank where none enforces it; "20-2000; 0, 0.9; -90, 90" for cross terms; "100-500; 3; 6" for the levels.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `by`, `two_people`, `feasibility`, `notches`, `reference`, `reshape`, `controls`, `response_share`, `drive_share`, `notch_bands`, `cross_bands`, `match_gauges`, `change_bands`, `deepest_db`, `widest_octaves`, `most`, `never`, `basis`, `name`.
 
 ### `project.new_test_series`
 
@@ -1511,7 +1511,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Remove Step. Take a step out of a derivation that is not issued. What it made leaves the project, what rests on it is stale, and the record keeps the step and who removed it.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `step`, `by`.
 
 ### `project.remove_environment_event`
 
@@ -1617,7 +1617,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Same Channels. Say which channels of a source are the project's under another spelling, such as VIB Z for Vib_Z. The source, and what was made from it, take the project's names, and the record says who confirmed it.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `environment`, `event`, `source`, `pairs`, `by`.
 
 ### `project.scale_specification`
 
@@ -1711,7 +1711,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Update Model Checks. Take a longer check ledger for an article model, and list the derivations that rest on another check. What was measured does not change.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `article_model`, `path`.
 
 ### `project.set_number_of_shocks`
 
@@ -1836,7 +1836,7 @@ Assumptions and Known Differences. The lines the specification sheet is signed w
 
 Sign Test Series. A person signs a series twice: before the article is measured, on the tests, the terms and the policy tailoring is held to, and again on the exact tailored setups. Each signature names by hash what it covers, so a revision made after it is not covered.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `series`, `phase`, `by`, `policy`, `said`.
 
 ### `project.specification_areas`
 
@@ -1861,7 +1861,7 @@ Start Derivation. Start the record of how a specification is derived for an even
 
 Say What Stood in the Component's Place. Say what was mounted in the component's place when a source of an event was measured: the component itself, another unit of the same design, a mass simulator, or nothing. A source it is not stated of is shown as not stated.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `component`, `environment`, `event`, `source`, `stood`, `stand_in_mass`.
 
 ### `project.suggest_reduction`
 
@@ -2084,13 +2084,13 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Undo Last Step. Take back the last step of a derivation: the project is as it was before it, and the record keeps that it was undone, and by whom.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `by`.
 
 ### `project.withdraw_acceptance`
 
 Withdraw Acceptance. Take back an acceptance in a derivation that is not issued. The finding is open again once nobody accepts it, and the record keeps both acts.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `finding`, `by`, `text`, `accepted_by`.
 
 ### `project.workmanship_floor`
 
