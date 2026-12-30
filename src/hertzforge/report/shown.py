@@ -11,7 +11,7 @@ from typing import Self
 
 from ..core import names_said
 from ..core.ranges import figures, quantities_said
-from ..units import SI, UnitSystem, dimension_of, to_si
+from ..units import SI, SYSTEMS, UnitSystem, as_read, dimension_of, to_si
 
 _HELD = re.compile(r'\{\{si:([^:{}]+):([^:{}]+?)(?::(value|unit))?(?::(full))?\}\}')
 #: the figures a number is printed to
@@ -64,12 +64,14 @@ def unit(dimension: str) -> UnitOf:
 
 
 def in_units(text: str, us: UnitSystem, count: int = FIGURES) -> str:
-    """A text with each quantity it holds in a unit system, to `count` significant figures."""
+    """A text with each quantity it holds in a unit system, to `count` significant figures. A mass is
+    in pounds in a system of inches or feet, as a person reads one (`units.as_read`)."""
     def said(found: re.Match[str]) -> str:
         value, dimension, part, full = found.groups()
+        system = as_read(us.name) if dimension == 'mass' and us.name in SYSTEMS else us
         try:
-            words = us.label_text(dimension)
-            size = float(us.from_si(float(value), dimension))
+            words = system.label_text(dimension)
+            size = float(system.from_si(float(value), dimension))
             number = figures(size, count) if full else f'{size:.{FIGURES}g}' \
                 if count == FIGURES else f'{float(figures(size, count)):g}'
         except (KeyError, ValueError):          # no quantity: a text a person wrote

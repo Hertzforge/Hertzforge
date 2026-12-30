@@ -14,11 +14,15 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.client import ServiceError, SyncClient
+from hertzforge.core import assumptions
+from hertzforge.report import sheet_lists
+from hertzforge.report.shown import in_units
 from hertzforge.service import display_units, typed_units
 from hertzforge.service import ops_specify_shock as shock_ops
 from hertzforge.service.descriptors import Resolved
 from hertzforge.service.ops_environment import STAGE_OPERATIONS
 from hertzforge.service.server import OPERATIONS
+from hertzforge.units import SYSTEMS
 
 from . import test_specify_mimo as mimo
 from . import test_specify_random as rnd
@@ -261,6 +265,44 @@ def test_a_mass_is_typed_and_shown_in_pounds_under_the_inch_system(walk):
         assert understood(views)['Moving mass'] == '40 lb (18.14 kg)'
     held = walk.client.call('units.system', {})['quantities']['mass']
     assert (held['unit'], held['to_si']) == ('lb', pytest.approx(0.45359237))
+
+
+def test_a_components_mass_and_its_simulators_are_in_pounds_under_the_inch_system(walk):
+    walk.open(rnd.project.__wrapped__())
+    walk.client.call('units.system', {'name': INCHES})
+
+    def rows(views):
+        return {row['label']: row for row in views[0]['rows']}
+
+    # by hand: 40 lb x 0.45359237 kg/lb = 18.1437 kg, typed bare or with its unit
+    for name, typed in (('Bare', 40), ('Pounds', '40 lb'), ('Kilograms', '18.143695 kg')):
+        views = walk.look('declare_component', name=name, interface_points='0, 0, 0 m', mass=typed)
+        assert understood(views)['Mass'] == '40 lb (18.14 kg)'
+        assert (rows(views)['Mass']['value'], rows(views)['Mass']['unit']) == (pytest.approx(40.0), 'lb')
+    views = walk.look('state_stood', component='Bare', environment='Life', event='Cruise',
+                      source='Flight 1', stood='mass_simulator', stand_in_mass=30)
+    assert understood(views)['Mass of the simulator'] == '30 lb (13.61 kg)'
+    path = walk.folder / 'Masses.hforge'
+    walk.client.call('project.save', {'path': str(path)})
+    held = Project.open(path)
+    assert [held[name].mass_kg for name in ('Bare', 'Pounds', 'Kilograms')] == [
+        pytest.approx(18.143695)] * 3
+    assert held['Bare'].stood[0]['mass_kg'] == pytest.approx(30 * 0.45359237)
+    # the same number under the first system is kilograms
+    walk.client.call('units.system', {'name': SI})
+    views = walk.look('declare_component', name='Kilos', interface_points='0, 0, 0 m', mass=40)
+    assert (rows(views)['Mass']['value'], rows(views)['Mass']['unit']) == (40.0, 'kg')
+
+
+@pytest.mark.parametrize('system, said', [
+    # by hand: 13.6078 / 0.45359237 = 30 and 18.1437 / 0.45359237 = 40
+    (INCHES, '30 lb, against 40 lb'), ('ft-slug-lbf-s', '30 lb, against 40 lb'),
+    (SI, '13.61 kg, against 18.14 kg')])
+def test_a_mass_on_a_sheets_list_is_in_pounds_beside_inches_or_feet(system, said):
+    line = {'sheet': 'Its mass was 13.6078 kg, against 18.1437 kg of the component.', 'kind': 'a',
+            'known_difference': True, 'records': ['R'], 'accepted': None}
+    (block,) = sheet_lists.blocks({'system': [], 'assumptions': assumptions.once([line])}, 'Sheet')
+    assert f'Its mass was {said} of the component' in in_units(block['text'], SYSTEMS[system])
 
 
 @pytest.mark.parametrize('name', display_units.systems())
