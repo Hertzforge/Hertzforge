@@ -179,6 +179,12 @@ first, in the words `project.test_holds` gives.
 - **Apply Setup** on any test type or series also saves the setup and the channel table into the test
   on screen, or into a new one when none is. The control service's own Apply never waits for this and
   never fails by it. When the save failed, a line on the screen says why.
+- **A setup belongs to the project** it was applied in, as a run does, and so does the test made for a
+  series that was loaded. One applied while the analysis service is away waits in a list in the browser's
+  storage, so a reload loses nothing, and goes to the test it was applied in. The project pane and the landing page
+  say "1 setup applied in Alpha waits for it". A later one from the same test takes its place. Add to This Project
+  gives it a new test, so nothing there is written over.
+  `project.apply_setup` and `project.new_test` refuse what was meant for another project than the one open.
 - **Opening a setup** from the tree puts it on its test screen, where the changed rows of its channel
   table are reviewed as for any restored table. Nothing runs before that.
 - **The setup row** says "changed since Run 4" when the setup was changed after the test's last run. Each
@@ -189,7 +195,7 @@ first, in the words `project.test_holds` gives.
   a project is the one in hand, and `project.add_run` refuses a run of another one.
 - **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
   from. Where that window is gone, the next one that has the project open adds it. The person stays on the
-  run screen, where a short line says it was added, or why not. The project is then Unsaved, and is not
+  run screen, where a short line says which project it was added to, or why it was not. The project is then Unsaved, and is not
   saved by itself.
 - **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
   its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open

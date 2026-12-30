@@ -1118,11 +1118,12 @@ class Connection:
                  'project.activate': (projects.activate, ('geometry',)),
                  'project.duplicate': (projects.duplicate, ('names',)),
                  'project.refresh': (projects.refresh, ('names',))}
-        tests = {'project.new_test': (project_tests.new_test, ('module', 'name', 'setup', 'table')),
+        tests = {'project.new_test': (project_tests.new_test, ('module', 'name', 'setup', 'table',
+                                                                   'opened')),
                  'project.rename_test': (project_tests.rename_test, ('test', 'name')),
                  'project.remove_test': (project_tests.remove_test, ('test',)),
                  'project.apply_setup': (project_tests.apply_setup,
-                                         ('test', 'setup', 'channels', 'environments'))}
+                                         ('test', 'setup', 'channels', 'environments', 'opened'))}
         if method in tests:
             edit, keys = tests[method]
             _only(params, keys, method)

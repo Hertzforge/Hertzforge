@@ -70,6 +70,12 @@ def _text(params: Mapping[str, Any], key: str, method: str) -> str | None:
     return value
 
 
+def _meant(state: projects.OpenProject, params: Mapping[str, Any], said: str) -> None:
+    """Refuse what was meant for another opening of a project than this one, where `opened` says so."""
+    if params.get('opened') not in (None, state.opened):
+        raise refused(f'{said} than the one open', 'other_project')
+
+
 def _changed(state: projects.OpenProject, method: str, change: Callable[[Any], Any]) -> Any:
     """What `change` gives of the open project, which counts as modified where it changed anything:
     a verb that did is in the journal."""
@@ -93,6 +99,8 @@ def new_test(state: projects.OpenProject | None, params: Mapping[str, Any]) -> d
     if not isinstance(params.get('module'), str):
         raise bad_request(f'{method} needs "module", what the test is run with')
     given = {key: _text(params, key, method) for key in ('name', 'setup', 'table')}
+    state = projects._open(state, method)
+    _meant(state, params, 'The test was not made: it is for another project')
     name = _changed(state, method, lambda project: project.new_test(params['module'], **given))
     return {'test': _id(state.project, name)}
 
@@ -136,6 +144,8 @@ def apply_setup(state: projects.OpenProject | None, params: Mapping[str, Any]) -
     from hertzforge.core.test_setup import TestSetup
 
     method = 'project.apply_setup'
+    state = projects._open(state, method)
+    _meant(state, params, 'The setup was not saved: it is for another project')
     test = _test(params, method, needed=False)
     given = params.get('setup')
     if not isinstance(given, Mapping) or not isinstance(given.get('config'), Mapping):
@@ -171,9 +181,7 @@ def add_run(state: projects.OpenProject | None, params: Mapping[str, Any],
 
     method = 'project.add_run'
     state = projects._open(state, method)
-    if params.get('opened') not in (None, state.opened):
-        raise refused('The run is of another project than the one open. It was not added',
-                      'other_project')
+    _meant(state, params, 'The run was not added: it is of another project')
     path, test = projects._path(params, method), _test(params, method, needed=False)
     histories = params.get('histories', 'auto')
     if histories not in ('auto', 'all', 'none'):

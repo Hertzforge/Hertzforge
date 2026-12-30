@@ -12,6 +12,7 @@ import { AppState } from '$lib/app/state.svelte';
 import { ANALYSIS } from '$lib/app/workspaces';
 import { RequestError } from '$lib/protocol/client.svelte';
 import { MOCK_RECENTS, MockProject } from '$lib/protocol/mock/project';
+import { MockError } from '$lib/protocol/mock/socket';
 import type { ProjectSummary } from '$lib/protocol/types';
 import { moduleOf, ProjectTests, sameFolder, screenFor } from './projectTests.svelte';
 
@@ -39,7 +40,11 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		if (method === 'project.actions') return { table: { kinds: [], rows: [], more: [] } };
 		if (method === it_.refuse) throw new RequestError('refused', 'it cannot be read.', method);
 		if (method === 'runs.delete') return { complete: it_.unfinished-- <= 0 };
-		return structuredClone(await project.methods[method]?.(params, {} as never)) ?? {};
+		try {
+			return structuredClone(await project.methods[method]?.(params, {} as never)) ?? {};
+		} catch (err) {
+			throw err instanceof MockError ? new RequestError(err.code, err.message, method, err.reason) : err;
+		}
 	};
 	Object.defineProperty(app.analysis, 'isOpen', { get: () => !it_.away });
 	Object.defineProperty(app.acquire, 'isController', { get: () => it_.controls });
@@ -409,6 +414,164 @@ describe('a run belongs to the project that was open in the window that started 
 	});
 });
 
+describe('a setup applied while the analysis service is away belongs to the project it was applied in', () => {
+	const heldBy = (w: ReturnType<typeof window_>) => w.tests.heldSetups.map((s) => [s.module, s.home?.title ?? null]);
+	const blank = async (w: ReturnType<typeof window_>) => w.app.project.apply(((await w.project.methods['project.new']({}, {} as never)) as { project: ProjectSummary }).project);
+
+	it('and is not saved in the empty one of a service that was started again, nor in another that is opened', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		await blank(w);
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.app.project.summary?.modified, heldBy(w), w.tests.due]).toEqual([0, false, [['random', 'Bracket Qual']], false]);
+		expect(w.tests.setupTold.random?.text).toBe('The setup is applied. It was applied in Bracket Qual, which is not the project open now, and waits for it.');
+		await w.open(DECK);
+		await w.tests.settle();
+		expect(w.count('project.apply_setup')).toBe(0);
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.test, heldBy(w), w.tests.setupTold.random]).toEqual([1, 'mock-x', [], undefined]);
+		expect(w.sent('project.apply_setup')?.opened).toBe(w.app.project.summary!.opened);
+	});
+
+	it('through a reload, and from another window once its own is gone', async () => {
+		const storage = shelf();
+		const before = window_({ storage, page: 'one' });
+		await before.open();
+		before.set.away = true;
+		before.tests.applied('random', { n: 1 }, 'a');
+		await before.tests.settle();
+		const other = window_({ storage, page: 'two' });
+		await other.open();
+		await other.tick();
+		expect(other.count('project.apply_setup')).toBe(0);
+		before.close();
+		await other.tick();
+		expect([other.count('project.apply_setup'), (other.sent('project.apply_setup')!.setup as { config: unknown }).config, other.tests.heldSetups.length]).toEqual([1, { n: 1 }, 0]);
+		// the other window's screen stays in the test it was in
+		expect(other.tests.at('random')).toBeNull();
+	});
+
+	it('with the test made for a series, which no other project gets', async () => {
+		const w = window_();
+		await w.open();
+		w.set.away = true;
+		await w.tests.seriesLoaded('Qual Series');
+		w.set.away = false;
+		await w.open(DECK);
+		await w.tests.settle();
+		expect([w.count('project.new_test'), heldBy(w)]).toEqual([0, [['series', 'Bracket Qual']]]);
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.new_test'), w.tests.at('series')?.name, w.sent('project.new_test')?.opened]).toEqual([1, 'Qual Series', w.app.project.summary!.opened]);
+	});
+
+	it('until a person says that the project open now is its own, where it is a new test over none that is there', async () => {
+		const w = window_();
+		await w.open(DECK);
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		const before = w.app.project.summary!.tests!.length;
+		await w.tests.saveHere(w.tests.heldSetups[0].id);
+		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.test, w.app.project.summary!.tests!.length - before, heldBy(w)]).toEqual([1, undefined, 1, []]);
+	});
+
+	it('and one applied since in the same project takes its place, whichever window applied it', async () => {
+		const storage = shelf();
+		const old = window_({ storage, page: 'one' });
+		await old.open();
+		old.tests.place('random', 'mock-x');
+		old.set.away = true;
+		old.tests.applied('random', { n: 1 }, 'a');
+		await old.tests.settle();
+		const next = window_({ storage, page: 'two' });
+		await next.open();
+		next.tests.place('random', 'mock-x');
+		next.tests.applied('random', { n: 2 }, 'b');
+		await next.tests.settle();
+		old.set.away = false;
+		await old.open();
+		await old.tests.settle();
+		expect([next.count('project.apply_setup'), old.count('project.apply_setup')]).toEqual([1, 0]);
+	});
+
+	it('by whatever name it is called since, or as the copy the service kept of it, and the first one where none was open', async () => {
+		const w = window_();
+		const asked = async (method: string, params: object) => w.app.project.apply(((await w.project.methods[method](params as never, {} as never)) as { project: ProjectSummary }).project);
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		await w.open();
+		w.tests.see();
+		await asked('project.save', { path: '/Projects/Bracket/Bracket Qual B.hforge' });
+		await asked('project.retitle', { title: 'Bracket B' });
+		w.tests.see();
+		w.set.away = false;
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), heldBy(w)]).toEqual([0, [['random', 'Bracket B']]]);
+		await asked('project.new', { title: 'Rig' });
+		w.tests.restored(w.tests.setups[0].home!.opened);
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.opened === w.app.project.summary!.opened, heldBy(w)]).toEqual([1, true, []]);
+	});
+
+	it('in the test it was applied in: none that its screen went to since is written over', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		expect(await w.tests.start('random')).toBe(true);
+		const since = w.tests.at('random')!.id;
+		await w.tests.settle();
+		expect([w.sent('project.apply_setup')?.test, w.tests.at('random')?.id === since, since === 'mock-x']).toEqual(['mock-x', true, false]);
+	});
+
+	it('and one applied while the first is being saved goes to the test that one made', async () => {
+		const w = window_();
+		await w.open();
+		const real = w.project.methods['project.apply_setup'];
+		let go = () => {};
+		const gate = new Promise<void>((resolve) => (go = resolve));
+		w.project.methods['project.apply_setup'] = async (params, conn) => (await gate, real(params, conn));
+		const before = w.app.project.summary!.tests!.length;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await vi.waitFor(() => expect(w.count('project.apply_setup')).toBe(1));
+		w.tests.applied('random', { n: 2 }, 'b');
+		go();
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.app.project.summary!.tests!.length - before, w.tests.setups.length]).toEqual([2, 1, 0]);
+	});
+
+	it('and what the service has open by then is asked of the service: one it refuses for that waits', async () => {
+		const w = window_();
+		await w.open();
+		const here = w.app.project.summary!;
+		await w.project.methods['project.open']({ path: DECK }, {} as never);
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.app.project.summary, w.tests.due]).toEqual([1, here, false]);
+		expect(w.tests.setupTold.random?.text).toBe('The setup is applied. It is not saved in Bracket Qual yet: the analysis service has another project open.');
+		expect(await w.tests.start('random')).toBe(false);
+		expect(w.app.project.error).toMatch(/for another project than the one open/);
+		await w.open();
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), heldBy(w)]).toEqual([2, []]);
+	});
+});
+
 describe('a run that ends', () => {
 	it('goes to the test it ran in, once, and nothing leaves the screen', async () => {
 		const w = window_();
@@ -426,7 +589,7 @@ describe('a run that ends', () => {
 		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened }]);
 		expect(runsOf(w.app, 'mock-x')).toHaveLength(4);
 		expect([w.app.workspace, w.app.project.selection.objects, w.app.project.summary!.modified]).toEqual(['acquire', [], true]);
-		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4. The project is not saved yet.' });
+		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4, in Bracket Qual. The project is not saved yet.' });
 	});
 
 	it('is read once the control service has finished its folder, and not before; nothing is deleted to learn it', async () => {

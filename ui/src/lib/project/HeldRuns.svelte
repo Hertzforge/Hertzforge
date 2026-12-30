@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
-	 * The runs that are not in the project open now, each with why. Those another project's window
-	 * started stand together under that project's name, with Open and Add to This Project; one that was
-	 * refused, or whose folder is not finished, has its reason. A run that is live says where it goes.
+	 * The runs and the applied setups that are not in the project open now, each with why. Those of
+	 * another project stand together under its name, with Open and Add to This Project; one that was
+	 * refused, whose folder is not finished, or that waits for the service has its reason. A run that is
+	 * live says where it goes.
 	 */
-	import type { WaitingRun } from '$lib/app/projectTests.svelte';
+	import { moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { baseName } from './files';
 
@@ -20,28 +21,54 @@
 	const off = $derived(!app.analysis.isOpen || p.busy !== null);
 	const held = $derived(tests.held);
 	const alone = $derived(landing ? [] : held.filter((r) => !tests.isAway(r)));
-	/** The runs of other projects, together by the project they wait for. */
+	const loose = $derived(landing ? [] : tests.heldSetups.filter((s) => !tests.isAway(s)));
+	/** What belongs to other projects, together by the project it waits for. */
 	const groups = $derived.by(() => {
-		const by = new Map<string, WaitingRun[]>();
-		for (const r of held) if (tests.isAway(r)) by.set(r.home!.file ?? r.home!.opened, [...(by.get(r.home!.file ?? r.home!.opened) ?? []), r]);
-		return [...by].map(([key, runs]) => ({ key, runs, name: tests.homeSaid(runs[0]), file: runs[0].home!.file, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
+		const by = new Map<string, { of: WaitingRun | WaitingSetup; runs: WaitingRun[]; setups: WaitingSetup[] }>();
+		const group = (of: WaitingRun | WaitingSetup) => {
+			const key = of.home!.file ?? of.home!.opened;
+			const g = by.get(key) ?? { of, runs: [], setups: [] };
+			by.set(key, g);
+			return g;
+		};
+		for (const s of tests.heldSetups) if (tests.isAway(s)) group(s).setups.push(s);
+		for (const r of held) if (tests.isAway(r)) group(r).runs.push(r);
+		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
 	});
-	async function addAll(runs: WaitingRun[]) {
+	const called = (s: WaitingSetup) => (s.series === undefined ? `${moduleTitle(s.module)} setup` : `Test series ${s.series}`);
+	async function addAll(setups: WaitingSetup[], runs: WaitingRun[]) {
+		for (const s of setups) await tests.saveHere(s.id);
 		for (const run of runs) await tests.again(run.folder);
 	}
-	const leave = (runs: WaitingRun[]) => runs.forEach((r) => tests.letGo(r.folder));
+	function leave(setups: WaitingSetup[], runs: WaitingRun[]) {
+		setups.forEach((s) => tests.letSetupGo(s.id));
+		runs.forEach((r) => tests.letGo(r.folder));
+	}
+	const leftOut = (setups: number, runs: number) =>
+		`Take ${setups + runs === 1 ? 'it' : 'them'} off this list.${setups ? ' A setup is then in no project.' : ''}${runs ? ' Every run stays in its folder.' : ''}`;
 </script>
 
-{#each groups as { key, runs, name, file, ended, live } (key)}
-	<div class="offer" role="group" aria-label="Runs made in {name}" data-testid="run-held">
+{#each groups as { key, runs, setups, name, file, ended, live } (key)}
+	<div class="offer" role="group" aria-label="Waiting for {name}" data-testid="run-held">
+		{#if setups.length}<p>{setups.length} {setups.length === 1 ? 'setup' : 'setups'} applied in {name} {setups.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
+		{#each setups as s (s.id)}<p class="cdesc">{called(s)}</p>{/each}
 		{#if ended.length}<p>{ended.length} {ended.length === 1 ? 'run' : 'runs'} made in {name} {ended.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{#if live}<p>The run that is live was started in {name}. It is added there once it has ended.</p>{/if}
 		{#each runs as run (run.folder)}<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>{/each}
-		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length === 1 ? 'the run' : 'the runs'} to another project.</p>{/if}
+		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length + setups.length === 1 ? 'this' : 'these'} to another project.</p>{/if}
 		<div class="starts">
 			{#if file}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
-			{#if ended.length && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(ended)}>Add to This Project</button>{/if}
-			{#if ended.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take {ended.length === 1 ? 'it' : 'them'} off this list. Every run stays in its folder." onclick={() => leave(ended)}>Leave Out</button>{/if}
+			{#if (ended.length || setups.length) && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(setups, ended)}>Add to This Project</button>{/if}
+			{#if ended.length || setups.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(setups.length, ended.length)} onclick={() => leave(setups, ended)}>Leave Out</button>{/if}
+		</div>
+	</div>
+{/each}
+{#each loose as s (s.id)}
+	<div class="offer" data-testid="setup-held">
+		<p>{called(s)}: {tests.whySetupWaits(s)}</p>
+		<div class="starts">
+			{#if !s.home && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>Add to This Project</button>{/if}
+			<button type="button" class="btn ghost sm" data-testid="setup-held-leave" title={leftOut(1, 0)} onclick={() => tests.letSetupGo(s.id)}>Leave Out</button>
 		</div>
 	</div>
 {/each}

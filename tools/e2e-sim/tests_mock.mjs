@@ -167,7 +167,7 @@ try {
 	check('nor does a test, and none is started', new URL(page.url()).hash === at && !/is selected/.test(await words(page, 'tree-said')) && (await tid(page, 'new-test').getAttribute('aria-disabled')) === 'true', await words(page, 'tree-said'));
 	await shot(page, 'live');
 	await tid(page, 'act-abort').click();
-	await waitFor('the run in the project', async () => /Added to Random as Run 1\. The project is not saved yet\./.test(await words(page, 'run-in-project')));
+	await waitFor('the run in the project', async () => /Added to Random as Run 1, in [^.]+\. The project is not saved yet\./.test(await words(page, 'run-in-project')));
 	check('a run that ended adds itself, and the operator is still on its screen', new URL(page.url()).hash === at, await words(page, 'run-in-project'));
 	const added = (await page.locator('.row.run').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => /^Run 1 Aborted SIM/.test(t));
 	check('it is under its test, with how it ended', added.length === 2, added.join(' | '));

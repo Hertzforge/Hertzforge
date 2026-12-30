@@ -1209,11 +1209,11 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.define_units` | `{"name","units":[{"side","key","unit"}]}` | `{"converted":[record...],"project"}` |
 | `project.setups` | `{"origin"?}` | `{"setups":[...],"runs":[...],"origin"?}`: what a test's screen can open; with the `origin` of a setup on a screen, only what that is now (Test Setups below) |
 | `project.save_setup` | `{"name","setup","replace"?}` | `{"name","project"}` |
-| `project.new_test` | `{"module","name"?,"setup"?,"table"?}` | `{"test","project"}`: a test made in the project, by its id (Tests in a Project below) |
+| `project.new_test` | `{"module","name"?,"setup"?,"table"?,"opened"?}` | `{"test","project"}`: a test made in the project, by its id (Tests in a Project below) |
 | `project.rename_test` | `{"test","name"}` | `{"test","project"}` |
 | `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
 | `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
-| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
+| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?,"opened"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
 | `project.add_run` | `{"path","test"?,"histories"?,"opened"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
@@ -2029,6 +2029,7 @@ test whose setup was made from it; `run`, the test that holds a run of the same 
 what it lacks. A test takes the runs of its own module, and a series any. A path that is no run
 folder, and a folder that cannot be converted, are refused in words with nothing changed. With `opened`, the
 `opened` of the summary of the project the run is of, it is `refused` with `reason` `other_project` where another is open by then.
+`project.new_test` and `project.apply_setup` take `opened` too, and refuse in the same way.
 `project.progress` is published as for an import, and what an import holds by reference is held so here.
 
 `histories` says whether the run's time histories come in with the rest. They are converted to a file in the run

@@ -183,6 +183,13 @@ def test_an_opening_of_a_project_is_named_and_only_it_takes_a_run_of_it(tmp_path
     refused = client.ask('project.add_run', path=folder, opened=again['opened'])
     assert (refused.error['reason'], client.ask('project.new_test', module='random')
             .result['project']['objects']) == ('other_project', [])
+    for held, (method, params) in enumerate((
+            ('project.new_test', {'module': 'random'}),
+            ('project.apply_setup', {'setup': setup_of(folder).as_dict()})), start=2):
+        refused = client.ask(method, **params, opened=again['opened'])
+        assert refused.error['reason'] == 'other_project'
+        taken = client.ask(method, **params, opened=beta['opened']).result['project']
+        assert len(taken['tests']) == held
     assert client.ask('project.add_run', path=folder, opened=beta['opened']).result['was'] == 'added'
 
 

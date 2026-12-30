@@ -264,7 +264,7 @@ try {
 		await run(a, t);
 		await until(a, 'what became of the run', async (p) => /Added to|Not Added/.test(await text(p, 'run-in-project')), 60_000);
 		const said = await text(a, 'run-in-project');
-		check(`${t.name}: the run adds itself to its test`, said.startsWith(`Added to ${t.name} as Run 1.`), said);
+		check(`${t.name}: the run adds itself to its test`, said.startsWith(`Added to ${t.name} as Run 1, in Bracket Qual.`), said);
 		check(`${t.name}: the operator is still on the run screen`, hash(a).startsWith(`#acquire/${t.screen}`) && (await tid(a, 'run-in-project').isVisible()), hash(a));
 		await openPane(a, 'project');
 		const rows = await runsSaid(a);
@@ -419,6 +419,31 @@ try {
 	await added(a, 3);
 	check('opened again, the project has the run', (await sineRuns(a)).at(-1) === 'Run 3 Aborted SIM', (await sineRuns(a)).join(' | '));
 	await save(a);
+
+	// a setup applied while the analysis service is away waits for its project, through a reload and a new service
+	const gone = new Promise((resolve) => served.once('exit', resolve));
+	served.kill();
+	await gone;
+	if (await tid(a, 'act-reset').isVisible()) await verb(a, 'act-reset');
+	await tid(a, 'flow-setup').click();
+	await section(a, 'limits');
+	await fillId(a, 'sine-drive-abort', 4);
+	await ready(a, 'sine-ready');
+	await verb(a, 'act-apply');
+	await until(a, 'that the setup waits', async (p) => /It is saved in Bracket Qual once the service is back\./.test(await text(p, 'setup-not-kept')), 30_000);
+	await a.reload();
+	served = await analysis();
+	await tid(a, 'landing').waitFor({ timeout: 60_000 });
+	await until(a, 'the setup on the landing page', async (p) => /^1 setup applied in Bracket Qual waits for it\. Sine setup/.test(await heldSaid(p)), 60_000);
+	check('a setup applied while the service was away waits on the landing page after a reload', true, await heldSaid(a));
+	await shot(a, 'setup_waits');
+	await tid(a, 'run-held-open').click();
+	await until(a, 'the setup in its project', async (p) => (await text(p, 'project-select')).startsWith('Bracket Qual') && (await openPane(p, 'project'), (await heldSaid(p)) === '') && (await tid(p, 'setup-changed').count()) === 1, 60_000);
+	check('opened again, the project has it, and is not saved by itself', /Unsaved/.test(await text(a, 'project-select')) && (await sineRuns(a)).length === 3, await text(a, 'setup-changed'));
+	await save(a);
+	await connected();
+	await tid(a, 'rail-acquire').click();
+	await takeControl();
 	// the second window lost its project with the service too
 	await connected(true, b);
 	await open(b, 'Deck Survey');

@@ -15,7 +15,7 @@ import { treeOpen } from './treeOpen.svelte';
 async function qual(control = 'ws://127.0.0.1:1') {
 	const app = new AppState(readConfig(`?analysis=ws://127.0.0.1:1&control=${control}`));
 	const { project } = (await new MockProject().methods['project.open']({ path: '/Projects/Bracket/Bracket Qual.hforge' }, {} as never)) as { project: ProjectSummary };
-	Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+	Object.defineProperty(app.analysis, 'isOpen', { get: () => true, configurable: true });
 	app.project.summary = project;
 	return app;
 }
@@ -88,6 +88,22 @@ describe('the tree of a project with tests', () => {
 		expect(said(drawn(app))).toMatch(/The run that is live was started in Other\. It is added there once it has ended\. a run Open Other (?!Add|Leave)/);
 		app.projectTests.waiting = [{ ...run, home: { ...app.project.summary!, opened: app.project.summary!.opened! }, state: 'refused', why: 'It cannot be read.' }];
 		expect(said(drawn(app))).toMatch(/A Random run is not in the project\. It cannot be read\. a run Try Again Leave Out/);
+	});
+
+	it('offers a setup that waits for its project beside the runs that do, and one that waits for the service', async () => {
+		const app = await qual();
+		const home = { opened: 'x', file: '/Projects/Other.hforge', title: 'Other' };
+		const setup = { id: '1', module: 'random' as const, test: null, home, page: '', setup: {} as never };
+		const run = { folder: '/data/a run', screen: 'random' as const, module: 'random' as const, test: null, home, page: '', at: '', state: 'waiting' as const };
+		app.projectTests.setups = [setup];
+		expect(said(drawn(app))).toMatch(/1 setup applied in Other waits for it\. Random setup Open Other Add to This Project Leave Out/);
+		app.projectTests.setups = [setup, { ...setup, id: '2', module: 'series', setup: undefined, series: 'Qual Series' }];
+		app.projectTests.waiting = [run];
+		expect(said(drawn(app))).toMatch(/2 setups applied in Other wait for it\. Random setup Test series Qual Series 1 run made in Other waits for it\. a run Open Other Add to This Project Leave Out/);
+		app.projectTests.waiting = [];
+		app.projectTests.setups = [{ ...setup, home: { ...app.project.summary!, opened: app.project.summary!.opened! } }];
+		vi.spyOn(app.analysis, 'isOpen', 'get').mockReturnValue(false);
+		expect(said(drawn(app))).toMatch(/Random setup: It is not in the project yet: the analysis service is not answering\. It is saved in Bracket Qual once the service is back\. Leave Out/);
 	});
 
 	it('gives every row its level, and nothing stands in the tree that is no row of it', async () => {

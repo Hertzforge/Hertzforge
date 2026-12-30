@@ -181,7 +181,12 @@ export class MockProject {
 		return { objects: from.objects.filter((o) => !gone.has(o.name)), tests: (from.tests ?? []).map((t) => ({ ...t, setup: left(t.setup), table: left(t.table), runs: runs(t.runs) })), runs: runs(from.runs ?? []) };
 	}
 
+	private meant(params: Record<string, unknown>, said: string): void {
+		if (params.opened !== undefined && params.opened !== this.now.opened) throw new MockError('refused', `${said} than the one open`, 'other_project');
+	}
+
 	private applySetup(params: Record<string, unknown>) {
+		this.meant(params, 'The setup was not saved: it is for another project');
 		const setup = params.setup as TestSetupObject;
 		const test = params.test === undefined ? this.newTest(setup.module, '') : { ...this.test(params) };
 		if (test.module === 'series') throw new MockError('refused', `${test.name} is a test series, which has no setup of its own: each of its steps has one`);
@@ -199,7 +204,7 @@ export class MockProject {
 	}
 
 	private addRun(params: Record<string, unknown>): AddedRun {
-		if (params.opened !== undefined && params.opened !== this.now.opened) throw new MockError('refused', 'The run is of another project than the one open. It was not added', 'other_project');
+		this.meant(params, 'The run was not added: it is of another project');
 		const folder = String(params.path).replace(/\/$/, '');
 		const all = (p: ProjectSummary) => [...(p.tests ?? []).flatMap((t) => t.runs.map((run) => ({ run, test: t.id }))), ...(p.runs ?? []).map((run) => ({ run, test: '' }))];
 		const here = all(this.now).find(({ run }) => run.run_folder === folder);
@@ -283,6 +288,7 @@ export class MockProject {
 			return params.action === 'restore' ? { project: this.change({ ...emptyProject(copy.title), file: copy.file || null }) } : {};
 		},
 		'project.new_test': (params) => {
+			this.meant(params, 'The test was not made: it is for another project');
 			const test = { ...this.newTest(String(params.module), words(params, 'name')), setup: (params.setup as string) ?? null, table: (params.table as string) ?? null };
 			return { test: test.id, project: this.change({ tests: this.withTest(test) }) };
 		},
