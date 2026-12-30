@@ -1646,7 +1646,7 @@ one long record is better mapped as a time history, and tracked at the component
 | Map made at another level than the shock | A look: which bands went through a map of a run or a model | Another route in that band, or use it as it is |
 | Pyroshock taken through a map | A look: near its source a pyroshock is a stress wave, far above the first modes | More gauges, at the component, or use it as it is |
 | Tone strongest off the test axes | A look: the tone, its direction and how far over the largest axis it is | Nothing. Use it as it is, or test on several axes at once |
-| Tone not taken to the component | A look: the tone, or the part of its range, where the route gives a level alone | Another route in that band |
+| Tone not taken to the component | A look: the tone, or the part of its range, where the route gives a level alone, or where the map has no band. It says which | Another route in that band, or a band there |
 | Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
 | Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |

@@ -62,14 +62,27 @@ class Carried(NamedTuple):
 
 
 def band_at(held: cm.ComponentMap, f: float) -> Mapping[str, Any] | None:
-    """The band that gives a tone at `f` Hz, None where the one there is a level alone."""
-    for band in held.bands:
-        high = np.inf if band['high'] is None else band['high']
-        if band['low'] <= f < high:
-            if band['route'] not in WAVEFORMS or ('lines' not in band and np.ndim(band['matrix']) != 2):
-                return None
-            return band if 'lines' not in band or band['lines'][0] <= f <= band['lines'][-1] else None
-    return None
+    """The band that gives a tone at `f` Hz, None where there is none or the one there is a level alone."""
+    k = int(held.band_of([f])[0])
+    return held.bands[k] if k >= 0 and _of_a_waveform(held.bands[k]) else None
+
+
+def _of_a_waveform(band: Mapping[str, Any]) -> bool:
+    return band['route'] in WAVEFORMS and ('lines' in band or np.ndim(band['matrix']) == 2)
+
+
+#: why a tone, or a part of its range, is not taken: the route there is a level, or there is no route
+LEVEL_ALONE = 'the route of the map there gives a level and no phase'
+NO_BAND = 'the map has no band there'
+
+
+def why_not(held: cm.ComponentMap, low: float, high: float) -> str:
+    """Why a tone from `low` to `high` Hz is not taken to the component by this map, in words."""
+    of = held.band_of(np.geomspace(low, high, 101))
+    why = [said for said, true in (
+        (LEVEL_ALONE, any(not _of_a_waveform(held.bands[k]) for k in set(of[of >= 0].tolist()))),
+        (NO_BAND, bool((of < 0).any()))) if true]
+    return ' or '.join(why) or 'it is apart from the longest part the map takes'
 
 
 def matrix_about(band: Mapping[str, Any], f: float, width: float) -> tuple[np.ndarray, np.ndarray]:
@@ -278,17 +291,18 @@ def off_the_axes(name: str, found: Sequence[Strongest]) -> list[SpecifyFinding]:
             'the amplitude of that axis, do not reach that amplitude.')})]
 
 
-def left_out(name: str, gone: Sequence[tuple[str, tuple[float, float]]]) -> list[SpecifyFinding]:
-    """That a tone, or a part of its range, is in a band that gives no waveform."""
+def left_out(held: cm.ComponentMap, name: str, gone: Sequence[tuple[str, tuple[float, float]]]
+             ) -> list[SpecifyFinding]:
+    """That a tone, or a part of its range, is in no band of the map or in one that gives no waveform."""
     if not gone:
         return []
-    said = [f'{tone} at {hertz(low)}' if high <= low * (1.0 + 1e-3) else f'{tone} from {hertz(low, high)}'
-            for tone, (low, high) in gone]
+    by: dict[str, list[str]] = {}
+    for tone, (low, high) in gone:
+        by.setdefault(why_not(held, low, high), []).append(
+            f'{tone} at {hertz(low)}' if high <= low * (1.0 + 1e-3) else f'{tone} from {hertz(low, high)}')
+    what = '; '.join(f'{first_few(said)}, as {why}' for why, said in by.items())
     return [SpecifyFinding.of(
         'tone_not_mapped', record_name=name, bands=tuple(span for _tone, span in gone),
         facts={'tones': list(dict.fromkeys(tone for tone, _span in gone))},
-        effect=f'{first_few(said)}: the route of the map there gives a level and no phase, so there is no '
-               'tone at the component to give. The others are mapped.',
-        details={'sheet': (
-            f'Not taken to the component: {first_few(said)}. The route used there gives a level and no '
-            'phase.')})]
+        effect=f'Not taken: {what}. So there is no tone at the component to give. The others are mapped.',
+        details={'sheet': f'Not taken to the component: {what}.'})]

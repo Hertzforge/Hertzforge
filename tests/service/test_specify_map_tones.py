@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from hertzforge.core import component_map as cm
 from hertzforge.core import map_tones as mt
 from hertzforge.core.data import SIM, Specification
 from hertzforge.core.environment import how_mapped, marks_of
@@ -199,6 +200,23 @@ def test_a_tone_in_a_band_that_is_a_level_is_left_out_and_the_others_go_on(bar):
     bar.add('High', tones_at(bar, GAUGES, 1402.0))
     said = ask(bar, 'map_tones', source='High', map='Split', **RECORD)
     assert said.kind == 'refused' and 'no tone is in a band that gives one' in said.said
+
+
+def test_a_tone_in_no_band_is_told_from_one_that_is_a_level_and_the_top_line_is_mapped():
+    link = cm.ComponentMap('points', ['1X+'], ['2X+'], [
+        {'low': low, 'high': high, 'route': route, 'matrix': [[2.0]]}
+        for low, high, route in ((10.0, 20.0, 'nearest'), (20.0, 200.0, 'rigid'), (300.0, 1000.0, 'direct'))])
+
+    def carried(f):
+        return mt.through_tone(link, SineTone.dwell('T', f, [1.0], 5.0), [0])
+    top = carried(1000.0)
+    assert np.abs(top.values) == pytest.approx(2.0) and top.routes == ['direct']
+    assert carried(15.0) is carried(250.0) is carried(1500.0) is None
+    (none,) = mt.left_out(link, 'Hums', [('Gap', (250.0, 250.0)), ('High', (1500.0, 1500.0))])
+    assert 'no band' in none.details['sheet'] and 'level' not in none.details['sheet']
+    (both,) = mt.left_out(link, 'Hums', [('Low', (15.0, 15.0)), ('Gap', (250.0, 250.0))])
+    assert 'Low at 15 Hz, as the route of the map there gives a level' in both.details['sheet']
+    assert 'Gap at 250 Hz, as the map has no band there' in both.details['sheet']
 
 
 def test_what_the_tones_at_the_gauges_assumed_is_said(bar):  # noqa: F811

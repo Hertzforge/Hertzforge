@@ -165,7 +165,7 @@ def map_tones(project: Any, params: dict[str, Any]) -> list[dict]:
         findings = [*held.findings(map_name, low, high),
                     *component_configuration.findings(project, held, map_name, [name], low, high),
                     *_rests(name, spec, at),
-                    *mt.left_out(name, gone), *mt.off_the_axes(name, over)]
+                    *mt.left_out(held, name, gone), *mt.off_the_axes(name, over)]
         notes = [_width_said(made, width)]
         if len(moving) < len(targets):
             turned = [each for k, each in enumerate(targets) if k not in moving]
