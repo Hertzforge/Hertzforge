@@ -50,11 +50,12 @@ const TABLE_KIND_WORDS: Record<string, string> = {
 };
 const tableKindWords = (k: string) => TABLE_KIND_WORDS[k] ?? `a ${k.replace(/_/g, ' ')}`;
 
-export function createAnalysisServer(): MockServer {
+/** `outcome`: how the run recorded in a folder ended, which the page has of the mock control service. */
+export function createAnalysisServer(outcome?: (folder: string) => string | null): MockServer {
 	const files = new Map<string, StoredTable>();
 	/** The project's channel tables by name, as the control service's rows and their control loops. */
 	const projectTables = new Map<string, { channels: unknown[]; environments: unknown }>();
-	const project = new MockProject();
+	const project = new MockProject(undefined, outcome);
 	return {
 		hello: { type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0-mock' },
 		methods: {
