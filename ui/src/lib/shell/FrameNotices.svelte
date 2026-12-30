@@ -8,6 +8,8 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
+	import Dismiss from './Dismiss.svelte';
+	import Section from './pane/Section.svelte';
 	import { keptAt, latestOfEach, sameWork } from './notices';
 
 	interface Props {
@@ -22,13 +24,12 @@
 	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
-	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, show when asked for. */
+	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, are in a section to open. */
 	const ROWS = 2;
-	let older = $state(false);
 	const waiting = $derived(p.recovery.filter((r) => !p.putOff?.includes(r.id)));
 	const latest = $derived(latestOfEach(waiting).slice(0, ROWS));
-	const behind = $derived(waiting.length - latest.length);
-	const copies = $derived(older ? waiting : latest);
+	const older = $derived(waiting.filter((r) => !latest.includes(r)));
+	let olderOpen = $state(false);
 	/** The project opened whose notice of an agent's save was put away. */
 	let savedSeen = $state(-1);
 	let typed = $state('');
@@ -45,6 +46,18 @@
 		if (app.person.changing) node.focus();
 	}
 </script>
+
+{#snippet kept(r: (typeof waiting)[number])}
+	<div class="notice" role="alert" data-testid="notice-recovery">
+		<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false, r.file)} and did not save it.{:else}Work on {called(r.title, false, r.file)} was not saved.{/if}</strong>
+		<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
+		<span class="acts">
+			<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
+			<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.discardRecovery(r.id)}>Discard It</button>
+			<button class="btn ghost sm" title="The copy is kept, and asked about again when this page is next opened" data-testid="recovery-later" onclick={() => (p.putOff = [...p.putOff, ...sameWork(p.recovery, r).map((each) => each.id)])}>Not Now</button>
+		</span>
+	</div>
+{/snippet}
 
 <div class="notices">
 	{#if down}
@@ -72,21 +85,21 @@
 			</span>
 			<span class="acts">
 				{#if lost.file}<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.open(lost.file!)}>Open It Again</button>{/if}
-				<button class="btn ghost sm" onclick={() => { p.lost = null; p.error = null; }}>Dismiss</button>
+				<Dismiss onclick={() => { p.lost = null; p.error = null; }} />
 			</span>
 		</div>
 	{/if}
 	{#if p.kept}
 		<div class="notice" role="status" data-testid="notice-kept">
 			<span>The analysis service is back, and {called(p.kept, false)} is as it was.</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.kept = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.kept = null)} /></span>
 		</div>
 	{/if}
 	{#if p.fromAgent && p.summary?.modified}
 		<div class="notice" role="status" data-testid="notice-from-agent">
 			<strong>The agent {p.fromAgent} made changes here that are not saved.</strong>
 			<span>You restored them. Saving the project keeps them, with whatever you change since.</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.fromAgent = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.fromAgent = null)} /></span>
 		</div>
 	{/if}
 	{#if p.summary?.saved_by?.agent && savedSeen !== p.replaced}
@@ -94,23 +107,17 @@
 		<div class="notice" role="status" data-testid="notice-saved-by-agent">
 			<strong>The agent {by.agent} saved this project {keptAt(by.at)}.</strong>
 			<span>{[by.steps ? `Its own: ${by.steps}.` : '', ...broughtTogether(p.summary.objects ?? []).map((each) => `${broughtSaid(each)} Confirm Import is in Specify, under Check and issue.`)].filter(Boolean).join(' ')}</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (savedSeen = p.replaced)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (savedSeen = p.replaced)} /></span>
 		</div>
 	{/if}
-	{#each copies as r (r.id)}
-		<div class="notice" role="alert" data-testid="notice-recovery">
-			<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false, r.file)} and did not save it.{:else}Work on {called(r.title, false, r.file)} was not saved.{/if}</strong>
-			<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
-			<span class="acts">
-				<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
-				<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.discardRecovery(r.id)}>Discard It</button>
-				<button class="btn ghost sm" title="The copy is kept, and asked about again when this page is next opened" data-testid="recovery-later" onclick={() => (p.putOff = [...p.putOff, ...sameWork(p.recovery, r).map((each) => each.id)])}>Not Now</button>
-				{#if behind && r.id === copies.at(-1)?.id}
-					<button class="btn ghost sm" aria-expanded={older} data-testid="recovery-older" onclick={() => (older = !older)}>{older ? 'Hide' : 'Show'} {behind} Older {behind === 1 ? 'Copy' : 'Copies'}</button>
-				{/if}
-			</span>
+	{#each latest as r (r.id)}{@render kept(r)}{/each}
+	{#if older.length}
+		<div class="older">
+			<Section summary="{older.length} Older {older.length === 1 ? 'Copy' : 'Copies'}" bind:open={olderOpen} testid="recovery-older">
+				{#if olderOpen}{#each older as r (r.id)}{@render kept(r)}{/each}{/if}
+			</Section>
 		</div>
-	{/each}
+	{/if}
 	{#if p.changedFile}
 		{@const c = p.changedFile}
 		<div class="notice" role="alert" data-testid="notice-changed-file">
@@ -132,7 +139,7 @@
 		<div class="notice" role="alert" data-testid="notice-file-error">
 			<strong>That did not go through.</strong>
 			<span>{p.error}</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.error = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.error = null)} /></span>
 		</div>
 	{/if}
 	{#if asksWho}
@@ -176,6 +183,11 @@
 
 	.field {
 		width: 220px;
+	}
+
+	.older {
+		padding: 2px var(--sp-4);
+		border-bottom: 1px solid var(--line-2);
 	}
 
 	.acts {

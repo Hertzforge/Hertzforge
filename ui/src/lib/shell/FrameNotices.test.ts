@@ -1,6 +1,7 @@
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import FrameNotices from '$lib/shell/FrameNotices.svelte';
+import Dismiss from '$lib/shell/Dismiss.svelte';
 import { keptAt, sameWork } from '$lib/shell/notices';
 
 const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string }) =>
@@ -20,6 +21,12 @@ const text = (over: { analysis?: object; project?: object; person?: object; work
 		.trim();
 
 describe('what the frame says', () => {
+	it('puts a notice away with the X, named for a screen reader', () => {
+		const x = render(Dismiss, { props: { onclick: () => {} } }).body;
+		expect(x).toContain('aria-label="Dismiss"');
+		expect(x).toContain('<svg');
+	});
+
 	it('says nothing while all is well', () => {
 		expect(text({})).toBe('');
 	});
@@ -70,7 +77,7 @@ describe('what the frame says', () => {
 		expect(said.match(/Restore the Work From/g)).toHaveLength(2);
 		expect(said).toContain('/d/b.hforge');
 		expect(said).not.toContain('12:10');
-		expect(said).toContain('Show 2 Older Copies');
+		expect(said).toContain('2 Older Copies');
 		expect(text({ project: { recovery: recovery.slice(0, 2) } })).not.toContain('Older');
 	});
 
@@ -114,9 +121,9 @@ describe('when a copy was kept', () => {
 describe('a project an agent saved', () => {
 	it('says who saved it, when, and which steps are its own', () => {
 		const said = text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: 'steps 7 and 8 of Climb Level' } } } });
-		expect(said).toMatch(/The agent preparer saved this project at .*Its own: steps 7 and 8 of Climb Level\. Dismiss/);
+		expect(said).toMatch(/The agent preparer saved this project at .*Its own: steps 7 and 8 of Climb Level\.$/);
 		const objects = ['Life', 'Record'].map((name) => ({ name, brought_from: { file: 'climb.hforge', agent: 'helper' } }));
-		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm Import is in Specify, under Check and issue\. Dismiss/);
+		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm Import is in Specify, under Check and issue\.$/);
 		expect(text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: '', name: 'A. Person', at: '2026-03-04 12:02 UTC' } } } })).not.toContain('saved this project');
 	});
 });

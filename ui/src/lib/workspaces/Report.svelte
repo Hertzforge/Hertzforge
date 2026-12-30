@@ -15,7 +15,6 @@
 	import { untrack } from 'svelte';
 	import { asSentence } from '$lib/forms/told';
 	import ActionTable from './ActionTable.svelte';
-	import Icon from '$lib/shell/Icon.svelte';
 	import Pane from '$lib/shell/pane/Pane.svelte';
 	import { testOfScreen } from '$lib/report/templates';
 
@@ -241,7 +240,7 @@
 			{#if a.reading}
 				<section class="block" data-testid="report-result" aria-label="The reading">
 					<div class="phead">
-						<button class="btn ghost icon sm" data-testid="report-reading-back" aria-label="Back to the report" title="Back to the report" onclick={() => a.endReading()}><Icon name="chevron" size={13} /></button>
+						<button class="btn ghost sm" data-testid="report-reading-back" title="Back to the Report" onclick={() => a.endReading()}>Back</button>
 						<h2 class="eyebrow">{a.reading.title}</h2>
 					</div>
 					{#each a.reading.views as v, i (i)}

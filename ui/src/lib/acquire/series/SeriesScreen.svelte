@@ -15,6 +15,7 @@
 	import type { NoticesHost } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
 	import ModelMark from '../model/ModelMark.svelte';
+	import Dismiss from '$lib/shell/Dismiss.svelte';
 	import Notices from '../Notices.svelte';
 	import StationChip from '../screen/StationChip.svelte';
 	import { clock } from '../words';
@@ -199,7 +200,7 @@
 			</div>
 		{/if}
 		{#if mimo.refusal}
-			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div><button class="btn sm" data-testid="series-run-refusal-close" onclick={() => mimo.dismissRefusal()}>Close</button></div>
+			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div><Dismiss testid="series-run-refusal-close" onclick={() => mimo.dismissRefusal()} /></div>
 		{/if}
 		{#if acq.asksBack && !acq.isController}
 			<div class="aq-notice warn" role="status" data-testid="series-take-back">
