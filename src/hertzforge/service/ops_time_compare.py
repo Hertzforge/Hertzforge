@@ -551,6 +551,12 @@ def _viridis(values: np.ndarray, low: float, high: float) -> np.ndarray:
     return theme.viridis_rgb((np.asarray(values, dtype=float) - low) / (high - low))
 
 
+def _legend(title: str, low: float, high: float) -> dict[str, Any]:
+    """The key to a view colored by `_viridis`: its colors and what their ends stand for."""
+    return {'title': title, 'low': float(low), 'high': float(high),
+            'colors': [_hex(rgb) for rgb in VIRIDIS]}
+
+
 def score_scale(key: str, values: np.ndarray) -> tuple[float, float]:
     """The color scale of a score: TRAC 0 to 1; sTRAC centered on its
     ideal of 1, out to the largest distance from 1 of `values` (the scored
@@ -662,8 +668,7 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
     if missing:
         said += f'; {missing} station{"s" * (missing != 1)} not on {geometry_name}'
     view['note'] = said + '.'
-    view['legend'] = {'title': label, 'low': float(low), 'high': float(high),
-                      'colors': [_hex(rgb) for rgb in VIRIDIS]}
+    view['legend'] = _legend(label, low, high)
     if pick is not None:
         # one row a node, since a click picks a node and the service steps through its stations
         nodes: list[int] = []

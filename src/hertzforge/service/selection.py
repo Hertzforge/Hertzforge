@@ -41,12 +41,9 @@ class Read(NamedTuple):
 
 def linked_geometry(project: Any, name: str) -> str | None:
     """The geometry `name` is linked with, by name; None when it is linked with none."""
-    from hertzforge.core.geometry import Geometry
+    from hertzforge.still import measured_on
 
-    for member in project.object_group_of(name) or ():
-        if isinstance(project.get(member), Geometry):
-            return member
-    return None
+    return measured_on(project, name)
 
 
 def stage_for(project: Any, name: str, picked: list[str]) -> str | None:

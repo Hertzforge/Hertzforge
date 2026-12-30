@@ -904,11 +904,11 @@ def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
         # reverse is dashed in its color), so a reverse turned to match says so there
         for record, follows in ((a, None), (b, len(lines))):
             x, y = curves[at[record]]
-            kept = np.isfinite(x) & np.isfinite(y)
             label = frf.record_label(record)
             if follows is None and sign < 0:
                 label += ', reverse sign turned'
-            lines.append(v.series(label, 'measured', x[kept], y[kept], follows=follows))
+            lines.append(v.series(label, 'measured', *v.drawable_points(x, y),
+                                  follows=follows))
     count = len(lines) // 2
     # one pair is two lines alone, which the shell draws in the comparison's two colors;
     # several, each a color with its reverse dashed in it, which the title says

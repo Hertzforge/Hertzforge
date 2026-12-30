@@ -392,7 +392,7 @@ and never while a pulse plays. Each call has a budget of a fraction of the time 
 (`law_budget`, default 0.25: 250 ms at the default 1.0 s floor); a law file's host deadline is the
 same number.
 
-**What it sees.** Fixed for the run: the band centres every spectrum is on, the components'
+**What it sees.** Fixed for the run: the band centers every spectrum is on, the components'
 frequencies in table order (a separate grid, of any length), the full-level target SRS, the Q every
 SRS is computed at, and the identified gain at each component, `|H|` in EU per volt floored by the
 controller (absent when nothing was identified). Each call: the pulse index, the target at the scale
@@ -472,7 +472,7 @@ frequency at full level, dB relative to one drive unit; absent where the identif
 trusted), why the controller holds the drive (`free`, `notch`, `probe`), the notch ceiling, and
 whether the settle window is open.
 
-**What it returns.** The drive, finite and at least zero, its own fault judgement (shown and
+**What it returns.** The drive, finite and at least zero, its own fault judgment (shown and
 recorded, never relied on), and up to eight values its manifest declares. It does not decide the
 frequency, the sweep, the phase, the level schedule, the reference output or any abort.
 
@@ -553,7 +553,7 @@ the last response referred to full level by the scale the controller actually co
 as played (after the controller's clip and taper) referred the same way, the controller's verdict
 (gated, RMS error in percent, peak error in percent, spectral error in dB) and whether the
 controller clipped that drive. Spectra are one-sided under the negative-exponent transform; the
-controller forms the system in that convention. The identification's judgement is the
+controller forms the system in that convention. The identification's judgment is the
 controller's for every law: the trust mask, the regularization floor and the coverage floor.
 
 **What it returns.** The next full-level drive in volts, `record-len` finite samples, and up to
@@ -599,7 +599,7 @@ hardware chassis does (as the wire, and the run aligned on the lag the identific
 an identification error (the identified gain +3 dB: the first rung gated by play 4, every later
 on its first), measurement noise 30 dB under the first rung's response (full level within 10%)
 and a 30 dB notch at 300 Hz under the coherence floor (survive: complete, or be ended by the
-controller's own judgement; never over the ceiling, never an envelope abort). Every case asks
+controller's own judgment; never over the ceiling, never an envelope abort). Every case asks
 every call answered in time, with no miss and no refused output. A record clears a law file for
 hardware only at the check in force (`twr-check 1`).
 
@@ -613,14 +613,14 @@ Each test type gets its own world, built on the same mechanism.
 | SRS shock | Between pulses | Built: section 9 |
 | Time waveform replication | Between plays | Built: section 11 |
 | Sine | Every control tick | Built: section 10 |
-| MIMO variants of the above | As above | After MIMO Random |
 | MIMO Shock (classical and SRS, several drives) | Between pulses | Built: section 15 |
 | MIMO Sine (sweep, dwell and stepped sine, several drives) | Every control update | Built: section 16; its check is not built yet |
+| MIMO TWR (several drives) | Between plays | Built: section 17 |
 | MIMO Mixed Mode (a random floor with sine tones and narrow bands, several drives) | The floor's law once a loop, the tones' law every control update | Built: the floor takes a MIMO Random law (section 7) and the tones a MIMO Sine law (section 16); on hardware an imported law also needs the MIMO Mixed check in its role (`mimo-mixed-check 1`) |
 
 ## 13. Writing a law
 
-Hertzforge publishes a Rust crate for law authors (the interface bindings for both worlds, plus
+Hertzforge publishes a Rust crate for law authors (the interface bindings for every world, plus
 helpers such as the default level servo and, for MIMO, the controller's own matrix types and
 per-line linear algebra), a template project, and a worked example for each world. A law builds with
 `cargo build --target wasm32-wasip2 --release`. Any language that can build a WebAssembly component
@@ -709,7 +709,7 @@ pulse down. Drives and responses are at the level played; a law refers them to f
 **What it returns.** The drives of the next pulse at the next level, in volts, one record of
 `record-len` finite samples per drive: the controller does not rescale them. Optionally the delay
 the law expects at each control (shown and recorded only). Up to eight values, each under a key its
-manifest declares. The law does not set the level, the ladder, the judgement or any abort.
+manifest declares. The law does not set the level, the ladder, the judgment or any abort.
 
 **What the host refuses**, each by name: not one record per drive (`wrong_drive_count`), not whole
 records of `record-len` (`wrong_length`), a sample or a value that is not finite (`non_finite`),
@@ -807,9 +807,9 @@ comes back up (at no more than the setup's release rate, once the limit channels
 its hysteresis).
 
 **What it returns.** One finite complex amplitude per drive, in volts peak at the scheduled level:
-the controller does not rescale it. Its own judgement that it is faulted (shown and recorded,
+the controller does not rescale it. Its own judgment that it is faulted (shown and recorded,
 never relied on). Up to eight values, each under a key its manifest declares. Optionally a request
-to hold the sweep or slow it by a factor above 0 and at most 1 (recorded always; honoured only when
+to hold the sweep or slow it by a factor above 0 and at most 1 (recorded always; honored only when
 the run allows requests, within its bounds). Optionally a notched reference, one per control,
 lower than the reference, which the controller accepts only when a limit channel is near its bound
 or the notch is releasing.
@@ -919,7 +919,7 @@ it makes at a low rung is a correction for the structure at that rung, which ful
 A law never scales for level and cannot change it.
 
 **What it returns.** The next drive of every drive at full level, volts, `drives * len` finite
-samples for the call's span; its own judgement that it is faulted (shown and recorded, never relied
+samples for the call's span; its own judgment that it is faulted (shown and recorded, never relied
 on); up to eight values, each under a key its manifest declares, each once; and optionally the lines
 on which it changed its model and by how much (recorded, never used). It does not decide the level,
 the ladder, the gate, when a play starts, the repeats or any abort.

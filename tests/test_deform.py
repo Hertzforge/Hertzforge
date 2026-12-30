@@ -1,6 +1,8 @@
+
 import numpy as np
 import pytest
 from conftest import fixture_path, plate_geometry_and_shapes
+from work import lines
 
 import hertzforge
 from hertzforge.deform import (
@@ -320,3 +322,21 @@ def test_dofs_read_as_bytes_parse_as_the_regular_expression_does(monkeypatch):
     for spaced in ([' 101X+'], ['101X+ '], ['101\tX+'], ['101Ẋ+']):
         assert deform._parse_ascii(spaced) is None
     assert deform.parse_dofs([' 101X+', '102Y-'])[0].tolist() == [101, 102]
+
+
+def test_a_models_dofs_are_read_without_python_work_for_each(monkeypatch):
+    """A set of 17 million DOFs took 13 s to read by the regular expression and
+    takes 2 s as bytes. Held by what runs, not by a clock: plain names never
+    reach the expression, and as many lines of Python run for 30 as for 3,000."""
+    from hertzforge import deform
+
+    def read(dofs):
+        ran, (node, _axis, _negative) = lines(lambda: deform.parse_dofs(dofs))
+        assert node.tolist() == [int(dof[:-2]) for dof in dofs]
+        return ran
+
+    monkeypatch.setattr(deform, '_NODE', None)
+    monkeypatch.setattr(deform, '_REST', None)
+    few, many = ([f'{1000 + n}{axis}+' for n in range(count) for axis in 'XYZ']
+                 for count in (10, 1000))
+    assert read(few) == read(many)

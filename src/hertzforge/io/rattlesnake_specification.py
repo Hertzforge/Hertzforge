@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..core.data import Specification, direction_code, dof_string, parse_dof
-from .plain_numpy import PlainNpz
+from .plain_numpy import PlainNpz, suffixed
 from .sniffing import npz_has
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -157,7 +157,8 @@ def save(spec: Specification, path: str | os.PathLike,
                 coordinate[i, j, 0] = (node_i, direction_code(dir_i))
                 coordinate[i, j, 1] = (node_j, direction_code(dir_j))
         out['coordinate'] = coordinate
-    np.savez(str(path), **out)
+    with open(suffixed(path, '.npz'), 'wb') as file:
+        np.savez(file, **out)
 
 
 def load(path: str | os.PathLike,

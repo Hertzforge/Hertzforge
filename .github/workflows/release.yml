@@ -28,6 +28,10 @@ jobs:
       # The upload then waits on an answer the merge already had. The slow and timing
       # tests run on their own there.
       - name: Test
+        env:
+          # As in ci.yml: without it four test workers can run the machine out of memory,
+          # which ends the job with no test named.
+          MALLOC_ARENA_MAX: '2'
         run: |
           pip install -q -e '.[mcp,tdms]' pytest pytest-xdist jsonschema
           bash scripts/fetch_testdata.sh

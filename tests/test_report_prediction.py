@@ -901,6 +901,35 @@ def test_a_psd_thinned_for_the_file_still_steps_across_its_bins():
     assert _plot(block, 'P')['series'][0]['shape'] == 'steps'
 
 
+@pytest.mark.parametrize('user', ['prediction', 'plot'])
+def test_every_figure_that_thins_a_psd_has_the_page_step_it(user):
+    """The exported page steps a curve on the curve's own `steps`, else the
+    block's; the app steps any curve with edges. A thinned density says both,
+    whichever block draws it, and keeps its peak across its own bin."""
+    from hertzforge import report
+    from hertzforge.report.prediction import build
+    from hertzforge.report.views import _plot
+
+    measured = response_psd([(385.0, 12.0)], df=0.02)
+    if user == 'prediction':
+        block = build({'kind': 'prediction', 'source': 'P', 'measured': 'M', 'level': -12.0},
+                      {'P': Predictions([asd_prediction()]), 'M': measured}, hertzforge.SI)[0]
+    else:
+        block = report._plot_block({'kind': 'plot', 'source': 'M', 'caption': ''}, measured,
+                                   {'M': measured}, hertzforge.SI)
+    curve = block['curves'][0]
+    assert len(curve['x']) <= report.MAX_POINTS_PER_CURVE < measured.abscissa.size
+    assert curve.get('steps', block.get('steps')) is True, 'the exported page joins the points'
+    assert _plot(block, 'M')['series'][0]['shape'] == 'steps'
+    edges = np.asarray(curve['edges'], dtype=float)
+    assert edges.size == len(curve['x']) + 1 and (np.diff(edges) > 0).all()
+    top = int(np.argmax(curve['y']))
+    peak = measured.abscissa[int(np.argmax(np.abs(measured.ordinate[0])))]
+    if block.get('logx'):
+        peak = np.log10(peak)
+    assert edges[top] < peak < edges[top + 1]
+
+
 def test_a_predicted_curve_is_drawn_scaled_to_the_level_run():
     from hertzforge.report.prediction import build
 

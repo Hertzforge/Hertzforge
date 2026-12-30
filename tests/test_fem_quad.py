@@ -379,15 +379,49 @@ def _lambdas(model, side, thickness):
                     * math.sqrt(2700.0 * thickness / d))
 
 
-@pytest.mark.parametrize('thickness', [0.01, 0.001])
+@pytest.mark.parametrize('thickness', [0.01, 0.001, 0.0001])
 def test_a_distorted_thin_plate_keeps_its_frequencies(thickness):
     """Six rigid modes and the free plate's six lambda^2 within a few
-    percent on a 16 x 16 mesh shaken by 30 % of a cell, at a hundred and
-    at a thousand to one: a shear-locking element would be several times
-    high at the thinner one. (At ten thousand to one the rigid modes come
-    apart on the regular rectangles too, which are the element as it
-    was: the eigensolution's conditioning, not this element.)"""
+    percent on a 16 x 16 mesh shaken by 30 % of a cell, from a hundred to
+    ten thousand to one: a shear-locking element would be several times
+    high at the thinner ones."""
     shapes, lambdas = _lambdas(_distorted_plate(16, thickness), 1.0, thickness)
     assert int(np.sum(shapes.frequency == 0.0)) == 6
     for computed, exact in zip(lambdas, FREE_SQUARE_PLATE):
         assert computed == pytest.approx(exact, rel=0.04), (computed, exact)
+
+
+
+def _free_plate(kind, across, thickness):
+    """The free square plate, 1 m wide, of squares or of triangles with
+    diagonals that alternate."""
+    if kind == 'quad':
+        return _distorted_plate(across, thickness, shake=0.0)
+    model = fem.Model('triangles')
+    wide = across + 1
+    for j in range(wide):
+        for i in range(wide):
+            model.add_node(1 + i + wide * j, i / across, j / across, 0.0)
+    for j in range(across):
+        for i in range(across):
+            a = 1 + i + wide * j
+            b, c, d = a + 1, a + wide + 1, a + wide
+            for corners in (((a, b, c), (a, c, d)) if (i + j) % 2 else ((a, b, d), (b, c, d))):
+                model.add_triangle(corners, ALUMINUM, thickness)
+    return model
+
+
+@pytest.mark.parametrize('solver', ['dense', 'sparse'])
+@pytest.mark.parametrize('across', [4, 8, 12])
+@pytest.mark.parametrize('kind', ['quad', 'tri'])
+def test_a_thin_free_plate_has_six_modes_at_zero(kind, across, solver):
+    """The dense solve's round-off leaves a part in 1000 of the bending modes
+    in the rigid ones of a thin plate, and from 1/1700 to 1/4000 they were
+    given as 0.001 to 0.02 Hz, on one mesh or another. The bending frequencies fall with the
+    thickness."""
+    known = None
+    for part in (300, 1000, 1500, 1800, 2000, 2500, 3000, 4000, 4250, 5000, 8000):
+        modes = _free_plate(kind, across, 1 / part).eigensolution(num_modes=9, solver=solver)
+        assert int(np.sum(modes.frequency == 0.0)) == 6, (part, modes.frequency)
+        known = modes.frequency[6:] * part if known is None else known
+        assert modes.frequency[6:] * part == pytest.approx(known, rel=2e-3), part

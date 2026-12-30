@@ -39,7 +39,7 @@ holds, what the control service worked out from it, and what is still missing.
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run drives the channel
 table's one enabled **drive** row; a table with no drive row or with more than one is refused, since
 the extra outputs would stay silent. Every other enabled row is acquired, and at least one is

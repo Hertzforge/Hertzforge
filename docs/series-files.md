@@ -83,7 +83,7 @@ Each of `tests` has all of these fields. What nobody has said is blank.
 | `start_mode` | How the test is started. A text Specify keeps and does not read | A person or an agent | Both, in `said` |
 | `setup` | Null, or the part of the module's setup that the **untailored** specification fills: `object`, `sha256` and, in the file, `content` | Specify | Both, in `said`, by `sha256` |
 | `recipes` | What judges the run by code: each `name`, `version` and `digest` | A person or an agent | Both, in `said` |
-| `source` | `SIM`, `HARDWARE` or null, as the specification is labelled | Specify | |
+| `source` | `SIM`, `HARDWARE` or null, as the specification is labeled | Specify | |
 | `note` | A text | A person or an agent | |
 
 `content` is `module`, `sets`, `protective`, `imports` and `origin`, as an issue to that module fills them:

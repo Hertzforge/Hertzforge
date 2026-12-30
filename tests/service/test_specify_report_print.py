@@ -6,12 +6,12 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 from issue_checks import accept_no_check
+from work import calls
 
 from hertzforge import Project
 from hertzforge.core import data
@@ -194,17 +194,21 @@ def test_a_pair_with_no_cross_term_has_no_phase_drawn():
 
 
 @pytest.mark.parametrize(('count', 'most'), [(24, 70), (64, 160)])
-def test_a_report_of_many_controls_is_made_in_seconds_and_draws_few_plots(count, most):
+def test_a_report_of_many_controls_draws_few_plots(count, most):
     """With 24 controls the page drew some 600 plots and a browser that printed it passed 9 GB;
     with 64 the blocks alone took 48 s. What is left is a plot a
     channel, and of the cross terms the six most coherent."""
     project = several(count)
-    began = time.perf_counter()
-    name = project.generate_report('specify')
-    blocks = page_blocks(project[name], project)
-    took = time.perf_counter() - began
+    blocks = page_blocks(project[project.generate_report('specify')], project)
     assert sum(len(block.get('views', ())) for block in blocks) <= most
-    assert took < 30.0
+
+
+def test_the_work_of_a_report_grows_no_faster_than_its_pairs_of_controls():
+    def made(count):
+        project = several(count)
+        return calls(lambda: page_blocks(project[project.generate_report('specify')], project))[0]
+    # 528 pairs to 78; each pair read once for each control would be 18 to 1
+    assert made(32) < 528 / 78 * made(12)
 
 
 # ---- printed -------------------------------------------------------------------------------------
@@ -274,12 +278,10 @@ def test_a_long_name_and_a_small_number_are_whole_on_the_page(tmp_path):
 
 
 def test_a_report_of_24_controls_prints(tmp_path):
-    """It once did not print in 21 minutes. It takes some 5 s, and the bound is a loaded machine's."""
+    """It once did not print in 21 minutes; the printing gives up long before."""
     project = several(24, 200)
     name = project.generate_report('specify')
-    began = time.perf_counter()
     pages = printed(project, name, tmp_path)
-    assert time.perf_counter() - began < 90.0
     assert 5 < len(pages) < 40
 
 

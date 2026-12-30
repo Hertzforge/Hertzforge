@@ -34,6 +34,7 @@ import numpy as np
 
 from hertzforge.core.ranges import low_to_high
 
+from . import display_units
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
 from .parsing import picks_text
@@ -1501,7 +1502,7 @@ def element_values(project: Any, objects: list[str], records: dict[str, list[int
             played, values, dim = _modes_played(data, modal, project[basis].num_shapes)
             colors = _element_field(project, found[1], basis, picked.history, played, dim,
                                     values, coloring, faces=False)
-            unit = 'm'
+            unit = display_units.MOTION
     return {'element_values': _with_choices({'element_values': colors}, coloring)[
         'element_values'], 'motion_unit': unit}
 
@@ -2288,8 +2289,7 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
                               component=component)
     lines = []
     for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True):
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(frf.record_label(record), 'measured', x[kept], y[kept]))
+        lines.append(v.drawable(frf.record_label(record), 'measured', x, y))
     pairs = {(frf.response_dof[r], frf.reference_dof[r]): k
              for k, r in enumerate(arrays['drawn'])}
     synth_arrays = waterfall_arrays(synth, list(range(int(synth.num_records))),
@@ -2299,9 +2299,8 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
         k = pairs.get((synth.response_dof[record], synth.reference_dof[record]))
         if k is None:
             continue
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured', x[kept], y[kept],
-                              follows=k, autoscale=False))
+        lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured',
+                              *v.drawable_points(x, y), follows=k, autoscale=False))
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)

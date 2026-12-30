@@ -151,8 +151,7 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
     """One channel's figure: the measurement over its prediction scaled
     to the level run, on log-log axes, the prediction dashed so the two
     read apart in a monochrome copy."""
-    from ..decimate import kept_edges, shared_peak_indices
-    from . import MAX_POINTS_PER_CURVE, _compacted, _decades, _decimate, _finite
+    from . import MAX_POINTS_PER_CURVE, _decades, _decimate, _decimate_steps, _finite
 
     prediction = channel.prediction
     record = channel.record
@@ -163,10 +162,8 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
     if grid['edges'] is not None and logs.size > MAX_POINTS_PER_CURVE:
         # a density thinned for the file stays flat across its bins: the
         # bins that keep its extremes, each drawn out to the next one kept
-        keep = shared_peak_indices(logs[np.newaxis], MAX_POINTS_PER_CURVE)
-        cx = _compacted(np.asarray(grid['decades'])[keep])
-        cy = _compacted(logs[keep])
-        own_edges = kept_edges(grid['edges'], keep)
+        cx, cy, own_edges = _decimate_steps(grid['decades'], logs,
+                                            grid['edges'], MAX_POINTS_PER_CURVE)
     else:
         cx, cy = _decimate(grid['decades'], logs)
     measured_curve: dict[str, Any] = {
@@ -180,6 +177,7 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
         # thinned for the file: on its own lines, a density still stepped
         measured_curve['x'] = _finite(cx)
         if own_edges is not None:
+            measured_curve['steps'] = True
             measured_curve['edges'] = own_edges
     elif grid['edges'] is not None:
         built['steps'] = True

@@ -163,7 +163,7 @@ class SensorFit:
     @property
     def direction(self) -> str | None:
         """The channel of a uni-axial accelerometer, 'X+', 'Y+' or 'Z+':
-        the axis its top face was labelled with, always positive. None
+        the axis its top face was labeled with, always positive. None
         for a tri-axial one, which has all three."""
         if self.kind != 'uniaxial' or not self.axes:
             return None
@@ -325,7 +325,7 @@ def fit_triax(sensor: str, faces: Mapping[str, np.ndarray],
     """A tri-axial accelerometer from the points on its faces.
 
     The outward normal of a face is the one pointing away from the
-    points of the other faces, and a face labelled ``k`` gives the body
+    points of the other faces, and a face labeled ``k`` gives the body
     axis ``|k|``, reversed for a negative label. The measured axes are
     turned to the nearest square, right-handed frame. With two faces the
     third axis is the one that makes them right-handed.
@@ -359,7 +359,7 @@ def fit_triax(sensor: str, faces: Mapping[str, np.ndarray],
     labels = list(fit.planes)
     taken = [abs(int(label)) for label in labels]
     if len(set(taken)) < len(taken):
-        fit.flags.append(Flag('error', 'two faces are labelled with the same axis'))
+        fit.flags.append(Flag('error', 'two faces are labeled with the same axis'))
         return fit
     if len(labels) < 2:
         fit.flags.append(Flag('error', 'one face gives one axis; a second face is needed to '
@@ -388,7 +388,7 @@ def fit_triax(sensor: str, faces: Mapping[str, np.ndarray],
         # X x Y = Z, Y x Z = X, but X x Z = -Y
         measured[k - 1] = third / np.linalg.norm(third) * (-1.0 if (i, j) == (1, 3) else 1.0)
     elif np.linalg.det(measured) < 0:
-        fit.flags.append(Flag('error', 'the faces as labelled make a left-handed set of axes; '
+        fit.flags.append(Flag('error', 'the faces as labeled make a left-handed set of axes; '
                                        'one label is wrong'))
         return fit
     u, _s, vt = np.linalg.svd(measured)
@@ -424,7 +424,7 @@ def fit_uniaxial(sensor: str, side: np.ndarray, top: np.ndarray, label: str = '3
     side's cylinder: the side is often measured over a short height,
     which fixes where the axis is and not well which way it points. The
     top's outward normal points from the side's points toward the top,
-    and is the body axis the top is labelled with. The other two axes
+    and is the body axis the top is labeled with. The other two axes
     are laid into the top by `instrumentation.surface_frame`.
 
     Parameters

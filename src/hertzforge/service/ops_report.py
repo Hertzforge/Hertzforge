@@ -846,7 +846,7 @@ def export_report_template(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['report']
     folder = templates_folder()
     path = os.path.expanduser(_words(params['path'])) or str(folder / f'{name}{SUFFIX}')
-    if not path.endswith(SUFFIX):
+    if not path.lower().endswith(SUFFIX):
         path += SUFFIX
     if Path(path).parent == folder:
         folder.mkdir(parents=True, exist_ok=True)

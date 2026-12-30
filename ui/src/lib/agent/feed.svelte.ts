@@ -186,7 +186,7 @@ export interface SeatSettingNote {
 	siteCeiling: number;
 	/** How many agent clients are installed. */
 	clients: number | null;
-	/** Why a setting file is not honoured, or null. */
+	/** Why a setting file is not honored, or null. */
 	problem: string | null;
 }
 
@@ -381,11 +381,6 @@ export class AgentSeatFeed {
 		this.host = host;
 		this.now = now;
 		for (const topic of SEAT_TOPICS) control.on(topic, (d) => this.onEvent(topic, d));
-	}
-
-	/** An agent client holds the seat. */
-	get agentHolds(): boolean {
-		return this.holder?.kind === 'agent';
 	}
 
 	/** The requests waiting for a person. */

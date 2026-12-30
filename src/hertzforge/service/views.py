@@ -16,6 +16,7 @@ Scale = Literal['log', 'linear']
 Role = Literal['measured', 'reference', 'tolerance', 'abort', 'limit', 'drive', 'other']
 Status = Literal['pass', 'warn', 'fail', 'info']
 Shape = Literal['line', 'steps', 'law']
+Side = Literal['upper', 'lower', 'none']
 
 
 def axis(label: str, unit: str | None, scale: Scale) -> dict[str, Any]:
@@ -32,7 +33,7 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     `shape` is how the points mean to be drawn (schema/PROTOCOL.md, Views);
     'steps' needs `edges`, one more than there are values. `follows` makes
     the curve a follower of the view's series at that index: a model's
-    prediction of that measurement, drawn dashed in its colour. `color`
+    prediction of that measurement, drawn dashed in its color. `color`
     (#rrggbb) draws the curve in that color instead of its role's.
     `autoscale` False leaves the curve out of the y range the plot sets
     itself: a model's prediction is drawn on the range its measurements
@@ -65,6 +66,14 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     if dash is not None:
         out.update(dash=[float(run) for run in dash], dash_name=dash_name or 'dashed')
     return out
+
+
+def sided(line: dict[str, Any], side: Side) -> dict[str, Any]:
+    """`line`, a curve of role `tolerance` or `abort`, saying which side of it is out of limits:
+    above an `upper` limit, below a `lower` one, and neither for `none`, a line that bounds
+    something else (a mode's band), which is drawn as a line with nothing shaded. A curve that
+    says nothing is read by its name."""
+    return {**line, 'limit_side': side}
 
 
 def can_draw(values: Any, above_zero: bool = False) -> np.ndarray:

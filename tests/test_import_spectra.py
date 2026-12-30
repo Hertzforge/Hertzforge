@@ -214,6 +214,43 @@ def test_a_spectrum_table_takes_more_names_for_its_frequency(tmp_path, heading):
     np.testing.assert_array_equal(spec.abscissa, [20, 80])
 
 
+@pytest.mark.parametrize('text', [
+    'Hz g2/Hz\n20 1\n200 1\n',
+    'Frequency (Hz) ASD (g²/Hz)\n20 1\n200 1\n',
+    '  Frequency [Hz]   ASD [g²/Hz]\n  20   1\n 200   1\n',
+    '# levels, rev 2\n\nHz g2/Hz\n20 1\n200 1\n',
+    'Frequency (Hz) ASD (g²/Hz) Slope (dB/oct)\n20 1 0\n200 1 0\n'])
+def test_a_table_typed_with_spaces_is_read_with_its_heading(text):
+    """The rows were split at their spaces and the heading was not, so a heading refused a table
+    that reads without one."""
+    spec = asd_from_text(text, dof='1Z+')
+    assert spec.abscissa.tolist() == [20.0, 200.0]
+    assert np.allclose(spec.ordinate, [[G ** 2, G ** 2]])
+
+
+def test_a_typed_srs_is_read_with_its_heading_and_its_q():
+    spec = srs_from_text('Frequency (Hz) SRS (g) Q\n100 20 10\n2000 900 10', dof='1Z+')
+    assert spec.q == 10.0 and np.allclose(spec.ordinate, [[20 * G, 900 * G]])
+
+
+@pytest.mark.parametrize('first', ['.5', '+0.5', '0.5'])
+def test_a_typed_value_may_begin_with_a_point_or_a_sign(first):
+    # a row of values and no heading, though it has one value fewer than the next
+    spec = asd_from_text(f'{first} 1\n20 1 0', dof='1Z+', frequency_unit='Hz', level_unit='g²/Hz')
+    assert spec.abscissa.tolist() == [0.5, 20.0]
+
+
+@pytest.mark.parametrize('text, said', [
+    ('Frequency Hz ASD g2/Hz\n20 1\n200 1\n',
+     "the heading 'Frequency Hz ASD g2/Hz' does not split at its spaces into the 2 columns"),
+    ('Frequency (Hz) ASD (g²/Hz) Slope (dB/oct)\n20 1 3\n\n200 1\n',
+     'line 4 has 2 values where another has 3')])
+def test_a_typed_table_whose_columns_are_not_pinned_down_is_refused(text, said):
+    with pytest.raises(ValueError, match='pasted text: ') as caught:
+        asd_from_text(text, dof='1Z+')
+    assert said in str(caught.value)
+
+
 def test_an_srs_q_is_read_from_its_column_or_the_caller():
     table = 'Frequency (Hz),SRS (g),Q\n100,20,10\n2000,900,10\n'
     spec, notes = noted(lambda: srs_from_text(table, dof='1Z+'))

@@ -34,7 +34,7 @@ def describe(result: dict[str, Any]) -> str:
     'maximax: 85/92 inside (92.4 %), passes'. Short, because it is a
     legend entry beside two or three others."""
     name = result.get('kind') or 'measured'
-    # the counts are the judgement's own under either rule: 'above_lower'
+    # the counts are the judgment's own under either rule: 'above_lower'
     # has no ceiling, so inside is at or above the lower edge
     where = ('inside' if result['rule'] == 'share'
              else f'at or above {_db(result["inner"][0])}')

@@ -55,6 +55,7 @@ import numpy as np
 
 from ..units import UNKNOWN
 from .data import Psd, TimeHistory, channel_quantities
+from .report import is_banded
 from .shapes import ShapeSet
 from .transform import MODAL, _hermitian_block, modal_dofs, reads_as, to_modal
 
@@ -365,7 +366,7 @@ def modal_response_density(density: Psd, shapes: ShapeSet, *,
                          f'{shapes.num_shapes}')
     if not chosen:
         raise ValueError('no mode picked')
-    if getattr(density, 'bandwidth', None) is not None:
+    if is_banded(density):
         # a mode's response varies across a band, so one H at its center
         # would not be the band's response
         raise ValueError('the density is on proportional bands: a mode '

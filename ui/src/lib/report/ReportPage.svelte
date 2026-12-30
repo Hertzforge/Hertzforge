@@ -14,6 +14,7 @@
 	import { columnParts } from './paper';
 	import { oneX } from '$lib/viz/axes';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import ZoneKey from './ZoneKey.svelte';
 
 	interface Props {
 		page: ReportPageData;
@@ -92,15 +93,6 @@
 	}
 </script>
 
-<!-- the words for a plot's shaded zones and marks, under it: in a grid's cell and under a figure of one channel alike -->
-{#snippet zoneKey(view: View)}
-	{#if view.view === 'spectrum' && view.key?.length}
-		<p class="key">
-			{#each view.key as [code, words] (code)}<span class="keyed"><i class="swatch {code}"></i>{words}</span>{/each}
-		</p>
-	{/if}
-{/snippet}
-
 <!-- a click between the blocks selects the report itself; the blocks take the keyboard -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <article class="page" class:editing data-testid="report-page" onclick={(e) => choose(e, null)}>
@@ -170,7 +162,7 @@
 												<div class="view" style:height="260px">
 													<ViewRenderer {view} printed showTitle={false} minHeight={200} />
 												</div>
-												{@render zoneKey(view)}
+												<ZoneKey {view} />
 												<p class="celltitle"><b>{placed.caption}</b>{placed.note ? ` (${placed.note})` : ''}</p>
 												{#each placed.facts ?? [] as [label, text] (label)}
 													<p class="fact"><b>{label}:</b> {text}</p>
@@ -195,7 +187,7 @@
 							</div>
 						{/each}
 						<p class="key lowsaid">Lower values not shown</p>
-						{@render zoneKey(view)}
+						<ZoneKey {view} />
 					{/each}
 					{/if}
 					{#if block.label || block.caption}
@@ -339,33 +331,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-	}
-
-	.swatch {
-		display: inline-block;
-		width: 12px;
-		height: 10px;
-		border-radius: 2px;
-	}
-
-	.swatch.warning {
-		background: color-mix(in srgb, var(--series-tolerance) 40%, transparent);
-	}
-
-	.swatch.above {
-		background: color-mix(in srgb, var(--series-abort) 40%, transparent);
-	}
-
-	.swatch.below {
-		background: color-mix(in srgb, var(--series-abort-low) 40%, transparent);
-	}
-
-	.swatch.exceed_over {
-		background: var(--series-abort);
-	}
-
-	.swatch.exceed_under {
-		background: var(--series-abort-low);
 	}
 
 	/* the window's whole width, so a large screen gives the plots their room */

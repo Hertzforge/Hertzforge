@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .geometry import Geometry
+from .geometry import Geometry, merge_tolerance
 
 # Planes joined by assemble were written for the BARC example (Brandon,
 # 2026-09-26); block followed for the Frame-Wing example (2026-09-30).
@@ -285,7 +285,7 @@ def landing(geometry: Geometry, part: Geometry,
 
     if tolerance is None:
         both = np.vstack([geometry.node_xyz, part.node_xyz])
-        tolerance = 1e-6 * float(np.linalg.norm(np.ptp(both, axis=0)) or 1.0)
+        tolerance = merge_tolerance(both)
     rows = (np.arange(geometry.num_nodes) if not apart
             else _own_group_rows(geometry, part))
     if not len(rows):
@@ -522,7 +522,7 @@ def assemble(*parts: Geometry, tolerance: float | None = None,
                          + ', '.join(sorted(str(u) for u in units)))
     if tolerance is None:
         both = np.vstack([part.node_xyz for part in parts])
-        tolerance = 1e-6 * float(np.linalg.norm(np.ptp(both, axis=0)) or 1.0)
+        tolerance = merge_tolerance(both)
     whole = Geometry(node_id=[], node_xyz=np.empty((0, 3)),
                      length_unit=parts[0].length_unit)
     for part in parts:

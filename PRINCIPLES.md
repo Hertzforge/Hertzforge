@@ -8,7 +8,7 @@ Where a principle has a hard edge case, the edge case is stated. A principle tha
 
 ### 1. Data should be seen, and handled
 
-A number in a table is a claim, and a plot is the evidence for it. Every measurement can be drawn, and the plots are interactive: you can zoom into a shock transient, rotate a 3-D waterfall, or drag the corner of a filter and watch the trace change under it. Where a reading has a natural 3-D form, it is drawn in 3-D, for example as channels set one behind the other along a depth axis instead of thirty curves overlaid into a band. A plot shows what was computed: a density per line is drawn flat across its bin, as the area it stands for, and a specification is drawn with its warning and abort limits.
+A number in a table is a claim, and a plot is the evidence for it. Every measurement can be drawn, and the plots are interactive: you can zoom into a shock transient, rotate a 3-D waterfall, or drag the corner of a filter and watch the trace change under it. Where a reading has a natural 3-D form, it is drawn in 3-D, for example as channels set one behind the other along a depth axis instead of thirty curves overlaid into a band. A plot shows what was computed: a density per line is drawn flat across its bin, as the area it stands for, and a specification is drawn with its alarm and abort limits.
 
 ### 2. The workflow is the product
 

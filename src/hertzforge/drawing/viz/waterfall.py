@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ...core.report import is_banded
 from ...decimate import peak_decimate, peak_decimate_rows
 from ...units import DEFAULT_SYSTEM, UNKNOWN
 from ..plot import as_power_law, drawing_shape, step_outline
@@ -293,8 +294,7 @@ def waterfall_arrays(data: DataArray,
         # the object's own drawn edges: an end band is drawn over the
         # part its source covered (2026-09-19)
         own = getattr(data, 'bin_edges', None)
-        widths = own() if own is not None and getattr(
-            data, 'bandwidth', None) is not None else None
+        widths = own() if own is not None and is_banded(data) else None
         x, values = step_outline(x, values, widths)
         x = decades(x)
         values = np.atleast_2d(values)

@@ -8,8 +8,11 @@ channel table's rows, and writes the file.
 The table is the one the test will run on, read as the control service
 reads it (`io.run_convert.rows_from_channel_table`). Each enabled row
 with the Drive flag is a drive of the plant, in volts, at the row's node
-and direction. Every other enabled row is an output: an acceleration at
-its DOF, or the force of the drive at its DOF, in the row's own unit.
+and direction. A reference row beside them is the drive read back, which
+the simulator answers itself, and is no output. Every other enabled row is
+an output: an acceleration at its DOF, or the force of the drive at its
+DOF, in the row's own unit. A table with no Drive row makes a modal plant
+driven at its force references, each of which is then a row that reads.
 The service finds a table's rows on a plant by DOF, type and unit, so
 the plant's rows are written exactly as those rows are sent.
 
@@ -30,11 +33,12 @@ k_j times the volts of the drive at its DOF, a constant the file holds
 in `residual`. The file's `feedthrough` is written as zero.
 
 Three changes are made to the set as it stands, and the plant says how
-many modes each touched:
+many modes it left out and how many it moved up:
 
 - Every mode at or above `maximum_frequency` is left out. The simulator
-  refuses a mode at or above half the run's sample rate, and so does
-  this module when it is told the rate.
+  refuses the plain filter of a mode at or above half the run's sample
+  rate, and so does this module when it is told the rate. With a fitted
+  band such a mode is kept, and played without its resonance.
 - Every mode below `rigid_frequency` is moved up to it. A rigid-body
   mode at 0 Hz has no filter the simulator can run; resting on a soft
   suspension at 1 Hz its acceleration above a few hertz is unchanged.
@@ -750,12 +754,11 @@ def _settings(transport_delay_samples: int, noise_rms: float) -> None:
         raise ValueError('the noise is a standard deviation, 0 or more')
 
 
-def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
-          ) -> tuple[list[PlantRow], list[PlantRow]]:
+def _rows(table: ChannelTable) -> tuple[list[PlantRow], list[PlantRow]]:
     """(drives, outputs) of `table`, each in table order, read as the
     control service is sent it: the enabled Drive rows, in volts, and
-    every other enabled row. `quantities` are the types an output may
-    have, or None for any type its unit is a unit of."""
+    every other enabled row but a reference, of any type its unit is a
+    unit of."""
     from ..io.run_convert import rows_from_channel_table
 
     if not table.has_controller_settings:
@@ -775,6 +778,9 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
             raise ValueError(f'channel {number} has no node or direction, and a '
                              "structure's rows are found by them")
         dof = f'{node}{direction}'
+        if row['role'] == 'reference':
+            # the drive read back, as in `modal_plant`: the simulator answers it itself
+            continue
         if row['role'] == 'drive':
             if row['units'] != 'V':
                 raise ValueError(f'channel {number} is a drive in {row["units"]}; '
@@ -788,11 +794,7 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
         if not quantity:
             raise ValueError(
                 f'channel {number} has no type, so the structure cannot tell what it reads; '
-                'set its type' + (' to acceleration or force' if quantities else ''))
-        if quantities is not None and quantity not in quantities:
-            raise ValueError(
-                f'channel {number} is a {quantity}; a structure from modes reads '
-                "accelerations and its drives' forces")
+                'set its type')
         if any(o.dof == dof and o.quantity == quantity for o in outputs):
             raise ValueError(f'channel {number} is a second {quantity} at {dof}')
         # refuses a unit that is not of the row's type, by name
@@ -825,15 +827,23 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         the DOF of every enabled row.
     table : ChannelTable
         The test's channel table. Its enabled Drive rows are the
-        plant's drives and its other enabled rows the outputs, each in
-        table order. A table without the controller's columns has no
-        Drive row, and is refused for that.
-    force_per_volt : float or sequence of float
+        plant's drives and its other enabled rows but its references
+        the outputs, each in table order. A table with no enabled Drive
+        row, as one without the controller's columns, is driven at its
+        enabled force references instead, a unit of each drive being a
+        unit of that force; a table with neither is refused.
+    force_per_volt : float or sequence of float, optional
         The force a volt of drive puts on the structure, in
         `force_unit`: one value for every drive, or one for each in
-        table order. It has no default.
+        table order. A volt is one unit of force when omitted, in the
+        unit of the table's first force row, or in `force_unit` when it
+        has none. Not read when the drives are force references.
     force_unit : str, default 'N'
         The unit `force_per_volt` is in.
+    controls : sequence of str, optional
+        The DOFs control goes on: the acceleration rows there are given
+        the control role and every other output is a monitor. The
+        table's own roles are kept when omitted.
     name : str, default 'Structure'
         The plant's name, which a run's record states.
     maximum_frequency : float, optional
@@ -843,13 +853,15 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
         Modes below this frequency, in Hz, are moved up to it.
     sample_rate : float, optional
         The sample rate the plant will be played at, in Hz. When given,
-        a kept mode or a fitted band at or above half of it is refused
-        here, as the simulator would refuse it at the start of the run.
+        a fitted band that reaches half of it is refused here, as the
+        simulator would refuse it at the start of the run, and so is a
+        kept mode at or above half of it unless `band_hz` is given.
     band_hz : float, optional
         The top of the band, in Hz, that each mode's filter is fitted
         over, below half the run's sample rate. When omitted the plant
         uses the file's plain filter, which reads low near half the
-        sample rate.
+        sample rate. A mode at or above half the sample rate is kept
+        for what it adds below it, and played without its resonance.
     transport_delay_samples : int, default 0
         A delay common to every path, in samples.
     noise_rms : float, default 1e-4
@@ -868,16 +880,18 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
     ------
     ValueError
         If the set is complex, has no mass unit or no drive-point scale,
-        or holds a value that is not finite; if the table has no
-        enabled Drive row or no enabled output;
+        or holds a value that is not finite; if the table has neither
+        an enabled Drive row nor an enabled reference, a reference it
+        would be driven at is not a force, or it has no enabled output;
         if a row has no node or direction, a Drive row is not in volts,
         two drives or two outputs of one type share a DOF, an output is
         not an acceleration or a force, or a force row has no drive at
-        its DOF; if the set has no coefficient at a row's DOF; if a
+        its DOF; if `controls` names a DOF with no enabled acceleration
+        row; if the set has no coefficient at a row's DOF; if a
         kept mode above the rigid frequency has no damping; if the
-        maximum frequency leaves out every mode; if a kept mode or the
-        fitted band is at or above half the sample rate given; or if a
-        setting is out of range.
+        maximum frequency leaves out every mode; if the fitted band, or
+        with no band a kept mode, is at or above half the sample rate
+        given; or if a setting is out of range.
     """
     if shapes.is_complex or np.iscomplexobj(shapes.modal_mass):
         raise ValueError('the shape set is complex; a structure here is built '
@@ -1122,8 +1136,8 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         one or the other.
     table : ChannelTable
         The test's channel table. Its enabled Drive rows are the
-        plant's drives and its other enabled rows the outputs, each in
-        table order.
+        plant's drives and its other enabled rows but its references
+        the outputs, each in table order.
     force_per_volt : float or sequence of float, optional
         The force a volt of drive puts on the structure, in
         `force_unit`: one value for every drive, or one for each in
@@ -1181,7 +1195,7 @@ def frf_plant(frf: Any, table: ChannelTable, *,
         raise ValueError('no FRF is picked, so the structure has nothing to play')
     lines = np.asarray(frf.abscissa, dtype=float)
     spacing, first = _even_lines(lines)
-    drives, outputs = _rows(table, None)
+    drives, outputs = _rows(table)
 
     def said(i: int) -> str:
         return f'record {i + 1} ({frf.response_dof[i]} / {frf.reference_dof[i]})'

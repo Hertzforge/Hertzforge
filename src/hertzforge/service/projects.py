@@ -901,7 +901,7 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
         raise refused('there is no project open to save')
     if 'path' in params:
         path = _path(params, 'project.save')
-    elif state.project.file and not state.project.file.endswith('.vdyn'):
+    elif state.project.file and not state.project.file.lower().endswith('.vdyn'):
         path = state.project.file
     else:
         raise bad_request('project.save needs "path": this project has no '

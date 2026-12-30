@@ -68,7 +68,7 @@ nothing). **Proceed to Run** applies the setup and shows the run.
 
 ### Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table is the one
 every test type shares. MIMO Shock reads its enabled rows:
 

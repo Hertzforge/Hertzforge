@@ -12,6 +12,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import numpy as np
@@ -657,19 +658,23 @@ def test_a_run_is_followed_to_the_review_hold_and_left_there_unless_told_to_proc
     assert seen == ['running', 'review', 'running', 'finished']
 
 
-def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable_at_once(tmp_path):
-    """A folder that is not on this computer is not waited for, and a service without
-    `run.outcome` cannot say: the answer comes well inside the wait an `end.json` still to be
-    written is given."""
+def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable_at_once(
+        tmp_path, monkeypatch):
+    """A folder that is not on this computer is not waited for, as an `end.json` still to be
+    written is, and a service without `run.outcome` cannot say."""
+    from hertzforge.client import runs
+
+    def sleep(_seconds):
+        raise AssertionError('it waited for a folder that is not here')
+
+    monkeypatch.setattr(runs, 'time', SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+
     async def check():
         async with running(FakeRun(tmp_path / 'elsewhere')) as url, Client(url) as client:
-            started = time.monotonic()
-            done = await run_module(client, 'random', {}, proceed=True, outcome_wait_s=5)
-            return done, time.monotonic() - started
+            return await run_module(client, 'random', {}, proceed=True, outcome_wait_s=5)
 
-    done, took = go(check())
+    done = go(check())
     assert done['outcome'] is None and done['outcome_from'] == 'unreachable'
-    assert took < 2, f'waited {took:.1f} s for a folder that is not here'
 
 
 def test_an_outcome_whose_folder_is_not_here_is_asked_of_the_service(tmp_path):

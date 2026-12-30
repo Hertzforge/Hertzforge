@@ -185,18 +185,65 @@ def test_what_the_first_fit_of_a_close_pair_leaves_is_not_a_third_mode(seed, noi
     assert beside == pytest.approx([300.0, 306.0], rel=3e-3)
 
 
-@pytest.mark.parametrize(('seed', 'references'), [(3, 1), (5, 1), (6, 2)])
-def test_close_modes_are_offered_with_few_references(seed, references):
-    """Three modes half a bandwidth apart. One or two references show no more than that many
-    modes at a peak, so once as many are fitted the count says nothing of the next."""
-    frf = _frf((35.0, 200.0, 202.0, 204.0, 330.0, 560.0), seed, 0.01)
-    records = [i for i, dof in enumerate(frf.reference_dof) if dof in DRIVES[:references]]
+def test_close_modes_are_offered_with_two_references():
+    """Three modes half a bandwidth apart. Two references show no more than two modes at a
+    peak, so once two are fitted the count says nothing of the third, and it is offered: only
+    one reference holds a peak to one mode."""
+    frf = _frf((35.0, 200.0, 202.0, 204.0, 330.0, 560.0), 6, 0.01)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof in DRIVES[:2]]
     session = ModalFitSession(frf, records=records)
     _loop(session)
     for _ in range(3):
         session.refine_residues()
     assert [mode['frequency'] for mode in session.modes] == pytest.approx(
         [200.0, 202.0, 204.0, 330.0], rel=1e-3)
+
+
+def _one_reference(frequencies, seed, noise=0.01):
+    """A session on the FRFs against the first drive point alone, with 1 % noise."""
+    frf = _frf(frequencies, seed, noise)
+    records = [i for i, dof in enumerate(frf.reference_dof) if dof == DRIVES[0]]
+    return ModalFitSession(frf, records=records)
+
+
+@pytest.mark.parametrize('seed', [1, 5])
+def test_one_reference_offers_each_mode_once(seed):
+    """Against one reference every residue has rank one, so what the first fit of a close pair
+    left passed for a third mode, 0.2 Hz from the first."""
+    session = _one_reference((35.0, 200.0, 202.0, 330.0, 560.0), seed)
+    assert len(_loop(session)) == 3
+    before = dict(session.pending)
+    assert session.suggest(modes_only=True) is None, 'the loop ended by itself'
+    assert session.pending == before and session.find_note == ''
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(
+        [200.0, 202.0, 330.0], rel=1e-3)
+
+
+def test_with_one_reference_a_second_mode_is_confirmed_by_hand():
+    """A pair a quarter of a bandwidth apart is offered as one mode against one reference. The
+    cursor put on the other still fits it."""
+    session = _one_reference((35.0, 200.0, 201.0, 330.0, 560.0), 1)
+    assert sorted(_loop(session)) == pytest.approx([200.0, 330.0], rel=1e-3)
+    session.suggest()
+    assert 'With one reference a close pair shows as one peak' in session.find_note
+    session.move_to(201.0)
+    session.confirm()
+    for _ in range(3):
+        session.refine_residues()
+    assert [mode['frequency'] for mode in session.modes] == pytest.approx(
+        [200.0, 201.0, 330.0], rel=1e-3)
+
+
+def test_a_peak_refused_for_one_reference_is_not_one_of_the_tries(monkeypatch):
+    """What strong modes leave can be the most prominent of all, and a real mode behind it is
+    still reached: here with a single try, each of the four pairs is offered."""
+    monkeypatch.setattr(ModalFitSession, 'FIND_TRIES', 1)
+    pairs = (100.0, 102.0, 200.0, 202.0, 300.0, 302.0, 400.0, 402.0)
+    found = _loop(_one_reference((35.0, *pairs, 560.0), 10))
+    near = [min(abs(f - g) for g in found) for f in pairs]
+    assert len(found) == 5 and max(near) < 2.5
 
 
 def _shifted(seed, shift):
@@ -238,6 +285,7 @@ def test_find_mode_says_when_nothing_left_looks_like_a_mode():
         return session.find_note
 
     assert told().startswith('No peak left from 100 to 300 Hz looks like a mode')
+    assert 'one reference' not in session.find_note, 'there are three'
     session.fit_pending()
     assert session.find_note, 'fitting where the cursor is does not move it'
     session.move_to(200.0)
@@ -273,3 +321,277 @@ def test_a_peak_that_is_not_a_mode_is_shown_inside_the_range_searched(seed):
     frequency, _damping = session.suggest()
     assert session.find_note
     assert session.frequencies[0] <= frequency <= session.frequencies[-1]
+
+
+def test_peaks_beside_fitted_modes_are_refused_without_a_fit_at_each(monkeypatch):
+    """Against one reference the noise leaves many peaks inside the fitted modes' widths, and a
+    fit at each made Find Mode slow: 19 here, of 22 modes with a tenth of noise. The width read
+    off a peak refuses it first."""
+    session = _one_reference((35.0, *np.arange(70.0, 500.0, 20.0), 560.0), 3, noise=0.1)
+    assert len(_loop(session, most=40)) == 22
+    fits, search = [], ModalFitSession.search
+    monkeypatch.setattr(ModalFitSession, 'search',
+                        lambda self, index: fits.append(index) or search(self, index))
+    assert session.suggest(modes_only=True) is None
+    assert len(fits) <= ModalFitSession.FIND_TRIES + 3
+
+
+def _hidden_pair(seed, gap=0.07, excited=0.05, noise=0.01, apart=None):
+    """Five modes, the third with a second one `gap` of a half-power bandwidth above it that
+    moves the drive points `excited` as much as the others do: the FRFs and the true shapes.
+    With `apart` it moves them as the third does, but for a random part of this size."""
+    rng = np.random.default_rng(seed)
+    frequencies = np.array([90.0, 160.0, 245.0, 245.0 + gap * 4.9, 330.0, 420.0])
+    values = rng.standard_normal((6, len(RESPONSES)))
+    values[3, -len(DRIVES):] *= excited
+    if apart is not None:
+        driven = values[2, -len(DRIVES):]
+        values[3, -len(DRIVES):] = driven + (apart * np.sqrt(np.mean(driven ** 2))
+                                             * rng.standard_normal(len(DRIVES)))
+    truth = ShapeSet(frequencies, np.full(6, 0.01), RESPONSES, values)
+    rows = [dof for dof in RESPONSES for _ in DRIVES]
+    columns = [dof for _ in RESPONSES for dof in DRIVES]
+    h = truth.synthesize_frf(LINES, rows, columns, power=2)
+    h = h + noise * np.abs(h).mean() / np.sqrt(2.0) * (rng.standard_normal(h.shape)
+                                                       + 1j * rng.standard_normal(h.shape))
+    return Frf(LINES, h, response_dof=rows, reference_dof=columns,
+               ordinate_dim='acceleration/force'), values
+
+
+def _mac(a, b):
+    return abs(np.vdot(a, b)) ** 2 / (np.vdot(a, a).real * np.vdot(b, b).real)
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3, 4])
+def test_a_mode_hidden_under_a_fitted_one_is_offered_after_refine(seed):
+    """0.07 bandwidths apart and barely excited, the second mode of the pair has no peak."""
+    frf, values = _hidden_pair(seed)
+    session = ModalFitSession(frf)
+    assert len(_loop(session)) == 5
+    for _ in range(2):
+        session.refine_residues()
+    offered = session.suggest(modes_only=True)
+    assert offered is not None
+    assert offered[0] == pytest.approx(245.34, abs=1.5)
+    session.confirm()
+    for _ in range(3):
+        session.refine_residues()
+    pair = [mode['shape'] for mode in session.modes if 240.0 < mode['frequency'] < 250.0]
+    assert len(pair) == 2
+    for true in values[2:4]:
+        assert max(_mac(shape, true) for shape in pair) > 0.95
+    assert session.suggest(modes_only=True) is None
+
+
+def test_a_hidden_mode_is_not_looked_for_before_refine(monkeypatch):
+    """What an unrefined fit leaves can have a shape of its own, and passed for a mode."""
+    frf, _values = _hidden_pair(1)
+    session = ModalFitSession(frf)
+    _loop(session)
+    tried = []
+    needed = ModalFitSession._needed
+    monkeypatch.setattr(ModalFitSession, '_needed',
+                        lambda self, *a: tried.append(a) or needed(self, *a))
+    assert session.suggest(modes_only=True) is None
+    assert not tried
+    session.refine_residues()
+    assert session.suggest(modes_only=True) is not None
+    assert tried
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3])
+def test_a_hidden_mode_is_offered_in_noise(seed):
+    """At 10 % noise the second mode takes out a small part of what is left there, and nearly all
+    of what is left above the noise."""
+    frf, _values = _hidden_pair(seed, gap=0.1, excited=0.15, noise=0.1)
+    session = ModalFitSession(frf)
+    _loop(session)
+    for _ in range(6):
+        session.refine_residues()
+        if session.suggest(modes_only=True) is None:
+            break
+        session.confirm()
+    pair = [mode['shape'] for mode in session.modes if 240.0 < mode['frequency'] < 250.0]
+    assert len(session.modes) == 6
+    assert len(pair) == 2
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize('noise', [0.01, 0.2])
+def test_with_no_close_pair_nothing_changes(seed, noise, monkeypatch):
+    """Where every mode stands alone the search under them offers nothing, and the fit is the
+    one made without it, to the last digit."""
+    def fitted():
+        session = ModalFitSession(_frf(APART, seed, noise))
+        _loop(session)
+        for _ in range(3):
+            session.refine_residues()
+            while session.suggest(modes_only=True) is not None:
+                session.confirm()
+        return [(mode['frequency'], mode['damping']) for mode in session.modes]
+
+    new = fitted()
+    monkeypatch.setattr(ModalFitSession, '_second_mode', lambda self, low, high: None)
+    assert new == fitted()
+    assert len(new) == 5
+
+
+def test_where_nothing_is_hidden_no_fit_is_made_for_it(monkeypatch):
+    """A press looks under every fitted mode. Fitting the group again under each, or searching a
+    pole there, would make it slow, so only a place where more than noise is left is fitted."""
+    session = ModalFitSession(_frf(APART, 1, 0.1))
+    _loop(session)
+    session.refine_residues()
+    tried = []
+    tails = ModalFitSession._beside_tails
+
+    def beside(self, index, half=None, least=0.0):
+        answer = tails(self, index, half, least)
+        if least > 0.0:
+            tried.append(answer[0])
+        return answer
+
+    monkeypatch.setattr(ModalFitSession, '_beside_tails', beside)
+    monkeypatch.setattr(ModalFitSession, '_needed',
+                        lambda self, *a: pytest.fail('the group was fitted again'))
+    assert session.suggest(modes_only=True) is None
+    assert len(tried) == 2 * len(session.modes)
+    assert not any(tried)
+
+
+def test_a_hidden_mode_is_judged_by_its_participation_once_the_poles_are_free():
+    """The references excite the two modes of this pair in ratios with a MAC of 0.94. While the
+    poles are held where the first mode was fitted alone it reads 0.97, which is over the limit."""
+    frf, values = _hidden_pair(17, gap=0.3, apart=0.3)
+    driven = values[2:4, -len(DRIVES):]
+    assert _mac(*driven) < ModalFitSession.SECOND_OWN
+    session = ModalFitSession(frf)
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    assert len(session.modes) == 5
+    assert session.suggest_hidden() is not None
+    session.confirm()
+    session.refine_residues()
+    pair = [mode['shape'][:len(RESPONSES)] for mode in session.modes[2:4]]
+    assert min(_mac(shape, true) for shape, true in zip(pair, values[2:4])) > 0.95
+
+
+def _moving(seed, by_response, by_reference):
+    """The FRFs of `APART` with 1 % noise, every response, and every reference, measured with
+    all the frequencies moved by a random part of themselves of this size."""
+    rng = np.random.default_rng(seed)
+    values = rng.standard_normal((len(APART), len(RESPONSES)))
+    rows = [dof for dof in RESPONSES for _ in DRIVES]
+    columns = [dof for _ in RESPONSES for dof in DRIVES]
+    moved = {dof: size for dof, size in zip(RESPONSES, rng.standard_normal(len(RESPONSES)))}
+    turned = {dof: size for dof, size in zip(DRIVES, rng.standard_normal(len(DRIVES)))}
+    h = np.array([
+        ShapeSet(np.array(APART) * (1.0 + by_response * moved[row] + by_reference * turned[column]),
+                 np.full(len(APART), 0.01), RESPONSES, values
+                 ).synthesize_frf(LINES, [row], [column], power=2)[0]
+        for row, column in zip(rows, columns)])
+    h = h + 0.01 * np.abs(h).mean() / np.sqrt(2.0) * (rng.standard_normal(h.shape)
+                                                      + 1j * rng.standard_normal(h.shape))
+    return Frf(LINES, h, response_dof=rows, reference_dof=columns,
+               ordinate_dim='acceleration/force')
+
+
+@pytest.mark.parametrize('moved, limit', [
+    ((0.001, 0.0), 'SECOND_OWN'), ((0.0, 0.001), 'FITTED_SPAN'), ((0.001, 0.001), 'SECOND_OWN')])
+def test_a_mode_that_moves_during_the_test_is_not_split_in_two(moved, limit, monkeypatch):
+    """A mode at slightly different frequencies in different records leaves something under it
+    that would be offered as a second mode. The limit on the likeness of the participation refuses
+    it where the frequency moves from response to response, or both ways at once, and the limit on
+    the likeness of the shape where it moves from reference to reference."""
+    session = ModalFitSession(_moving(1, *moved))
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    count = len(session.modes)
+    assert session.suggest_hidden() is None
+    assert count == len([f for f in APART if LINES[0] < f < LINES[-1]])
+    monkeypatch.setattr(ModalFitSession, limit, 2.0)
+    assert session.suggest_hidden() is not None
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3])
+def test_what_noise_gives_a_second_mode_is_not_enough(seed, monkeypatch):
+    """A mode can take out all that is left above the noise when that is next to nothing. What
+    it takes out must also be more than one mode takes out of noise by chance."""
+    session = ModalFitSession(_frf(APART, seed, 0.2))
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    for limit in ('SECOND_TRIED', 'SECOND_NEED', 'SECOND_HELD'):
+        monkeypatch.setattr(ModalFitSession, limit, 0.0)
+    assert session.suggest_hidden() is None
+    monkeypatch.setattr(ModalFitSession, 'SECOND_SIZE', 0.0)
+    assert session.suggest_hidden() is not None
+
+
+def test_a_mode_tried_under_another_is_fitted_only_where_it_may_be_one(monkeypatch):
+    """A search of the poles takes most of a press. One is made for the modes at a peak, once
+    for all tried there, and one for each tried mode that takes something out with its pole held."""
+    session = ModalFitSession(_with_a_weak_mode(1, 0.5, outside=0.5, reach=1.0))
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    counts = {'_needed': 0, '_joint_poles': 0}
+
+    def counted(name, made):
+        def call(self, *a):
+            counts[name] += 1
+            return made(self, *a)
+        return call
+
+    for name in counts:
+        monkeypatch.setattr(ModalFitSession, name, counted(name, getattr(ModalFitSession, name)))
+    assert session.suggest_hidden() is None
+    assert counts['_needed'] >= 5
+    free = counts['_joint_poles']
+    assert free < 2 * counts['_needed']
+    counts.update(_needed=0, _joint_poles=0)
+    monkeypatch.setattr(ModalFitSession, 'SECOND_HELD', 2.0)
+    assert session.suggest_hidden() is None
+    assert counts['_joint_poles'] < free
+    # only the fits without the tried mode are left, one for all tried beside the same modes
+    assert counts['_joint_poles'] < counts['_needed']
+
+
+@pytest.mark.parametrize('seed', [1, 7, 8])
+def test_what_complex_tails_leave_is_not_a_hidden_mode(seed, monkeypatch):
+    """The tails of complex modes outside the band bend the fitted shapes. What that leaves under
+    a mode has a shape of its own, and only the best fit of the group says it is no mode."""
+    session = ModalFitSession(_with_a_weak_mode(seed, 0.5, outside=0.5, reach=1.0))
+    assert len(_loop(session)) == 4
+    for _ in range(3):
+        session.refine_residues()
+    assert session.suggest(modes_only=True) is None
+    monkeypatch.setattr(ModalFitSession, 'SECOND_NEED', 0.0)
+    assert session.suggest(modes_only=True) is not None
+
+
+def test_fit_modes_looks_again_after_refine():
+    frf, _values = _hidden_pair(2)
+    project = hertzforge.Project('hidden')
+    project.add('FRF', frf)
+    assert len(project[project.fit_modes('FRF')].frequency) == 5
+    assert len(project[project.fit_modes('FRF', refine=2)].frequency) == 6
+    assert len(project[project.fit_modes('FRF', refine=2, limit=5)].frequency) == 5
+
+
+@pytest.mark.parametrize('seed', [2, 9])
+def test_fit_modes_takes_no_tail_for_a_mode_after_refine(seed):
+    """Modes outside the band leave tails, and the peaks of a refined fit are mostly those. The
+    second look is under the fitted modes alone, so none of them is confirmed."""
+    frf = _with_a_weak_mode(seed, 0.5, outside=0.5, reach=1.0)
+    session = ModalFitSession(frf)
+    _loop(session)
+    for _ in range(3):
+        session.refine_residues()
+    assert session.suggest(modes_only=True) is not None
+    assert session.suggest_hidden() is None
+    project = hertzforge.Project('tails')
+    project.add('FRF', frf)
+    assert len(project[project.fit_modes('FRF', refine=3)].frequency) == 4

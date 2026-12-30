@@ -84,6 +84,7 @@ import numpy as np
 
 from .multi_point import STRATEGIES as COMPOSITE_STRATEGIES
 from .ranges import low_to_high
+from .report import is_banded
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import Psd, Specification
@@ -1867,7 +1868,7 @@ def _spacing_row(requirement: TestRequirement, measured: Psd) -> Criterion:
     required = f'at most {requirement.max_line_spacing:g} Hz'
     x = np.asarray(measured.abscissa, dtype=float)
     steps = np.diff(x)
-    if getattr(measured, 'bandwidth', None) is not None or not steps.size:
+    if is_banded(measured) or not steps.size:
         return Criterion('line_spacing', 'Line spacing', required,
                          'not judged: the measurement is not on evenly '
                          'spaced lines', NOT_JUDGED)

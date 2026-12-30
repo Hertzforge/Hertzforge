@@ -16,11 +16,11 @@ from test_article_model_convert import RUN, save_identification
 
 from hertzforge.core import article_model_reading as reading
 from hertzforge.io import article_model
-from hertzforge.service import article_models, frames
+from hertzforge.service import article_models
 from hertzforge.service.article_models import CURVES, request
 from hertzforge.service.protocol import ProtocolError
 
-from .conftest import GOLDEN
+from .conftest import GOLDEN, text_golden_matches
 from .test_drive_files import _exchange, _golden
 
 GOLDENS = {'request_article_model_read': ('params', 'articleModelReadParams'),
@@ -58,11 +58,7 @@ def _ask(*requests):
 
 @pytest.mark.parametrize('name', GOLDENS)
 def test_the_article_model_goldens_validate(name, validate):
-    message = frames.decode((GOLDEN / f'{name}.json').read_text(encoding='utf-8'))
-    validate(message)
-    where, schema = GOLDENS[name]
-    if where is not None:
-        validate(message[where], schema)
+    text_golden_matches(name, *GOLDENS[name], validate)
 
 
 def test_every_article_model_golden_is_checked_here():

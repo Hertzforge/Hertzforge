@@ -110,7 +110,7 @@ def kept_in(obj: Any) -> str:
 def keeps_comments(obj: Any, path: str, format: str | None = None) -> bool:
     """Whether the file `export_file` would write of this object keeps its records' comments."""
     if format is None:
-        format = next((e.name for e in exporters(obj) if path.endswith(e.suffix)), None)
+        format = next((e.name for e in exporters(obj) if path.lower().endswith(e.suffix)), None)
     return format in KEEP_COMMENTS and hasattr(obj, 'comment')
 
 
@@ -254,7 +254,7 @@ def export_file(obj: Any, path: str | os.PathLike, format: str | None = None,
         raise ValueError(f'No exporter named {format!r}; '
                          f'available: {[e.name for e in _EXPORTERS]}')
     for exporter in available:
-        if path.endswith(exporter.suffix):
+        if path.lower().endswith(exporter.suffix):
             _refuse_modal(exporter, obj)
             asked_first(path)
             return exporter.save(obj, path, unit_system=unit_system,

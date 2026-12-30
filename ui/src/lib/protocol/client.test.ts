@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARM_REQUEST_TIMEOUT_MS, RequestError, ServiceClient, WORKING_INTERVALS, WORKING_TOPIC, requestTimeoutFor, type SocketLike } from './client.svelte';
 import { createAnalysisServer } from './mock/analysis';
 import { createControlServer } from './mock/control';
@@ -112,7 +112,10 @@ describe('ServiceClient over the mock transport', () => {
 			const answer = (id: number, result: Record<string, unknown>) => socket.from({ type: 'response', id, result });
 			return { c, sent, working, answer };
 		}
-		const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+		// on the tests' own clock, so a pause of the machine is no silence of the service
+		beforeEach(() => void vi.useFakeTimers());
+		afterEach(() => void vi.useRealTimers());
+		const sleep = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 		it('answers a request that takes many timeouts while it is named, and gives up on one that is not', async () => {
 			const { c, sent, working, answer } = reporting(0.01);
@@ -137,22 +140,18 @@ describe('ServiceClient over the mock transport', () => {
 			expect(err.code).toBe('timeout');
 		});
 
-		it('says the service went silent when the reports stop, within the timeout', async () => {
+		it('says the service went silent when the reports stop, at the end of the timeout', async () => {
 			const { c, sent, working } = reporting(0.01);
-			const started = Date.now();
-			const asked = c.request('project.actions', {}).catch((e) => e);
+			let ended: RequestError | null = null;
+			void c.request('project.actions', {}).catch((e) => (ended = e));
 			for (let t = 0; t < 5; t++) {
 				await sleep(20);
 				working([sent[0].id]);
 			}
-			const stopped = Date.now();
-			const err = await asked;
-			const waited = Date.now() - stopped;
-			expect(err.code).toBe('timeout');
-			expect(err.message).toBe('The analysis service went silent: no word of project.actions for 0 s.');
-			expect(waited).toBeGreaterThanOrEqual(50);
-			expect(waited).toBeLessThan(400);
-			expect(stopped - started).toBeGreaterThan(90);
+			await sleep(59);
+			expect(ended).toBeNull();
+			await sleep(1);
+			expect(ended).toMatchObject({ code: 'timeout', message: 'The analysis service went silent: no word of project.actions for 0 s.' });
 		});
 
 		it('gives at least a few report intervals of silence, whatever the timeout asked', async () => {

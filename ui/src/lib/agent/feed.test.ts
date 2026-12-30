@@ -132,9 +132,8 @@ describe('the feed', () => {
 		const { feed } = feedOf();
 		feed.onSession(PERSON_HOLDS);
 		expect(feed.holder?.kind).toBe('person');
-		expect(feed.agentHolds).toBe(false);
 		feed.onSession({ ...AGENT_HOLDS, requests: [REQUEST], setup_ready: false });
-		expect(feed.agentHolds).toBe(true);
+		expect(feed.holder?.kind).toBe('agent');
 		expect(feed.pending.map((r) => r.id)).toEqual(['r1']);
 		expect(feed.setupReady).toBe(false);
 		feed.onSession(PERSON_HOLDS);

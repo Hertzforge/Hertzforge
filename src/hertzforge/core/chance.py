@@ -86,6 +86,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .limit_words import pair_word
+from .report import is_banded
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
@@ -343,7 +344,7 @@ def compare_chance(specification: Specification, measured: DataArray,
                                 wanted_name='the specification')
     if refused is not None:
         return {'lines': 0, 'refused': refused}
-    if getattr(measured, 'bandwidth', None) is not None:
+    if is_banded(measured):
         return {'lines': 0, 'refused': (
             'the chance of a line reading outside is worked out on '
             'narrowband lines; each proportional band holds a different '
@@ -483,7 +484,7 @@ def compare_chance(specification: Specification, measured: DataArray,
 def describe_chance(result: dict[str, Any], pair: str) -> str:
     """One pair of a `compare_chance` result in words, as the plot's
     title and the reading's pane give it: '5 of 389 lines outside the
-    warning band (5 below, 0 above), 3.3 expected by chance (2.5
+    alarm band (5 below, 0 above), 3.3 expected by chance (2.5
     below, 0.8 above)'. Groups are named as groups when lines were
     combined. A pair the result does not carry is said to be absent."""
     if f'{pair}_lines' not in result:

@@ -66,7 +66,7 @@ event threads; a request whose paths are not checked within 5 s is refused `seat
 
 Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
 site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not
-honoured, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
+honored, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
 "problem","by":null}` (`clients` a count; never a fingerprint or the hash). Each change the service
 reads while the run's record is open is an entry of the same `kind` and `data`, its text beginning
 "agent seat changed:". The `seat.setting` text
@@ -76,14 +76,14 @@ changed setting.
 ### Analysis Agent Listener
 
 The analysis service has an agent listener of its own, read from the same seat setting file with
-the same rules: off while the file is missing, not honoured when the file or its folder breaks
+the same rules: off while the file is missing, not honored when the file or its folder breaks
 the ownership and access rules (or is enabled with no password file), read every 2 s, and never
 written. It listens on the setting's `listen` host at the next port (`127.0.0.1:8795` by
 default), with TLS 1.3 alone, the station's certificate, and a client certificate accepted only
 when its SHA-256 fingerprint is installed; the same limits on handshakes apply. Turning the seat
 off closes the listener and every agent connection; removing a client, or reinstalling it under
 another name or ceiling, closes that client's connections. The people's listener is unchanged.
-On Windows the analysis service does not read the folder's access list, so it honours no setting
+On Windows the analysis service does not read the folder's access list, so it honors no setting
 there and never listens for agents.
 
 The analysis service holds no seat of its own; it asks the control service. For each agent
@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.6` and the analysis service `2.0`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `2.1`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -255,7 +255,8 @@ catalog may declare, the optional member `element_map` of a `shape3d`, the opera
 The analysis service's `2.0` added the operation `project.align_layout` and took out of
 `project.geometry_from_motion` the params that moved to it: `known`, `model`, `slides`, `x`, `y`, `z`,
 `seen`, `handle` and `slide_by`. An `op.run` that names one of them is refused. Infer Geometry reads the
-signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes.
+signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes. Its
+`2.1` added the optional member `limit_side` to a curve of a `spectrum` view.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -367,7 +368,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "unit":"g²/Hz"}],
+            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "limit_side":"upper"|"lower"|"none",
+            "unit":"g²/Hz"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -375,8 +377,8 @@ hidden: a time comparison's traces are titled with the station drawn.
 ```
 
 `role` sets the line style so no meaning rests on color alone: measured solid, reference
-dashed, tolerance and abort thin solid at the edges of the zones they shade, limit dash-dot-dot,
-drive thin solid. `limit` is a
+dashed, tolerance (an alarm limit) dashed and thinner, abort dotted, both over the zones they
+bound, limit dash-dot-dot, drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
 
@@ -456,6 +458,13 @@ solid, so the two differ in lightness as well as hue and read apart with any col
 instead of its role's, and `dash_name` says the pattern in words for the legend. An article model's
 levels in a report are sent this way, one pattern a level, so they are told apart without color, and
 so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report.
+
+`limit_side` (optional) says which side of a `tolerance` or `abort` curve is out of limits, which
+is the side the shell shades: above an `upper` limit, below a `lower` one, and neither side of a
+curve that says `none`, which marks a band that is no limit on what is drawn (a mode's half-power
+band across a sweep). A curve sent without it is read by its name: "high", "upper" or "above" at
+its end is an upper limit, "low", "lower" or "below" a lower one, and any other name is shaded on
+neither side. The control service names its limits this way.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:
@@ -1123,17 +1132,14 @@ analysis's kinds of work: `signals` (recordings and what is read straight off th
 model) or `specify`. An operation's `modules` lists the kinds of work it serves: its own
 `workspace`, or more when several need it. The shell has one analysis module, on the rail as
 Analysis, and its action table offers every operation whose `modules` names any of the analysis's
-kinds; until 2026-11-17 each kind was a module of its own with only its operations. The lists are
-kept so the split can be made again.
+kinds.
 Every operation runs on the connection's own project, and `op.run` is refused while no project
 is open. Its result carries the project's summary beside the views, `{"views":[...],"project"}`,
 and the project counts as modified when the operation added an object. The operations are the
 core's verbs (Waterfall, Compute PSDs, Compute FRFs, Fit Modes, Mode Shapes and the rest); the
 shell shows a tool only when the project holds something it runs on ("tools follow the data"). A
 view drawn by a verb that adds an object offers no in-view choice, since choosing would run the
-verb again. Until 2026-11-05 the service also offered a catalog of built-in datasets (the plate
-runs and three finite element models) with operations of their own; those are now example
-projects downloaded from hertzforge.com and opened like any other file.
+verb again. Example projects are downloaded from hertzforge.com and opened like any other file.
 
 ## Methods
 
@@ -1582,7 +1588,7 @@ PSD's envelope), a channel table on a geometry marks its channels, two shape set
 measurement beside its requirement gives the comparison's spectra, two PSDs overlay. A selection with
 no joint reading shows each object on its own, and `note` says what was left out. The views come in the
 connection's display units, as an operation's do. `prefs` is how the window reads data, kept across
-selections: `limits` (the warning and abort limits of a specification drawn on its 2-D plot, each as the specification is drawn, role `tolerance` for a warning and `abort` for an abort; true when absent, offered as `limits` when a selected object carries any; `project.plot` takes the same as a param), `flat` (the plot in place of the stage for a whole data
+selections: `limits` (the alarm and abort limits of a specification drawn on its 2-D plot, each as the specification is drawn, role `tolerance` for an alarm and `abort` for an abort; true when absent, offered as `limits` when a selected object carries any; `project.plot` takes the same as a param), `flat` (the plot in place of the stage for a whole data
 object) and `component` (`magnitude`, `real`, `imag`
 or `phase` of complex data) and `line`, the frequency in Hz the stage's operating shape or envelope is
 read at (null for the loudest line), and `quantity`, the quantity a data object's stage draws when its
@@ -2099,8 +2105,8 @@ A suggestion is made at once, so the pending mode already has a
 frequency and damping. `fit.find` moves the pending mode to the most prominent peak left in the
 residual CMIF between `low` and `high` in Hz, the frequencies on screen (the whole range when left
 out), that is a mode: a mode fitted there explains at least 0.4 of the residual over its half-power
-width, and the confirmed modes beside it are fewer than the measurement shows there. The zoom is the search band. When none of the peaks tried is a mode, a weak mode that shows no
-peak of its own beside the tails of the others is looked for. When there is none either it goes to the most
+width, and the confirmed modes beside it are fewer than the measurement shows there. Against one reference, or with one response, one mode is offered at a peak, and `find_note` says so when nothing else is left. The zoom is the search band. When none of the peaks tried is a mode, a weak mode that shows no
+peak of its own beside the tails of the others is looked for, and after `fit.refine` also a second mode under each confirmed one. When there is none either it goes to the most
 prominent peak all the same, and the state's `find_note` says so. `fit.move` puts the cursor at `frequency`, within the measured
 range, and searches the damping there; `fit.damping` holds the damping at a fraction of critical
 (0.0001 to 0.5, as `fit.edit` takes it) until the next suggestion.

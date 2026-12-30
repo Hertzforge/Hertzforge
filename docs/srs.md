@@ -26,7 +26,7 @@ A run goes through these steps in order:
    how the control channel answers at each component (and every limit channel whose gain was not
    supplied). A mean coherence under the hold stops the run before any pulse.
 4. **Review.** With the review hold on, the run waits with the identified gain on screen. Nothing
-   fires until the operator proceeds. The pre-run check is listed there too: the SRS bands whose centre lies
+   fires until the operator proceeds. The pre-run check is listed there too: the SRS bands whose center lies
    outside the identification's lines or where its coherence is under the value the
    identification's mean coherence must reach for the run to go on, so that the first pulse's
    drive there starts from a gain nobody measured. A warning does not hold the run on its
@@ -57,7 +57,7 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
 section names both. Other enabled inputs can be monitored (Limits) or held under a bound (Limit

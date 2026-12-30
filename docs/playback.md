@@ -47,7 +47,7 @@ service refuses it if that folder's samples are no longer the ones the setup nam
 
 ## Channels
 
-The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The channel table
 is shared with the other test types. Every enabled input
 row (control, monitor or reference) is recorded, in table order. Every enabled drive row is a

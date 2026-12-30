@@ -13,7 +13,7 @@
 	 * Keyboard: the arrow keys move the selected cell, `[` and `]` move the cursor's frequency,
 	 * Enter opens the cell full size, P pins or unpins the selected row's control, Page Up and Page
 	 * Down scroll the window. Drawn as a report draws a channel against its reference: every
-	 * line solid, the reference wide and gray behind the measurement, the alarm and abort lines
+	 * line solid, the reference thin and gray behind the measurement, the alarm and abort lines
 	 * as the zones they bound, and each line past abort marked red above or blue below.
 	 */
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';

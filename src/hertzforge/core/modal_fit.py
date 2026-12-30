@@ -105,7 +105,7 @@ if TYPE_CHECKING:                                    # pragma: no cover
 from ..units import UNKNOWN
 from .data import _dof_sign, channel_quantities, drive_point_records
 from .half_power import HALF_POWER, HalfPower, crossings, read_half_power
-from .reciprocal_shapes import reciprocal_fit
+from .reciprocal_shapes import _stacked, reciprocal_fit
 from .shapes import ShapeSet, _split_sign
 
 #: the fraction of critical a mode here can have: what the searches run
@@ -445,12 +445,6 @@ def phase_collinearity(vector: np.ndarray) -> float:
     return float(abs(np.sum(vector * vector)) ** 2 / size ** 2)
 
 
-def _stacked(values: np.ndarray) -> np.ndarray:
-    """The real parts over the imaginary ones along the first axis: the two statements
-    complex equations make of real unknowns."""
-    return np.concatenate([values.real, values.imag])
-
-
 def _explained(left: np.ndarray, terms: np.ndarray, root: np.ndarray) -> np.ndarray:
     """The part of `left` (lines, responses, references) its least squares on `terms`
     (lines, count) takes up, a real amount of each per record. `root` is what each
@@ -541,6 +535,7 @@ class ModalFitSession:
         #: same reason.
         self.confirmed: list[tuple[float, float]] = []
         self.refined: int = 0
+        self._settled: list[tuple[float, float]] | None = None
         #: per-(line, response) least-squares weight from a coherence
         #: object, or None. Coherence is the measurement's own statement
         #: of which channel to believe where: the variance of an FRF
@@ -1167,8 +1162,9 @@ class ModalFitSession:
         there (`_accounted_for`). The
         `FIND_TRIES` most prominent are tried in turn. When none is a
         mode, a weak one that shows no peak of its own is looked for among
-        the tails of the others (`_weak_mode`). When there is
-        none either, the pending mode goes to the most prominent peak all the
+        the tails of the others (`_weak_mode`), and once the confirmed modes
+        are refined, one hidden under a confirmed mode (`_second_mode`). When
+        there is none either, the pending mode goes to the most prominent peak all the
         same and `find_note` says so; with `modes_only` it stays where it
         was and the answer is None, which a loop with no person watching
         reads as nothing left to fit.
@@ -1226,15 +1222,30 @@ class ModalFitSession:
                     and s1[i] >= s1[i - 1] and s1[i] >= s1[i + 1]
                     and (free[i] or self._another_mode_at(i))]
         self._doubt = None
-        found = None
+        found, refused = None, False
         if interior:
             measured = self._measured_curve()
             rank = prominence(s1, interior, prominence_window(int(np.count_nonzero(inside))))
             ranked = [interior[k] for k in np.argsort(-rank, kind='stable')]
             index = ranked[0]
             holding = [i for i in ranked if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
-            for i in holding[:self.FIND_TRIES]:
+            tries = 0
+            for i in holding:
+                if tries == self.FIND_TRIES:
+                    break
+                # Against one reference a peak refused is not one of the tries: what the strong
+                # modes leave filled all five on a measured structure, and a real mode was never
+                # reached. The width read off the peak refuses most of them, and a fit is made
+                # only where it does not: a fit at each made a press take 2 s.
+                if self._one_column and self._accounted_for(
+                        float(self.frequencies[i]), self._read_damping(i)):
+                    refused = True
+                    continue
                 tried = self.search(i)
+                if self._one_column and self._accounted_for(*tried):
+                    refused = True
+                    continue
+                tries += 1
                 if (self._share_explained(*tried) >= self.MODE_SHARE
                         and self._beside_tails(i)[0] >= self.TAIL_SHARE
                         and not self._accounted_for(*tried)):
@@ -1245,6 +1256,8 @@ class ModalFitSession:
             index = int(candidates[np.argmax(s1[candidates])])
         if found is None:
             found = self._weak_mode(free, low, high)
+        if found is None:
+            found = self._second_mode(low, high)
         if found is None and modes_only:
             return None
         frequency, damping = found or self.search(index)
@@ -1259,8 +1272,30 @@ class ModalFitSession:
         if found is None:
             note = (f'No peak left from {low:g} to {high:g} Hz looks like a mode; '
                     'the cursor is on the most prominent.')
+            if refused:
+                one = 'reference' if len(self.references) == 1 else 'response'
+                note += (f' With one {one} a close pair shows as one peak, and a second mode '
+                         'there is not offered: put the cursor on it and confirm it by hand.')
             self._doubt = (frequency, self.indicator, self._residual_stamp, note)
         return self.pending['frequency'], self.pending['damping']
+
+    def suggest_hidden(self, within: tuple[float, float] | None = None
+                       ) -> tuple[float, float] | None:
+        """Move the pending mode to a mode hidden under a confirmed one, and
+        return its (frequency, damping), or None where there is none.
+
+        It is the last of the searches `suggest` makes, alone, for a loop with
+        no person watching that has confirmed every peak and refined. The peaks
+        and weak modes `suggest` finds in what a refined fit leaves are mostly
+        the tails of modes outside the band: on simulated FRFs of complex modes
+        a loop that took them confirmed false modes with up to 14 % damping.
+        """
+        found = self._second_mode(*self.searched(within))
+        if found is not None:
+            self.pending = {'frequency': found[0], 'damping': found[1],
+                            'description': self.pending['description'],
+                            'overridden': False}
+        return found
 
     #: the least share of the residual a mode fitted at a peak must explain,
     #: over its own half-power width, for the peak to be taken for a mode. On
@@ -1345,6 +1380,173 @@ class ModalFitSession:
                 best, found = share, (frequency, damping)
         return found
 
+    def _poles(self) -> list[tuple[float, float]]:
+        """The (frequency, damping) of each confirmed mode, to tell whether any
+        has changed since they were refined together."""
+        return sorted((mode['frequency'], mode['damping']) for mode in self.modes)
+
+    #: how many times what noise alone would give it, one value for each response
+    #: and reference, a second mode at a confirmed mode's peak must explain of
+    #: what is left there to be tried (`_second_mode`), and must take out of what
+    #: the best fit without it leaves to be offered (`_needed`). On simulated
+    #: FRFs noise gave up to about 3, and a mode that had been missed 20 or more.
+    SECOND_TRIED = 5.0
+    SECOND_SIZE = 10.0
+
+    #: the least share of what the confirmed modes leave above the noise, fitted
+    #: as well as they can be, that a second mode beside them must take out
+    #: (`_needed`). On simulated FRFs of a plate and of three finite element
+    #: models a mode that had been missed mostly took out 0.94 or more. What the
+    #: fits leave where every mode is confirmed was 0.57 or less, or 0.76 with
+    #: complex modes fitted as real ones.
+    SECOND_NEED = 0.8
+
+    #: the least share of the same with every pole held, below which the poles
+    #: are not freed to find the whole of it. Freeing them is a search, up to
+    #: 0.9 s on 153 records, and a press tried ten. Held, the modes that had been
+    #: missed took out 0.34 or more, and over a third of the others under 0.2.
+    SECOND_HELD = 0.2
+
+    #: the largest MAC of a second mode's participation with another's there. A
+    #: mode whose frequency moves a little from one response point to the next
+    #: leaves something with a shape of its own under it, and where it moves
+    #: from one reference to the next something with its shape. On finite element
+    #: FRFs moved by 0.01 to 0.1 of a bandwidth all but one of 87 read 0.999 or
+    #: more, and 26 of 38 modes that had been missed less than this.
+    SECOND_OWN = 0.95
+
+    def _second_mode(self, low: float, high: float) -> tuple[float, float] | None:
+        """The (frequency, damping) of a mode hidden under a confirmed one, or None.
+
+        Two modes much closer than a bandwidth are one peak, and the mode
+        fitted there takes most of it. What is left can be a few percent of the
+        measurement on lines the confirmed mode claims, so neither the peaks
+        nor `_weak_mode` reach it. At each confirmed mode in view the mode that
+        best explains what is left is found beside the tails (`_beside_tails`).
+        It is offered when its shape is not in the span of the confirmed ones
+        near it, when the confirmed modes cannot take up what it explains
+        however they are fitted, and when the references excite it in ratios of
+        its own (`_needed`). Without the last nearly every mode of a structure
+        that changed a little while it was measured was split in two.
+
+        Before Refine what a fit leaves can have a shape of its own as well,
+        so nothing is looked for until the confirmed modes are refined. With
+        one reference or one response a second mode cannot be told from that
+        either, and none is looked for.
+        """
+        if self._one_column or self._settled != self._poles():
+            return None
+        typical = float(np.median([mode['damping'] for mode in self.modes] or [0.01]))
+        records = len(self.responses) * len(self.references)
+        chance = self.SECOND_TRIED * (len(self.responses) + len(self.references))
+        tried = []
+        for mode in self.modes:
+            if not low <= mode['frequency'] <= high:
+                continue
+            index = int(np.argmin(np.abs(self.frequencies - mode['frequency'])))
+            width = self._claim(mode) / self._spacing(index)
+            for reach in (1.5, 3.0):
+                half = max(round(reach * width), 4)
+                least = chance / (chance + 2 * (2 * half + 1) * records)
+                tried.append(self._beside_tails(index, half, least))
+        tried = sorted((one for one in tried if one[0] > 0.0), key=lambda one: -one[0])
+        alone: dict[tuple[int, ...], Any] = {}
+        for _share, frequency, damping, shape in tried[:2 * self.FIND_TRIES]:
+            near = [mode for mode in self.modes if abs(frequency - mode['frequency'])
+                    <= 3.0 * (self._claim(mode) + damping * frequency)]
+            if (low <= frequency <= high and damping <= self.WEAK_DAMPING * typical
+                    and (self._in_span(shape, near) or 0.0) < self.FITTED_SPAN):
+                need, size, likeness, excited = self._needed(frequency, damping, shape, alone)
+                if (need >= self.SECOND_NEED and size >= self.SECOND_SIZE
+                        and likeness < self.FITTED_SPAN and excited < self.SECOND_OWN):
+                    return frequency, damping
+        return None
+
+    def _needed(self, frequency: float, damping: float, shape: np.ndarray,
+                alone: dict[tuple[int, ...], Any]) -> tuple[float, float, float, float]:
+        """(share, size, likeness, likeness excited) of a mode tried beside the confirmed
+        ones it overlaps.
+
+        The confirmed modes there are fitted together to the measurement, their
+        poles and shapes free, and again with the tried mode among them. The
+        share is how much of what the first fit leaves above the noise the
+        second takes out. The size is what it takes out over what one mode
+        takes out of noise by chance. The likenesses are the largest MAC of the
+        tried mode's shape with another's in the second fit, and of its
+        participation in the references with another's. `alone` keeps the first
+        fit for the next mode tried beside the same ones, since the two take
+        most of a press. The second fit is first made with every pole held, and
+        where that takes out less than `SECOND_HELD` it is the answer.
+        """
+        # Without the noise taken out, a second mode at 10 % noise took out 0.05 to 0.3
+        # of what was left and could not be told from the noise. The noise is read from
+        # how the second fit's leftover differs from line to line, since what a fit
+        # leaves of a mode is smooth. Under a window neighboring lines are alike, the
+        # noise is read low, and the share with it.
+        half = 3.0 * damping * frequency
+        beside = [r for r, mode in enumerate(self.modes)
+                  if abs(frequency - mode['frequency'])
+                  <= half + 3.0 * mode['damping'] * mode['frequency']]
+        if not beside:
+            return 0.0, 0.0, 1.0, 1.0
+        lines, background, _basis, _prior = self._cluster(beside, self._bands())
+        target = self.matrix[lines] - background
+        outside = self._outside_terms(lines)
+        root = (np.ones((len(lines), 1)) if self.weights is None
+                else np.sqrt(self.weights[lines]))
+        responses = len(self.responses)
+
+        def unit(vector):
+            return vector / (np.linalg.norm(vector) or 1.0)
+
+        def fitted(poles, shapes, free=True):
+            if free:
+                poles = self._joint_poles(lines, target, poles) or poles
+            basis = np.concatenate([self._basis({'frequency': f, 'damping': z}, self.omega[lines])
+                                    for f, z in poles], axis=1)
+            pairs = self._refit_shapes(target, basis, outside, root, shapes)
+            if pairs is None:
+                return None
+            residues = []
+            for direction, residue in pairs:
+                matrix = np.outer(direction, residue)
+                residues += [matrix.real, matrix.imag] if self.complex_modes else [matrix.real]
+            left = (target - np.einsum('fc,cjk->fjk', basis, np.stack(residues))) * root[:, :, None]
+            left = left - _explained(left, outside, root)
+            return left, [(direction, unit(residue)) for direction, residue in pairs], poles
+
+        poles = [(self.modes[r]['frequency'], self.modes[r]['damping']) for r in beside]
+        shapes = [unit(self.modes[r]['shape'][:responses]) for r in beside]
+        if tuple(beside) not in alone:
+            alone[tuple(beside)] = fitted(poles, shapes)
+        without = alone[tuple(beside)]
+        if without is None or len(lines) < 3:
+            return 0.0, 0.0, 1.0, 1.0
+        before = float(np.sum(np.abs(without[0]) ** 2))
+
+        def read(full):
+            if full is None:
+                return 0.0, 0.0, 1.0, 1.0
+            after = float(np.sum(np.abs(full[0]) ** 2))
+            steps = np.diff(full[0], 2, axis=0)
+            noise = min(float(np.mean(np.abs(steps) ** 2)) / 6.0 * full[0].size, after)
+            if not before > max(after, noise):
+                return 0.0, 0.0, 1.0, 1.0
+            chance = after * (responses + len(self.references)) / (2.0 * full[0].size)
+            *others, tried = full[1]
+            return ((before - after) / (before - noise),
+                    (before - after) / chance if chance > 0.0 else float('inf'),
+                    *(max(abs(np.vdot(other[k], tried[k])) ** 2 for other in others)
+                      for k in (0, 1)))
+
+        # Only the share is judged with the poles held. The participation can read as another
+        # mode's until they are free, and 3 of 57 structures lost a mode when it was judged here.
+        held = read(fitted([*without[2], (frequency, damping)],
+                           [*(one[0] for one in without[1]), unit(shape)], free=False))
+        if held[0] < self.SECOND_HELD:
+            return held
+        return read(fitted([*poles, (frequency, damping)], [*shapes, unit(shape)]))
+
     def _in_span(self, shape: np.ndarray, modes: Sequence[Mapping[str, Any]]) -> float | None:
         """How much of a unit shape lies in the span of these modes' shapes, 0 to 1, each
         channel at its weight; None when none of them has a shape on these DOFs."""
@@ -1355,14 +1557,15 @@ class ModalFitSession:
         q, _ = np.linalg.qr(basis if self._trust is None else basis * self._trust[:, None])
         return float(np.linalg.norm(q.conj().T @ shape) ** 2)
 
-    def _beside_tails(self, index: int,
-                      half: int | None = None) -> tuple[float, float, float, np.ndarray]:
+    def _beside_tails(self, index: int, half: int | None = None,
+                      least: float = 0.0) -> tuple[float, float, float, np.ndarray]:
         """(share, frequency, damping, unit shape) of the mode that best explains the residual
         around a line once the tails of other modes are taken out.
 
         `half` is how many lines either side to fit over. Without it how many the mode covers
         is not known, so 4 lines either side, doubled up to a tenth of the frequency, are tried
-        and the best share kept.
+        and the best share kept. Where no start of the search explains `least`, no search is made
+        and the share is 0.
         """
         from scipy.optimize import minimize
 
@@ -1380,6 +1583,8 @@ class ModalFitSession:
             seeds = np.log(wide * spacing / max(line, spacing) / np.array([6.0, 3.0, 1.5]))
             start = min(((shift, seed) for seed in seeds for shift in (-1.0, 0.0, 1.0)),
                         key=left)
+            if -left(start) < least:
+                continue
             simplex = [start, (start[0] + 0.4, start[1]), (start[0], start[1] + 0.4)]
             at = minimize(left, start, method='Nelder-Mead',
                           options={'maxiter': 60, 'xatol': 1e-3, 'fatol': 1e-4,
@@ -1478,6 +1683,12 @@ class ModalFitSession:
     #: where twenty lay close, and at 0.08 more of what fits leave was offered.
     COUNT_SHARE = 0.1
 
+    @property
+    def _one_column(self) -> bool:
+        """Whether the FRFs have one reference or one response, so that every
+        residue has rank one."""
+        return min(len(self.responses), len(self.references)) == 1
+
     def _accounted_for(self, frequency: float, damping: float) -> bool:
         """Whether the confirmed modes beside a peak are already as many as
         the measurement shows there, so the peak is what their fits left.
@@ -1493,6 +1704,9 @@ class ModalFitSession:
 
         The count cannot pass the number of references or responses, so where
         that many modes are confirmed it says nothing, and the answer is False.
+        With one reference, or one response, it can never tell a second mode
+        from what the first one left, and the answer is True: one mode is
+        offered at a peak, and the cursor can be put there by hand for another.
         Two modes much closer than a bandwidth whose shapes are nearly alike at
         the references also count as one, so the second is not offered; the
         cursor can still be put there by hand.
@@ -1500,6 +1714,12 @@ class ModalFitSession:
         beside = [mode for mode in self.modes
                   if abs(frequency - mode['frequency'])
                   <= self._claim(mode) + damping * frequency]
+        if beside and self._one_column:
+            # On measured FRFs against one reference 8 of 32 modes offered were
+            # repeats. What one mode fitted again leaves does not tell them from
+            # real pairs either: 0.5 to 8 % of the peak for repeats, and 0.4 to
+            # 21 % for the pairs of simulated structures.
+            return True
         if not beside or len(beside) >= min(len(self.responses), len(self.references)):
             return False
         nearest = int(np.argmin(np.abs(self.frequencies - frequency)))
@@ -1770,6 +1990,11 @@ class ModalFitSession:
         height = float(self._displayed(np.array([reading.height]),
                                        unit_system)[0])
         return replace(reading, height=height)
+
+    def _read_damping(self, index: int) -> float:
+        """The damping a search at this line starts from: the half-power
+        width of the residual there, within what a search may answer."""
+        return float(np.clip(self._half_power(self._search_cmif(), index), 1e-4, 0.5))
 
     def _half_power(self, s1, index):
         """Damping from the half-power points around a CMIF peak.
@@ -2287,6 +2512,7 @@ class ModalFitSession:
                     for r, fitted in zip(members, shapes):
                         self.modes[r].update(fitted)
         self.modes.sort(key=lambda entry: entry['frequency'])
+        self._settled = self._poles()
         self._read_collinearity()
         # the caches stamp on the frequencies and dampings, which may not
         # have changed — the shapes did, so the residual is stale and must
@@ -2947,9 +3173,8 @@ class ModalFitSession:
         # more per search, against a residual whose SVD costs far more.
         line = float(self.frequencies[index])
         df = self._spacing(index)
-        seed = (float(damping) if damping
-                else self._half_power(self._search_cmif(), index))
-        seed = float(np.clip(seed, 1e-4, 0.5))
+        seed = (float(np.clip(float(damping), 1e-4, 0.5)) if damping
+                else self._read_damping(index))
         widest = min(seed * 4.0, 0.5)
         cost = self._residual_cost(index, widest)
 

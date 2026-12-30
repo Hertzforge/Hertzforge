@@ -815,7 +815,7 @@ def test_cmif_plots_the_whole_frf_with_no_form(plate):
     assert cmif['live'] and cmif['shows'] and 'indicator' not in cmif.get('omit', [])
 
 
-def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
+def test_actions_are_listed_under_the_setting_they_work_from(plate):
     from hertzforge.service.action_table import NESTS, OBJECT_GROUP, OBJECT_ROWS, nested
 
     history = named(plate, 'time_history')

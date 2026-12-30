@@ -68,6 +68,7 @@ import numpy as np
 
 from .limit_words import pair_word
 from .ranges import low_to_high
+from .report import is_banded
 
 #: the rows of a caption, in the order they are read: what was
 #: measured and where, what data, how it was analyzed, and against what
@@ -636,7 +637,7 @@ def record_caption(spectrum: Any, records: int | Sequence[int] = 0, *,
     autos = [spectrum.is_autospectrum(record) for record in wanted]
     kind = 'ASD' if all(autos) else 'CPSD' if not any(autos) else 'ASD and CPSD'
 
-    banded = getattr(spectrum, 'bandwidth', None) is not None
+    banded = is_banded(spectrum)
     if banded and narrowband is not None \
             and narrowband.num_records != spectrum.num_records:
         narrowband = None           # not this spectrum's source, record for record

@@ -54,7 +54,7 @@
 				<dd class="hint">TLS only, client certificates required. <code>{STATUS}</code> on the station shows the address.</dd>
 			</div>
 		</dl>
-		{#if setting?.problem}<p class="problem" role="status"><b>Setting not honoured:</b> {setting.problem}</p>{/if}
+		{#if setting?.problem}<p class="problem" role="status"><b>Setting not honored:</b> {setting.problem}</p>{/if}
 		<p class="how">To change any of this, the station's administrator runs <code>sds-control seat</code> on the station (<code>enable</code>, <code>disable</code>, <code>set-ceiling</code>, <code>add-client</code>, <code>remove-client</code>), with the Hertzforge admin password. Every change is logged and appears in the run records.</p>
 	</section>
 </AgentGate>

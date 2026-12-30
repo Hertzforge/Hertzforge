@@ -14,14 +14,13 @@
 		connected: boolean;
 		busy: boolean;
 		ontakeback: () => void;
-		size?: 'sm' | 'md';
 	}
-	let { seat, holder, connected, busy, ontakeback, size = 'sm' }: Props = $props();
+	let { seat, holder, connected, busy, ontakeback }: Props = $props();
 </script>
 
 <AgentGate {seat}>
 	{#if holder?.kind === 'agent'}
-		<button class="btn take" class:sm={size === 'sm'} data-agent="take-back" disabled={!connected || busy} title="Take the seat back from {holder.name}. A live run goes on under you; the agent is not asked." onclick={ontakeback}>
+		<button class="btn take sm" data-agent="take-back" disabled={!connected || busy} title="Take the seat back from {holder.name}. A live run goes on under you; the agent is not asked." onclick={ontakeback}>
 			<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M5 3L2 6l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M2.5 6H9a3 3 0 010 6H6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
 			Take Back
 		</button>

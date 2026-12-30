@@ -64,3 +64,48 @@ def test_the_ridge_of_the_record_is_inside_the_corridor():
 def test_one_width_and_only_one_is_set(params):
     with pytest.raises(FigureError, match='proportional or fixed'):
         _run(**params)
+
+
+def _low_sweep(first, last, scale=1.0, offset=0.0):
+    """A clean sweep of two octaves in 2 s, and the drive's frequency at each time of it."""
+    rate, dof = 4096.0, '101Z+'
+    tone = SineTone('Sine Tone 1', 0.5, [first, last], [[10.0], [10.0]], [LOG], [60.0])
+    spec = SineSweepSpecification([tone], [dof], ordinate_unit='m/s**2')
+    t = np.arange(int((0.5 + tone.duration() + 0.25) * rate)) / rate
+    local = np.clip(t - 0.5, 0.0, None)
+    inside = (t >= 0.5) & (local <= tone.duration())
+    x = scale * np.where(inside, 10.0 * np.cos(tone.phase_at(local)), 0.0) + offset
+    views = reading_views('project.tracking_band', {
+        'History': TimeHistory(t, x[None], response_dof=[dof], ordinate_dim=['acceleration']),
+        'Spec': spec}, history='History', specification='Spec')
+    curves = {line['name']: line for line in views[1]['series']}
+    return curves, {row['label']: row for row in views[-1]['rows']}["The record's ridge"]
+
+
+def test_the_ridge_of_a_short_low_sweep_is_the_drive():
+    """Read on lines that began at 24 over the seconds swept, 12 Hz here, the ridge sat on the
+    lowest of them while the drive passed 10 Hz."""
+    curves, said = _low_sweep(5.0, 20.0)
+    ridge, drive = curves["the record's ridge"], curves['drive']
+    t, f = np.asarray(ridge['x']), np.asarray(ridge['y'])
+    true = np.interp(t, drive['x'], drive['y'])
+    assert true.min() < 8.0 and true.max() > 15.0, 'most of the sweep has a ridge'
+    assert np.all(np.abs(f / true - 1.0) < 0.06)
+    assert said['value'].startswith('drawn from ')
+
+
+def test_the_ridge_follows_a_drive_near_the_record_s_top_frequency():
+    """The lines stopped at 1638 Hz of this record's 2048, below where the drive goes."""
+    curves, _said = _low_sweep(450.0, 1800.0)
+    assert max(curves["the record's ridge"]['y']) == pytest.approx(1790.0, rel=0.02)
+
+
+@pytest.mark.parametrize('sweep, reason', [
+    ({'first': 1.0, 'last': 4.0}, 'holds too few cycles of the tone'),
+    ({'first': 5.0, 'last': 20.0, 'scale': 0.0}, 'the record is zero throughout'),
+    ({'first': 5.0, 'last': 20.0, 'scale': 0.0, 'offset': 3.0}, 'the record is one value')])
+def test_a_record_with_no_ridge_to_read_has_none_drawn_and_says_why(sweep, reason):
+    curves, said = _low_sweep(**sweep)
+    assert "the record's ridge" not in curves and 'drive' in curves
+    assert said['value'].startswith('not drawn: ') and reason in said['value']
+    assert said['status'] == 'warn'

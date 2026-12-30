@@ -1107,12 +1107,12 @@ def _response_transformation(group, indices, scales_dims):
     transformation is set), so they import as node-only DOFs numbered
     from 1, the same way the system-ID package numbers channels it
     cannot name (Brandon, 2026-09-18: three virtual degrees of freedom
-    from twelve accelerometers, labelled 1, 2 and 3).
+    from twelve accelerometers, labeled 1, 2 and 3).
 
     Units: the controller multiplies engineering-unit values, so a row
     is in the control channels' unit exactly when they all share one;
     a mix of units gives rows that are numbers in no unit, imported
-    raw and undeclared rather than labelled with a guess. (A rotation
+    raw and undeclared rather than labeled with a guess. (A rotation
     row of a rigid-body transformation is in that unit per length, and
     the file cannot say which rows those are — the user declares.)
     """
