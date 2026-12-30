@@ -1,9 +1,10 @@
 """What a project says of itself beside its objects: the article under test, who runs the test, and
 notes, each only where a person gave it (`Project.set_details`).
 
-A report of a run, and the record of a new test, need the article and the operator. A run's own
-record always says who ran it and on what; where it says neither, the project's details are given
-in its place, and are said to be the project's, so that nothing reads as recorded that was not.
+The form of a new test starts from the article and the operator. A run already made says who ran it
+and on what: where its record names no operator nobody else is named, and where it names no article
+a report gives the project's, said to be the project's, so that nothing reads as recorded that was
+not.
 """
 
 from __future__ import annotations
@@ -70,9 +71,8 @@ def read() -> Mapping[str, Any]:
     return _READ.get() or {}
 
 
-def instead(field: str) -> str:
-    """What the project being read gives where a run's record says no `field`, 'operator' or
-    'article', with where it is from; '' where it gives none."""
-    details = read()
-    said = article_said(details) if field == 'article' else str(details.get(field) or '')
+def article_instead() -> str:
+    """The article the project being read names, where a run's record names none, with where it is
+    from; '' where the project names none either."""
+    said = article_said(read())
     return f'{said} {BY_PROJECT}' if said else ''

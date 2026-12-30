@@ -13,7 +13,8 @@ test keeps (pulses, plays, control loops, recordings).
 can print. Nothing is invented: a fact the record does not hold is said
 to be not in the run record, never filled in from elsewhere without
 saying so: the one place is the project's own details, for the article
-and the operator (`with_the_projects`), and their words say it. A
+(`with_the_projects`), and its words say it. Who ran a test is the record's
+alone to say. A
 simulated run is labeled SIM. `record_of` finds the record a time
 history belongs to, and `field_value` answers the live references a
 report's text makes to a record (`{{@basis:RunRecord.operator}}`), so a
@@ -991,7 +992,8 @@ FIELDS = {
     'title': lambda r, f: f.title or NOT_RECORDED,
     'source': lambda r, f: f.source,
     'operator': lambda r, f: f.operator,
-    'article': lambda r, f: f.article,
+    # the record's own, else what the project's details say, said to be the project's
+    'article': lambda r, f: with_the_projects(f).article,
     'specification': lambda r, f: f.specification,
     'notes': lambda r, f: f.notes,
     'start': lambda r, f: f.start.replace('T', ' ') or NOT_RECORDED,
@@ -1023,9 +1025,6 @@ FIELDS = {
     'own_verdict': lambda r, f: _own(r, 'verdict_text'),
     'level_reached': lambda r, f: _own(r, 'level_reached_text'),
     'schedule': lambda r, f: _own(r, 'schedule_text'),
-    # the record's own, else what the project's details say, said to be the project's
-    'known_operator': lambda r, f: _known(f, 'operator') or _anew(r, 'run_operator'),
-    'known_article': lambda r, f: _known(f, 'article') or f.article,
     **{field: lambda r, f, field=field: _anew(r, field) for field in (
         'run_levels', 'run_interruptions', 'run_alarms', 'run_overloads', 'run_counts', 'run_met',
         'run_pulses', 'run_steering', 'run_operator', 'run_start', 'run_level_times',
@@ -1034,17 +1033,11 @@ FIELDS = {
 }
 
 
-def _known(found: RunFacts, field: str) -> str:
-    """The project's word for a fact the run's record does not hold (`core.project_details`), ''
-    where the record holds it or the project says nothing."""
-    return project_details.instead(field) if getattr(found, field) == NOT_RECORDED else ''
-
-
 def with_the_projects(found: RunFacts) -> RunFacts:
-    """The facts of a run with the article and the operator the project being read gives, where the
-    record holds none."""
-    known = {field: _known(found, field) for field in ('operator', 'article')}
-    return replace(found, **{field: said for field, said in known.items() if said})
+    """The facts of a run, with the article the project being read names (`core.project_details`)
+    where the record holds none."""
+    article = project_details.article_instead() if found.article == NOT_RECORDED else ''
+    return replace(found, article=article) if article else found
 
 
 def _anew(record: Any, field: str) -> str:

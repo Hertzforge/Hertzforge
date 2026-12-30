@@ -141,14 +141,15 @@ def summary_of(project):
     return re.sub('<[^>]+>', '', render_html(project[name], project, object_groups=project.object_groups))
 
 
-def test_a_report_gives_the_projects_words_only_where_the_run_has_none(tmp_path):
+def test_a_report_gives_the_projects_article_only_where_the_run_has_none(tmp_path):
     project = Project.open(nameless(tmp_path))
     assert NOT_RECORDED in summary_of(project)
     project.set_details(**GIVEN)
     page = summary_of(project)
     assert f'Bracket, part number 123-4, serial number 007 {project_details.BY_PROJECT}' in \
         html.unescape(page)
-    assert 'A. Tester' in page
+    # who ran it is for the run's own record to say
+    assert 'A. Tester' not in page and 'Operator: not given when the run was set up' in page
 
     recorded = Project.open(a_run(tmp_path, operator='C. Tester', article='Housing'))
     recorded.set_details(**GIVEN)
@@ -157,33 +158,34 @@ def test_a_report_gives_the_projects_words_only_where_the_run_has_none(tmp_path)
     assert 'A. Tester' not in page and '123-4' not in page
 
 
-def test_the_chronology_gives_them_too(tmp_path):
+def test_the_chronology_gives_the_article_and_names_no_operator(tmp_path):
     from hertzforge.report.runs import chronology
 
     project = Project.open(nameless(tmp_path))
     project.set_details(**GIVEN)
     (row,) = chronology(project).rows
-    assert 'A. Tester' in row.record.summary_line('Run')
+    assert 'A. Tester' not in row.record.summary_line('Run')
+    assert row.record.operator == NOT_RECORDED
     assert row.record.article.startswith('Bracket, part number')
 
 
 def test_an_issued_report_keeps_the_details_it_was_issued_with(tmp_path):
     project = Project.open(nameless(tmp_path))
-    project.set_details(operator='A. Tester')
+    project.set_details(article='Bracket A')
     report = project[project.generate_report('random')]
     report.features = [identity.FEATURE]
     project_was = render_html(report, project)
-    assert 'A. Tester' in project_was
+    assert 'Bracket A' in project_was
     identity.mark_issued(report, 'issued', project)
     issued = render_html(report, project)
     identity.record_issue(report, issued, b'%PDF-1')
-    project.set_details(operator='B. Tester')
+    project.set_details(article='Bracket B')
     after = render_html(report, project)
     assert identity.content_hash(after) == identity.content_hash(issued)
-    assert 'B. Tester' not in after
+    assert 'Bracket B' not in after
     # and one that is a draft still follows the project
     draft = Report('Draft', list(report.blocks))
-    assert 'B. Tester' in render_html(draft, project)
+    assert 'Bracket B' in render_html(draft, project)
 
 
 def test_what_a_run_lacked_is_still_said_of_the_run(tmp_path):
@@ -192,7 +194,9 @@ def test_what_a_run_lacked_is_still_said_of_the_run(tmp_path):
     project = Project.open(nameless(tmp_path))
     project.set_details(**GIVEN)
     with project_details.reading(project.details):
-        assert 'A. Tester' in field_value(project.run_record, 'known_operator')
+        assert field_value(project.run_record, 'article').startswith('Bracket, part number')
+        assert field_value(project.run_record, 'run_operator').startswith(
+            'not given when the run was set up')
         assert 'operator, article' in field_value(project.run_record, 'missing')
 
 
@@ -212,4 +216,14 @@ def test_the_run_of_a_project_is_shown_with_them(tmp_path):
 
     project = Project.open(nameless(tmp_path))
     project.set_details(**GIVEN)
-    assert 'A. Tester' in str(show(project, ['Run Record'], {}, None))
+    said = str(show(project, ['Run Record'], {}, None))
+    assert 'Bracket, part number' in said and 'A. Tester' not in said
+
+
+def test_a_report_names_only_members_an_earlier_build_reads(tmp_path):
+    """One this build does not know stays on the page as written, so a report of a run that says who
+    ran it and on what would say neither where an earlier build opens it."""
+    project = Project.open(a_run(tmp_path, operator='C. Tester', article='Housing'))
+    name = project.generate_report('random')
+    text = ' '.join(block.get('text', '') for block in project[name].blocks)
+    assert 'Record.run_operator}}' in text and 'Record.article}}' in text

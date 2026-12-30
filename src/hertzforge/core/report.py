@@ -4246,7 +4246,7 @@ def _run_lines(record: Any, extra: Sequence[tuple[str, str]]) -> list[tuple[str,
     # a shock run's full level is its pulses, which its own table has
     held = record is None or full_level_span(record) is not None or record.test == 'twr'
     return [('Test', 'test_type'), ('Run', 'run_id'), ('Source', 'source'),
-            ('Operator', 'known_operator'), ('Article', 'known_article'),
+            ('Operator', 'run_operator'), ('Article', 'article'),
             ('Specification', 'specification'), ('Started', 'run_start'),
             *([('Levels', 'run_level_times')] if judged else []),
             *([('At full level', 'run_full_level')] if held else []),
@@ -4337,7 +4337,7 @@ def _summary(objects: Mapping[str, Any],
     text = f'## Test Summary\n\n{what}'
     if recorded:
         text += (f'\n\nTest: {_rec("test_type")}, on {_rec("source")}. Operator: '
-                 f'{_rec("known_operator")}. Article: {_rec("known_article")}. Specification: '
+                 f'{_rec("run_operator")}. Article: {_rec("article")}. Specification: '
                  f'{_rec("specification")}. It ended {_rec("outcome")}')
     present = not objects or resolve_binding(time, objects, object_groups) in objects
     if present:
@@ -4661,7 +4661,7 @@ def own_record_template(objects: Mapping[str, Any],
     record = _holds_record(objects, object_groups)
     module = TEST_TYPES[record.test]
     lines = [('Module', 'test_type'), ('Name', 'title'), ('Run', 'run_id'), ('Source', 'source'),
-             ('Started', 'run_start'), ('Operator', 'known_operator'), ('Article', 'known_article'),
+             ('Started', 'run_start'), ('Operator', 'run_operator'), ('Article', 'article'),
              ('Specification', 'specification'),
              *([('Schedule', 'schedule')] if record.test == 'mimo_sine' else []),
              ('Levels', 'run_level_times'), ('Highest level reached', 'level_reached'),
