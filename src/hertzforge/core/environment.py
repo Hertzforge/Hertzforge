@@ -268,6 +268,13 @@ def of_a_model(how: str) -> bool | None:
                        for each in said) else False
 
 
+def mapped_is(how: str) -> str:
+    """What a record mapped as `how_mapped` says is: a model's prediction, or only mapped where no
+    route of the map is by a model."""
+    return ('mapped, and not measured there' if by_a_map(how) and of_a_model(how) is False
+            else 'a model\'s prediction')
+
+
 def routes_said(how: str) -> list[str]:
     """The words of each route in what `how_mapped` or a mark says, one to a band."""
     return re.split(f', (?={"|".join(ROUTE_MARKS)})', how)

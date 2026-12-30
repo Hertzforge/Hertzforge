@@ -46,6 +46,7 @@ from hertzforge.core.environment import (
     ROUTE_MARKS,
     content_hash,
     how_mapped,
+    mapped_is,
     marks_of,
     routes_said,
     stated_label,
@@ -1097,11 +1098,11 @@ def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMa
         _finding('averages_inherited', r.label, measured=r.averages, unit='averages',
                  effect='It takes its count of averages from the field matrix it was predicted '
                         'from, through a mapping. A pair is held to the noise of that many '
-                        'averages, which is the field\'s scatter and not the model\'s error.')
+                        'averages, which is the field\'s scatter and not the mapping\'s error.')
         for r in records if marks_of(project[r.label])['predicted']]
     return counted + [_finding('rests_on_mapping', name,
-                     effect=f'It was {_mapping_said(project[name])}, so the reference is a '
-                            'model\'s prediction too, and no better than that mapping\'s check: '
+                     effect=f'It was {(how := _mapping_said(project[name]))}, so the reference, like it, is '
+                            f'{mapped_is(how)}, and no better than that mapping\'s check: '
                             f'{said}.')
             for name, said in _checks_of(project, names).items()]
 
@@ -1117,10 +1118,15 @@ def _mapping_said(obj: Any) -> str:
 
 
 def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
-    """The row that says a result is a model's prediction, for one that is."""
-    if not marks_of(*(project[name] for name in names))['predicted']:
+    """The row that says a result is a model's prediction, or of mapped records, for one that is."""
+    held = [project[name] for name in names if marks_of(project[name])['predicted']]
+    if not held:
         return []
-    return [v.row('Rests on', 'a model\'s prediction, not a measurement', None, 'warn')]
+    said = list(dict.fromkeys(mapped_is(how_mapped(each)) for each in held))
+    return [v.row('Rests on', 'a model\'s prediction, not a measurement'
+                  if 'a model\'s prediction' in said else
+                  f'{count_of(len(held), "record")} mapped to the component, not measured there',
+                  None, 'warn')]
 
 
 def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False,

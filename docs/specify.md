@@ -1380,7 +1380,7 @@ the first band where any gauge fails.
 | Gauge errors not judged at a target | Nothing blocks. The control is not the kind of motion the gauges are, a rotation among translations, so how much a gauge's error grows there is not judged. An error there can be large and unseen |
 | Model checked in part | Stops there too, unless a person accepts the band by name |
 | Reference derived before its mapping | A look: map the measured matrices and derive again |
-| Rests on a mapping through a model | A note, kept with every reference made from a mapped matrix |
+| Rests on a mapping | A note, said once for a derivation with its mapped records counted. It names the routes, and calls the result a model's prediction only where a route is by a model's shapes or a model's FRFs |
 | Averages inherited through a mapping | A note. The mapped matrix takes the least count among the field's records. It stands for the field's scatter and not for the model's error |
 
 **What the leave-one-out check can and cannot tell.** It was measured on this project's simulated box and
@@ -1527,7 +1527,9 @@ not. It takes at least as many gauges as forces, FRFs from every force to each p
 the forces apart. A band short of that is made where a number can be given, and says what it is stretched by.
 
 - *Whose FRFs.* The mark says *carried through a measured map* or *carried through a model's FRFs*, by what the
-  FRFs say of themselves and not by what was typed. Where they do not say, the band is as it was typed.
+  FRFs say of themselves and not by what was typed. FRFs estimated from the time histories of a run are that
+  run's, and the mark adds *(from simulated data)* where the run was simulated. Where nothing says whose they are, the
+  band is as it was typed.
 - *From responses alone.* With no FRFs named, the map is what goes with the gauges' motion in the lab test's own matrix.
   Noise on the reference gauges makes it low: by 3.5 dB for one gauge with noise of half its level, and by 0.27 dB in the median for 24 of them on a simulated bar. It
   holds only for the forces that run applied. FRFs from the drives have neither fault, so name them where they are there.

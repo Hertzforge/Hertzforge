@@ -54,8 +54,10 @@ from hertzforge.core.environment import (
     MISSING,
     ORIGINS,
     Environment,
+    by_a_map,
     content_hash,
     how_mapped,
+    mapped_is,
     nothing_changes,
 )
 from hertzforge.core.event_lineage import current_matrices
@@ -270,8 +272,8 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                 step.quality.append(entry := {'record': of})
             entry.setdefault('findings', []).append(SpecifyFinding.of(
                 'rests_on_mapping', record_name=of,
-                effect=f'It was {_how_behind(project, name, of)}, so it and what is made from it are '
-                       'a model\'s prediction, and ' + (
+                effect=f'It was {(how := _how_behind(project, name, of))}, so it and what is made from '
+                       f'it are {mapped_is(how)}, and ' + (
                            f'no better than the check of that mapping: {check}.'
                            if (check := _check_behind(project, name, of)) else
                            'no check of that mapping against a measurement is held with it.')).as_dict())
@@ -454,6 +456,13 @@ def unit_words(unit: str) -> str:
     return f'unit {said or unit}'
 
 
+def _tag(project: Any, source: Mapping[str, Any]) -> str:
+    """A source's class, or `mapped` for one a map to a component gave."""
+    held = project.get(source['object'])
+    how = (source.get('mapped') or {}).get('reached') or ('' if held is None else how_mapped(held))
+    return 'mapped' if by_a_map(how) else source['class']
+
+
 def _events(project: Any, name: str) -> dict[str, Any]:
     life = project[name]
     states = life.source_states(project)
@@ -464,7 +473,7 @@ def _events(project: Any, name: str) -> dict[str, Any]:
                  if states[event['name'], source['object']] in (CHANGED, MISSING)]
         rows.append([event['name'], KIND_LABELS[event['kind']], f'{event["duration_s"]:g}',
                      f'{event["occurrences"]}', f'{plan["total_s"]:g}', event['location'],
-                     ', '.join(f'{s["object"]} ({s["class"]}, {label_words(s["label"])}'
+                     ', '.join(f'{s["object"]} ({_tag(project, s)}, {label_words(s["label"])}'
                                + (f', {unit_words(s["unit"])}' if s.get('unit') else '') + ')'
                                for s in event['sources']),
                      '; '.join(moved)])

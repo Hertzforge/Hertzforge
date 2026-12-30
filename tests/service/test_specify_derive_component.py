@@ -422,6 +422,32 @@ def test_what_an_open_finding_of_a_record_says_shows_in_the_components_derivatio
     assert few.severity == 'look', 'a caution of the data, which blocks neither'
 
 
+@pytest.mark.parametrize('bands, model', [('20-200: rigid', False), ('20-200: modal', True)])
+def test_that_records_were_mapped_is_said_once_and_of_a_model_only_where_one_is_in_the_map(
+        system, bands, model, monkeypatch):
+    if model:
+        (by,) = done(system, 'make_component_map', **{**system['Map'].made_with, 'name': 'Way', 'keep': True})
+        # the words of a map whose band is by a model's shapes
+        monkeypatch.setattr(type(system[by]), 'reached', lambda *_: 'reached by a modal map (model shapes) 20 to 200 Hz')
+    derive(system, map='Way' if model else 'Map')
+    named = [sources(system, 'Cruise')[each]['object'] for each in ('Table', 'Run 2')]
+    where = {'derivation': derivation(system, 'Cruise')}
+    (made,) = done(system, 'derive_reference_matrix', source=named[0], more=named[1], exponent=7.0,
+                   service_seconds=600.0, test_seconds=60.0, margin_db=0.0, **where)
+    done(system, 'add_margin', specification=made, margin_db=3.0, reason='Ours', **where)
+    (told,) = [each for each in still_open(system, 'Cruise') if each.kind == 'rests_on_mapping']
+    assert told.words.startswith('Rests on a mapping, 2 records: ')
+    assert all(each in told.words for each in named) and 'what is made of them' in told.words
+    assert ('a model\'s prediction' in told.words) is model
+    assert ('mapped, and not measured there' in told.words) is not model
+    # accepted once, it stays so after another step
+    done(system, 'accept_derivation_finding', finding=told.finding, by='A. Person', text='Known', **where)
+    done(system, 'add_margin', specification=made, margin_db=1.0, reason='Ours', **where)
+    assert not [each for each in still_open(system, 'Cruise') if each.kind == 'rests_on_mapping']
+    listed = str(ask(system, 'edit_environment_event', environment=OWN, event='Cruise', location='Bay 2').views)
+    assert f'{named[0]} (mapped, ' in listed and '(model, ' not in listed
+
+
 def test_a_matrix_changed_since_its_step_is_said_to_have_changed_and_not_to_be_absent(system):
     (first,) = done(system, 'start_derivation', environment='Life', event='Cruise', name='Of Cruise')
     (made,) = done(system, 'reduce_data', source='Raw', spectrum='matrix', frame_s=0.25,

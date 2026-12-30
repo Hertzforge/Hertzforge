@@ -56,6 +56,7 @@ from . import acting, display_units, made_names, projects, typed_units
 from . import views as v
 from .descriptors import Operation, Option, Param, Resolved
 from .folded import folded
+from .mapped_waveforms import mapped_from
 from .ops_environment import INSIDE, step_of, who_chose
 from .ops_project import MORE_RECORDS, RECORDS, _curve, chosen_records
 from .ops_specify import MORE, not_channels, read_alike, typed_dof, unlisted, written_elsewhere
@@ -1903,7 +1904,9 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                             f'{run.end_s:.6g} s', 'trim') from None
             checked = peak_check(ready.history, **{
                 quantity: params[f'most_{quantity}'] or None for quantity in _PEAKS})
-            made = ready.specification()
+            mapped = mapped_from(project, name)
+            made = ready.specification(f'replication reference: {mapped}' + ''.join(
+                f'; {each.said}' for each in ready.steps) if mapped else '')
         kept = _span_of(chosen, ready.history)
         changes = level_changes(made.response_dof, chosen.ordinate[:, kept], ready.history.ordinate)
         findings = [*left, *(replace(each, record_name=name) for each in checked.findings),
@@ -1922,7 +1925,8 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             notes.append(f'{masked}: the part kept has none of it.')
         notes += [each.said[0].upper() + each.said[1:] + '.' for each in ready.steps]
         if not ready.steps:
-            notes.append('Nothing was done to it: it is as measured.')
+            notes.append(f'Nothing was done to it here: it is {mapped}.' if mapped else
+                         'Nothing was done to it: it is as measured.')
         if not params['at_rest']:
             notes.append('Its ends were not put at rest: a table that plays it as it is moves by '
                          'the velocity and displacement shown.')

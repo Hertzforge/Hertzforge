@@ -181,6 +181,10 @@ def test_a_shock_and_a_replication_go_to_the_tests_of_one_axis(service):  # noqa
     (reference,) = done(service, 'replication_reference', source=play, records=str(k + 1), taper_s=0.05,
                         derivation=name)
     assert [str(each) for each in service[reference].response_dof] == ['6Z+']
+    # it is a mapped record that is played, and says which it was mapped from
+    said = str(service[reference].comment[0])
+    behind = next(each for each in service['Service'].event('Transport')['sources'])['object']
+    assert f'mapped from {behind}, ' in said and 'as measured' not in said
     (step,) = [each for each in service[name].steps if each['operation'] == 'project.take_axis']
     assert finding(step, 'axes_not_together').details['facts']['of'] == 'replication'
     # random with tones has both, each taken by its own way

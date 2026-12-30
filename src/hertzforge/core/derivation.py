@@ -90,6 +90,7 @@ from .specify_findings import (
     FindingName,
     SpecifyFinding,
     as_one,
+    first_few,
     key_of,
     severity_of,
     ways_out,
@@ -3734,7 +3735,8 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
     one that a person's leaving its record out, or accepting its use, settled
     (`settled_in_use`). One a reduction repeats from a screened record has the
     name it has there, so accepting it once settles both."""
-    out = []
+    out: list[OpenFinding] = []
+    mapped: list[tuple[SpecifyFinding, OpenFinding]] = []
     steps, settled = record.steps, settled_in_use(record, specification)
     # what was found of a record marked again since, but by an agent alone after a person
     replaced = {(k, name) for (k, name), later in _marked_since(steps).items()
@@ -3754,14 +3756,48 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                 if at is None or at in stale:
                     continue
                 name = _finding_name(step, found)
-                out.append(OpenFinding(
+                one = OpenFinding(
                     step['stage'], name,
                     SAID_ONLY.get(found.kind) or as_one(
                         ways_out(found), f'do step {at + 1} again{CLEARED_BY.get(found.kind, "")}'),
                     True, found.severity, at, '' if found.measured is None else found.effect,
                     _content_of(step, entry['record'], name), kind=found.kind,
-                    said=found.in_words(name), **_for_sheet(found)))
-    return out
+                    said=found.in_words(name), **_for_sheet(found))
+                if found.kind == 'rests_on_mapping':
+                    mapped.append((found, one))
+                else:
+                    out.append(one)
+    return out + _mapped_once(record, mapped)
+
+
+def _mapped_once(record: DerivationRecord, mapped: Sequence[tuple[SpecifyFinding, OpenFinding]]
+                 ) -> list[OpenFinding]:
+    """That a derivation rests on mapped records, said once with the records counted, where its steps
+    found it of several things they read. It is of the first of them and not of what was made of
+    those, so a step after them does not make it another finding."""
+    left = [(found, one) for found, one in mapped if not any(
+        accepts(held, one.finding, one.of) for held in record.acceptances)]
+    if len({one.finding for _found, one in left}) < 2:
+        return [one for _found, one in left]
+    named = {found.record_name for found, _one in left}
+    came: dict[str, set[str]] = {}                  # which of those each thing the steps made is made of
+    for step in record.steps:
+        for k, each in enumerate(step['produced']):
+            came[each['name']] = {name for read in made_from(step, k)
+                                  for name in (*came.get(read, ()), read) if name in named}
+    first = [each for each in left
+             if not came.get(each[0].record_name, set()) - {each[0].record_name}] or left
+    names = list(dict.fromkeys(found.record_name for found, _one in first))
+    of = tuple(sorted({each for _found, one in first for each in one.of}))
+    after = ' and what is made of ' + ('it' if len(names) == 1 else 'them') if len(first) < len(
+        left) else ''
+    effects = ' '.join(dict.fromkeys(found.effect for found, _one in first))
+    if len(names) > 1:
+        effects = effects.replace('It was ', 'Each was ')
+    return [first[0][1]._replace(
+        finding=_of('rests_on_mapping', f'Rests on a mapping, {count_of(len(names), "record")}: '
+                    f'{first_few(names)}{after}. {effects}'.rstrip('.'), 'records', of), of=of, said='',
+        action='Add gauges where the test is controlled and map the records again')]
 
 
 def _for_sheet(found: SpecifyFinding) -> dict[str, Any]:

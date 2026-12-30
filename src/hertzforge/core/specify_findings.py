@@ -510,7 +510,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # recorded by an earlier version beside the finding of the band the model stops at
     'derived_before_mapping': ('Reference derived before its mapping', 'map_first',
                                ('map_to_component_first', 'accept_by_name'), False),
-    'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
+    'rests_on_mapping': ('Rests on a mapping', 'keep', ('add_gauges',), False),
     'averages_inherited': ('Averages inherited through a mapping', 'keep', (), False),
     # a map to a component; `details['sheet']` of each is its sentence for a specification's
     # assumptions and known differences

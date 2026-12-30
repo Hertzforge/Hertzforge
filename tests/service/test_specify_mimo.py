@@ -1231,7 +1231,7 @@ def table():
     p = Project('Table')
     held, _geometry = rigid()
     p.add('Table', held)
-    fixture = Geometry(node_id=np.arange(1, 5), node_xyz=CORNERS)
+    fixture = Geometry(node_id=np.arange(1, 5), node_xyz=CORNERS.copy())       # a test moves a node of it
     fixture.length_unit = 'm'
     p.add('Fixture', fixture)
     return started(p, ('Table',))
@@ -1895,7 +1895,7 @@ def test_a_mapped_matrix_carries_the_fields_averages_and_a_reference_says_so(fie
     (finding,) = [each for each in found(step) if each.kind == 'averages_inherited']
     assert finding.measured == 45.0 and finding.unit == 'averages'
     assert finding.record_name == mapped and 'through a mapping' in finding.effect
-    assert 'not the model\'s error' in finding.effect
+    assert 'not the mapping\'s error' in finding.effect
     assert step['quality'][0]['equivalent_averages'] == 45.0
     assert replay(field, field['Record'], ran(field))['identical']
     # a count a person gives is theirs, and a measured matrix's is its own

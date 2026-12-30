@@ -9,9 +9,10 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core import component_environment as ce
 from hertzforge.core import map_history as mh
 from hertzforge.core.derivation import DerivationRecord
-from hertzforge.core.environment import how_mapped
+from hertzforge.core.environment import Environment, by_a_map, how_mapped
 from hertzforge.core.screen_record import screen_of
 from hertzforge.core.specify_findings import SpecifyFinding
 
@@ -24,6 +25,19 @@ def is_pyroshock(project: Any, name: str) -> bool:
         record.aliases.get(read['name'], read['name']) for read in step['reads']}
         for record in project.values() if isinstance(record, DerivationRecord)
         for step in record.steps)
+
+
+def mapped_from(project: Any, name: str) -> str:
+    """How a history that a map to a component gave is said beside one that was measured: 'mapped from
+    Flight 1, reached by a rigid-body map 20 to 200 Hz'; '' for one that was not mapped."""
+    behind = [name, *project.names_behind(name)]
+    how = next((said for each in behind if by_a_map(said := how_mapped(project[each]))), '')
+    if not how:
+        return ''
+    record = next((source['mapped'].get('of') or ce._system_record(source) for life in project.values() if isinstance(life, Environment)
+                   for event in life.events for source in event['sources']
+                   if source['object'] in behind and source.get('mapped')), '')
+    return f'mapped{f" from {record}" if record else ""}, {how}'
 
 
 def of_a_mapped(project: Any, params: Mapping[str, Any], read: Sequence[str], produced: Sequence[str]
