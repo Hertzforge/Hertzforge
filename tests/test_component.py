@@ -34,7 +34,7 @@ def test_a_file_gives_a_component_and_a_region_back_and_only_it_has_the_new_vers
     for name in ('without', 'with'):
         with h5py.File(tmp_path / f'{name}.hforge') as file:
             versions.append(int(file.attrs[STAMP]))
-    assert versions[0] < 11 and versions[1] == 11
+    assert versions[0] < 12 and versions[1] == 12
 
 
 def test_what_stood_in_its_place_is_not_stated_until_somebody_says():

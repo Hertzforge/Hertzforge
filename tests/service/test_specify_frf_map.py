@@ -416,8 +416,8 @@ def test_the_split_suggested_goes_by_the_share(held, power, routes, beside):
     assert whole.bands[0]['low'] == 0.0 and whole.bands[-1]['high'] is None
     assert ('neither it nor this route is preferred' in shown.said.lower()) is beside
     assert ('As good a choice here' in shown.said) is beside
-    if power > 1.0:                             # octaves of 0.56, 0.27 and 0.48, taken as one band
-        assert any('carries 0.27 of' in each['why'] for each in whole.bands)
+    if power > 1.0:                             # octaves of 0.53, 0.25 and 0.48, taken as one band
+        assert any('carries 0.25 of' in each['why'] for each in whole.bands)
     held_by = [each for each in whole.made_from if each['as'] == 'record']
     assert [each['name'] for each in held_by] == ['Gust']
     # the map is there to be chosen, whatever its share
