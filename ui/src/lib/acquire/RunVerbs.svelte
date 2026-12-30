@@ -333,7 +333,7 @@
 		}
 	}
 
-	@media (max-width: 900px) {
+	@container workspace (max-width: 816px) {
 		.ends {
 			width: 100%;
 			margin-left: 0;

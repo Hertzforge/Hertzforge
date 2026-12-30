@@ -451,7 +451,7 @@
 		max-width: 260px;
 	}
 
-	@media (max-width: 1100px) {
+	@container workspace (max-width: 1016px) {
 		.detail {
 			grid-template-columns: minmax(0, 1fr);
 		}

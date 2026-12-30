@@ -218,6 +218,8 @@
 		height: 100vh;
 		height: 100dvh;
 		background: var(--bg-0);
+		/* the screens in it are laid out by the room they have, as in the shell */
+		container: workspace / inline-size;
 	}
 
 	.bar {

@@ -41,8 +41,12 @@
 		if (!up && y + h > vh - EDGE && r.top - h - GAP >= EDGE) y = r.top - h - GAP;
 		if (up && y < EDGE && r.bottom + GAP + h <= vh - EDGE) y = r.bottom + GAP;
 		let x = align === 'end' ? r.right - w : r.left;
-		left = Math.round(Math.max(EDGE, Math.min(vw - w - EDGE, x)));
-		top = Math.round(Math.max(EDGE, Math.min(vh - h - EDGE, y)));
+		// Where the engine holds fixed boxes in the workspace (a size container, in an older WebKit) and
+		// not in the window, its corner is taken off: what is placed is where the box is seen.
+		const box = el.getBoundingClientRect();
+		const at = getComputedStyle(el);
+		left = Math.round(Math.max(EDGE, Math.min(vw - w - EDGE, x)) - (box.left - (parseFloat(at.left) || 0)));
+		top = Math.round(Math.max(EDGE, Math.min(vh - h - EDGE, y)) - (box.top - (parseFloat(at.top) || 0)));
 		placed = true;
 	}
 

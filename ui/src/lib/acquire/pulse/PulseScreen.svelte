@@ -460,7 +460,7 @@
 		padding: 6px 6px 4px var(--sp-3);
 	}
 
-	@media (max-width: 1100px) {
+	@container workspace (max-width: 1016px) {
 		.withsum {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -473,7 +473,7 @@
 		}
 	}
 
-	@media (max-width: 760px) {
+	@container workspace (max-width: 676px) {
 		.body {
 			padding-left: var(--sp-3);
 			padding-right: var(--sp-3);

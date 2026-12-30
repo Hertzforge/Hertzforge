@@ -540,7 +540,7 @@
 		justify-content: flex-end;
 	}
 
-	@media (max-width: 760px) {
+	@container workspace (max-width: 676px) {
 		.split {
 			grid-template-columns: 1fr;
 		}

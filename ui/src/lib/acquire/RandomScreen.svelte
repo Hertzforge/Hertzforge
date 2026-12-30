@@ -513,7 +513,7 @@
 		min-width: 0;
 	}
 
-	@media (max-width: 760px) {
+	@container workspace (max-width: 676px) {
 		.body {
 			padding-left: var(--sp-3);
 			padding-right: var(--sp-3);
