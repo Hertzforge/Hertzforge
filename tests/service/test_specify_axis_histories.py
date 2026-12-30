@@ -8,8 +8,10 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core import map_history as mh
+from hertzforge.core.derivation import open_findings
 from hertzforge.core.environment import how_mapped
 from hertzforge.core.sine import SineSweepSpecification, SineTone
+from hertzforge.report import system_lines
 
 from .specify_states import RECORD, ask, done, state
 from .test_specify_frf_map import held  # noqa: F401 (a fixture)
@@ -17,6 +19,7 @@ from .test_specify_map_history import EVENT, bar, mapped, record  # noqa: F401 (
 from .test_specify_map_shock import OWN, SHOCKS, derive, service, sources  # noqa: F401 (a fixture)
 from .test_specify_map_tones import rigid
 from .test_specify_mimo import CONTROLS, CORNERS, TWELVE, found
+from .test_specify_sheet_lists import issue, listed
 
 UNIT = np.eye(3)
 ARM = CORNERS - CORNERS.mean(axis=0)
@@ -192,6 +195,54 @@ def test_a_shock_and_a_replication_go_to_the_tests_of_one_axis(service):  # noqa
     assert {type(service[each]).__name__ for each in both} >= {'Psd', 'TimeHistory'}
 
 
+def of_axis(p, name, made):
+    """What the sheet of a specification of one axis says that such a test leaves out, once issued."""
+    # the records were not screened, which is accepted of each one mapped, where it was mapped, and then here
+    for environment in (OWN, p[name].environment):
+        for kept in [each for each in p.values() if type(each).__name__ == 'DerivationRecord'
+                     and each.environment == environment]:
+            life = p[environment]
+            for product in list(p):
+                for each in open_findings(p, kept, life, life.event(kept.event), product):
+                    if each.kind == 'not_screened':
+                        kept.accept(each.finding, 'A. Person', 'Simulated, with no fault in it.')
+    issue(p, made, {'derivation': name})
+    return listed(p, made, system_lines.OF_AXIS)
+
+
+def test_the_sheet_of_a_shock_along_one_axis_says_how_much_is_lost_in_simulation(service):  # noqa: F811
+    derive(service)
+    single(service)
+    records, name = along(service, 'Release')
+    (limit,) = done(service, 'limit_shocks', source=records[0], more='\n'.join(records[1:]), derivation=name,
+                    **SHOCKS)
+    (made,) = done(service, 'shape_shock', limit=limit, tolerance='MIL-STD-810H', dof='6Z+', derivation=name)
+    lines = of_axis(service, name, made)
+    assert lines[0].startswith('- **Known difference.** In simulation, on two families of 24 simulated structures')
+    assert 'one pulse made to match' in lines[0] and 'about 6 to 9 dB low' in lines[0]
+    assert '8.6 dB on a box family and 6.2 dB on a frame family' in lines[0]
+    assert 'not what running the axes in turn loses alone' in lines[0]
+    # once, and the line that says what is lost does not say it again
+    assert sum('6 to 9 dB' in each for each in lines) == 1
+    assert any('timing between the axes' in each for each in lines)
+
+
+def test_the_sheet_of_a_replication_along_one_axis_says_how_much_is_lost_in_simulation(service):  # noqa: F811
+    derive(service)
+    single(service)
+    (play,), name = along(service, 'Transport')
+    at = [str(each) for each in service[play].response_dof].index('6Z+')
+    (made,) = done(service, 'replication_reference', source=play, records=str(at + 1), taper_s=0.05,
+                   derivation=name)
+    lines = of_axis(service, name, made)
+    assert lines[0].startswith('- **Known difference.** In simulation, on two families of 24 simulated structures')
+    assert 'replayed one axis at a time' in lines[0] and 'about 6 to 7 dB low' in lines[0]
+    assert '7.1 dB on a box family and 6.4 dB on a frame family' in lines[0]
+    assert 'only part of that, roughly a fifth to a half' in lines[0]
+    assert sum('6 to 7 dB' in each for each in lines) == 1
+    assert any('happened together' in each for each in lines)
+
+
 def test_run_again_nothing_is_taken_until_the_way_or_a_record_changes(service):  # noqa: F811
     derive(service)
     single(service)
@@ -256,7 +307,8 @@ def test_a_tone_has_the_amplitude_and_phase_of_its_axis_and_the_ellipse_is_told(
     assert first['largest'] == pytest.approx(2.0 * np.sqrt(3.0)) and first['axes'] == pytest.approx([2.0] * 3)
     assert second['largest'] == pytest.approx(3.0), 'two in quadrature make a circle'
     assert finding(step, 'tone_off_the_axes').details['facts']['tones'] == ['Tone 1']
-    assert 'phase between the axes' in finding(step, 'axes_not_together').details['sheet']
+    lost = finding(step, 'axes_not_together').details['sheet']
+    assert 'phase between the axes' in lost and 'simulation' not in lost, 'nothing was simulated of tones'
 
 
 def test_tones_of_the_reference_point_alone_have_no_motion_of_the_points_to_give():

@@ -86,9 +86,9 @@ def _shares(steps: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def _axis(objects: Mapping[str, Any], record: DerivationRecord, specification: str) -> dict[str, Any]:
     """`axis` of a specification for a test along one axis: the `axis`, each way it was `taken` with the
     `control` that matches it, `cross_axis` (`limited` or `free`), the environments of the other axes of
-    the same component in `beside`, what is `known` of testing one at a time from simulation, for random
-    vibration alone, and the response of the component to the tests where it was `compared`. Empty for
-    any other."""
+    the same component in `beside`, what is `known` of testing one at a time from simulation, empty for
+    tones, and the response of the component to the tests where it was `compared`. Empty for any
+    other."""
     called = record.aliases.get(record.environment, record.environment)
     rests = getattr(objects.get(called), 'rests_on', None) or {}
     if 'axis' not in rests:
@@ -98,13 +98,14 @@ def _axis(objects: Mapping[str, Any], record: DerivationRecord, specification: s
                for entry in steps[k].get('quality', ())]
     taken = {(entry['way'], entry['control_strategy']): None for entry in entries
              if entry.get('way') and entry.get('control_strategy')}
-    kinds = {found['kind'] for entry in entries for found in entry.get('findings') or ()}
+    told = [found for entry in entries for found in entry.get('findings') or ()]
+    kinds = {found['kind'] for found in told}
     return {'axis': {
         'axis': held['axis'], 'taken': [{'way': way, 'control': control} for way, control in taken],
         'cross_axis': held.get('cross_axis', '') if 'cross_axis_of_test' in kinds else '',
         'beside': {axis: name for axis, name in sorted(axes_of(objects, rests['environment']).items())
                    if axis != held['axis']},
-        'known': sa.STANDING if 'axes_run_apart' in kinds else '',
+        'known': sa.standing(told),
         'compared': comparisons(objects, record)}}
 
 

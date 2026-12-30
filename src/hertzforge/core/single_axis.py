@@ -17,7 +17,7 @@ rotations in that unit per meter, so a kinematic row [n, r x n] reads both."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -128,6 +128,29 @@ STANDING = ('In simulation, on two families of 24 simulated structures under ran
             'running the axes one at a time lost about 1.6 dB of the component\'s stress in both '
             'families, and dropping the rotations lost about 1.0 dB on a box family and 1.7 dB on a '
             'frame family')
+#: the same of a waveform, by what it is of. Nothing was simulated of tones
+STANDING_OF = {
+    SHOCKED: ('In simulation, on two families of 24 simulated structures on a rigid fixture, one pulse made '
+              'to match the shock response spectrum of each axis, one axis at a time, read about 6 to 9 dB '
+              'low in the component\'s peak stress: 8.6 dB on a box family and 6.2 dB on a frame family. '
+              'That is all such tests lose together, and not what running the axes in turn loses alone. It '
+              'was reported by the study, and was not one of its hypotheses'),
+    PLAYED: ('In simulation, on two families of 24 simulated structures on a rigid fixture, each axis\'s own '
+             'history at one reference point, replayed one axis at a time, read about 6 to 7 dB low in the '
+             'component\'s peak stress: 7.1 dB on a box family and 6.4 dB on a frame family. The replay '
+             'also leaves out the rotations and the motion of the mounts against each other, so running '
+             'the axes in turn is only part of that, roughly a fifth to a half of it, which was explored '
+             'and not tested'),
+}
+
+
+def standing(findings: Iterable[Mapping[str, Any]]) -> str:
+    """What is known from simulation of testing one axis at a time, of what these findings, as a step
+    holds them, say was taken: '' where nothing is."""
+    kinds = {each['kind']: (each.get('details') or {}).get('facts') or {} for each in findings}
+    return STANDING if 'axes_run_apart' in kinds else STANDING_OF.get(
+        kinds.get('axes_not_together', {}).get('of'), '')
+
 
 #: the findings that say what a test along one axis leaves out and how the axis was taken, which a
 #: specification sheet keeps together
@@ -627,17 +650,18 @@ def waveform_findings(record: str, axis: str, way: str, points: Sequence[str], s
     lost, sheet = _APART[sort]
     size = '' if over_db is None else (
         f' The three together reach {max(over_db, 0.0):.1f} dB over the largest of them alone.')
+    known = f' {STANDING_OF[sort]}.' if sort in STANDING_OF else ''
     return [SpecifyFinding.of(
         'axis_way', record_name=record, bands=(span,),
         effect=f'{axis} is {chosen.line}{many}. It keeps {_lower(chosen.keeps)}. It gives up '
                f'{_lower(chosen.gives_up)}.',
         facts={'axis': axis, 'way': way, 'points': named},
         details={'sheet': f'The motion along {axis} is {chosen.line}{many}.{how} It goes with '
-                          f'{chosen.control}. The project\'s simulated study is of random vibration alone, '
-                          'and says nothing of this.'}),
+                          f'{chosen.control}. The project\'s simulated study of the ways to take an axis is '
+                          'of random vibration alone, and says nothing of this one.'}),
         SpecifyFinding.of(
             'axes_not_together', record_name=record, bands=(span,), effect=lost + size,
-            facts={'of': sort}, details={'sheet': sheet + size},
+            facts={'of': sort}, details={'sheet': sheet + size + known},
             **({} if over_db is None else {
                 'measured': max(over_db, 0.0), 'unit': 'dB', 'measure': 'over the largest axis alone'}))]
 
@@ -671,6 +695,6 @@ def _lower(said: str) -> str:
     return said[:1].lower() + said[1:]
 
 
-__all__ = ['AXES', 'CROSS_REFERENCE', 'DEFAULT_WAY', 'LEFT_OUT', 'RESPONSE_NEEDS', 'STANDING', 'STUDY', 'WAYS',
-           'Cross', 'Interface', 'LeftOut', 'Way', 'cross_axis', 'cross_finding', 'findings',
-           'left_out', 'percent']
+__all__ = ['AXES', 'CROSS_REFERENCE', 'DEFAULT_WAY', 'LEFT_OUT', 'RESPONSE_NEEDS', 'STANDING', 'STANDING_OF',
+           'STUDY', 'WAYS', 'Cross', 'Interface', 'LeftOut', 'Way', 'cross_axis', 'cross_finding', 'findings',
+           'left_out', 'percent', 'standing']

@@ -1889,6 +1889,14 @@ three translations alone, so take those by the reference point.
 What a test along one axis leaves out of them is the note *Motion of the axes together left out*, with its
 sentence for the sheet. For a shock it is the timing between the axes, and for a replication that the three
 histories happened together. Both say how far the three axes together reach over the largest of them alone.
+Both then say what such tests lost in simulation, on two families of 24 simulated structures on a rigid fixture,
+as the peak stress in the component:
+
+| What Is Run, One Axis at a Time | Read Low by, Simulated | What That Holds |
+|---|---|---|
+| Each axis's own history at one reference point, replayed | About 6 to 7 dB: 7.1 dB on the box family, 6.4 dB on the frame family | The replay also leaves out the rotations and the motion of the mounts against each other. Running the axes in turn is only part of the loss, roughly a fifth to a half of it, which was explored and not tested |
+| One pulse made to match each axis's shock response spectrum | About 6 to 9 dB: 8.6 dB on the box family, 6.2 dB on the frame family | All that such tests lose together. It was reported, and was not one of the study's hypotheses |
+
 For tones it is the phase between the axes, with the table of the strongest direction of each tone and the
 look *Tone strongest off the test axes* where it applies. The other lines above, and the motion along the other
 axes, are read from a matrix and are not computed from a time history or tones.
@@ -2278,8 +2286,8 @@ has up to three parts, kept as they stood at the issue:
   the bands nothing checked. What the project does not hold is said to be not stated.
 - *Left Out by Testing One Axis at a Time*, for a single-axis specification: its axis and how it was taken, the
   control that goes with that, the cross-axis motion as limited or free, the rotations and the axes run apart, and
-  the response compared with the three tests, where it was. For random vibration it has the figures simulated for
-  this, as a known difference.
+  the response compared with the three tests, where it was. For random vibration, a shock and a replication it has
+  the figures simulated for this, as a known difference.
 - *Assumptions and Known Differences*: the sentence of each look or note, open or accepted, that has one for
   the sheet, in this derivation or in one it rests on. The records the lines hold for are named once, over them, and
   a line of other records names its own. Where only a figure differs between records, the line gives its range, and
