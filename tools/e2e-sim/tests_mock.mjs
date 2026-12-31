@@ -179,6 +179,22 @@ try {
 	await waitFor('Analysis', async () => !new URL(page.url()).hash.startsWith('#acquire'));
 	check('Open in Analysis picks the run the project has, and adds nothing', (await objects(page)) === held && (await page.locator('[data-testid^="object-"][aria-selected="true"]').count()) === 3);
 	await shot(page, 'analysis');
+
+	// ---- 6. save as, over another file ----------------------------------------------------------
+	const was = await words(page, 'project-select');
+	// the second of the mock's own files
+	const deck = '/Projects/Deck/Deck Survey.hforge';
+	await page.keyboard.press('ControlOrMeta+Shift+s');
+	await tid(page, 'project-path').fill(deck);
+	await tid(page, 'project-path').press('Enter');
+	await tid(page, 'notice-changed-file').waitFor();
+	const asks = await words(page, 'notice-changed-file');
+	check('Save As over another file asks first, and nothing is written', /^Not saved\. .* already has a file named Deck Survey\.hforge\. Saving over it replaces what it holds\. Save As Save Over It Cancel$/.test(asks) && (await words(page, 'project-select')) === was, asks);
+	await shot(page, 'save_over');
+	await tid(page, 'notice-changed-file').getByRole('button', { name: 'Save Over It' }).click();
+	await waitFor('the save', async () => !/Unsaved/.test(await words(page, 'project-select')));
+	check('Save Over It writes it', (await page.locator('[data-testid="notice-changed-file"]').count()) === 0);
+
 	await page.context().close();
 	page = await opened({ theme: 'light', width: 1100 });
 	await page.locator('[data-testid="landing-recent-open"]').first().click();

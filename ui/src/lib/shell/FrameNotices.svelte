@@ -11,6 +11,7 @@
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
 	import Dismiss from './Dismiss.svelte';
+	import { refusal } from '$lib/project/FileBar.svelte';
 	import KeptWork from '$lib/project/KeptWork.svelte';
 	import { MENU_ICONS, PANES, panes } from './pane/panes.svelte';
 	import { keptAt, saysBringing } from './notices';
@@ -131,7 +132,7 @@
 		{@const c = p.changedFile}
 		<div class="notice" role="alert" data-testid="notice-changed-file">
 			<strong>Not saved.</strong>
-			<span>{c.words}</span>
+			<span>{refusal(c.words)}</span>
 			<span class="acts">
 				<button class="btn sm" onclick={() => { p.changedFile = null; void p.fileAct('save-as'); }}>Save As</button>
 				{#if c.without}

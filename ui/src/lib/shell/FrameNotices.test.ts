@@ -150,7 +150,7 @@ describe('what the frame says', () => {
 	});
 
 	it('asks before a save takes the place of another file', () => {
-		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: '/d already has a file named s.hforge.', there: true } } })).toMatch(/named s\.hforge\. Save As Save Over It Cancel/);
+		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: '/d already has a file named s.hforge', there: true } } })).toMatch(/named s\.hforge\. Save As Save Over It Cancel/);
 	});
 
 	it('gives the ways on where the format does not hold all of the project', () => {

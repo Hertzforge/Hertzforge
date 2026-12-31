@@ -25,6 +25,10 @@
 //    open a window says that it waits.
 // 7. A setup applied while the analysis service is stopped waits for its project in the same way,
 //    through a reload and a new service.
+// 8. Which project it is goes by the project and not by its path: its file moved and a new project of
+//    the name made there, another project saved over it (which asks first), and a copy of it, which is
+//    that project too. A second window that has the project open adds the run where the first has
+//    another. A run whose control service is killed is added as it is, and no other project is offered it.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -197,8 +201,12 @@ if (!exe) {
 }
 const env = { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT };
 const [controlPort, analysisPort, shellPort] = [await freePort(), await freePort(), await freePort()];
-const control = start('sds-control', exe, ['--port', String(controlPort)], { env });
-await waitFor('the control service', () => control.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+async function controlService() {
+	const { child, log } = start('sds-control', exe, ['--port', String(controlPort)], { env });
+	await waitFor('the control service', () => log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+	return child;
+}
+const control = await controlService();
 async function analysis() {
 	const { child } = start('analysis', PYTHON, ['-m', 'hertzforge', 'serve', '--port', String(analysisPort)], { env });
 	await waitFor('the analysis service', () => new Promise((resolve) => {
@@ -506,7 +514,93 @@ try {
 	await added(a, 6);
 	check('its own project gets it from whichever window opens it next', (await sineRuns(a)).at(-1) === 'Run 6 Aborted SIM' && (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
 
-	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 9, fs.readdirSync(DATA_ROOT).join(', '));
+	// ---- 8. which project it is, and which window adds it -------------------------------------------
+	a.on('dialog', (d) => void d.accept());
+	const deck = path.join(PROJECTS, 'Deck Survey.hforge');
+	const moved = path.join(PROJECTS, 'Moved.hforge');
+	const copy = path.join(PROJECTS, 'Copy.hforge');
+	const other = /holds another project now\./;
+	const typed = async (page, at) => {
+		await tid(page, 'project-path').fill(at);
+		await tid(page, 'project-path').press('Enter');
+	};
+	const openAt = async (page, at) => {
+		await tid(page, 'project-open').click();
+		await typed(page, at);
+		await until(page, `${path.basename(at)} open`, async (p) => (await tid(p, 'project-path').count()) === 0 && (await text(p, 'project-select')).includes(path.basename(at)), 60_000);
+	};
+	/** A run of the project open now, aborted with the other one open. */
+	const runAway = async (page) => {
+		await save(page);
+		await sineRun(page);
+		await openAt(page, deck);
+		await abort(page);
+		await until(page, 'that the run waits', async (p) => waitsSaid.test(await heldSaid(p)), 60_000);
+	};
+	await runAway(a);
+	fs.renameSync(file, moved);
+	await tid(a, 'project-new').click();
+	await fillId(a, 'project-form-name', 'Bracket Qual');
+	await fillId(a, 'project-form-folder', PROJECTS);
+	await tid(a, 'project-form-submit').click();
+	await until(a, 'the new project', async (p) => (await text(p, 'project-select')).startsWith('Bracket Qual') && fs.existsSync(file));
+	await a.waitForTimeout(8_000);
+	check('a new project made where its file was does not get the run, and says so', (await runsSaid(a)).length === 0 && other.test(await heldSaid(a)), await heldSaid(a));
+	await shot(a, 'another_project_there');
+	await openAt(a, moved);
+	await added(a, 7);
+	check('its own project has it under the name it was given on the disk', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+
+	await runAway(a);
+	fs.copyFileSync(moved, copy);
+	const before = fs.statSync(moved).mtimeMs;
+	await a.keyboard.press('ControlOrMeta+Shift+s');
+	await typed(a, moved);
+	await tid(a, 'notice-changed-file').waitFor({ timeout: 30_000 });
+	check('Save As over another file asks first, and nothing is written', /already has a file named Moved\.hforge/.test(await text(a, 'notice-changed-file')) && fs.statSync(moved).mtimeMs === before, await text(a, 'notice-changed-file'));
+	await tid(a, 'notice-changed-file').getByRole('button', { name: 'Save Over It' }).click();
+	await until(a, 'the save over it', () => fs.statSync(moved).mtimeMs > before, 30_000);
+	await a.waitForTimeout(8_000);
+	check('another project saved over its file does not get the run', (await runsSaid(a)).length === 0 && other.test(await heldSaid(a)), await heldSaid(a));
+	await openAt(a, copy);
+	await added(a, 8);
+	check('a copy of its file is that project', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+
+	await save(a);
+	await sineRun(a);
+	await openAt(a, deck);
+	const second = await context.newPage();
+	second.on('pageerror', (e) => wrong.push(String(e)));
+	// an address that names a workspace opens there, and not on the landing page
+	await second.goto(`${URL_}#acquire`);
+	await connected(true, second);
+	await openAt(second, copy);
+	await abort(a);
+	await added(second, 9);
+	check('a second window that has its project open adds it where the first has another', (await sineRuns(second)).at(-1) === 'Run 9 Aborted SIM' && (await heldSaid(second)) === '' && (await runsSaid(a)).length === 0, (await sineRuns(second)).join(' | '));
+	await until(a, 'nothing to wait in the first', async (p) => (await heldSaid(p)) === '', 30_000);
+	await save(second);
+	await second.close();
+	await a.bringToFront();
+
+	await openAt(a, copy);
+	await sineRun(a);
+	const killed = new Promise((resolve) => control.once('exit', resolve));
+	control.kill('SIGKILL');
+	await killed;
+	await controlService();
+	await connected();
+	await added(a, 10);
+	check('a run whose control service was killed is in its project as it is, and waits for nothing', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+	await save(a);
+	await openAt(a, deck);
+	await a.waitForTimeout(8_000);
+	check('and no other project says that it waits, or is offered it', (await heldSaid(a)) === '' && (await runsSaid(a)).length === 0);
+	await openAt(a, copy);
+	await a.waitForTimeout(8_000);
+	check('its own has it once', (await sineRuns(a)).length === 10, (await sineRuns(a)).join(' | '));
+
+	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 13, fs.readdirSync(DATA_ROOT).join(', '));
 	await shot(a, 'tree_at_the_end');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (e) {

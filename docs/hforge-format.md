@@ -158,8 +158,8 @@ and saves as before. The analysis service gives it one when it opens the
 file, which is no change of the project, and its next save writes it.
 
 A reader older than the dataset opens the file and shows no details, and
-drops them, with the id, when it saves. A reader that knows the dataset and not the id
-keeps it.
+drops them, with the id, when it saves. A reader that knows the dataset and
+not the id keeps it.
 
 A project of more than 200 objects has one more attribute at the root:
 

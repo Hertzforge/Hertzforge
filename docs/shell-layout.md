@@ -56,6 +56,9 @@ A project nobody has named is also asked for its name once after its first run, 
 nothing up. No form and no notice of this kind is ever shown over a live run, or before Arm or Abort. A
 save asked for during a run waits for its end.
 
+A Save As to a path typed in the page asks before it takes the place of another file, with Save As, Save
+Over It and Cancel. The system's own dialog asks that itself.
+
 When the project names its operator, the frame does not ask who is at the station. The operator and the
 article fill the run record of a test where it says nothing (`acquire/record/operator.ts`). What a
 person typed there stays.
@@ -191,18 +194,27 @@ first, in the words `project.test_holds` gives.
   run's own record holds the setup it ran.
 - **A run belongs to the project** that was open in the window that started it, for good. It is noted
   from its start in a list in the browser's storage, so a reload or a closed window loses nothing. A save
-  under another name and a rename keep it the same project; the summary's `opened` says which opening of
-  a project is the one in hand, and `project.add_run` refuses a run of another one.
+  under another name, a rename and a copy of the file keep it the same project, by an id its file holds
+  (`id` in the summary, [hforge-format.md](hforge-format.md)); `opened` says which opening of it is in
+  hand, and `project.add_run` refuses a run of another one. A path says nothing of its own: a new project
+  made where the file was does not get the run. A file from before projects had an id is taken for the
+  same one only where it holds the test the run was made in, and else the run waits and says so.
 - **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
-  from. Where that window is gone, the next one that has the project open adds it. The person stays on the
+  from. Where that window is gone, or has another project open, one that has the run's project open adds
+  it. What waits is listed until it has gone in, with who is to add it. The person stays on the
   run screen, where a short line says which project it was added to, or why it was not. The project is then Unsaved, and is not
   saved by itself.
 - **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
   its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open
   Alpha, Add to This Project and Leave Out. Add to This Project makes the open project the run's own.
-  Nothing else moves a run to another project.
+  Nothing else moves a run to another project. Three of a kind are listed, and the rest are folded.
+- **A run made with no project open** is on the landing page, and goes to the project that is opened or
+  made there next in that window.
+- **The list cannot be kept** where the browser's storage is full, and is made again where it was
+  damaged. Both are said above it. Windows write it under one lock, so none loses another's change.
 - **A folder that is not finished** 20 s after the run ended is added as it is, and the line says so. The
-  run is added again once the folder is finished, however long that takes.
+  run is added again once the folder is finished, within a day. It is in its project meanwhile, so no
+  other one is offered it. The line drops that promise when the control service is gone.
 - **While a run is live** nothing of the project asks a question or opens a box over Stop and Abort. Such
   an act is held, with the reason: New Test, Remove Test, a deletion that asks, the project's forms, and
   opening another project over unsaved changes.
@@ -212,7 +224,8 @@ first, in the words `project.test_holds` gives.
 `app/projectTests.svelte.ts` holds all of this, and `acquire/runInProject.svelte.ts` tells it that a
 run has ended. The control service says that a run ended a moment before it has written the last of the
 folder, so the shell waits for the folder to be finished before it adds the run. Each page holds a lock of
-the browser's (`navigator.locks`) while it is open, by which another page knows that it is gone.
+the browser's (`navigator.locks`) while it is open, by which another page knows that it is gone, and one
+that names the project it has open.
 
 ## What is not a pane
 
