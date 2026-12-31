@@ -1387,3 +1387,5 @@ hertzforge-mimo-laws    tests/congruence.rs               lines_kept_low_by_the_
 hertzforge-mimo-laws    tests/congruence.rs               after_a_refused_call_the_law_goes_on_as_if_it_had_not_been_made                  law-guard      a refused call leaves the Broyden law as it was
 hertzforge-mimo-laws    tests/drive_levels.rs             a_value_that_is_not_a_number_is_refused_by_name_and_leaves_nothing_behind law-guard      the independent-drive laws refuse a value that is not a number and stay as they were
 hertzforge-mimo-laws    tests/congruence.rs               a_drive_no_sensor_answers_for_is_never_raised            law-guard      the Broyden law does not raise a drive whose controls read nothing
+sds-control             tests/saved_law_settings.rs              a_value_out_of_the_present_range_is_replaced_and_said  law-guard  a law setting from an earlier version that is out of range now is replaced by a careful one, and said
+sds-control             tests/saved_law_settings.rs              a_value_the_earlier_setting_did_not_take_is_refused_under_the_present_name  law-guard  a law setting the earlier version refused is still refused

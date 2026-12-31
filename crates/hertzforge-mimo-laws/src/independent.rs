@@ -668,7 +668,8 @@ fn regularization_constant_param() -> ParamDecl {
         label: "Regularization constant",
         help: "The Tikhonov constant of the independent-drive solve, relative to the largest \
                diagonal element of the normal matrix of squared frequency-response \
-               magnitudes on each line. 0.01 is the published value; 0 solves by the plain \
+               magnitudes on each line, or to each drive's own element when errors are fitted \
+               relative to the reference. 0.01 is the published value; 0 solves by the plain \
                pseudo-inverse.",
         kind: ParamKindDecl::Number {
             unit: "",
