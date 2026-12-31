@@ -14,7 +14,9 @@
 mod common;
 
 use common::*;
-use hertzforge_mimo_laws::{BroydenConfig, BroydenCongruenceLaw};
+use hertzforge_mimo_laws::{
+    BandAverageLaw, BroydenConfig, BroydenCongruenceLaw, BuiltinMimoLaw, PseudoInverseLaw,
+};
 use hertzforge_sdm::law::{MimoControlLaw, MimoInput, MimoLoopOutputs};
 use hertzforge_sdm::linalg::{pinv, Regularization};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
@@ -416,7 +418,10 @@ fn beside(s: &Synthetic, cfg: &BroydenConfig, loops: u64, read: &Read) -> (Vec<f
                 s.frf.line(k),
                 &s.setup.reference.diagonal(k),
                 &theirs,
-                &s.coherence[k * nc..(k + 1) * nc],
+                &s.coherence[k * nc..(k + 1) * nc]
+                    .iter()
+                    .map(|c| c.powf(cfg.coherence_power))
+                    .collect::<Vec<f64>>(),
             );
         }
         let out = call(&mut built, s, &measured, &drive, l + 1);
@@ -445,6 +450,12 @@ fn learning_helps_where_the_estimate_is_wrong_and_both_ways_follow_the_equations
             s.plant.set(l, 0, d, estimate.get(l, 0, d) * 0.5f64.sqrt());
         }
     }
+    // The coherence says so.
+    s.coherence
+        .iter_mut()
+        .skip(1)
+        .step_by(3)
+        .for_each(|c| *c = 0.8);
     let t = s.setup.reference.clone();
     let read = move |line: usize, y: &[f64], l: u64| -> Vec<f64> {
         let mut rng = Rng::new((line as u64) << 20 | l);
@@ -471,6 +482,11 @@ fn learning_helps_where_the_estimate_is_wrong_and_both_ways_follow_the_equations
         assert!(apart < 1e-10, "{apart:e}");
         early.push(errors[2..10].iter().sum::<f64>() / 8.0);
     }
+    let squared = BroydenConfig {
+        coherence_power: 2.0,
+        ..plain()
+    };
+    assert!(beside(&s, &squared, 12, &read).1 < 1e-10);
     println!("loops 2 to 9: {:.3} against {:.3} dB", early[0], early[1]);
     assert!(early[0] < 0.95 * early[1], "{early:?}");
 }
@@ -623,10 +639,9 @@ fn every_control_comes_to_its_reference() {
     }
 }
 
-/// A structure of four modes of damping `zeta` at 45 to 200 Hz (line spacing 1 Hz), six controls
-/// and four drives.
-fn modes(seed: u64, zeta: f64) -> MatrixStack {
-    let (nc, nd) = (6, 4);
+/// A structure of four modes of damping `zeta` at 45 to 200 Hz, all times `at` (line spacing
+/// 1 Hz).
+fn modes(seed: u64, zeta: f64, (nc, nd): (usize, usize), at: f64) -> MatrixStack {
     let mut rng = Rng::new(seed);
     let shape: Vec<f64> = (0..4 * (nc + nd)).map(|_| rng.normal()).collect();
     let mut h = MatrixStack::zeros(256, nc, nd);
@@ -635,8 +650,8 @@ fn modes(seed: u64, zeta: f64) -> MatrixStack {
             for d in 0..nd {
                 let mut v = C64::new(0.05, 0.02) * shape[c] * shape[2 * (nc + nd) + d];
                 for (m, f) in [45.0, 90.0, 140.0, 200.0].iter().enumerate() {
-                    let (r, at) = (l as f64 / f, m * (nc + nd));
-                    v += shape[at + c] * shape[at + nc + d] / C64::new(1.0 - r * r, 2.0 * zeta * r);
+                    let (r, k) = (l as f64 / (f * at), m * (nc + nd));
+                    v += shape[k + c] * shape[k + nc + d] / C64::new(1.0 - r * r, 2.0 * zeta * r);
                 }
                 h.set(l, c, d, v);
             }
@@ -651,7 +666,7 @@ fn on_a_structure_of_modes_learning_costs_nothing_and_helps_out_of_reach() {
     for zeta in [0.02, 0.005] {
         for seed in 1..=4 {
             for reachable in [true, false] {
-                let plant = modes(seed, zeta);
+                let plant = modes(seed, zeta, (6, 4), 1.0);
                 let reference = if reachable {
                     reachable_reference(&plant, seed, band)
                 } else {
@@ -679,6 +694,69 @@ fn on_a_structure_of_modes_learning_costs_nothing_and_helps_out_of_reach() {
                     assert!(with < without - 0.5, "{with} against {without}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_structure_that_softens_is_followed() {
+    // The modes fall 4 percent, twice their half-power bandwidth, over loops 6 to 15 of 60. The
+    // reference is what independent drives give on the structure as it was.
+    let band = (20, 230);
+    for size in [(4, 4), (6, 4)] {
+        for eps in [0.0, 0.05] {
+            let plant = modes(3, 0.02, size, 1.0);
+            let reference = reachable_reference(&plant, 3, band);
+            let frf = perturbed(&plant, 3, 0.05);
+            let mut s = run_on(3, plant, frf, reference, band, eps);
+            let mut run = |law: &mut dyn MimoControlLaw| -> [f64; 4] {
+                let needs = law.needs().to_vec();
+                s.plant = modes(3, 0.02, size, 1.0);
+                let mut played = s.sysid_drive.clone();
+                let mut y = s.sysid_response.clone();
+                let mut errors = Vec::new();
+                for l in 0..=60u64 {
+                    let csd = cross(&s.plant, &played);
+                    let inputs = s.inputs(&y, &played, &csd, l, &needs);
+                    let out = if l == 0 {
+                        law.seed(&inputs)
+                    } else {
+                        law.iterate(&inputs)
+                    };
+                    played = out.unwrap_or_else(|e| panic!("loop {l}: {e}")).drive;
+                    let soft = 1.0 - 0.04 * (l.saturating_sub(5) as f64 / 10.0).min(1.0);
+                    s.plant = modes(3, 0.02, size, soft);
+                    errors.push(rms_db(&s, &played));
+                    y = s.respond(&played, l + 1);
+                }
+                let worst = errors[6..].iter().copied().fold(0.0, f64::max);
+                [errors[5], worst, errors[25], errors[60]]
+            };
+            println!("{size:?}, scatter {eps}: before, worst, loop 25, loop 60 (dB rms)");
+            let setup = {
+                let plant = modes(3, 0.02, size, 1.0);
+                let reference = reachable_reference(&plant, 3, band);
+                run_on(3, plant.clone(), plant, reference, band, 0.0).setup
+            };
+            let new = |rate: f64| {
+                let cfg = BroydenConfig {
+                    learning_rate: rate,
+                    ..Default::default()
+                };
+                BroydenCongruenceLaw::new(&setup, &cfg).unwrap()
+            };
+            let learning = run(&mut new(0.5));
+            let fixed = run(&mut new(0.0));
+            let default = run(&mut PseudoInverseLaw::with_params(&setup, &[]).unwrap());
+            let bands = run(&mut BandAverageLaw::with_params(&setup, &[]).unwrap());
+            println!("  learning     {learning:.3?}\n  not learning {fixed:.3?}");
+            println!("  default law  {default:.3?}\n  band average {bands:.3?}");
+            // It gains while the structure moves and after, and ends nearest.
+            for k in 1..4 {
+                assert!(learning[k] < fixed[k]);
+                assert!(learning[k] < default[k] && learning[k] < bands[k]);
+            }
+            assert!(learning[3] < learning[2] && learning[3] < 0.8);
         }
     }
 }
@@ -998,6 +1076,21 @@ fn an_unspecified_control_or_line_and_a_dead_row_or_column_are_defined() {
     assert_eq!(per_line(&out, "turned_down_db")[35], 0.0);
     assert_eq!(out.drive.get(35, 1, 1), played.get(35, 1, 1));
     assert_ne!(out.drive.get(35, 0, 0), played.get(35, 0, 0));
+
+    // A drive played on the line with nothing specified is not taken over from the controller.
+    let cfg = BroydenConfig {
+        corrected_drive: "played".into(),
+        ..cfg
+    };
+    let mut law = self::law(&s, &cfg);
+    let mut played = first(&mut law, &s);
+    for d in 0..3 {
+        played.set(20, d, d, C64::new(1.0, 0.0));
+    }
+    let y = s.respond(&played, 1);
+    let out = call(&mut law, &s, &y, &played, 1);
+    assert_eq!(scalar(&out, "band_from_played"), 1.0);
+    assert!(out.drive.line(20).iter().all(|v| *v == zero));
 }
 
 // ---------------------------------------------------------------------------

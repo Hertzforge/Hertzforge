@@ -806,6 +806,23 @@ fn the_level_match_only_changes_where_the_closed_loop_starts() {
         apart(40)
     );
     assert!(apart(0) > 1e-3 && apart(40) < 1e-9);
+
+    // The loop goes on from the matched drive: a small correction leaves it near where it was.
+    let params = vec![("convergence", num(0.1))];
+    let run = closed_loop(&mut nearly(&s, &params), &s, 1);
+    let factor = run.per_line(0, "level_factor");
+    let mut n = 0;
+    for l in (BAND.0..BAND.1).filter(|&l| factor[l] > 1.05) {
+        let change = run.outputs[1].drive.trace(l) / run.outputs[0].drive.trace(l);
+        let left = (change - 1.0).abs() / (factor[l] - 1.0);
+        println!(
+            "line {l}: factor {:.3}, then {change:.3}, {left:.2}",
+            factor[l]
+        );
+        assert!(left < 0.3);
+        n += 1;
+    }
+    assert!(n > 4, "{n}");
 }
 
 #[test]

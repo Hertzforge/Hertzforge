@@ -377,6 +377,9 @@ mod tests {
             assert!((s.x[0] + s.x[1] - 1.0).abs() < 1e-14, "{:?}", s.x);
             assert_eq!(s.x[2], 0.0);
         }
+        // Along an axis nothing at all is left of the second column, not even rounding.
+        let s = nonneg_least_squares(&[1.0, 0.0, 1.0, 0.0], &[1.0, 2.0], &[1.0; 2]).unwrap();
+        assert!((s.x[0] + s.x[1] - 1.0).abs() < 1e-14, "{:?}", s.x);
         let none = nonneg_least_squares(&a, &[0.0, 0.0], &[1.0; 3]).unwrap();
         assert_eq!(none.x, vec![0.0; 3]);
     }

@@ -516,7 +516,19 @@ fn peaks_of(setup: &MimoSetup, frf: &MatrixStack, specified: Option<&[f64]>) -> 
 
 #[test]
 fn a_line_that_stands_out_is_measured_against_its_neighbors() {
-    let (setup, frf) = sized(3, 256, |c, l| if c == 1 && l == 150 { 10.0 } else { 1.0 });
+    let one = |c: usize, l: usize| if c == 1 && l == 150 { 10.0 } else { 1.0 };
+    // Three lines from an end of the band is the nearest a line can be compared.
+    let (mut setup, frf) = sized(3, 256, one);
+    for (band, seen) in [
+        ((147, 200), 10.0),
+        ((148, 200), 1.0),
+        ((100, 154), 10.0),
+        ((100, 153), 1.0),
+    ] {
+        setup.band = band;
+        assert_eq!(peaks_of(&setup, &frf, None)[150 - band.0], seen, "{band:?}");
+    }
+    let (setup, frf) = sized(3, 256, one);
     let lo = setup.band.0;
     let p = peaks_of(&setup, &frf, None);
     for (i, p) in p.iter().enumerate() {
@@ -856,10 +868,18 @@ fn a_law_given_some_lines_corrects_them_as_the_whole_law_would() {
     }
     // A line that was left out has forgotten: its next correction is a first one.
     part.step_only(vec![true; hi - lo]);
-    let state = part.state.as_ref().unwrap();
-    for (i, line) in state.lines.iter().enumerate() {
-        assert_eq!(line.past.is_none(), !flags[i], "line {i}");
-    }
+    let forgotten = |law: &BroydenCongruenceLaw| -> Vec<bool> {
+        let lines = &law.state.as_ref().unwrap().lines;
+        lines.iter().map(|line| line.past.is_none()).collect()
+    };
+    let others: Vec<bool> = flags.iter().map(|f| !f).collect();
+    assert_eq!(forgotten(&part), others);
+    // So has one that had learned before it was left out.
+    assert!(forgotten(&all).iter().all(|f| !f));
+    all.step_only(flags.clone());
+    let y = s.respond(&a, 8);
+    step(&mut all, &s, &y, &a, 8);
+    assert_eq!(forgotten(&all), others);
 }
 
 #[test]
@@ -871,7 +891,13 @@ fn a_line_handed_over_starts_from_that_drive_and_remembers_nothing() {
     let mut given = HermitianStack::zeros(nb, 3);
     let floor_of = |law: &BroydenCongruenceLaw| law.state.as_ref().unwrap().floors.clone();
     for i in 0..nb {
-        let g = random_psd(&mut rng, 3, 0.01);
+        let mut g = random_psd(&mut rng, 3, 0.01);
+        // On some lines the first two drives are one source, which the law does not take.
+        if i % 3 == 0 {
+            let v = C64::new((g[0].re * g[4].re).sqrt(), 0.0);
+            (g[1], g[3]) = (v, v);
+            (g[2], g[5], g[6], g[7]) = (ZERO, ZERO, ZERO, ZERO);
+        }
         for r in 0..3 {
             for c in r..3 {
                 given.set(i, r, c, g[r * 3 + c]);
@@ -900,6 +926,15 @@ fn a_line_handed_over_starts_from_that_drive_and_remembers_nothing() {
             let mut want = full(drives, i);
             limit_correlation(&mut want, 3, 0.95);
             assert_eq!(line.command, want);
+            if i % 3 == 0 {
+                let (g, pair) = (&line.command, line.command[1].norm());
+                close(
+                    pair / (g[0].re * g[4].re).sqrt(),
+                    0.95,
+                    1e-12,
+                    "correlation",
+                );
+            }
         }
     }
     law.start_from(nb + 5, &given);
@@ -922,7 +957,10 @@ fn a_line_handed_over_starts_from_that_drive_and_remembers_nothing() {
 
 #[test]
 fn the_floor_is_a_share_of_what_a_truncated_inverse_would_drive() {
-    let s = run_for(18, 4, 4);
+    let mut s = run_for(18, 4, 4);
+    // On one line a direction 300 times weaker than the strongest, which the truncation drops.
+    let weak = common::plant_with_singular_values(18, 4, 4, 64, &[1.0, 0.5, 0.2, 1.0 / 300.0]);
+    s.frf.line_mut(30).copy_from_slice(weak.line(30));
     let mut law = law_for(&s, BroydenConfig::default());
     step(&mut law, &s, &s.sysid_response, &s.sysid_drive, 0);
     let floors = law.state.as_ref().unwrap().floors.clone();
@@ -938,6 +976,7 @@ fn the_floor_is_a_share_of_what_a_truncated_inverse_would_drive() {
     let run = closed_loop(&mut law, &s, 5);
     assert_eq!(law.state.as_ref().unwrap().floors, floors);
     let mut ten = run_for(18, 4, 4);
+    ten.frf = s.frf.clone();
     ten.frf.data_mut().iter_mut().for_each(|h| *h *= 10.0);
     step(&mut law, &ten, &s.sysid_response, run.last(), 0);
     for (a, b) in law.state.as_ref().unwrap().floors.iter().zip(&floors) {

@@ -128,8 +128,8 @@
 //!    have no base to measure a rise from and would rise unlimited. So a level
 //!    zeroed on one line while its drive is non-zero elsewhere comes back by
 //!    doubling once a loop from the floor, about 19 loops for 60 dB, at the
-//!    default limit; `negative_floor` above zero (Mayes and Rohe's "small
-//!    positive value") shortens this. A drive that is zero on every in-band
+//!    default limit; with `constrained_levels` off, `negative_floor` above zero
+//!    (Mayes and Rohe's "small positive value") shortens this. A drive that is zero on every in-band
 //!    line has no level to measure a rise from: the law applies no rise limit
 //!    to it, and the core's change cap governs what is played.
 //! 6. **The step.** The default, `convergence` 1, is Eq. 6 whole, the
