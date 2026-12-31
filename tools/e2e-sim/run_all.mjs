@@ -133,7 +133,12 @@ for (const [name, script, extra, needsService] of chosen) {
 		console.error(err);
 	} finally {
 		await service?.stop();
-		fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+		// On Windows a program the script left behind can still hold a file: the folder stays, and the rest run.
+		try {
+			fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+		} catch (err) {
+			console.error(`not removed: ${data} (${err.code})`);
+		}
 	}
 	results.push({ name, ok });
 	console.log(`${ok ? 'pass' : 'FAIL'}  ${name.padEnd(22)} ${Math.round((Date.now() - started) / 1000)} s  ${log}`);

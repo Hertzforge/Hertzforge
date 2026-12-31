@@ -268,6 +268,7 @@ try {
 	// ---- 2. the tests -----------------------------------------------------------------------------
 	for (const t of TESTS) {
 		await tid(a, 'rail-acquire').click();
+		await until(a, 'the package', async (p) => (await tid(p, 'test-type-chooser').isVisible()) || (await tid(p, 'test-type-back').isVisible()));
 		if (!(await tid(a, 'test-type-chooser').isVisible())) await tid(a, 'test-type-back').click();
 		await tid(a, `test-type-${t.screen}`).click();
 		await takeControl();
@@ -405,6 +406,7 @@ try {
 
 	await a.bringToFront();
 	await tid(a, 'rail-acquire').click();
+	await until(a, 'the package', async (p) => (await tid(p, 'test-type-chooser').isVisible()) || (await tid(p, 'test-type-back').isVisible()));
 	if (!(await tid(a, 'test-type-chooser').isVisible())) await tid(a, 'test-type-back').click();
 	await tid(a, 'test-type-sine').click();
 	await takeControl();
