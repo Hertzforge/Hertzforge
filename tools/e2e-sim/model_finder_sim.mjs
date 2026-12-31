@@ -1005,4 +1005,4 @@ try {
 
 const big = shots.filter((s) => s.kb > 1024);
 console.log(`\n${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots, largest ${Math.max(0, ...shots.map((s) => s.kb))} kB${big.length ? `; over 1 MB: ${big.map((s) => s.file).join(', ')}` : ''}`);
-if (failed || big.length) process.exit(1);
+process.exit(failed || big.length ? 1 : 0);
