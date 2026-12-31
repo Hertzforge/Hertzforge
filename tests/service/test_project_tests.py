@@ -14,6 +14,7 @@ from test_project_tests import GOLDEN, RUNS, _grown, another, golden, setup_of
 
 from hertzforge import Project
 from hertzforge.core.test_setup import TestSetup
+from hertzforge.io import atomic
 from hertzforge.service import agent_levels, bring_in, project_tests, projects
 from hertzforge.service.protocol import ProtocolError
 
@@ -255,15 +256,24 @@ def test_what_is_for_another_project_is_refused_by_its_id_and_its_file(tmp_path)
     shutil.copy(here('Home'), here('Copy'))
     client.ask('project.open', path=here('Copy'))
     assert not taken(home)
-    # until the file is gone from a folder that can be read
+    # wherever the file is by now: a copy it was renamed beside has its id too
     said = lambda *paths: [(each['exists'], each['gone'], each['id']) for each in client.ask(
         'project.describe', paths=list(paths)).result['files']]
     assert said(here('Home')) == [(True, False, first['id'])]
     os.replace(here('Home'), here('Moved'))
     assert said(here('Home'), str(tmp_path / 'no drive' / 'Home.hforge')) == [
         (False, True, None), (False, False, None)]
+    for file in ('Copy', 'Moved'):
+        client.ask('project.open', path=here(file))
+        assert not taken(home)
+        assert not taken({**home, 'file': str(tmp_path / 'no drive' / 'Home.hforge')})
+    # and the same file by another spelling of its path is that file
+    os.replace(here('Moved'), here('Home'))
+    os.symlink(tmp_path, tmp_path / 'link')
+    linked = client.ask('project.open', path=str(tmp_path / 'link' / 'Home.hforge')).result['project']
+    assert linked['file'] != first['file'] and linked['key'] == first['key']
     assert taken(home)
-    assert not taken({**home, 'file': str(tmp_path / 'no drive' / 'Home.hforge')})
+    client.ask('project.new', title='T')
     assert not taken({**home, 'id': 'another'})
     assert not taken({'opened': 'before', 'id': first['id'], 'file': None})
     assert client.ask('project.new_test', module='random', home={'path': 'x'}).error['code'] == \
@@ -453,3 +463,18 @@ def test_opening_a_run_folder_gives_what_a_person_saved_last_and_names_the_other
     assert 'Accels' in client.project
     assert any(note.startswith('random (2).hforge in the same run folder may hold saved work')
                for note in said['notes']), said['notes']
+
+
+def test_a_project_says_the_one_name_of_its_file_and_so_does_a_question_about_it(tmp_path, validate):
+    client = Client(Project('T'))
+    assert client.ask('project.new', title='T').result['project']['key'] is None
+    for name in ('A', 'B'):
+        here = client.ask('project.new', title=name,
+                          path=str(tmp_path / f'{name}.hforge')).result['project']
+    validate(here, 'project')
+    assert here['key'] == atomic.key_of(tmp_path / 'B.hforge')
+    os.symlink(tmp_path, tmp_path / 'link')
+    asked = client.ask('project.save', path=str(tmp_path / 'link' / 'A.hforge'), ask_replace=True)
+    assert asked.error['detail']['key'] == atomic.key_of(tmp_path / 'A.hforge')
+    saved = client.ask('project.save', path=str(tmp_path / 'link' / 'C.hforge')).result['project']
+    assert saved['key'] == atomic.key_of(tmp_path / 'C.hforge')

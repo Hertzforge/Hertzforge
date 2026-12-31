@@ -1570,7 +1570,8 @@ it, and `project.open`, `project.new`, `project.recover` and a service started a
 a move of the file and opening it again keep it. `project.new` makes another, and so does a save to another file where the
 old one stays behind: the new file is a project of its own, which is the one now open, by the same `opened`. The first save
 of a project that was in no file keeps it. An exchange file (`.mat` or ESCDF) written from a project
-that has a file is given an id of its own, and the project open keeps its own. A copy of a file made on the disk holds the same `id`: only the `file` tells the two apart. A file from before there were ids is
+that has a file is given an id of its own, and the project open keeps its own. A copy of a file made on the disk holds the same `id`: only the `file` tells the two apart, and `key` is the one
+name of that file, the same whichever letter case or link its path was written with. A file from before there were ids is
 given one as it is opened, which is no change of the project, and `id_new` is true until a save has put it in the file: the
 next opening of that file gives another. A recovery copy's
 `opened` is that of the project it is of. A test's `changed_since` names the record of its last run, where the
@@ -1930,7 +1931,7 @@ of these is `refused` with `reason` `format_leaves_out` and nothing is written; 
 `left_out`, each of them in words, and `choices`: `save_as` (another `path`, as `.hforge`, which holds all of it) and
 `leave_out` (send the save again with `"leave_out": true`). It is not asked again for that path while the same
 is left out, and the answer's `notes` say it each time. With `"ask_replace": true` a file that is at `path` and is not the project's own is `refused` with
-`reason` `file_exists`, for a front end to ask first; `detail` holds `path` and `seen`, one word for the file as it was then. The save sent again with
+`reason` `file_exists`, for a front end to ask first; `detail` holds `path`, its `key` and `seen`, one word for the file as it was then. The save sent again with
 `seen` replaces that file, and asks again, with another `seen`, where it was changed in between. A `file_changed` refusal has
 `seen` too, and `"overwrite": true` with it is refused again where the file was changed since. The project keeps the unit system of the
 connection that saves it, and its summary says it as `units`, null when no save has: a shell that opens the
@@ -2041,9 +2042,9 @@ what it lacks. A test takes the runs of its own module, and a series any. A path
 folder, and a folder that cannot be converted, are refused in words with nothing changed. With `opened`, the
 `opened` of the summary of the project the run is of, it is `refused` with `reason` `other_project` where another is open by then.
 With `home`, `{"opened","id"?,"id_new"?,"file"?}` as the summary of the project it is for said them, it is refused in the
-same way unless the project open is that one: `opened` is the same; or `id` and the path are; or `id` is and the file of that
-path was renamed, moved or deleted, which is so where it is not there and its folder can be read. A folder that cannot be
-read says nothing. Where one of the two had no id in its file (`id_new`), the path is the same and `test` is in the project.
+same way unless the project open is that one: `opened` is the same, or `id` and the file are, by whatever spelling of its
+path. The same `id` in another file is that project under another name or a copy of it, and is refused: which of them it is
+only a person can say. Where one of the two had no id in its file (`id_new`), the path is the same and `test` is in the project.
 `project.new_test` and `project.apply_setup` take both too, and refuse in the same way.
 `project.progress` is published as for an import, and what an import holds by reference is held so here.
 

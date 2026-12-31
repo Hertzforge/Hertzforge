@@ -78,11 +78,24 @@ class OpenProject:
     opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
     #: its file is from before projects had an id: the one given here is in it once it is saved
     id_new: bool = field(default=False, init=False, repr=False, compare=False)
+    _key: tuple[str | None, str | None] | None = field(default=None, init=False, repr=False,
+                                                       compare=False)
 
     def __post_init__(self) -> None:
         if self.project.identity is None:
             self.project.identity = uuid.uuid4().hex
             self.id_new = self.project.file is not None
+
+    @property
+    def file_key(self) -> str | None:
+        """The one name of its file, whichever spelling or link it is open by; None where it has none.
+        The disk is asked once for each path: a summary does not wait for a drive."""
+        from hertzforge.io.atomic import key_of
+
+        file = self.project.file
+        if self._key is None or self._key[0] != file:
+            self._key = (file, None if file is None else key_of(file))
+        return self._key[1]
 
 
 def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
@@ -243,7 +256,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file, 'opened': state.opened, 'id': project.identity,
+    out = {'title': project.name, 'file': project.file, 'key': state.file_key, 'opened': state.opened, 'id': project.identity,
            'id_new': state.id_new, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
@@ -899,7 +912,7 @@ def _ask_replace(project: Any, path: str, seen: Held | None) -> None:
                        'it holds') if seen is None else
                       f'{name} in {folder} was changed after the question about it, so nothing '
                       'was written. Saving over it replaces what it holds now', 'file_exists',
-                      {'path': target, 'choices': ['save_as', 'replace'],
+                      {'path': target, 'key': key_of(target), 'choices': ['save_as', 'replace'],
                        **({'seen': now.said} if now else {})})
 
 

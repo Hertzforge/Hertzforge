@@ -73,16 +73,17 @@ def _text(params: Mapping[str, Any], key: str, method: str) -> str | None:
 
 def _is_home(state: projects.OpenProject, home: Mapping[str, Any], test: Any) -> bool:
     """Whether the project open is the one `home` names. Two files can have one id, since a file is
-    copied on the disk with all it holds: the path says which of them is meant, and the id alone is
-    enough only where the file of that path was renamed or moved. A file from before projects had
-    an id is known by its path and the `test` in it."""
+    copied on the disk with all it holds, so the path has to say the same: the id in another file is
+    that project under another name or a copy of it, and only a person knows which. A file from
+    before projects had an id is known by its path and the `test` in it."""
     if home.get('opened') == state.opened:
         return True
-    file, now = home.get('file'), state.project.file
-    is_path = bool(file and now) and atomic.key_of(file) == atomic.key_of(now)
+    file = home.get('file')
+    if not file or file != state.project.file and atomic.key_of(file) != state.file_key:
+        return False
     if home.get('id') == state.project.identity:
-        return is_path or bool(file) and atomic.gone(file)
-    return (is_path and bool(home.get('id_new') or state.id_new)
+        return True
+    return (bool(home.get('id_new') or state.id_new)
             and test in [each['id'] for each in state.project.tests])
 
 

@@ -30,8 +30,8 @@ def test_a_new_project_is_empty_and_named(validate):
     validate(summary, 'project')
     # which project it is, and which opening of it, is its own each time
     assert summary.pop('id') != summary.pop('opened')
-    assert summary == {'title': 'Bracket Survey', 'file': None, 'units': None, 'id_new': False,
-                       'modified': False, 'objects': [], 'active_geometry': None, 'links': [],
+    assert summary == {'title': 'Bracket Survey', 'file': None, 'key': None, 'units': None,
+                       'id_new': False, 'modified': False, 'objects': [], 'active_geometry': None, 'links': [],
                        'tests': [], 'runs': [],
                        'details': dict.fromkeys(('article', 'part_number', 'serial_number',
                                                  'operator', 'notes', 'article_said'), '')}

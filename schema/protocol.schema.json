@@ -1024,6 +1024,7 @@
       "properties": {
         "title": {"type": "string"},
         "file": {"type": ["string", "null"]},
+        "key": {"type": ["string", "null"]},
         "opened": {"type": "string", "minLength": 1},
         "id": {"type": "string", "minLength": 1},
         "id_new": {"type": "boolean"},
