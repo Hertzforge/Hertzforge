@@ -947,7 +947,19 @@ try {
 	await faultRun('Bracket Model, Its Folder Deleted');
 	await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
 	const runFolder = [...fs.readdirSync(DATA_ROOT, { recursive: true })].map(String).filter((f) => path.basename(f) === 'run.json').map((f) => path.join(DATA_ROOT, path.dirname(f))).sort((a, b) => fs.statSync(b).birthtimeMs - fs.statSync(a).birthtimeMs)[0];
-	fs.renameSync(runFolder, path.join(DATA_ROOT, 'deleted'));
+	// Windows moves no folder that has an open file in it: there it is deleted in place until nothing puts a file back
+	try {
+		fs.renameSync(runFolder, path.join(DATA_ROOT, 'deleted'));
+	} catch {
+		for (const until = Date.now() + 10_000; fs.existsSync(runFolder) && Date.now() < until; ) {
+			try {
+				fs.rmSync(runFolder, { recursive: true, force: true });
+			} catch {
+				await new Promise((r) => setTimeout(r, 5));
+			}
+		}
+		if (fs.existsSync(runFolder)) throw new Error('the folder stays');
+	}
 	await finished(light);
 	check('a run whose folder is deleted ends, says so, and keeps the time driven', (await attr(light, 'mf-end', 'data-reason')) === 'record_incomplete' && (await tid(light, 'mf-no-model').isVisible()) && !(await tid(light, 'act-open-analysis').isVisible()) && !/^0 s/.test(await text(light, 'run-driven')), `${await text(light, 'mf-end')} ${await text(light, 'run-driven')}`);
 	await both('record_incomplete');
