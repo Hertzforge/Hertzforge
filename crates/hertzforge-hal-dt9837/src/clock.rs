@@ -4,8 +4,8 @@
 //! output. Under `uldaq` the two scans are still programmed and started by
 //! separate calls, each setting its own PLL, so "same oscillator" is not "same
 //! clock, sample-aligned": that needs a loopback capture on the bench for the
-//! exact product, firmware, driver binding and start method. Until one is in
-//! [`PROVEN_SHARED_CLOCK`], a real module is [`ClockDomain::Unknown`] and the
+//! exact product, firmware, driver binding and start method. A real module with
+//! no entry in [`PROVEN_SHARED_CLOCK`] is [`ClockDomain::Unknown`] and the
 //! closed-loop modes refuse to arm on it.
 //!
 //! The emulator is `Shared` by construction: its two scans run off one
@@ -33,9 +33,10 @@ impl DriverBinding {
 }
 
 /// How this backend starts the two scans under `uldaq`: two separate software
-/// starts, the input first (at arm, so the IEPE current never breaks) and
-/// the output at start.
-pub const START_SEPARATE_INPUT_FIRST: &str = "separate software starts, input then output";
+/// starts, the input first (at arm, so the IEPE current never breaks), then
+/// the output, which keeps running between runs.
+pub const START_SEPARATE_INPUT_FIRST: &str =
+    "separate software starts, input then output, the output kept running";
 
 /// How the DT-Open Layers binding starts a drive: the input scan runs alone
 /// from arm (for the IEPE settle); at start it is stopped and restarted with
@@ -54,9 +55,30 @@ pub struct ProvenClockConfig {
     pub evidence: &'static str,
 }
 
-/// Configurations proven on the bench to share one clock. EMPTY: no DT9837A has
-/// been measured. A row goes here only with the loopback capture that proves it.
-pub const PROVEN_SHARED_CLOCK: &[ProvenClockConfig] = &[];
+/// Configurations proven on the bench to share one clock. A row goes here only
+/// with the loopback capture that proves it, and a capture that shows the same
+/// measurement can see two clocks apart.
+pub const PROVEN_SHARED_CLOCK: &[ProvenClockConfig] = &[
+    ProvenClockConfig {
+        product: "DT9837A",
+        firmware: "0.01",
+        binding: DriverBinding::Uldaq,
+        start_method: START_SEPARATE_INPUT_FIRST,
+        // `examples/dt9837_loopback.rs clock`, output cabled to input 0, 51.2 kHz on macOS.
+        evidence: "bench capture 2026-12-28: 1 kHz tone +0.00000 ppm over 300 s, 0.0013 us end \
+                   to end; negative control (tone played 1 ppm off) +1.00000 ppm",
+    },
+    // The SDK gives its driver's version where the other library gives the module's firmware.
+    ProvenClockConfig {
+        product: "DT9837A",
+        firmware: "V7.0.0.9",
+        binding: DriverBinding::OpenLayers,
+        start_method: START_SIMULTANEOUS_LIST,
+        // The output read back by the module's own A/D (channel 7), 51.2 kHz on Windows 11.
+        evidence: "bench capture 2026-12-30: 1 kHz tone -0.0002 ppm over 300 s, 0.07 us end to \
+                   end; negative control (tone played 1 ppm off) +0.996 ppm",
+    },
+];
 
 /// What a module is, for the lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,11 +161,33 @@ mod tests {
     }
 
     #[test]
-    fn a_real_module_is_unknown_while_the_table_is_empty() {
-        assert!(PROVEN_SHARED_CLOCK.is_empty());
-        let (d, why) = resolve_clock(false, &key());
-        assert_eq!(d, ClockDomain::Unknown);
-        assert!(why.contains("no bench evidence"), "{why}");
+    fn a_real_module_is_shared_only_as_it_was_measured() {
+        let measured = ClockKey {
+            firmware: "0.01".into(),
+            ..key()
+        };
+        let (d, why) = resolve_clock(false, &measured);
+        assert_eq!(d, ClockDomain::Shared);
+        assert!(why.contains("bench capture"), "{why}");
+        for other in [
+            key(),
+            ClockKey {
+                product: "DT9837B".into(),
+                ..measured.clone()
+            },
+            ClockKey {
+                binding: DriverBinding::OpenLayers,
+                ..measured.clone()
+            },
+            ClockKey {
+                start_method: START_SIMULTANEOUS_LIST.into(),
+                ..measured.clone()
+            },
+        ] {
+            let (d, why) = resolve_clock(false, &other);
+            assert_eq!(d, ClockDomain::Unknown, "{other:?}");
+            assert!(why.contains("no bench evidence"), "{why}");
+        }
     }
 
     #[test]

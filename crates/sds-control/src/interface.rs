@@ -94,6 +94,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("sequence.stop", "params", &["ignoredParams"]),
     ("sequence.stop", "result", &["sequenceStatus"]),
     ("instrument.list", "params", &["ignoredParams"]),
+    ("calibrate.choices", "params", &["ignoredParams"]),
     ("calibrate.configure", "result", &["calibrateState"]),
     ("calibrate.start", "params", &["ignoredParams"]),
     ("calibrate.start", "result", &["calibrateState"]),

@@ -66,6 +66,7 @@ mod imp {
     use crate::error::DtError;
     use libloading::Library;
     use std::os::raw::{c_char, c_int, c_longlong, c_uint, c_ulonglong};
+    use std::sync::Mutex;
 
     type Handle = c_longlong;
 
@@ -186,6 +187,7 @@ mod imp {
         aout_stop: FnHandle,
         aout: FnAOut,
         err_msg: FnErrMsg,
+        mute: Option<unsafe extern "C" fn(Handle, c_int) -> c_int>,
     }
 
     /// `uldaq`, loaded.
@@ -195,8 +197,6 @@ mod imp {
         descriptor: Option<DaqDeviceDescriptor>,
         in_ring: Option<ScanBuffer>,
         out_ring: Option<ScanBuffer>,
-        // Kept last so it unloads after everything above.
-        _lib: Library,
     }
 
     fn text(raw: &[c_char]) -> String {
@@ -208,27 +208,84 @@ mod imp {
         String::from_utf8_lossy(&bytes).trim().to_string()
     }
 
+    /// The library, loaded once for the process and never unloaded, with the name it was
+    /// found under.
+    ///
+    /// Its first scan ties it to the thread that makes it: on macOS its USB HID part joins
+    /// that thread's run loop, and leaves it when the library is unloaded or the process
+    /// exits. With that thread gone, leaving ends the process. The control service opens a
+    /// card on one thread and closes it on another, so the first scan is made here on a
+    /// thread that stays, and nothing unloads the library.
+    ///
+    /// A host without the library is asked again each time, so installing it takes effect
+    /// at the next scan.
+    fn library() -> Result<(&'static Library, &'static str), DtError> {
+        type Loaded = (&'static Library, &'static str);
+        static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
+
+        let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = *loaded {
+            return Ok(l);
+        }
+        let (tell, told) = std::sync::mpsc::channel::<Result<Loaded, DtError>>();
+        let failed = |detail: String| DtError::DriverNotAvailable {
+            tried: candidates().join(", "),
+            detail,
+        };
+        std::thread::Builder::new()
+            .name("hertzforge-uldaq".into())
+            .spawn(move || {
+                let found = first_load();
+                let stay = found.is_ok();
+                let _ = tell.send(found);
+                if stay {
+                    loop {
+                        std::thread::park();
+                    }
+                }
+            })
+            .map_err(|e| failed(format!("its thread did not start: {e}")))?;
+        let l = told
+            .recv()
+            .map_err(|_| failed("its thread ended while loading it".into()))??;
+        *loaded = Some(l);
+        Ok(l)
+    }
+
+    /// Load the library and make its first scan, on the calling thread.
+    fn first_load() -> Result<(&'static Library, &'static str), DtError> {
+        let names = candidates();
+        let mut why = Vec::new();
+        for name in &names {
+            // SAFETY: loading runs the library's initialisers; uldaq's are its own
+            // static setup.
+            match unsafe { Library::new(name) } {
+                Ok(lib) => {
+                    // Kept for the life of the process: see `library`.
+                    let lib: &'static Library = Box::leak(Box::new(lib));
+                    let name: &'static str = Box::leak(name.clone().into_boxed_str());
+                    // What it finds is nothing to this scan, and a failure is told by
+                    // the caller's own.
+                    let _ = Uldaq::bind(lib, name)?.inventory();
+                    return Ok((lib, name));
+                }
+                Err(e) => why.push(format!("{name}: {e}")),
+            }
+        }
+        Err(DtError::DriverNotAvailable {
+            tried: names.join(", "),
+            detail: why.join("; "),
+        })
+    }
+
     impl Uldaq {
         /// Load the library and resolve every entry point.
         pub fn load() -> Result<Self, DtError> {
-            let names = candidates();
-            let mut why = Vec::new();
-            for name in &names {
-                // SAFETY: loading runs the library's initialisers; uldaq's are
-                // its own static setup. The library stays loaded for the life
-                // of this value.
-                match unsafe { Library::new(name) } {
-                    Ok(lib) => return Self::bind(lib, name),
-                    Err(e) => why.push(format!("{name}: {e}")),
-                }
-            }
-            Err(DtError::DriverNotAvailable {
-                tried: names.join(", "),
-                detail: why.join("; "),
-            })
+            let (lib, name) = library()?;
+            Self::bind(lib, name)
         }
 
-        fn bind(lib: Library, name: &str) -> Result<Self, DtError> {
+        fn bind(lib: &'static Library, name: &str) -> Result<Self, DtError> {
             macro_rules! sym {
                 ($s:literal) => {{
                     // SAFETY: the type is the prototype in uldaq.h 1.2.2.
@@ -257,6 +314,11 @@ mod imp {
                 aout_stop: sym!("ulAOutScanStop"),
                 aout: sym!("ulAOut"),
                 err_msg: sym!("ulGetErrMsg"),
+                // Not in uldaq itself: a library that has it can mute the output.
+                // SAFETY: the type is the prototype the function is built with.
+                mute: unsafe { lib.get(b"hertzforge_dt9837_mute\0") }
+                    .ok()
+                    .map(|f| *f),
             };
             Ok(Uldaq {
                 api,
@@ -264,7 +326,6 @@ mod imp {
                 descriptor: None,
                 in_ring: None,
                 out_ring: None,
-                _lib: lib,
             })
         }
 
@@ -439,8 +500,8 @@ mod imp {
                     context: format!("creating a handle for {id}"),
                 });
             }
-            // SAFETY: `h` is the handle just created.
-            let code = unsafe { (self.api.connect)(h) };
+            // SAFETY: `h` is the handle just created. It starts the thread that takes the samples.
+            let code = crate::control_thread::raise_started_by(|| unsafe { (self.api.connect)(h) });
             if code != ERR_NO_ERROR {
                 // SAFETY: release the handle created above.
                 unsafe { (self.api.release)(h) };
@@ -502,8 +563,7 @@ mod imp {
             rate_hz: f64,
             with_output: bool,
         ) -> Result<(f64, Option<f64>), DtError> {
-            // A short scan each way reports the rate the PLL gives. The
-            // output's buffer is silence, and 0 V is written after.
+            // A short input scan reports the rate the PLL gives.
             let spec = InputScanSpec {
                 channels: vec![(0, InputRange::Bip10V)],
                 with_readback: false,
@@ -514,16 +574,10 @@ mod imp {
             let input = self.in_scan(&spec, &ring);
             let _ = self.stop_input_scan();
             let input = input?;
-            let output = if with_output {
-                let ring = ScanBuffer::zeros(((rate_hz.max(10_000.0)) as usize).max(4096));
-                let out = self.out_scan(rate_hz, &ring);
-                let _ = self.stop_output_scan();
-                let _ = self.write_output_value(0.0);
-                Some(out?)
-            } else {
-                None
-            };
-            Ok((input, output))
+            // The output is not started to learn its rate: starting it again after
+            // could pulse it. Its clock is the same kind of PLL, and the scan that
+            // drives is refused if it starts at any other rate.
+            Ok((input, with_output.then_some(input)))
         }
 
         fn start_input_scan(
@@ -587,6 +641,38 @@ mod imp {
 
         fn clock_binding(&self) -> (DriverBinding, &'static str) {
             (DriverBinding::Uldaq, START_SEPARATE_INPUT_FIRST)
+        }
+
+        /// On macOS, the worst of 3 to 19 stops at each rate, command to under 20 mV: 894 ms at
+        /// 10 kHz, 698 at 12.8, 524 at 25.6, 490 at 46.875 and 445 at 51.2. The bound the
+        /// backend states is 84 ms or more past each.
+        fn abort_timed_hz(&self) -> Option<(f64, f64)> {
+            cfg!(target_os = "macos").then_some((10_000.0, 51_200.0))
+        }
+
+        fn mute_output(&mut self, on: bool) -> Result<bool, DtError> {
+            let h = self.handle()?;
+            let Some(mute) = self.api.mute else {
+                return Ok(false);
+            };
+            // SAFETY: a plain call on the open handle.
+            let code = unsafe { mute(h, c_int::from(on)) };
+            let what = if on {
+                "muting the output"
+            } else {
+                "unmuting the output"
+            };
+            self.check(code, what).map(|()| true)
+        }
+
+        fn zero_after_stop(&self) -> std::time::Duration {
+            crate::driver::ZERO_AFTER_STOP
+        }
+
+        /// Measured on a card: a second scan put -9.9 V on the output for 80 us as it
+        /// started, playing silence.
+        fn keeps_output(&self) -> bool {
+            true
         }
 
         fn close(&mut self) {

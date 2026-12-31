@@ -13,7 +13,7 @@
 //! for one batch and one analysis pass, so the server runs them on the blocking pool
 //! with a bounded wait.
 
-use super::config::{round, Derived, WireExplorer};
+use super::config::{round, Derived, StationFigures, WireExplorer};
 use super::records::{self, StartFacts};
 use super::view::{ControlMotion, End, ExplorerView, Health, RecordRef, Stall, State, Sweep, Trip};
 use crate::protocol::{ErrorCode, MethodError};
@@ -411,6 +411,12 @@ impl ExplorerRun {
             };
             let cfg = self.wire.build();
             let fs = cfg.fs_hz;
+            // A DT9837A's queue goes by the rate, and it has not been given the run's yet.
+            let lookahead = match &ctx.station {
+                StationPlan::Dt9837 { .. } => StationFigures::Dt9837
+                    .lookahead_frames(fs, hertzforge_hal::default_block_frames(fs)),
+                _ => lookahead,
+            };
             // The streams are taken where the station's blocks pass: the inputs as read
             // and the drive as the device accepted it. Their buffers are made here,
             // before anything runs, and the taps never wait.

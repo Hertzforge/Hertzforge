@@ -84,10 +84,7 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub dt9837_device: Option<String>,
 
-    /// `station = "dt9837"` on a physical card is an experimental station: inputs are
-    /// supported for recording and modal acquisition; output and closed-loop runs stay
-    /// refused until it is verified on the bench. The daemon builds it only when this
-    /// is `true`. The emulator does not need it.
+    /// Let the daemon build a station that is experimental. Neither `ni` nor `dt9837` is.
     #[serde(default)]
     pub acknowledge_experimental: bool,
 

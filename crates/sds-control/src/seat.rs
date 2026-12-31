@@ -587,6 +587,7 @@ pub const TABLE: &[Method] = &[
     // acceptance of corrections, are a person's alone. A connection made and a
     // device's limits entered are run level, so an agent can walk a run with a
     // person at the bench.
+    m("calibrate.choices", Read),
     m("calibrate.plan", Plan),
     m("calibrate.configure", Prepare),
     m("calibrate.start", Run),

@@ -41,9 +41,9 @@
             "pulse": 1,
             "passed": true,
             "held_under_db": null,
-            "error_pct": 0.4,
+            "error_pct": 0.39,
             "peak_ratio": 0.9977,
-            "velocity_change_ratio": 0.9413,
+            "velocity_change_ratio": 0.9414,
             "verdicts": {
               "envelope": true,
               "velocity": true,

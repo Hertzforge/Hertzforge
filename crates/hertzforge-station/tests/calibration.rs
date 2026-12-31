@@ -143,6 +143,8 @@ fn plan(with_input_correction_on: &[&str]) -> CorrectionPlan {
         coupling: None,
         gain: OUT.gain,
         offset_v: OUT.offset_v,
+        rate_hz: None,
+        gain_per_hz: None,
     }];
     for name in with_input_correction_on {
         corrections.push(InForce {
@@ -151,6 +153,8 @@ fn plan(with_input_correction_on: &[&str]) -> CorrectionPlan {
             coupling: Some(Coupling::Dc),
             gain: IN.gain,
             offset_v: IN.offset_v,
+            rate_hz: None,
+            gain_per_hz: None,
         });
     }
     CorrectionPlan {
@@ -189,6 +193,23 @@ fn a_loopback_with_a_known_error_reads_back_true_under_its_corrections() {
         assert!((a - f64::from(v)).abs() < 2e-6, "{v} V read back as {a}");
         assert!((c - f64::from(v)).abs() < 2e-6, "{v} V read back as {c}");
     }
+}
+
+/// A record made at one sample rate corrects a run at another by the gain there.
+#[test]
+fn a_correction_is_carried_to_the_rate_the_run_has() {
+    let slope = -2.0e-6;
+    let mut p = plan(&["ai0", "ai1"]);
+    for c in &mut p.corrections[1..] {
+        c.gain = IN.gain - slope * (1000.0 - 5000.0);
+        c.rate_hz = Some(5000.0);
+        c.gain_per_hz = Some(slope);
+    }
+    let mut b = CalibratedBackend::new(Box::new(Loopback::new()), p);
+    b.configure(&table(), &AcquisitionConfig::new(1000.0, 1))
+        .unwrap();
+    let [a, _] = read_back(&mut b, 0.8);
+    assert!((a - 0.8).abs() < 2e-6, "0.8 V read back as {a}");
 }
 
 #[test]
@@ -349,6 +370,7 @@ fn record(gain: f64) -> Record {
         station: Station {
             backend: "hertzforge-hal-ni".into(),
             devices: devices(),
+            rate_hz: None,
             driver: String::new(),
         },
         references: vec![],
@@ -373,6 +395,8 @@ fn record(gain: f64) -> Record {
                 gain,
                 offset_v: 0.0005,
             },
+            rate_hz: None,
+            gain_per_hz: None,
             replaces: None,
         }],
         interval_days: 365,

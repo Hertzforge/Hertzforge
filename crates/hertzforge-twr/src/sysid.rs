@@ -198,7 +198,14 @@ impl SysIdConfig {
         response: &[f64],
         fs_hz: f64,
     ) -> Result<SysIdResult, TwrError> {
-        let (h, coherence) = frf::h_estimate_h1_with_coherence(drive, response, fs_hz, self.nfft);
+        // A station's resting offset is no response to the drive. Left in, the window spreads
+        // it onto the lowest line.
+        let level = |x: &[f64]| -> Vec<f64> {
+            let mean = x.iter().sum::<f64>() / x.len().max(1) as f64;
+            x.iter().map(|v| v - mean).collect()
+        };
+        let (h, coherence) =
+            frf::h_estimate_h1_with_coherence(&level(drive), &level(response), fs_hz, self.nfft);
         let df = fs_hz / self.nfft as f64;
         let (mut sum, mut cnt) = (0.0f64, 0usize);
         for (k, &c) in coherence.iter().enumerate() {
@@ -339,6 +346,27 @@ mod tests {
                 assert!((re - 1.0).abs() < 0.05 && im.abs() < 0.05, "H at {f} Hz");
             }
         }
+    }
+
+    /// A station that rests 2 mV off zero (a DAQ module's output and input together) says
+    /// nothing about the plant: the lowest line is as coherent as the rest.
+    #[test]
+    fn a_resting_offset_does_not_reach_the_lowest_line() {
+        let fs = 51_200.0;
+        let cfg = SysIdConfig {
+            drive_rms: 0.05,
+            duration_s: 4.0,
+            nfft: 4096,
+            f_lo_hz: 5.0,
+            f_hi_hz: 5000.0,
+            ..SysIdConfig::default()
+        };
+        let drive = cfg.build_excitation(fs);
+        // 100 mV/g: 10 g/V, and -1.9 mV is -0.019 g.
+        let response: Vec<f64> = drive.iter().map(|v| 10.0 * v - 0.019).collect();
+        let r = cfg.estimate(&drive, &response, fs).unwrap();
+        assert!(r.coherence[1] > 0.99, "{:?}", &r.coherence[..4]);
+        assert!((r.h[1].0 - 10.0).abs() < 0.1, "{:?}", &r.h[..4]);
     }
 
     #[test]

@@ -61,7 +61,7 @@ mod lanxi;
 pub mod lock;
 
 pub use lanxi::{
-    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_lookahead_frames,
+    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_lookahead_frames, lanxi_reserve_frames,
     lanxi_station_from_answers, resolve_lanxi, scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule,
     LanxiSelection, LanxiSwitch, LanxiSync, LANXI_EMULATOR_ENV, LANXI_HARDWARE,
 };
@@ -487,9 +487,9 @@ pub struct Dt9837Selection {
     pub derive_inputs: usize,
     /// How many outputs to take when deriving.
     pub derive_outputs: usize,
-    /// The operator acknowledged that a physical card is an experimental station.
-    /// A physical card is refused without it ([`StationBuildError::Dt9837NotAcknowledged`]);
-    /// the emulator does not need it.
+    /// The operator acknowledged an experimental station. Needed only while
+    /// [`is_experimental`] says a physical card is one
+    /// ([`StationBuildError::Dt9837NotAcknowledged`]).
     pub acknowledge_experimental: bool,
 }
 
@@ -521,15 +521,16 @@ pub fn dt9837_emulator_enabled() -> bool {
 }
 
 /// Whether a station class is EXPERIMENTAL: selectable for inputs, its output refused
-/// by its own backend until bench evidence lifts the label. A physical DT9837A and a
-/// physical LAN-XI module are; everything else is not. Written as a full match so a class added later is placed.
+/// by its own backend until bench evidence lifts the label. A physical LAN-XI module
+/// is; everything else is not. Written as a full match so a class added later is placed.
 pub fn is_experimental(class: StationClass) -> bool {
     match class {
-        StationClass::Dt9837Real | StationClass::LanxiReal => true,
+        StationClass::LanxiReal => true,
         StationClass::HertzforgeSim
         | StationClass::NiSimulated
         | StationClass::NiReal
         | StationClass::Dt9837Emulated
+        | StationClass::Dt9837Real
         | StationClass::LanxiEmulated => false,
     }
 }
@@ -1509,6 +1510,14 @@ pub const NI_BUILD_RATE_HZ: f64 = 51_200.0;
 /// [`NI_BUILD_RATE_HZ`], not the rate a run uses: `configure` programs the request
 /// and reads back what the card's clock gives.
 pub const DT9837_BUILD_RATE_HZ: f64 = hertzforge_hal_dt9837::DT_BUILD_RATE_HZ;
+
+pub use hertzforge_hal_dt9837::output_reserve_frames as dt9837_reserve_frames;
+
+/// The drive a run on a DT9837A writes ahead, frames, at a rate and block size.
+pub fn dt9837_lookahead_frames(fs_hz: f64, block_frames: usize) -> usize {
+    use hertzforge_hal_dt9837::{config::DEFAULT_LOOKAHEAD_BLOCKS, output_lookahead_frames};
+    output_lookahead_frames(DEFAULT_LOOKAHEAD_BLOCKS, block_frames, fs_hz)
+}
 
 /// Take the first `want_in` AI and `want_out` AO physical channels the scan
 /// reported, in the driver's own device order. `devices` is already restricted to
@@ -2867,13 +2876,8 @@ mod tests {
             acknowledge_experimental: false,
             ..dt_sel("DT0")
         };
-        assert_eq!(
-            resolve_dt9837(Ok(vec![dt("DT0", false)]), &unacknowledged),
-            Err(StationBuildError::Dt9837NotAcknowledged {
-                device: "DT0".into()
-            })
-        );
-        // The emulator is not experimental, so it needs no acknowledgment.
+        // Neither the card nor the emulator is experimental: nothing to acknowledge.
+        assert!(resolve_dt9837(Ok(vec![dt("DT0", false)]), &unacknowledged).is_ok());
         assert!(resolve_dt9837(
             Ok(vec![dt("emu0", true)]),
             &Dt9837Selection {
@@ -2884,8 +2888,8 @@ mod tests {
         .is_ok());
     }
 
-    /// A physical DT9837A built through the factory claims no abort bound and no
-    /// shared clock, so the arm gate refuses every run that drives it (Random and
+    /// A physical DT9837A built through the factory and not yet open claims no abort bound
+    /// and no shared clock, so the arm gate refuses every run that drives it (Random and
     /// Sine close the loop on the host, Playback plays open loop) and lets a
     /// capture-only run (the Recorder) through. Checked on the backend as built,
     /// before `open`, because no driver library is installed where this runs; the
@@ -2894,16 +2898,19 @@ mod tests {
     /// RED-MUTATION: give `Dt9837Real` `is_hardware() == false` and the open-loop
     /// refusal goes red; the capture-only line guards the other side.
     #[test]
-    fn a_physical_dt9837_refuses_every_driven_run_and_allows_capture() {
+    fn a_dt9837_not_yet_open_refuses_every_driven_run_and_allows_capture() {
         use hertzforge_module_abi::{arm_gate, Resolution, UnsupportedReason};
         let built = dt9837_station_from_scan(vec![dt("DT0", false)], &dt_sel("DT0"), 256)
             .expect("builds without opening");
         assert_eq!(built.station, StationClass::Dt9837Real);
         assert_eq!(built.provenance.backend_kind, "hertzforge-hal-dt9837");
         assert_eq!(built.provenance.driver_simulated, Some(false));
-        assert_eq!(built.provenance.experimental_acknowledged, Some(true));
+        assert_eq!(built.provenance.experimental_acknowledged, None);
         let caps = built.backend.caps();
-        assert_eq!(caps.abort_latency_bound, None, "a card never claims one");
+        assert_eq!(
+            caps.abort_latency_bound, None,
+            "a card not open claims none"
+        );
         let rate = DT9837_BUILD_RATE_HZ;
         for (module, request) in [
             ("random", Resolution::host_closed_loop()),
@@ -2930,8 +2937,7 @@ mod tests {
             Ok(Resolution::capture_only()),
             "the recorder is not refused"
         );
-        // The emulator is built on the emulator driver, with its own class and
-        // no acknowledgment.
+        // The emulator is built on the emulator driver, with its own class.
         let emu =
             dt9837_station_from_scan(vec![dt("emu0", true)], &dt_sel("emu0"), 256).expect("builds");
         assert_eq!(emu.station, StationClass::Dt9837Emulated);
@@ -2939,16 +2945,16 @@ mod tests {
         assert_eq!(emu.provenance.experimental_acknowledged, None);
     }
 
-    /// Only a physical DT9837A and a physical LAN-XI module are experimental.
+    /// Only a physical LAN-XI module is experimental.
     #[test]
-    fn only_a_physical_dt9837_is_experimental() {
-        assert!(is_experimental(StationClass::Dt9837Real));
+    fn only_a_physical_lanxi_module_is_experimental() {
         assert!(is_experimental(StationClass::LanxiReal));
         for c in [
             StationClass::HertzforgeSim,
             StationClass::NiSimulated,
             StationClass::NiReal,
             StationClass::Dt9837Emulated,
+            StationClass::Dt9837Real,
             StationClass::LanxiEmulated,
         ] {
             assert!(!is_experimental(c), "{c}");

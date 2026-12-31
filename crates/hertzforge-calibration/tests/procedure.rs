@@ -42,6 +42,10 @@ struct Sim {
     log: Vec<(ChannelRef, Drive)>,
     zeros: usize,
     fail_on_drive: Option<usize>,
+    /// The range each input is on.
+    ranges: HashMap<ChannelRef, f64>,
+    /// Added to every input's gain on a range under 5 V.
+    small_range_gain: f64,
 }
 
 impl Sim {
@@ -55,6 +59,8 @@ impl Sim {
             log: Vec::new(),
             zeros: 0,
             fail_on_drive: None,
+            ranges: HashMap::new(),
+            small_range_gain: 0.0,
         }
     }
 
@@ -79,6 +85,11 @@ impl Sim {
 }
 
 impl StationIo for Sim {
+    fn set_ranges(&mut self, ranges: &[(ChannelRef, f64)]) -> Result<(), String> {
+        self.ranges = ranges.iter().cloned().collect();
+        Ok(())
+    }
+
     fn drive(&mut self, output: &ChannelRef, drive: Drive, _settle_s: f64) -> Result<(), String> {
         if self.fail_on_drive == Some(self.log.len()) {
             self.fail_on_drive = None;
@@ -100,7 +111,10 @@ impl StationIo for Sim {
         Ok(inputs
             .iter()
             .map(|i| {
-                let (g, o) = self.gain_offset(i);
+                let (mut g, o) = self.gain_offset(i);
+                if self.ranges.get(i).is_some_and(|r| *r < 5.0) {
+                    g += self.small_range_gain;
+                }
                 let mean = g * dc + o;
                 let rms = g * ac;
                 InputStats {
@@ -144,6 +158,9 @@ struct Bench {
 struct StationHandle<'a>(&'a std::cell::RefCell<Sim>);
 
 impl StationIo for StationHandle<'_> {
+    fn set_ranges(&mut self, r: &[(ChannelRef, f64)]) -> Result<(), String> {
+        self.0.borrow_mut().set_ranges(r)
+    }
     fn drive(&mut self, o: &ChannelRef, d: Drive, s: f64) -> Result<(), String> {
         self.0.borrow_mut().drive(o, d, s)
     }
@@ -176,6 +193,7 @@ fn input(mode: Mode, inputs: Vec<PlanChannel>) -> PlanInput {
         specs: spec::built_in(),
         meter_spec: Some(meter()),
         source: None,
+        rate_hz: None,
     }
 }
 
@@ -239,6 +257,7 @@ fn meta() -> RecordMeta {
                     serial: "B".into(),
                 },
             ],
+            rate_hz: None,
             driver: String::new(),
         },
         reference: Reference {
@@ -497,6 +516,8 @@ fn the_corrections_in_force_shape_the_as_found() {
             gain: 1.003,
             offset_v: 0.004,
         },
+        rate_hz: None,
+        gain_per_hz: None,
         replaces: None,
     }];
     let mut s = Session::new(input(Mode::Verify, vec![]), &in_force, Timing::default()).unwrap();
@@ -681,5 +702,239 @@ fn every_output_point_is_measured_again_as_left_ac_too() {
             "{found:?}"
         );
         assert_eq!(found, levels(Pass::AsLeft), "{o:?}");
+    }
+}
+
+/// A meter that goes on reading its last function's level for a while after a change.
+struct SlowMeter<'a> {
+    meter: Meter<'a>,
+    /// How much of the old level is left, halved at each reading; `1.0` never settles.
+    left: f64,
+    keeps: f64,
+}
+
+impl MeterIo for SlowMeter<'_> {
+    fn configure(&mut self, function: Function, range: Option<f64>) -> Result<(), String> {
+        if self.meter.function != Some(function) {
+            self.left = 9.0;
+        }
+        self.meter.configure(function, range)
+    }
+
+    fn read(&mut self) -> Result<f64, String> {
+        self.left *= -self.keeps;
+        Ok(self.meter.read()? + self.left)
+    }
+}
+
+fn walk_slowly(keeps: f64) -> Result<Session, String> {
+    let bench = Bench {
+        sim: std::cell::RefCell::new(Sim::new(&[])),
+    };
+    let mut station = StationHandle(&bench.sim);
+    let mut meter = SlowMeter {
+        meter: Meter {
+            station: &bench.sim,
+            function: None,
+        },
+        left: 0.0,
+        keeps,
+    };
+    let mut s = Session::new(input(Mode::Verify, vec![]), &[], Timing::default())?;
+    loop {
+        match s.waiting() {
+            Waiting::Finished => return Ok(s),
+            Waiting::Acknowledgment { statements } => {
+                s.acknowledge("operator", "2026-12-15T10:00:00Z", &statements)?;
+            }
+            Waiting::Connection { .. } => s.confirm()?,
+            Waiting::Nothing => {
+                s.run_next(&mut station, &mut meter)?;
+            }
+            w => panic!("{w:?}"),
+        }
+    }
+}
+
+/// A meter still settling after a change from DC to AC is waited for, and one that never
+/// settles is named rather than averaged.
+#[test]
+fn a_point_waits_for_the_meter_to_settle() {
+    let s = walk_slowly(0.5).unwrap();
+    for p in s.points() {
+        assert!(p.as_found.error.abs() < 2e-3, "{p:?}");
+    }
+    let e = walk_slowly(1.0).err().unwrap();
+    assert!(e.contains("did not settle"), "{e}");
+}
+
+fn two_ranges() -> PlanInput {
+    let mut inp = input(Mode::Calibrate, Vec::new());
+    for range_v in [10.0, 1.0] {
+        for i in 0..2 {
+            inp.inputs.push(PlanChannel {
+                channel: ai(i),
+                product: "DT9837A".into(),
+                range_v,
+                coupling: Some(Coupling::Dc),
+            });
+        }
+    }
+    inp
+}
+
+/// Each range is calibrated on its own, on the one connection, and the inputs are on their
+/// largest range for every level not meant for them.
+#[test]
+fn an_input_with_two_ranges_is_corrected_on_each() {
+    let mut sim = Sim::new(&[(ai(0), 0.994, 0.0), (ai(1), 0.994, 0.0)]);
+    sim.small_range_gain = 0.002;
+    let bench = Bench {
+        sim: std::cell::RefCell::new(sim),
+    };
+    let mut s = Session::new(two_ranges(), &[], Timing::default()).unwrap();
+    let connections = s
+        .plan()
+        .steps
+        .iter()
+        .filter(|s| matches!(s, Step::Connect { .. }))
+        .count();
+    assert_eq!(connections, 3, "two outputs, then the inputs once");
+    walk(&mut s, &bench, true);
+    let rec = s.record(meta()).unwrap();
+    for (range, gain) in [(10.0, 0.994), (1.0, 0.996)] {
+        for i in 0..2 {
+            let c = rec
+                .correction_for(&ai(i), range, Some(Coupling::Dc))
+                .unwrap();
+            assert!((c.gain - gain).abs() < 1e-6, "{range} V: {c:?}");
+        }
+    }
+    let of = |r: f64| {
+        rec.points
+            .iter()
+            .filter(move |p| p.range_v == r && p.channel == ai(0))
+    };
+    assert_eq!((of(10.0).count(), of(1.0).count()), (5, 5));
+    for p in rec
+        .points
+        .iter()
+        .filter(|p| p.channel.direction == Direction::Input)
+    {
+        assert!(p.as_left.as_ref().unwrap().verdict.is_pass(), "{p:?}");
+    }
+
+    let mut quick = two_ranges();
+    quick.mode = Mode::QuickCheck;
+    let q = plan(&quick).unwrap();
+    assert!(q.steps.iter().all(|s| match s {
+        Step::Measure(l) => l.range_v == 10.0,
+        _ => true,
+    }));
+}
+
+#[test]
+fn an_output_level_leaves_the_inputs_on_their_largest_range() {
+    let bench = Bench {
+        sim: std::cell::RefCell::new(Sim::new(&[])),
+    };
+    let mut s = Session::new(two_ranges(), &[], Timing::default()).unwrap();
+    let mut station = StationHandle(&bench.sim);
+    let mut meter = Meter {
+        station: &bench.sim,
+        function: None,
+    };
+    if let Waiting::Acknowledgment { statements } = s.waiting() {
+        s.acknowledge("operator", "2026-12-15T10:00:00Z", &statements)
+            .unwrap();
+    }
+    s.confirm().unwrap();
+    s.run_next(&mut station, &mut meter).unwrap();
+    assert_eq!(bench.sim.borrow().ranges[&ai(0)], 10.0);
+}
+
+/// A gain measured at one sample rate is carried to another by the device's own figure, and
+/// the record keeps both, with the rate its points were measured at.
+#[test]
+fn a_correction_keeps_its_rate_and_follows_the_gain_to_another() {
+    let truth = |hz: f64| 1.0 - 0.00543 - 2.42e-7 * (hz - 46_875.0);
+    let at = |hz: f64, mode: Mode, in_force: &[ChannelCorrection]| {
+        let bench = Bench {
+            sim: std::cell::RefCell::new(Sim::new(&[(ai(0), truth(hz), 0.0)])),
+        };
+        let mut inp = two_ranges();
+        inp.inputs.truncate(1);
+        inp.mode = mode;
+        inp.rate_hz = Some(hz);
+        let mut s = Session::new(inp, in_force, Timing::default()).unwrap();
+        walk(&mut s, &bench, true);
+        s.record(meta()).unwrap()
+    };
+    let cal = at(46_875.0, Mode::Calibrate, &[]);
+    assert_eq!(cal.station.rate_hz, Some(46_875.0));
+    assert_eq!(cal.corrections[0].rate_hz, Some(46_875.0));
+    assert_eq!(cal.corrections[0].gain_per_hz, Some(-2.42e-7));
+    for hz in [12_800.0, 51_200.0] {
+        let v = at(hz, Mode::Verify, &cal.corrections);
+        for p in v.points.iter().filter(|p| p.channel == ai(0)) {
+            assert!(p.as_found.error.abs() < 1e-6, "{hz} Hz: {p:?}");
+        }
+    }
+
+    let mut wrong = cal.clone();
+    wrong.corrections[0].rate_hz = None;
+    assert!(wrong.check().unwrap_err().contains("sample rate"));
+}
+
+/// A record is all a run is corrected by, so a calibration that finds a channel good, or
+/// whose new correction is declined, writes the correction it was good with, at the rate it
+/// was measured at now.
+#[test]
+fn a_correction_that_is_still_good_is_kept_in_the_new_record() {
+    let hz = 46_875.0;
+    let old = |c: ChannelRef, range_v: f64, coupling, gain| ChannelCorrection {
+        channel: c,
+        range_v,
+        coupling,
+        correction: Correction {
+            gain,
+            offset_v: 0.0,
+        },
+        rate_hz: None,
+        gain_per_hz: None,
+        replaces: None,
+    };
+    let dc = Some(Coupling::Dc);
+    // The output and the 10 V range are as they were; the 1 V range was never corrected.
+    let in_force = [old(ao(0), 10.0, None, 1.002), old(ai(0), 10.0, dc, 0.994)];
+    let run = |accept: bool, in_force: &[ChannelCorrection]| {
+        let mut sim = Sim::new(&[(ao(0), 1.002, 0.0), (ai(0), 0.994, 0.0)]);
+        sim.small_range_gain = 0.002;
+        let bench = Bench {
+            sim: std::cell::RefCell::new(sim),
+        };
+        let mut inp = two_ranges();
+        inp.inputs.retain(|c| c.channel == ai(0));
+        inp.rate_hz = Some(hz);
+        let mut s = Session::new(inp, in_force, Timing::default()).unwrap();
+        walk(&mut s, &bench, accept);
+        s.record(meta()).unwrap()
+    };
+    let first = run(true, &in_force);
+    // Again from the record just written, and with everything declined.
+    for (rec, small) in [
+        (run(true, &first.corrections), true),
+        (run(false, &in_force), false),
+        (first, true),
+    ] {
+        let gain = |c: &ChannelRef, r: f64| rec.correction_for(c, r, dc).map(|c| c.gain);
+        assert!((gain(&ao(0), 10.0).unwrap() - 1.002).abs() < 1e-6);
+        assert!((gain(&ai(0), 10.0).unwrap() - 0.994).abs() < 1e-6);
+        assert_eq!(gain(&ai(0), 1.0).is_some(), small);
+        for c in &rec.corrections {
+            assert_eq!(c.rate_hz, Some(hz), "{c:?}");
+            let moves = c.channel.direction == Direction::Input;
+            assert_eq!(c.gain_per_hz, moves.then_some(-2.42e-7), "{c:?}");
+        }
     }
 }

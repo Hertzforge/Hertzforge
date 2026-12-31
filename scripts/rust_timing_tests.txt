@@ -860,6 +860,12 @@ hertzforge-hal-dt9837  test:emulated_backend  stop_tapers_the_drive_to_zero_over
 hertzforge-hal-dt9837  test:emulated_backend  the_output_to_input_offset_is_measured_at_each_start_and_kept_steady
 hertzforge-hal-dt9837  test:emulated_backend  the_stop_taper_starts_from_the_clipped_drive_and_is_what_played
 hertzforge-hal-dt9837  test:engine_loopback  a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero
+hertzforge-hal-dt9837  lib  openlayers::tests::a_block_the_sdk_gives_back_late_is_waited_for
+hertzforge-hal-dt9837  test:emulated_backend  the_delay_is_the_same_at_every_start_though_the_counts_step_by_transfers
+hertzforge-hal-dt9837  test:emulated_backend  ending_a_run_while_it_fades_lets_the_fade_finish
+hertzforge-hal-dt9837  test:emulated_backend  a_run_begun_another_way_is_no_change_of_the_delay
+# A calibration whose readings are taken from an emulated card that keeps playing
+sds-control  test:dt9837_station  the_emulated_card_is_verified_and_its_record_kept_apart
 
 # A recording and a hammer test on the emulated LAN-XI module, waited on against wall-clock deadlines
 sds-control  test:lanxi_station  a_recording_on_a_lanxi_module_says_what_it_ran_on

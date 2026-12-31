@@ -297,7 +297,7 @@ function dt9837Devices(card: boolean, emulator: boolean): Dt9837Device[] {
 		timing_family: null,
 		inputs: [0, 1, 2, 3].map((k) => ({ id: `${id}/ai${k}`, label: `ai${k}` })),
 		outputs: [{ id: `${id}/ao0`, label: 'ao0' }],
-		experimental: !simulated
+		experimental: false
 	});
 	return [...(card ? [dev('DT9837A-1', '1D2E3F4A', false)] : []), ...(emulator ? [dev('DT9837A-EMU', 'EMU0001', true)] : [])];
 }
@@ -522,7 +522,7 @@ function simModelsOf(v: unknown): SimulatorChoice {
 export interface Selection {
 	kind: StationKind;
 	devices: string[];
-	/** A physical DT9837A or LAN-XI module was selected with the operator's acknowledgment that it is experimental. */
+	/** A physical LAN-XI module was selected with the operator's acknowledgment that it is experimental. */
 	acknowledged?: boolean;
 	/** How several LAN-XI modules keep time. */
 	ptp?: PtpChoice;
@@ -1440,14 +1440,14 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			return {
 				kind: 'dt9837',
 				title: 'DT9837A',
-				experimental: true,
+				experimental: false,
 				available: false,
 				unavailable: { reason: 'dt9837_driver_unavailable', message: 'The DT9837A driver is not installed on this computer, so no DT9837A can be used.' },
 				scanned_unix: null,
 				devices: []
 			};
 		}
-		return { kind: 'dt9837', title: 'DT9837A', experimental: true, available: true, unavailable: null, scanned_unix: scannedAt, devices: dtScan };
+		return { kind: 'dt9837', title: 'DT9837A', experimental: false, available: true, unavailable: null, scanned_unix: scannedAt, devices: dtScan };
 	}
 
 	function lanxiStation(): LanxiStation {
@@ -1484,7 +1484,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				inputs: count('inputs'),
 				outputs: count('outputs'),
 				timing_family: null,
-				experimental: real,
+				experimental: real && selection.kind === 'lanxi',
 				acknowledged_experimental: !!selection.acknowledged,
 				...(selection.ptp ? { ptp: { master: selection.devices[0], ...selection.ptp } } : {})
 			};
@@ -1740,10 +1740,6 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			if (report.errors.length > 0) {
 				refuse('bad_request', 'table_invalid', `The channel table has ${report.errors.length} error(s) on this station, so the run cannot arm.`, { ...report });
 			}
-		}
-		// A physical DT9837A has no measured abort latency: a run that drives it is refused, as the service's arm gate does.
-		if (r.station.class === 'dt9837_real') {
-			refuse('refused', 'arm_refused', 'arm refused: the DT9837A station is experimental and has no measured abort latency, so a run that drives it stays refused until it is verified on the bench.');
 		}
 		const fs = stationRate(r.station.kind, r.config.acquisition.fs_hz);
 		const grid = gridFor(r.config, r.derived.band_hz, fs, true);
@@ -2533,13 +2529,8 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 					if (!station.available) refuse('refused', 'dt9837_driver_unavailable', station.unavailable?.message ?? 'The DT9837A driver is not installed.');
 					const id = (devices as string[])[0];
 					const found = dtScan.map((d) => d.id);
-					const device = dtScan.find((d) => d.id === id);
-					if (!device) refuse('refused', 'devices_absent', `Selected device not present: ${id}. The scan reports ${found.join(', ')}.`, { missing: [id], found });
-					const acknowledged = params.acknowledge_experimental === true;
-					if (device.experimental && !acknowledged) {
-						refuse('refused', 'experimental_not_acknowledged', `${id} is a physical DT9837A, an experimental station: confirm it before selecting it.`, { device: id });
-					}
-					selection = { kind: 'dt9837', devices: [id], acknowledged: device.experimental && acknowledged };
+					if (!found.includes(id)) refuse('refused', 'devices_absent', `Selected device not present: ${id}. The scan reports ${found.join(', ')}.`, { missing: [id], found });
+					selection = { kind: 'dt9837', devices: [id], acknowledged: params.acknowledge_experimental === true };
 				} else if (kind === 'lanxi') {
 					const devices = params.devices;
 					if (!Array.isArray(devices) || devices.length === 0) refuse('bad_request', 'bad_params', 'Selecting LAN-XI modules names the address of each.', { param: 'devices' });
