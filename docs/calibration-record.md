@@ -244,8 +244,8 @@ corrections are a person's alone: the seat refuses them to an agent, and so does
   specifications of its own. A meter the operator reads waits on each value entered.
 - **On a DT9837A** the run is at 46 875 Hz, a rate its clock gives whole, and its output and its
   inputs each have their own specification, from the maker's typical figures. A physical card
-  is driven on macOS only, where its emergency stop has been timed; on another system opening it is
-  refused. Records made on its emulator go to `calibration/simulated/`. Accelerometer calibration is
+  is driven on macOS and Windows, where its emergency stop has been timed; on another system opening
+  it is refused. Records made on its emulator go to `calibration/simulated/`. Accelerometer calibration is
   not available on it.
 - **On the simulator** the run is on the simulated calibration bench: two outputs and four inputs
   with known errors, a node the connection steps wire, and a simulated meter on the node. Its
