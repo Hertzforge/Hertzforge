@@ -736,7 +736,8 @@ print(*found)
 	await a.keyboard.press('ControlOrMeta+Shift+s');
 	await typed(a, mat);
 	const without = tid(a, 'notice-changed-file').getByRole('button', { name: 'Save Without It' });
-	await until(a, 'the export', async () => fs.existsSync(mat) || ((await without.count()) === 1 && (await without.click(), false)), 60_000);
+	// some 600 MB of samples, compressed as MATLAB's format has it: about 15 MB a second
+	await until(a, 'the export', async () => fs.existsSync(mat) || ((await without.count()) === 1 && (await without.click(), false)), 300_000);
 	await a.waitForTimeout(3_000);
 	check('a .mat saved from it is an export: the project is Unsaved still, and keeps its file', /Copy\.hforge/.test(await text(a, 'project-select')) && /Unsaved/.test(await text(a, 'project-select')), await text(a, 'project-select'));
 	await tid(a, 'project-open').click();
