@@ -3,10 +3,12 @@
 	 * The runs and the applied setups that are not in the project open now, each with why. Those of
 	 * another project stand together under its name, with Open and Add to This Project; one that was
 	 * refused, that another window is to add, or that waits for the service has its reason. A run that is
-	 * live says where it goes.
+	 * live says where it goes. A few are listed, and the rest folded.
 	 */
+	import type { Snippet } from 'svelte';
 	import { moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import Section from '$lib/shell/pane/Section.svelte';
 	import { baseName } from './files';
 
 	interface Props {
@@ -16,12 +18,16 @@
 	}
 	let { app, landing = false }: Props = $props();
 
+	/** As many of a kind are listed; the rest are folded. */
+	const FEW = 3;
+	let opened = $state.raw<string[]>([]);
+
 	const p = $derived(app.project);
 	const tests = $derived(app.projectTests);
 	const off = $derived(!app.analysis.isOpen || p.busy !== null);
 	const held = $derived(tests.held);
-	const alone = $derived(landing ? [] : held.filter((r) => !tests.isAway(r)));
-	const loose = $derived(landing ? [] : tests.heldSetups.filter((s) => !tests.isAway(s)));
+	const alone = $derived(held.filter((r) => !tests.isAway(r)));
+	const loose = $derived(tests.heldSetups.filter((s) => !tests.isAway(s)));
 	/** What belongs to other projects, together by the project it waits for. */
 	const groups = $derived.by(() => {
 		const by = new Map<string, { of: WaitingRun | WaitingSetup; runs: WaitingRun[]; setups: WaitingSetup[] }>();
@@ -49,13 +55,24 @@
 		`Take ${setups + runs === 1 ? 'it' : 'them'} off this list.${setups ? ' A setup is then in no project.' : ''}${runs ? ' Every run stays in its folder.' : ''}`;
 </script>
 
-{#each groups as { key, runs, setups, name, file, why, ended, live } (key)}
+{#snippet few(all: string[], more: string, line: Snippet<[string]>, key: string)}
+	{#each all.slice(0, FEW) as each (each)}{@render line(each)}{/each}
+	{#if all.length > FEW}
+		<Section summary="{all.length - FEW} More {more}{all.length - FEW === 1 || more === 'Waiting' ? '' : 's'}" bind:open={() => opened.includes(key), (on) => (opened = on ? [...opened, key] : opened.filter((k) => k !== key))} testid="held-more">
+			{#if opened.includes(key)}{#each all.slice(FEW) as each (each)}{@render line(each)}{/each}{/if}
+		</Section>
+	{/if}
+{/snippet}
+{#snippet setupLine(id: string)}{@const s = tests.setups.find((each) => each.id === id)}{#if s}<p class="cdesc">{called(s)}</p>{/if}{/snippet}
+{#snippet runLine(folder: string)}<p class="cdesc mono" title={folder}>{baseName(folder)}</p>{/snippet}
+
+{#snippet group({ key, runs, setups, name, file, why, ended, live }: (typeof groups)[number])}
 	<div class="offer" role="group" aria-label="Waiting for {name}" data-testid="run-held">
 		{#if setups.length}<p>{setups.length} {setups.length === 1 ? 'setup' : 'setups'} applied in {name} {setups.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
-		{#each setups as s (s.id)}<p class="cdesc">{called(s)}</p>{/each}
+		{@render few(setups.map((s) => s.id), 'Setup', setupLine, `setups ${key}`)}
 		{#if ended.length}<p>{ended.length} {ended.length === 1 ? 'run' : 'runs'} made in {name} {ended.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{#if live}<p>The run that is live was started in {name}. It is added there once it has ended.</p>{/if}
-		{#each runs as run (run.folder)}<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>{/each}
+		{@render few(runs.map((r) => r.folder), 'Run', runLine, `runs ${key}`)}
 		{#if why}<p>{why}</p>{/if}
 		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length + setups.length === 1 ? 'this' : 'these'} to another project.</p>{/if}
 		<div class="starts">
@@ -64,26 +81,34 @@
 			{#if ended.length || setups.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(setups.length, ended.length)} onclick={() => leave(setups, ended)}>Leave Out</button>{/if}
 		</div>
 	</div>
-{/each}
-{#each loose as s (s.id)}
+{/snippet}
+{#snippet setupCard(s: WaitingSetup)}
 	<div class="offer" data-testid="setup-held">
 		<p>{called(s)}: {tests.setupSaid(s)}</p>
 		<div class="starts">
-			{#if !s.home && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>Add to This Project</button>{/if}
+			{#if !s.home && app.analysis.isOpen && !landing}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>Add to This Project</button>{/if}
 			<button type="button" class="btn ghost sm" data-testid="setup-held-leave" title={leftOut(1, 0)} onclick={() => tests.letSetupGo(s.id)}>Leave Out</button>
 		</div>
 	</div>
-{/each}
-{#each alone as run (run.folder)}
+{/snippet}
+{#snippet runCard(run: WaitingRun)}
 	<div class="offer" data-testid="run-held">
-		<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not in the project. {tests.runSaid(run)}</p>
+		<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not in {landing ? 'a' : 'the'} project. {tests.runSaid(run)}</p>
 		<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>
 		<div class="starts">
-			{#if app.analysis.isOpen && tests.mayAdd(run)}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
+			{#if app.analysis.isOpen && !landing && tests.mayAdd(run)}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
 			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(0, 1)} onclick={() => tests.letGo(run.folder)}>Leave Out</button>
 		</div>
 	</div>
-{/each}
+{/snippet}
+{#snippet card(key: string)}
+	{@const g = groups.find((each) => `for ${each.key}` === key)}
+	{@const s = loose.find((each) => `setup ${each.id}` === key)}
+	{@const r = alone.find((each) => `run ${each.folder}` === key)}
+	{#if g}{@render group(g)}{:else if s}{@render setupCard(s)}{:else if r}{@render runCard(r)}{/if}
+{/snippet}
+
+{@render few([...groups.map((g) => `for ${g.key}`), ...loose.map((s) => `setup ${s.id}`), ...alone.map((r) => `run ${r.folder}`)], 'Waiting', card, 'all')}
 
 <style>
 	.offer {

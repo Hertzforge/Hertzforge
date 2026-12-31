@@ -349,6 +349,8 @@ export class ProjectTests implements RunInProject {
 	}
 	/** Why a setup is not in its project, or a series has no test there, or null where that is on its way. */
 	whySetupWaits(s: WaitingSetup): string | null {
+		const homeless = this.homeless(s, 'applied');
+		if (homeless) return homeless;
 		const home = s.home ? this.homeSaid(s) : 'the project';
 		if (!this.app.analysis.isOpen) {
 			const down = 'the analysis service is not answering';
@@ -357,7 +359,7 @@ export class ProjectTests implements RunInProject {
 		if (this.isAway(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${this.elsewhere(s.home!)}.`;
 		if (this.stuck && this.stuck === this.summary) return s.series === undefined ? `It is not saved in ${home} yet: the analysis service has another project open.` : `It has no test in ${home} yet.`;
 		if (s.home && !this.isToAdd(s)) return `${this.holder(s, 'it was applied in')} has ${home} open too, and saves it.`;
-		return !s.home && s.page !== this.page ? 'The project it is for is not known.' : null;
+		return null;
 	}
 	/** The setups and series that wait, for a person to see: all but one that is just being saved. */
 	get heldSetups(): WaitingSetup[] {
@@ -523,8 +525,9 @@ export class ProjectTests implements RunInProject {
 		else if (ended.length) void this.settle();
 	}
 
+	/** None while the landing page is shown: the blank project behind it is nobody's, and the first one chosen there is this window's. */
 	private get home(): Home | null {
-		const p = this.summary;
+		const p = this.app.landing.page ? null : this.summary;
 		return p && { opened: p.opened ?? '', ...(p.id ? { id: p.id } : {}), ...(p.id_new ? { idNew: true } : {}), file: p.file, title: p.title };
 	}
 	/** What waits, with its project as it is called now. */
@@ -617,7 +620,7 @@ export class ProjectTests implements RunInProject {
 	}
 	/** The run waits for a project that is not the one open now. */
 	isAway(run: Homed): boolean {
-		return !!run.home && !!this.summary && !this.inHome(run);
+		return !!run.home && !this.inHome(run);
 	}
 	/** What of the file of its name that is open now is not the project it waits for. */
 	whyAway({ home }: Pick<WaitingRun, 'home'>): string {
@@ -633,16 +636,23 @@ export class ProjectTests implements RunInProject {
 		if (this.adding === run.folder && this.inHome(run)) return 'It is being added now.';
 		return this.whyWaits(run) ?? (this.app.project.busy !== null && this.adding === null ? 'The project is busy. The run is added next.' : 'It is being added now.');
 	}
+	/** Why no project is known for it, or null where one is, or where it is this window's own and goes to the project it has next. */
+	private homeless({ home, page }: Pick<WaitingRun, 'home' | 'page'>, done: string): string | null {
+		if (home) return null;
+		if (page === this.page) return this.app.landing.page ? `No project was open when it was ${done}. It goes to the project that is opened or made here.` : null;
+		return page === '' ? 'It was not started from a window here, so its project is not known.' : `No project was open in its window when it was ${done}, so its project is not known.`;
+	}
 	/** Why a run that ended is not in the project, or null where it is on its way, or in its home. */
 	whyWaits(run: WaitingRun): string | null {
 		if (run.early) return null;
+		const homeless = this.homeless(run, 'made');
+		if (homeless) return `${homeless} The run is safe in its folder.`;
 		if (!this.app.analysis.isOpen) return 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.';
-		if (!run.home) return this.summary && run.page !== this.page ? 'It was not started from a window here, so its project is not known. The run is safe in its folder.' : null;
-		if (this.summary && !this.inHome(run)) return `It was made in ${this.elsewhere(run.home)}. The run is safe in its folder.`;
+		if (run.home && this.summary && !this.inHome(run)) return `It was made in ${this.elsewhere(run.home)}. The run is safe in its folder.`;
 		if (run.state === 'live') return 'Its folder does not say that it has ended. It is added here once it does.';
 		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
 		if (this.stuck && this.stuck === this.summary) return 'The analysis service has another project open. The run is safe in its folder, and is added once the service has this one again.';
-		return this.isToAdd(run) ? null : `${this.holder(run, 'that started it')} has ${this.homeSaid(run)} open too, and adds it.`;
+		return !run.home || this.isToAdd(run) ? null : `${this.holder(run, 'that started it')} has ${this.homeSaid(run)} open too, and adds it.`;
 	}
 	/** Whether a person can have it added here: not where it is in its home, on its way there, or another window's to add. */
 	mayAdd(run: WaitingRun): boolean {

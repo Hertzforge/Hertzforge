@@ -8,6 +8,7 @@ import TestLine from '$lib/acquire/TestLine.svelte';
 import { MockProject } from '$lib/protocol/mock/project';
 import type { ProjectSummary } from '$lib/protocol/types';
 import SIMULATE from '$lib/workspaces/Simulate.svelte?raw';
+import HeldRuns from './HeldRuns.svelte';
 import ProjectPanel from './ProjectPanel.svelte';
 import { runKey, testKey } from './testTree';
 import { treeOpen } from './treeOpen.svelte';
@@ -98,6 +99,20 @@ describe('the tree of a project with tests', () => {
 		expect(said(drawn(app))).toMatch(/1 run made in Bracket Qual waits for it\. a run The file of that name holds another project now\. Open Bracket Qual under the name it has\. Add to This Project Leave Out/);
 		app.projectTests.waiting = [{ ...run, home: { ...run.home, idNew: true } }];
 		expect(said(drawn(app))).toMatch(/Bracket Qual is from before projects could be told apart\. Add to This Project if this is the one\. Add to This Project Leave Out/);
+	});
+
+	it('lists a few of what waits and folds the rest, on the landing page too', async () => {
+		const app = await qual();
+		const home = { opened: 'x', id: 'x', file: '/Projects/Other.hforge', title: 'Other' };
+		const of = (n: number, over: object = {}) => ({ folder: `/data/run-${n}`, screen: 'random' as const, module: 'random' as const, test: null, home, page: '', at: '', state: 'waiting' as const, ...over });
+		app.projectTests.waiting = Array.from({ length: 30 }, (_, n) => of(n));
+		const landing = () => said(html(HeldRuns, { app, landing: true }));
+		expect(said(drawn(app))).toMatch(/30 runs made in Other wait for it\. run-0 run-1 run-2 27 More Runs Open Other/);
+		expect(landing()).toMatch(/run-2 27 More Runs Open Other Leave Out/);
+		app.projectTests.waiting = Array.from({ length: 5 }, (_, n) => of(n, { home: null }));
+		expect(landing()).toMatch(/run-0 Leave Out .*run-1 Leave Out .*run-2 Leave Out 2 More Waiting\s*$/);
+		app.projectTests.waiting = Array.from({ length: 3 }, (_, n) => of(n));
+		expect(landing()).not.toContain('More');
 	});
 
 	it('offers a setup that waits for its project beside the runs that do, and one that waits for the service', async () => {

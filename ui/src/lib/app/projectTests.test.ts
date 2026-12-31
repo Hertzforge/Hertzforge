@@ -899,6 +899,43 @@ describe('a run that ends', () => {
 		expect(w.tests.waiting).toEqual([]);
 	});
 
+	it('made with no project open goes to the project first chosen on the landing page, and not to the blank one behind it', async () => {
+		const w = window_();
+		const landing = vi.spyOn(w.app.landing, 'page', 'get').mockReturnValue('landing');
+		w.set.away = true;
+		w.tests.applied('random', {}, 'typed');
+		w.live();
+		await w.end();
+		w.set.away = false;
+		w.app.project.apply(((await w.project.methods['project.new']({}, {} as never)) as { project: ProjectSummary }).project);
+		await w.tick();
+		expect([w.count('project.add_run'), w.count('project.apply_setup')]).toEqual([0, 0]);
+		expect(w.tests.held.map((r) => w.tests.runSaid(r))).toEqual(['No project was open when it was made. It goes to the project that is opened or made here. The run is safe in its folder.']);
+		expect(w.tests.heldSetups.map((s) => w.tests.setupSaid(s))).toEqual(['No project was open when it was applied. It goes to the project that is opened or made here.']);
+		landing.mockReturnValue(null);
+		await w.open();
+		await w.tick();
+		expect([w.count('project.add_run'), w.count('project.apply_setup'), w.tests.waiting, w.tests.setups]).toEqual([1, 1, [], []]);
+	});
+
+	it('made with no project open in a window that is closed says so in the next one, on the landing page and in a project', async () => {
+		const storage = shelf();
+		const before = window_({ storage, page: 'before' });
+		before.set.away = true;
+		before.live();
+		await before.end();
+		before.close();
+		const w = window_({ storage, page: 'one' });
+		const landing = vi.spyOn(w.app.landing, 'page', 'get').mockReturnValue('landing');
+		await w.tick();
+		const why = 'No project was open in its window when it was made, so its project is not known. The run is safe in its folder.';
+		expect(w.tests.held.map((r) => w.tests.runSaid(r))).toEqual([why]);
+		landing.mockReturnValue(null);
+		await w.open();
+		await w.tick();
+		expect([w.tests.held.map((r) => w.tests.runSaid(r)), w.tests.held.map((r) => w.tests.mayAdd(r)), w.count('project.add_run')]).toEqual([[why], [true], 0]);
+	});
+
 	it('is noted from its start, and asked about where no window here started it', async () => {
 		const w = window_({ controls: false });
 		await w.open();

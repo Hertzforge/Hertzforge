@@ -4047,7 +4047,7 @@ export class AppState {
 				// what ends goes to the project, and what waited for the service goes once it is back
 				$effect(() => {
 					for (const store of Object.values(this.runs) as { isLive?: boolean; run?: { record?: { folder: string } | null } | null }[]) void [store.isLive, store.run?.record?.folder];
-					void [this.acquire.isController, this.acquire.session, this.project.summary, this.series.underWay];
+					void [this.acquire.isController, this.acquire.session, this.project.summary, this.series.underWay, this.landing.page];
 					untrack(() => this.projectTests.see());
 				});
 				$effect(() => {
