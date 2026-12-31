@@ -676,16 +676,11 @@ fn on_a_structure_of_modes_learning_costs_nothing_and_helps_out_of_reach() {
         }
     }
     for (zeta, reachable, seed, shape, eps) in cases {
-        let plant = modes(seed, zeta, shape, 1.0);
-        let reference = if reachable {
-            reachable_reference(&plant, seed, band)
-        } else {
-            Synthetic::with_plant(seed, plant.clone(), band, 0.0)
-                .setup
-                .reference
-        };
-        let frf = perturbed(&plant, seed, 0.05);
-        let s = run_on(seed, plant, frf, reference, band, eps);
+        let mut s = Synthetic::with_plant(seed, modes(seed, zeta, shape, 1.0), band, eps);
+        if reachable {
+            s.setup.reference = reachable_reference(&s.plant, seed, band);
+        }
+        s.frf = perturbed(&s.plant, seed, 0.05);
         let run = |rate: f64| {
             let cfg = BroydenConfig {
                 learning_rate: rate,
@@ -1043,6 +1038,90 @@ fn a_drive_no_sensor_answers_for_is_never_raised() {
             assert!(up(2) <= 1e-9, "line {k}: {} dB", up(2));
             assert!(up(0) + up(1) > 5.0, "line {k}: {} and {} dB", up(0), up(1));
         }
+    }
+}
+
+#[test]
+fn a_drive_hardly_read_hardly_rises_in_a_loop() {
+    // Drive 3 moves controls 1 and 2, which are read, 20 dB less than controls 3 and 4, which are
+    // not. All read 10 dB under their references.
+    let mut s = ordinary(68, 4, 3);
+    for l in 0..LINES {
+        for c in 0..4 {
+            for d in 0..3 {
+                let near = (c < 2) == (d < 2);
+                let phase = (l * (c + 1) + 2 * c * d) as f64;
+                let size = if near {
+                    1.0 + 0.2 * (c ^ d) as f64
+                } else {
+                    0.1
+                };
+                s.frf.set(l, c, d, C64::from_polar(size, phase));
+            }
+        }
+    }
+    let mut law = law(&s, &BroydenConfig::default());
+    let start = first(&mut law, &s);
+    let mut y = s.setup.reference.clone();
+    y.scale_lines(&[0.1; LINES]).unwrap();
+    for k in BAND.0..BAND.1 {
+        read_as(&mut y, k, 2, 0.0);
+        read_as(&mut y, k, 3, 0.0);
+    }
+    let out = call(&mut law, &s, &y, &start, 1);
+    for k in BAND.0..BAND.1 {
+        let up = |d: usize| db(out.drive.get(k, d, d).re / start.get(k, d, d).re);
+        let (blind, others) = (up(2), up(0).max(up(1)));
+        assert!(
+            others > 1.0 && blind.abs() < 0.2 * others,
+            "line {k}: {blind}, {others}"
+        );
+    }
+}
+
+#[test]
+fn with_a_dead_sensor_among_others_the_drives_rise_together() {
+    // The structure answers 10 dB less than the estimate says, everywhere alike. The common gain
+    // puts that right for every control, the ones with a dead sensor included.
+    for (nc, nd, dead) in [(4, 3, 1), (6, 4, 2), (4, 4, 1)] {
+        let mut s = ordinary(67, nc, nd);
+        s.eps = 0.0;
+        s.plant = scaled(&s.frf, C64::new(0.1f64.sqrt(), 0.0));
+        s.setup.reference = congruence(&s.frf, &{
+            let hp = pinv(&s.frf, Regularization::Truncated { rcond: 1e-6 })
+                .unwrap()
+                .0;
+            congruence(&hp, &s.setup.reference)
+        });
+        let mut law = law(&s, &BroydenConfig::default());
+        let start = first(&mut law, &s);
+        let mut g = start.clone();
+        for l in 1..40 {
+            let mut y = congruence(&s.plant, &g);
+            for k in BAND.0..BAND.1 {
+                for c in 0..dead {
+                    read_as(&mut y, k, c, 0.0);
+                }
+            }
+            g = call(&mut law, &s, &y, &g, l).drive;
+        }
+        let (mut held_back, mut worst) = (0, 0.0f64);
+        let y = congruence(&s.plant, &g);
+        for k in BAND.0..BAND.1 {
+            let up: Vec<f64> = (0..nd)
+                .map(|d| db(g.get(k, d, d).re / start.get(k, d, d).re))
+                .collect();
+            if up.iter().any(|v| (v - 10.0).abs() > 0.01) {
+                // A drive that hardly moves the controls read.
+                held_back += 1;
+                continue;
+            }
+            for c in 0..nc {
+                worst = worst.max(db(y.get(k, c, c).re / s.setup.reference.get(k, c, c).re).abs());
+            }
+        }
+        println!("{nc} x {nd}, {dead} dead: {held_back} lines held back, {worst:.4} dB");
+        assert!(held_back <= 5 && worst < 0.01, "{held_back} {worst}");
     }
 }
 

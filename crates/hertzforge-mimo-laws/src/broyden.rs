@@ -50,9 +50,11 @@
 //! 6. **An error changes nothing.** Everything is checked, and the new state is complete, before it
 //!    replaces the old.
 //! 7. **No drive is raised blind.** The gain common to all drives also reaches one whose controls
-//!    give no reading, and nothing would show what it does there. A common rise is therefore
-//!    applied to each drive in the proportion that its effect on the specified controls is read;
-//!    with every control read that is all of it. A common fall is applied whole.
+//!    give no reading, and nothing would show what it does there. A drive of whose effect on the
+//!    specified controls less than [`ENOUGH_READ`] is read is therefore given only a part of a
+//!    common rise, down to none where nothing is read. The other drives get all of it: with one
+//!    dead sensor among several they rise together, and the control without a reading comes to
+//!    its reference with the rest. A common fall is applied whole.
 //! 8. **The same steps everywhere.** Logarithms, exponentials, sines and cosines are from
 //!    [`crate::detmath`], and no random numbers are used.
 
@@ -107,6 +109,11 @@ const MODEL_ALLOWANCE_DB: f64 = 6.0;
 /// The least number of lines on each side for a comparison at a resonance. With three, a peak up
 /// to three lines wide is still a minority of the seven.
 const FEWEST_BESIDE: usize = 3;
+
+/// The part of a drive's effect, in squared sensitivities, that must be read for it to rise with the
+/// others. A tenth is a drive that moves the levels read about a third as much as all the levels it
+/// moves. Under that a rise would mostly land where no sensor shows it.
+const ENOUGH_READ: f64 = 0.1;
 
 /// How often a correction over the change limit is shortened by its ratio before it is halved. The
 /// ratio settles in two or three on ordinary lines.
@@ -850,7 +857,8 @@ fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line
             }
         })
         .collect();
-    // How much of what each drive does to the specified controls is done to those that are read.
+    // How far each drive may rise with the others, by how much of what it does to the specified
+    // controls is done to those that are read.
     let seen: Vec<f64> = (0..nd)
         .map(|i| {
             let (mut read, mut all) = (0.0, 0.0);
@@ -862,7 +870,7 @@ fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line
                 }
             }
             if all > 0.0 {
-                read / all
+                (read / all / ENOUGH_READ).min(1.0)
             } else {
                 0.0
             }
@@ -965,18 +973,18 @@ fn running_median(v: &[f64], half: &[usize]) -> Vec<f64> {
     let find = |sorted: &[f64], x: &f64| match sorted.binary_search_by(|y| y.total_cmp(x)) {
         Ok(at) | Err(at) => at,
     };
-    let (mut from, mut to) = (0, 0);
+    let (mut gone, mut read) = (0, 0);
     half.iter()
         .enumerate()
         .map(|(i, &h)| {
-            while to <= i + h {
-                let at = find(&sorted, &v[to]);
-                sorted.insert(at, v[to]);
-                to += 1;
+            while read <= i + h {
+                let at = find(&sorted, &v[read]);
+                sorted.insert(at, v[read]);
+                read += 1;
             }
-            while from < i - h {
-                sorted.remove(find(&sorted, &v[from]));
-                from += 1;
+            while gone < i - h {
+                sorted.remove(find(&sorted, &v[gone]));
+                gone += 1;
             }
             // Always an odd number of values.
             sorted[h]
@@ -1538,8 +1546,8 @@ fn params() -> Vec<ParamDecl> {
         number(
             "phase_step_deg",
             "Largest phase change per loop",
-            "The most any drive's phase may turn on a line in one loop. A correction over it is \
-             shortened as a whole, its gains included.",
+            "Limits how far one loop can turn a drive on a line. When a drive would turn further, \
+             the line's whole correction is scaled down, gains too.",
             "deg",
             (0.1, 90.0, 1.0, d.phase_step_deg),
         ),
