@@ -132,16 +132,16 @@
 		{@const c = p.changedFile}
 		<div class="notice" role="alert" data-testid="notice-changed-file">
 			<strong>Not saved.</strong>
-			<span>{refusal(c.words)}</span>
+			<span>{refusal(c.words)}{#if c.there}{@const waits = app.projectTests.waitsAt(c.path)}{#if waits}{' '}{waits}{/if}{/if}</span>
 			<span class="acts">
 				<button class="btn sm" onclick={() => { p.changedFile = null; void p.fileAct('save-as'); }}>Save As</button>
 				{#if c.without}
-					<button class="btn sm" onclick={() => void p.save(c.path, false, true)}>Save Without It</button>
+					<button class="btn sm" onclick={() => void p.saveOver()}>Save Without It</button>
 				{:else if c.there}
-					<button class="btn sm" onclick={() => void p.save(c.path)}>Save Over It</button>
+					<button class="btn sm" onclick={() => void p.saveOver()}>Save Over It</button>
 				{:else}
 					<button class="btn sm" onclick={() => { p.changedFile = null; void p.open(c.path); }}>Open Again</button>
-					<button class="btn sm" onclick={() => void p.save(undefined, true)}>Save Over It</button>
+					<button class="btn sm" onclick={() => void p.saveOver()}>Save Over It</button>
 				{/if}
 				<button class="btn ghost sm" onclick={() => (p.changedFile = null)}>Cancel</button>
 			</span>

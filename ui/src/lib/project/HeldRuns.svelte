@@ -34,14 +34,14 @@
 		const by = new Map<string, { of: WaitingRun | WaitingSetup; runs: WaitingRun[]; setups: WaitingSetup[] }>();
 		const group = (of: WaitingRun | WaitingSetup) => {
 			const { id, idNew, file, opened } = of.home!;
-			const key = (idNew ? null : id) ?? file ?? opened;
+			const key = `${(!idNew && id) || ''}|${file ?? opened}`;
 			const g = by.get(key) ?? { of, runs: [], setups: [] };
 			by.set(key, g);
 			return g;
 		};
 		for (const s of tests.heldSetups) if (tests.isAway(s)) group(s).setups.push(s);
 		for (const r of held) if (tests.isAway(r)) group(r).runs.push(r);
-		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, why: tests.isOpenFile(of.home!) ? tests.whyAway(of) : null, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
+		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, why: tests.whyAway(of), ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
 	});
 	const called = (s: WaitingSetup) => (s.series === undefined ? `${moduleTitle(s.module)} setup` : `Test series ${s.series}`);
 	async function addAll(setups: WaitingSetup[], runs: WaitingRun[]) {

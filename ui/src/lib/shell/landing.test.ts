@@ -74,6 +74,13 @@ describe('when the window opens on the landing page', () => {
 		app.go('acquire');
 		expect(app.landing.shown).toBe(false);
 	});
+
+	it('has Start Without a Name before what waits, however much that is', () => {
+		const { app, page } = opened();
+		app.projectTests.waiting = [{ folder: '/data/run-1', screen: 'random', module: 'random', test: null, home: { opened: 'x', id: 'x', file: '/Projects/Other.hforge', title: 'Other' }, page: '', at: '', state: 'waiting' }];
+		const html = page();
+		expect(html.indexOf('data-testid="run-held"')).toBeGreaterThan(html.indexOf('data-testid="landing-unnamed"'));
+	});
 });
 
 describe('the landing page', () => {

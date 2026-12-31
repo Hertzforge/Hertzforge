@@ -96,7 +96,7 @@ describe('the tree of a project with tests', () => {
 		const { file, title } = app.project.summary!;
 		const run = { folder: '/data/a run', screen: 'random' as const, module: 'random' as const, test: null, home: { opened: 'x', id: 'x', file, title }, page: '', at: '', state: 'waiting' as const };
 		app.projectTests.waiting = [run];
-		expect(said(drawn(app))).toMatch(/1 run made in Bracket Qual waits for it\. a run The file of that name holds another project now\. Open Bracket Qual under the name it has\. Add to This Project Leave Out/);
+		expect(said(drawn(app))).toMatch(/1 run made in Bracket Qual waits for it\. a run Bracket Qual\.hforge holds another project now\. If Bracket Qual has another name by now, open it under that\. If not, what waits can be added to the project that is open, or left out\. Add to This Project Leave Out/);
 		app.projectTests.waiting = [{ ...run, home: { ...run.home, idNew: true } }];
 		expect(said(drawn(app))).toMatch(/Bracket Qual is from before projects could be told apart\. Add to This Project if this is the one\. Add to This Project Leave Out/);
 	});

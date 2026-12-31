@@ -2224,8 +2224,8 @@ export class ProjectState {
 	recovery = $state.raw<Recovery[]>([]);
 	/** The copies a person put off answering, by id, until the page is opened again. */
 	putOff = $state.raw<string[]>([]);
-	/** A save refused because the file changed under the project, or (`without`) because its format does not hold all the project does: its ways on. */
-	changedFile = $state.raw<{ path: string; words: string; without?: boolean; there?: boolean } | null>(null);
+	/** A save refused because the file changed under the project, because (`without`) its format does not hold all the project does, or because another file is `there`: its ways on. `seen` is that file as it was then. */
+	changedFile = $state.raw<{ path: string; words: string; without?: boolean; there?: boolean; ask?: boolean; seen?: string } | null>(null);
 	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
 	form = $state<'new' | 'details' | 'name' | null>(null);
 	/** Why the form was refused, said in it. */
@@ -2612,17 +2612,30 @@ export class ProjectState {
 		resolve?.(value);
 	}
 
-	/** Save to the project's file, or to `path`; `over` a file another window changed since, or `without` what its format does not hold, once the person says so. `ask` for a `path` no dialog of the system has asked about: a file that is there is not written over unasked. */
-	async save(path?: string, over = false, without = false, ask = false): Promise<boolean> {
+	/**
+	 * Save to the project's file, or to `path`; `over` a file another window changed since, or `without`
+	 * what its format does not hold, once the person says so. `ask` for a `path` no dialog of the system
+	 * has asked about: a file that is there is not written over unasked. `seen` is that file as it was
+	 * when a person was asked: changed since, it is asked about again.
+	 */
+	async save(path?: string, over = false, without = false, ask = false, seen?: string): Promise<boolean> {
 		this.changedFile = null;
-		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}) }, false);
-		if (ok) this.remember(this.app.units.name ?? undefined);
-		else if (this.refusal && ['file_changed', 'format_leaves_out', 'file_exists'].includes(String(this.refusal.reason))) {
-			const { reason } = this.refusal;
-			this.changedFile = { path: String(this.refusal.detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}) };
+		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}), ...(seen ? { seen } : {}) }, false);
+		if (ok) {
+			this.remember(this.app.units.name ?? undefined);
+			if (path && this.summary?.file) this.app.projectTests?.savedOver(this.summary.file);
+		} else if (this.refusal && ['file_changed', 'format_leaves_out', 'file_exists'].includes(String(this.refusal.reason))) {
+			const { reason, detail } = this.refusal;
+			const now = typeof detail?.seen === 'string' ? detail.seen : seen;
+			this.changedFile = { path: String(detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}), ...(ask ? { ask } : {}), ...(now ? { seen: now } : {}) };
 			this.error = null;
 		}
 		return ok;
+	}
+	/** Yes to what `changedFile` asks: saved there all the same, over the file as it was when that was asked. */
+	async saveOver(): Promise<boolean> {
+		const c = this.changedFile;
+		return !!c && this.save(c.path, !c.without && !c.there, c.without, c.ask, c.seen);
 	}
 
 	/** The open project's file goes to the head of the recent ones. */

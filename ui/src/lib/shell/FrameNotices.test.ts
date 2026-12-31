@@ -5,7 +5,7 @@ import Dismiss from '$lib/shell/Dismiss.svelte';
 import { keptAt, sameWork } from '$lib/shell/notices';
 import { PANES, panes, STRIP, WORK_LEAST } from '$lib/shell/pane/panes.svelte';
 
-const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string; logFills?: boolean }) =>
+const text = (over: { analysis?: object; project?: object; projectTests?: object; person?: object; workspace?: string; logFills?: boolean }) =>
 	render(FrameNotices, {
 		props: {
 			app: {
@@ -13,6 +13,7 @@ const text = (over: { analysis?: object; project?: object; person?: object; work
 				logFills: over.logFills ?? false,
 				analysis: { isOpen: true, status: 'open', opens: 1, attempts: 1, retryInMs: 0, ...over.analysis },
 				project: { summary: { title: 'Survey' }, busy: null, error: null, asking: null, lost: null, kept: null, recovery: [], changedFile: null, ...over.project },
+				projectTests: { waitsAt: () => null, ...over.projectTests },
 				person: { asked: true, changing: false, name: 'Sam', ...over.person }
 			} as never
 		}
@@ -151,6 +152,9 @@ describe('what the frame says', () => {
 
 	it('asks before a save takes the place of another file', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: '/d already has a file named s.hforge', there: true } } })).toMatch(/named s\.hforge\. Save As Save Over It Cancel/);
+		// and says what waits for the project in it
+		const waitsAt = (path: string) => `1 run waits for the project in ${path}.`;
+		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: 'It is there', there: true } }, projectTests: { waitsAt } })).toMatch(/It is there\. 1 run waits for the project in \/d\/s\.hforge\. Save As/);
 	});
 
 	it('gives the ways on where the format does not hold all of the project', () => {

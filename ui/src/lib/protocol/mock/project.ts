@@ -104,6 +104,8 @@ const words = (params: Record<string, unknown>, key: string): string => (typeof 
 export class MockProject {
 	open: ProjectSummary | null = null;
 	private readonly files = new Map<string, Stored>();
+	/** Folders that cannot be read, as on a drive that is not connected. */
+	readonly away = new Set<string>();
 	private units = SYSTEMS[0];
 	/** Work kept from a session that ended without a save, until it is restored or let go. */
 	private kept: { id: string; title: string; file: string; at: string; said: string }[] = [];
@@ -142,9 +144,16 @@ export class MockProject {
 		return this.put({ ...this.now, ...over, modified: true }).project;
 	}
 
+	/** The file was renamed, moved or deleted: it is not there, and its folder can be read. */
+	private gone(path: string): boolean {
+		return !this.files.has(path) && !this.away.has(path.slice(0, path.lastIndexOf('/')));
+	}
+
+	/** Written to another file than its own it is a project of its own, where the old one stays behind. */
 	private write(path: string, project: ProjectSummary): ProjectSummary {
 		const file = withSuffix(path);
-		const saved = { ...project, file, units: this.units, modified: false, id_new: false };
+		const apart = project.file !== null && project.file !== file && !this.gone(project.file);
+		const saved = { ...project, ...(apart ? { id: identity() } : {}), file, units: this.units, modified: false, id_new: false };
 		this.files.set(file, { project: structuredClone(saved), changed_unix: Date.now() / 1000 });
 		return saved;
 	}
@@ -184,7 +193,11 @@ export class MockProject {
 	}
 
 	private meant(params: Record<string, unknown>, said: string): void {
-		if ((params.opened !== undefined && params.opened !== this.now.opened) || (params.id !== undefined && params.id !== this.now.id)) throw new MockError('refused', `${said} than the one open`, 'other_project');
+		const { opened, id, id_new, file, tests = [] } = this.now;
+		const home = params.home as { opened: string; id?: string; id_new?: boolean; file?: string | null } | undefined;
+		const isPath = !!home?.file && home.file === file;
+		const isHome = !home || home.opened === opened || (home.id === id ? isPath || (!!home.file && this.gone(home.file)) : isPath && !!(home.id_new || id_new) && tests.some((t) => t.id === params.test));
+		if ((params.opened !== undefined && params.opened !== opened) || !isHome) throw new MockError('refused', `${said} than the one open`, 'other_project');
 	}
 
 	private applySetup(params: Record<string, unknown>) {
@@ -242,9 +255,9 @@ export class MockProject {
 
 	describe(path: string): DescribedFile {
 		const held = this.files.get(path);
-		if (!held) return { path, exists: false, title: null, changed_unix: null, size: null, tests: null, runs: null, problem: 'The file is not there.' };
+		if (!held) return { path, exists: false, gone: this.gone(path), title: null, id: null, changed_unix: null, size: null, tests: null, runs: null, problem: 'The file is not there.' };
 		const { tests = [], runs = [] } = held.project;
-		return { path, exists: true, title: held.project.title, changed_unix: held.changed_unix, size: 1_000_000, tests: tests.length, runs: runs.length + tests.reduce((n, t) => n + t.runs.length, 0), problem: '' };
+		return { path, exists: true, gone: false, title: held.project.title, id: held.project.id ?? null, changed_unix: held.changed_unix, size: 1_000_000, tests: tests.length, runs: runs.length + tests.reduce((n, t) => n + t.runs.length, 0), problem: '' };
 	}
 
 	readonly methods: Record<string, MockMethod> = {
@@ -281,9 +294,11 @@ export class MockProject {
 			const path = words(params, 'path') || this.now.file;
 			if (!path) throw new MockError('bad_request', 'The project has no file yet: give the path to save it at');
 			const file = withSuffix(path);
-			if (params.ask_replace === true && file !== this.now.file && this.files.has(file)) {
+			const seen = `seen-${this.files.get(file)?.changed_unix}`;
+			if (params.ask_replace === true && file !== this.now.file && this.files.has(file) && params.seen !== seen) {
 				const cut = file.lastIndexOf('/');
-				throw new MockError('refused', `${file.slice(0, cut)} already has a file named ${file.slice(cut + 1)}. Saving over it replaces what it holds`, 'file_exists', { path: file, choices: ['save_as', 'replace'] });
+				const [folder, name] = [file.slice(0, cut), file.slice(cut + 1)];
+				throw new MockError('refused', params.seen === undefined ? `${folder} already has a file named ${name}. Saving over it replaces what it holds` : `${name} in ${folder} was changed after the question about it, so nothing was written. Saving over it replaces what it holds now`, 'file_exists', { path: file, choices: ['save_as', 'replace'], seen });
 			}
 			const { project } = this.put(this.write(path, this.now));
 			return { path: project.file, project };

@@ -7,8 +7,11 @@
  *   service has taken them. Nothing here is waited for: a save that failed is said, and the setup is
  *   applied all the same.
  * - A run belongs to the project that was open in the window that started it, for good: by which
- *   opening of a project that is (`ProjectSummary.opened`), and by the project's own id, which its
- *   file keeps under any name. A path alone says nothing: another file may be there now. It is noted from its
+ *   opening of a project that is (`ProjectSummary.opened`), and by the project's own id and its file
+ *   together. A path alone says nothing, since another file may be there now, and neither does an id,
+ *   since a copy made on the disk has the same: it is enough only where the file was renamed or moved.
+ *   Saved under another name the project is another one, and what is done from then on is that one's.
+ *   The service refuses by the same rule. A run is noted from its
  *   start, in a list every window of this browser reads, and added when it has ended
  *   (`project.add_run`): by the window that started it while that one has the project open, and else
  *   by another that has. No other project gets it unless a person says so there (`again`), and
@@ -22,11 +25,11 @@ import { MODULE_TITLES, SETUP_MODULES, type SavedSetupEntry, type SetupModule, t
 import { hostFor } from '$lib/acquire/setupFiles/setupHosts';
 import { setupFilesOf } from '$lib/acquire/setupFiles/setupFilesOf';
 import { screenOf } from '$lib/acquire/setupFiles/testFrom.svelte';
-import { confirmFirst } from '$lib/project/files';
+import { baseName, confirmFirst } from '$lib/project/files';
 import { projectName } from '$lib/project/names';
 import { runLabel } from '$lib/project/testTree';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { PROTOCOL, type AddedRun, type ProjectRun, type ProjectSummary, type ProjectTest } from '$lib/protocol/types';
+import { PROTOCOL, type AddedRun, type DescribedFile, type ProjectRun, type ProjectSummary, type ProjectTest } from '$lib/protocol/types';
 import { setRunInProject, type RunInProject, type RunTold as Told } from '$lib/acquire/runInProject.svelte';
 import { SharedList } from './sharedList.svelte';
 import type { AppState } from './state.svelte';
@@ -43,6 +46,11 @@ const SETUPS = 'hertzforge.setups.waiting.v1';
 const PLACES = 'hertzforge.tests.places.v1';
 const WAITING = 'hertzforge.runs.waiting.v1';
 const SAVED = 'hertzforge.tests.saved.v1';
+const WENT = 'hertzforge.runs.went.v1';
+/** As many runs as it is kept of where they went. */
+const WENT_KEPT = 30;
+/** How long what the files of other projects hold is taken as it was last told. */
+const FILES_MS = 15_000;
 /** As many tests as are remembered by what was last saved in them. */
 const REMEMBERED = 60;
 /** How long a run's folder is given to be finished before the run is added as it is, and how often it is asked for. */
@@ -64,6 +72,8 @@ interface Home {
 	idNew?: boolean;
 	file: string | null;
 	title: string;
+	/** Another project was saved over its file here. */
+	lost?: boolean;
 }
 type Homed = Pick<WaitingRun, 'home' | 'test'>;
 
@@ -89,8 +99,22 @@ export interface WaitingRun {
 	since?: number;
 }
 
-/** What a page tells of the project it has open, for the others to know it by. */
-const keyOfHome = (home: Home): string => home.id ?? home.opened;
+/** Where a run went that was added, for every window that shows it. */
+interface Went {
+	folder: string;
+	/** The test and the project it is in, and what of it stayed in its folder. */
+	said: string;
+	left: string;
+	page: string;
+	opened: string;
+	/** The project it is in was not saved since. */
+	unsaved: boolean;
+}
+
+/** What a page tells of the project it has open, for the others to know it by: a copy of its file is not it. */
+const keyOfHome = ({ id, idNew, opened, file }: Home): string => `${(!idNew && id) || ''}|${file ?? opened}`;
+/** The last `n` parts of a path. */
+const endOf = (path: string, n: number): string => path.split(/[\\/]/).slice(-n).join('/');
 
 /** The pages of this browser that are open, by the locks each holds, `page` and `page/project`; null where the browser does not say. */
 async function pagesOpen(): Promise<string[] | null> {
@@ -189,8 +213,9 @@ export class ProjectTests implements RunInProject {
 	private saved = $state.raw<Record<string, string>>({});
 	/** Why the last save of each module's setup was refused. */
 	private refused = $state.raw<Partial<Record<TestModule, Told>>>({});
-	/** Where a run went, by its folder. */
-	private added = $state.raw<Record<string, string>>({});
+	/** What the files that something waits for are now, by path, and when each was last asked for. */
+	private files = $state.raw<Record<string, DescribedFile>>({});
+	readonly asked = new Map<string, number>();
 	/** The folder being added now. */
 	adding = $state<string | null>(null);
 	/** A setup of the project a screen was opened for, until its setup bar has taken it up. */
@@ -218,6 +243,7 @@ export class ProjectTests implements RunInProject {
 	private last: Promise<unknown> = Promise.resolve();
 	private readonly runsOwed: SharedList<WaitingRun>;
 	private readonly setupsOwed: SharedList<WaitingSetup>;
+	private readonly went: SharedList<Went>;
 	private applies = 0;
 
 	constructor(
@@ -236,6 +262,7 @@ export class ProjectTests implements RunInProject {
 		this.saved = this.read<Record<string, string>>(SAVED, {});
 		this.runsOwed = new SharedList<WaitingRun>(this.storage, WAITING, (r) => r.folder, (r) => typeof r.folder === 'string' && typeof r.at === 'string', options.locks);
 		this.setupsOwed = new SharedList<WaitingSetup>(this.storage, SETUPS, (s) => s.id, (s) => typeof s.id === 'string' && (typeof s.series === 'string' || !!s.setup), options.locks);
+		this.went = new SharedList<Went>(this.storage, WENT, (w) => w.folder, (w) => typeof w.folder === 'string' && typeof w.said === 'string', options.locks);
 		setRunInProject(this);
 	}
 
@@ -258,10 +285,10 @@ export class ProjectTests implements RunInProject {
 	watch(): void {
 		if (!this.storage || typeof window === 'undefined') return;
 		window.addEventListener('storage', (e) => {
-			for (const list of [this.runsOwed, this.setupsOwed]) if (e.key === list.key) list.sync();
+			for (const list of [this.runsOwed, this.setupsOwed, this.went]) if (e.key === list.key) list.sync();
 		});
 		window.addEventListener('pagehide', () => {
-			for (const list of [this.runsOwed, this.setupsOwed]) list.flush();
+			for (const list of [this.runsOwed, this.setupsOwed, this.went]) list.flush();
 		});
 		void globalThis.navigator?.locks?.request(LOCK + this.page, () => new Promise<void>(() => {})).catch(() => {});
 		void this.look();
@@ -311,7 +338,7 @@ export class ProjectTests implements RunInProject {
 	/** Which test a screen works in, and whether what it shows is saved there: a line of its setup bar and its Run card. */
 	line(module: TestModule): string {
 		const test = this.at(module);
-		const project = this.summary ? projectName(this.summary.title, this.summary.file) : null;
+		const project = this.summary && this.named(this.summary);
 		if (!test) return module === 'series' ? 'In no test of the project yet. Loading a series makes one.' : 'In no test of the project yet. Apply Setup makes one.';
 		const where = !project || project === 'Project' ? 'the project' : project;
 		if (module === 'series') return `${test.name}, in ${where}`;
@@ -437,7 +464,7 @@ export class ProjectTests implements RunInProject {
 		// the test it was applied in, while the project has it, and else one of its own
 		const test = this.all.find((t) => t.id === owed.test && t.module === module)?.id;
 		try {
-			const res = await this.app.analysis.request<{ test: string; setup: string; table: string | null; project: ProjectSummary }>('project.apply_setup', { ...(test ? { test } : {}), setup, ...(channels?.length ? { channels, environments } : {}), ...this.openedNow });
+			const res = await this.app.analysis.request<{ test: string; setup: string; table: string | null; project: ProjectSummary }>('project.apply_setup', { ...(test ? { test } : {}), setup, ...(channels?.length ? { channels, environments } : {}), ...this.openedNow, ...this.homeOf(owed) });
 			this.done(owed);
 			this.app.project.apply(res.project, false);
 			// one applied on the same screen while this was sent is in the test this made
@@ -468,7 +495,7 @@ export class ProjectTests implements RunInProject {
 		const name = owed.series!;
 		const here = this.all.find((t) => t.module === 'series' && t.name === name);
 		try {
-			const id = here?.id ?? (await this.make('series', name));
+			const id = here?.id ?? (await this.make('series', name, { ...this.openedNow, ...this.homeOf(owed) }));
 			if (owed.page === this.page) this.place('series', id);
 			this.done(owed);
 			this.tellSetup('series', null);
@@ -509,6 +536,7 @@ export class ProjectTests implements RunInProject {
 		const key = now && keyOfHome(now);
 		if (this.storage && key !== this.toldKey) this.tell((this.toldKey = key));
 		if (now) this.setupsOwed.change((all) => all.map((s) => this.homed(s, now)));
+		if (this.summary && !this.summary.modified) this.went.change((all) => all.map((w) => (w.unsaved && w.opened === now?.opened ? { ...w, unsaved: false } : w)));
 		this.runsOwed.change((all) => {
 			let next = now ? all.map((r) => this.followed(r, now)) : all;
 			for (const [screen, store] of Object.entries(this.app.runs) as [TestTypeId, RunSeen][]) {
@@ -559,12 +587,14 @@ export class ProjectTests implements RunInProject {
 		return test === r.test ? r : { ...r, test };
 	}
 	/**
-	 * The project open now is the one this was done in: that opening of it, or by the id the project has.
+	 * The project open now is the one this was done in: that opening of it, or the file with its id. The
+	 * id in another file is enough only where its own was renamed or moved, since a copy has it too.
 	 * A file from before ids is it by its path only where it holds the test this was done in.
 	 */
 	private isOpenAs({ home, test }: Homed, now: Home): boolean {
 		if (!home) return false;
-		if ((home.opened !== '' && home.opened === now.opened) || (home.id !== undefined && home.id === now.id)) return true;
+		if (home.opened !== '' && home.opened === now.opened) return true;
+		if (home.id !== undefined && home.id === now.id) return home.file !== null && (home.file === now.file || !!this.files[home.file]?.gone);
 		return this.isUntold(home, now) && test !== null && this.all.some((t) => t.id === test);
 	}
 	/** The file at the same path is open, and one of the two openings had no id in it to tell the projects apart by. */
@@ -582,6 +612,7 @@ export class ProjectTests implements RunInProject {
 	/** Where it was done, and why that is not the project open now. */
 	private elsewhere(home: Home): string {
 		const name = this.homeSaid({ home });
+		if (home.lost && !this.isOpenFile(home)) return `${name}, whose file was saved over with another project`;
 		if (!this.isOpenFile(home)) return `${name}, which is not the project open now, and waits for it`;
 		return this.isUntold(home, this.home!) ? `${name}, whose file is from before projects could be told apart, so it is not known whether this is the one` : `${name}, and the file of that name holds another project now`;
 	}
@@ -599,7 +630,10 @@ export class ProjectTests implements RunInProject {
 	}
 	/** The page that adds it: the one that started it while that has its home open, and else the first that has. */
 	private adder({ page, home }: Pick<WaitingRun, 'page' | 'home'>): string | null {
-		const tail = `/${home ? keyOfHome(home) : ''}`;
+		// a file that has another name now is told by that one
+		const now = this.home;
+		const its = home && now && home.id === now.id && this.files[home.file ?? '']?.gone ? now : home;
+		const tail = `/${its ? keyOfHome(its) : ''}`;
 		const having = (this.there ?? []).flatMap((each) => (each.endsWith(tail) ? [each.slice(0, -tail.length)] : [])).sort();
 		return having.includes(page) ? page : (having[0] ?? null);
 	}
@@ -616,6 +650,45 @@ export class ProjectTests implements RunInProject {
 		if (![...this.waiting, ...this.setups].some((r) => r.page !== this.page)) return;
 		const there = (await this.pages()) ?? [];
 		if (there.join() !== this.there?.join()) this.there = there;
+	}
+	/** Ask what the files of the other projects that something waits for are now: one that may be the project open now under another name each time, and the rest every little while. */
+	private async askFiles(): Promise<void> {
+		const now = this.home;
+		if (!this.app.analysis.isOpen) return;
+		const homes = [...this.waiting, ...this.setups].flatMap(({ home }) => (home?.file && home.opened !== now?.opened && !(home.id === now?.id && home.file === now?.file) ? [home] : []));
+		const paths = [...new Set(homes.filter((h) => h.id === now?.id || Date.now() - (this.asked.get(h.file!) ?? 0) > FILES_MS).map((h) => h.file!))].slice(0, 100);
+		if (!paths.length) return;
+		try {
+			const { files } = await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths });
+			for (const path of paths) this.asked.set(path, Date.now());
+			const next = { ...this.files, ...Object.fromEntries((files ?? []).map((f) => [f.path, f])) };
+			if (JSON.stringify(next) !== JSON.stringify(this.files)) this.files = next;
+		} catch {
+			/* what was last told of them stands */
+		}
+	}
+	/** Whether the file holds the project it waits for, as far as is known; null where it is not. */
+	private isKept(home: Home): boolean | null {
+		const held = this.files[home.file ?? ''];
+		if (!held?.exists || !home.id) return null;
+		if (home.idNew) return held.id === null || null;
+		return held.id === null ? null : held.id === home.id;
+	}
+	/** The project was saved to `path`: one that was in that file until then, and that something waits for, is there no more. */
+	savedOver(path: string): void {
+		const lost = <T extends { home: Home | null }>(all: T[]): T[] => all.map((r) => (r.home?.file === path && r.home.opened !== this.summary?.opened && r.home.id !== this.summary?.id && this.isKept(r.home) ? { ...r, home: { ...r.home, lost: true } } : r));
+		this.runsOwed.change(lost);
+		this.setupsOwed.change(lost);
+		this.asked.delete(path);
+	}
+	/** What waits for the project in the file at `path`, for a person who is about to save over it, or null. */
+	waitsAt(path: string): string | null {
+		const its = <T extends Homed>(all: T[]): number => all.filter((r) => r.home?.file === path && this.isAway(r) && !r.home.lost && this.isKept(r.home) !== false).length;
+		const count = (n: number, what: string): string[] => (n ? [`${n} ${what}${n === 1 ? '' : 's'}`] : []);
+		const [setups, runs] = [its(this.setups), its(this.waiting)];
+		if (!setups && !runs) return null;
+		const one = setups + runs === 1;
+		return `${[...count(setups, 'setup'), ...count(runs, 'run')].join(' and ')} ${one ? 'waits' : 'wait'} for the project in that file. Saved over, it cannot be opened for ${one ? 'it' : 'them'} any more. ${one ? 'It stays' : 'They stay'} on the list, and can be added to another project.`;
 	}
 	/** A project was restored from the copy kept of the opening `was`: what ran in that one ran in it. */
 	restored(was: string | undefined): void {
@@ -634,14 +707,36 @@ export class ProjectTests implements RunInProject {
 	isAway(run: Homed): boolean {
 		return !!run.home && !this.inHome(run);
 	}
-	/** What of the file of its name that is open now is not the project it waits for. */
-	whyAway({ home }: Pick<WaitingRun, 'home'>): string {
-		return this.isUntold(home!, this.home!) ? `${this.homeSaid({ home })} is from before projects could be told apart. Add to This Project if this is the one.` : `The file of that name holds another project now. Open ${this.homeSaid({ home })} under the name it has.`;
+	/** Why its project is not to be opened by the file it had, or null where it is, or where that is not known. */
+	whyAway({ home }: Pick<WaitingRun, 'home'>): string | null {
+		if (!home?.file) return null;
+		const name = this.homeSaid({ home });
+		const isOpen = this.isOpenFile(home);
+		if (isOpen && this.isUntold(home, this.home!)) return `${name} is from before projects could be told apart. Add to This Project if this is the one.`;
+		const held = this.files[home.file];
+		const kept = this.isKept(home);
+		if (kept && !isOpen) return null;
+		const else_ = 'what waits can be added to the project that is open, or left out.';
+		if (home.lost) return `The file of ${name} was saved over with another project, so it cannot be opened. W${else_.slice(1)}`;
+		if (isOpen || kept === false) return `${baseName(home.file)} holds another project now. If ${name} has another name by now, open it under that. If not, ${else_}`;
+		if (held?.gone) return `${baseName(home.file)} was renamed, moved or deleted. Open it under the name it has now. If it has none, ${else_}`;
+		return held && !held.exists ? `Its folder cannot be read now, as on a drive that is not connected. Open ${name} once it can be.` : null;
 	}
 	/** What a run's project is called, in a line. */
 	homeSaid(run: Pick<WaitingRun, 'home'>): string {
-		const name = run.home ? projectName(run.home.title, run.home.file) : '';
+		const name = run.home ? this.named(run.home) : '';
 		return !name || name === 'Project' ? 'a project with no name' : name;
+	}
+	/** A project's name, with its file where that is called otherwise, or where another here has the same name. */
+	private named({ title, file }: { title: string; file: string | null }): string {
+		const name = projectName(title, file);
+		if (!file) return name;
+		const others = [this.summary, ...this.waiting.map((r) => r.home), ...this.setups.map((s) => s.home)].flatMap((h) => (h?.file && h.file !== file && projectName(h.title, h.file) === name ? [h.file] : []));
+		if (!others.length && baseName(file).replace(/\.[^.]+$/, '') === name) return name;
+		// files of one name are told apart by their folders
+		let parts = 1;
+		while (parts < file.length && others.some((each) => endOf(each, parts) === endOf(file, parts))) parts++;
+		return `${name} (${endOf(file, parts)})`;
 	}
 	/** What is said of a run in the list of them. */
 	runSaid(run: WaitingRun): string {
@@ -697,6 +792,7 @@ export class ProjectTests implements RunInProject {
 	settle(): Promise<void> {
 		return this.inTurn(async () => {
 			await this.askPages();
+			await this.askFiles();
 			for (const { id } of this.setupsOwed.sync()) {
 				const owed = this.setupsOwed.sync().find((s) => s.id === id);
 				if (!owed || !this.ready || !this.setupGoes(owed)) continue;
@@ -718,13 +814,14 @@ export class ProjectTests implements RunInProject {
 
 	/** Look the list over: a run whose window is gone, or has another project open, may be this one's to add, and one that was added before its folder was finished is added again once it is. */
 	async look(): Promise<void> {
-		for (const list of [this.runsOwed, this.setupsOwed]) list.retry();
+		for (const list of [this.runsOwed, this.setupsOwed, this.went]) list.retry();
 		const lasting = this.setupsOwed.all.map((s) => s.id);
 		if (lasting.join() !== this.lasting.join()) this.lasting = lasting;
 		if (this.looking || (!this.runsOwed.sync().length && !lasting.length)) return;
 		this.looking = true;
 		try {
 			await this.askPages();
+			await this.askFiles();
 			this.see();
 			// one whose folder is never finished is not watched for good, and one that is not in its home any more has nothing to be put right
 			for (const run of this.waiting) if (run.early && (Date.now() - (run.since ?? 0) > WATCHED_MS || (this.free && this.inHome(run) && !this.runIn(run.folder)))) this.dropped(run.folder);
@@ -778,11 +875,11 @@ export class ProjectTests implements RunInProject {
 			if (run.early && !whole) return;
 			const id = run.test ?? this.at(run.module)?.id;
 			const test = this.all.find((t) => t.id === id);
-			const res = await this.app.project.addRun(folder, { ...(test ? { test: test.id } : {}), ...this.openedNow });
+			const res = await this.app.project.addRun(folder, { ...(test ? { test: test.id } : {}), ...this.openedNow, ...this.homeOf(run) });
 			this.taken(folder, whole);
 			const module = this.all.find((t) => t.id === res.test)?.module;
 			if (module && isTestModule(module) && !this.at(module)) this.place(module, res.test);
-			this.added = { ...this.added, [folder]: this.addedSaid(res) };
+			this.wentTo(folder, res);
 			this.told();
 		} catch (err) {
 			// a service that went away meanwhile: the run waits for it
@@ -794,10 +891,14 @@ export class ProjectTests implements RunInProject {
 			this.adding = null;
 		}
 	}
-	/** The project a request is for, so that the service puts nothing into another. */
-	private get openedNow(): { opened?: string; id?: string } {
-		const { opened, id } = this.summary ?? {};
-		return { ...(opened ? { opened } : {}), ...(id ? { id } : {}) };
+	/** The opening of a project a request is for, so that the service puts nothing into another. */
+	private get openedNow(): { opened?: string } {
+		const { opened } = this.summary ?? {};
+		return opened ? { opened } : {};
+	}
+	/** The project something was done in, for the service to refuse it to another. */
+	private homeOf({ home }: Homed): { home?: { opened: string; id?: string; id_new?: boolean; file: string | null } } {
+		return home?.opened ? { home: { opened: home.opened, ...(home.id ? { id: home.id } : {}), ...(home.idNew ? { id_new: true } : {}), file: home.file } } : {};
 	}
 	/** The project has the run: the list keeps it only while its folder is not finished. */
 	private taken(folder: string, whole: boolean): void {
@@ -805,13 +906,18 @@ export class ProjectTests implements RunInProject {
 		else this.runsOwed.change((all) => all.map((r) => (r.folder === folder ? { ...r, state: 'waiting', early: true, since: r.since ?? Date.now(), page: this.page } : r)));
 	}
 
-	private addedSaid(res: AddedRun): string {
+	/** Note where a run went: the window that ran it says so, whichever added it. */
+	private wentTo(folder: string, res: AddedRun): void {
 		const test = this.all.find((t) => t.id === res.test);
 		const at = test?.runs.findIndex((r) => r.record === res.record) ?? -1;
 		const project = this.homeSaid({ home: this.home });
-		const where = test ? `${test.name}${at >= 0 ? ` as ${runLabel(test.runs[at], at + 1)}` : ''}, in ${project}` : project;
+		const said = test ? `${test.name}${at >= 0 ? ` as ${runLabel(test.runs[at], at + 1)}` : ''}, in ${project}` : project;
 		const left = res.left.length ? ' Its long time histories stay in the run folder; the project tree lists them, with Bring In.' : '';
-		return `Added to ${where}.${left}${this.summary?.modified ? ' The project is not saved yet.' : ''}`;
+		this.went.change((all) => [...all.filter((w) => !sameFolder(w.folder, folder)), { folder, said, left, page: this.page, opened: this.summary?.opened ?? '', unsaved: !!this.summary?.modified }].slice(-WENT_KEPT));
+	}
+	private wentSaid({ said, left, page, opened, unsaved }: Went): string {
+		const here = opened === (this.summary?.opened ?? '');
+		return `Added to ${said}${page === this.page ? '' : ', by another window'}.${left}${unsaved ? ` The project ${here ? '' : 'there '}is not saved yet.` : ''}`;
 	}
 
 	private dropped(folder: string): void {
@@ -835,10 +941,10 @@ export class ProjectTests implements RunInProject {
 		const why = run ? this.whyWaits(run) : null;
 		if (run && why) return { tone: 'warn', text: why, ...(this.ready && !this.app.tests.live && this.mayAdd(run) ? { again: { label: this.againSaid(run), act: () => void this.again(run.folder) } } : {}) };
 		if (run && !run.early && run.state !== 'live') return { tone: 'pass', text: this.runSaid(run) };
-		const text = Object.entries(this.added).find(([each]) => sameFolder(each, folder))?.[1];
+		const went = this.went.all.find((w) => sameFolder(w.folder, folder));
 		// only the control service that made it finishes a folder, while it still has the run
 		const late = run?.early ? ` ${this.app.control.isOpen && run.at === this.station ? NOT_FINISHED : NEVER_FINISHED}` : '';
-		return text ? { tone: 'pass', text: `${text}${late}` } : null;
+		return went ? { tone: 'pass', text: `${this.wentSaid(went)}${late}` } : null;
 	}
 
 	/** What `again` does with a run, in its button. */
@@ -863,9 +969,7 @@ export class ProjectTests implements RunInProject {
 	/** A run folder was deleted: nothing of it waits. */
 	forget(folder: string): void {
 		this.dropped(folder);
-		const added = { ...this.added };
-		delete added[folder];
-		this.added = added;
+		this.went.change((all) => all.filter((w) => !sameFolder(w.folder, folder)));
 	}
 
 	/** The project's own record of the run in `folder`. */
@@ -889,6 +993,7 @@ export class ProjectTests implements RunInProject {
 				const test = waits?.test ?? null;
 				const res = await this.app.project.addRun(folder, { ...(test && this.all.some((t) => t.id === test) ? { test } : {}), ...this.openedNow });
 				this.taken(folder, whole);
+				this.wentTo(folder, res);
 				this.told();
 				run = this.runs.find((r) => r.record === res.record) ?? null;
 			}

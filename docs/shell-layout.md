@@ -193,21 +193,28 @@ first, in the words `project.test_holds` gives.
 - **The setup row** says "changed since Run 4" when the setup was changed after the test's last run. Each
   run's own record holds the setup it ran.
 - **A run belongs to the project** that was open in the window that started it, for good. It is noted
-  from its start in a list in the browser's storage, so a reload or a closed window loses nothing. A save
-  under another name, a rename and a copy of the file keep it the same project, by an id its file holds
-  (`id` in the summary, [hforge-format.md](hforge-format.md)); `opened` says which opening of it is in
-  hand, and `project.add_run` refuses a run of another one. A path says nothing of its own: a new project
-  made where the file was does not get the run. A file from before projects had an id is taken for the
-  same one only where it holds the test the run was made in, and else the run waits and says so.
+  from its start in a list in the browser's storage, so a reload or a closed window loses nothing. Its
+  project is known by `opened`, which opening of it is in hand, or by the `id` its file holds and the path
+  together ([hforge-format.md](hforge-format.md)). Saved under another name the project is another one, with
+  an id of its own: the live run and what was done in that window go with it, and the file that stays
+  behind gets nothing of what is done after. A copy of the file made on the disk has the same id, so the
+  id alone is enough only where the file was renamed or moved, its folder readable. Where neither holds,
+  the run waits and Add to This Project is offered. `project.add_run` refuses by the same rule. A path says
+  nothing of its own either: a new project made where the file was does not get the run. A file from
+  before projects had an id is taken for the same one only where it holds the test the run was made in,
+  and else the run waits and says so.
 - **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
   from. Where that window is gone, or has another project open, one that has the run's project open adds
   it. What waits is listed until it has gone in, with who is to add it. The person stays on the
-  run screen, where a short line says which project it was added to, or why it was not. The project is then Unsaved, and is not
-  saved by itself.
+  run screen, where a short line says which project it was added to, or why it was not. It says so in the
+  window that ran it whichever window added it. The project is then Unsaved, and is not saved by itself.
 - **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
   its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open
   Alpha, Add to This Project and Leave Out. Add to This Project makes the open project the run's own.
   Nothing else moves a run to another project. Three of a kind are listed, and the rest are folded.
+  A project is named with its file where the two differ, or where another here has the same name. Open is
+  not offered where the file is gone, holds another project now or is on a drive that is not connected,
+  and the line says which. A save over a file that something waits for says so before it is done.
 - **A run made with no project open** is on the landing page, and goes to the project that is opened or
   made there next in that window.
 - **The list cannot be kept** where the browser's storage is full, and is made again where it was

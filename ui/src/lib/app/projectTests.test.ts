@@ -91,6 +91,20 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	const tick = () => tests.look();
 	return { app, tests, project, storage, asked, questions, runs, open, live, end, count, sent, close, tick, set: it_ };
 }
+const filesOf = (w: ReturnType<typeof window_>) => (w.project as unknown as { files: Map<string, { project: ProjectSummary; changed_unix: number }> }).files;
+/** A project request made as the page makes it, with what it answers open. */
+const ask = async (w: ReturnType<typeof window_>, method: string, params: object) => {
+	w.app.project.apply(((await w.project.methods[method](params as never, {} as never)) as { project: ProjectSummary }).project);
+	w.tests.see();
+};
+const JOB2 = '/Projects/Bracket/Job2.hforge';
+const COPY = '/Backup/Bracket Qual.hforge';
+/** The file at `from`, copied on the disk with all it holds; or, `moved`, given another name. */
+const copied = (w: ReturnType<typeof window_>, to = COPY, moved = false, from = QUAL) => {
+	const files = filesOf(w);
+	files.set(to, { ...structuredClone(files.get(from)!), project: { ...structuredClone(files.get(from)!.project), file: to } });
+	if (moved) files.delete(from);
+};
 const runsOf = (app: AppState, id: string) => app.project.summary!.tests!.find((t) => t.id === id)!.runs;
 
 beforeEach(() => vi.restoreAllMocks());
@@ -363,7 +377,6 @@ describe('a run belongs to the project that was open in the window that started 
 	});
 
 	/** The files of the service, as a person or another program changes them behind it. */
-	const filesOf = (w: ReturnType<typeof window_>) => (w.project as unknown as { files: Map<string, { project: ProjectSummary; changed_unix: number }> }).files;
 	const newAt = async (w: ReturnType<typeof window_>, title: string, path: string) => w.app.project.apply(((await w.project.methods['project.new']({ title, path }, {} as never)) as { project: ProjectSummary }).project);
 
 	it('and not to a new project made where its file was, which was given another name', async () => {
@@ -451,20 +464,110 @@ describe('a run belongs to the project that was open in the window that started 
 		expect([w.count('project.add_run'), ran(w.app), w.app.project.summary?.title]).toEqual([2, 1, 'Deck Survey']);
 	});
 
-	it('by whatever name it is saved and called meanwhile, and the file it was a copy of is that project too', async () => {
+	it('by whatever name it is saved and called meanwhile, and the file that stayed behind is another project', async () => {
 		const w = window_();
 		await w.open();
 		w.live();
-		const save = async (path: string) => w.app.project.apply(((await w.project.methods['project.save']({ path }, {} as never)) as { project: ProjectSummary }).project);
-		await save('/Projects/Bracket/Bracket Qual B.hforge');
-		w.app.project.apply(((await w.project.methods['project.retitle']({ title: 'Bracket B' }, {} as never)) as { project: ProjectSummary }).project);
-		w.tests.see();
-		await w.open(DECK);
-		await w.end();
-		expect([w.count('project.add_run'), heldBy(w)]).toEqual([0, [[FOLDER, 'Bracket B']]]);
+		await ask(w, 'project.save', { path: JOB2 });
+		await ask(w, 'project.retitle', { title: 'Bracket B' });
+		await ask(w, 'project.save', {});
 		await w.open();
+		await w.end();
+		await w.tick();
+		expect([w.count('project.add_run'), ran(w.app), heldBy(w)]).toEqual([0, 0, [[FOLDER, 'Bracket B']]]);
+		expect(w.tests.runLine(w.runs.random)?.again?.label).toBe('Add to This Project');
+		await w.open(JOB2);
 		await w.tests.settle();
 		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+	});
+
+	it('and one that waited for the first file stays with it when another opening is saved under another name', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		await w.project.methods['project.open']({ path: QUAL }, {} as never);
+		w.app.project.apply(((await w.project.methods['project.save']({ path: JOB2 }, {} as never)) as { project: ProjectSummary }).project);
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.waiting[0].home?.file]).toEqual([0, QUAL]);
+	});
+
+	it('and a copy of its file made on the disk waits for a person to say so, in its window or another', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const second = window_({ storage, page: 'two' });
+		copied(first);
+		copied(second);
+		await first.open();
+		first.live();
+		await second.open(COPY);
+		await first.open(DECK);
+		await first.end();
+		await second.tick();
+		expect([second.count('project.add_run'), heldBy(second)]).toEqual([0, [[FOLDER, 'Bracket Qual']]]);
+		await first.open(COPY);
+		await first.tick();
+		expect([first.count('project.add_run'), first.tests.due]).toEqual([0, false]);
+		// two of one name, in files of one name: the folder tells them apart
+		expect(first.tests.runLine(first.runs.random)).toMatchObject({ text: expect.stringMatching(/^It was made in Bracket Qual \(Bracket\/Bracket Qual\.hforge\), which is not the project open now/), again: { label: 'Add to This Project' } });
+		// the window with the copy does not stand in the way of the one with the file
+		await first.open(DECK);
+		const third = window_({ storage, page: 'zwei' });
+		await third.open();
+		await third.tick();
+		expect([second.count('project.add_run'), third.count('project.add_run'), ran(third.app)]).toEqual([0, 1, 1]);
+	});
+
+	it('and is found by its id alone where its file has another name, and not where its drive is away', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		copied(w, JOB2, true);
+		w.project.away.add('/Projects/Bracket');
+		await w.open(JOB2);
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.whyAway(w.tests.waiting[0])]).toEqual([0, expect.stringMatching(/^Its folder cannot be read now, as on a drive that is not connected\./)]);
+		w.project.away.clear();
+		await w.tick();
+		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+	});
+
+	it('and is added by one window where two have its renamed file open and its own has another', async () => {
+		const storage = shelf();
+		const [first, second, third] = ['one', 'two', 'three'].map((page) => window_({ storage, page }));
+		await first.open();
+		first.live();
+		await first.open(DECK);
+		await first.end();
+		for (const w of [second, third]) {
+			copied(w, JOB2, true);
+			await w.open(JOB2);
+		}
+		await Promise.all([second.tick(), third.tick()]);
+		await Promise.all([third.tick(), second.tick()]);
+		expect([second.count('project.add_run') + third.count('project.add_run'), first.count('project.add_run'), first.tests.waiting.length]).toEqual([1, 0, 1]);
+	});
+
+	it('and says where another window put it, in the window that ran it', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const second = window_({ storage, page: 'two' });
+		await first.open();
+		first.live();
+		await second.open();
+		await first.open(DECK);
+		await first.end();
+		await second.tick();
+		await first.tick();
+		expect([second.count('project.add_run'), first.tests.waiting]).toEqual([1, []]);
+		const said = 'Added to Random, X Axis as Run 4, in Bracket Qual, by another window.';
+		expect(first.tests.runLine(first.runs.random)).toEqual({ tone: 'pass', text: `${said} The project there is not saved yet.` });
+		await ask(second, 'project.save', {});
+		await first.tick();
+		expect(first.tests.runLine(first.runs.random)?.text).toBe(said);
 	});
 
 	it('though it was never saved: the copy the service kept of it is that project', async () => {
@@ -576,23 +679,41 @@ describe('a setup applied while the analysis service is away belongs to the proj
 
 	it('by whatever name it is called since, or as the copy the service kept of it, and the first one where none was open', async () => {
 		const w = window_();
-		const asked = async (method: string, params: object) => w.app.project.apply(((await w.project.methods[method](params as never, {} as never)) as { project: ProjectSummary }).project);
 		w.set.away = true;
 		w.tests.applied('random', { n: 1 }, 'a');
 		await w.tests.settle();
 		await w.open();
-		w.tests.see();
-		await asked('project.save', { path: '/Projects/Bracket/Bracket Qual B.hforge' });
-		await asked('project.retitle', { title: 'Bracket B' });
-		w.tests.see();
+		await ask(w, 'project.save', { path: JOB2 });
+		await ask(w, 'project.retitle', { title: 'Bracket B' });
 		w.set.away = false;
 		await w.open(DECK);
 		await w.tests.settle();
 		expect([w.count('project.apply_setup'), heldBy(w)]).toEqual([0, [['random', 'Bracket B']]]);
-		await asked('project.new', { title: 'Rig' });
+		await ask(w, 'project.new', { title: 'Rig' });
 		w.tests.restored(w.tests.setups[0].home!.opened);
 		await w.tests.settle();
 		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.opened === w.app.project.summary!.opened, heldBy(w)]).toEqual([1, true, []]);
+	});
+
+	it('and one applied after a save under another name leaves the project of the first file as it is', async () => {
+		const w = window_();
+		await w.open();
+		await ask(w, 'project.save', { path: JOB2 });
+		w.tests.place('random', 'mock-x');
+		expect(w.tests.line('random')).toBe('Random, X Axis, in Bracket Qual (Job2.hforge)');
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		await w.open();
+		await w.tick();
+		expect([w.count('project.apply_setup'), w.app.project.summary!.modified, w.tests.due]).toEqual([0, false, false]);
+		// both say Bracket Qual, so each is told by its file
+		expect(w.tests.homeSaid(w.tests.heldSetups[0])).toBe('Bracket Qual (Job2.hforge)');
+		expect(w.tests.line('random')).toMatch(/, in Bracket Qual \(Bracket Qual\.hforge\)/);
+		await w.open(JOB2);
+		await w.tests.settle();
+		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.test, heldBy(w)]).toEqual([1, 'mock-x', []]);
 	});
 
 	it('and is saved by the window that has that project open where its own has another', async () => {
@@ -667,10 +788,55 @@ describe('a save under a typed name that another file has', () => {
 		await w.open();
 		expect(await w.app.project.save(DECK, false, false, true)).toBe(false);
 		expect(w.sent('project.save')).toEqual({ path: DECK, ask_replace: true });
-		expect(w.app.project.changedFile).toEqual({ path: DECK, words: expect.stringMatching(/already has a file named .*\.hforge\. Saving over it replaces what it holds$/), there: true });
+		expect(w.app.project.changedFile).toEqual({ path: DECK, words: expect.stringMatching(/already has a file named .*\.hforge\. Saving over it replaces what it holds$/), there: true, ask: true, seen: expect.any(String) });
 		expect([w.app.project.error, w.app.project.summary!.file]).toEqual([null, QUAL]);
-		await w.app.project.save(DECK);
+		// the file changed as the question stood
+		const { seen } = w.app.project.changedFile!;
+		filesOf(w).get(DECK)!.changed_unix += 1;
+		expect(await w.app.project.saveOver()).toBe(false);
+		expect([w.sent('project.save'), w.app.project.summary!.file]).toEqual([{ path: DECK, ask_replace: true, seen }, QUAL]);
+		expect(w.app.project.changedFile).toMatchObject({ words: expect.stringMatching(/was changed after the question about it/), there: true });
+		expect(await w.app.project.saveOver()).toBe(true);
 		expect([w.app.project.changedFile, w.app.project.summary!.file]).toEqual([null, DECK]);
+	});
+
+	it('says that a run and a setup wait for the project in it, which is then not one to open', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		await w.open(DECK);
+		await w.end();
+		await w.tick();
+		expect([w.tests.whyAway(w.tests.waiting[0]), w.tests.waitsAt(DECK)]).toEqual([null, null]);
+		expect(w.tests.waitsAt(QUAL)).toBe('1 setup and 1 run wait for the project in that file. Saved over, it cannot be opened for them any more. They stay on the list, and can be added to another project.');
+		await w.app.project.save(QUAL, false, false, true);
+		await w.app.project.saveOver();
+		for (const go of [w.tick, () => w.open(DECK)]) {
+			await go();
+			expect(w.tests.whyAway(w.tests.waiting[0])).toBe('The file of Bracket Qual was saved over with another project, so it cannot be opened. What waits can be added to the project that is open, or left out.');
+		}
+		await w.tests.again(FOLDER);
+		expect(w.count('project.add_run')).toBe(1);
+	});
+
+	it('and a file that holds another project by other hands is not said to be the one to open', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		filesOf(w).get(QUAL)!.project.id = 'another';
+		w.tests.asked.clear();
+		await w.tick();
+		expect(w.tests.whyAway(w.tests.waiting[0])).toBe('Bracket Qual.hforge holds another project now. If Bracket Qual has another name by now, open it under that. If not, what waits can be added to the project that is open, or left out.');
+		filesOf(w).delete(QUAL);
+		w.tests.asked.clear();
+		await w.tick();
+		expect(w.tests.whyAway(w.tests.waiting[0])).toBe('Bracket Qual.hforge was renamed, moved or deleted. Open it under the name it has now. If it has none, what waits can be added to the project that is open, or left out.');
 	});
 });
 
@@ -688,7 +854,7 @@ describe('a run that ends', () => {
 		await w.end();
 		w.tests.see();
 		await w.tests.settle();
-		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened, id: w.app.project.summary!.id }]);
+		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened, home: { opened: w.app.project.summary!.opened, id: 'mock-bracket-qual', file: QUAL } }]);
 		expect(runsOf(w.app, 'mock-x')).toHaveLength(4);
 		expect([w.app.workspace, w.app.project.selection.objects, w.app.project.summary!.modified]).toEqual(['acquire', [], true]);
 		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4, in Bracket Qual. The project is not saved yet.' });
@@ -1056,7 +1222,7 @@ describe('a run that ends', () => {
 		after.app.project.apply(before.app.project.summary!);
 		expect(after.tests.due).toBe(true);
 		await after.tests.settle();
-		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: after.app.project.summary!.opened, id: after.app.project.summary!.id }, []]);
+		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: after.app.project.summary!.opened, home: { opened: after.app.project.summary!.opened, id: 'mock-bracket-qual', file: QUAL } }, []]);
 		// and the next page has nothing to do
 		expect(window_({ project, storage, page: 'four' }).tests.waiting).toEqual([]);
 	});

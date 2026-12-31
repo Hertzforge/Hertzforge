@@ -78,12 +78,11 @@
 		{/if}
 
 		{#if ready}<KeptWork {app} card />{/if}
-		<HeldRuns {app} landing />
-
 		<div class="plain">
 			<button class="btn ghost sm" data-testid="landing-unnamed" onclick={() => { p.closeForm(); app.landing.leave(); }}>Start Without a Name</button>
 			<span>Asks for a name at the first save or after the first run.</span>
 		</div>
+		<HeldRuns {app} landing />
 	</div>
 	{#if naming}
 		<div class="card" data-testid="landing-form" use:trapFocus={{ close: () => p.closeForm(), loose: true }}><ProjectForm {app} kind="new" /></div>
