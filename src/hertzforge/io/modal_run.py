@@ -56,7 +56,7 @@ its synthetic folders from the same table.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -669,6 +669,12 @@ def _measurement_hits(run: run_folder.RunFolder, lacked: list[str]
     return out
 
 
+class Unread(NamedTuple):
+    """A history whose samples were not read: how many there are."""
+
+    samples: int
+
+
 def _read_frames(stream: run_folder.Stream, spans: Sequence[tuple[int, int]]) -> np.ndarray:
     """(frames, length, channels) float32, each span as the file holds it."""
     width = len(stream.channels)
@@ -751,8 +757,8 @@ def _hit_words(hit: Mapping[str, Any], unit: str, dof: str | None = None) -> str
     return ', '.join(said)
 
 
-def frames(run: run_folder.RunFolder, table: Any,
-           lacked: list[str]) -> list[tuple[str, Any]]:
+def frames(run: run_folder.RunFolder, table: Any, lacked: list[str],
+           sizes: list[dict[str, int]] | None = None) -> list[tuple[str, Any]]:
     """Each measurement's accepted hits or frames as a `TimeHistory`, by
     name.
 
@@ -764,6 +770,10 @@ def frames(run: run_folder.RunFolder, table: Any,
         Its channel table as armed (`run_convert.channel_table_from_rows`).
     lacked : list of str
         What the run lacked, in words; appended to.
+    sizes : list of dict, optional
+        When given, no samples are read: the bytes each history takes of
+        which stream, as it is saved, are appended to it, and each history
+        is an `Unread`.
 
     Returns
     -------
@@ -837,19 +847,31 @@ def frames(run: run_folder.RunFolder, table: Any,
                     past += 1
         if not inside:
             continue
-        groups = [(stream, _read_frames(stream, inside))]
+        title = (f'Measurement {_measurement_said(m)} frames'
+                 + (f' (point {_point_said(point)})' if point is not None else '')
+                 + (f' ({standing[m]})' if m in standing else ''))
+        sources = [stream]
         drives = run.streams.get('drives')
         if drives is not None and all(s[0] + length <= drives.frames for s in inside):
-            groups.append((drives, _read_frames(drives, inside)))
+            sources.append(drives)
+        for source in sources:
+            for index in source.channels:
+                if index not in channels.row:
+                    raise run_folder.RunFolderError(
+                        f'the stream {source.name!r} names channel {index}, which the table '
+                        'does not')
+        if sizes is not None:
+            sizes.append({                      # each sample a double, and one time axis
+                source.name: 8 * length * (len(inside) * len(source.channels)
+                                           + (source is stream)) for source in sources})
+            out.append((title, Unread(length)))
+            continue
+        groups = [(source, _read_frames(source, inside)) for source in sources]
         rows, dofs, dims, units, roles, labels, comments = [], [], [], [], {}, [], []
         for source, values in groups:
             scale_dims = [_unit_scale(u) for u in source.units]
             offsets = _stream_offsets([u for _s, _d, u in scale_dims])
             for c, index in enumerate(source.channels):
-                if index not in channels.row:
-                    raise run_folder.RunFolderError(
-                        f'the stream {source.name!r} names channel {index}, which the table '
-                        'does not')
                 s, d, u = scale_dims[c]
                 dof = named.get(m, {}).get(index) or channels.planned(index, point)
                 role = ('monitor' if source.kind == 'drives'
@@ -881,9 +903,6 @@ def frames(run: run_folder.RunFolder, table: Any,
         history.source = run.source
         history.run_identity = identity
         history.averaging = Averaging.for_records(length, window=window)
-        title = (f'Measurement {_measurement_said(m)} frames'
-                 + (f' (point {_point_said(point)})' if point is not None else '')
-                 + (f' ({standing[m]})' if m in standing else ''))
         out.append((title, history))
     for name, count in cut.items():
         held = run.streams[name]

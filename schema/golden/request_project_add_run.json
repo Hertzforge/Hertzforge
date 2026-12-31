@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 33,
+ "method": "project.add_run",
+ "params": {
+  "path": "/Users/someone/tests/runs/r-0003",
+  "test": "3f2a9c1b7e04"
+ }
+}

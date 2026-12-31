@@ -245,8 +245,9 @@ def test_every_offer_is_taken_or_says_why_it_cannot_be(module):
 #: the requests that write a file and take no object of a project out in it: the project whole,
 #: with the derivations that say what is stale, a setup, a log, a table of settings
 NO_OBJECT = {
-    'project.save', 'project.save_setup', 'project.put_channel_table', 'runlog.new',
-    'runlog.open', 'runlog.close', 'runlog.write', 'runlog.export', 'runlog.accept_event',
+    'project.save', 'project.save_setup', 'project.apply_setup', 'project.put_channel_table',
+    'runlog.new', 'runlog.open', 'runlog.close', 'runlog.write', 'runlog.export',
+    'runlog.accept_event',
     'tables.save', 'drive.fix_ends', 'recipe.save',
     # from a plant file or a run's saved identification, both files
     'article_model.convert', 'article_model.simulate'}

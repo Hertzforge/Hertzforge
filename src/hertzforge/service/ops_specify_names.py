@@ -21,12 +21,13 @@ from hertzforge.core.wording import count_of
 from hertzforge.io import apart
 from hertzforge.units import UNKNOWN, dimension_of, normalize_unit
 
+from ..core.as_it_was import as_it_was
 from . import acting, bring_in
 from . import views as v
 from .descriptors import Operation, Param, Resolved
 from .ops_environment import ENVIRONMENT, EVENT, SOURCE, _edited
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
-from .whole_steps import all_whole, as_it_was
+from .whole_steps import all_whole
 
 SAME = 'project.same_channels'
 

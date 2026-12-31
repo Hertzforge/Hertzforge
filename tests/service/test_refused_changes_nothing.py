@@ -11,7 +11,14 @@ from dataclasses import replace
 import pytest
 from issue_checks import accept_no_check
 
-from hertzforge.service import agent_levels, fitting, projects, reports
+from hertzforge.service import (
+    agent_levels,
+    fitting,
+    project_files,
+    project_tests,
+    projects,
+    reports,
+)
 from hertzforge.service.protocol import refused
 from hertzforge.service.server import OPERATIONS, Service
 
@@ -27,6 +34,7 @@ WHO = [(None, 3), *(('helper', level) for level in LEVELS)]
 def held(project):
     """All a project holds, and what it says of itself."""
     return {**st.held(project), 'journal': list(project.journal), 'name': project.name,
+            'details': dict(project.details), 'tests': project.tests,
             'aliases': {name: dict(obj.aliases) for name, obj in project.items()
                         if hasattr(obj, 'aliases')}}
 
@@ -96,6 +104,7 @@ def test_an_operation_refused_after_doing_its_work(issued, monkeypatch, op, tmp_
 CHANGES = {
     'project.import': (projects, 'import_file', {'path': '{path}'}),
     'project.retitle': (projects, 'retitle', {'title': 'Another'}),
+    'project.set_details': (project_files, 'set_details', {'details': {'operator': 'Another'}}),
     'project.rename': (projects, 'rename', {'name': 'Free', 'to': 'Renamed'}),
     'project.remove': (projects, 'remove', {'names': ['Loose']}),
     'project.delete_parts': (projects, 'delete_parts', {'parts': {'Loose': [0]}}),
@@ -103,6 +112,11 @@ CHANGES = {
     'project.duplicate': (projects, 'duplicate', {'names': ['Free']}),
     'project.refresh': (projects, 'refresh', {'names': ['Loose']}),
     'project.define_units': (projects, 'define_units', {'name': 'Loose', 'units': {}}),
+    'project.new_test': (project_tests, 'new_test', {'module': 'random'}),
+    'project.rename_test': (project_tests, 'rename_test', {'test': 'Random', 'name': 'Other'}),
+    'project.remove_test': (project_tests, 'remove_test', {'test': 'Random'}),
+    'project.apply_setup': (project_tests, 'apply_setup', {'setup': {}}),
+    'project.add_run': (project_tests, 'add_run', {'path': '{path}'}),
     'project.save_setup': (projects, 'save_setup', {'name': 'Setup', 'setup': {}}),
     'project.put_channel_table': (projects, 'put_channel_table',
                                   {'name': 'Free', 'channels': [], 'replace': True}),
@@ -121,6 +135,7 @@ CHANGE_NONE = {
     'catalog.list', 'units.system', 'op.cancel', 'op.run', 'files.choose',
     'project.claim', 'project.join', 'project.new', 'project.open', 'project.upload',
     'project.recovery', 'project.recover', 'project.station', 'project.rests_on',
+    'project.describe', 'project.test_holds',
     'project.save', 'project.drag_out', 'project.units', 'project.children',
     'project.entity_rows', 'project.mesh_size', 'project.frame_length',
     'project.high_pass_corner', 'project.time_column', 'project.suggest_breakpoints',
