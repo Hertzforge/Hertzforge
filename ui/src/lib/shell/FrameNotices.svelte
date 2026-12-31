@@ -136,6 +136,8 @@
 				<button class="btn sm" onclick={() => { p.changedFile = null; void p.fileAct('save-as'); }}>Save As</button>
 				{#if c.without}
 					<button class="btn sm" onclick={() => void p.save(c.path, false, true)}>Save Without It</button>
+				{:else if c.there}
+					<button class="btn sm" onclick={() => void p.save(c.path)}>Save Over It</button>
 				{:else}
 					<button class="btn sm" onclick={() => { p.changedFile = null; void p.open(c.path); }}>Open Again</button>
 					<button class="btn sm" onclick={() => void p.save(undefined, true)}>Save Over It</button>

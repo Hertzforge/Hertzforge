@@ -149,6 +149,10 @@ describe('what the frame says', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: 'Another window saved it.' } } })).toMatch(/Another window saved it\. Save As Open Again Save Over It/);
 	});
 
+	it('asks before a save takes the place of another file', () => {
+		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: '/d already has a file named s.hforge.', there: true } } })).toMatch(/named s\.hforge\. Save As Save Over It Cancel/);
+	});
+
 	it('gives the ways on where the format does not hold all of the project', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.mat', words: 's.mat would not hold the data index.', without: true } } })).toMatch(/hold the data index\. Save As Save Without It Cancel/);
 	});

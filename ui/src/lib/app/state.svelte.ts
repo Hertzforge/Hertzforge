@@ -2225,7 +2225,7 @@ export class ProjectState {
 	/** The copies a person put off answering, by id, until the page is opened again. */
 	putOff = $state.raw<string[]>([]);
 	/** A save refused because the file changed under the project, or (`without`) because its format does not hold all the project does: its ways on. */
-	changedFile = $state.raw<{ path: string; words: string; without?: boolean } | null>(null);
+	changedFile = $state.raw<{ path: string; words: string; without?: boolean; there?: boolean } | null>(null);
 	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
 	form = $state<'new' | 'details' | 'name' | null>(null);
 	/** Why the form was refused, said in it. */
@@ -2612,13 +2612,14 @@ export class ProjectState {
 		resolve?.(value);
 	}
 
-	/** Save to the project's file, or to `path`; `over` a file another window changed since, or `without` what its format does not hold, once the person says so. */
-	async save(path?: string, over = false, without = false): Promise<boolean> {
+	/** Save to the project's file, or to `path`; `over` a file another window changed since, or `without` what its format does not hold, once the person says so. `ask` for a `path` no dialog of the system has asked about: a file that is there is not written over unasked. */
+	async save(path?: string, over = false, without = false, ask = false): Promise<boolean> {
 		this.changedFile = null;
-		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}) }, false);
+		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}) }, false);
 		if (ok) this.remember(this.app.units.name ?? undefined);
-		else if (this.refusal && ['file_changed', 'format_leaves_out'].includes(String(this.refusal.reason))) {
-			this.changedFile = { path: String(this.refusal.detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(String(this.refusal.reason) === 'format_leaves_out' ? { without: true } : {}) };
+		else if (this.refusal && ['file_changed', 'format_leaves_out', 'file_exists'].includes(String(this.refusal.reason))) {
+			const { reason } = this.refusal;
+			this.changedFile = { path: String(this.refusal.detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}) };
 			this.error = null;
 		}
 		return ok;
@@ -2760,7 +2761,7 @@ export class ProjectState {
 			return false;
 		}
 		if (!(await this.retitle(title.trim()))) return this.refusedForm();
-		if (path && !(await this.save(path))) return this.refusedForm();
+		if (path && !(await this.save(path, false, false, true))) return this.refusedForm();
 		this.closeForm();
 		this.askName = false;
 		this.pastLanding();

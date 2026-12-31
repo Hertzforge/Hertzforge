@@ -43,7 +43,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		try {
 			return structuredClone(await project.methods[method]?.(params, {} as never)) ?? {};
 		} catch (err) {
-			throw err instanceof MockError ? new RequestError(err.code, err.message, method, err.reason) : err;
+			throw err instanceof MockError ? new RequestError(err.code, err.message, method, err.reason, err.detail) : err;
 		}
 	};
 	Object.defineProperty(app.analysis, 'isOpen', { get: () => !it_.away });
@@ -658,6 +658,19 @@ describe('a setup applied while the analysis service is away belongs to the proj
 		await w.open();
 		await w.tests.settle();
 		expect([w.count('project.apply_setup'), heldBy(w)]).toEqual([2, []]);
+	});
+});
+
+describe('a save under a typed name that another file has', () => {
+	it('asks first, writes nothing until it is answered, and is written over by Save Over It', async () => {
+		const w = window_();
+		await w.open();
+		expect(await w.app.project.save(DECK, false, false, true)).toBe(false);
+		expect(w.sent('project.save')).toEqual({ path: DECK, ask_replace: true });
+		expect(w.app.project.changedFile).toEqual({ path: DECK, words: expect.stringMatching(/already has a file named .*\.hforge\. Saving over it replaces what it holds$/), there: true });
+		expect([w.app.project.error, w.app.project.summary!.file]).toEqual([null, QUAL]);
+		await w.app.project.save(DECK);
+		expect([w.app.project.changedFile, w.app.project.summary!.file]).toEqual([null, DECK]);
 	});
 });
 

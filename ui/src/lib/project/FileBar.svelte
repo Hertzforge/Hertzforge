@@ -56,7 +56,7 @@
 		tried = true;
 		if (p.asking === 'open') return openPath(lines[0]);
 		if (p.asking === 'save') {
-			if (await p.save(lines[0]) || p.changedFile) close();
+			if (await p.save(lines[0], false, false, true) || p.changedFile) close();
 			return;
 		}
 		// what is in already is not sent again: the box keeps those refused
