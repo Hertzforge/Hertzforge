@@ -247,7 +247,7 @@ const WAYS: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (
 
 #[test]
 fn independent_drives_follow_the_equations_in_every_combination() {
-    for (nc, nd) in [(5, 3), (3, 3), (6, 4)] {
+    for (nc, nd) in [(5, 3), (3, 3), (6, 4), (3, 5)] {
         let mut s = mixed(1, nc, nd);
         s.eps = 0.05;
         for (relative, constrained) in WAYS {
@@ -344,7 +344,7 @@ fn independent_drives_follow_the_equations_in_every_combination() {
 
 #[test]
 fn nearly_independent_drives_follow_the_equations_in_every_combination() {
-    for (nc, nd) in [(5, 3), (3, 3), (6, 4)] {
+    for (nc, nd) in [(5, 3), (3, 3), (6, 4), (3, 5)] {
         let s = mixed(2, nc, nd);
         for (relative, constrained) in WAYS {
             let params = vec![
@@ -431,7 +431,7 @@ fn damping_leaves_every_relative_level_short_by_the_same_and_each_loop_takes_it_
         for v in short(g) {
             if l <= 3 {
                 assert!(
-                    (v / left - 1.0).abs() < 1e-6,
+                    (v / left - 1.0).abs() < if l == 0 { 1e-9 } else { 1e-6 },
                     "loop {l}: {v} against {left}"
                 );
             }
@@ -541,32 +541,56 @@ fn a_level_held_at_zero_is_made_up_for_by_the_others() {
 
 #[test]
 fn a_line_with_no_level_below_zero_is_solved_as_published_to_the_last_bit() {
-    let mut s = mixed(6, 5, 3);
-    s.eps = 0.02;
-    let mut one = independent(&s, &vec![("constrained_levels", on(true))]);
-    let mut two = independent(&s, &vec![("constrained_levels", on(false))]);
-    let (mut a, mut b) = (first(&mut one, &s), first(&mut two, &s));
-    let (mut same, mut other) = (0, 0);
-    for loop_ in 1..10 {
-        for l in BAND.0..BAND.1 {
-            assert_eq!(
-                per_line(&a, "negative_levels")[l],
-                per_line(&b, "negative_levels")[l]
-            );
-            if per_line(&a, "negative_levels")[l] == 0.0 {
-                assert_eq!(a.drive.line(l), b.drive.line(l));
-                same += 1;
-            } else {
-                other += usize::from(a.drive.line(l) != b.drive.line(l));
+    for (nc, nd) in [(5, 3), (3, 3), (3, 5)] {
+        for relative in [false, true] {
+            let mut s = mixed(6, nc, nd);
+            s.eps = 0.02;
+            let build = |constrained: bool| {
+                independent(
+                    &s,
+                    &vec![
+                        ("relative_fit", on(relative)),
+                        ("constrained_levels", on(constrained)),
+                    ],
+                )
+            };
+            let (mut one, mut two) = (build(true), build(false));
+            let (mut a, mut b) = (first(&mut one, &s), first(&mut two, &s));
+            let (mut same, mut other) = (0, 0);
+            for loop_ in 1..10 {
+                let below = per_line(&a, "negative_levels");
+                assert_eq!(below, per_line(&b, "negative_levels"));
+                for l in BAND.0..BAND.1 {
+                    if below[l] == 0.0 {
+                        assert_eq!(a.drive.line(l), b.drive.line(l));
+                        same += 1;
+                    } else {
+                        other += usize::from(a.drive.line(l) != b.drive.line(l));
+                    }
+                }
+                // Both correct the same drive.
+                let played = a.drive;
+                let y = s.respond(&played, loop_);
+                a = call(&mut one, &s, &y, &played, loop_);
+                b = call(&mut two, &s, &y, &played, loop_);
+            }
+            assert!(same > 50 && other > 20, "{nc} x {nd}: {same} {other}");
+            // The first drive of the other law, by the same rule.
+            let build = |constrained: bool| {
+                let params = vec![
+                    ("relative_fit", on(relative)),
+                    ("constrained_levels", on(constrained)),
+                ];
+                first(&mut nearly(&s, &params), &s)
+            };
+            let (a, b) = (build(true), build(false));
+            for l in BAND.0..BAND.1 {
+                if per_line(&a, "negative_levels")[l] == 0.0 {
+                    assert_eq!(a.drive.line(l), b.drive.line(l));
+                }
             }
         }
-        // Both correct the same drive.
-        let played = a.drive;
-        let y = s.respond(&played, loop_);
-        a = call(&mut one, &s, &y, &played, loop_);
-        b = call(&mut two, &s, &y, &played, loop_);
     }
-    assert!(same > 100 && other > 20, "{same} {other}");
 }
 
 #[test]
@@ -739,7 +763,7 @@ fn an_exact_line_does_not_jump_when_the_loop_closes() {
 
 #[test]
 fn the_first_drive_is_predicted_to_give_the_specified_total() {
-    for (nc, nd) in [(3, 2), (6, 4), (4, 4)] {
+    for (nc, nd) in [(3, 2), (6, 4), (4, 4), (3, 5)] {
         let mut s = mixed(13, nc, nd);
         // One line independent drives meet.
         let (exact, _) = met(13, s.frf.clone());
@@ -1016,6 +1040,58 @@ fn what_noise_does_to_the_drive_with_each_refinement_is_as_recorded() {
         assert!((got.1 / wanders - 1.0).abs() < 0.05, "{name}: {}", got.1);
         assert!(got.1 < 0.5);
     }
+}
+
+/// A structure whose references need levels far below zero, where the two refinements together let
+/// the worst error wander most. That is this structure's, not a rule: on others either one alone
+/// wanders more. The change is that of all three drives, relative to their sum.
+#[test]
+fn what_noise_does_where_levels_far_below_zero_are_needed_is_as_recorded() {
+    let mut s = Synthetic::random(2, 3, 3, LINES);
+    s.frf = s.plant.clone();
+    s.eps = 0.01;
+    let run = |relative: bool, constrained: bool, step: f64| {
+        let params = vec![
+            ("relative_fit", on(relative)),
+            ("constrained_levels", on(constrained)),
+            ("convergence", num(step)),
+        ];
+        let run = closed_loop(&mut independent(&s, &params), &s, 30);
+        let (mut sum, mut n) = (0.0, 0.0);
+        let (mut low, mut high) = (f64::MAX, f64::MIN);
+        let mut at_zero = Vec::new();
+        for l in 11..=30 {
+            let (a, b) = (&run.outputs[l].drive, &run.outputs[l - 1].drive);
+            for k in BAND.0..BAND.1 {
+                let change = |d: usize| (a.get(k, d, d).re - b.get(k, d, d).re).abs();
+                sum += (0..3).map(change).sum::<f64>() / b.trace(k);
+                n += 1.0;
+            }
+            let worst = worst_db(&s, a);
+            (low, high) = (low.min(worst), high.max(worst));
+            at_zero.push(run.per_line(l, "levels_at_zero").iter().sum::<f64>());
+        }
+        let varies = at_zero.iter().any(|n| *n != at_zero[0]);
+        assert_eq!(varies, constrained, "{at_zero:?}");
+        assert_eq!(at_zero.iter().all(|n| *n > 20.0), constrained);
+        (sum / n, high - low)
+    };
+    let mut got = Vec::new();
+    for (name, relative, constrained, step, moves, wanders) in [
+        ("published", false, false, 1.0, 0.0289, 0.4537),
+        ("relative", true, false, 1.0, 0.0367, 0.6075),
+        ("constrained", false, true, 1.0, 0.0263, 0.2802),
+        ("both", true, true, 1.0, 0.0352, 0.7823),
+        ("both, half the step", true, true, 0.5, 0.0150, 0.4793),
+    ] {
+        let v = run(relative, constrained, step);
+        println!("{name}: {:.4} of the drive, {:.4} dB", v.0, v.1);
+        assert!((v.0 / moves - 1.0).abs() < 0.05, "{name}: {}", v.0);
+        assert!((v.1 / wanders - 1.0).abs() < 0.05, "{name}: {}", v.1);
+        got.push(v);
+    }
+    assert!(got[..3].iter().all(|v| v.1 < got[3].1));
+    assert!(got[4].0 < got[3].0 && got[4].1 < got[3].1);
 }
 
 #[test]

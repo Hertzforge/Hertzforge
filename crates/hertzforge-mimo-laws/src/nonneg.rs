@@ -400,6 +400,13 @@ mod tests {
         // The columns are scaled first, so no product overflows here and the answer is right.
         let s = nonneg_least_squares(&[1e153, 1e153], &[1e153, 1e153], &[1.0]).unwrap();
         assert!((s.x[0] - 1.0).abs() < 1e-14);
+        // [1 -2; 3 1] (2, 1) = (0, 7), all of it times 1e153.
+        let s = nonneg_least_squares(&[1e153, 3e153, -2e153, 1e153], &[0.0, 7e153], &[1.0; 2]);
+        let x = s.unwrap().x;
+        assert!(
+            (x[0] - 2.0).abs() < 1e-14 && (x[1] - 1.0).abs() < 1e-14,
+            "{x:?}"
+        );
         // Finite norms whose quotient is not.
         assert_eq!(
             nonneg_least_squares(&[1e-160], &[1e150], &[1.0]),

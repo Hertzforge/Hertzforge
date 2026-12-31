@@ -484,3 +484,31 @@ fn the_second_handoff_of_a_range_keeps_nothing_from_the_first() {
         }
     }
 }
+
+#[test]
+fn a_range_handed_over_keeps_the_coherence_of_the_mean_of_the_last_solves() {
+    let mut t = Told::new(reachable(13, 6, 3), &[]);
+    let right = t.s.frf.clone();
+    let mut solves = Vec::new();
+    for l in 0..22 {
+        t.s.frf = perturbed(&right, 200 + l, 0.05);
+        let (out, has) = t.tell(|_| 3.0);
+        assert!(has.iter().all(|h| *h == (l >= 19)), "loop {l}: {has:?}");
+        if l < 19 {
+            solves.push(out.drive);
+            continue;
+        }
+        // The Broyden law changes gains and phases, never a coherence.
+        let last = &solves[solves.len() - 10..];
+        for line in BAND.0..BAND.1 {
+            let sum = |i: usize, j: usize| last.iter().map(|d| d.get(line, i, j)).sum::<C64>();
+            for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+                let want = sum(i, j).norm_sqr() / (sum(i, i).re * sum(j, j).re);
+                let d = &out.drive;
+                let got =
+                    d.get(line, i, j).norm_sqr() / (d.get(line, i, i).re * d.get(line, j, j).re);
+                assert!((got - want).abs() < 1e-9, "line {line}: {got} for {want}");
+            }
+        }
+    }
+}

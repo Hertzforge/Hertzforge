@@ -589,10 +589,34 @@ fn a_line_that_stands_out_is_measured_against_its_neighbors() {
     let lo = setup.band.0;
     let p = peaks_of(&setup, &frf, None);
     for (i, p) in p.iter().enumerate() {
-        close(*p, if i + lo == 150 { 10.0 } else { 1.0 }, 1e-14, "peak");
+        if i + lo == 150 {
+            close(*p, 10.0, 1e-14, "peak");
+        } else {
+            assert_eq!(*p, 1.0, "line {}", i + lo);
+        }
     }
-    // On a control with nothing specified it does not count.
+    // Two controls stand out on one line: the larger counts, and the other when that one has
+    // nothing specified.
     let nb = p.len();
+    let (both, two) = sized(3, 256, |c, l| match (c, l) {
+        (0, 150) => 4.0,
+        (2, 150) => 7.0,
+        _ => 1.0,
+    });
+    close(
+        peaks_of(&both, &two, None)[150 - lo],
+        7.0,
+        1e-14,
+        "the larger",
+    );
+    let first_two: Vec<f64> = (0..nb * 3).map(|i| f64::from(i % 3 != 2)).collect();
+    close(
+        peaks_of(&both, &two, Some(&first_two))[150 - lo],
+        4.0,
+        1e-14,
+        "the larger of those specified",
+    );
+    // On a control with nothing specified it does not count.
     let mut specified = vec![1.0; nb * 3];
     specified
         .iter_mut()
@@ -620,6 +644,51 @@ fn a_line_that_stands_out_is_measured_against_its_neighbors() {
             .slowing(10.0),
         1.0
     );
+}
+
+#[test]
+fn a_peak_is_the_size_over_the_median_within_the_reach() {
+    // Random sizes, equal ones and lines that answer nothing among them, on the whole grid.
+    let mut rng = Rng::new(31);
+    let (nc, lines) = (3, 400);
+    let sizes: Vec<f64> = (0..nc * lines)
+        .map(|_| (8.0 * rng.uniform()).floor() * 0.5)
+        .collect();
+    let (mut setup, frf) = sized(nc, lines, |c, l| sizes[l * nc + c]);
+    for (band, reach) in [((0, 400), 1.0 / 6.0), ((30, 390), 0.5), ((100, 260), 0.05)] {
+        setup.band = band;
+        let nb = band.1 - band.0;
+        let specified: Vec<f64> = (0..nb * nc).map(|i| f64::from(i % 7 != 0)).collect();
+        let got = peaks(&setup, &frf, &specified, reach);
+        let mut away = 0;
+        for l in band.0..band.1 {
+            // Lines below that are within the reach and in the band, and as many above.
+            let mut beside = 0;
+            while l > band.0 + beside
+                && l + beside + 1 < band.1
+                && (l as f64 / (l - beside - 1) as f64).log2() <= reach
+            {
+                beside += 1;
+            }
+            let mut want: Option<f64> = None;
+            for c in (0..nc).filter(|c| specified[(l - band.0) * nc + c] > 0.0) {
+                let mut around: Vec<f64> = (l - beside..=l + beside)
+                    .map(|k| sizes[k * nc + c])
+                    .collect();
+                around.sort_by(f64::total_cmp);
+                let quotient = if around[beside] > 0.0 {
+                    sizes[l * nc + c] / around[beside]
+                } else {
+                    1.0
+                };
+                want = Some(want.map_or(quotient, |w| w.max(quotient)));
+            }
+            let want = if beside < 3 { 1.0 } else { want.unwrap_or(1.0) };
+            close(got[l - band.0], want, 1e-14 * want.max(1.0), "peak");
+            away += usize::from(want > 1.0);
+        }
+        assert!(away > 50, "{away} lines over their neighbors");
+    }
 }
 
 #[test]
@@ -740,6 +809,9 @@ fn with_nothing_learned_the_matrix_is_the_mixture_of_what_it_was_and_the_model()
                 let b = &line.past.as_ref().unwrap().b;
                 for (u, (b, m)) in b.iter().zip(&model).enumerate() {
                     let was = old.get(i).map_or(*m, |o| o[u]);
+                    if share == 1.0 {
+                        assert_eq!(b, m, "the frequency response's own");
+                    }
                     close(*b, (1.0 - share) * was + share * m, 1e-12, "mixture");
                 }
                 new.push(b.clone());
@@ -748,6 +820,70 @@ fn with_nothing_learned_the_matrix_is_the_mixture_of_what_it_was_and_the_model()
             played = out.drive;
         }
     }
+}
+
+#[test]
+fn the_drive_is_moved_by_the_solution_times_the_gain_the_slowing_and_the_shortening() {
+    let (nc, nd) = (4, 3);
+    let mut s = imperfect(18, nc, nd);
+    for h in [&mut s.plant, &mut s.frf] {
+        h.line_mut(30).iter_mut().for_each(|v| *v *= 10.0);
+    }
+    let cfg = BroydenConfig {
+        convergence: 0.8,
+        level_step_db: 1.5,
+        phase_step_deg: 4.0,
+        ceiling_db: 20.0,
+        ..Default::default()
+    };
+    let mut law = law_for(&s, cfg);
+    let lo = s.setup.band.0;
+    let mut played = step(&mut law, &s, &s.sysid_response, &s.sysid_drive, 0).drive;
+    let (mut shortened, mut whole, mut slowed, mut turned) = (0, 0, 0, 0.0f64);
+    for l in 1..6 {
+        let before: Vec<Vec<C64>> = law
+            .state
+            .as_ref()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|x| x.command.clone())
+            .collect();
+        let y = s.respond(&played, l);
+        let out = step(&mut law, &s, &y, &played, l);
+        let (kept, slow) = (report(&out, "kept_step"), report(&out, "peak_step"));
+        for (i, base) in before.iter().enumerate() {
+            let line = &law.state.as_ref().unwrap().lines[i];
+            let past = line.past.as_ref().unwrap();
+            let k = lo + i;
+            let errors: Vec<f64> = (0..nc)
+                .map(|c| detmath::ln(s.setup.reference.get(k, c, c).re / y.get(k, c, c).re))
+                .collect();
+            let (level, part) = parts(s.frf.line(k), base, nc, nd);
+            let model = from_model(&level, &part, nd, 2 * nd);
+            let weights: Vec<f64> = s.coherence[k * nc..(k + 1) * nc].to_vec();
+            let rules = defaults(nc, nd);
+            let x = fit(
+                &rules, &past.b, &model, &errors, &weights, &[true; 3], &[1.0; 3],
+            )
+            .unwrap();
+            let x: Vec<f64> = x.iter().map(|v| v * 0.8 * slow[k] * kept[k]).collect();
+            for d in 0..nd {
+                close(past.phases[d], x[nd + d], 1e-15, "phase");
+                turned = turned.max(x[nd + d].abs());
+            }
+            let want = moved(base, &x, nd);
+            let size: f64 = (0..nd).map(|d| want[d * nd + d].re).sum();
+            for (a, b) in line.command.iter().zip(&want) {
+                assert!((a - b).norm() <= 1e-15 * size, "loop {l}, line {k}");
+            }
+            shortened += usize::from(kept[k] < 1.0);
+            whole += usize::from(kept[k] == 1.0);
+            slowed += usize::from(slow[k] < 0.5);
+        }
+        played = out.drive;
+    }
+    assert!(shortened > 20 && whole > 20 && slowed >= 5 && turned > 0.02);
 }
 
 #[test]

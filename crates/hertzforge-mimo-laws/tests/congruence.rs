@@ -17,7 +17,7 @@ use common::*;
 use hertzforge_mimo_laws::{
     BandAverageLaw, BroydenConfig, BroydenCongruenceLaw, BuiltinMimoLaw, PseudoInverseLaw,
 };
-use hertzforge_sdm::law::{MimoControlLaw, MimoInput, MimoLoopOutputs};
+use hertzforge_sdm::law::{DiagnosticData, MimoControlLaw, MimoInput, MimoLoopOutputs};
 use hertzforge_sdm::linalg::{pinv, Regularization};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
@@ -179,10 +179,11 @@ fn a_reduced_first_drive_is_predicted_that_far_under_and_never_raised() {
                 let alone = predicted(s, &full, l);
                 let want = if cut > 0.0 { alone.min(-cut) } else { alone };
                 let got = predicted(s, &g, l);
-                assert!((got - want).abs() < 1e-11, "{got} against {want} dB");
+                // 4.3e-12 dB is a ratio of 1e-12.
+                assert!((got - want).abs() < 4.3e-12, "{got} against {want} dB");
                 assert!(g.trace(l) <= full.trace(l) * (1.0 + 1e-14));
                 if std::ptr::eq(s, &square) {
-                    assert!((alone).abs() < 1e-11, "{alone} dB");
+                    assert!((alone).abs() < 4.3e-12, "{alone} dB");
                 }
             }
         }
@@ -663,37 +664,44 @@ fn modes(seed: u64, zeta: f64, (nc, nd): (usize, usize), at: f64) -> MatrixStack
 #[test]
 fn on_a_structure_of_modes_learning_costs_nothing_and_helps_out_of_reach() {
     let band = (20, 230);
+    let mut cases = Vec::new();
     for zeta in [0.02, 0.005] {
-        for seed in 1..=4 {
-            for reachable in [true, false] {
-                let plant = modes(seed, zeta, (6, 4), 1.0);
-                let reference = if reachable {
-                    reachable_reference(&plant, seed, band)
-                } else {
-                    Synthetic::with_plant(seed, plant.clone(), band, 0.0)
-                        .setup
-                        .reference
-                };
-                let frf = perturbed(&plant, seed, 0.05);
-                let s = run_on(seed, plant, frf, reference, band, 0.0);
-                let run = |rate: f64| {
-                    let cfg = BroydenConfig {
-                        learning_rate: rate,
-                        ..Default::default()
-                    };
-                    rms_db(&s, closed_loop(&mut law(&s, &cfg), &s, 30).last())
-                };
-                let (with, without) = (run(0.5), run(0.0));
-                println!(
-                    "damping {zeta}, structure {seed}, reachable {reachable}: {with:.4} dB with \
-                     learning, {without:.4} dB without"
-                );
-                if reachable {
-                    assert!((with - without).abs() < 0.005, "{with} against {without}");
-                } else {
-                    assert!(with < without - 0.5, "{with} against {without}");
-                }
+        for reachable in [true, false] {
+            for seed in 1..=4 {
+                cases.push((zeta, reachable, seed, (6, 4), 0.0));
             }
+            cases.push((zeta, reachable, 1, (12, 6), 0.0));
+            cases.push((zeta, reachable, 1, (6, 4), 0.01));
+            cases.push((zeta, reachable, 1, (12, 6), 0.01));
+        }
+    }
+    for (zeta, reachable, seed, shape, eps) in cases {
+        let plant = modes(seed, zeta, shape, 1.0);
+        let reference = if reachable {
+            reachable_reference(&plant, seed, band)
+        } else {
+            Synthetic::with_plant(seed, plant.clone(), band, 0.0)
+                .setup
+                .reference
+        };
+        let frf = perturbed(&plant, seed, 0.05);
+        let s = run_on(seed, plant, frf, reference, band, eps);
+        let run = |rate: f64| {
+            let cfg = BroydenConfig {
+                learning_rate: rate,
+                ..Default::default()
+            };
+            rms_db(&s, closed_loop(&mut law(&s, &cfg), &s, 30).last())
+        };
+        let (with, without) = (run(0.5), run(0.0));
+        println!(
+            "damping {zeta}, structure {seed} {shape:?}, scatter {eps}, reachable \
+                     {reachable}: {with:.4} dB with learning, {without:.4} dB without"
+        );
+        if reachable {
+            assert!((with - without).abs() < 0.005, "{with} against {without}");
+        } else {
+            assert!(with < without - 0.5, "{with} against {without}");
         }
     }
 }
@@ -896,9 +904,9 @@ fn a_line_far_over_is_at_the_ceiling_after_one_loop() {
         let worst = (0..4)
             .map(|c| expected.get(l, c, c).re / s.setup.reference.get(l, c, c).re)
             .fold(0.0f64, f64::max);
-        assert!((worst / 10f64.powf(0.6) - 1.0).abs() < 1e-11, "{worst}");
+        assert!((worst / 10f64.powf(0.6) - 1.0).abs() < 1e-12, "{worst}");
         for (p, q) in a.drive.line(l).iter().zip(b.drive.line(l)) {
-            assert!((p - q * 10f64.powf(-0.1 * down[l])).norm() < 1e-14 * b.drive.trace(l));
+            assert!((p - q * 10f64.powf(-0.1 * down[l])).norm() < 1e-15 * b.drive.trace(l));
         }
     }
     // The next loop corrects the reduced drive: again at most the limit away from it.
@@ -913,7 +921,7 @@ fn a_line_far_over_is_at_the_ceiling_after_one_loop() {
         for d in 0..3 {
             // Half of the 6 dB that are left, slowed at a peak.
             let change = db(c.drive.get(l, d, d).re / a.drive.get(l, d, d).re);
-            assert!((change + 3.0 * peak[l]).abs() < 1e-9, "{change} dB");
+            assert!((change + 3.0 * peak[l]).abs() < 4.3e-12, "{change} dB");
         }
     }
 }
@@ -995,8 +1003,9 @@ fn a_dead_sensor_is_still_held_under_the_ceiling_by_the_frequency_response() {
         let z = congruence(&s.frf, &g);
         for k in BAND.0..BAND.1 {
             let over = db(z.get(k, 2, 2).re / s.setup.reference.get(k, 2, 2).re);
-            assert!(over < 12.0 + 1e-8, "line {k}: {over} dB");
-            reached += usize::from(over > 12.0 - 1e-8);
+            // 4.3e-9 dB is a ratio of 1e-9.
+            assert!(over < 12.0 + 4.3e-9, "line {k}: {over} dB");
+            reached += usize::from(over > 12.0 - 4.3e-9);
         }
     }
     assert!(reached > 0);
@@ -1176,8 +1185,7 @@ fn a_drive_played_low_is_corrected_from_what_was_played() {
 
 #[test]
 fn lines_kept_low_by_the_controller_come_back_no_louder() {
-    let mut s = ordinary(71, 4, 3);
-    s.eps = 0.0;
+    let s = ordinary(71, 4, 3);
     let held = 30..35usize;
     let cfg = BroydenConfig::default();
     let run = |hold: bool| {
@@ -1202,8 +1210,7 @@ fn lines_kept_low_by_the_controller_come_back_no_louder() {
                     }
                 }
             }
-            let y = congruence(&s.plant, &played);
-            let step = call(&mut law, &s, &y, &played, l);
+            let step = call(&mut law, &s, &s.respond(&played, l), &played, l);
             let off = scalar(&step, "lines_off_command");
             assert_eq!(scalar(&step, "band_from_played"), 0.0);
             if hold && (10..20).contains(&l) {
@@ -1216,7 +1223,7 @@ fn lines_kept_low_by_the_controller_come_back_no_louder() {
                 assert_eq!(off, 0.0, "loop {l}");
             }
             command = step.drive;
-            out.push(y);
+            out.push(congruence(&s.plant, &played));
         }
         out
     };
@@ -1284,14 +1291,19 @@ fn floors(s: &Synthetic) -> Vec<f64> {
 
 #[test]
 fn a_reading_that_never_comes_down_takes_its_line_to_the_floor_and_no_further() {
-    let mut s = ordinary(81, 4, 3);
-    s.eps = 0.0;
+    let s = ordinary(81, 4, 3);
     let floor = floors(&s);
     let mut law = law(&s, &BroydenConfig::default());
     let mut g = first(&mut law, &s);
     for l in 1..60 {
-        let mut y = congruence(&s.plant, &g);
-        read_as(&mut y, 30, 2, 10.0 * s.setup.reference.get(30, 2, 2).re);
+        let mut y = s.respond(&g, l);
+        let scatter = y.get(30, 2, 2).re / congruence(&s.plant, &g).get(30, 2, 2).re;
+        read_as(
+            &mut y,
+            30,
+            2,
+            10.0 * scatter * s.setup.reference.get(30, 2, 2).re,
+        );
         let out = call(&mut law, &s, &y, &g, l);
         g = out.drive.clone();
         assert!(g.trace(30) >= floor[30] * (1.0 - 1e-12), "loop {l}");
@@ -1308,8 +1320,7 @@ fn a_reading_that_never_comes_down_takes_its_line_to_the_floor_and_no_further() 
 
 #[test]
 fn after_four_hundred_loops_at_the_floor_a_line_comes_back_at_the_limit() {
-    let mut s = ordinary(82, 4, 3);
-    s.eps = 0.0;
+    let s = ordinary(82, 4, 3);
     let floor = floors(&s);
     let stuck = 25..28usize;
     let run = |fault: bool, loops: u64| {
@@ -1324,8 +1335,18 @@ fn after_four_hundred_loops_at_the_floor_a_line_comes_back_at_the_limit() {
                     read_as(&mut y, k, 1, 1e4 * y1);
                 }
             }
-            g = call(&mut law, &s, &y, &g, l).drive;
-            assert!(g.is_finite());
+            let step = call(&mut law, &s, &y, &g, l);
+            assert!(step.drive.is_finite());
+            for d in &step.diagnostics {
+                let finite = match &d.data {
+                    DiagnosticData::Scalar(v) => v.is_finite(),
+                    DiagnosticData::PerLine(v)
+                    | DiagnosticData::PerControlLine(v)
+                    | DiagnosticData::PerDriveLine(v) => v.iter().all(|v| v.is_finite()),
+                };
+                assert!(finite, "loop {l}: {}", d.key);
+            }
+            g = step.drive;
             out.push(g.clone());
         }
         out
@@ -1367,7 +1388,25 @@ fn a_badly_conditioned_structure_has_a_floor_that_does_not_matter() {
     // Singular values over six decades and references out of reach.
     let h = plant_with_singular_values(83, 5, 4, LINES, &[1.0, 1e-2, 1e-4, 1e-6]);
     let mut s = Synthetic::with_plant(83, h, BAND, 0.0);
-    s.frf = perturbed(&s.plant, 83, 0.01);
+    // An error of each sensor's gain and phase leaves the estimate its six decades; one of every
+    // element would fill in the small singular values.
+    let mut rng = Rng::new(84);
+    for l in 0..LINES {
+        for c in 0..5 {
+            let by = C64::new(1.0, 0.0) + rng.cnormal() * 0.01;
+            for d in 0..4 {
+                let v = s.plant.get(l, c, d);
+                s.frf.set(l, c, d, v * by);
+            }
+        }
+    }
+    let small = pinv(&s.frf, Regularization::Truncated { rcond: 1e-9 })
+        .unwrap()
+        .0;
+    for l in BAND.0..BAND.1 {
+        let size = small.line(l).iter().map(|v| v.norm_sqr()).sum::<f64>();
+        assert!(size.sqrt() > 1e5, "line {l}: the smallest is not there");
+    }
     let floor = floors(&s);
     for (kind, amount) in [
         ("truncated", 1e-3),
