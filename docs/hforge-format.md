@@ -150,9 +150,16 @@ otherwise):
                       again. One more key, "id", is no detail: it names
                       the project itself
 
-The `id` is made with the project and never changes: a save, a save under
-another name, a rename and a copy of the file keep it, so a copy counts as
-the same project. A run or a setup that waits finds its project by it. A
+The `id` is made with the project. A save, and a rename or a move of the
+file, keep it. A save under another name writes a new id to the new file
+where the old file stays behind: people start a job from the last one, and
+the two are two projects. The first save of a project that was in no file
+keeps its id. A copy of the file made on the disk holds the same id, so an
+id alone does not say which file is meant: a run or a setup that waits goes
+in by itself only where the id and the path both match, or where the id
+matches and the file of that path was renamed, moved or deleted, its folder
+readable. A folder that cannot be read, such as one on a drive that is not
+connected, says nothing, and the run waits. A
 file without one, from before there were ids or written by a script, reads
 and saves as before. The analysis service gives it one when it opens the
 file, which is no change of the project, and its next save writes it.

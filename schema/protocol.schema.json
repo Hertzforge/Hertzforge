@@ -1180,9 +1180,9 @@
       "type": "object", "required": ["files"], "additionalProperties": false,
       "properties": {"files": {"type": "array", "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["path", "exists", "title", "changed_unix", "size", "tests", "runs", "problem"],
-        "properties": {"path": {"type": "string"}, "exists": {"type": "boolean"},
-          "title": {"type": ["string", "null"]}, "changed_unix": {"type": ["number", "null"]},
+        "required": ["path", "exists", "gone", "title", "id", "changed_unix", "size", "tests", "runs", "problem"],
+        "properties": {"path": {"type": "string"}, "exists": {"type": "boolean"}, "gone": {"type": "boolean"},
+          "title": {"type": ["string", "null"]}, "id": {"type": ["string", "null"]}, "changed_unix": {"type": ["number", "null"]},
           "size": {"type": ["integer", "null"]}, "tests": {"type": ["integer", "null"]},
           "runs": {"type": ["integer", "null"]}, "problem": {"type": "string"}}}}}
     },

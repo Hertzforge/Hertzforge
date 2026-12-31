@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 
 import pytest
 import run_folders
@@ -200,20 +201,87 @@ def test_a_project_has_an_id_of_its_own_that_its_file_keeps(tmp_path, validate):
     validate(alpha, 'project')
     same = [client.ask('project.retitle', title='Alpha B').result['project'],
             client.ask('project.save').result['project'],
-            client.ask('project.save', path=here('B')).result['project'],
-            client.ask('project.open', path=here('B')).result['project'],
+            client.ask('project.save', path=here('Alpha')).result['project'],
             client.ask('project.open', path=here('Alpha')).result['project']]
     assert {each['id'] for each in same} == {alpha['id']}
     assert not any(each['id_new'] for each in [alpha, *same])
     os.replace(here('Alpha'), here('Moved'))
     other = client.ask('project.new', title='Alpha', path=here('Alpha')).result['project']
     assert other['id'] != alpha['id']
-    # one project saved over another's file is itself still
-    over = client.ask('project.save', path=here('Moved')).result['project']
-    assert (over['id'], Project.open(here('Moved')).identity) == (other['id'], other['id'])
-    refused = client.ask('project.new_test', module='random', opened=over['opened'], id=alpha['id'])
-    assert refused.error['reason'] == 'other_project'
-    assert client.ask('project.new_test', module='random', opened=over['opened'], id=over['id']).ok
+
+
+def test_a_save_as_is_a_project_of_its_own_where_the_old_file_stays(tmp_path):
+    client = Client(Project('T'))
+    here = lambda name: str(tmp_path / f'{name}.hforge')
+    ids = lambda *names: [Project.open(here(name)).identity for name in names]
+    job1 = client.ask('project.new', title='Job1').result['project']
+    # the first save of a project that was in no file keeps it
+    assert client.ask('project.save', path=here('Job1')).result['project']['id'] == job1['id']
+    job2 = client.ask('project.save', path=here('Job2')).result['project']
+    assert job2['opened'] == job1['opened']
+    assert job2['id'] != job1['id'] and ids('Job1', 'Job2') == [job1['id'], job2['id']]
+    # an exchange file is another one too, and the project open stays with its own
+    exported = client.ask('project.save', path=str(tmp_path / 'out.mat'), leave_out=True)
+    assert exported.result['project']['id'] == job2['id']
+    assert Project.open(str(tmp_path / 'out.mat')).identity not in (None, job1['id'], job2['id'])
+    # its file was given another name behind it: there is nothing left behind
+    os.replace(here('Job2'), here('Aside'))
+    os.remove(here('Aside'))
+    assert client.ask('project.save', path=here('Job3')).result['project']['id'] == job2['id']
+    # a save that is refused changes nothing
+    (tmp_path / 'folder.hforge').mkdir()
+    assert not client.ask('project.save', path=here('folder')).ok
+    assert client.ask('project.save').result['project']['id'] == job2['id']
+
+
+def test_what_is_for_another_project_is_refused_by_its_id_and_its_file(tmp_path):
+    client = Client(Project('T'))
+    here = lambda name: str(tmp_path / f'{name}.hforge')
+    first = client.ask('project.new', title='Home', path=here('Home')).result['project']
+    home = {'opened': first['opened'], 'id': first['id'], 'file': first['file']}
+
+    def taken(home, **more):
+        reply = client.ask('project.new_test', module='random', home=home, **more)
+        assert reply.ok or reply.error['reason'] == 'other_project'
+        return reply.ok
+
+    assert taken(home) and taken({'opened': first['opened']})
+    # a Save As is the project that is open, and not the one its first file is
+    client.ask('project.save', path=here('Next'))
+    assert taken(home) and not taken({**home, 'opened': 'before'})
+    client.ask('project.open', path=here('Home'))
+    assert taken(home) and taken({**home, 'file': str(tmp_path / '.' / 'Home.hforge')})
+    # a copy on the disk has the id, and is not the file
+    shutil.copy(here('Home'), here('Copy'))
+    client.ask('project.open', path=here('Copy'))
+    assert not taken(home)
+    # until the file is gone from a folder that can be read
+    said = lambda *paths: [(each['exists'], each['gone'], each['id']) for each in client.ask(
+        'project.describe', paths=list(paths)).result['files']]
+    assert said(here('Home')) == [(True, False, first['id'])]
+    os.replace(here('Home'), here('Moved'))
+    assert said(here('Home'), str(tmp_path / 'no drive' / 'Home.hforge')) == [
+        (False, True, None), (False, False, None)]
+    assert taken(home)
+    assert not taken({**home, 'file': str(tmp_path / 'no drive' / 'Home.hforge')})
+    assert not taken({**home, 'id': 'another'})
+    assert not taken({'opened': 'before', 'id': first['id'], 'file': None})
+    assert client.ask('project.new_test', module='random', home={'path': 'x'}).error['code'] == \
+        'bad_request'
+
+
+def test_what_was_for_a_file_from_before_ids_needs_the_test_it_was_in(tmp_path):
+    client = Client(Project('T'))
+    folder, old = golden(tmp_path), Project('Old')
+    old.new_test('random')
+    path, name = old.save(str(tmp_path / 'old.hforge')), old.tests[0]['id']
+    was = client.ask('project.open', path=path).result['project']
+    home = {'opened': was['opened'], 'id': was['id'], 'id_new': True, 'file': path}
+    client.ask('project.open', path=path)
+    setup = setup_of(folder).as_dict()
+    assert client.ask('project.apply_setup', setup=setup, home=home).error['reason'] == \
+        'other_project'
+    assert client.ask('project.apply_setup', setup=setup, home=home, test=name).ok
 
 
 def test_a_file_from_before_ids_is_given_one_that_waits_for_its_save(tmp_path, validate):
@@ -236,10 +304,30 @@ def test_a_save_under_a_name_another_file_has_can_ask_first(tmp_path):
     asked = client.ask('project.save', path=there[:-len('.hforge')], ask_replace=True)
     assert (asked.error['reason'], asked.error['detail']['path']) == ('file_exists', there)
     assert Project.open(there).name == 'Other'
+    # the answer is for the file as it was then: one changed since is asked about again
+    seen = asked.error['detail']['seen']
+    Project('Newer').save(there, overwrite=True)
+    again = client.ask('project.save', path=there, ask_replace=True, seen=seen)
+    assert (again.error['reason'], Project.open(there).name) == ('file_exists', 'Newer')
+    assert 'was changed' in again.error['message'] and again.error['detail']['seen'] != seen
     # its own file, and a name that is free, are not asked about
     assert client.ask('project.save', path=str(tmp_path / 'mine.hforge'), ask_replace=True).ok
     assert client.ask('project.save', path=str(tmp_path / 'free'), ask_replace=True).ok
-    assert client.ask('project.save', path=there).ok
+    assert client.ask('project.save', path=there, ask_replace=True,
+                      seen=again.error['detail']['seen']).ok
+    assert Project.open(there).name == 'Mine'
+
+
+def test_a_save_over_a_changed_file_is_of_the_change_that_was_shown(tmp_path):
+    client, there = Client(Project('T')), str(tmp_path / 'there.hforge')
+    client.ask('project.new', title='Mine', path=there)
+    shown = []
+    for name in ('First', 'Second'):
+        Project(name).save(there, overwrite=True)
+        said = client.ask('project.save', overwrite=bool(shown), **({'seen': shown[0]} if shown else {}))
+        assert said.error['reason'] == 'file_changed' and Project.open(there).name == name
+        shown.insert(0, said.error['detail']['seen'])
+    assert client.ask('project.save', overwrite=True, seen=shown[0]).ok
     assert Project.open(there).name == 'Mine'
 
 

@@ -182,13 +182,13 @@ def test_a_file_of_many_objects_is_described_without_going_through_them(tmp_path
         project.add(f'S{k}', TestSetup('random', {'k': k}))
     project.new_test('random')
     path = project.save(str(tmp_path / 'many.hforge'))
-    assert native.glance(path) == {'title': 'Many', 'runs': 0, 'tests': 1}
+    assert native.glance(path) == {'title': 'Many', 'id': None, 'runs': 0, 'tests': 1}
     # one an earlier build saved does not say, and it is not gone through to find out
     with h5py.File(path, 'r+') as f:
         del f.attrs[native.COUNTS]
         for group in f['objects'].values():
             del group.attrs['kind']
-    assert native.glance(path) == {'title': 'Many', 'runs': None, 'tests': 1}
+    assert native.glance(path) == {'title': 'Many', 'id': None, 'runs': None, 'tests': 1}
 
 
 def test_a_format_a_project_is_not_kept_in_is_refused_in_words(tmp_path):

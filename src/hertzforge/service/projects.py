@@ -18,7 +18,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -54,6 +54,9 @@ from .protocol import (
     refused,
 )
 
+if TYPE_CHECKING:
+    from hertzforge.io.atomic import Held
+
 #: what `project.open` reads as a whole project (`Project.open`); anything
 #: else is a file to import into one
 PROJECT_SUFFIXES = ('.hforge', '.vdyn', '.mat', '.h5', '.hdf5', '.escdf')
@@ -70,7 +73,7 @@ class OpenProject:
                                                          compare=False)
     #: who last saved its file at this station (`station_saves.last`)
     saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
-    #: which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts
+    #: which opening this is of the project in hand: a save, a Save As and a rename keep it, and what puts
     #: another project in its place, or opens the same file again, has another
     opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
     #: its file is from before projects had an id: the one given here is in it once it is saved
@@ -389,6 +392,7 @@ def _refusal(error: Exception) -> ProtocolError:
         when = error.when.isoformat(timespec='seconds') if error.when else None
         return refused(str(error), 'file_changed', {
             'path': error.path, 'saved_by': error.who or None, 'saved_at': when,
+            **({'seen': error.now.said} if error.now else {}),
             'choices': ['save_as', 'open_again', 'overwrite']})
     return refused(str(error))
 
@@ -863,18 +867,40 @@ def _ask_left_out(project: Any, path: str) -> None:
                                             'choices': ['save_as', 'leave_out']})
 
 
-def _ask_replace(project: Any, path: str) -> None:
+def _seen(params: Mapping[str, Any]) -> Held | None:
+    """The file a person was asked about, as the refusal that asked said it."""
+    from hertzforge.io.atomic import Held
+
+    if (said := params.get('seen')) is None:
+        return None
+    try:
+        return Held.of(said)
+    except (ValueError, AttributeError):
+        raise bad_request('project.save "seen" is what the refusal that asked said') from None
+
+
+def _ask_replace(project: Any, path: str, seen: Held | None) -> None:
     """Ask before a save under another name takes the place of a file that is there and is not the
-    project's own."""
-    from hertzforge.io.atomic import key_of
+    project's own, and again where the file is not the one `seen` when it was asked."""
+    from hertzforge.io.atomic import held, key_of
     from hertzforge.io.escdf_objects import SUFFIXES
     from hertzforge.io.native import hforge_path
 
     target = path if path.lower().endswith(('.mat', *SUFFIXES)) else hforge_path(path)
-    if os.path.exists(target) and not (project.file and key_of(target) == key_of(project.file)):
+    if not os.path.exists(target) or project.file and key_of(target) == key_of(project.file):
+        return
+    try:
+        now = held(target)
+    except OSError as error:
+        raise _refusal(error) from None
+    if seen is None or now is None or not now.is_same(seen):
         folder, name = os.path.split(target)
-        raise refused(f'{folder} already has a file named {name}. Saving over it replaces what it '
-                      'holds', 'file_exists', {'path': target, 'choices': ['save_as', 'replace']})
+        raise refused((f'{folder} already has a file named {name}. Saving over it replaces what '
+                       'it holds') if seen is None else
+                      f'{name} in {folder} was changed after the question about it, so nothing '
+                      'was written. Saving over it replaces what it holds now', 'file_exists',
+                      {'path': target, 'choices': ['save_as', 'replace'],
+                       **({'seen': now.said} if now else {})})
 
 
 def save(state: OpenProject | None, params: Mapping[str, Any],
@@ -886,9 +912,10 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     `overwrite` saves over it on purpose. A format that does not hold all the
     project does is refused too, with what it would leave out, until
     `leave_out` says to. `ask_replace` refuses a file that is there and is not
-    the project's own, for a front end to ask about first. `shown_in` is the unit system of the page that saves,
+    the project's own, for a front end to ask about first. `seen` is what such a refusal said of
+    the file: one that changed after it is asked about again. `shown_in` is the unit system of the page that saves,
     kept with the project; an agent's is kept where the project has none."""
-    from hertzforge.io.atomic import key_of, saved_by
+    from hertzforge.io.atomic import check, key_of, saved_by
 
     from . import station_saves  # it reads modules that read this one
 
@@ -915,13 +942,16 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
         raise bad_request('project.save "leave_out" is true or false')
     if leave_out:
         state.project.agreed_left_out[path] = state.project.left_out_of(path)
+    seen = _seen(params)
     station_saves.refuse_a_persons(path)
     if ask_replace:
-        _ask_replace(state.project, path)
+        _ask_replace(state.project, path, seen)
     _ask_left_out(state.project, path)
     if shown_in and (acting.agent() is None or state.project.display_units is None):
         state.project.shown_in(shown_in)
     try:
+        if overwrite and seen:
+            check(os.path.abspath(os.path.expanduser(path)), seen, 'after the question about it')
         written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None

@@ -161,16 +161,17 @@ def describe(params: Mapping[str, Any]) -> dict[str, Any]:
 
 def _described(given: str) -> dict[str, Any]:
     from hertzforge.io import format_of
+    from hertzforge.io.atomic import gone
     from hertzforge.io.native import glance
     from hertzforge.io.run_folder import folder_of
 
     path = os.path.abspath(os.path.expanduser(given))
-    out: dict[str, Any] = {'path': given, 'exists': False, 'title': None, 'changed_unix': None,
-                           'size': None, 'tests': None, 'runs': None, 'problem': ''}
+    out: dict[str, Any] = {'path': given, 'exists': False, 'gone': False, 'title': None, 'id': None,
+                           'changed_unix': None, 'size': None, 'tests': None, 'runs': None, 'problem': ''}
     try:
         held = os.stat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return {**out, 'problem': 'The file is not there.'}
+        return {**out, 'gone': gone(path), 'problem': 'The file is not there.'}
     except (OSError, ValueError) as error:
         said = getattr(error, 'strerror', None) or str(error)
         return {**out, 'problem': f'The file cannot be reached: {said}.'}

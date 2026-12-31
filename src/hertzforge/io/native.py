@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core import project_details
 from ..core.report import is_banded
 from ..core.stored_rows import StoredRows, pieces
 from ..project import Project
@@ -2447,7 +2448,7 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
     and how many `runs` (run records) and `tests` it holds. `tests` is None
     for a file that keeps none, and all are None for one that holds a
     single object, or is of another format, which would have to be read to
-    say. `runs` is None too for a file of many objects that an earlier build
+    say. `id` is the project's own, None where the file has none. `runs` is None too for a file of many objects that an earlier build
     saved, which does not say how many are runs.
 
     Raises
@@ -2460,7 +2461,7 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
 
     import h5py
 
-    out: dict[str, Any] = {'title': None, 'runs': None, 'tests': None}
+    out: dict[str, Any] = {'title': None, 'id': None, 'runs': None, 'tests': None}
     if not h5py.is_hdf5(path):
         if str(path).lower().endswith(SUFFIX):
             raise ValueError(f'it is not a Hertzforge file, though its name ends in {SUFFIX}')
@@ -2474,6 +2475,8 @@ def glance(path: str | os.PathLike) -> dict[str, Any]:
             raise ValueError(f'it was written by a newer Hertzforge (schema '
                              f'{int(f.attrs[STAMP])}; this build reads up to {SCHEMA_VERSION})')
         out['title'] = str(f.attrs['test_name'])
+        if 'details' in f:
+            out['id'] = project_details.id_in(json.loads(f['details'].asstr()[()]))
         if COUNTS in f.attrs:
             return {**out, **json.loads(f.attrs[COUNTS])}
         tests = _tests_in(f)

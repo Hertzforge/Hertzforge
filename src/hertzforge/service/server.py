@@ -1119,12 +1119,12 @@ class Connection:
                  'project.duplicate': (projects.duplicate, ('names',)),
                  'project.refresh': (projects.refresh, ('names',))}
         tests = {'project.new_test': (project_tests.new_test, ('module', 'name', 'setup', 'table',
-                                                                   'opened', 'id')),
+                                                                   'opened', 'home')),
                  'project.rename_test': (project_tests.rename_test, ('test', 'name')),
                  'project.remove_test': (project_tests.remove_test, ('test',)),
                  'project.apply_setup': (project_tests.apply_setup,
                                          ('test', 'setup', 'channels', 'environments', 'opened',
-                                          'id'))}
+                                          'home'))}
         if method in tests:
             edit, keys = tests[method]
             _only(params, keys, method)
@@ -1134,7 +1134,7 @@ class Connection:
             _only(params, ('test',), method)
             return await call(project_tests.test_holds, self.project, params)
         if method == 'project.add_run':
-            _only(params, ('path', 'test', 'histories', 'opened', 'id'), method)
+            _only(params, ('path', 'test', 'histories', 'opened', 'home'), method)
             path = params.get('path')
             report = self.progress(path) if isinstance(path, str) else None
             if self.project is None:
@@ -1296,7 +1296,7 @@ class Connection:
             return {'paths': await call(acting.running_as, self._asker(), projects.drag_out,
                                         self.project, params)}
         _only(params, ('path', 'compress', 'overwrite', 'leave_out',
-                       'ask_replace'), method)
+                       'ask_replace', 'seen'), method)
         written = await call(acting.running_as, self._asker(), projects.save, self.project, params,
                              self.page.units)
         self.page._changed = False
