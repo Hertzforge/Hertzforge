@@ -33,6 +33,9 @@
 //    save, the run waits for it again. A second window that has the project open adds the run where the
 //    first has another, whose run card says so, and one that has a copy open does not. A run whose
 //    control service is killed is added as it is, and no other project is offered it.
+// 9. A .mat saved from a project is an export: the project stays Unsaved, and a setup applied in it is
+//    named before another project takes its place, and waits. Where another program put a newer drive
+//    limit in the test meanwhile, the setup does not go over that by itself, and a person can put it there.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -691,6 +694,70 @@ try {
 	await openAt(a, copy);
 	await a.waitForTimeout(8_000);
 	check('its own has it once', (await sineRuns(a)).length === 10, (await sineRuns(a)).join(' | '));
+
+	// ---- 9. an export, and a setup that waited while its test was changed ----------------------------
+	const otherProgram = (set) => execFileSync(PYTHON, ['-c', `
+import sys
+from hertzforge.service import project_tests, projects
+state = projects.open_file({'path': sys.argv[1]})
+test = next(t for t in project_tests.listed(state.project, {})['tests'] if t['module'] == 'sine')
+setup = state.project[test['setup']]
+found = []
+def walk(x):
+    if isinstance(x, dict):
+        for key in x:
+            if key == 'drive_vpk_ceiling':
+                found.append(x[key])
+                if len(sys.argv) > 2:
+                    x[key] = float(sys.argv[2])
+            else:
+                walk(x[key])
+    elif isinstance(x, list):
+        for each in x:
+            walk(each)
+walk(setup.config)
+if len(sys.argv) > 2:
+    projects.save(state, {})
+print(*found)
+`, copy, ...(set ? [String(set)] : [])], { encoding: 'utf8', env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } }).trim();
+	await onSine(a);
+	await takeControl();
+	await a.waitForTimeout(500);
+	if (await tid(a, 'act-reset').isVisible()) await verb(a, 'act-reset');
+	await tid(a, 'flow-setup').click();
+	await section(a, 'limits');
+	await fillId(a, 'sine-drive-ceiling', 1.5);
+	await ready(a, 'sine-ready');
+	await verb(a, 'act-apply');
+	await until(a, 'the setup in the project', async (p) => /Unsaved/.test(await text(p, 'project-select')), 30_000);
+	const mat = path.join(PROJECTS, 'Export.mat');
+	await a.keyboard.press('ControlOrMeta+Shift+s');
+	await typed(a, mat);
+	const without = tid(a, 'notice-changed-file').getByRole('button', { name: 'Save Without It' });
+	await until(a, 'the export', async () => fs.existsSync(mat) || ((await without.count()) === 1 && (await without.click(), false)), 60_000);
+	await a.waitForTimeout(3_000);
+	check('a .mat saved from it is an export: the project is Unsaved still, and keeps its file', /Copy\.hforge/.test(await text(a, 'project-select')) && /Unsaved/.test(await text(a, 'project-select')), await text(a, 'project-select'));
+	await tid(a, 'project-open').click();
+	await typed(a, deck);
+	const leaves = a.locator('[role=dialog], [role=alertdialog]').last();
+	await until(a, 'the question', async () => /unsaved changes/.test(await leaves.innerText()), 30_000);
+	const names = (await leaves.innerText()).replace(/\s+/g, ' ');
+	check('and the setup applied in it is named before another project takes its place', /1 setup added and not saved/.test(names), names);
+	await leaves.getByRole('button', { name: 'Open', exact: true }).click();
+	const theirs = /^1 setup applied in Bracket Qual \(Copy\.hforge\) waits for it\./;
+	await until(a, 'that the setup waits', async (p) => theirs.test(await heldSaid(p)), 60_000);
+	otherProgram(1.8);
+	await openAt(a, copy);
+	await until(a, 'that its test was changed', async (p) => (await tid(p, 'setup-held').count()) === 1, 60_000);
+	await a.waitForTimeout(8_000);
+	const why = await text(a, 'setup-held');
+	check('a drive limit that waited does not go over a newer one, and says so', /has changed since this one was applied/.test(why) && !/Unsaved/.test(await text(a, 'project-select')) && otherProgram() === '1.8', `${otherProgram()}: ${why}`);
+	await shot(a, 'setup_changed_since');
+	const puts = await text(a, 'setup-held-add');
+	await tid(a, 'setup-held-add').click();
+	await until(a, 'the setup in the project', async (p) => (await tid(p, 'setup-held').count()) === 0 && /Unsaved/.test(await text(p, 'project-select')), 30_000);
+	await save(a);
+	check('a person puts it there', puts === 'Replace the Setup of Sine' && otherProgram() === '1.5', `${puts}: ${otherProgram()}`);
 
 	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 14, fs.readdirSync(DATA_ROOT).join(', '));
 	await shot(a, 'tree_at_the_end');
