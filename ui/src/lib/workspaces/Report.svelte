@@ -15,7 +15,7 @@
 	import { untrack } from 'svelte';
 	import { asSentence } from '$lib/forms/told';
 	import ActionTable from './ActionTable.svelte';
-	import Icon from '$lib/shell/Icon.svelte';
+	import Pane from '$lib/shell/pane/Pane.svelte';
 	import { testOfScreen } from '$lib/report/templates';
 
 	interface Props {
@@ -28,10 +28,14 @@
 
 	// the report shown is the selection the action table works on: Report Features, Identity,
 	// the findings and chronology, every report operation, offered as the module's acts
+	// (picked as it comes on show and not held to it: what is picked in the tree after stands)
+	const shownReport = $derived(app.project.summary ? r.name : null);
 	$effect(() => {
-		const name = r.name;
-		if (!name || !app.project.summary || app.project.selection.objects.includes(name)) return;
-		app.project.clickObject(name, app.project.summary.objects.map((o) => o.name));
+		const name = shownReport;
+		untrack(() => {
+			if (!name || !app.project.summary || app.project.selection.objects.includes(name)) return;
+			app.project.clickObject(name, app.project.summary.objects.map((o) => o.name));
+		});
 	});
 	// a report operation run on the project gives a reading (as the acts do, until
 	// Back); it shows here, and the page follows what the act changed
@@ -145,9 +149,9 @@
 </script>
 
 <div class="report">
-	<aside class="side" aria-label="Reports">
+	<Pane id="report" label="Reports">
+	<div class="side">
 		<section class="block">
-			<h2 class="eyebrow">Report</h2>
 			{#if !app.project.summary}
 				<p class="muted">Open a project or import your files in any analysis module; a report is built from the project's objects.</p>
 			{:else}
@@ -236,7 +240,7 @@
 			{#if a.reading}
 				<section class="block" data-testid="report-result" aria-label="The reading">
 					<div class="phead">
-						<button class="btn ghost icon sm" data-testid="report-reading-back" aria-label="Back to the report" title="Back to the report" onclick={() => a.endReading()}><Icon name="chevron" size={13} /></button>
+						<button class="btn ghost sm" data-testid="report-reading-back" title="Back to the Report" onclick={() => a.endReading()}>Back</button>
 						<h2 class="eyebrow">{a.reading.title}</h2>
 					</div>
 					{#each a.reading.views as v, i (i)}
@@ -292,7 +296,8 @@
 		{/if}
 		{#if r.busy}<p class="muted pad" role="status">{r.busy}.</p>{/if}
 		{#if r.error && !r.refused}<p class="error pad" role="alert" data-testid="report-error">{r.error}</p>{/if}
-	</aside>
+	</div>
+	</Pane>
 
 	<main class="stage" aria-label="Report page">
 		{#if ed && !r.refused && !r.awaited}
@@ -372,8 +377,7 @@
 	}
 
 	.report {
-		display: grid;
-		grid-template-columns: 316px minmax(0, 1fr);
+		display: flex;
 		height: 100%;
 		min-height: 0;
 	}
@@ -381,15 +385,16 @@
 	.side {
 		display: flex;
 		flex-direction: column;
-		min-height: 0;
-		overflow-y: auto;
-		background: var(--bg-1);
-		border-right: 1px solid var(--line-1);
 	}
 
 	.block {
 		padding: var(--sp-4);
 		border-bottom: 1px solid var(--line-1);
+	}
+
+	/* the first is under the pane's own name */
+	.side > .block:first-child {
+		padding-top: 0;
 	}
 
 	.block h2.eyebrow {

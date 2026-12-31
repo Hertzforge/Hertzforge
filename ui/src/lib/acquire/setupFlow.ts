@@ -83,24 +83,32 @@ export function startHold(h: Pick<FlowHost, 'isController' | 'busy' | 'run' | 'a
 /** How many things hold a verb, where the screen lists them. */
 export const heldWords = (n: number, verb = 'Start'): string => `${n} things hold ${verb}, each listed with what to do.`;
 
+/** What holds Start, every thing of it: the footer is always on show, and the Summary that lists them can be folded. */
+const startWaits = (needs: string[]): string => (needs.length > 1 ? `Start waits for ${needs.length} things: ${needs.map((n, i) => `${i + 1}. ${n}`).join(' ')}` : `Start waits: ${needs[0]}`);
+
+/** How many things stand before a run: the errors of every section, and what the start still needs or the setup lacks beside them. */
+export const standing = (tabs: FlowTab[], startNeeds: number, missing: string | null): number => tabs.reduce((n, t) => n + t.errors, 0) + (startNeeds || (missing ? 1 : 0));
+
 /** The setup footer's one line. `missing` is what the setup lacks beyond its fields: a stored model not loaded. */
 export function flowNoteOf(h: FlowHost, tabs: FlowTab[], station: FlowStation | null, hold: string | null, liveNote = 'The run is live; the setup is locked until it ends.', missing: string | null = null): FlowNote {
 	if (h.isLive) return { tone: 'info', text: liveNote };
 	if (!h.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
-	if (hold) return { tone: 'warn', text: hold };
+	// the errors come first; what holds Start beside them is named with them
+	if (hold) return { tone: 'warn', text: h.startNeeds?.length && hold === errorsFirst(tabs) ? `${hold} ${startWaits(h.startNeeds)}` : hold };
 	if (h.setupStatus === 'applied') {
 		const waits = errorsFirst(tabs) ?? startHold(h);
-		if (waits && (h.startNeeds?.length ?? 0) > 1 && waits === startHold(h)) return { tone: 'warn', text: `The service holds this setup. ${waits}` };
-		if (waits) return { tone: 'warn', text: `The service holds this setup. Start waits: ${waits}` };
+		const needs = h.startNeeds ?? [];
+		if (waits && waits === errorsFirst(tabs)) return { tone: 'warn', text: `The service holds this setup. ${needs.length ? `${waits} ${startWaits(needs)}` : `Start waits: ${waits}`}` };
+		if (waits) return { tone: 'warn', text: `The service holds this setup. ${startWaits(needs.length > 1 ? needs : [waits])}` };
 		if (missing) return { tone: 'warn', text: readyNote(tabs, missing) };
 		return opensNew(h) ? { tone: 'pass', text: 'The service holds this setup. Proceed to Run opens a new run; Run, above, shows the last one until then.' } : { tone: 'pass', text: 'The service holds this setup.' };
 	}
 	if (h.setupStatus === 'unread') return { tone: 'warn', text: 'The service holds a setup this screen has not read back. Proceed to Run applies this one in its place; Run, above, shows the one it holds.' };
 	// the setup may be complete and the station not: nothing arms on a table nobody has applied
 	const needs = errorsFirst(tabs) ? [] : (h.startNeeds ?? []);
-	if (needs.length > 1) return { tone: 'warn', text: `Proceed to Run applies the setup. ${heldWords(needs.length)}` };
+	if (needs.length > 1) return { tone: 'warn', text: `Proceed to Run applies the setup. ${startWaits(needs)}` };
 	if (station?.restored) return { tone: 'warn', text: `Proceed to Run applies the setup. Start waits: ${TABLE_RESTORED_WAIT}` };
-	if (needs.length) return { tone: 'warn', text: `Proceed to Run applies the setup. Start waits: ${needs[0]}` };
+	if (needs.length) return { tone: 'warn', text: `Proceed to Run applies the setup. ${startWaits(needs)}` };
 	if (missing) return { tone: 'warn', text: readyNote(tabs, missing) };
 	// nothing is said to be complete before the service has read it as it stands
 	if (!errorsFirst(tabs)) {

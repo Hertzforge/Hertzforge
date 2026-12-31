@@ -30,8 +30,7 @@
 	const name = (id: string) => dry?.parts.find((p) => p.id === id)?.name ?? id;
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="mixed-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="mixed-summary">
 	<dl>
 		<div><dt>Test</dt><dd data-testid="mixed-summary-kind">{kind}</dd></div>
 		<div><dt>Parts</dt><dd>The floor, {d.tones.length} {d.tones.length === 1 ? 'tone' : 'tones'}, {d.bands.length} {d.bands.length === 1 ? 'narrowband' : 'narrowbands'}</dd></div>
@@ -89,20 +88,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(MIXED_SECTIONS.map((s) => ({ label: s.label, warnings: mixed.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

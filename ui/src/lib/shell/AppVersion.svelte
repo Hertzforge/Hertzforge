@@ -89,7 +89,7 @@
 		display: flex;
 		flex: none;
 		justify-content: center;
-		padding: 4px 2px 3px;
+		padding: 4px 1px 3px;
 		border-top: 1px solid var(--line-1);
 		font-size: 9px;
 		line-height: 1.2;

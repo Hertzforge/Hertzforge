@@ -111,7 +111,7 @@
 		margin: var(--sp-4) 0;
 	}
 
-	@media (max-width: 900px) {
+	@container workspace (max-width: 816px) {
 		dl {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}

@@ -347,6 +347,15 @@ never less than three report intervals) with no report naming it, and says the s
 silent. A slow answer, such as a show of a model with millions of nodes, is waited for however
 long it takes; a service that has stopped is found within the timeout.
 
+A page that reloads names itself with `project.claim` `{"session": ...}` and gets the project it had,
+or null for none. Work still running on that project is finished first: until then the claim is not
+answered, and the service sends event topic `project.waiting`, `{"title", "doing", "unsaved"}`, every
+`working_s`: the project's name, what runs on it (blank where that has no name) and whether it holds
+work that is not saved. A `project.new`, `project.open` or `project.recover` sent before the claim is
+answered, which would take the place of that work, is `refused` with `reason` `bringing_back` and does
+nothing. The same claim with `"without": true` ends the wait: the page begins with an empty project,
+and the recovery copy of the other is offered by `project.recovery`.
+
 The control service sends no such report, and its `hello` carries no `working_s`. The shell gives
 a request to it its timeout as a whole: 10 s, and a minute for the requests that arm the station,
 whose settle of the IEPE inputs may take 45 s before it refuses. Whether its connection is alive

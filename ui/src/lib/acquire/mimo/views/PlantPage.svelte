@@ -301,7 +301,7 @@
 		background: var(--text-1);
 	}
 
-	@media (max-width: 1000px) {
+	@container workspace (max-width: 916px) {
 		.plant {
 			grid-template-columns: 1fr;
 		}

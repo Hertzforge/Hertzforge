@@ -15,6 +15,7 @@
 	import { counted } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import SineProfileTable from '../sine/SineProfileTable.svelte';
 	import TableFileBar from '../TableFileBar.svelte';
 	import type { LoadedTable } from '$lib/tables/tableFiles';
@@ -199,7 +200,7 @@
 						{/if}
 						<td class="aq-small summary" data-testid="mixed-{table}-{i}-folded">{!tones && !(r as MixedBandDraft).own_bands ? "Floor's bands" : `±${r.alarm_db[1]} / ±${r.abort_db[1]} dB`}; {r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</td>
 						<td>
-							<button class="btn ghost sm" aria-expanded={!!open[r.id]} onclick={() => (open[r.id] = !open[r.id])} data-testid="mixed-{table}-{i}-more">{open[r.id] ? 'Less' : 'More'}</button>
+							<RowArrow open={!!open[r.id]} row={i + 1} holds="limits and when it plays" onclick={() => (open[r.id] = !open[r.id])} testid="mixed-{table}-{i}-more" />
 						</td>
 					</tr>
 					{#if f.length}

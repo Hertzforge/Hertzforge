@@ -298,6 +298,7 @@ export function recordProblem(record: { problem: string | null } | null | undefi
 
 const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	format_leaves_out: 'Not All Would Be Saved',
+	bringing_back: 'The Project Is Being Brought Back',
 	file_changed: 'The File Changed',
 	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',

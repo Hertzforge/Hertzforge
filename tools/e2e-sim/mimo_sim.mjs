@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, screenshots, waitFor } from './harness.mjs';
+import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -274,6 +274,7 @@ try {
 	await section(a, 'reference');
 	state = await referenceSettled(a);
 	await until(a, 'nothing missing before a run', async (p) => (await attr(p, 'mimo-ready', 'data-ready')) === 'true', 30_000);
+	await openPane(a, 'summary');
 	check('the summary lists nothing missing', true, await text(a, 'mimo-ready'));
 	await tid(a, 'proceed-to-run').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step' && (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);

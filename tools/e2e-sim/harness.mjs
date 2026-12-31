@@ -31,6 +31,13 @@ export async function waitFor(what, test, ms = 60_000) {
 	}
 }
 
+/** A pane of the shell opened, where it stands folded: a setup's `summary` folds itself where the channel table needs the room. */
+export async function openPane(page, id) {
+	const strip = page.locator(`[data-testid="pane-open-${id}"]`);
+	if (await strip.isVisible()) await strip.click();
+	await page.locator(`[data-testid="pane-fold-${id}"]`).waitFor();
+}
+
 /** `shot(page, name)`, which writes `<dir>/<prefix>_<name>.png`, and `shots`, the files it wrote. */
 export function screenshots(dir, prefix) {
 	const shots = [];

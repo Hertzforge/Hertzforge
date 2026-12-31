@@ -12,6 +12,7 @@
 	 * which opens and closes on them, picks them all with a click (Cmd or Shift adds them, so two
 	 * groups are two sets) and names the group by a double-click; it wears no bracket.
 	 */
+	import { STUDIES } from '$lib/app/workspaces';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { isMac } from '$lib/platform';
 	import type { AppState, SubName } from '$lib/app/state.svelte';
@@ -146,6 +147,12 @@
 		if (p.renaming === o.name || justDragged) return;
 		p.clickObject(o.name, order, mods(e));
 		unmarkHeld(o.name, 'object');
+	}
+
+	/** A double-click opens the object where it is read (`AppState.openFromTree`); in Analysis, where it is open already, it renames it, as F2 does everywhere. */
+	function rowOpen(o: ProjectObject) {
+		if (STUDIES.has(app.workspace) && app.workspace !== 'specify') startRename(o.name);
+		else app.openFromTree(o.name);
 	}
 
 	function rowKey(e: KeyboardEvent, o: ProjectObject) {
@@ -654,7 +661,7 @@
 			</div>
 		{/if}
 		{#if !(inFolder && closedFolders.has(inFolder.key))}
-		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => startRename(o.name)}>
+		<div class="row" class:in-folder={!!inFolder} class:on class:issue={!!o.issue} class:drop={dropOn === o.name} class:place={place === o.name} role="treeitem" aria-selected={on} aria-expanded={o.opens ? open : undefined} tabindex="0" data-testid="object-{o.name}" title={o.issue?.message ?? o.name} use:rowBox={o.name} onpointerdown={(e) => dragDown(e, o)} onclick={(e) => rowClick(e, o)} onkeydown={(e) => rowKey(e, o)} ondblclick={() => rowOpen(o)}>
 			{#if o.opens}
 				<button class="twist" class:open aria-label={open ? `Close ${nameSaid(o.name)}` : `Open ${nameSaid(o.name)}`} tabindex="-1" data-testid="expand-{o.name}" onclick={(e) => { e.stopPropagation(); p.toggleExpanded(o.name); }}>
 					<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>

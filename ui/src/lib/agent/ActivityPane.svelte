@@ -5,14 +5,20 @@
 	 * conditions, requests and their answers, Gate 2, approvals used or void, the seat's setting,
 	 * and the agent's notes). Each entry is named in words.
 	 */
+	import { counted } from '$lib/viz/format';
+	import Pane from '$lib/shell/pane/Pane.svelte';
+	import { panes, WORK_LEAST } from '$lib/shell/pane/panes.svelte';
 	import AgentGate from './AgentGate.svelte';
 	import ApprovalPrompt from './ApprovalPrompt.svelte';
 	import { ACTIVITY_WORDS, type AgentSeatFeed } from './feed.svelte';
 
 	let { feed, connected }: { feed: AgentSeatFeed; connected: boolean } = $props();
 
-	let shown = $state(true);
 	const answerRefusal = $derived(feed.refusal && ['Approve', 'Decline', 'Ask Why', 'Setup Is Ready'].includes(feed.refusal.verb) ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
+
+	let here = $state<HTMLElement | null>(null);
+	/** What the run beside it has over its least. */
+	panes.spare.agent = () => ((here?.closest('aside')?.previousElementSibling as HTMLElement | null)?.offsetWidth ?? WORK_LEAST) - WORK_LEAST;
 
 	function hms(ms: number): string {
 		const d = new Date(ms);
@@ -21,13 +27,8 @@
 </script>
 
 <AgentGate seat={feed.seat}>
-	<aside class="pane agent-pane" class:folded={!shown} aria-label="Agent activity" data-agent="activity">
-		<div class="head">
-			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 0.8L11.2 6 6 11.2 0.8 6z" fill="currentColor" /></svg>
-			{#if shown}<h2>Agent Activity</h2>{/if}
-			<button class="btn ghost sm" aria-expanded={shown} title={shown ? 'Fold the agent activity pane' : 'Show the agent activity pane'} onclick={() => (shown = !shown)}>{shown ? 'Fold' : 'Agent'}</button>
-		</div>
-		{#if shown}
+	<Pane id="agent" label="Agent activity" mark={feed.requests.length ? { text: String(feed.requests.length), words: `${counted(feed.requests.length, 'request')} waiting` } : null}>
+		<div class="agent-pane" data-agent="activity" bind:this={here}>
 			{#if feed.requests.length}
 				<div class="requests">
 					{#each feed.requests as r (r.id)}
@@ -58,8 +59,8 @@
 			{:else}
 				<p class="empty">Nothing yet. What the agent and the seat do appears here.</p>
 			{/if}
-		{/if}
-	</aside>
+		</div>
+	</Pane>
 </AgentGate>
 
 <style>
@@ -67,44 +68,29 @@
 	 * The pane is the run screen's sibling, never its wrapper: their parent becomes two columns
 	 * only while the pane is there, so the screen is not remounted when the seat turns on or off.
 	 */
-	:global(:has(> aside.agent-pane)) {
+	:global(:has(> aside[data-pane='agent'])) {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		/* WORK_LEAST: the run keeps its Stop and Abort, and the pane gives way */
+		grid-template-columns: minmax(430px, 1fr) minmax(0, auto);
 		grid-template-rows: minmax(0, 1fr);
 	}
 
-	.pane {
+	/* the room a run screen has is what the pane leaves of the workspace, so its width rules ask that */
+	:global(:has(> aside[data-pane='agent']) > :not(aside)) {
+		container: workspace / inline-size;
+		/* what runs past its side is cut there, and not under the pane: a Stop cut off is then seen to be (`endsSeen`) */
+		overflow: clip;
+	}
+
+	:global(aside[data-pane='agent']) {
+		max-width: 100%;
+	}
+
+	.agent-pane {
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-2);
-		width: 320px;
-		min-height: 0;
-		height: 100%;
-		padding: var(--sp-3);
-		overflow-y: auto;
-		background: var(--bg-1);
-		border-left: 1px solid var(--line-1);
-	}
-
-	.pane.folded {
-		width: auto;
-		padding: var(--sp-2);
-	}
-
-	.head {
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-	}
-
-	.folded .head {
-		flex-direction: column;
-	}
-
-	h2 {
-		flex: 1;
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
+		padding: 0 var(--sp-3) var(--sp-3);
 	}
 
 	.requests {

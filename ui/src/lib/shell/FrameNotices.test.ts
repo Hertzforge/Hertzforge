@@ -1,13 +1,16 @@
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import FrameNotices from '$lib/shell/FrameNotices.svelte';
+import Dismiss from '$lib/shell/Dismiss.svelte';
 import { keptAt, sameWork } from '$lib/shell/notices';
+import { PANES, panes, STRIP, WORK_LEAST } from '$lib/shell/pane/panes.svelte';
 
-const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string }) =>
+const text = (over: { analysis?: object; project?: object; person?: object; workspace?: string; logFills?: boolean }) =>
 	render(FrameNotices, {
 		props: {
 			app: {
 				workspace: over.workspace ?? 'specify',
+				logFills: over.logFills ?? false,
 				analysis: { isOpen: true, status: 'open', opens: 1, attempts: 1, retryInMs: 0, ...over.analysis },
 				project: { summary: { title: 'Survey' }, busy: null, error: null, asking: null, lost: null, kept: null, recovery: [], changedFile: null, ...over.project },
 				person: { asked: true, changing: false, name: 'Sam', ...over.person }
@@ -20,6 +23,12 @@ const text = (over: { analysis?: object; project?: object; person?: object; work
 		.trim();
 
 describe('what the frame says', () => {
+	it('puts a notice away with the X, named for a screen reader', () => {
+		const x = render(Dismiss, { props: { onclick: () => {} } }).body;
+		expect(x).toContain('aria-label="Dismiss"');
+		expect(x).toContain('<svg');
+	});
+
 	it('says nothing while all is well', () => {
 		expect(text({})).toBe('');
 	});
@@ -38,6 +47,41 @@ describe('what the frame says', () => {
 		const since = text({ project: { recovery: [{ ...copy, saved_since: '2026-03-04 12:30 UTC' }] } });
 		expect(since).toContain('The file was saved after this copy was kept, at');
 		expect(since).not.toContain('newer than');
+	});
+
+	it('says a project is being brought back and what it waits for, and offers a way on once that is long', () => {
+		const bringing = { title: 'Survey', doing: 'Import', unsaved: true, waited: 0 };
+		const said = text({ project: { summary: null, bringing } });
+		expect(said).toContain('Survey is being brought back. Import is still running on it');
+		expect(said).toContain('Nothing else can be opened until then.');
+		expect(said).not.toContain('Go On Without It');
+		const late = text({ project: { summary: null, bringing: { ...bringing, waited: 25 } } });
+		expect(late).toMatch(/It has taken 25 s so far, and may not end\..*not saved before this step is kept.*Go On Without It/);
+		expect(text({ project: { bringing: { ...bringing, doing: '', unsaved: false, waited: 240 } } })).toMatch(/Work is still running on it.*4 min.*nothing in it was unsaved before this step/);
+	});
+
+	it('says a pane asked for has no room, and how it gets some', () => {
+		const local = panes as unknown as { room: number };
+		panes.drawn.add('project').add('runlog');
+		try {
+			local.room = WORK_LEAST + 2 * STRIP + 40;
+			panes.set('runlog', false);
+			expect(text({})).toContain(`There is no room to open Run Log. Make the window at least ${PANES.runlog.min - STRIP - 40} px wider.`);
+			local.room = WORK_LEAST + PANES.runlog.min;
+			panes.set('runlog', false);
+			expect(text({}), 'the menu folded to its icons gives enough').toMatch(/Fold the package menu, or make the window at least 30 px wider\./);
+			local.room = Infinity;
+			expect(text({})).toBe('');
+		} finally {
+			local.room = Infinity;
+			panes.drawn.clear();
+		}
+	});
+
+	it('says nothing of a claim answered at once, and that the service is silent where it is', () => {
+		const bringing = { title: '', doing: '', unsaved: false, waited: 1 };
+		expect(text({ project: { bringing } })).toBe('');
+		expect(text({ project: { bringing: { ...bringing, waited: 6 } } })).toContain('The analysis service has not answered yet.');
 	});
 
 	it('says what became of the work when it is back', () => {
@@ -70,7 +114,7 @@ describe('what the frame says', () => {
 		expect(said.match(/Restore the Work From/g)).toHaveLength(2);
 		expect(said).toContain('/d/b.hforge');
 		expect(said).not.toContain('12:10');
-		expect(said).toContain('Show 2 Older Copies');
+		expect(said).toContain('2 Older Copies');
 		expect(text({ project: { recovery: recovery.slice(0, 2) } })).not.toContain('Older');
 	});
 
@@ -84,10 +128,19 @@ describe('what the frame says', () => {
 		expect(sameWork([copy, { ...copy, id: 'c' }, other, { ...copy, id: 'd', agent: '' }], copy).map((each) => each.id)).toEqual(['a', 'c']);
 	});
 
-	it('says a refusal where no panel does, and only there', () => {
-		expect(text({ project: { error: 'No such file.' } })).toContain('No such file.');
-		expect(text({ project: { error: 'No such file.' }, workspace: 'signals' })).toBe('');
-		expect(text({ project: { error: 'No such file.', asking: 'open' } })).toBe('');
+	it('says a refusal wherever the project pane is folded, by hand or by itself, and only there', () => {
+		const refused = { project: { error: 'No such file.' } };
+		for (const workspace of ['signals', 'acquire']) {
+			expect(text({ ...refused, workspace }), 'the open pane says it').toBe('');
+			panes.set('project', true);
+			expect(text({ ...refused, workspace })).toContain('No such file.');
+			expect(text({ project: { error: 'No such file.', asking: 'open' }, workspace }), 'the box a file is asked for in says it').toBe('');
+			panes.set('project', false);
+			panes.tuck('project', 'a run', true);
+			expect(text({ ...refused, workspace })).toContain('No such file.');
+			panes.tuck('project', 'a run', false);
+		}
+		expect(text({ ...refused, logFills: true }), 'the Run Log in the pane\'s place').toContain('No such file.');
 	});
 
 	it('gives the ways on where the file changed under the project', () => {
@@ -114,9 +167,9 @@ describe('when a copy was kept', () => {
 describe('a project an agent saved', () => {
 	it('says who saved it, when, and which steps are its own', () => {
 		const said = text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: 'steps 7 and 8 of Climb Level' } } } });
-		expect(said).toMatch(/The agent preparer saved this project at .*Its own: steps 7 and 8 of Climb Level\. Dismiss/);
+		expect(said).toMatch(/The agent preparer saved this project at .*Its own: steps 7 and 8 of Climb Level\.$/);
 		const objects = ['Life', 'Record'].map((name) => ({ name, brought_from: { file: 'climb.hforge', agent: 'helper' } }));
-		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm Import is in Specify, under Check and issue\. Dismiss/);
+		expect(text({ project: { summary: { title: 'Survey', objects, saved_by: { agent: 'preparer', at: '2026-03-04 12:02 UTC', steps: '' } } } })).toMatch(/2 objects brought in from climb\.hforge by the agent helper wait for a person: .* Confirm Import is in Specify, under Check and issue\.$/);
 		expect(text({ project: { summary: { title: 'Survey', objects: [], saved_by: { agent: '', name: 'A. Person', at: '2026-03-04 12:02 UTC' } } } })).not.toContain('saved this project');
 	});
 });

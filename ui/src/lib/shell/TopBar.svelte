@@ -25,7 +25,10 @@
 	const away = $derived(live && live !== 'series' && !app.runOnScreen ? app.runs[live] : null);
 	const level = $derived(away ? runLevel(away) : null);
 	/** A series under way stays in reach too, from its run's own screen as well. */
-	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
+	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series' && !app.logFills) ? app.series : null);
+	/** The test a series is playing, aborted from its pill where its own screen is not on show. */
+	const seriesRun = $derived(seriesAway && app.mimo.isLive && !(app.workspace === 'acquire' && app.tests.screen === 'mimo_random' && !app.logFills) ? app.mimo : null);
+	const abortSaid = `Abort the run now (${isMac ? 'Cmd' : 'Ctrl'} and period)`;
 
 	/** The open project's name, once it has one or a file: the rail says which workspace this is. */
 	const named = $derived.by(() => {
@@ -37,6 +40,7 @@
 	const seriesWhyNot = $derived(app.tests.whyNot('series'));
 
 	function toSeries() {
+		app.runLog.alone = false;
 		app.tests.choose('series');
 		app.go('acquire');
 	}
@@ -44,23 +48,6 @@
 
 <header class="topbar" class:pills={away || seriesAway}>
 	<div class="brand" class:named>
-		<button
-			class="btn ghost icon sm railbtn"
-			data-testid="rail-toggle"
-			aria-expanded={!app.railCollapsed}
-			aria-label={app.railCollapsed ? 'Show the workspace rail' : 'Minimize the workspace rail'}
-			title={app.railCollapsed ? 'Show the workspace rail' : 'Minimize the workspace rail, to give the plots the screen'}
-			onclick={() => app.toggleRail()}
-		>
-			<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-				<rect x="1.5" y="2.5" width="13" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
-				{#if app.railCollapsed}
-					<path d="M5 2.5v11" stroke="currentColor" stroke-width="1.3" /><path d="M8.5 6l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-				{:else}
-					<rect x="1.5" y="2.5" width="4" height="11" rx="1.2" fill="currentColor" opacity="0.35" /><path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.3" /><path d="M10.5 6l-2 2 2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-				{/if}
-			</svg>
-		</button>
 		<svg class="mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
 			<rect x="0.75" y="0.75" width="22.5" height="22.5" rx="6" fill="var(--bg-3)" stroke="var(--line-2)" />
 			<path d="M4 13.5c2.2 0 2.2-6 4.4-6s2.2 10 4.4 10 2.2-7 4.4-7H20" fill="none" stroke="var(--blue-2)" stroke-width="1.8" stroke-linecap="round" />
@@ -91,21 +78,23 @@
 			</span>
 		{/if}
 		{#if away}
-			<span class="runpill" data-testid="run-pill">
+			<span class="runpill" data-testid="run-pill" data-ends>
 				<button class="go" data-testid="run-pill-go" onclick={() => app.showRun()} title="Return to the run">
 					<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
 					<span class="which">{app.tests.type(live ?? 'random')?.title}</span> {runState(away)}{#if level !== null}<span class="num lv">{db(level)}</span>{/if}
 				</button>
-				<button class="btn abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
+				{#if away.actions.stop.visible}<button class="ramp" data-testid="run-pill-stop" disabled={!away.actions.stop.enabled} onclick={() => away.stop()} title={away.actions.stop.reason ?? 'Ramp the run down and end it.'}>Stop</button>{/if}
+				<button class="btn abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title={abortSaid}>Abort</button>
 			</span>
 		{/if}
 		{#if seriesAway}
-			<span class="runpill series" data-testid="series-pill">
+			<span class="runpill series" data-testid="series-pill" data-ends>
 				<button class="go" data-testid="series-pill-go" disabled={seriesWhyNot !== null} onclick={toSeries} title={seriesWhyNot ?? 'Return to the Series board'}>
 					<SeriesMark mark={SERIES_STATE_WORDS[seriesAway.state].mark} size={13} />
 					<span class="which">{seriesAway.status?.name ?? 'Series'}{seriesAway.step?.test ? `, ${seriesAway.step.test}` : ''}</span>: {SERIES_STATE_WORDS[seriesAway.state].word}
 				</button>
-				{#if seriesAway.isLive}<button class="stopseries" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop the Series'}</button>{/if}
+				{#if seriesAway.isLive}<button class="ramp" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop the Series'}</button>{/if}
+				{#if seriesRun}<button class="btn abort" data-testid="series-pill-abort" disabled={!seriesRun.actions.abort.enabled} onclick={() => seriesRun.abort()} title={abortSaid}>Abort the Run</button>{/if}
 			</span>
 		{/if}
 		{#if app.units.systems.length}
@@ -117,7 +106,7 @@
 		{#if app.person.asked}
 			<button class="btn ghost sm who" data-testid="station-who" title="At the station: {app.person.words}. Click to change." aria-label="At the station: {app.person.words}. Change" onclick={() => (app.person.changing = true)}>{app.person.words}</button>
 		{/if}
-		<button class="btn ghost sm" class:on={app.runLog.shown} data-testid="runlog-toggle" aria-pressed={app.runLog.shown} onclick={() => app.runLog.toggle()}
+		<button class="btn ghost sm" class:on={app.runLog.shown} data-testid="runlog-toggle" aria-expanded={app.runLog.shown} onclick={() => app.runLog.toggle()}
 			title="The run log, written while a test runs, beside any workspace">Run Log</button>
 		<ConnectionPill client={app.analysis} label="Analysis" testid="conn-analysis" />
 		{#if app.config.control}<ConnectionPill client={app.control} label="Control" testid="conn-control" />{/if}
@@ -331,7 +320,7 @@
 	.runpill .go :global(svg),
 	.runpill .lv,
 	.runpill .abort,
-	.runpill .stopseries {
+	.runpill .ramp {
 		flex-shrink: 0;
 	}
 
@@ -349,13 +338,18 @@
 		vertical-align: bottom;
 	}
 
-	.runpill .stopseries {
+	.runpill .ramp {
 		padding: 0 10px;
 		font-weight: var(--weight-strong);
 		color: var(--amber-1);
 		background: var(--amber-weak);
 		border: 0;
 		border-left: 1px solid var(--amber-line);
+	}
+
+	.runpill .ramp:disabled {
+		opacity: 0.5;
+		cursor: default;
 	}
 
 	.runpill .abort {

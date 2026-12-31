@@ -2,12 +2,15 @@
 	/**
 	 * What the frame has to say over any workspace: that the analysis service is gone, and what became
 	 * of the work when it returned; work kept from a session that ended without a save; a file act
-	 * refused where the project's own panel is not on show; and who is at the station, asked once.
+	 * refused while the project's own pane is not on show; and who is at the station, asked once.
 	 */
 	import { projectName } from '$lib/project/names';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
+	import Dismiss from './Dismiss.svelte';
+	import { MENU_ICONS, PANES, panes } from './pane/panes.svelte';
+	import Section from './pane/Section.svelte';
 	import { keptAt, latestOfEach, sameWork } from './notices';
 
 	interface Props {
@@ -18,17 +21,23 @@
 	const p = $derived(app.project);
 	const a = $derived(app.analysis);
 	const down = $derived(!a.isOpen && a.status !== 'offline' && (a.opens > 0 || a.attempts > 2));
-	/** The panel that shows a file act's refusal is the analysis module's; its box shows its own. */
-	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
+	/** The project pane says what was refused, where it is on show; folded, by hand or by itself, its strip has room for a mark alone. The box a file is asked for in says its own. */
+	const unheard = $derived(!!p.error && !p.asking && !p.lost && (panes.folded('project') || app.logFills));
+	/** Seconds of waiting after which the work a project is held up by is said not to end by itself. */
+	const LONG = 20;
+	/** What is being brought back, once the service says it waits; and where it says nothing at all, after a while. */
+	const bringing = $derived(p.bringing && (p.bringing.title || p.bringing.waited >= 5) ? p.bringing : null);
+	const long = (s: number) => (s < 90 ? `${s} s` : `${Math.round(s / 60)} min`);
+	/** The package menu folded to its icons gives this much; nothing where it is folded already. */
+	const menuGives = $derived(panes.shut('menu') ? 0 : PANES.menu.size - MENU_ICONS);
 	/** A project nobody named is the project. */
 	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
-	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, show when asked for. */
+	/** Each kept copy is a row over the workspace: a project's older ones, and those of more projects than `ROWS`, are in a section to open. */
 	const ROWS = 2;
-	let older = $state(false);
 	const waiting = $derived(p.recovery.filter((r) => !p.putOff?.includes(r.id)));
 	const latest = $derived(latestOfEach(waiting).slice(0, ROWS));
-	const behind = $derived(waiting.length - latest.length);
-	const copies = $derived(older ? waiting : latest);
+	const older = $derived(waiting.filter((r) => !latest.includes(r)));
+	let olderOpen = $state(false);
 	/** The project opened whose notice of an agent's save was put away. */
 	let savedSeen = $state(-1);
 	let typed = $state('');
@@ -46,6 +55,18 @@
 	}
 </script>
 
+{#snippet kept(r: (typeof waiting)[number])}
+	<div class="notice" role="alert" data-testid="notice-recovery">
+		<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false, r.file)} and did not save it.{:else}Work on {called(r.title, false, r.file)} was not saved.{/if}</strong>
+		<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
+		<span class="acts">
+			<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
+			<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.discardRecovery(r.id)}>Discard It</button>
+			<button class="btn ghost sm" title="The copy is kept, and asked about again when this page is next opened" data-testid="recovery-later" onclick={() => (p.putOff = [...p.putOff, ...sameWork(p.recovery, r).map((each) => each.id)])}>Not Now</button>
+		</span>
+	</div>
+{/snippet}
+
 <div class="notices">
 	{#if down}
 		<div class="notice" role="alert" data-testid="notice-down">
@@ -61,6 +82,19 @@
 			<span class="acts"><button class="btn sm" onclick={() => a.retryNow()}>Try Now</button></span>
 		</div>
 	{/if}
+	{#if bringing}
+		{@const b = bringing}
+		<div class="notice" role="status" data-testid="notice-bringing">
+			{#if b.title}
+				<strong>{called(b.title)} is being brought back.</strong>
+				<span>{b.doing ? `${b.doing} is` : 'Work is'} still running on it, and it opens here once that is done. Nothing else can be opened until then.{#if b.waited >= LONG}{' '}It has taken {long(b.waited)} so far, and may not end. You can go on without it: {b.unsaved ? 'the work that was not saved before this step is kept, and is offered to you to restore.' : 'nothing in it was unsaved before this step.'}{/if}</span>
+				{#if b.waited >= LONG}<span class="acts"><button class="btn sm" data-testid="go-on-without" onclick={() => void p.goOn()}>Go On Without It</button></span>{/if}
+			{:else}
+				<strong>Looking for the project of this page.</strong>
+				<span>The analysis service has not answered yet. Nothing can be opened until it does.</span>
+			{/if}
+		</div>
+	{/if}
 	{#if p.lost}
 		{@const lost = p.lost}
 		<div class="notice" role="alert" data-testid="notice-lost">
@@ -72,21 +106,21 @@
 			</span>
 			<span class="acts">
 				{#if lost.file}<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.open(lost.file!)}>Open It Again</button>{/if}
-				<button class="btn ghost sm" onclick={() => { p.lost = null; p.error = null; }}>Dismiss</button>
+				<Dismiss onclick={() => { p.lost = null; p.error = null; }} />
 			</span>
 		</div>
 	{/if}
 	{#if p.kept}
 		<div class="notice" role="status" data-testid="notice-kept">
 			<span>The analysis service is back, and {called(p.kept, false)} is as it was.</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.kept = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.kept = null)} /></span>
 		</div>
 	{/if}
 	{#if p.fromAgent && p.summary?.modified}
 		<div class="notice" role="status" data-testid="notice-from-agent">
 			<strong>The agent {p.fromAgent} made changes here that are not saved.</strong>
 			<span>You restored them. Saving the project keeps them, with whatever you change since.</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.fromAgent = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.fromAgent = null)} /></span>
 		</div>
 	{/if}
 	{#if p.summary?.saved_by?.agent && savedSeen !== p.replaced}
@@ -94,23 +128,17 @@
 		<div class="notice" role="status" data-testid="notice-saved-by-agent">
 			<strong>The agent {by.agent} saved this project {keptAt(by.at)}.</strong>
 			<span>{[by.steps ? `Its own: ${by.steps}.` : '', ...broughtTogether(p.summary.objects ?? []).map((each) => `${broughtSaid(each)} Confirm Import is in Specify, under Check and issue.`)].filter(Boolean).join(' ')}</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (savedSeen = p.replaced)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (savedSeen = p.replaced)} /></span>
 		</div>
 	{/if}
-	{#each copies as r (r.id)}
-		<div class="notice" role="alert" data-testid="notice-recovery">
-			<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false, r.file)} and did not save it.{:else}Work on {called(r.title, false, r.file)} was not saved.{/if}</strong>
-			<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
-			<span class="acts">
-				<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
-				<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.discardRecovery(r.id)}>Discard It</button>
-				<button class="btn ghost sm" title="The copy is kept, and asked about again when this page is next opened" data-testid="recovery-later" onclick={() => (p.putOff = [...p.putOff, ...sameWork(p.recovery, r).map((each) => each.id)])}>Not Now</button>
-				{#if behind && r.id === copies.at(-1)?.id}
-					<button class="btn ghost sm" aria-expanded={older} data-testid="recovery-older" onclick={() => (older = !older)}>{older ? 'Hide' : 'Show'} {behind} Older {behind === 1 ? 'Copy' : 'Copies'}</button>
-				{/if}
-			</span>
+	{#each latest as r (r.id)}{@render kept(r)}{/each}
+	{#if older.length}
+		<div class="older">
+			<Section summary="{older.length} Older {older.length === 1 ? 'Copy' : 'Copies'}" bind:open={olderOpen} testid="recovery-older">
+				{#if olderOpen}{#each older as r (r.id)}{@render kept(r)}{/each}{/if}
+			</Section>
 		</div>
-	{/each}
+	{/if}
 	{#if p.changedFile}
 		{@const c = p.changedFile}
 		<div class="notice" role="alert" data-testid="notice-changed-file">
@@ -128,11 +156,19 @@
 			</span>
 		</div>
 	{/if}
+	{#if panes.noRoom}
+		{@const { id, short } = panes.noRoom}
+		<div class="notice" role="status" data-testid="notice-no-room">
+			<strong>There is no room to open {PANES[id].title}.</strong>
+			<span>{menuGives >= short ? 'Fold the package menu, or make' : 'Make'} the window at least {short} px wider. What is under way here keeps its room.</span>
+			<span class="acts"><Dismiss onclick={() => (panes.noRoom = null)} /></span>
+		</div>
+	{/if}
 	{#if unheard}
 		<div class="notice" role="alert" data-testid="notice-file-error">
 			<strong>That did not go through.</strong>
 			<span>{p.error}</span>
-			<span class="acts"><button class="btn ghost sm" onclick={() => (p.error = null)}>Dismiss</button></span>
+			<span class="acts"><Dismiss onclick={() => (p.error = null)} /></span>
 		</div>
 	{/if}
 	{#if asksWho}
@@ -176,6 +212,11 @@
 
 	.field {
 		width: 220px;
+	}
+
+	.older {
+		padding: 2px var(--sp-4);
+		border-bottom: 1px solid var(--line-2);
 	}
 
 	.acts {

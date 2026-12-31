@@ -13,6 +13,7 @@
 	import LawPanel from '../law/LawPanel.svelte';
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
+	import Section from '$lib/shell/pane/Section.svelte';
 	import { defaultMixedSetup } from './mixedSetup';
 	import type { MixedStore } from './mixedStore.svelte';
 
@@ -206,10 +207,9 @@
 				<h2 id="mc-guards">Guards</h2>
 				<span class="aq-sub">The core holds each law to these, whichever law it is.</span>
 				<span class="aq-spacer"></span>
-				<button class="btn ghost sm" aria-expanded={guardsOpen} onclick={() => (guardsOpen = !guardsOpen)} data-testid="mixed-guards-open">{guardsOpen ? 'Hide' : 'Show'}</button>
 				<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 			</div>
-			{#if guardsOpen || guardFindings}
+			<Section summary="Guard Settings" bind:open={guardsOpen} needed={guardFindings} testid="mixed-guards-open">
 				<h3>The Floor Law</h3>
 				<div class="aq-fields">
 					{#each FLOOR_GUARDS as s (s.key)}
@@ -222,7 +222,8 @@
 						<NumberField id="mg-t-{s.key}" label={s.label} unit={s.unit || undefined} step={s.step} min={s.min} max={'max' in s ? s.max : undefined} integer={'integer' in s} value={d.guards.tones[s.key]} onchange={(v) => (d.guards.tones[s.key] = v ?? NaN)} errors={errs(`guards.tones.${s.key}`)} help="{s.help} Usual: {DEF.guards.tones[s.key]}." disabled={locked} testid="mixed-guard-tones-{s.key}" />
 					{/each}
 				</div>
-			{:else}
+			</Section>
+			{#if !guardsOpen && !guardFindings}
 				<p class="aq-small aq-muted" data-testid="mixed-guards-summary">Floor: at most {formatNumber(d.guards.floor.max_change_db, 3)} dB a line a loop. Tones: at most {formatNumber(d.guards.tones.max_step_db, 3)} dB a tick and {formatNumber(d.guards.tones.max_rise_db_per_s, 4)} dB a second up. {d.guards.floor.law_misses} and {d.guards.tones.law_misses} unusable calls in a row stop the run.</p>
 			{/if}
 		</section>
@@ -268,7 +269,7 @@
 		border-top: 1px solid var(--line-1);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

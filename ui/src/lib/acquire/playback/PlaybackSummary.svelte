@@ -27,8 +27,7 @@
 	const num = (v: number, unit: string, sig = 4) => (Number.isFinite(v) ? `${n(v, sig)} ${unit}` : '-');
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="playback-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="playback-summary">
 	<dl>
 		<div><dt>Drive</dt><dd data-testid="playback-summary-drive">{d.drive.folder ? folderName(d.drive.folder) : 'None yet'}{d.map.length ? `, ${d.map.length} ${d.map.length === 1 ? 'channel' : 'channels'} on row${d.map.length === 1 ? '' : 's'} ${d.map.map((m) => m ?? '-').join(', ')}` : ''}</dd></div>
 		<div><dt>Level and ceiling</dt><dd>{num(d.level_db, 'dB', 3)}, ceiling {num(d.ceiling_v, 'V')}</dd></div>
@@ -62,20 +61,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(PLAYBACK_SECTIONS.map((s) => ({ label: s.label, warnings: playback.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

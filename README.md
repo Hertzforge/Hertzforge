@@ -174,6 +174,7 @@ after a change to a screen or to what the control service answers.
 | [`docs/desktop-app.md`](docs/desktop-app.md) | The desktop app |
 | [`docs/agent-seat.md`](docs/agent-seat.md) | The agent seat setting: turning it on at the station, installing agent clients, the agent listener |
 | [`docs/client.md`](docs/client.md) | The command-line client and the Python library: the control and analysis services from scripts, every analysis operation by name |
+| [`docs/shell-layout.md`](docs/shell-layout.md) | How the shell is laid out: panes, cards and rows that fold, and how to add one |
 | [`docs/screens.md`](docs/screens.md) | Pictures of the app made from a script, for a guide or a paper |
 | [`docs/documentation.md`](docs/documentation.md) | Documentation and typing conventions for contributors |
 | [`docs/drive-path.md`](docs/drive-path.md) | The drive path: its invariants, its safety tests, and what a pull request that touches it carries |

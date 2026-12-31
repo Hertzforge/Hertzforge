@@ -105,9 +105,9 @@
 		<path d="M7 2.5h6l4.5 4.5v6L13 17.5H7L2.5 13V7z" fill="currentColor" stroke="none" />
 		<path d="M7.5 10h5" stroke="var(--bg-2)" stroke-width="1.8" />
 	{:else if name === 'maximize'}
-		<path d="M8 3H3v5M12 3h5v5M8 17H3v-5M12 17h5v-5" />
+		<path d="M12.1 2.2h5.7v5.7M7.9 17.8H2.2v-5.7M17.8 2.2l-6.4 6.4M2.2 17.8l6.4-6.4" />
 	{:else if name === 'restore'}
-		<path d="M3 8h5V3M17 8h-5V3M3 12h5v5M17 12h-5v5" />
+		<path d="M7.9 2.2v5.7H2.2M12.1 17.8v-5.7h5.7M7.9 7.9L2.2 2.2M12.1 12.1l5.7 5.7" />
 	{:else if name === 'check'}
 		<path d="M4.5 10.5l3.5 3.5 7.5-8" />
 	{:else if name === 'update'}

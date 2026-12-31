@@ -77,7 +77,7 @@ describe('a legend that names every curve', () => {
 	});
 
 	it('says how many of many it shows, with a way to all of them', () => {
-		expect(text(many(20))).toContain('8 of 20 curves listed. List all');
+		expect(text(many(20))).toContain('8 of 20 curves listed. List All');
 	});
 
 	it('lists the reference and the limits first, and never leaves them out of a shortened list', () => {

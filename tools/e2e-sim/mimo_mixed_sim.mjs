@@ -42,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { freePort, openPane, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -306,6 +306,7 @@ try {
 	// Prediction & Budget: before identification it says the prediction comes after.
 	await section(a, 'forecast');
 	await until(a, 'the setup checked clean by the control service', async (p) => (await attr(p, 'mmix-ready', 'data-ready')) === 'true', 60_000);
+	await openPane(a, 'summary');
 	check('the summary lists nothing missing', true, await text(a, 'mmix-ready'));
 	await shot(a, 'forecast');
 

@@ -112,9 +112,9 @@ node that holds more than one station steps to the next on each click.
 
 With the geometry drawn, the reading puts it across the top, the traces and the stage under it, and
 the score table in a column beside them. The summary is left out, since the view's title gives the
-mean and its note how many stations were scored. Each pane has a Hide button that folds it to
-its title so the others in its column take the room: hide the traces or the stage to give the
-geometry the height, and it stays hidden as other stations are picked. Where the frame is wide
+mean and its note how many stations were scored. The arrow before a pane's title folds it to
+its title so the others in its column take the room: fold the traces or the stage to give the
+geometry the height, and it stays folded as other stations are picked. Where the frame is wide
 enough for the two columns, the panes are sized by dragging the dividers between them, and the
 columns by dragging the one between the columns; a double click on a divider puts its panes back at
 their default sizes. The sizes are kept for the next time the comparison is picked. On a narrow
