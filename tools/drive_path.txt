@@ -75,6 +75,7 @@ crates/hertzforge-mimo-sine-law-math  the multiple-drive sine law math: the laws
 crates/hertzforge-mimo-twr-law-math  the multiple-drive waveform replication law math: the laws' steps, the growth clamps, the segment split
 laws/hinv                           a law file: computes a drive
 laws/mimo-band-average              a law file: computes a drive
+laws/mimo-broyden-congruence        a law file: computes a drive
 laws/mimo-buzz                      a law file: computes a drive
 laws/mimo-independent               a law file: computes a drive
 laws/mimo-lcurve-tikhonov           a law file: computes a drive

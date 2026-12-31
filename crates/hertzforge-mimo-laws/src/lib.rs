@@ -42,10 +42,11 @@
 //!   and phase of the response independent drives would produce, then the
 //!   default closed loop.
 //!
-//! The ninth is N. Hunter's, from his unpublished note, used with his
-//! permission:
+//! The ninth is N. Hunter's method, written from a description of the mathematics:
 //!
-//! - [`BroydenCongruenceLaw`]: autospectra only. Not written yet.
+//! - [`BroydenCongruenceLaw`]: autospectra only. A gain and a phase for each drive,
+//!   corrected each loop through sensitivities that Broyden's formula revises from the
+//!   measured response.
 //!
 //! The tenth is from the published literature:
 //!
@@ -83,6 +84,7 @@ mod independent;
 mod lcurve;
 mod level_solve;
 mod min_drive;
+mod nonneg;
 mod open_loop;
 mod optimal_diagonal;
 mod pareto;
@@ -96,7 +98,7 @@ mod zero;
 pub mod law_file;
 
 pub use band_average::BandAverageLaw;
-pub use broyden::BroydenCongruenceLaw;
+pub use broyden::{BroydenConfig, BroydenCongruenceLaw};
 pub use buzz::{buzz_reference, BuzzConfig, BuzzMatchedLaw};
 pub use frf_update::{
     FrfUpdateSettings, FrfUpdater, WithFrfUpdate, FRF_UPDATES, FRF_UPDATE_PARAMS,

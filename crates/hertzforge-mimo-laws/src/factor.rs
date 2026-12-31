@@ -497,6 +497,27 @@ impl FactorLoop {
         })
     }
 
+    /// Whether the loop's coordinates on in-band line `i` hold a source for every drive. The
+    /// loop can then keep any drive in force; otherwise it replaces it by the least one with the
+    /// same response.
+    pub fn holds_every_drive(&self, i: usize) -> bool {
+        self.maps[i].q == self.nd
+    }
+
+    /// Multiply the first drive by `by` on each in-band line, the factor with it, so that the loop
+    /// goes on from there. The target stays as it is.
+    pub fn scale_first(&mut self, step: &mut Step, by: &[f64]) -> Result<(), LawError> {
+        let mut grid = vec![1.0; self.lines];
+        grid[self.band.0..self.band.1].copy_from_slice(by);
+        step.drive.scale_lines(&grid)?;
+        for (z, by) in self.z.chunks_mut(self.nc * self.nc).zip(by) {
+            let root = by.sqrt();
+            z.iter_mut().for_each(|v| *v *= root);
+        }
+        self.last = Some(step.drive.clone());
+        Ok(())
+    }
+
     /// One loop: correct the factor, limit the step to the cap, and return the
     /// new drive. The correction is from the full-level `response` toward the
     /// target or, when `frf` has changed and the loop's own spectra are given,

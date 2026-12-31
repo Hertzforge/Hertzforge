@@ -57,7 +57,7 @@
 //!    clock and so no such limit; the controller's own budget stops it.
 //! 9. **At most [`STEPS`] steps a loop.** Ten gave the same result on the structures tried.
 
-use crate::broyden::BroydenCongruenceLaw;
+use crate::broyden::{BroydenConfig, BroydenCongruenceLaw};
 use crate::detmath;
 use crate::level_solve::{Options, Workspace};
 use crate::pinv::ALL_SHAPES;
@@ -333,7 +333,12 @@ impl OptimalDiagonalLaw {
     pub fn new(setup: &MimoSetup, cfg: &OptimalDiagonalConfig) -> Result<Self, LawError> {
         setup.check()?;
         let second = if cfg.handoff {
-            Some(BroydenCongruenceLaw::new(setup)?)
+            // Under the same limit as the drives it is handed.
+            let cfg = BroydenConfig {
+                most_correlation: cfg.max_drive_coherence,
+                ..BroydenConfig::default()
+            };
+            Some(BroydenCongruenceLaw::new(setup, &cfg)?)
         } else {
             None
         };

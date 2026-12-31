@@ -748,12 +748,15 @@ fn with_the_change_limit_active_the_step_is_held_to_it() {
     assert_eq!(per_line(&out, "negative_levels"), vec![1.0]);
     assert_eq!(scalar(&out, "limited"), 2.0);
     // Without the limit (99 percent, the most the parameter allows) drive 1 is
-    // the negative rule's zero, at 1 percent of what was played.
+    // the published negative rule's zero, at 1 percent of what was played.
     let (g, _) = hand_step(
         [0.1, 0.1, 0.1],
         [1.0, 0.5],
         [1.2, 2.0, 2.5],
-        &[("limit_down_percent", ParamVal::Number(99.0))],
+        &[
+            ("limit_down_percent", ParamVal::Number(99.0)),
+            ("constrained_levels", ParamVal::Toggle(false)),
+        ],
     );
     assert!((g[0] - raw[0]).abs() < 1e-12, "{g:?} against {raw:?}");
     assert!((g[1] - 0.005).abs() < 1e-12, "{g:?}");
@@ -934,6 +937,12 @@ fn the_nearly_independent_loop_converges_as_the_minimum_drive_loop_does() {
     // there the bar is against the part of it the estimate can produce, the
     // projection the default closed loop drives toward, and the distance
     // from the target itself is printed.
+    let published = [
+        ("relative_fit", ParamVal::Toggle(false)),
+        ("constrained_levels", ParamVal::Toggle(false)),
+        ("exact_tolerance", ParamVal::Number(0.0)),
+        ("match_level", ParamVal::Toggle(false)),
+    ];
     for (nc, nd, loops, bar) in [(4usize, 4usize, 60usize, 0.5), (6, 4, 30, 1.0)] {
         let s = synthetic(33, nc, nd);
         let (target, _) =
@@ -948,7 +957,7 @@ fn the_nearly_independent_loop_converges_as_the_minimum_drive_loop_does() {
         // Cap, Norman and Smallwood's Eq. 5 done once from the estimate.
         let (hp, _) = pinv(&s.frf, Regularization::Truncated { rcond: 1e-3 }).expect("pinv");
         let one_shot = worst_db_against(&s, &congruence(&hp, &target), &target);
-        let mut law = NearlyIndependentLaw::with_params(&s.setup, &[]).expect("law");
+        let mut law = NearlyIndependentLaw::with_params(&s.setup, &published).expect("law");
         let run = closed_loop(&mut law, &s, loops);
         let worst = worst_db_against(&s, run.last(), &goal);
         let from_target = worst_db_against(&s, run.last(), &target);

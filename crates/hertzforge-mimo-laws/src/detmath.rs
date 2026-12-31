@@ -1,4 +1,4 @@
-//! `ln` and `exp` by arithmetic only.
+//! `ln`, `exp`, `sin` and `cos` by arithmetic only.
 //!
 //! The native laws and the law files compile the same code for two targets, and a
 //! library logarithm may differ between them in the last bit. These functions use
@@ -104,9 +104,47 @@ pub fn ln(x: f64) -> f64 {
     e * LN2_HI + (2.0 * s * p + e * LN2_LO)
 }
 
+/// `pi / 2` in two parts, the first of 33 bits, so that its product with a small whole number is
+/// exact.
+const HALF_PI_HI: f64 = f64::from_bits(0x3ff9_21fb_5440_0000);
+const HALF_PI_LO: f64 = f64::from_bits(0x3dd0_b461_1a62_6331);
+
+/// `(sin x, cos x)`, for angles of a few turns (up to 20 radians).
+pub fn sin_cos(x: f64) -> (f64, f64) {
+    let quarter = (x * std::f64::consts::FRAC_2_PI + 0.5).floor();
+    let r = (x - quarter * HALF_PI_HI) - quarter * HALF_PI_LO;
+    // |r| <= pi / 4: the first term left out of either series is below 1e-18.
+    let r2 = r * r;
+    let (mut s, mut c) = (1.0, 1.0);
+    for k in (1..=9).rev() {
+        let n = 2.0 * f64::from(k);
+        s = 1.0 - s * r2 / (n * (n + 1.0));
+        c = 1.0 - c * r2 / ((n - 1.0) * n);
+    }
+    s *= r;
+    match (quarter as i64).rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{exp, ln};
+    use super::{exp, ln, sin_cos};
+
+    #[test]
+    fn sine_and_cosine_agree_with_the_library() {
+        let mut x = -20.0f64;
+        while x <= 20.0 {
+            let (s, c) = sin_cos(x);
+            assert!((s - x.sin()).abs() <= 4e-16, "sin {x}");
+            assert!((c - x.cos()).abs() <= 4e-16, "cos {x}");
+            x += 0.001_7;
+        }
+        assert_eq!(sin_cos(0.0), (0.0, 1.0));
+    }
 
     fn rel(a: f64, b: f64) -> f64 {
         if a == b {
