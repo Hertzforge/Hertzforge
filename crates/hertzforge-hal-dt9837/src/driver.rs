@@ -17,6 +17,14 @@ use crate::clock::DriverBinding;
 use crate::error::DtError;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How long the output is left alone between stopping its scan and writing a value to
+/// it, under the library. A stopped card plays on from its own memory (85 ms, measured)
+/// and then holds its last sample. Written up to 57 ms after the stop, 0 V put -10 V on
+/// the output for 0.1 ms, every time; from 103 ms on, never. This is past the 160 ms the
+/// memory holds when full.
+pub const ZERO_AFTER_STOP: Duration = Duration::from_millis(200);
 
 // The library's error codes this crate acts on (uldaq.h, `UlError`).
 // Read only by the uldaq binding, which Windows does not build.
@@ -160,6 +168,12 @@ pub(crate) trait DtDriver: Send {
     /// actual rate.
     fn start_output_scan(&mut self, rate_hz: f64, ring: &ScanBuffer) -> Result<f64, DtError>;
     /// The output scan's status.
+    /// Where the last output start restarted the input with the output from one trigger: the
+    /// input's sample count at that moment. Drive is then heard as late at every start, to the
+    /// sample. `None` when the input ran on, or none ran.
+    fn input_restarted_at(&mut self) -> Result<Option<u64>, DtError> {
+        Ok(None)
+    }
     fn output_status(&mut self) -> Result<ScanState, DtError>;
     /// Stop the output scan. Safe when none runs.
     fn stop_output_scan(&mut self) -> Result<(), DtError>;
@@ -169,11 +183,52 @@ pub(crate) trait DtDriver: Send {
     /// output pin at `rate_hz`: its transfers in flight plus the module's FIFO.
     /// Drive inside this lead is committed and cannot be taken back.
     fn output_lead_frames(&self, rate_hz: f64) -> usize;
+    /// Mute the output at its converter, or undo it: a few milliseconds, whatever the driver
+    /// still holds. `Ok(false)` where the driver cannot. It outlasts the program that asked,
+    /// until it is undone or the module loses power.
+    fn mute_output(&mut self, _on: bool) -> Result<bool, DtError> {
+        Ok(false)
+    }
     /// Release the module. Safe from any state.
     fn close(&mut self);
     /// The binding and start method this driver runs a drive with: the key
     /// `clock.rs` looks a shared clock up by.
     fn clock_binding(&self) -> (DriverBinding, &'static str);
+    /// The lowest and highest sample rates, Hz, between which emergency stops of a physical
+    /// card on this driver have been timed at the output. Outside them, and on a driver where
+    /// none has been, no abort bound is stated and no drive arms.
+    fn abort_timed_hz(&self) -> Option<(f64, f64)> {
+        None
+    }
+    /// Frames added to the abort bound: what the stops timed on this driver took past the lead
+    /// and the taper.
+    fn abort_margin_frames(&self) -> usize {
+        0
+    }
+    /// How much later than its samples a block of input may reach the host.
+    fn input_late_by(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// How long after a stopped output scan a value may be written without a pulse.
+    fn zero_after_stop(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// Put the output at 0 V once its scan has been stopped. An output whose scan was
+    /// playing zeros is there already and needs no value.
+    fn zero_stopped_output(&mut self) -> Result<(), DtError> {
+        std::thread::sleep(self.zero_after_stop());
+        self.write_output_value(0.0)
+    }
+    /// True when starting an output scan after another has stopped can put a pulse on the
+    /// output, whatever it plays. The backend then starts one scan while the module is
+    /// open and keeps it playing zeros between runs.
+    fn keeps_output(&self) -> bool {
+        false
+    }
+    /// False when a running scan's count can rightly stand still: a clock moved by hand.
+    fn counts_by_itself(&self) -> bool {
+        true
+    }
     /// False when the running input scan could not carry the output readback
     /// it was asked for (its column then holds zeros and measures nothing).
     fn readback_live(&self) -> bool {

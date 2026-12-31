@@ -989,7 +989,9 @@ impl ExplorerHostService {
     /// The lead-in (`arm`) generates `2 x min_lookahead_frames`, writes half to the device
     /// and adopts half into the engine's queue; `OutputDelivery` then holds the queue at
     /// the contracted lookahead, and `NiBackend::start` tops the device side back up to
-    /// the same. So the steady-state value is `2 x min_lookahead_frames + group_delay`.
+    /// the same. So the steady-state value is `2 x min_lookahead_frames + group_delay`. A
+    /// station that states a smaller reserve ([`Backend::reserve_frames`]) has that in place
+    /// of the second lookahead.
     ///
     /// On the NI chassis the contract is `lookahead_blocks (2) x block_frames`, and
     /// `block_frames` is `hertzforge_hal::default_block_frames`, i.e. the power of two nearest
@@ -1125,11 +1127,14 @@ impl ExplorerHostService {
             .map(|c| c.min_lookahead_frames as usize)
             .unwrap_or(4)
             .max(1);
+        // What the service keeps behind it: another lookahead, unless the station holds more
+        // drive itself than a tone should be kept waiting for.
+        let behind = backend.reserve_frames().max(1);
         let out_ch = self.out_channels();
-        let mut leadin = Vec::with_capacity(2 * lookahead * out_ch);
+        let mut leadin = Vec::with_capacity((lookahead + behind) * out_ch);
         if let Some(step) = self.step.as_mut() {
             use hertzforge_engine::ProcessStep;
-            step.process(&[], 2 * lookahead, &mut leadin);
+            step.process(&[], lookahead + behind, &mut leadin);
         }
         let mut written = 0usize;
         while written < lookahead {

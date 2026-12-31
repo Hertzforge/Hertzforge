@@ -56,10 +56,9 @@ station = "sim"
 ni_devices = []
 
 # The DT9837A device id, when station = "dt9837". Unset takes the scan's only device.
-# A physical DT9837A is an experimental station (inputs for recording and modal
-# acquisition; output and closed-loop runs stay refused until it is verified on the
-# bench), built only with acknowledge_experimental = true.
 # dt9837_device = "DT9837A-1"
+
+# Let the daemon build a station that is experimental. Neither of the above is.
 acknowledge_experimental = false
 
 # Refuse to start when the NI preflight cannot RESERVE the configured devices.

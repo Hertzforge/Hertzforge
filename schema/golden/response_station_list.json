@@ -167,7 +167,7 @@
    {
     "kind": "dt9837",
     "title": "DT9837A",
-    "experimental": true,
+    "experimental": false,
     "available": true,
     "unavailable": null,
     "scanned_unix": 1793577600,
@@ -204,7 +204,7 @@
         "label": "ao0"
        }
       ],
-      "experimental": true
+      "experimental": false
      }
     ]
    },

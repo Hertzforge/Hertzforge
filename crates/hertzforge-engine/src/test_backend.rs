@@ -65,6 +65,8 @@ pub struct MockBackend {
     refuse_writes: bool,
     /// What `reserve_frames` answers. `None`: the whole lookahead.
     reserve: Option<usize>,
+    /// The lookahead its caps declare.
+    lookahead: u32,
     /// `write_drive` calls seen (top-up policy observability: the top-up path issues
     /// ONE call per tick, the retired lockstep issued one per frame).
     pub write_calls: usize,
@@ -97,6 +99,7 @@ impl MockBackend {
             out_drain_per_read: 0,
             refuse_writes: false,
             reserve: None,
+            lookahead: 4,
             write_calls: 0,
         }
     }
@@ -104,6 +107,12 @@ impl MockBackend {
     /// A station that holds the drive itself, and asks for `frames` behind its buffer.
     pub fn with_reserve(mut self, frames: usize) -> Self {
         self.reserve = Some(frames);
+        self
+    }
+
+    /// Declare a lookahead of `frames`: what the station plays from before a write is due.
+    pub fn with_lookahead(mut self, frames: usize) -> Self {
+        self.lookahead = frames as u32;
         self
     }
 
@@ -216,7 +225,7 @@ impl Backend for MockBackend {
             max_output_channels: self.n_channels as u32,
             abort_latency_bound: None,
             output_buffer: Some(OutputBufferContract {
-                min_lookahead_frames: 4,
+                min_lookahead_frames: self.lookahead,
                 underrun_policy: UnderrunPolicy::RampDownThenAbort,
             }),
             sample_rate_hz: self.sample_rate_hz,

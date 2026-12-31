@@ -39,3 +39,8 @@ pub use look::{look, parse_address, LanXiModule, LOOK_TIMEOUTS};
 pub use output::lookahead_frames;
 pub use plan::{plan_from_table, plan_outputs, LanXiInput, LanXiOutput};
 pub use set::{Sync, PTP_DOMAIN};
+
+/// The drive a loop keeps queued behind the station's own, frames: what an abort's taper takes.
+pub fn reserve_frames(rate_hz: f64) -> usize {
+    (rate_hz * output::ABORT_TAPER_MS / 1000.0).ceil() as usize
+}

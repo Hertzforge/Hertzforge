@@ -49,7 +49,7 @@ pub enum StationFigures {
     /// An NI station: [`LOOKAHEAD_BLOCKS`] blocks of lookahead and the input path's
     /// documented group delay.
     Ni,
-    /// A DT9837A: the same lookahead, and no group delay stated.
+    /// A DT9837A: the queue its driver needs ahead, and no group delay stated.
     Dt9837,
     /// A LAN-XI module: the samples it has to have ahead as well, and no group delay stated.
     Lanxi,
@@ -66,9 +66,24 @@ impl StationFigures {
     pub fn lookahead_frames(&self, fs_hz: f64, block_frames: usize) -> u32 {
         match self {
             StationFigures::Sim { lookahead_frames } => *lookahead_frames,
-            StationFigures::Ni | StationFigures::Dt9837 => LOOKAHEAD_BLOCKS * block_frames as u32,
+            StationFigures::Ni => LOOKAHEAD_BLOCKS * block_frames as u32,
+            StationFigures::Dt9837 => {
+                hertzforge_station::dt9837_lookahead_frames(fs_hz, block_frames) as u32
+            }
             StationFigures::Lanxi => {
                 hertzforge_station::lanxi_lookahead_frames(fs_hz, block_frames) as u32
+            }
+        }
+    }
+
+    /// The drive the service keeps queued behind the lookahead: as much again, or less where
+    /// the station says so.
+    pub fn reserve_frames(&self, fs_hz: f64, block_frames: usize) -> u32 {
+        match self {
+            StationFigures::Dt9837 => hertzforge_station::dt9837_reserve_frames(fs_hz) as u32,
+            StationFigures::Lanxi => hertzforge_station::lanxi_reserve_frames(fs_hz) as u32,
+            StationFigures::Sim { .. } | StationFigures::Ni => {
+                self.lookahead_frames(fs_hz, block_frames)
             }
         }
     }
@@ -187,9 +202,15 @@ pub fn round(x: f64, digits: i32) -> f64 {
 }
 
 /// The pipeline in input frames: the drive the start writes ahead into the station's
-/// output and into the service's own queue (two lookaheads), plus the input group delay.
-pub fn pipeline_frames(lookahead_frames: u32, group_delay_frames: Option<u32>) -> u64 {
-    2 * u64::from(lookahead_frames) + u64::from(group_delay_frames.unwrap_or(0))
+/// output and into the service's own queue, plus the input group delay.
+pub fn pipeline_frames(
+    lookahead_frames: u32,
+    reserve_frames: u32,
+    group_delay_frames: Option<u32>,
+) -> u64 {
+    u64::from(lookahead_frames)
+        + u64::from(reserve_frames)
+        + u64::from(group_delay_frames.unwrap_or(0))
 }
 
 /// Input frames from a change of frequency to the first survey point at `hz`: the
@@ -615,7 +636,11 @@ impl WireExplorer {
         }
         let block_frames = hertzforge_hal::default_block_frames(fs);
         let lookahead_frames = ctx.station.lookahead_frames(fs, block_frames);
-        let pipeline = pipeline_frames(lookahead_frames, ctx.station.group_delay_frames(fs));
+        let pipeline = pipeline_frames(
+            lookahead_frames,
+            ctx.station.reserve_frames(fs, block_frames),
+            ctx.station.group_delay_frames(fs),
+        );
         let df_hz = fs / n as f64;
         let first = |hz: f64| first_point_frames(pipeline, block_frames, fs, hz) as f64 / fs;
         let derived = Derived {

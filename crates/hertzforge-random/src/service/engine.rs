@@ -1956,8 +1956,11 @@ impl PlantLoop {
                     watchdog_trip: None,
                     faulted: Some(format!(
                         "scheduling fault ({status:?}) on station {} after {attempt} attempt(s), \
-                         {} frame(s) acquired; the engine already called emergency_stop",
-                        self.station, report.frames_in
+                         {} frame(s) acquired; the longest time from one block to the next was \
+                         {:.0} ms; the engine already called emergency_stop",
+                        self.station,
+                        report.frames_in,
+                        report.longest_period.as_secs_f64() * 1e3
                     )),
                     zero_filled: step.zero_filled,
                     driver_warnings: self.backend.take_warnings(),

@@ -1,0 +1,14 @@
+{
+  "format": "hertzforge-spec/1",
+  "model": "DT9837A",
+  "role": "input",
+  "source": "DT9837 Series User's Manual UM-22417-AJ, Table 22: gain error 0.02 % (+/-10 V) and 0.5 % (+/-1 V), offset error 1.5 mV referred to the input. The maker states them as typical, not as limits.",
+  "interval_days": 365,
+  "conditions": "typical at 25 °C; gain moves 25 ppm/°C. gain_per_hz is not the maker's: it is the change measured on the four inputs of one module from 12.8 to 51.2 kHz, within 0.03 % of a straight line.",
+  "gain_per_hz": -2.42e-7,
+  "lines": [
+    {"function": "dc_voltage", "range_v": 10, "pct_reading": 0.02, "pct_range": 0.015},
+    {"function": "dc_voltage", "range_v": 1, "pct_reading": 0.5, "pct_range": 0.15}
+  ],
+  "input_impedance_ohm": 1000000
+}

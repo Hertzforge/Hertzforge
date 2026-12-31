@@ -137,6 +137,8 @@ pub enum StopReason {
 /// Outcome of running the loop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunReport {
+    /// The longest time from one tick's start to the next's, waits for input left out.
+    pub longest_period: Duration,
     pub reason: StopReason,
     pub ticks: u64,
     pub frames_in: u64,
@@ -213,7 +215,8 @@ pub struct EngineConfig {
     pub watchdog_hp_hz: f64,
     /// Sustained-breach debounce for the watchdog (1 = spike-sensitive).
     pub watchdog_sustain: u32,
-    /// Allowed period-jitter fraction for scheduling health.
+    /// Allowed period-jitter fraction for scheduling health. A station that holds the drive
+    /// in a buffer of its own is allowed more: see [`held_jitter_frac`].
     pub jitter_frac: f64,
     /// Per-tick COMPUTE budget for the processing step. `None` = the tick period
     /// (`frames_per_tick / sample_rate`), which is the correct HARDWARE
@@ -406,6 +409,28 @@ pub struct Engine {
     prefill_drive: Option<Vec<f32>>,
 }
 
+/// How late a tick may be on a station that holds the drive, in seconds.
+const HELD_LATE_S: f64 = 0.1;
+/// The share of what such a station holds that a late tick may use up.
+const HELD_LATE_SHARE: f64 = 0.25;
+
+/// The period jitter allowed on a station that holds the drive itself, as a fraction of a tick.
+///
+/// A late tick is a fault because the drive that answers it may not be there in time. A
+/// station that plays from a buffer of its own is still playing what it holds, so there a
+/// tick may be [`HELD_LATE_S`] late, and never by more than [`HELD_LATE_SHARE`] of what is
+/// held. 0 on any other station, which keeps the configured limit.
+fn held_jitter_frac(backend: &dyn Backend, block: usize) -> f64 {
+    if backend.held_ahead(block) == 0 || block == 0 {
+        return 0.0;
+    }
+    let caps = backend.caps();
+    let held = caps
+        .output_buffer
+        .map_or(0, |b| b.min_lookahead_frames as usize);
+    (HELD_LATE_SHARE * held as f64).min(HELD_LATE_S * caps.sample_rate_hz) / block as f64
+}
+
 impl Engine {
     /// Build the engine from the channel table and the backend's advertised caps. The
     /// watchdog frame layout, the output contract, and the health budget are all derived
@@ -458,7 +483,8 @@ impl Engine {
         let mut budget = HealthBudget::from_rate(
             caps.sample_rate_hz,
             cfg.frames_per_tick as u32,
-            cfg.jitter_frac,
+            cfg.jitter_frac
+                .max(held_jitter_frac(backend, cfg.frames_per_tick)),
         );
         // An explicit compute budget overrides the tick-period default. See the
         // field's doc for why a deterministic harness needs one.
@@ -794,6 +820,7 @@ impl Engine {
 
         RunReport {
             reason,
+            longest_period: self.health.longest_period(),
             ticks,
             frames_in,
             frames_captured,

@@ -1089,6 +1089,7 @@ dependencies = [
  "hertzforge-engine",
  "hertzforge-hal",
  "libloading",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

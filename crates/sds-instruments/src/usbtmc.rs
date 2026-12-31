@@ -91,6 +91,58 @@ impl UsbAddress {
     }
 }
 
+impl UsbAddress {
+    /// Whether this address names the instrument at `found`: a serial number counts only
+    /// where this address gives one.
+    pub fn is(&self, found: &UsbAddress) -> bool {
+        self.vendor == found.vendor
+            && self.product == found.product
+            && (self.serial.is_none() || self.serial == found.serial)
+    }
+}
+
+/// An instrument on USB now, as the bus names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connected {
+    pub address: UsbAddress,
+    /// Its maker and product as the device gives them, or its address.
+    pub title: String,
+}
+
+/// Every USBTMC instrument on the bus. None is opened.
+pub fn connected() -> Result<Vec<Connected>, String> {
+    use nusb::MaybeFuture;
+    Ok(nusb::list_devices()
+        .wait()
+        .map_err(|e| format!("the USB devices could not be listed: {e}"))?
+        .filter(|d| {
+            d.interfaces()
+                .any(|i| i.class() == CLASS && i.subclass() == SUBCLASS)
+        })
+        .map(|d| {
+            let address = UsbAddress {
+                vendor: d.vendor_id(),
+                product: d.product_id(),
+                serial: d.serial_number().map(str::to_owned),
+            };
+            let words: Vec<&str> = [d.manufacturer_string(), d.product_string()]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            Connected {
+                title: if words.is_empty() {
+                    address.to_string()
+                } else {
+                    words.join(" ")
+                },
+                address,
+            }
+        })
+        .collect())
+}
+
 impl std::fmt::Display for UsbAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:04x}:{:04x}", self.vendor, self.product)?;
@@ -502,6 +554,16 @@ pub fn open(address: &UsbAddress, timeout: Duration) -> Result<Box<dyn Link>, Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_without_a_serial_number_names_any_of_its_model() {
+        let a = |s: &str| UsbAddress::parse(s).unwrap();
+        let found = a("05e6:6500:04642258");
+        assert!(a("05E6:6500").is(&found));
+        assert!(a("05E6:6500:04642258").is(&found));
+        assert!(!a("05E6:6500:1").is(&found));
+        assert!(!a("05E6:2100").is(&found));
+    }
 
     #[test]
     fn an_out_message_has_its_header_and_is_padded_to_four() {

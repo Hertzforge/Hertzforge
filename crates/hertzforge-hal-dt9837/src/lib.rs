@@ -17,6 +17,7 @@ pub mod clock;
 pub mod config;
 #[cfg(test)]
 mod conformance;
+pub(crate) mod control_thread;
 pub(crate) mod driver;
 pub mod emulator;
 pub mod enumerate;
@@ -24,12 +25,14 @@ pub mod error;
 pub(crate) mod offset;
 pub mod openlayers;
 pub mod ring;
+pub(crate) mod sensor_check;
 pub mod uldaq;
+pub(crate) mod watched;
 
 pub use backend::{DeviceIdentity, Dt9837Backend};
 pub use config::{plan_from_table, DtConfig, DtInput, DtInterface, DtOutput};
 pub use driver::{Coupling, InputRange, InputSetup, PRODUCT};
-pub use emulator::{Emulator, EmulatorParams, EmulatorProbe};
+pub use emulator::{EmulatedSensor, Emulator, EmulatorParams, EmulatorProbe};
 pub use enumerate::enumerate;
 pub use error::DtError;
 
@@ -46,4 +49,20 @@ pub enum DriverChoice {
     /// The emulator: a model of the module written from its manual's numbers.
     /// Every device it shows is marked simulated.
     Emulator,
+}
+
+/// The drive a loop keeps queued behind that, frames: what an abort's ramp takes.
+pub fn output_reserve_frames(rate_hz: f64) -> usize {
+    (backend::ABORT_RAMP_MS / 1000.0 * rate_hz).ceil() as usize
+}
+
+/// The drive a run writes before it hears any of it, frames: what the driver takes ahead
+/// of the output and the queue kept behind that.
+pub fn output_lookahead_frames(
+    lookahead_blocks: usize,
+    block_frames: usize,
+    rate_hz: f64,
+) -> usize {
+    emulator::uldaq_output_lead_frames(rate_hz)
+        + ring::lookahead_frames(lookahead_blocks, block_frames, rate_hz)
 }
