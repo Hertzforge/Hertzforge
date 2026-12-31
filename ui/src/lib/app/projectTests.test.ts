@@ -1830,6 +1830,21 @@ describe('a save whose answer never came', () => {
 		}
 	});
 
+	it('looks once more too where the service was still silent at the first look', async () => {
+		const w = await cut(true, undefined, (it_) => {
+			const real = it_.project.methods['project.describe'];
+			let asked = 0;
+			it_.project.methods['project.describe'] = (params, ctx) => {
+				// the first is what the file was before the save
+				if (++asked === 2) throw new RequestError('timeout', 'The analysis service went silent.', 'project.describe');
+				return real(params, ctx);
+			};
+		});
+		expect(w.app.project.unsure).toMatchObject({ written: 'unknown', words: 'Bracket Qual.hforge cannot be looked at now: The analysis service went silent.' });
+		await vi.advanceTimersByTimeAsync(2 * LOOK_AGAIN_MS);
+		expect(w.app.project.unsure).toMatchObject({ written: 'yes', words: 'Bracket Qual.hforge was written: it has changed since before the save.' });
+	});
+
 	it('and leaves what it said where nothing was written, and looks at no later save for it', async () => {
 		const w = await cut(false);
 		const looks = vi.fn(w.project.methods['project.describe']);

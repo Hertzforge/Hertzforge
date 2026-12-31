@@ -2155,7 +2155,7 @@ export interface Bringing {
 
 /** How long a save waits to be told what its file is before it, to judge by where its answer does not come. */
 const LOOK_BEFORE_MS = 1_500;
-/** How long after a file was found as it was before a save it is looked at once more. */
+/** How long after a look that did not find the file written it is looked at once more. */
 export const LOOK_AGAIN_MS = 10_000;
 
 export class ProjectState {
@@ -2941,7 +2941,7 @@ export class ProjectState {
 		}
 		if (this.unsure !== was) return;
 		const said = (this.unsure = { ...was, ...next });
-		if (next === notYet && !again) setTimeout(() => this.unsure === said && void this.lookAtSave(true), LOOK_AGAIN_MS);
+		if (next.written !== 'yes' && !again) setTimeout(() => this.unsure === said && void this.lookAtSave(true), LOOK_AGAIN_MS);
 	}
 
 	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */
