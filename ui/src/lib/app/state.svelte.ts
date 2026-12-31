@@ -17,7 +17,7 @@ import { syncWithRetry, type Syncable } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseFolder, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
-import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, whenSaid, type Recent } from '$lib/project/recent';
 import { projectName } from '$lib/project/names';
 import { MOCK_RECENTS } from '$lib/protocol/mock/project';
 import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
@@ -2226,6 +2226,8 @@ export class ProjectState {
 	putOff = $state.raw<string[]>([]);
 	/** A save refused because the file changed under the project, because (`without`) its format does not hold all the project does, or because another file is `there`: its ways on. `seen` is that file as it was then. */
 	changedFile = $state.raw<{ path: string; key?: string; words: string; without?: boolean; there?: boolean; ask?: boolean; seen?: string } | null>(null);
+	/** A save whose answer did not come: which file it was to, when it began, and what is known of it, looked up once the service is back. */
+	unsure = $state.raw<{ path: string; at: number; words: string; written: 'asking' | 'yes' | 'no' | 'unknown' } | null>(null);
 	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
 	form = $state<'new' | 'details' | 'name' | null>(null);
 	/** Why the form was refused, said in it. */
@@ -2619,7 +2621,9 @@ export class ProjectState {
 	 * when a person was asked: changed since, it is asked about again.
 	 */
 	async save(path?: string, over = false, without = false, ask = false, seen?: string): Promise<boolean> {
-		this.changedFile = null;
+		this.changedFile = this.unsure = null;
+		const to = path ?? this.summary?.file;
+		const at = Date.now();
 		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}), ...(seen ? { seen } : {}) }, false);
 		if (ok) {
 			this.remember(this.app.units.name ?? undefined);
@@ -2629,6 +2633,11 @@ export class ProjectState {
 			const now = typeof detail?.seen === 'string' ? detail.seen : seen;
 			this.changedFile = { path: String(detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(typeof detail?.key === 'string' ? { key: detail.key } : {}), ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}), ...(ask ? { ask } : {}), ...(now ? { seen: now } : {}) };
 			this.error = null;
+		} else if (to && ['disconnected', 'timeout'].includes(this.refusal?.code ?? '')) {
+			this.unsure = { path: to, at, written: 'asking', words: `The analysis service went away before it said whether ${baseName(to)} was written. The file is looked at once the service is back.` };
+			this.error = null;
+			// on a connection that is there still, nothing else asks
+			if (this.app.analysis.isOpen && !this.bringing) void this.lookAtSave();
 		}
 		return ok;
 	}
@@ -2794,7 +2803,7 @@ export class ProjectState {
 	/** What was refused is said in the form, and not over the packages as well. */
 	private refusedForm(): false {
 		const taken = this.refusal?.reason === 'file_exists' ? this.refusal.detail?.path : undefined;
-		this.formRefused = { words: this.error ?? this.changedFile?.words ?? 'That did not go through.', ...(typeof taken === 'string' ? { taken } : {}) };
+		this.formRefused = { words: this.error ?? this.changedFile?.words ?? this.unsure?.words ?? 'That did not go through.', ...(typeof taken === 'string' ? { taken } : {}) };
 		this.error = null;
 		this.changedFile = null;
 		return false;
@@ -2887,6 +2896,33 @@ export class ProjectState {
 		this.claim = null;
 		for (const go of this.broughtOrNot.splice(0)) queueMicrotask(go);
 		if (this.error?.endsWith(STILL)) this.error = null;
+		void this.lookAtSave();
+	}
+
+	/** Whether the save that had no answer was written, by what the file is now. */
+	private async lookAtSave(): Promise<void> {
+		const was = this.unsure;
+		if (was?.written !== 'asking') return;
+		const { path, at } = was;
+		// a name typed with no ending has the project's own
+		const paths = /\.(hforge|vdyn|mat|h5|hdf5|escdf)$/i.test(path) ? [path] : [`${path}.hforge`];
+		const name = baseName(paths[0]);
+		let next: Pick<typeof was, 'words' | 'written'>;
+		try {
+			const [file] = (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths })).files;
+			const changed = file.changed_unix ?? 0;
+			// a disk may keep a time to two seconds only
+			const written = file.exists && changed >= at / 1000 - 2;
+			const last = `its last change, ${whenSaid(changed)}, is from`;
+			if (written) next = { written: 'yes', words: `${name} was written: ${last} after the save began.${file.problem ? ` ${file.problem}` : ''}` };
+			else if (file.exists) next = { written: 'no', words: `${name} was not written: ${last} before the save began.` };
+			else if (file.gone) next = { written: 'no', words: `${name} was not written: there is no such file.` };
+			else next = { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
+		} catch (err) {
+			if (err instanceof RequestError && ['disconnected', 'offline'].includes(err.code)) return;
+			next = { written: 'unknown', words: `${name} cannot be looked at now: ${message(err)}` };
+		}
+		if (this.unsure === was) this.unsure = { ...was, ...next, path: paths[0] };
 	}
 
 	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */

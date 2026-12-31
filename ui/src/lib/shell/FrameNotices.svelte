@@ -6,6 +6,7 @@
 	 * for after its first run; and who is at the station, asked once, unless the project names its
 	 * operator. The landing page says the first three itself.
 	 */
+	import { baseName } from '$lib/project/files';
 	import { projectName } from '$lib/project/names';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { tick } from 'svelte';
@@ -57,6 +58,10 @@
 	function named(name: string) {
 		void app.person.answer(name);
 		void tick().then(() => document.querySelector<HTMLElement>('[data-testid="station-who"]')?.focus());
+	}
+	const UNKNOWN = 'It is not known whether the project was saved.';
+	async function openSaved(path: string) {
+		if (await p.open(path)) p.unsure = null;
 	}
 	function focusWhenChanging(node: HTMLInputElement) {
 		if (app.person.changing) node.focus();
@@ -144,6 +149,17 @@
 					<button class="btn sm" onclick={() => void p.saveOver()}>Save Over It</button>
 				{/if}
 				<button class="btn ghost sm" onclick={() => (p.changedFile = null)}>Cancel</button>
+			</span>
+		</div>
+	{/if}
+	{#if p.unsure}
+		{@const u = p.unsure}
+		<div class="notice" role="alert" data-testid="notice-unsure-save">
+			<strong>{{ asking: UNKNOWN, unknown: UNKNOWN, yes: 'The project was saved.', no: 'Not saved.' }[u.written]}</strong>
+			<span>{u.words}</span>
+			<span class="acts">
+				{#if u.written === 'yes' && p.summary?.file !== u.path}<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void openSaved(u.path)}>Open {baseName(u.path)}</button>{/if}
+				<Dismiss onclick={() => (p.unsure = null)} />
 			</span>
 		</div>
 	{/if}

@@ -210,6 +210,9 @@ first, in the words `project.test_holds` gives.
   it. What waits is listed until it has gone in, with who is to add it. The person stays on the
   run screen, where a short line says which project it was added to, or why it was not. It says so in the
   window that ran it whichever window added it. The project is then Unsaved, and is not saved by itself.
+- **A save whose answer never came**, as where the service ended during it, may have been written all the
+  same. The frame says that it is not known, looks at the file once the service is back, and says
+  whether it was changed after the save began, with a button that opens it.
 - **Until that project is saved**, the run or setup stays noted as added and not saved, and is listed
   nowhere. The question before another project takes its place says "1 run added and not saved". Where
   the project goes away unsaved, by that or with its window, the run waits for it again and goes back in

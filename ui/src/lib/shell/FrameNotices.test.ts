@@ -157,6 +157,15 @@ describe('what the frame says', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: 'It is there', there: true } }, projectTests: { waitsAt } })).toMatch(/It is there\. 1 run waits for the project in \/d\/s\.hforge\. Save As/);
 	});
 
+	it('says what is known of a save that had no answer, and opens the file where it was written', () => {
+		const unsure = (written: string) => text({ project: { unsure: { path: '/d/s.hforge', at: 0, words: 'So it is.', written } } });
+		expect(unsure('asking')).toMatch(/It is not known whether the project was saved\. So it is\.(?! Open)/);
+		expect(unsure('unknown')).toMatch(/It is not known whether the project was saved\. So it is\.(?! Open)/);
+		expect(unsure('no')).toMatch(/Not saved\. So it is\.(?! Open)/);
+		expect(unsure('yes')).toMatch(/The project was saved\. So it is\. Open s\.hforge/);
+		expect(text({ project: { summary: { title: 's', file: '/d/s.hforge' }, unsure: { path: '/d/s.hforge', at: 0, words: 'So it is.', written: 'yes' } } })).not.toContain('Open s.hforge');
+	});
+
 	it('gives the ways on where the format does not hold all of the project', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.mat', words: 's.mat would not hold the data index.', without: true } } })).toMatch(/hold the data index\. Save As Save Without It Cancel/);
 	});

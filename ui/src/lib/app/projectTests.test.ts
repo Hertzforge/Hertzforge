@@ -1627,3 +1627,41 @@ it('names each screen by its module and back', () => {
 	for (const module of [...SETUP_MODULES, 'series'] as const) expect(moduleOf(screenFor(module))).toBe(module);
 	expect(SETUP_MODULES).toHaveLength(16);
 });
+
+describe('a save whose answer never came', () => {
+	/** The connection breaks as the save is under way, `after` the file was written or before. */
+	async function cut(after: boolean, path?: string) {
+		const w = window_();
+		w.app.analysis.opens += 1;
+		await w.app.project.connected();
+		await w.open();
+		const { opens } = w.app.analysis;
+		const real = w.app.analysis.request.bind(w.app.analysis);
+		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			if (method !== 'project.save' || w.app.analysis.opens > opens) return real(method, params);
+			if (after) await real(method, params);
+			w.set.away = true;
+			throw new RequestError('disconnected', 'project.save was cut off: the connection closed', method);
+		};
+		expect(await w.app.project.save(path)).toBe(false);
+		const said = w.app.project.unsure;
+		expect([w.app.project.error, said?.written, said?.words]).toEqual([null, 'asking', expect.stringMatching(/^The analysis service went away before it said whether .* was written\. The file is looked at once the service is back\.$/)]);
+		w.set.away = false;
+		w.app.analysis.opens += 1;
+		await w.app.project.connected();
+		await vi.waitFor(() => expect(w.app.project.unsure?.written).not.toBe('asking'));
+		return w;
+	}
+
+	it.each([JOB2, JOB2.replace('.hforge', '')])('is looked up once the service is back, and is said to have been written where it was: %s', async (path) => {
+		const w = await cut(true, path);
+		expect(w.app.project.unsure).toMatchObject({ path: JOB2, written: 'yes', words: expect.stringMatching(/^Job2\.hforge was written: its last change, Today, .*, is from after the save began\.$/) });
+		await w.app.project.save();
+		expect(w.app.project.unsure).toBeNull();
+	});
+
+	it('and not to have been where the file is as it was, is not there, or cannot be looked at', async () => {
+		expect((await cut(false)).app.project.unsure).toMatchObject({ written: 'no', words: expect.stringMatching(/^Bracket Qual\.hforge was not written: its last change, .*, is from before the save began\.$/) });
+		expect((await cut(false, JOB2)).app.project.unsure).toMatchObject({ written: 'no', words: 'Job2.hforge was not written: there is no such file.' });
+	});
+});
