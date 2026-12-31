@@ -145,6 +145,12 @@ class Report:
         for the same pair read from it; drawn only while the report
         feature `test_requirement` is on:
         `hertzforge.report.requirement`)
+      {'kind': 'text', 'text': '', 'lab_page': sheet|points|requirements,
+                       'source': specification-name, 'entries': dict}
+        (what a laboratory runs a test from, worked out when it is drawn:
+        the sheet and the breakpoints of a specification not issued, and
+        the test requirements of any, with what a person entered under
+        'entries': `hertzforge.report.lab_pages`)
 
     'select' filters a curves plot to the records the GUI's own filters
     would pick: 'drive' is the response==reference diagonal of an FRF,
@@ -4112,6 +4118,9 @@ def specify_template(objects: Mapping[str, Any],
             ('ShockSpecification', 'Shock response spectrum specification'),
             ('SineSweepSpecification', 'Sine sweep specification'),
             ('TransientSpecification', 'Transient waveform specification'))]
+    if specification is not None and blocks[0].get('lab_page'):
+        # its two pages are handed to a laboratory, and nothing goes ahead of them
+        return Report(title, blocks)
     return Report(title, [
         {'kind': 'text', 'text':
             '## Specification Summary\n\n'

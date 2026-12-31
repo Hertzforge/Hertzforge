@@ -303,6 +303,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.merge': PLAN,
     'project.report_features': PLAN,
     'project.report_requirement': PLAN,
+    'project.report_test_requirements': PLAN,
     'project.report_finding': PLAN,
     'project.draft_finding_fact': PLAN,
     'project.draft_finding_from_requirement': PLAN,

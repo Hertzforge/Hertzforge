@@ -231,6 +231,7 @@ WHOLE = {
                                     'channel, its frames numbered by capture',
     'project.draft_finding_from_requirement': 'it reads a row of the requirement\'s own '
                                               'result table',
+    'project.report_test_requirements': 'a test is run to the whole specification',
     'project.report_prediction': 'a report block names its objects and reads them whole '
                                  'each time the report is drawn',
     'project.report_run_identity': 'it fills a field of the run itself',
