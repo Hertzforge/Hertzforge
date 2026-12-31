@@ -47,21 +47,28 @@ static QUIET: Mutex<Vec<Quiet>> = Mutex::new(Vec::new());
 /// The next run titled `title` reads its input `input`, counted from zero, at `gain` of what
 /// it gives while the flag returned is raised.
 pub fn quiet_input(title: &str, input: usize, gain: f32) -> Arc<AtomicBool> {
-    input_from(title, input, gain, 0)
+    input_from(title, input, gain, 0).0
 }
 
 /// [`quiet_input`], raised, from the time the run has driven `wait` sample frames on.
 /// Answers the sample frames written since then whose drive is over a twentieth of the
 /// largest before.
 pub fn input_after(title: &str, input: usize, gain: f32, wait: usize) -> Arc<AtomicUsize> {
-    let on = input_from(title, input, gain, wait);
+    let (on, driven) = input_from(title, input, gain, wait);
     on.store(true, Ordering::SeqCst);
-    let asked = QUIET.lock().unwrap_or_else(|p| p.into_inner());
-    asked.last().expect("one was just asked for").driven.clone()
+    driven
 }
 
-fn input_from(title: &str, input: usize, gain: f32, wait: usize) -> Arc<AtomicBool> {
+/// Its switch, and the count of what was driven after it: this one's own, though tests that
+/// run beside each other ask at the same moment.
+fn input_from(
+    title: &str,
+    input: usize,
+    gain: f32,
+    wait: usize,
+) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
     let on = Arc::new(AtomicBool::new(false));
+    let driven = Arc::new(AtomicUsize::new(0));
     let quiet = Quiet {
         title: title.to_owned(),
         input,
@@ -69,10 +76,10 @@ fn input_from(title: &str, input: usize, gain: f32, wait: usize) -> Arc<AtomicBo
         on: on.clone(),
         wait,
         largest: 0.0,
-        driven: Arc::default(),
+        driven: driven.clone(),
     };
     QUIET.lock().unwrap_or_else(|p| p.into_inner()).push(quiet);
-    on
+    (on, driven)
 }
 
 /// The simulator, with the input asked for by the run titled `title`. Any other station is
