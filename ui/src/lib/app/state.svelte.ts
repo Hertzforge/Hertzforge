@@ -2635,7 +2635,7 @@ export class ProjectState {
 			this.error = null;
 		} else if (to && ['disconnected', 'timeout'].includes(this.refusal?.code ?? '')) {
 			this.unsure = { path: to, at, written: 'asking', words: `The analysis service went away before it said whether ${baseName(to)} was written. The file is looked at once the service is back.` };
-			this.error = null;
+			this.error = this.asking = null;
 			// on a connection that is there still, nothing else asks
 			if (this.app.analysis.isOpen && !this.bringing) void this.lookAtSave();
 		}

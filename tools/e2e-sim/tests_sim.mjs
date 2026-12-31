@@ -28,8 +28,9 @@
 // 8. Which project it is goes by the project and not by its path: its file moved and a new project of
 //    the name made there, another project saved over it (which asks first, and again where the file
 //    changed meanwhile), and a copy of it, which waits for a person to say so. A project saved under
-//    another name is another one: a run started and a setup applied in it do not go to the first, and
-//    wait for it through a new name. A second window that has the project open adds the run where the
+//    another name is another one: a run started and a setup applied in it do not go to the first. Its
+//    file under a new name may be a copy, so a person puts the run in its test there; left without a
+//    save, the run waits for it again. A second window that has the project open adds the run where the
 //    first has another, whose run card says so, and one that has a copy open does not. A run whose
 //    control service is killed is added as it is, and no other project is offered it.
 
@@ -382,6 +383,7 @@ try {
 		await verb(page, 'act-abort');
 		await until(page, 'the end of the run', async (p) => (await outcomeOf(p)) !== null && (await outcomeOf(p)) !== '', 60_000);
 	};
+	const testsSaid = async (page) => (await openPane(page, 'project'), page.locator('.row.test').allInnerTexts());
 	const heldSaid = async (page) => ((await tid(page, 'run-held').count()) ? text(page, 'run-held') : '');
 	const waitsSaid = /^1 run made in Bracket Qual( \([^)]+\))? waits for it\./;
 	const added = (page, n) => until(page, `sine run ${n} in its project`, async (p) => (await sineRuns(p)).length === n, 60_000);
@@ -598,8 +600,28 @@ try {
 	await shot(a, 'waits_for_the_next_job');
 	fs.renameSync(job2, job2Named);
 	await openAt(a, job2Named);
+	await a.waitForTimeout(8_000);
+	check('its file under another name does not get it by itself: it may be a copy, and is said to be', (await sineRuns(a)).length === 8 && /This file may be .* under another name, or a copy of it\./.test(await heldSaid(a)), await heldSaid(a));
+	const its = await text(a, 'run-held-add');
+	const tests = (await testsSaid(a)).length;
+	await tid(a, 'run-held-add').click();
 	await added(a, 9);
-	check('its own project has it, by its id where the file was renamed', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+	check('a person puts it in its own test there, and not in a new one', /^Add to (?!This Project)/.test(its) && (await testsSaid(a)).length === tests && (await heldSaid(a)) === '', `${its}: ${(await sineRuns(a)).join(' | ')}`);
+
+	// left without a save, what was added waits for its project again
+	await tid(a, 'project-open').click();
+	await typed(a, deck);
+	const question = a.locator('[role=dialog], [role=alertdialog]').last();
+	await question.waitFor({ timeout: 30_000 });
+	const asks = (await question.innerText()).replace(/\s+/g, ' ');
+	check('the question before another project takes its place names the run that was added', /1 run added and not saved/.test(asks), asks);
+	await question.getByRole('button', { name: 'Open', exact: true }).click();
+	await until(a, 'the other project', async (p) => (await text(p, 'project-select')).includes(path.basename(deck)), 60_000);
+	await until(a, 'that the run waits again', async (p) => waitsSaid.test(await heldSaid(p)), 60_000);
+	check('and it waits for that project again', (await runsSaid(a)).length === 0, await heldSaid(a));
+	await openAt(a, job2Named);
+	await added(a, 9);
+	check('where it goes back in', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
 	await save(a);
 
 	const away = new Promise((resolve) => served.once('exit', resolve));

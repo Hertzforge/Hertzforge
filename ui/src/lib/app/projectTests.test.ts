@@ -1643,7 +1643,10 @@ describe('a save whose answer never came', () => {
 			w.set.away = true;
 			throw new RequestError('disconnected', 'project.save was cut off: the connection closed', method);
 		};
+		// from the box that asks for the path, which must not go on to say that it was not saved
+		w.app.project.asking = 'save';
 		expect(await w.app.project.save(path)).toBe(false);
+		expect(w.app.project.asking).toBeNull();
 		const said = w.app.project.unsure;
 		expect([w.app.project.error, said?.written, said?.words]).toEqual([null, 'asking', expect.stringMatching(/^The analysis service went away before it said whether .* was written\. The file is looked at once the service is back\.$/)]);
 		w.set.away = false;
