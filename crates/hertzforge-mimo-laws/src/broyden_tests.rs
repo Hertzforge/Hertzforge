@@ -1345,7 +1345,7 @@ fn the_defaults_are_the_ones_fitted() {
         (d.peak_least, 0.25),
         (d.ceiling_db, 6.0),
         (d.most_correlation, 0.95),
-        (d.played_tolerance_db, 2.0),
+        (d.played_tolerance_db, 1.0),
     ];
     for (i, (got, want)) in numbers.into_iter().enumerate() {
         assert_eq!(got, want, "setting {i}");

@@ -1281,69 +1281,72 @@ fn a_drive_played_low_is_corrected_from_what_was_played() {
 
 #[test]
 fn lines_kept_low_by_the_controller_come_back_no_louder() {
-    let s = ordinary(71, 4, 3);
-    let held = 30..35usize;
-    let cfg = BroydenConfig::default();
-    let run = |hold: bool| {
-        let mut law = law(&s, &cfg);
-        let mut command = first(&mut law, &s);
-        let mut limit: Option<HermitianStack> = None;
-        let mut out = Vec::new();
-        for l in 1..=30u64 {
-            // From loop 10 to 19 the controller plays five lines 10 dB under what they need.
-            let mut played = command.clone();
-            if hold && (10..20).contains(&l) {
-                let fixed = limit.get_or_insert_with(|| {
-                    let mut g = command.clone();
-                    g.scale_lines(&[0.1; LINES]).unwrap();
-                    g
-                });
-                for k in held.clone() {
-                    for r in 0..3 {
-                        for c in r..3 {
-                            played.set(k, r, c, fixed.get(k, r, c));
+    // On several structures: with a wider tolerance some of them pass by chance.
+    for seed in [71, 901, 902, 903, 904, 905, 906, 907, 908, 909] {
+        let s = ordinary(seed, 4, 3);
+        let held = 30..35usize;
+        let cfg = BroydenConfig::default();
+        let run = |hold: bool| {
+            let mut law = law(&s, &cfg);
+            let mut command = first(&mut law, &s);
+            let mut limit: Option<HermitianStack> = None;
+            let mut out = Vec::new();
+            for l in 1..=30u64 {
+                // From loop 10 to 19 the controller plays five lines 10 dB under what they need.
+                let mut played = command.clone();
+                if hold && (10..20).contains(&l) {
+                    let fixed = limit.get_or_insert_with(|| {
+                        let mut g = command.clone();
+                        g.scale_lines(&[0.1; LINES]).unwrap();
+                        g
+                    });
+                    for k in held.clone() {
+                        for r in 0..3 {
+                            for c in r..3 {
+                                played.set(k, r, c, fixed.get(k, r, c));
+                            }
                         }
                     }
                 }
-            }
-            let step = call(&mut law, &s, &s.respond(&played, l), &played, l);
-            let off = scalar(&step, "lines_off_command");
-            assert_eq!(scalar(&step, "band_from_played"), 0.0);
-            if hold && (10..20).contains(&l) {
-                assert_eq!(off, 5.0, "loop {l}");
-                for k in held.clone() {
-                    let apart = db(step.drive.trace(k) / played.trace(k)).abs();
-                    assert!(apart <= 1.0 + 3.0 + 1e-9, "loop {l}, line {k}: {apart} dB");
+                let step = call(&mut law, &s, &s.respond(&played, l), &played, l);
+                let off = scalar(&step, "lines_off_command");
+                assert_eq!(scalar(&step, "band_from_played"), 0.0);
+                if hold && (10..20).contains(&l) {
+                    assert_eq!(off, 5.0, "loop {l}");
+                    for k in held.clone() {
+                        let apart = db(step.drive.trace(k) / played.trace(k)).abs();
+                        assert!(apart <= 1.0 + 3.0 + 1e-9, "loop {l}, line {k}: {apart} dB");
+                    }
+                } else {
+                    assert_eq!(off, 0.0, "loop {l}");
                 }
-            } else {
-                assert_eq!(off, 0.0, "loop {l}");
+                command = step.drive;
+                out.push(congruence(&s.plant, &played));
             }
-            command = step.drive;
-            out.push(congruence(&s.plant, &played));
-        }
-        out
-    };
-    let (free, limited) = (run(false), run(true));
-    let over = |y: &HermitianStack, k: usize| {
-        (0..4)
-            .map(|c| db(y.get(k, c, c).re / s.setup.reference.get(k, c, c).re))
-            .fold(f64::MIN, f64::max)
-    };
-    let mut worst = f64::MIN;
-    for k in BAND.0..BAND.1 {
-        for (l, (a, b)) in free.iter().zip(&limited).enumerate() {
-            if held.contains(&k) {
-                // Loops 20 and on are played as commanded again.
-                if l >= 19 {
-                    worst = worst.max(over(b, k) - over(&limited[8], k));
+            out
+        };
+        let (free, limited) = (run(false), run(true));
+        let over = |y: &HermitianStack, k: usize| {
+            (0..4)
+                .map(|c| db(y.get(k, c, c).re / s.setup.reference.get(k, c, c).re))
+                .fold(f64::MIN, f64::max)
+        };
+        let mut worst = f64::MIN;
+        for k in BAND.0..BAND.1 {
+            for (l, (a, b)) in free.iter().zip(&limited).enumerate() {
+                if held.contains(&k) {
+                    // Loops 20 and on are played as commanded again.
+                    if l >= 19 {
+                        worst = worst.max(over(b, k) - over(&limited[8], k));
+                    }
+                } else {
+                    assert_eq!(a.line(k), b.line(k), "loop {l}, line {k}");
                 }
-            } else {
-                assert_eq!(a.line(k), b.line(k), "loop {l}, line {k}");
             }
         }
+        println!("released lines rise at most {worst:.2} dB over where they were");
+        assert!(worst < 1.0, "{worst} dB");
     }
-    println!("released lines rise at most {worst:.2} dB over where they were");
-    assert!(worst < 1.0, "{worst} dB");
 }
 
 // ---------------------------------------------------------------------------

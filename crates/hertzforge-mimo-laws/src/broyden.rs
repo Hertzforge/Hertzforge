@@ -185,9 +185,9 @@ impl Default for BroydenConfig {
     /// The values with which this law's drives come closest to those recorded from N. Hunter's
     /// program on synthetic cases, with three exceptions. The ceiling stays at 6 dB although 12
     /// comes closer: at 12 a control with a dead sensor could be driven to 18 dB over its reference.
-    /// `played_tolerance_db` stays at 2 although 5 comes a little closer: from 3 on, a line the
-    /// controller holds down is commanded further over what is played than a safety test allows. And
-    /// the settings the recordings hardly depend on (`least_change_db`, `most_averages`,
+    /// `played_tolerance_db` stays at 1 although 2 and more come a little closer: from 1.75 on, on
+    /// some structures a line the controller holds down is commanded more than 4 dB over what is
+    /// played. And the settings the recordings hardly depend on (`least_change_db`, `most_averages`,
     /// `peak_reach_oct`, `peak_least`) keep the values reasoned from what they do.
     fn default() -> Self {
         BroydenConfig {
@@ -211,7 +211,7 @@ impl Default for BroydenConfig {
             ceiling_db: 6.0,
             most_correlation: 0.95,
             corrected_drive: "commanded".into(),
-            played_tolerance_db: 2.0,
+            played_tolerance_db: 1.0,
         }
     }
 }
