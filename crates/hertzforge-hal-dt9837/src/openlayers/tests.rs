@@ -423,10 +423,11 @@ fn both_directions_start_from_one_simultaneous_start_list() {
     assert!(p.calls()[mark..].iter().any(|c| c == "olDaStart(DA)"));
 }
 
-/// The fake's clock at 20 times the wall's, for the stops, which wait on it.
+/// The fake's clock at 4 times the wall's, for the stops, which wait on it. No faster: the
+/// module holds a fraction of a second, and a busy machine has to come back within it.
 fn fast() -> FakeParams {
     FakeParams {
-        speed: 20.0,
+        speed: 4.0,
         ..FakeParams::default()
     }
 }

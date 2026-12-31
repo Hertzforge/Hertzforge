@@ -498,7 +498,8 @@ sds-control             tests/mimo_service.rs                  mimo_random_no_co
 hertzforge-engine       src/health.rs                          period_jitter_flagged_when_starved                        late-tick      a starved loop's period jitter is flagged
 hertzforge-engine       src/health.rs                          compute_overrun_flagged                                   late-tick      a tick over its compute budget is flagged
 hertzforge-engine       tests/safety_gates.rs                  a_stalled_tick_still_polls_the_watchdog_and_still_feeds_the_drive  late-tick  a stalled tick still runs the watchdog and the drive
-hertzforge-engine       tests/safety_gates.rs                  a_tick_may_be_late_by_what_the_station_holds_and_no_later  late-tick  a late tick is a fault, past a share of the drive a station holds
+hertzforge-engine       tests/safety_gates.rs                  a_tick_later_than_the_station_allows_ends_the_run          late-tick  a late tick is a fault, past a share of the drive a station holds
+hertzforge-engine       src/scheduler.rs                       a_tick_may_be_late_by_what_the_station_holds_and_no_later  late-tick  a late tick is a fault, past a share of the drive a station holds
 hertzforge-engine       src/ring.rs                            full_ring_drops_and_counts_overruns                       late-tick      a full input ring counts its overruns
 hertzforge-random       tests/scheduling_fault_rule.rs         a_hardware_station_never_retries_a_scheduling_fault       late-tick      a hardware station never retries a scheduling fault
 hertzforge-random       tests/scheduling_fault_rule.rs         the_plant_loop_carries_the_station_it_armed_against       late-tick      the scheduling rule follows the station armed against

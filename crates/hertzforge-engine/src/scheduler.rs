@@ -1185,3 +1185,41 @@ impl Engine {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_backend::MockBackend;
+    use hertzforge_channel_table::{Channel, ChannelRole};
+
+    /// Whether a tick `ms` after the one before it is a fault, on a station that holds `holds`
+    /// frames of the drive beyond the 4 the engine keeps. Ticks of 40 frames at 1 kHz.
+    fn faults(holds: usize, ms: u64) -> bool {
+        let mut table = ChannelTable::new();
+        let mut c = Channel::new(1);
+        c.role = ChannelRole::Control;
+        table.channels.push(c);
+        let backend = MockBackend::new(1)
+            .with_rate(1000.0)
+            .with_lookahead(4 + holds)
+            .with_reserve(4);
+        let mut cfg = EngineConfig::new(1, 1);
+        cfg.frames_per_tick = 40;
+        let mut health = Engine::new(cfg, &table, &backend).health;
+        let t0 = Instant::now();
+        assert_eq!(health.evaluate(t0, Duration::ZERO), HealthStatus::Ok);
+        health.evaluate(t0 + Duration::from_millis(ms), Duration::ZERO)
+            == HealthStatus::PeriodJitter
+    }
+
+    /// A tick may be late by half of itself on a station that needs its drive at once, by a
+    /// tenth of a second on one that holds more than half a second of it, and by a quarter of
+    /// what is held on one between. The times are given, so a busy machine cannot change them.
+    #[test]
+    fn a_tick_may_be_late_by_what_the_station_holds_and_no_later() {
+        for (holds, latest) in [(0, 60), (600, 140), (120, 71)] {
+            assert!(!faults(holds, latest - 1), "holds {holds}");
+            assert!(faults(holds, latest + 1), "holds {holds}");
+        }
+    }
+}

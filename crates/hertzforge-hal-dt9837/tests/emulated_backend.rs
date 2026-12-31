@@ -809,7 +809,7 @@ fn iepe_table(sens: f64, range: f64) -> ChannelTable {
 fn iepe_inputs_settle_before_arm_returns() {
     let table = iepe_table(100.0, 50.0);
     let cfg = plan_from_table(&table, &[format!("{DEV}/ai0")], &[]).unwrap();
-    let (mut b, p) = backend(params(50.0, 64), cfg, 1000.0, 100);
+    let (mut b, p) = backend(params(20.0, 64), cfg, 1000.0, 100);
     b.open().unwrap();
     assert!(!powered(&p, 0), "IEPE came on before arm could watch it");
     b.arm().unwrap();
@@ -845,7 +845,7 @@ fn iepe_backend(n: u32, range: f64) -> (Dt9837Backend, EmulatorProbe) {
         .collect();
     let ins: Vec<String> = (0..n).map(|k| format!("{DEV}/ai{k}")).collect();
     let cfg = plan_from_table(&table, &ins, &[]).unwrap();
-    backend(params(50.0, 64), cfg, 1000.0, 100)
+    backend(params(20.0, 64), cfg, 1000.0, 100)
 }
 
 #[test]
@@ -964,7 +964,7 @@ fn turning_sensor_power_off_at_close_never_pulses_the_output() {
     out.range_max = 1.0;
     table.channels.push(out);
     let cfg = plan_from_table(&table, &[format!("{DEV}/ai0")], &[format!("{DEV}/ao0")]).unwrap();
-    let (mut b, p) = backend(params(20.0, 256), cfg, RATE, BLOCK);
+    let (mut b, p) = backend(params(4.0, 256), cfg, RATE, BLOCK);
     p.set_loopback(false);
     b.open().unwrap();
     b.arm().unwrap();

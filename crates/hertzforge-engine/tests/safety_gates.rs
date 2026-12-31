@@ -693,15 +693,14 @@ fn run_one_tick_late(holds: usize, dwell_ms: u64) -> StopReason {
     engine.run(&mut backend, &mut proc, &mut sink, 100).reason
 }
 
-/// One late tick ends a run on a station that needs its drive at once, and does not on one
-/// that is still playing half a second of what it holds; a tick later than that allows
-/// ends the run there too.
+/// A tick later than the station allows ends the run, on a station that needs its drive at
+/// once and on one that is still playing what it holds. How late each allows, to the
+/// millisecond, is tested without the clock beside `held_jitter_frac`.
 #[test]
-fn a_tick_may_be_late_by_what_the_station_holds_and_no_later() {
+fn a_tick_later_than_the_station_allows_ends_the_run() {
     let faulted = |r: StopReason| matches!(r, StopReason::SchedulingFault(_));
     // Ticks of 40 ms, one of them later than the half tick any station allows.
     assert!(faulted(run_one_tick_late(0, 90)));
-    assert_eq!(run_one_tick_late(600, 90), StopReason::InputEnded);
     assert!(
         faulted(run_one_tick_late(600, 200)),
         "past a tenth of a second"
