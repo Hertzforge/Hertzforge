@@ -363,6 +363,12 @@ fn a_common_rise_leaves_out_what_is_not_read_and_a_common_fall_does_not() {
         (gains(0.6, [1.0; 3], [1.0; 3]), [0.3; 3]),
         (gains(0.6, blind, blind), [0.3, 0.3, 0.0]),
         (gains(-0.6, blind, blind), [-0.3; 3]),
+        // Half of the second drive's effect is read, so it goes half as far as the first, and the
+        // two together still make up the error of the one control read: 1.4 g + 0.6 g / 2 = 0.6.
+        (
+            gains(0.6, [1.0, 0.0, 0.0], [1.0, 0.5, 0.0]),
+            [0.6 / 1.7, 0.3 / 1.7, 0.0],
+        ),
     ] {
         for i in 0..3 {
             close(got[i], want[i], 1e-12, "gain");

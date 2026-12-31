@@ -1100,26 +1100,31 @@ fn an_unspecified_control_or_line_and_a_dead_row_or_column_are_defined() {
             assert!(off.abs() < 1.5, "line {l}, control {c}: {off} dB");
         }
     }
-    // A drive that has power and moves nothing keeps its gain and its phase to the last bit.
+    // A drive that has power and moves nothing keeps its gain to the last bit, whether the line
+    // has to rise or to fall.
     let cfg = BroydenConfig {
         ceiling_db: 20.0,
         ..Default::default()
     };
-    let mut law = law(&s, &cfg);
-    let g = first(&mut law, &s);
-    let mut played = g.clone();
-    let own = g.get(35, 0, 0).re;
-    played.set(35, 1, 1, C64::new(own, 0.0));
-    played.set(35, 0, 1, C64::new(0.1 * own, 0.2 * own));
-    let y = s.respond(&played, 1);
-    let by: Vec<f64> = (0..LINES * 4).map(|k| 1.0 + 0.2 * (k % 4) as f64).collect();
-    let mut off = y.clone();
-    off.diagonal_congruence(&by).unwrap();
-    let out = call(&mut law, &s, &off, &played, 1);
-    assert_eq!(scalar(&out, "lines_off_command"), 1.0);
-    assert_eq!(per_line(&out, "turned_down_db")[35], 0.0);
-    assert_eq!(out.drive.get(35, 1, 1), played.get(35, 1, 1));
-    assert_ne!(out.drive.get(35, 0, 0), played.get(35, 0, 0));
+    for (level, rises) in [(0.4, true), (2.5, false)] {
+        let mut law = law(&s, &cfg);
+        let g = first(&mut law, &s);
+        let mut played = g.clone();
+        let own = g.get(35, 0, 0).re;
+        played.set(35, 1, 1, C64::new(own, 0.0));
+        played.set(35, 0, 1, C64::new(0.1 * own, 0.2 * own));
+        let mut y = s.setup.reference.clone();
+        let by: Vec<f64> = (0..LINES * 4)
+            .map(|k| level * (1.0 + 0.1 * (k % 4) as f64))
+            .collect();
+        y.diagonal_congruence(&by).unwrap();
+        let out = call(&mut law, &s, &y, &played, 1);
+        assert_eq!(scalar(&out, "lines_off_command"), 1.0);
+        assert_eq!(per_line(&out, "turned_down_db")[35], 0.0);
+        assert_eq!(out.drive.get(35, 1, 1), played.get(35, 1, 1));
+        let other = out.drive.get(35, 0, 0).re / played.get(35, 0, 0).re;
+        assert_eq!(other > 1.0, rises, "{other}");
+    }
 
     // A drive played on the line with nothing specified is not taken over from the controller.
     let cfg = BroydenConfig {
