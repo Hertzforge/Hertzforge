@@ -147,10 +147,19 @@ otherwise):
                       here where the run's own record names none, and
                       says so, and never the operator. A key a reader
                       does not know is kept with the project and written
-                      again
+                      again. One more key, "id", is no detail: it names
+                      the project itself
+
+The `id` is made with the project and never changes: a save, a save under
+another name, a rename and a copy of the file keep it, so a copy counts as
+the same project. A run or a setup that waits finds its project by it. A
+file without one, from before there were ids or written by a script, reads
+and saves as before. The analysis service gives it one when it opens the
+file, which is no change of the project, and its next save writes it.
 
 A reader older than the dataset opens the file and shows no details, and
-drops them when it saves.
+drops them, with the id, when it saves. A reader that knows the dataset and not the id
+keeps it.
 
 A project of more than 200 objects has one more attribute at the root:
 

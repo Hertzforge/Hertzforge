@@ -61,6 +61,7 @@ from typing import Any
 import h5py
 import numpy as np
 
+from ..core import project_details
 from ..core.channel_table import ChannelTable
 from ..core.data import (
     Coherence,
@@ -544,7 +545,7 @@ def to_file(project: Project, created_by: str | None = None,
                 'names': names,
                 **({'display_units': project.display_units} if project.display_units else {}),
                 **({'made_from': project.made_from} if project.made_from else {}),
-                **({'details': project.details} if project.details else {}),
+                **({'details': kept} if (kept := project_details.kept(project)) else {}),
                 **({'tests': project._tests} if project._tests else {})}
     record.values['attachment_names'] = np.array(
         ['links.json', 'provenance.json', 'project.json'], dtype=object)

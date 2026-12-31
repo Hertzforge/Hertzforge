@@ -73,6 +73,13 @@ class OpenProject:
     #: which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts
     #: another project in its place, or opens the same file again, has another
     opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
+    #: its file is from before projects had an id: the one given here is in it once it is saved
+    id_new: bool = field(default=False, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.project.identity is None:
+            self.project.identity = uuid.uuid4().hex
+            self.id_new = self.project.file is not None
 
 
 def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
@@ -233,7 +240,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file, 'opened': state.opened, 'units': project.display_units,
+    out = {'title': project.name, 'file': project.file, 'opened': state.opened, 'id': project.identity,
+           'id_new': state.id_new, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
            if project.active_geometry in project else None,
@@ -855,6 +863,20 @@ def _ask_left_out(project: Any, path: str) -> None:
                                             'choices': ['save_as', 'leave_out']})
 
 
+def _ask_replace(project: Any, path: str) -> None:
+    """Ask before a save under another name takes the place of a file that is there and is not the
+    project's own."""
+    from hertzforge.io.atomic import key_of
+    from hertzforge.io.escdf_objects import SUFFIXES
+    from hertzforge.io.native import hforge_path
+
+    target = path if path.lower().endswith(('.mat', *SUFFIXES)) else hforge_path(path)
+    if os.path.exists(target) and not (project.file and key_of(target) == key_of(project.file)):
+        folder, name = os.path.split(target)
+        raise refused(f'{folder} already has a file named {name}. Saving over it replaces what it '
+                      'holds', 'file_exists', {'path': target, 'choices': ['save_as', 'replace']})
+
+
 def save(state: OpenProject | None, params: Mapping[str, Any],
          shown_in: str | None = None) -> str:
     """`project.save`: the project written to `path`, or to the file it
@@ -863,7 +885,8 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     who changed it and when, where that is known, and what can be done, and
     `overwrite` saves over it on purpose. A format that does not hold all the
     project does is refused too, with what it would leave out, until
-    `leave_out` says to. `shown_in` is the unit system of the page that saves,
+    `leave_out` says to. `ask_replace` refuses a file that is there and is not
+    the project's own, for a front end to ask about first. `shown_in` is the unit system of the page that saves,
     kept with the project; an agent's is kept where the project has none."""
     from hertzforge.io.atomic import key_of, saved_by
 
@@ -884,12 +907,17 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     overwrite = params.get('overwrite', False)
     if not isinstance(overwrite, bool):
         raise bad_request('project.save "overwrite" is true or false')
+    ask_replace = params.get('ask_replace', False)
+    if not isinstance(ask_replace, bool):
+        raise bad_request('project.save "ask_replace" is true or false')
     leave_out = params.get('leave_out', False)
     if not isinstance(leave_out, bool):
         raise bad_request('project.save "leave_out" is true or false')
     if leave_out:
         state.project.agreed_left_out[path] = state.project.left_out_of(path)
     station_saves.refuse_a_persons(path)
+    if ask_replace:
+        _ask_replace(state.project, path)
     _ask_left_out(state.project, path)
     if shown_in and (acting.agent() is None or state.project.display_units is None):
         state.project.shown_in(shown_in)
@@ -898,6 +926,8 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
     state.modified = False
+    if state.project.file == os.path.abspath(os.path.expanduser(written)):
+        state.id_new = False
     station_saves.keep(state.project, written)
     state.saved_by = station_saves.note(state.project, written)
     agent, now = acting.agent(), state.project._known_files.get(key_of(written))

@@ -1025,6 +1025,8 @@
         "title": {"type": "string"},
         "file": {"type": ["string", "null"]},
         "opened": {"type": "string", "minLength": 1},
+        "id": {"type": "string", "minLength": 1},
+        "id_new": {"type": "boolean"},
         "units": {"type": ["string", "null"]},
         "details": {"$ref": "#/$defs/projectDetails"},
         "modified": {"type": "boolean"},

@@ -71,8 +71,10 @@ def _text(params: Mapping[str, Any], key: str, method: str) -> str | None:
 
 
 def _meant(state: projects.OpenProject, params: Mapping[str, Any], said: str) -> None:
-    """Refuse what was meant for another opening of a project than this one, where `opened` says so."""
-    if params.get('opened') not in (None, state.opened):
+    """Refuse what was meant for another project than this one, or another opening of it, where `id`
+    and `opened` say so."""
+    if (params.get('opened') not in (None, state.opened)
+            or params.get('id') not in (None, state.project.identity)):
         raise refused(f'{said} than the one open', 'other_project')
 
 

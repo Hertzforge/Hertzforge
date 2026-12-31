@@ -193,6 +193,56 @@ def test_an_opening_of_a_project_is_named_and_only_it_takes_a_run_of_it(tmp_path
     assert client.ask('project.add_run', path=folder, opened=beta['opened']).result['was'] == 'added'
 
 
+def test_a_project_has_an_id_of_its_own_that_its_file_keeps(tmp_path, validate):
+    client = Client(Project('Alpha'))
+    here = lambda name: str(tmp_path / f'{name}.hforge')
+    alpha = client.ask('project.new', title='Alpha', path=here('Alpha')).result['project']
+    validate(alpha, 'project')
+    same = [client.ask('project.retitle', title='Alpha B').result['project'],
+            client.ask('project.save').result['project'],
+            client.ask('project.save', path=here('B')).result['project'],
+            client.ask('project.open', path=here('B')).result['project'],
+            client.ask('project.open', path=here('Alpha')).result['project']]
+    assert {each['id'] for each in same} == {alpha['id']}
+    assert not any(each['id_new'] for each in [alpha, *same])
+    os.replace(here('Alpha'), here('Moved'))
+    other = client.ask('project.new', title='Alpha', path=here('Alpha')).result['project']
+    assert other['id'] != alpha['id']
+    # one project saved over another's file is itself still
+    over = client.ask('project.save', path=here('Moved')).result['project']
+    assert (over['id'], Project.open(here('Moved')).identity) == (other['id'], other['id'])
+    refused = client.ask('project.new_test', module='random', opened=over['opened'], id=alpha['id'])
+    assert refused.error['reason'] == 'other_project'
+    assert client.ask('project.new_test', module='random', opened=over['opened'], id=over['id']).ok
+
+
+def test_a_file_from_before_ids_is_given_one_that_waits_for_its_save(tmp_path, validate):
+    path = Project('Old').save(str(tmp_path / 'old.hforge'))
+    client = Client(Project('T'))
+    first = client.ask('project.open', path=path).result['project']
+    validate(first, 'project')
+    assert (first['id_new'], first['modified'], Project.open(path).identity) == (True, False, None)
+    assert client.ask('project.open', path=path).result['project']['id'] != first['id']
+    saved = client.ask('project.save').result['project']
+    again = client.ask('project.open', path=path).result['project']
+    assert (saved['id_new'], again['id_new'], again['id']) == (False, False, saved['id'])
+
+
+def test_a_save_under_a_name_another_file_has_can_ask_first(tmp_path):
+    client, there = Client(Project('T')), str(tmp_path / 'there.hforge')
+    Project('Other').save(there)
+    client.ask('project.new', title='Mine', path=str(tmp_path / 'mine.hforge'))
+    # as it is typed, with no suffix
+    asked = client.ask('project.save', path=there[:-len('.hforge')], ask_replace=True)
+    assert (asked.error['reason'], asked.error['detail']['path']) == ('file_exists', there)
+    assert Project.open(there).name == 'Other'
+    # its own file, and a name that is free, are not asked about
+    assert client.ask('project.save', path=str(tmp_path / 'mine.hforge'), ask_replace=True).ok
+    assert client.ask('project.save', path=str(tmp_path / 'free'), ask_replace=True).ok
+    assert client.ask('project.save', path=there).ok
+    assert Project.open(there).name == 'Mine'
+
+
 def test_a_setup_changed_since_the_last_run_says_which_run(tmp_path, validate):
     folder, client = golden(tmp_path), Client(Project('T'))
     setup = setup_of(folder).as_dict()

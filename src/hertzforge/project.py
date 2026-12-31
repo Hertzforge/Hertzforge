@@ -873,7 +873,11 @@ class Project(dict):
         #: gives them, each only where a person said it (`set_details`). One a later build
         #: wrote in the file is kept with them
         self.details: dict[str, Any] = {name: value for name, value in dict(details or {}).items()
-                                        if value}
+                                        if value and name != project_details.ID}
+        #: which project this is, by an id its file keeps with the details: a save, another name and
+        #: a copy of the file are the same project. None where nothing has given it one; the
+        #: analysis service does, to each project it makes or opens
+        self.identity: str | None = project_details.id_in(details)
         #: the tests as they are kept (`core.project_tests`): what `tests` reads
         self._tests: list[dict[str, Any]] = project_tests.held(tests)
         #: what each file was agreed not to hold (`left_out_of`), by path: not asked twice
@@ -14822,7 +14826,7 @@ class Project(dict):
                   data_index=self.data_index.records(), compress=compress,
                   references={**kept, **self.unresolved}, before=before,
                   display_units=self.display_units, made_from=self.made_from,
-                  details=self.details, tests=self._tests)
+                  details=project_details.kept(self), tests=self._tests)
 
     def _say(self, notes: Sequence[str]) -> None:
         """Say what opening or saving a file found beside it: a warning in a
