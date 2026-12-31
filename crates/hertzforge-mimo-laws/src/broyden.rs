@@ -1,12 +1,12 @@
-//! Law 9: the Broyden congruence law. It specifies autospectra only, and corrects the drive from
-//! the measured ones with sensitivities it revises as the run goes on.
+//! The Broyden congruence law, number 9. Only the reference's autospectra are controlled: the drive
+//! is corrected from the measured ones, with sensitivities that are revised as the run goes on.
 //!
 //! # The method
 //!
 //! On every line the drive's spectral density matrix `S` (drives by drives) is multiplied on both
 //! sides by a diagonal matrix, `D S D^H` with `D_i = exp(e_i + j p_i)`: a gain and a phase for
-//! each drive. Such a product (a congruence) keeps `S` positive semi-definite and leaves the
-//! coherence of every pair of drives as it was, so a correction never needs repair.
+//! each drive. No such product (it is called a congruence) can give a drive that cannot be played,
+//! and it changes no coherence between two drives, so a correction never needs repair.
 //!
 //! The gains and phases come from a least-squares fit of the logarithmic errors of the controls,
 //! `ln(specified / measured)`, through a matrix of sensitivities: how much the logarithm of each
@@ -49,7 +49,11 @@
 //!    truncation fixed ([`FLOOR_CUTOFF`]) the response it can cause is bounded.
 //! 6. **An error changes nothing.** Everything is checked, and the new state is complete, before it
 //!    replaces the old.
-//! 7. **The same steps everywhere.** Logarithms, exponentials, sines and cosines are from
+//! 7. **No drive is raised blind.** The gain common to all drives also reaches one whose controls
+//!    give no reading, and nothing would show what it does there. A common rise is therefore
+//!    applied to each drive in the proportion that its effect on the specified controls is read;
+//!    with every control read that is all of it. A common fall is applied whole.
+//! 8. **The same steps everywhere.** Logarithms, exponentials, sines and cosines are from
 //!    [`crate::detmath`], and no random numbers are used.
 
 use crate::detmath;
@@ -138,7 +142,7 @@ pub struct BroydenConfig {
     /// A line learns when a drive has moved by more than this, dB.
     pub least_change_db: f64,
     /// The power of the multiple coherence a control is weighted by.
-    pub coherence_power: f64,
+    pub coherence_weighting: f64,
     /// Correct the error common to all controls apart from the rest.
     pub level_apart: bool,
     /// The penalty on the size of a correction.
@@ -177,7 +181,7 @@ impl Default for BroydenConfig {
             model_share: 0.1,
             most_averages: 1000.0,
             least_change_db: 0.1,
-            coherence_power: 1.0,
+            coherence_weighting: 1.0,
             level_apart: true,
             damping: 0.05,
             convergence: 0.5,
@@ -206,7 +210,7 @@ impl BroydenConfig {
             "model_share" => self.model_share = v.number(key)?,
             "most_averages" => self.most_averages = v.number(key)?,
             "least_change_db" => self.least_change_db = v.number(key)?,
-            "coherence_power" => self.coherence_power = v.number(key)?,
+            "coherence_weighting" => self.coherence_weighting = v.number(key)?,
             "level_apart" => self.level_apart = v.toggle(key)?,
             "damping" => self.damping = v.number(key)?,
             "convergence" => self.convergence = v.number(key)?,
@@ -238,7 +242,7 @@ impl BroydenConfig {
             ("model_share", n(self.model_share)),
             ("most_averages", n(self.most_averages)),
             ("least_change_db", n(self.least_change_db)),
-            ("coherence_power", n(self.coherence_power)),
+            ("coherence_weighting", n(self.coherence_weighting)),
             ("level_apart", ParamVal::Toggle(self.level_apart)),
             ("damping", n(self.damping)),
             ("convergence", n(self.convergence)),
@@ -512,7 +516,7 @@ struct Rules {
     /// Averages a reading is credited with, `None` when they are not known.
     averages: Option<f64>,
     least_change: f64,
-    coherence_power: f64,
+    coherence_weighting: f64,
     level_apart: bool,
     damping: f64,
     convergence: f64,
@@ -533,7 +537,7 @@ impl Rules {
             model_share: cfg.model_share,
             averages: (dof.is_finite() && dof > 0.0).then(|| (0.5 * dof).min(cfg.most_averages)),
             least_change: cfg.least_change_db / DB,
-            coherence_power: cfg.coherence_power,
+            coherence_weighting: cfg.coherence_weighting,
             level_apart: cfg.level_apart,
             damping: cfg.damping,
             convergence: cfg.convergence,
@@ -550,18 +554,18 @@ impl Rules {
             return 0.0;
         }
         let c = c.clamp(0.0, 1.0);
-        if self.coherence_power == 0.0 || c == 1.0 {
+        if self.coherence_weighting == 0.0 || c == 1.0 {
             1.0
         } else if c == 0.0 {
             0.0
         } else {
-            detmath::exp(self.coherence_power * detmath::ln(c))
+            detmath::exp(self.coherence_weighting * detmath::ln(c))
         }
     }
 }
 
 /// What one line's correction reads.
-struct LineInputs<'a> {
+struct AtLine<'a> {
     h: &'a [C64],
     /// The specified and the measured autospectra.
     specified: &'a [f64],
@@ -615,6 +619,7 @@ fn fit(
     errors: &[f64],
     weights: &[f64],
     live: &[bool],
+    seen: &[f64],
 ) -> Option<Vec<f64>> {
     let (nd, unknowns) = (rules.nd, rules.unknowns);
     let columns: Vec<usize> = (0..unknowns).filter(|u| live[u % nd]).collect();
@@ -628,23 +633,37 @@ fn fit(
     };
     // The gain common to all drives, with no penalty: a penalty would hold it back unevenly and
     // turn an error of level into one of shape.
-    let level = |row: &[f64]| row[..nd].iter().sum::<f64>();
-    let mut common = 0.0;
-    if rules.level_apart {
+    let level =
+        |row: &[f64], part: &[f64]| -> f64 { row[..nd].iter().zip(part).map(|(b, p)| b * p).sum() };
+    let common_to = |part: &[f64]| {
         let (mut top, mut bottom) = (0.0, 0.0);
         for (row, e, w) in rows() {
-            let s = level(row);
+            let s = level(row, part);
             top += w * s * e;
             bottom += w * s * s;
         }
         if bottom > 0.0 {
-            common = top / bottom;
+            top / bottom
+        } else {
+            0.0
+        }
+    };
+    let mut common = vec![0.0; nd];
+    if rules.level_apart {
+        let all = common_to(&vec![1.0; nd]);
+        // Down, every drive goes. Up, a drive goes only as far as readings show what it does
+        // (choice 7).
+        if all > 0.0 {
+            let by = common_to(seen);
+            common = seen.iter().map(|s| by * s).collect();
+        } else {
+            common.fill(all);
         }
     }
     let mut normal = vec![0.0; n * n];
     let mut x = vec![0.0; n];
     for (row, e, w) in rows() {
-        let left = e - common * level(row);
+        let left = e - level(row, &common);
         for (i, &u) in columns.iter().enumerate() {
             let v = w * row[u];
             x[i] += v * left;
@@ -656,12 +675,12 @@ fn fit(
     // The penalty is relative to the mean curvature, the larger of the matrix's own and the
     // frequency response's: a matrix made small by learning must not call for a large correction.
     let trace: f64 = (0..n).map(|i| normal[i * n + i]).sum();
-    let model_trace: f64 = model
+    let nominal: f64 = model
         .chunks(unknowns)
         .zip(weights)
         .map(|(row, w)| w * columns.iter().map(|&u| row[u] * row[u]).sum::<f64>())
         .sum();
-    let penalty = rules.damping * trace.max(model_trace) / n.max(1) as f64;
+    let penalty = rules.damping * trace.max(nominal) / n.max(1) as f64;
     for i in 0..n {
         normal[i * n + i] += penalty;
     }
@@ -671,7 +690,7 @@ fn fit(
     solve_symmetric(&mut normal, &mut x)?;
     let mut out = vec![0.0; unknowns];
     for (&u, v) in columns.iter().zip(&x) {
-        out[u] = if u < nd { v + common } else { *v };
+        out[u] = if u < nd { v + common[u] } else { *v };
     }
     if unknowns > nd {
         // Only differences of phase do anything. Taking their mean out keeps them small.
@@ -734,7 +753,7 @@ fn within_limits(
 }
 
 /// Correct one line: the drive `base` in, the new state and the report out.
-fn correct(rules: &Rules, at: &LineInputs<'_>, line: &Line, base: Vec<C64>) -> (Line, LineReport) {
+fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line, LineReport) {
     let (nc, nd, unknowns) = (rules.nc, rules.nd, rules.unknowns);
     let mut report = LineReport {
         peak: at.peak,
@@ -831,6 +850,24 @@ fn correct(rules: &Rules, at: &LineInputs<'_>, line: &Line, base: Vec<C64>) -> (
             }
         })
         .collect();
+    // How much of what each drive does to the specified controls is done to those that are read.
+    let seen: Vec<f64> = (0..nd)
+        .map(|i| {
+            let (mut read, mut all) = (0.0, 0.0);
+            for k in (0..nc).filter(|&k| usable(at.specified[k]) && usable(level[k])) {
+                let effect = (part[k * nd + i] / level[k]).norm_sqr();
+                all += effect;
+                if weights[k] > 0.0 {
+                    read += effect;
+                }
+            }
+            if all > 0.0 {
+                read / all
+            } else {
+                0.0
+            }
+        })
+        .collect();
     let share = rules.convergence * at.peak;
     let expected = |x: &[f64]| -> Vec<f64> {
         b.chunks(unknowns)
@@ -846,7 +883,7 @@ fn correct(rules: &Rules, at: &LineInputs<'_>, line: &Line, base: Vec<C64>) -> (
     };
     let mut x = vec![0.0; unknowns];
     let (mut drive, mut after) = (base, level);
-    if let Some(full) = fit(rules, &b, &model, &errors, &weights, &live) {
+    if let Some(full) = fit(rules, &b, &model, &errors, &weights, &live, &seen) {
         let full: Vec<f64> = full.iter().map(|v| v * share).collect();
         let before = &after;
         match within_limits(
@@ -925,17 +962,20 @@ fn raise_to_floor(s: &mut [C64], floor: f64, reaches: &[bool]) -> bool {
 /// only move forward (each grows or shrinks by at most one from place to place).
 fn running_median(v: &[f64], half: &[usize]) -> Vec<f64> {
     let mut sorted: Vec<f64> = Vec::new();
-    let place = |sorted: &[f64], x: f64| sorted.partition_point(|y| y.total_cmp(&x).is_lt());
+    let find = |sorted: &[f64], x: &f64| match sorted.binary_search_by(|y| y.total_cmp(x)) {
+        Ok(at) | Err(at) => at,
+    };
     let (mut from, mut to) = (0, 0);
     half.iter()
         .enumerate()
         .map(|(i, &h)| {
             while to <= i + h {
-                sorted.insert(place(&sorted, v[to]), v[to]);
+                let at = find(&sorted, &v[to]);
+                sorted.insert(at, v[to]);
                 to += 1;
             }
             while from < i - h {
-                sorted.remove(place(&sorted, v[from]));
+                sorted.remove(find(&sorted, &v[from]));
                 from += 1;
             }
             // Always an odd number of values.
@@ -1073,9 +1113,9 @@ impl BroydenCongruenceLaw {
         })
     }
 
-    /// Correct only the in-band lines marked true, from the next correction until this is called
-    /// again. The others keep and return the drive they had, forget what they had learned, and
-    /// have no say in which drive is corrected: the caller drives them.
+    /// Leave the in-band lines marked false to the caller until this is called again. Their drive is
+    /// returned as it stands, nothing learned on them is kept, and they do not count when the law
+    /// decides which drive to correct.
     pub(crate) fn step_only(&mut self, lines: Vec<bool>) {
         self.only = Some(lines);
     }
@@ -1324,9 +1364,9 @@ impl MimoControlLaw for BroydenCongruenceLaw {
         }
         if inputs.multiple_coherence.len() != lines * nc {
             return Err(LawError(format!(
-                "the multiple coherence has {} values, expected {}",
-                inputs.multiple_coherence.len(),
-                lines * nc
+                "expected a multiple coherence for each of {lines} lines and {nc} controls, not {} \
+                 values",
+                inputs.multiple_coherence.len()
             )));
         }
 
@@ -1347,8 +1387,8 @@ impl MimoControlLaw for BroydenCongruenceLaw {
             || median(apart.iter().flatten().copied().collect()).is_some_and(|m| m > tolerance);
         let off = |i: usize| apart[i].is_some_and(|a| a > tolerance);
         let lines_off_command = (0..nb).filter(|&i| off(i)).count();
-        let from_played = |i: usize| on(i) && (band_from_played || off(i));
-        for i in (0..nb).filter(|&i| from_played(i)) {
+        let takes_played = |i: usize| on(i) && (band_from_played || off(i));
+        for i in (0..nb).filter(|&i| takes_played(i)) {
             if !finite(played.line(band.0 + i)) {
                 return Err(LawError(format!(
                     "the last drive has a value that is not finite on line {}",
@@ -1380,14 +1420,14 @@ impl MimoControlLaw for BroydenCongruenceLaw {
                     *slot = Some((line, LineReport::NOTHING));
                     continue;
                 }
-                let base = if from_played(i) {
+                let base = if takes_played(i) {
                     let mut base = full(played, grid);
                     limit_correlation(&mut base, nd, self.cfg.most_correlation);
                     base
                 } else {
                     line.command.clone()
                 };
-                let at = LineInputs {
+                let at = AtLine {
                     h: inputs.frf.line(grid),
                     specified: self.specified_on(i),
                     measured: &inputs.response.diagonal(grid),
@@ -1449,8 +1489,8 @@ fn params() -> Vec<ParamDecl> {
             "first_drive_cut_db",
             "First drive below reference (0: off)",
             "Starts the test with a drive the frequency response predicts to give this much less \
-             than the specified total. The controller's own level schedule comes on top of it. It \
-             never raises a drive.",
+             than the specified total, in addition to the level schedule. A drive already lower \
+             than that stays as it is.",
             "dB",
             (0.0, 20.0, 1.0, d.first_drive_cut_db),
         ),
@@ -1471,7 +1511,7 @@ fn params() -> Vec<ParamDecl> {
              changes of the drives. Relative to the mean strength of the directions. More leaves \
              errors there longer.",
             "",
-            (1e-6, 10.0, 0.01, d.damping),
+            (1e-5, 5.0, 0.01, d.damping),
         ),
         toggle(
             "level_apart",
@@ -1481,18 +1521,18 @@ fn params() -> Vec<ParamDecl> {
             d.level_apart,
         ),
         number(
-            "coherence_power",
-            "Coherence weighting power (0: off)",
+            "coherence_weighting",
+            "Weight of coherence (0: off)",
             "Each control counts by its multiple coherence raised to this power, so one that reads \
              mostly noise says little about the drives. 0 counts every control alike.",
             "",
-            (0.0, 4.0, 0.5, d.coherence_power),
+            (0.0, 5.0, 0.25, d.coherence_weighting),
         ),
         toggle(
             "turn_phases",
             "Correct phases",
-            "Turns the drives' phases as well as changing their gains. It needs output channels \
-             that hold their phase to one another.",
+            "Off, only the gains of the drives are corrected. Leave it off when the output \
+             channels drift in phase against each other.",
             d.turn_phases,
         ),
         number(
@@ -1637,8 +1677,8 @@ fn diagnostics() -> Vec<DiagDecl> {
             "at_floor",
             "Raised to the floor",
             "",
-            "1 on a line whose drive was raised to the least power the law keeps, so that it can \
-             still be measured.",
+            "1 where the correction would have left a line with less power than the floor, and it \
+             was brought back up to it.",
             DiagKind::PerLine,
         ),
         diag(
@@ -1673,8 +1713,8 @@ impl BuiltinMimoLaw for BroydenCongruenceLaw {
             name: "Broyden congruence",
             version: "2.0.0",
             author: "Hertzforge; method by N. Hunter",
-            summary: "N. Hunter's method, written for Hertzforge from a description of the \
-                      mathematics. It specifies autospectra only. The first drive is the \
+            summary: "A method of N. Hunter's for references that give autospectra only, \
+                      written for Hertzforge from a description of the mathematics. The first drive is the \
                       regularized inverse of the reference, cross terms included. Each loop then \
                       changes the gain and phase of every drive, which leaves the coherence \
                       between drives as it was, by a damped least-squares fit of the controls' \

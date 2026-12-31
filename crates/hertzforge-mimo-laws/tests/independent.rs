@@ -940,7 +940,7 @@ fn the_nearly_independent_loop_converges_as_the_minimum_drive_loop_does() {
     let published = [
         ("relative_fit", ParamVal::Toggle(false)),
         ("constrained_levels", ParamVal::Toggle(false)),
-        ("exact_tolerance", ParamVal::Number(0.0)),
+        ("met_tolerance", ParamVal::Number(0.0)),
         ("match_level", ParamVal::Toggle(false)),
     ];
     for (nc, nd, loops, bar) in [(4usize, 4usize, 60usize, 0.5), (6, 4, 30, 1.0)] {

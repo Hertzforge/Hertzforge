@@ -73,7 +73,7 @@
 //!   below zero, the least-squares problem is solved again with no level allowed below zero
 //!   ([`crate::nonneg`]), instead of setting that level to zero and leaving the others, which had
 //!   been solved to be offset by it. Every other line keeps the published solve to the last bit.
-//! - **Exact lines** (`exact_tolerance`, nearly independent only). Where uncorrelated drives meet
+//! - **Lines met** (`met_tolerance`, nearly independent only). Where uncorrelated drives meet
 //!   the reference autospectra within the tolerance, solved with no damping, nothing is better,
 //!   and their response is the reference and they are the drive. The damped levels would never
 //!   pass, so the test has its own solve.
@@ -169,14 +169,15 @@
 //!     drives the solve is least squares, with fewer it is regularized minimum
 //!     norm; nothing in either method needs a square system.
 //! 13. **Outside the band** every drive is zero and nothing is counted.
-//! 14. **What counts as exact.** The undamped levels, those below zero set to zero, must meet every
-//!     control's reference together, one with no reference included: otherwise the closed loop would
-//!     go on correcting a line called exact. The test is on the fit after that rule, so a level that
-//!     is below zero by rounding alone does not fail a line.
-//! 15. **Exact lines in the closed loop.** Where the loop's inverse holds every drive, the first
-//!     drive is the uncorrelated one. Where it does not (more drives than controls, or a direction
-//!     its truncation drops), the loop would replace that drive on its next call by the least drive
-//!     with the same response, so the line starts with that one. Those lines are counted.
+//! 14. **When a line is met.** Levels are solved with no damping, negative ones become zero, and
+//!     the response they give is compared with the reference over all controls at once. Rounding can
+//!     put a zero level slightly under zero, so the comparison comes after the zeroing. A control
+//!     with no reference takes part: were it moved, the loop would still have an error to correct.
+//! 15. **Lines met, in the closed loop.** The loop remembers a response, not a drive, and forms its
+//!     drive by its own inverse. With more drives than controls, or with a direction cut off by the
+//!     truncation, that is a smaller drive than the uncorrelated one that gives the same response.
+//!     The first drive on such a line is then already the loop's, to avoid a jump on the second
+//!     call. `met_lines_replaced` counts them.
 //! 16. **A constrained solve with no answer** leaves its line to the published rule for negative
 //!     levels, and is counted.
 //! 17. **A value that is not a finite number**, in a reading or in the frequency response, is
@@ -224,13 +225,13 @@ struct LevelRules {
 }
 
 impl LevelRules {
-    /// The published solve.
-    fn published(constant: f64, negative_floor: f64) -> Self {
+    /// The published solve, a negative level set to zero.
+    fn tikhonov(constant: f64) -> Self {
         LevelRules {
             constant,
             relative: false,
             constrained: false,
-            negative_floor,
+            negative_floor: 0.0,
         }
     }
 }
@@ -528,7 +529,10 @@ pub fn independent_levels(
     negative_floor: f64,
 ) -> Result<IndependentLevels, LawError> {
     check_dims(frf, reference, band)?;
-    let rules = LevelRules::published(regularization_constant, negative_floor);
+    let rules = LevelRules {
+        negative_floor,
+        ..LevelRules::tikhonov(regularization_constant)
+    };
     let specified = band_autospectra(reference, band);
     let system = LevelSystem::new(&band_matrix(frf, band), &specified, &rules)?;
     let (levels, negatives) = first_levels(&system, &specified, &rules);
@@ -742,7 +746,7 @@ fn diag_negative() -> DiagDecl {
 fn diag_at_zero() -> DiagDecl {
     DiagDecl {
         key: "levels_at_zero",
-        label: "Drive levels held at zero",
+        label: "Drives off after the solve",
         unit: "",
         help: "How many drives the constrained solve left at zero on each line. On such a line \
                independent drives cannot meet the reference autospectra.",
@@ -755,8 +759,8 @@ fn diag_unsolved() -> DiagDecl {
         key: "unsolved_lines",
         label: "Lines the constrained solve gave up",
         unit: "",
-        help: "Lines where the constrained solve found no answer and the published rule for \
-               negative levels was used instead.",
+        help: "Counts the lines with numbers too large or too ill-placed for that solve. A \
+               negative level on them became zero, or the negative level floor.",
         kind: DiagKind::Scalar,
     }
 }
@@ -1238,7 +1242,7 @@ pub struct NearlyIndependentConfig {
     pub constrained_levels: bool,
     /// The largest error of undamped independent levels, relative to the reference, on a line
     /// that keeps them; 0 for no such lines.
-    pub exact_tolerance: f64,
+    pub met_tolerance: f64,
     /// Bring the first drive's predicted total to the specified total.
     pub match_level: bool,
     /// Correct the drive from the measured response.
@@ -1252,16 +1256,16 @@ impl Default for NearlyIndependentConfig {
             convergence: 0.5,
             relative_fit: true,
             constrained_levels: true,
-            exact_tolerance: 1e-9,
+            met_tolerance: 1e-9,
             match_level: true,
             closed_loop: true,
         }
     }
 }
 
-/// The largest tolerance of the exactness test. A thousandth is 0.004 dB; more would let through
-/// levels that miss the reference, which is what the test is there to refuse.
-const MOST_EXACT_TOLERANCE: f64 = 1e-3;
+/// The largest tolerance for calling a line met. A ten-thousandth is 0.0004 dB, some hundred times
+/// less than the scatter of a reading of 1000 averages, so a line called met reads as met.
+const LARGEST_TOLERANCE: f64 = 1e-4;
 
 impl NearlyIndependentConfig {
     /// Set the parameter `key`.
@@ -1271,7 +1275,7 @@ impl NearlyIndependentConfig {
             "convergence" => self.convergence = v.number(key)?,
             "relative_fit" => self.relative_fit = v.toggle(key)?,
             "constrained_levels" => self.constrained_levels = v.toggle(key)?,
-            "exact_tolerance" => self.exact_tolerance = v.number(key)?,
+            "met_tolerance" => self.met_tolerance = v.number(key)?,
             "match_level" => self.match_level = v.toggle(key)?,
             "closed_loop" => self.closed_loop = v.toggle(key)?,
             other => return Err(LawError(format!("parameter `{other}` is not declared"))),
@@ -1304,7 +1308,7 @@ struct Running {
 
 /// Which in-band lines independent drives meet the reference on, by the undamped solve, and their
 /// levels (drives per line, only those lines' set).
-fn exact_lines(
+fn lines_met(
     frf_band: &MatrixStack,
     specified: &[f64],
     relative: bool,
@@ -1318,7 +1322,7 @@ fn exact_lines(
     }
     let rules = LevelRules {
         relative,
-        ..LevelRules::published(0.0, 0.0)
+        ..LevelRules::tikhonov(0.0)
     };
     let system = LevelSystem::new(frf_band, specified, &rules)?;
     let mut g = vec![0.0; nd];
@@ -1355,12 +1359,7 @@ impl NearlyIndependentLaw {
             0.0,
             1.0,
         )?;
-        check_range(
-            "exact_tolerance",
-            cfg.exact_tolerance,
-            0.0,
-            MOST_EXACT_TOLERANCE,
-        )?;
+        check_range("met_tolerance", cfg.met_tolerance, 0.0, LARGEST_TOLERANCE)?;
         Ok(NearlyIndependentLaw {
             specified: band_autospectra(&setup.reference, setup.band),
             setup: setup.clone(),
@@ -1382,15 +1381,15 @@ impl NearlyIndependentLaw {
         let rules = LevelRules {
             relative: self.cfg.relative_fit,
             constrained: self.cfg.constrained_levels,
-            ..LevelRules::published(self.cfg.regularization_constant, 0.0)
+            ..LevelRules::tikhonov(self.cfg.regularization_constant)
         };
         let system = LevelSystem::new(&frf_band, &self.specified, &rules)?;
         let (mut levels, mut negatives) = first_levels(&system, &self.specified, &rules);
-        let (exact, undamped) = exact_lines(
+        let (exact, undamped) = lines_met(
             &frf_band,
             &self.specified,
             self.cfg.relative_fit,
-            self.cfg.exact_tolerance,
+            self.cfg.met_tolerance,
         )?;
         for i in (0..nb).filter(|&i| exact[i]) {
             let at = i * nd..(i + 1) * nd;
@@ -1445,11 +1444,11 @@ impl NearlyIndependentLaw {
         let mut formed = negative_values(s.lines, band, &negatives).to_vec();
         formed.extend([
             value(
-                "exact_lines",
+                "lines_met",
                 on_grid(s.lines, band, 0.0, exact.iter().map(|e| f64::from(*e))),
             ),
             value(
-                "exact_lines_not_held",
+                "met_lines_replaced",
                 DiagnosticData::Scalar(if self.cfg.closed_loop {
                     unheld as f64
                 } else {
@@ -1457,11 +1456,11 @@ impl NearlyIndependentLaw {
                 }),
             ),
             value(
-                "level_factor",
+                "total_gain",
                 on_grid(s.lines, band, 1.0, factor.iter().copied()),
             ),
             value(
-                "level_factor_undefined",
+                "total_gain_skipped",
                 DiagnosticData::Scalar(undefined as f64),
             ),
         ]);
@@ -1591,8 +1590,8 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
                 ),
                 constrained_levels_param(d.constrained_levels),
                 ParamDecl {
-                    key: "exact_tolerance",
-                    label: "Tolerance of an exact line (0: off)",
+                    key: "met_tolerance",
+                    label: "Tolerance of a line that is met (0: off)",
                     help: "Where independent drives meet the reference within this relative \
                            error, they are the drive on that line and are not coupled. It only \
                            has to tell rounding from a real misfit. 0 treats every line alike, as \
@@ -1600,9 +1599,9 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
                     kind: ParamKindDecl::Number {
                         unit: "",
                         min: 0.0,
-                        max: MOST_EXACT_TOLERANCE,
+                        max: LARGEST_TOLERANCE,
                         step: 1e-9,
-                        default: d.exact_tolerance,
+                        default: d.met_tolerance,
                     },
                 },
                 ParamDecl {
@@ -1629,34 +1628,33 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
                 diag_at_zero(),
                 diag_unsolved(),
                 DiagDecl {
-                    key: "exact_lines",
-                    label: "Exact lines",
+                    key: "lines_met",
+                    label: "Lines independent drives meet",
                     unit: "",
                     help: "1 on a line where independent drives meet the reference within the \
                            tolerance.",
                     kind: DiagKind::PerLine,
                 },
                 DiagDecl {
-                    key: "exact_lines_not_held",
-                    label: "Exact lines the loop cannot hold",
+                    key: "met_lines_replaced",
+                    label: "Lines met but driven by the loop's inverse",
                     unit: "",
-                    help: "Exact lines where the closed loop starts with the least drive of the \
-                           same response instead of independent drives, because its inverse does \
-                           not hold every drive: more drives than controls, or a weak direction \
-                           left out.",
+                    help: "Independent drives would meet these lines, but the closed loop's \
+                           inverse gives a smaller drive for the same response and would switch to \
+                           it. They start with that drive.",
                     kind: DiagKind::Scalar,
                 },
                 DiagDecl {
-                    key: "level_factor",
-                    label: "Level factor",
+                    key: "total_gain",
+                    label: "Gain to match the total",
                     unit: "",
                     help: "What the first drive's power was multiplied by on each line to give \
                            the specified total. 1 where nothing was changed.",
                     kind: DiagKind::PerLine,
                 },
                 DiagDecl {
-                    key: "level_factor_undefined",
-                    label: "Lines with no level factor",
+                    key: "total_gain_skipped",
+                    label: "Lines with no total to match",
                     unit: "",
                     help: "Lines in the band whose specified or predicted total is zero, so that \
                            their drive was left as it was.",
@@ -1691,7 +1689,8 @@ mod tests {
         let ordinary = MatrixStack::from_vec(1, 2, 2, ordinary).expect("dims");
         let rules = LevelRules {
             constrained: true,
-            ..LevelRules::published(0.01, 0.1)
+            negative_floor: 0.1,
+            ..LevelRules::tikhonov(0.01)
         };
         let mut system = LevelSystem::new(&ordinary, &[1.0, 1.0], &rules).expect("a system");
         let mut g = [2.0, -1.0];

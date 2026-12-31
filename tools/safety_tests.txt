@@ -1381,8 +1381,9 @@ sds-control             src/mimo/holds.rs                     a_register_that_is
 sds-control  src/model_finder/run_tests.rs  a_release_left_from_an_earlier_hold_does_not_answer_the_next  arm-gate  a release whose caller gave up waiting never answers a later hold, which nobody has looked at
 hertzforge-mimo-laws    tests/congruence.rs               every_drive_is_one_the_controller_can_play               law-guard      every drive of the Broyden law is positive semi-definite and inside its correlation limit
 hertzforge-mimo-laws    tests/congruence.rs               no_correction_is_over_its_limits_and_the_reports_say_what_was_left law-guard      the Broyden law's change per loop stays inside its level and phase limits
-hertzforge-mimo-laws    tests/congruence.rs               the_ceiling_acts_in_one_loop_and_the_next_builds_on_it   law-guard      the Broyden law turns down a line over its ceiling in one loop
+hertzforge-mimo-laws    tests/congruence.rs               a_line_far_over_is_at_the_ceiling_after_one_loop   law-guard      the Broyden law turns down a line over its ceiling in one loop
 hertzforge-mimo-laws    tests/congruence.rs               a_dead_sensor_is_still_held_under_the_ceiling_by_the_frequency_response law-guard      a control that reads nothing cannot take the Broyden law's drive past its ceiling
-hertzforge-mimo-laws    tests/congruence.rs               a_line_the_controller_holds_down_does_not_wind_up        law-guard      a line held down by the controller does not come up loud when it is let go
-hertzforge-mimo-laws    tests/congruence.rs               a_call_that_fails_leaves_nothing_behind                  law-guard      a refused call leaves the Broyden law as it was
+hertzforge-mimo-laws    tests/congruence.rs               lines_kept_low_by_the_controller_come_back_no_louder        law-guard      a line held down by the controller does not come up loud when it is let go
+hertzforge-mimo-laws    tests/congruence.rs               after_a_refused_call_the_law_goes_on_as_if_it_had_not_been_made                  law-guard      a refused call leaves the Broyden law as it was
 hertzforge-mimo-laws    tests/drive_levels.rs             a_value_that_is_not_a_number_is_refused_by_name_and_leaves_nothing_behind law-guard      the independent-drive laws refuse a value that is not a number and stay as they were
+hertzforge-mimo-laws    tests/congruence.rs               a_drive_no_sensor_answers_for_is_never_raised            law-guard      the Broyden law does not raise a drive whose controls read nothing

@@ -89,6 +89,16 @@ fn db(ratio: f64) -> f64 {
     10.0 * ratio.log10()
 }
 
+/// Uncorrelated drives over the band, their powers spread evenly in decibels over 10 dB.
+fn uncorrelated(rng: &mut Rng, nd: usize) -> HermitianStack {
+    let mut g = HermitianStack::zeros(LINES, nd);
+    for k in BAND.0 * nd..BAND.1 * nd {
+        let power = 10f64.powf(rng.uniform() - 2.5);
+        g.set(k / nd, k % nd, k % nd, C64::new(power, 0.0));
+    }
+    g
+}
+
 // ---------------------------------------------------------------------------
 // A second working of the levels
 // ---------------------------------------------------------------------------
@@ -340,7 +350,7 @@ fn nearly_independent_drives_follow_the_equations_in_every_combination() {
             let params = vec![
                 ("relative_fit", on(relative)),
                 ("constrained_levels", on(constrained)),
-                ("exact_tolerance", num(0.0)),
+                ("met_tolerance", num(0.0)),
                 ("match_level", on(false)),
             ];
             let how = How {
@@ -448,13 +458,7 @@ fn a_reference_out_of_reach_is_missed_from_below_by_the_relative_fit() {
     for (nc, nd) in [(6, 3), (12, 6)] {
         let plant = Synthetic::random(4, nc, nd, LINES).plant;
         let mut rng = Rng::new(40);
-        let mut g = HermitianStack::zeros(LINES, nd);
-        for l in BAND.0..BAND.1 {
-            for d in 0..nd {
-                g.set(l, d, d, C64::new(1e-2 * (0.2 + rng.uniform()), 0.0));
-            }
-        }
-        let mut t = congruence(&plant, &g);
+        let mut t = congruence(&plant, &uncorrelated(&mut rng, nd));
         let by: Vec<f64> = (0..LINES * nc)
             .map(|_| 10f64.powf(0.3 * (2.0 * rng.uniform() - 1.0)))
             .collect();
@@ -622,14 +626,7 @@ fn every_refinement_shows_and_every_drive_can_be_played() {
 
 /// References that independent drives at known levels meet on every line; the levels too.
 fn met(seed: u64, plant: MatrixStack) -> (Synthetic, HermitianStack) {
-    let nd = plant.cols();
-    let mut rng = Rng::new(seed);
-    let mut g = HermitianStack::zeros(LINES, nd);
-    for l in BAND.0..BAND.1 {
-        for d in 0..nd {
-            g.set(l, d, d, C64::new(1e-2 * (0.2 + rng.uniform()), 0.0));
-        }
-    }
+    let g = uncorrelated(&mut Rng::new(seed), plant.cols());
     let t = congruence(&plant, &g);
     (run_on(seed, plant.clone(), plant, t, BAND, 0.0), g)
 }
@@ -639,7 +636,7 @@ fn lines_that_independent_drives_meet_keep_them_whatever_the_damping() {
     let (s, g) = met(8, Synthetic::random(8, 5, 3, LINES).plant);
     let auto = |tolerance: f64, damping: f64| {
         let params = vec![
-            ("exact_tolerance", num(tolerance)),
+            ("met_tolerance", num(tolerance)),
             ("regularization_constant", num(damping)),
         ];
         first(&mut nearly(&s, &params), &s)
@@ -649,9 +646,9 @@ fn lines_that_independent_drives_meet_keep_them_whatever_the_damping() {
         let out = auto(1e-9, damping);
         let without = auto(0.0, damping);
         for l in BAND.0..BAND.1 {
-            assert_eq!(per_line(&out, "exact_lines")[l], 1.0);
-            assert_eq!(per_line(&without, "exact_lines")[l], 0.0);
-            assert_eq!(per_line(&out, "level_factor")[l], 1.0);
+            assert_eq!(per_line(&out, "lines_met")[l], 1.0);
+            assert_eq!(per_line(&without, "lines_met")[l], 0.0);
+            assert_eq!(per_line(&out, "total_gain")[l], 1.0);
             assert!(line_rel(&out.drive, &g, l) < 1e-12);
             for (r, c) in [(0, 1), (0, 2), (1, 2)] {
                 assert_eq!(out.drive.get(l, r, c), ZERO);
@@ -660,8 +657,8 @@ fn lines_that_independent_drives_meet_keep_them_whatever_the_damping() {
                 damped = damped.max(line_rel(&without.drive, &g, l));
             }
         }
-        assert_eq!(scalar(&out, "exact_lines_not_held"), 0.0);
-        assert_eq!(per_line(&out, "exact_lines")[BAND.0 - 1], 0.0);
+        assert_eq!(scalar(&out, "met_lines_replaced"), 0.0);
+        assert_eq!(per_line(&out, "lines_met")[BAND.0 - 1], 0.0);
     }
     assert!(damped > 1e-4, "{damped}");
     // Off by a thousandth on one control the line is not one of them.
@@ -669,23 +666,23 @@ fn lines_that_independent_drives_meet_keep_them_whatever_the_damping() {
     near.set(30, 2, 2, near.get(30, 2, 2) * 1.001);
     let s = run_on(8, s.plant.clone(), s.frf.clone(), near, BAND, 0.0);
     let out = first(&mut nearly(&s, &vec![]), &s);
-    let exact = per_line(&out, "exact_lines");
+    let exact = per_line(&out, "lines_met");
     assert_eq!((exact[29], exact[30], exact[31]), (1.0, 0.0, 1.0));
     // Nor is one that needs a level below zero.
     let s = same_lines(&[&[2.0, 1.0], &[1.0, 2.0]], &[4.0, 0.7]);
     let out = first(&mut nearly(&s, &vec![]), &s);
-    assert!(per_line(&out, "exact_lines").iter().all(|v| *v == 0.0));
+    assert!(per_line(&out, "lines_met").iter().all(|v| *v == 0.0));
     // Nor one where they move a control nothing is specified for.
     let s = same_lines(&[&[2.0, 1.0], &[1.0, 2.0], &[1.0, 1.0]], &[4.0, 4.0, 0.0]);
     let out = first(&mut nearly(&s, &vec![]), &s);
-    assert!(per_line(&out, "exact_lines").iter().all(|v| *v == 0.0));
+    assert!(per_line(&out, "lines_met").iter().all(|v| *v == 0.0));
 }
 
 #[test]
 fn an_exact_line_does_not_jump_when_the_loop_closes() {
     // Every fourth line of a square-ended structure has a direction the loop's inverse drops.
     let mut tall = well_conditioned(9, 4, 3, LINES);
-    let weak = plant_with_singular_values(9, 4, 3, LINES, &[2.0, 1.0, 1e-4]);
+    let weak = plant_with_singular_values(9, 4, 3, LINES, &[1.5, 0.6, 2e-4]);
     for l in (0..LINES).step_by(4) {
         tall.line_mut(l).copy_from_slice(weak.line(l));
     }
@@ -700,14 +697,14 @@ fn an_exact_line_does_not_jump_when_the_loop_closes() {
         let mut law = nearly(&s, &vec![]);
         let out = first(&mut law, &s);
         // With more drives than controls the smallest levels that meet a line can be below zero.
-        let exact = per_line(&out, "exact_lines");
+        let exact = per_line(&out, "lines_met");
         let n: f64 = exact.iter().sum();
         println!(
             "{n} exact lines of {band}, {} not held",
-            scalar(&out, "exact_lines_not_held")
+            scalar(&out, "met_lines_replaced")
         );
         assert!(n > 20.0 && (nd > s.setup.controls || n == band));
-        assert_eq!(scalar(&out, "exact_lines_not_held"), n * unheld);
+        assert_eq!(scalar(&out, "met_lines_replaced"), n * unheld);
         let y = congruence(&s.plant, &out.drive);
         let next = call(&mut law, &s, &y, &out.drive, 1);
         for l in (BAND.0..BAND.1).filter(|&l| exact[l] == 1.0) {
@@ -720,7 +717,7 @@ fn an_exact_line_does_not_jump_when_the_loop_closes() {
 
         // With no feedback they are the drive on every one.
         let out = first(&mut nearly(&s, &vec![("closed_loop", on(false))]), &s);
-        assert_eq!(scalar(&out, "exact_lines_not_held"), 0.0);
+        assert_eq!(scalar(&out, "met_lines_replaced"), 0.0);
         let y = congruence(&s.plant, &out.drive);
         for l in (BAND.0..BAND.1).filter(|&l| exact[l] == 1.0) {
             for r in 0..nd {
@@ -759,8 +756,8 @@ fn the_first_drive_is_predicted_to_give_the_specified_total() {
                 first(&mut nearly(&s, &params), &s)
             };
             let (with, without) = (run(true), run(false));
-            let factor = per_line(&with, "level_factor");
-            assert!(per_line(&without, "level_factor").iter().all(|v| *v == 1.0));
+            let factor = per_line(&with, "total_gain");
+            assert!(per_line(&without, "total_gain").iter().all(|v| *v == 1.0));
             assert_eq!(factor[20], 1.0);
             let y = congruence(&s.frf, &with.drive);
             let mut most = 0.0f64;
@@ -810,7 +807,7 @@ fn the_level_match_only_changes_where_the_closed_loop_starts() {
     // The loop goes on from the matched drive: a small correction leaves it near where it was.
     let params = vec![("convergence", num(0.1))];
     let run = closed_loop(&mut nearly(&s, &params), &s, 1);
-    let factor = run.per_line(0, "level_factor");
+    let factor = run.per_line(0, "total_gain");
     let mut n = 0;
     for l in (BAND.0..BAND.1).filter(|&l| factor[l] > 1.05) {
         let change = run.outputs[1].drive.trace(l) / run.outputs[0].drive.trace(l);
@@ -859,7 +856,7 @@ fn the_closed_loop_reaches_the_part_of_its_reference_that_can_be_produced() {
 }
 
 #[test]
-fn a_line_with_nothing_specified_is_silent_and_has_no_factor() {
+fn no_drive_is_played_where_nothing_is_specified() {
     let mut s = mixed(15, 5, 3);
     s.eps = 0.05;
     for r in 0..5 {
@@ -869,8 +866,8 @@ fn a_line_with_nothing_specified_is_silent_and_has_no_factor() {
     }
     let mut two = nearly(&s, &vec![]);
     let run = closed_loop(&mut two, &s, 5);
-    assert_eq!(run.per_line(0, "level_factor")[30], 1.0);
-    assert_eq!(run.scalar(0, "level_factor_undefined"), 1.0);
+    assert_eq!(run.per_line(0, "total_gain")[30], 1.0);
+    assert_eq!(run.scalar(0, "total_gain_skipped"), 1.0);
     for g in run.drives() {
         assert!(g.is_finite() && g.line(30).iter().all(|v| *v == ZERO));
     }
@@ -911,7 +908,7 @@ fn with_no_feedback_only_the_frequency_response_moves_the_drive() {
         let not_same = (0..LINES)
             .filter(|&l| start.drive.line(l) != begun.drive.line(l))
             .count();
-        assert_eq!(not_same as f64, scalar(&begun, "exact_lines_not_held"));
+        assert_eq!(not_same as f64, scalar(&begun, "met_lines_replaced"));
         assert_eq!(not_same > 0, nd > nc, "{nc} x {nd}");
 
         let mut y = s.respond(&start.drive, 1);
@@ -920,10 +917,7 @@ fn with_no_feedback_only_the_frequency_response_moves_the_drive() {
             let out = call(&mut law, &s, &y, &start.drive, l);
             assert_eq!(out.drive.data(), start.drive.data());
             assert_eq!(scalar(&out, "correction_db"), 0.0);
-            assert_eq!(
-                per_line(&out, "level_factor"),
-                per_line(&start, "level_factor")
-            );
+            assert_eq!(per_line(&out, "total_gain"), per_line(&start, "total_gain"));
         }
         assert_ne!(
             call(&mut closed, &s, &y, &begun.drive, 1).drive.data(),

@@ -243,7 +243,7 @@ fn the_fit_is_the_damped_weighted_least_squares_one() {
             let e: Vec<f64> = (0..nc).map(|_| rng.normal()).collect();
             let mut w: Vec<f64> = (0..nc).map(|_| rng.uniform()).collect();
             w[2] = 0.0;
-            let x = fit(&rules, &b, &model, &e, &w, &[true; 3]).unwrap();
+            let x = fit(&rules, &b, &model, &e, &w, &[true; 3], &[1.0; 3]).unwrap();
 
             let level = |k: usize| (0..nd).map(|i| b[k * 6 + i]).sum::<f64>();
             let common = if apart {
@@ -287,7 +287,7 @@ fn an_error_of_level_alone_comes_out_as_one_common_gain() {
     let off = [0.6; 4];
     let weights = [1.0, 0.4, 0.9, 0.2];
     let mut rules = defaults(nc, nd);
-    let x = fit(&rules, &b, &b, &off, &weights, &[true; 3]).unwrap();
+    let x = fit(&rules, &b, &b, &off, &weights, &[true; 3], &[1.0; 3]).unwrap();
     for i in 0..nd {
         close(x[i], 0.3, 1e-12, "gain");
         close(x[nd + i], 0.0, 1e-12, "phase");
@@ -295,7 +295,7 @@ fn an_error_of_level_alone_comes_out_as_one_common_gain() {
     // Together with the rest it is held back, and unevenly.
     rules.level_apart = false;
     rules.damping = 0.5;
-    let x = fit(&rules, &b, &b, &off, &weights, &[true; 3]).unwrap();
+    let x = fit(&rules, &b, &b, &off, &weights, &[true; 3], &[1.0; 3]).unwrap();
     assert!((x[0] - x[1]).abs() > 1e-3 && x[0] < 0.299, "{x:?}");
 }
 
@@ -303,15 +303,72 @@ fn an_error_of_level_alone_comes_out_as_one_common_gain() {
 fn no_usable_control_and_no_live_drive_give_no_correction() {
     let rules = defaults(2, 2);
     let b = [1.0, 1.0, 0.1, -0.1, 0.5, 1.5, 0.2, -0.2];
-    assert!(fit(&rules, &b, &b, &[1.0, 1.0], &[0.0, 0.0], &[true; 2]).is_none());
-    assert!(fit(&rules, &b, &b, &[1.0, 1.0], &[1.0, 1.0], &[false; 2]).is_none());
-    let one = fit(&rules, &b, &b, &[1.0, 1.0], &[1.0, 1.0], &[true, false]).unwrap();
+    assert!(fit(
+        &rules,
+        &b,
+        &b,
+        &[1.0, 1.0],
+        &[0.0, 0.0],
+        &[true; 2],
+        &[1.0; 2]
+    )
+    .is_none());
+    assert!(fit(
+        &rules,
+        &b,
+        &b,
+        &[1.0, 1.0],
+        &[1.0, 1.0],
+        &[false; 2],
+        &[1.0; 2]
+    )
+    .is_none());
+    let one = fit(
+        &rules,
+        &b,
+        &b,
+        &[1.0, 1.0],
+        &[1.0, 1.0],
+        &[true, false],
+        &[1.0; 2],
+    )
+    .unwrap();
     assert!(one[0] != 0.0 && one[1] == 0.0 && one[3] == 0.0, "{one:?}");
 }
 
 // ---------------------------------------------------------------------------
 // Limits
 // ---------------------------------------------------------------------------
+
+#[test]
+fn a_common_rise_leaves_out_what_is_not_read_and_a_common_fall_does_not() {
+    // The first two drives move the first two controls, the third drive only the third control.
+    let rules = defaults(3, 3);
+    let mut b = vec![0.0; 18];
+    for (k, i, v) in [
+        (0, 0, 1.4),
+        (0, 1, 0.6),
+        (1, 0, 0.5),
+        (1, 1, 1.5),
+        (2, 2, 2.0),
+    ] {
+        b[k * 6 + i] = v;
+    }
+    let gains = |e: f64, w: [f64; 3], seen: [f64; 3]| {
+        let x = fit(&rules, &b, &b, &[e; 3], &w, &[true; 3], &seen).unwrap();
+        [x[0], x[1], x[2]]
+    };
+    let blind = [1.0, 1.0, 0.0];
+    for (got, want) in [
+        (gains(0.6, [1.0; 3], [1.0; 3]), [0.3; 3]),
+        (gains(0.6, blind, blind), [0.3, 0.3, 0.0]),
+        (gains(-0.6, blind, blind), [-0.3; 3]),
+    ] {
+        for i in 0..3 {
+            close(got[i], want[i], 1e-12, "gain");
+        }
+    }
+}
 
 #[test]
 fn an_excess_correlation_is_shortened_at_its_own_phase() {
@@ -629,7 +686,7 @@ fn law_for(s: &Synthetic, cfg: BroydenConfig) -> BroydenCongruenceLaw {
     BroydenCongruenceLaw::new(&s.setup, &cfg).expect("the law")
 }
 
-fn run_for(seed: u64, nc: usize, nd: usize) -> Synthetic {
+fn imperfect(seed: u64, nc: usize, nd: usize) -> Synthetic {
     let mut s = Synthetic::random(seed, nc, nd, 64);
     s.frf = perturbed(&s.plant, seed, 0.1);
     s
@@ -652,7 +709,7 @@ fn report(out: &MimoLoopOutputs, key: &str) -> Vec<f64> {
 #[test]
 fn with_nothing_learned_the_matrix_is_the_mixture_of_what_it_was_and_the_model() {
     for share in [1.0, 0.3] {
-        let s = run_for(11, 4, 3);
+        let s = imperfect(11, 4, 3);
         let mut law = law_for(
             &s,
             BroydenConfig {
@@ -695,7 +752,7 @@ fn with_nothing_learned_the_matrix_is_the_mixture_of_what_it_was_and_the_model()
 
 #[test]
 fn a_command_that_did_not_change_teaches_nothing() {
-    let s = run_for(12, 3, 2);
+    let s = imperfect(12, 3, 2);
     let mut law = law_for(&s, BroydenConfig::default());
     let first = step(&mut law, &s, &s.sysid_response, &s.sysid_drive, 0).drive;
     // Readings right on the reference: no correction.
@@ -711,7 +768,7 @@ fn a_command_that_did_not_change_teaches_nothing() {
 
 #[test]
 fn no_line_learns_from_a_change_under_the_threshold() {
-    let s = run_for(13, 4, 3);
+    let s = imperfect(13, 4, 3);
     let least = 0.4;
     let mut law = law_for(
         &s,
@@ -755,7 +812,7 @@ fn no_line_learns_from_a_change_under_the_threshold() {
 
 #[test]
 fn readings_that_swing_wildly_leave_the_matrix_physical() {
-    let mut s = run_for(14, 4, 3);
+    let mut s = imperfect(14, 4, 3);
     s.eps = 0.0;
     let mut law = law_for(
         &s,
@@ -828,7 +885,7 @@ fn same_lines(a: &HermitianStack, b: &HermitianStack, lines: impl Iterator<Item 
 
 #[test]
 fn a_law_given_some_lines_corrects_them_as_the_whole_law_would() {
-    let s = run_for(15, 4, 3);
+    let s = imperfect(15, 4, 3);
     let (lo, hi) = s.setup.band;
     let flags = some(&s);
     let flagged = |l: &usize| flags[l - lo];
@@ -884,7 +941,7 @@ fn a_law_given_some_lines_corrects_them_as_the_whole_law_would() {
 
 #[test]
 fn a_line_handed_over_starts_from_that_drive_and_remembers_nothing() {
-    let s = run_for(16, 4, 3);
+    let s = imperfect(16, 4, 3);
     let (lo, hi) = s.setup.band;
     let nb = hi - lo;
     let mut rng = Rng::new(17);
@@ -957,7 +1014,7 @@ fn a_line_handed_over_starts_from_that_drive_and_remembers_nothing() {
 
 #[test]
 fn the_floor_is_a_share_of_what_a_truncated_inverse_would_drive() {
-    let mut s = run_for(18, 4, 4);
+    let mut s = imperfect(18, 4, 4);
     // On one line a direction 300 times weaker than the strongest, which the truncation drops.
     let weak = common::plant_with_singular_values(18, 4, 4, 64, &[1.0, 0.5, 0.2, 1.0 / 300.0]);
     s.frf.line_mut(30).copy_from_slice(weak.line(30));
@@ -975,7 +1032,7 @@ fn the_floor_is_a_share_of_what_a_truncated_inverse_would_drive() {
     // Corrections leave it; a new first drive finds it again, a hundredth for ten times the FRF.
     let run = closed_loop(&mut law, &s, 5);
     assert_eq!(law.state.as_ref().unwrap().floors, floors);
-    let mut ten = run_for(18, 4, 4);
+    let mut ten = imperfect(18, 4, 4);
     ten.frf = s.frf.clone();
     ten.frf.data_mut().iter_mut().for_each(|h| *h *= 10.0);
     step(&mut law, &ten, &s.sysid_response, run.last(), 0);

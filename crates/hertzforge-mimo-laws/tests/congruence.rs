@@ -420,7 +420,7 @@ fn beside(s: &Synthetic, cfg: &BroydenConfig, loops: u64, read: &Read) -> (Vec<f
                 &theirs,
                 &s.coherence[k * nc..(k + 1) * nc]
                     .iter()
-                    .map(|c| c.powf(cfg.coherence_power))
+                    .map(|c| c.powf(cfg.coherence_weighting))
                     .collect::<Vec<f64>>(),
             );
         }
@@ -483,7 +483,7 @@ fn learning_helps_where_the_estimate_is_wrong_and_both_ways_follow_the_equations
         early.push(errors[2..10].iter().sum::<f64>() / 8.0);
     }
     let squared = BroydenConfig {
-        coherence_power: 2.0,
+        coherence_weighting: 2.0,
         ..plain()
     };
     assert!(beside(&s, &squared, 12, &read).1 < 1e-10);
@@ -859,7 +859,7 @@ fn a_correction_is_the_solution_times_every_factor_reported() {
 }
 
 #[test]
-fn the_ceiling_acts_in_one_loop_and_the_next_builds_on_it() {
+fn a_line_far_over_is_at_the_ceiling_after_one_loop() {
     // The structure answers 20 dB more than the estimate says.
     let mut s = ordinary(53, 4, 3);
     s.eps = 0.0;
@@ -1003,6 +1003,41 @@ fn a_dead_sensor_is_still_held_under_the_ceiling_by_the_frequency_response() {
 }
 
 #[test]
+fn a_drive_no_sensor_answers_for_is_never_raised() {
+    // Drive 3 moves only controls 3 and 4, and those read nothing. Controls 1 and 2 ask for 10 dB
+    // more than the estimate gives them.
+    let mut s = ordinary(66, 4, 3);
+    for l in 0..LINES {
+        for (c, d) in [(0, 2), (1, 2), (2, 0), (2, 1), (3, 0), (3, 1)] {
+            s.frf.set(l, c, d, C64::new(0.0, 0.0));
+        }
+    }
+    s.plant = s.frf.clone();
+    s.plant
+        .data_mut()
+        .iter_mut()
+        .for_each(|h| *h *= 0.1f64.sqrt());
+    for value in [0.0, f64::NAN] {
+        let mut law = law(&s, &BroydenConfig::default());
+        let start = first(&mut law, &s);
+        let mut g = start.clone();
+        for l in 1..20 {
+            let mut y = s.respond(&g, l);
+            for k in BAND.0..BAND.1 {
+                read_as(&mut y, k, 2, value);
+                read_as(&mut y, k, 3, value);
+            }
+            g = call(&mut law, &s, &y, &g, l).drive;
+        }
+        for k in BAND.0..BAND.1 {
+            let up = |d: usize| db(g.get(k, d, d).re / start.get(k, d, d).re);
+            assert!(up(2) <= 1e-9, "line {k}: {} dB", up(2));
+            assert!(up(0) + up(1) > 5.0, "line {k}: {} and {} dB", up(0), up(1));
+        }
+    }
+}
+
+#[test]
 fn with_nothing_to_read_the_drive_stays() {
     let s = ordinary(62, 3, 2);
     let mut law = law(&s, &BroydenConfig::default());
@@ -1100,7 +1135,7 @@ fn an_unspecified_control_or_line_and_a_dead_row_or_column_are_defined() {
 #[test]
 fn a_drive_played_low_is_corrected_from_what_was_played() {
     let s = ordinary(70, 4, 3);
-    for (tolerance, from_played) in [(1.9, true), (2.1, false)] {
+    for (tolerance, takes_played) in [(1.9, true), (2.1, false)] {
         let cfg = BroydenConfig {
             played_tolerance_db: tolerance,
             ..Default::default()
@@ -1117,13 +1152,13 @@ fn a_drive_played_low_is_corrected_from_what_was_played() {
             }
         }
         let out = call(&mut law, &s, &y, &played, 1);
-        let base = if from_played { &played } else { &g };
+        let base = if takes_played { &played } else { &g };
         assert_eq!(out.drive.data(), base.data());
         let band = (BAND.1 - BAND.0) as f64;
-        assert_eq!(scalar(&out, "band_from_played"), f64::from(from_played));
+        assert_eq!(scalar(&out, "band_from_played"), f64::from(takes_played));
         assert_eq!(
             scalar(&out, "lines_off_command"),
-            if from_played { band } else { 0.0 }
+            if takes_played { band } else { 0.0 }
         );
     }
     // Or always, when it is asked for.
@@ -1140,7 +1175,7 @@ fn a_drive_played_low_is_corrected_from_what_was_played() {
 }
 
 #[test]
-fn a_line_the_controller_holds_down_does_not_wind_up() {
+fn lines_kept_low_by_the_controller_come_back_no_louder() {
     let mut s = ordinary(71, 4, 3);
     s.eps = 0.0;
     let held = 30..35usize;
@@ -1463,7 +1498,7 @@ fn what_cannot_be_worked_with_is_refused_by_name() {
 }
 
 #[test]
-fn a_call_that_fails_leaves_nothing_behind() {
+fn after_a_refused_call_the_law_goes_on_as_if_it_had_not_been_made() {
     let s = ordinary(91, 4, 3);
     let mut bad = ordinary(91, 4, 3);
     bad.frf.set(BAND.1 - 1, 3, 2, C64::new(f64::NAN, 0.0));
