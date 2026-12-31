@@ -310,7 +310,7 @@ fn the_handoff_corrects_an_frf_that_is_wrong_and_without_it_the_drive_is_held() 
     // The frequency response is held, so once solved nothing is left to do.
     assert!(off.per_line(80, "solver_steps").iter().all(|n| *n == 0.0));
     assert_eq!(off.scalar(80, "ranges_with_broyden"), 0.0);
-    // Both laws keep the drives apart.
+    // No drive played passes the limit, with the handoff on or off.
     for run in [&on, &off] {
         for d in run.drives() {
             assert!(limits(d).0 <= 0.95 + 1e-12 && limits(d).1 > 0.0);

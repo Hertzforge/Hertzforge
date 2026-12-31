@@ -10,9 +10,8 @@
 //! That answer is as good as the frequency response it is worked from, and no better: nothing in
 //! it reads the measured response. With the handoff on (the default), the frequency ranges where
 //! the error has stopped falling and is still large are given to the Broyden congruence law
-//! ([`BroydenCongruenceLaw`]), which corrects from what is measured and starts there from the
-//! drive the solve reached. With the handoff off and the frequency response held, the law makes no
-//! correction during the run.
+//! ([`BroydenCongruenceLaw`]), with the drive the solve reached. With the handoff off and the
+//! frequency response held, the law makes no correction during the run.
 //!
 //! # Credit
 //!
@@ -334,7 +333,6 @@ impl OptimalDiagonalLaw {
     pub fn new(setup: &MimoSetup, cfg: &OptimalDiagonalConfig) -> Result<Self, LawError> {
         setup.check()?;
         let second = if cfg.handoff {
-            // `max_drive_coherence` is to hold on the lines handed over too.
             Some(BroydenCongruenceLaw::new(setup)?)
         } else {
             None
@@ -646,8 +644,7 @@ impl BuiltinMimoLaw for OptimalDiagonalLaw {
                       drives and a price on drive power, and solves it again as the frequency \
                       response is updated. The solve reads no measured response. With the handoff \
                       on, a third-octave range whose error stops falling while it is still above \
-                      1 dB goes to the Broyden congruence law, which starts from the drive reached \
-                      and corrects from the measured response. With the handoff off and the \
+                      1 dB goes to the Broyden congruence law. With the handoff off and the \
                       frequency response held, the law makes no correction during the run.",
             params: vec![
                 ParamDecl {
@@ -851,6 +848,6 @@ mod tests {
             .map(|&k| law.ranges.broyden[k])
             .collect();
         assert!(with.contains(&true) && with.contains(&false));
-        assert_eq!(law.second.as_ref().unwrap().only(), Some(with.as_slice()));
+        assert_eq!(law.second.as_ref().unwrap().state(), Some(with.as_slice()));
     }
 }

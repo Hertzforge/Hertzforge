@@ -13,7 +13,7 @@ use hertzforge_sdm::HermitianStack;
 pub struct BroydenCongruenceLaw {
     setup: MimoSetup,
     drive: Option<HermitianStack>,
-    only: Option<Vec<bool>>,
+    state: Option<Vec<bool>>,
 }
 
 impl BroydenCongruenceLaw {
@@ -23,28 +23,28 @@ impl BroydenCongruenceLaw {
         Ok(BroydenCongruenceLaw {
             setup: setup.clone(),
             drive: None,
-            only: None,
+            state: None,
         })
     }
 
-    /// The caller relies on: from the next call, only the in-band lines `on` holds are controlled.
-    pub(crate) fn step_only(&mut self, on: Vec<bool>) {
-        self.only = Some(on);
+    /// The caller relies on the next call controlling the in-band lines marked true in `input`, and no others.
+    pub(crate) fn step_only(&mut self, input: Vec<bool>) {
+        self.state = Some(input);
     }
 
-    /// The lines [`Self::step_only`] set.
+    /// The caller's test relies on reading back what [`Self::step_only`] was last given.
     #[cfg(test)]
-    pub(crate) fn only(&self) -> Option<&[bool]> {
-        self.only.as_deref()
+    pub(crate) fn state(&self) -> Option<&[bool]> {
+        self.state.as_deref()
     }
 
-    /// The caller relies on: in-band line `i` starts afresh from line `i` of `drive`, a stack of in-band lines.
-    pub(crate) fn start_from(&mut self, i: usize, drive: &HermitianStack) {
-        let line = self.setup.band.0 + i;
-        if let Some(own) = self.drive.as_mut() {
-            for r in 0..drive.n() {
-                for c in r..drive.n() {
-                    own.set(line, r, c, drive.get(i, r, c));
+    /// The caller relies on in-band line `index` starting afresh from that line of `input`, which holds the in-band lines.
+    pub(crate) fn start_from(&mut self, index: usize, input: &HermitianStack) {
+        let line = self.setup.band.0 + index;
+        if let Some(drive) = self.drive.as_mut() {
+            for r in 0..input.n() {
+                for c in r..input.n() {
+                    drive.set(line, r, c, input.get(index, r, c));
                 }
             }
         }
