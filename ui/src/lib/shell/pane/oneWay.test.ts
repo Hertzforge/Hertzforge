@@ -58,7 +58,8 @@ const STORED: Record<string, string[]> = {
 /** Names of the same form that the browser's storage does not hold. */
 const NOT_STORED: Record<string, string> = {
 	'hertzforge.acquire': 'The database of reference files.',
-	'hertzforge.page.': 'The lock an open page holds, by which another sees that it is open.'
+	'hertzforge.page.': 'The lock an open page holds, by which another sees that it is open.',
+	'hertzforge.list.*': 'The lock a window has as it writes a list that all of them share.'
 };
 
 /** Files with a button of one bare word, and why. */

@@ -8,6 +8,7 @@
 	import type { Snippet } from 'svelte';
 	import { moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
 	import type { AppState } from '$lib/app/state.svelte';
+	import Dismiss from '$lib/shell/Dismiss.svelte';
 	import Section from '$lib/shell/pane/Section.svelte';
 	import { baseName } from './files';
 
@@ -108,6 +109,12 @@
 	{#if g}{@render group(g)}{:else if s}{@render setupCard(s)}{:else if r}{@render runCard(r)}{/if}
 {/snippet}
 
+{#if tests.trouble}
+	<div class="offer" data-testid="held-trouble">
+		<p>{tests.trouble.text}</p>
+		{#if tests.trouble.heard}<Dismiss onclick={tests.trouble.heard} />{/if}
+	</div>
+{/if}
 {@render few([...groups.map((g) => `for ${g.key}`), ...loose.map((s) => `setup ${s.id}`), ...alone.map((r) => `run ${r.folder}`)], 'Waiting', card, 'all')}
 
 <style>

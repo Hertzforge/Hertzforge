@@ -61,6 +61,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 			if (has && there.has(page)) there.add(`${page}/${has}`);
 		},
 		storage,
+		locks: null,
 		page,
 		keyOf: () => it_.key,
 		filesOf: (() => ({ host: { protocol: () => 'sds/1', table: () => ({ rows: null }), rows: () => [{ index: 0 }, { index: 1 }], title: () => 'Draft' }, origin: { recorded: { kind: 'typed' } } })) as never,

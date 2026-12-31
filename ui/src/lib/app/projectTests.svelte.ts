@@ -176,6 +176,8 @@ export interface ProjectTestsOptions {
 	confirm?: typeof confirmFirst;
 	pause?: (ms: number) => Promise<void>;
 	pages?: () => Promise<string[] | null>;
+	/** What the lists of what waits are written under; null writes them there and then. */
+	locks?: LockManager | null;
 	/** Tell the other pages which project this one has open. */
 	tell?: (key: string | null) => void;
 }
@@ -232,8 +234,8 @@ export class ProjectTests implements RunInProject {
 		this.tell = options.tell ?? teller(this.page);
 		this.places = this.read<Partial<Record<TestModule, string>>>(PLACES, {});
 		this.saved = this.read<Record<string, string>>(SAVED, {});
-		this.runsOwed = new SharedList(this.storage, WAITING, (r) => typeof r.folder === 'string' && typeof r.at === 'string');
-		this.setupsOwed = new SharedList(this.storage, SETUPS, (s) => typeof s.id === 'string' && (typeof s.series === 'string' || !!s.setup));
+		this.runsOwed = new SharedList<WaitingRun>(this.storage, WAITING, (r) => r.folder, (r) => typeof r.folder === 'string' && typeof r.at === 'string', options.locks);
+		this.setupsOwed = new SharedList<WaitingSetup>(this.storage, SETUPS, (s) => s.id, (s) => typeof s.id === 'string' && (typeof s.series === 'string' || !!s.setup), options.locks);
 		setRunInProject(this);
 	}
 
@@ -257,6 +259,9 @@ export class ProjectTests implements RunInProject {
 		if (!this.storage || typeof window === 'undefined') return;
 		window.addEventListener('storage', (e) => {
 			for (const list of [this.runsOwed, this.setupsOwed]) if (e.key === list.key) list.sync();
+		});
+		window.addEventListener('pagehide', () => {
+			for (const list of [this.runsOwed, this.setupsOwed]) list.flush();
 		});
 		void globalThis.navigator?.locks?.request(LOCK + this.page, () => new Promise<void>(() => {})).catch(() => {});
 		void this.look();
@@ -369,9 +374,16 @@ export class ProjectTests implements RunInProject {
 	setupSaid(s: WaitingSetup): string {
 		return this.whySetupWaits(s) ?? 'It is being saved now.';
 	}
+	/** That what waits cannot be kept in this browser, or was lost from it, in a line. */
+	get trouble(): { text: string; heard?: () => void } | null {
+		const lists = [this.runsOwed, this.setupsOwed];
+		if (lists.some((l) => l.trouble === 'full')) return { text: 'This browser has no room to keep the list of runs and setups that wait for a project. What is listed here is known to this window only, until there is room. Every run is safe in its folder.' };
+		if (lists.some((l) => l.trouble === 'damaged')) return { text: 'The list of runs and setups that wait for a project was damaged and was made again. Some may be missing from it. Every run is safe in its folder.', heard: () => lists.forEach((l) => l.heard()) };
+		return null;
+	}
 	/** How many of what waits stand still, for the pane's mark. */
 	get stopped(): number {
-		return this.held.filter((r) => r.state === 'live' || this.whyWaits(r) !== null).length + this.setups.filter((s) => this.whySetupWaits(s) !== null).length;
+		return (this.trouble ? 1 : 0) + this.held.filter((r) => r.state === 'live' || this.whyWaits(r) !== null).length + this.setups.filter((s) => this.whySetupWaits(s) !== null).length;
 	}
 
 	// ---- Apply Setup --------------------------------------------------------------------------
@@ -706,7 +718,8 @@ export class ProjectTests implements RunInProject {
 
 	/** Look the list over: a run whose window is gone, or has another project open, may be this one's to add, and one that was added before its folder was finished is added again once it is. */
 	async look(): Promise<void> {
-		const lasting = this.setupsOwed.sync().map((s) => s.id);
+		for (const list of [this.runsOwed, this.setupsOwed]) list.retry();
+		const lasting = this.setupsOwed.all.map((s) => s.id);
 		if (lasting.join() !== this.lasting.join()) this.lasting = lasting;
 		if (this.looking || (!this.runsOwed.sync().length && !lasting.length)) return;
 		this.looking = true;

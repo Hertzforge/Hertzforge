@@ -115,6 +115,17 @@ describe('the tree of a project with tests', () => {
 		expect(landing()).not.toContain('More');
 	});
 
+	it('says that the list of what waits cannot be kept, or was damaged', async () => {
+		const app = await qual();
+		const runs = (app.projectTests as unknown as { runsOwed: { trouble: string | null } }).runsOwed;
+		runs.trouble = 'full';
+		expect(said(drawn(app))).toMatch(/This browser has no room to keep the list .* Every run is safe in its folder\./);
+		runs.trouble = 'damaged';
+		expect(said(drawn(app))).toMatch(/was damaged and was made again\. Some may be missing from it\./);
+		app.projectTests.trouble!.heard!();
+		expect(drawn(app)).not.toContain('held-trouble');
+	});
+
 	it('offers a setup that waits for its project beside the runs that do, and one that waits for the service', async () => {
 		const app = await qual();
 		const home = { opened: 'x', file: '/Projects/Other.hforge', title: 'Other' };
