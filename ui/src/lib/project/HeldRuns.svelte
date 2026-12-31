@@ -2,7 +2,7 @@
 	/**
 	 * The runs and the applied setups that are not in the project open now, each with why. Those of
 	 * another project stand together under its name, with Open and Add to This Project; one that was
-	 * refused, whose folder is not finished, or that waits for the service has its reason. A run that is
+	 * refused, that another window is to add, or that waits for the service has its reason. A run that is
 	 * live says where it goes.
 	 */
 	import { moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
@@ -67,7 +67,7 @@
 {/each}
 {#each loose as s (s.id)}
 	<div class="offer" data-testid="setup-held">
-		<p>{called(s)}: {tests.whySetupWaits(s)}</p>
+		<p>{called(s)}: {tests.setupSaid(s)}</p>
 		<div class="starts">
 			{#if !s.home && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>Add to This Project</button>{/if}
 			<button type="button" class="btn ghost sm" data-testid="setup-held-leave" title={leftOut(1, 0)} onclick={() => tests.letSetupGo(s.id)}>Leave Out</button>
@@ -76,11 +76,11 @@
 {/each}
 {#each alone as run (run.folder)}
 	<div class="offer" data-testid="run-held">
-		<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not {run.early ? 'complete in' : 'in'} the project. {tests.whyWaits(run)}</p>
+		<p>A {app.tests.type(run.screen)?.title ?? 'test'} run is not in the project. {tests.runSaid(run)}</p>
 		<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>
 		<div class="starts">
-			{#if !run.early && app.analysis.isOpen}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
-			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title="Take it off this list. The run stays in its folder{run.early ? ', and in the project as it is' : ''}." onclick={() => tests.letGo(run.folder)}>{run.early ? 'Leave As It Is' : 'Leave Out'}</button>
+			{#if app.analysis.isOpen && tests.mayAdd(run)}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void tests.again(run.folder)}>{tests.againSaid(run)}</button>{/if}
+			<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(0, 1)} onclick={() => tests.letGo(run.folder)}>Leave Out</button>
 		</div>
 	</div>
 {/each}

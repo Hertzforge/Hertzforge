@@ -39,7 +39,7 @@
 	/** The one object picked, where the project holds specifications an environment issued: the tests it is for. */
 	const picked = $derived(p.selection.objects.length === 1 && (p.summary?.objects ?? []).some((o) => o.events?.some((e) => e.issued.length)) ? p.selection.objects[0] : null);
 	/** The runs that ended and are not in the project, each with why. */
-	const held = $derived(p.summary ? app.projectTests.held.length + app.projectTests.heldSetups.length : 0);
+	const held = $derived(p.summary ? app.projectTests.stopped : 0);
 	/** What waits to be read here while the pane is folded. */
 	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : held ? { text: String(held), words: `${counted(held, app.projectTests.heldSetups.length ? 'run or setup' : 'run')} not in the project` } : null);
 	const live = $derived(!!app.tests.live);

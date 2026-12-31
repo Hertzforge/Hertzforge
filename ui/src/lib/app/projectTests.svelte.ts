@@ -10,8 +10,8 @@
  *   opening of a project that is (`ProjectSummary.opened`), and by the project's own id, which its
  *   file keeps under any name. A path alone says nothing: another file may be there now. It is noted from its
  *   start, in a list every window of this browser reads, and added when it has ended
- *   (`project.add_run`): by the window that started it, or where that one is gone, by the next that
- *   has the project open. No other project gets it unless a person says so there (`again`), and
+ *   (`project.add_run`): by the window that started it while that one has the project open, and else
+ *   by another that has. No other project gets it unless a person says so there (`again`), and
  *   until then it is said where it waits (`held`). The project is not saved by any of this.
  * - A setup that was applied, and a series that was loaded, belong to the project open then in the
  *   same way, and wait for it in a list of their own (`heldSetups`).
@@ -48,6 +48,8 @@ const REMEMBERED = 60;
 /** How long a run's folder is given to be finished before the run is added as it is, and how often it is asked for. */
 const FINISH_MS = 20_000;
 const ASK_MS = 250;
+/** How long a run that was added before its folder was finished is watched for that. */
+const WATCHED_MS = 24 * 3600_000;
 /** How often the runs that wait are looked over: whether the window that started one is gone, and whether a folder is finished by now. */
 const LOOK_MS = 3_000;
 const LOCK = 'hertzforge.page.';
@@ -81,11 +83,16 @@ export interface WaitingRun {
 	/** `live` until it ends; `waiting` for the service, or for its own project; `refused` until it is tried again. */
 	state: 'live' | 'waiting' | 'refused';
 	why?: string;
-	/** It was added before its folder was finished, and is added again once it is. */
+	/** It is in its home, where it was added before its folder was finished: it is added again once it is, and waits for nothing else. */
 	early?: boolean;
+	/** When it was. */
+	since?: number;
 }
 
-/** The pages of this browser that are open, by the lock each holds; null where the browser does not say. */
+/** What a page tells of the project it has open, for the others to know it by. */
+const keyOfHome = (home: Home): string => home.id ?? home.opened;
+
+/** The pages of this browser that are open, by the locks each holds, `page` and `page/project`; null where the browser does not say. */
 async function pagesOpen(): Promise<string[] | null> {
 	try {
 		const { held } = await navigator.locks.query();
@@ -93,6 +100,17 @@ async function pagesOpen(): Promise<string[] | null> {
 	} catch {
 		return null;
 	}
+}
+
+/** Hold a lock that says which project `page` has open, in place of the one before. */
+function teller(page: string): (key: string | null) => void {
+	let letGo = () => {};
+	return (key) => {
+		letGo();
+		if (key === null) return;
+		const until = new Promise<void>((done) => (letGo = done));
+		void globalThis.navigator?.locks?.request(`${LOCK}${page}/${key}`, { mode: 'shared' }, () => until).catch(() => {});
+	};
 }
 
 /** What of a test's store is read to see a run come and go. */
@@ -147,6 +165,7 @@ function storageNow(): Storage | null {
 }
 
 const NOT_FINISHED = 'Its folder is not finished yet. How it ended is put right here once it is.';
+const NEVER_FINISHED = 'Its folder is not finished.';
 
 export interface ProjectTestsOptions {
 	storage?: Storage | null;
@@ -157,6 +176,8 @@ export interface ProjectTestsOptions {
 	confirm?: typeof confirmFirst;
 	pause?: (ms: number) => Promise<void>;
 	pages?: () => Promise<string[] | null>;
+	/** Tell the other pages which project this one has open. */
+	tell?: (key: string | null) => void;
 }
 
 export class ProjectTests implements RunInProject {
@@ -180,6 +201,8 @@ export class ProjectTests implements RunInProject {
 	private readonly confirm: typeof confirmFirst;
 	private readonly pause: (ms: number) => Promise<void>;
 	private readonly pages: () => Promise<string[] | null>;
+	private readonly tell: (key: string | null) => void;
+	private toldKey: string | null = null;
 	/** The pages open when it was last asked; undefined until it was. A browser that does not say leaves none: a run added twice is held once. */
 	private there = $state.raw<string[] | undefined>(undefined);
 	/** Whether this window had control as the run on each screen began: only then did it start it. */
@@ -187,6 +210,8 @@ export class ProjectTests implements RunInProject {
 	/** The project as it was when the service last would not have something in it: it is not asked again until that changes. */
 	private stuck = $state.raw<ProjectSummary | null>(null);
 	private looking = false;
+	/** The setups that were here at the last look already: one that is on its way is not listed in the moment that takes. */
+	private lasting = $state.raw<string[]>([]);
 	/** One change of the project at a time, in the order they were asked for. */
 	private last: Promise<unknown> = Promise.resolve();
 	private readonly runsOwed: SharedList<WaitingRun>;
@@ -204,6 +229,7 @@ export class ProjectTests implements RunInProject {
 		this.confirm = options.confirm ?? confirmFirst;
 		this.pause = options.pause ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
 		this.pages = options.pages ?? pagesOpen;
+		this.tell = options.tell ?? teller(this.page);
 		this.places = this.read<Partial<Record<TestModule, string>>>(PLACES, {});
 		this.saved = this.read<Record<string, string>>(SAVED, {});
 		this.runsOwed = new SharedList(this.storage, WAITING, (r) => typeof r.folder === 'string' && typeof r.at === 'string');
@@ -330,11 +356,20 @@ export class ProjectTests implements RunInProject {
 		}
 		if (this.isAway(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${this.elsewhere(s.home!)}.`;
 		if (this.stuck && this.stuck === this.summary) return s.series === undefined ? `It is not saved in ${home} yet: the analysis service has another project open.` : `It has no test in ${home} yet.`;
+		if (s.home && !this.isToAdd(s)) return `${this.holder(s, 'it was applied in')} has ${home} open too, and saves it.`;
 		return !s.home && s.page !== this.page ? 'The project it is for is not known.' : null;
 	}
-	/** The setups and series that wait, for a person to see: for another project, or for the service. */
+	/** The setups and series that wait, for a person to see: all but one that is just being saved. */
 	get heldSetups(): WaitingSetup[] {
-		return this.setups.filter((s) => this.whySetupWaits(s) !== null);
+		return this.setups.filter((s) => this.whySetupWaits(s) !== null || this.lasting.includes(s.id));
+	}
+	/** What is said of a setup in the list of them. */
+	setupSaid(s: WaitingSetup): string {
+		return this.whySetupWaits(s) ?? 'It is being saved now.';
+	}
+	/** How many of what waits stand still, for the pane's mark. */
+	get stopped(): number {
+		return this.held.filter((r) => r.state === 'live' || this.whyWaits(r) !== null).length + this.setups.filter((s) => this.whySetupWaits(s) !== null).length;
 	}
 
 	// ---- Apply Setup --------------------------------------------------------------------------
@@ -457,6 +492,8 @@ export class ProjectTests implements RunInProject {
 		const { isController } = this.app.acquire;
 		const now = this.home;
 		const ended: string[] = [];
+		const key = now && keyOfHome(now);
+		if (this.storage && key !== this.toldKey) this.tell((this.toldKey = key));
 		if (now) this.setupsOwed.change((all) => all.map((s) => this.homed(s, now)));
 		this.runsOwed.change((all) => {
 			let next = now ? all.map((r) => this.followed(r, now)) : all;
@@ -469,7 +506,7 @@ export class ProjectTests implements RunInProject {
 				const live = store.isLive ? (run.record?.folder ?? null) : null;
 				next = next.map((r) => {
 					// another window may not have heard yet that a run began: the one that started it says when it ended
-					if (r.state !== 'live' || r.screen !== screen || r.at !== this.station || !this.isMine(r) || (store.isLive && (!live || sameFolder(live, r.folder)))) return r;
+					if (r.state !== 'live' || r.screen !== screen || r.at !== this.station || !this.isStarter(r) || (store.isLive && (!live || sameFolder(live, r.folder)))) return r;
 					ended.push(r.folder);
 					return { ...r, state: 'waiting' as const };
 				});
@@ -541,9 +578,29 @@ export class ProjectTests implements RunInProject {
 	isUnseen(run: WaitingRun): boolean {
 		return run.state === 'live' && run.at !== this.station && run.page !== this.page && this.isGone(run);
 	}
-	/** A run is added by the window that started it, whoever ended it, and by another only once that one is gone. */
-	private isMine(run: Pick<WaitingRun, 'page'>): boolean {
+	/** This page started it, whoever ended it, or stands for the one that did and is gone. */
+	private isStarter(run: Pick<WaitingRun, 'page'>): boolean {
 		return run.page === this.page || this.isGone(run);
+	}
+	/** The page that adds it: the one that started it while that has its home open, and else the first that has. */
+	private adder({ page, home }: Pick<WaitingRun, 'page' | 'home'>): string | null {
+		const tail = `/${home ? keyOfHome(home) : ''}`;
+		const having = (this.there ?? []).flatMap((each) => (each.endsWith(tail) ? [each.slice(0, -tail.length)] : [])).sort();
+		return having.includes(page) ? page : (having[0] ?? null);
+	}
+	/** This page has its home open, and no other is to add it. Until the others were asked for, only what this page started is its own. */
+	private isToAdd(run: Pick<WaitingRun, 'page' | 'home'>): boolean {
+		return run.page === this.page || (!!this.there && [this.page, null].includes(this.adder(run)));
+	}
+	/** The other window that is to add it, in words. */
+	private holder(run: Pick<WaitingRun, 'page' | 'home'>, done: string): string {
+		return this.adder(run) === run.page ? `The window ${done}` : 'Another window';
+	}
+	/** Ask which pages are open, and with which project, where any of what waits is another's. */
+	private async askPages(): Promise<void> {
+		if (![...this.waiting, ...this.setups].some((r) => r.page !== this.page)) return;
+		const there = (await this.pages()) ?? [];
+		if (there.join() !== this.there?.join()) this.there = there;
 	}
 	/** A project was restored from the copy kept of the opening `was`: what ran in that one ran in it. */
 	restored(was: string | undefined): void {
@@ -554,9 +611,9 @@ export class ProjectTests implements RunInProject {
 		this.setupsOwed.change(its);
 	}
 
-	/** What a person is told of here: runs that were refused, that are not in the project whole, or that wait for another project. */
+	/** What a person is told of here: every run that has ended and is not in its project, and one that is live in another's. */
 	get held(): WaitingRun[] {
-		return this.waiting.filter((r) => this.adding !== r.folder && (r.state === 'live' && !this.isUnseen(r) ? !!r.home && !this.inHome(r) : this.whyWaits(r) !== null));
+		return this.waiting.filter((r) => !r.early && (r.state !== 'live' || this.isUnseen(r) || (!!r.home && !this.inHome(r))));
 	}
 	/** The run waits for a project that is not the one open now. */
 	isAway(run: Homed): boolean {
@@ -571,14 +628,25 @@ export class ProjectTests implements RunInProject {
 		const name = run.home ? projectName(run.home.title, run.home.file) : '';
 		return !name || name === 'Project' ? 'a project with no name' : name;
 	}
-	/** Why a run that ended is not in the project, or null where it is on its way. */
+	/** What is said of a run in the list of them. */
+	runSaid(run: WaitingRun): string {
+		if (this.adding === run.folder && this.inHome(run)) return 'It is being added now.';
+		return this.whyWaits(run) ?? (this.app.project.busy !== null && this.adding === null ? 'The project is busy. The run is added next.' : 'It is being added now.');
+	}
+	/** Why a run that ended is not in the project, or null where it is on its way, or in its home. */
 	whyWaits(run: WaitingRun): string | null {
+		if (run.early) return null;
 		if (!this.app.analysis.isOpen) return 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.';
 		if (!run.home) return this.summary && run.page !== this.page ? 'It was not started from a window here, so its project is not known. The run is safe in its folder.' : null;
 		if (this.summary && !this.inHome(run)) return `It was made in ${this.elsewhere(run.home)}. The run is safe in its folder.`;
 		if (run.state === 'live') return 'Its folder does not say that it has ended. It is added here once it does.';
 		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
-		return run.early ? NOT_FINISHED : null;
+		if (this.stuck && this.stuck === this.summary) return 'The analysis service has another project open. The run is safe in its folder, and is added once the service has this one again.';
+		return this.isToAdd(run) ? null : `${this.holder(run, 'that started it')} has ${this.homeSaid(run)} open too, and adds it.`;
+	}
+	/** Whether a person can have it added here: not where it is in its home, on its way there, or another window's to add. */
+	mayAdd(run: WaitingRun): boolean {
+		return !run.early && this.adding !== run.folder && (!this.inHome(run) || run.state === 'refused' || (this.isToAdd(run) && this.whyWaits(run) !== null));
 	}
 	private get ready(): boolean {
 		// a connection has a blank project of its own until this page has its project back on it: what is sent before that goes with the blank one
@@ -593,10 +661,10 @@ export class ProjectTests implements RunInProject {
 
 	/** Whether a run that ended can go into the project now. */
 	private goes(run: WaitingRun): boolean {
-		return run.state === 'waiting' && !run.early && this.inHome(run) && this.isMine(run);
+		return run.state === 'waiting' && !run.early && this.inHome(run) && this.isToAdd(run);
 	}
 	private setupGoes(s: WaitingSetup): boolean {
-		return this.inHome(s) && this.isMine(s) && this.stuck !== this.summary;
+		return this.inHome(s) && this.isToAdd(s) && this.stuck !== this.summary;
 	}
 	/** Nothing else is being done with the project, and it is not the one the service would not have it in. */
 	private get free(): boolean {
@@ -606,6 +674,7 @@ export class ProjectTests implements RunInProject {
 	/** What waits is sent, in order: setups before runs, so that a run finds its test. */
 	settle(): Promise<void> {
 		return this.inTurn(async () => {
+			await this.askPages();
 			for (const { id } of this.setupsOwed.sync()) {
 				const owed = this.setupsOwed.sync().find((s) => s.id === id);
 				if (!owed || !this.ready || !this.setupGoes(owed)) continue;
@@ -625,21 +694,22 @@ export class ProjectTests implements RunInProject {
 		return this.adding === null && this.free && (this.setups.some((s) => this.setupGoes(s)) || this.waiting.some((r) => this.goes(r)));
 	}
 
-	/** Look the list over: a run whose window is gone is this one's to add, and one that was added before its folder was finished is added again once it is. */
+	/** Look the list over: a run whose window is gone, or has another project open, may be this one's to add, and one that was added before its folder was finished is added again once it is. */
 	async look(): Promise<void> {
-		if (this.looking || (!this.runsOwed.sync().length && !this.setupsOwed.sync().length)) return;
+		const lasting = this.setupsOwed.sync().map((s) => s.id);
+		if (lasting.join() !== this.lasting.join()) this.lasting = lasting;
+		if (this.looking || (!this.runsOwed.sync().length && !lasting.length)) return;
 		this.looking = true;
 		try {
-			if ([...this.waiting, ...this.setups].some((r) => r.page !== this.page)) {
-				const there = (await this.pages()) ?? [];
-				if (there.join() !== this.there?.join()) this.there = there;
-			}
+			await this.askPages();
 			this.see();
+			// one whose folder is never finished is not watched for good, and one that is not in its home any more has nothing to be put right
+			for (const run of this.waiting) if (run.early && (Date.now() - (run.since ?? 0) > WATCHED_MS || (this.free && this.inHome(run) && !this.runIn(run.folder)))) this.dropped(run.folder);
 			for (const run of this.waiting) if (this.isUnseen(run) && this.app.analysis.isOpen && (await this.isFinished(run.folder))) this.set(run.folder, { state: 'waiting' });
 			await this.settle();
 			await this.inTurn(async () => {
 				for (const run of this.waiting) {
-					if (run.state !== 'waiting' || !run.early || !this.free || !this.inHome(run) || !this.isMine(run)) continue;
+					if (run.state !== 'waiting' || !run.early || !this.free || !this.inHome(run) || !this.isToAdd(run)) continue;
 					if (await this.isFinished(run.folder)) await this.add(run);
 				}
 			});
@@ -677,9 +747,10 @@ export class ProjectTests implements RunInProject {
 		this.adding = folder;
 		try {
 			const whole = await this.finished(folder);
+			await this.askPages();
 			// the project may be another by now, or the run done with: `due` calls again where it still waits
 			const run = this.waiting.find((r) => r.folder === folder);
-			if (!run || !this.ready || this.app.project.busy !== null || !this.inHome(run)) return;
+			if (!run || !this.ready || this.app.project.busy !== null || !this.inHome(run) || !this.isToAdd(run)) return;
 			// it was added as it is, and nothing is new
 			if (run.early && !whole) return;
 			const id = run.test ?? this.at(run.module)?.id;
@@ -688,7 +759,7 @@ export class ProjectTests implements RunInProject {
 			this.taken(folder, whole);
 			const module = this.all.find((t) => t.id === res.test)?.module;
 			if (module && isTestModule(module) && !this.at(module)) this.place(module, res.test);
-			this.added = { ...this.added, [folder]: `${this.addedSaid(res)}${whole ? '' : ` ${NOT_FINISHED}`}` };
+			this.added = { ...this.added, [folder]: this.addedSaid(res) };
 			this.told();
 		} catch (err) {
 			// a service that went away meanwhile: the run waits for it
@@ -708,7 +779,7 @@ export class ProjectTests implements RunInProject {
 	/** The project has the run: the list keeps it only while its folder is not finished. */
 	private taken(folder: string, whole: boolean): void {
 		if (whole) this.dropped(folder);
-		else this.set(folder, { state: 'waiting', early: true, page: this.page });
+		else this.runsOwed.change((all) => all.map((r) => (r.folder === folder ? { ...r, state: 'waiting', early: true, since: r.since ?? Date.now(), page: this.page } : r)));
 	}
 
 	private addedSaid(res: AddedRun): string {
@@ -736,12 +807,15 @@ export class ProjectTests implements RunInProject {
 	runLine(store: object): Told | null {
 		const folder = (store as RunSeen).run?.record?.folder;
 		if (!folder || (store as RunSeen).isLive) return null;
-		if (this.adding && sameFolder(this.adding, folder)) return { tone: 'pass', text: 'Adding the run to the project.' };
 		const run = this.waiting.find((r) => sameFolder(r.folder, folder));
-		const why = run && !(run.early && this.inHome(run)) ? this.whyWaits(run) : null;
-		if (run && why) return { tone: 'warn', text: why, ...(this.ready && !this.app.tests.live ? { again: { label: this.againSaid(run), act: () => void this.again(run.folder) } } : {}) };
+		if (run && this.adding === run.folder && this.inHome(run)) return { tone: 'pass', text: `Adding the run to ${this.homeSaid(run)}.` };
+		const why = run ? this.whyWaits(run) : null;
+		if (run && why) return { tone: 'warn', text: why, ...(this.ready && !this.app.tests.live && this.mayAdd(run) ? { again: { label: this.againSaid(run), act: () => void this.again(run.folder) } } : {}) };
+		if (run && !run.early && run.state !== 'live') return { tone: 'pass', text: this.runSaid(run) };
 		const text = Object.entries(this.added).find(([each]) => sameFolder(each, folder))?.[1];
-		return text ? { tone: 'pass', text } : null;
+		// only the control service that made it finishes a folder, while it still has the run
+		const late = run?.early ? ` ${this.app.control.isOpen && run.at === this.station ? NOT_FINISHED : NEVER_FINISHED}` : '';
+		return text ? { tone: 'pass', text: `${text}${late}` } : null;
 	}
 
 	/** What `again` does with a run, in its button. */
@@ -754,8 +828,8 @@ export class ProjectTests implements RunInProject {
 		const now = this.home;
 		await this.inTurn(async () => {
 			const run = this.waiting.find((r) => r.folder === folder);
-			if (!run || (run.state === 'live' && !this.isUnseen(run)) || !now || !this.ready) return;
-			this.set(folder, { state: 'waiting', why: undefined, page: this.page, ...(this.inHome(run) ? {} : { home: now, test: null, early: false }) });
+			if (!run || run.early || (run.state === 'live' && !this.isUnseen(run)) || !now || !this.ready) return;
+			this.set(folder, { state: 'waiting', why: undefined, page: this.page, ...(this.inHome(run) ? {} : { home: now, test: null }) });
 			if (this.isOpenAs({ home: now, test: run.test }, this.home!)) await this.add(run);
 		});
 	}
@@ -786,6 +860,7 @@ export class ProjectTests implements RunInProject {
 			let run = more ? null : this.runIn(folder);
 			if (!run) {
 				const waits = this.waiting.find((r) => sameFolder(r.folder, folder));
+				if (waits?.early && !this.inHome(waits)) throw new RequestError('refused', `This run is in ${this.homeSaid(waits)} already. Open that project to see it.`, 'project.add_run');
 				if (waits?.home && !this.inHome(waits)) throw new RequestError('refused', `This run was made in ${this.homeSaid(waits)}, and waits for it. Open that project, or press Add to This Project in the project pane.`, 'project.add_run');
 				const whole = !waits || (await this.finished(folder));
 				const test = waits?.test ?? null;

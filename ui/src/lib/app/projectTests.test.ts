@@ -31,7 +31,7 @@ const openOn = new WeakMap<Storage, Set<string>>();
 /** A window: its own state and page, over a service and a store the test may share with another window. */
 function window_({ project = new MockProject(), storage = shelf(), page = 'one', controls = true } = {}) {
 	const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
-	const it_ = { away: false, refuse: null as string | null, controls, confirmed: true, key: 'typed', unfinished: 0 };
+	const it_ = { away: false, refuse: null as string | null, controls, confirmed: true, key: 'typed', unfinished: 0, connected: true };
 	const asked: [string, Record<string, unknown>][] = [];
 	const questions: string[] = [];
 	(app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown> = {}) => {
@@ -47,6 +47,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		}
 	};
 	Object.defineProperty(app.analysis, 'isOpen', { get: () => !it_.away });
+	Object.defineProperty(app.control, 'isOpen', { get: () => it_.connected });
 	Object.defineProperty(app.acquire, 'isController', { get: () => it_.controls });
 	app.catalog = { operations: [] } as never;
 	const runs = Object.fromEntries(['random', 'sine', 'shock', 'srs', 'mimo_random'].map((id) => [id, { isLive: false, run: null as unknown }])) as Record<string, { isLive: boolean; run: unknown }>;
@@ -55,6 +56,10 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	openOn.set(storage, there.add(page));
 	const tests = new ProjectTests(app, {
 		pages: async () => [...there],
+		tell: (has) => {
+			for (const each of [...there]) if (each.startsWith(`${page}/`)) there.delete(each);
+			if (has && there.has(page)) there.add(`${page}/${has}`);
+		},
 		storage,
 		page,
 		keyOf: () => it_.key,
@@ -63,7 +68,10 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 		confirm: async (question: string) => (questions.push(question), it_.confirmed)
 	});
 	(app as { projectTests: ProjectTests }).projectTests = tests;
-	const open = async (path = QUAL) => app.project.apply(((await project.methods['project.open']({ path }, {} as never)) as { project: ProjectSummary }).project);
+	const open = async (path = QUAL) => {
+		app.project.apply(((await project.methods['project.open']({ path }, {} as never)) as { project: ProjectSummary }).project);
+		tests.see();
+	};
 	/** A run is live on `screen`, then has ended. */
 	const live = (folder = FOLDER, screen = 'random') => {
 		runs[screen] = { isLive: true, run: { state: 'running', record: { folder } } };
@@ -77,7 +85,7 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	const count = (method: string) => asked.filter(([m]) => m === method).length;
 	const sent = (method: string) => asked.filter(([m]) => m === method).at(-1)?.[1];
 	/** The window is closed, or loaded again under another name. */
-	const close = () => there.delete(page);
+	const close = () => [...there].forEach((each) => (each === page || each.startsWith(`${page}/`)) && there.delete(each));
 	/** What a window does every little while. */
 	const tick = () => tests.look();
 	return { app, tests, project, storage, asked, questions, runs, open, live, end, count, sent, close, tick, set: it_ };
@@ -586,6 +594,25 @@ describe('a setup applied while the analysis service is away belongs to the proj
 		expect([w.count('project.apply_setup'), w.sent('project.apply_setup')?.opened === w.app.project.summary!.opened, heldBy(w)]).toEqual([1, true, []]);
 	});
 
+	it('and is saved by the window that has that project open where its own has another', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const then = window_({ storage, page: 'two' });
+		await first.open();
+		first.tests.see();
+		first.set.away = true;
+		first.tests.applied('random', { n: 1 }, 'a');
+		await first.tests.settle();
+		await then.open();
+		then.tests.see();
+		await then.tick();
+		expect([then.count('project.apply_setup'), then.tests.heldSetups.map((s) => then.tests.whySetupWaits(s))]).toEqual([0, ['The window it was applied in has Bracket Qual open too, and saves it.']]);
+		await first.open(DECK);
+		first.tests.see();
+		await then.tick();
+		expect([then.count('project.apply_setup'), heldBy(then), first.count('project.apply_setup')]).toEqual([1, [], 0]);
+	});
+
 	it('in the test it was applied in: none that its screen went to since is written over', async () => {
 		const w = window_();
 		await w.open();
@@ -673,7 +700,7 @@ describe('a run that ends', () => {
 		expect([w.count('runs.delete'), w.count('project.add_run')]).toEqual([80, 1]);
 		const late = 'Its folder is not finished yet. How it ended is put right here once it is.';
 		expect(w.tests.runLine(w.runs.random)).toMatchObject({ tone: 'pass', text: expect.stringContaining(late) });
-		expect(w.tests.held.map((r) => w.tests.whyWaits(r))).toEqual([late]);
+		expect(w.tests.held).toEqual([]);
 		// however long that takes, each look asks once, and it is kept through a reload
 		for (let n = 0; n < 3; n++) await w.tick();
 		expect([w.count('runs.delete'), w.count('project.add_run'), w.tests.due]).toEqual([83, 1, false]);
@@ -722,6 +749,154 @@ describe('a run that ends', () => {
 		await first.end();
 		await then.tick();
 		expect([first.count('project.add_run'), then.count('project.add_run'), then.tests.waiting]).toEqual([1, 0, []]);
+	});
+
+	it.each(['ended first', 'opened first'])('is added by the window that has its project open where the one that started it has another (%s)', async (order) => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const then = window_({ storage, page: 'two', controls: false });
+		await first.open();
+		first.live();
+		await first.open(DECK);
+		first.tests.see();
+		const home = async () => {
+			await then.open();
+			then.tests.see();
+			await then.tick();
+		};
+		if (order === 'opened first') await home();
+		await first.end();
+		if (order === 'ended first') await home();
+		await then.tick();
+		expect([first.count('project.add_run'), then.count('project.add_run'), then.tests.waiting]).toEqual([0, 1, []]);
+	});
+
+	it('that another window with its project open is to add is shown until it has gone in, and each step says who has it', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const then = window_({ storage, page: 'two', controls: false });
+		await first.open();
+		await then.open();
+		first.live();
+		then.tests.see();
+		first.tests.see();
+		first.set.away = true;
+		await first.end();
+		await then.tick();
+		expect([then.count('project.add_run'), then.tests.held.map((r) => then.tests.whyWaits(r))]).toEqual([0, ['The window that started it has Bracket Qual open too, and adds it.']]);
+		// that window turns to another project: this one adds it
+		await first.open(DECK);
+		first.tests.see();
+		await then.tick();
+		expect([then.count('project.add_run'), then.tests.held]).toEqual([1, []]);
+	});
+
+	it('is added by one window alone where several have its project open, and the one that started it before any other', async () => {
+		const storage = shelf();
+		const [a, b, c] = ['a', 'b', 'c'].map((page) => window_({ storage, page, controls: page === 'c' }));
+		for (const w of [a, b, c]) await w.open();
+		c.live();
+		c.set.away = true;
+		await c.end();
+		for (const w of [a, b]) await w.tick();
+		expect([a.count('project.add_run'), b.count('project.add_run')]).toEqual([0, 0]);
+		await c.open(DECK);
+		await b.tick();
+		expect([b.count('project.add_run'), b.tests.held.map((r) => b.tests.whyWaits(r))]).toEqual([0, ['Another window has Bracket Qual open too, and adds it.']]);
+		await a.tick();
+		expect([a.count('project.add_run'), a.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('is left to the window that started it where that one opens its project again while the folder is being finished', async () => {
+		const storage = shelf();
+		const first = window_({ storage, page: 'one' });
+		const then = window_({ storage, page: 'two', controls: false });
+		await first.open();
+		first.live();
+		await first.open(DECK);
+		await first.end();
+		await then.open();
+		const real = then.app.analysis.request.bind(then.app.analysis);
+		(then.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			if (method === 'runs.delete') await first.open();
+			return real(method, params);
+		};
+		await then.tick();
+		expect(then.count('project.add_run')).toBe(0);
+		await first.tick();
+		expect([first.count('project.add_run'), first.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('is never out of sight while it has not gone in', async () => {
+		const w = window_();
+		await w.open();
+		w.app.project.busy = 'Importing';
+		w.live();
+		await w.end();
+		expect(w.tests.held.map((r) => w.tests.runSaid(r))).toEqual(['The project is busy. The run is added next.']);
+		w.app.project.busy = null;
+		const real = w.app.analysis.request.bind(w.app.analysis);
+		let during: unknown;
+		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			if (method === 'runs.delete') during = [w.tests.held.map((r) => w.tests.runSaid(r)), w.tests.runLine(w.runs.random)?.text];
+			if (method === 'project.add_run') throw new RequestError('refused', 'another', method, 'other_project');
+			return real(method, params);
+		};
+		await w.tests.settle();
+		expect(during).toEqual([['It is being added now.'], 'Adding the run to Bracket Qual.']);
+		expect(w.tests.held.map((r) => w.tests.runSaid(r))).toEqual(['The analysis service has another project open. The run is safe in its folder, and is added once the service has this one again.']);
+	});
+
+	it('that is in its home already waits for nothing: no other project is offered it, or says that it waits', async () => {
+		const w = window_();
+		await w.open();
+		w.set.unfinished = Infinity;
+		w.live();
+		await w.end();
+		expect([w.tests.waiting.length, w.tests.held]).toEqual([1, []]);
+		await w.project.methods['project.save']({}, {} as never);
+		await w.open(DECK);
+		const line = w.tests.runLine(w.runs.random)!;
+		expect([w.tests.held, line.tone, line.again]).toEqual([[], 'pass', undefined]);
+		expect(line.text).toMatch(/^Added to Random, X Axis as Run 4, in Bracket Qual\./);
+		await w.tests.again(FOLDER);
+		await expect(w.tests.bring(FOLDER)).rejects.toThrow('This run is in Bracket Qual already. Open that project to see it.');
+		expect(w.count('project.add_run')).toBe(1);
+		// it is put right in its home, whenever that is open again
+		await w.open();
+		w.set.unfinished = 0;
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.waiting]).toEqual([2, []]);
+	});
+
+	it('and is not put right in a home that does not have it, having been left without a save', async () => {
+		const w = window_();
+		await w.open();
+		w.set.unfinished = Infinity;
+		w.live();
+		await w.end();
+		await w.open();
+		w.set.unfinished = 0;
+		await w.tick();
+		expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('promises to be put right only while the control service that made it is there, and is not watched for good', async () => {
+		const w = window_();
+		await w.open();
+		w.set.unfinished = Infinity;
+		w.live();
+		await w.end();
+		expect(w.tests.runLine(w.runs.random)!.text).toMatch(/once it is\.$/);
+		w.set.connected = false;
+		expect(w.tests.runLine(w.runs.random)!.text).toMatch(/Its folder is not finished\.$/);
+		w.set.connected = true;
+		w.runs.random = { isLive: false, run: null };
+		expect(w.tests.runLine(w.runs.random)).toBeNull();
+		const real = Date.now();
+		vi.spyOn(Date, 'now').mockReturnValue(real + 25 * 3600_000);
+		await w.tick();
+		expect(w.tests.waiting).toEqual([]);
 	});
 
 	it('is noted from its start, and asked about where no window here started it', async () => {
