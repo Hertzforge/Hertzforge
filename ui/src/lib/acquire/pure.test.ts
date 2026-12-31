@@ -239,9 +239,9 @@ describe('stationWords', () => {
 		expect(stationWords(null)).toBeNull();
 	});
 
-	it('names a DT9837A by its class: the emulator is simulated, a card is experimental hardware', () => {
+	it('names a DT9837A by its class: the emulator is simulated, a card is hardware', () => {
 		expect(stationWords({ source: 'SIM', cls: 'dt9837_emulated' })).toEqual({ text: 'DT9837A emulator', sim: true });
-		expect(stationWords({ source: 'HARDWARE', cls: 'dt9837_real' })).toEqual({ text: 'DT9837A hardware, experimental', sim: false });
+		expect(stationWords({ source: 'HARDWARE', cls: 'dt9837_real' })).toEqual({ text: 'DT9837A hardware', sim: false });
 		expect(stationWords({ source: 'SIM', cls: 'lanxi_emulated' })).toEqual({ text: 'LAN-XI emulator', sim: true });
 		expect(stationWords({ source: 'HARDWARE', cls: 'lanxi_real' })).toEqual({ text: 'LAN-XI hardware, experimental', sim: false });
 	});

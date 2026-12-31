@@ -1830,9 +1830,9 @@ export interface NiDevice {
 	outputs: DiscoveredChannel[];
 }
 
-/** A DT9837A the scan found: `simulated` is the emulator; a physical card is experimental. */
+/** A DT9837A the scan found: `simulated` is the emulator. */
 export interface Dt9837Device extends NiDevice {
-	experimental: boolean;
+	experimental: false;
 }
 
 export interface SimStation {
@@ -1919,14 +1919,11 @@ export interface NiStation {
 	devices: NiDevice[];
 }
 
-/**
- * The DT9837A station. Experimental: inputs are supported for recording and modal acquisition;
- * output and closed-loop runs stay refused until it is verified on the bench.
- */
+/** The DT9837A station. */
 export interface Dt9837Station {
 	kind: 'dt9837';
 	title: string;
-	experimental: true;
+	experimental: false;
 	available: boolean;
 	unavailable: { reason: 'dt9837_driver_unavailable' | 'no_dt9837_devices' | 'scan_failed'; message: string } | null;
 	scanned_unix: number | null;
@@ -1971,9 +1968,9 @@ export interface StationSelected {
 	timing_family: string | null;
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
-	/** On the DT9837A and LAN-XI only: the device is a physical one, an experimental station. */
+	/** On the DT9837A and LAN-XI only: true on a physical LAN-XI module, an experimental station. */
 	experimental?: boolean;
-	/** On the DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it. */
+	/** On the DT9837A and LAN-XI only: the operator acknowledged an experimental station when selecting it. */
 	acknowledged_experimental?: boolean;
 	/** On several LAN-XI modules only: how they keep time. The first of `devices` is the master. */
 	ptp?: PtpChoice & { master: string };

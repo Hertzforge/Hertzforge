@@ -1,0 +1,12 @@
+{
+  "format": "hertzforge-spec/1",
+  "model": "DT9837A",
+  "role": "output",
+  "source": "DT9837 Series User's Manual UM-22417-AJ, Table 24: gain error 0.03 %, offset error 1.5 mV (0.015 % of 10 V). The maker states them as typical, not as limits. No AC accuracy is stated, so AC points are indications.",
+  "interval_days": 365,
+  "conditions": "typical at 25 °C; offset moves 200 uV/°C",
+  "lines": [
+    {"function": "dc_voltage", "range_v": 10, "pct_reading": 0.03, "pct_range": 0.015}
+  ],
+  "output_current_a": 0.003
+}

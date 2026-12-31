@@ -3032,6 +3032,7 @@ impl Service {
             "instrument.list" => Ok(self.instrument_list()),
             "instrument.read" => self.instrument_read(params),
             "instrument.action" => self.instrument_action(conn, params).await,
+            "calibrate.choices" => self.calibrate_choices().await,
             "calibrate.plan" => self.calibrate_plan(params).await,
             "calibrate.configure" => self.calibrate_configure(conn, params).await,
             "calibrate.start" => self.calibrate_start(conn).await,

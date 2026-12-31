@@ -25,11 +25,18 @@
 //! `zeroed` (every slot below it that was taken has been zeroed). The slot of
 //! absolute index `a` is `a % capacity`.
 //!
-//! An underrun on this path cuts the drive to 0 V without a taper. It is the
-//! last line, after the engine's own underrun policy has failed to act.
+//! A stopped card holds its last sample until 0 V may be written, so an output the
+//! driver keeps running is not stopped for a writer that stalls: behind the last
+//! frame written the buffer always holds a [`FADE_MS`] fade from it to silence,
+//! which the next write replaces. When no write comes, the driver plays the fade
+//! and then zeros, with nothing left for the host to do in time. An output that is
+//! not kept is cut to 0 V without a taper. Either is the last line, after the
+//! engine's own underrun policy has failed to act.
 
 use crate::driver::{DtDriver, OutputFrontier, ScanBuffer};
+use crate::emulator::DAC_DELAY_FRAMES;
 use crate::error::DtError;
+use hertzforge_hal::raised_cosine;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -37,6 +44,11 @@ use std::time::{Duration, Instant};
 
 /// How often the service thread looks at the output.
 pub const SERVICE_POLL: Duration = Duration::from_millis(2);
+/// The fade kept behind the last frame written, milliseconds.
+pub const FADE_MS: f64 = 25.0;
+/// How far past the driver's position a fade may be put, seconds: the transfers it
+/// may take while the fade is written.
+pub const FADE_MARGIN_S: f64 = 0.025;
 /// How late a poll may come (scheduling, a slow status call) in the sizing.
 pub const SERVICE_LAG_ALLOWANCE: Duration = Duration::from_millis(50);
 /// How long stopping the output scan may take in the sizing (a USB command).
@@ -45,9 +57,11 @@ pub const STOP_ALLOWANCE: Duration = Duration::from_millis(100);
 pub const ZERO_RUN_MARGIN: f64 = 2.0;
 /// Seconds of silence the ring holds past the queue, beyond the driver's lead.
 pub const ZERO_RUN_S: f64 = 0.5;
-/// The shortest queue kept ahead of the driver, seconds: more than two of the
-/// library's 10 ms transfers, which it takes whole.
-pub const MIN_QUEUE_S: f64 = 0.025;
+/// The shortest queue kept ahead of the driver, seconds. The driver takes whole
+/// transfers (20 ms at 25.6 kHz), and a control loop writes nothing while it
+/// works out an identification burst: with 40 ms queued a real module ran dry
+/// there. An abort replaces the queue, so this adds nothing to its latency.
+pub const MIN_QUEUE_S: f64 = 0.1;
 
 /// How long the writer may go without delivering a frame before the service
 /// thread stops the output: 200 ms, or three blocks if those are longer.
@@ -73,11 +87,12 @@ pub fn capacity_frames(lead: usize, queue_limit: usize, rate_hz: f64) -> usize {
 }
 
 /// The silence the ring guarantees past the frontier, frames, at its worst:
-/// the capacity less the queue less what the driver can take between two
-/// zeroing passes.
+/// the capacity less the queue, the fade behind it and what the driver can take
+/// between two zeroing passes.
 pub fn zero_run_frames(capacity: usize, queue_limit: usize, rate_hz: f64) -> usize {
     let lag = ((SERVICE_POLL + SERVICE_LAG_ALLOWANCE).as_secs_f64() * rate_hz).ceil() as usize;
-    capacity.saturating_sub(queue_limit + lag)
+    let fade = (FADE_MS / 1000.0 * rate_hz).ceil() as usize + 1;
+    capacity.saturating_sub(queue_limit + lag + fade)
 }
 
 /// The output ring. Lock order everywhere: the ring, then the driver.
@@ -85,6 +100,28 @@ pub(crate) struct OutputRing {
     pub buf: ScanBuffer,
     cap: u64,
     lead: u64,
+    /// The scan already runs, playing zeros, when a run starts on it.
+    kept: bool,
+    /// A kept output is at 0 V: its scan has nothing but zeros to play, or has been
+    /// stopped and 0 V written.
+    at_zero: bool,
+    /// The fade behind the last frame written, as fractions of it. Empty unless kept.
+    fade: Vec<f64>,
+    fade_margin: u64,
+    rate_hz: f64,
+    /// Frames the driver held under its stated lead as the run's first one played.
+    short: u64,
+    /// The run's drive ended at zero and the driver has taken the last of it: the kept
+    /// scan plays silence until the run is stopped.
+    over: bool,
+    /// The writer stalled and the fade is playing.
+    pub fading: bool,
+    /// The fade has played: the scan runs on, playing zeros.
+    pub faded: bool,
+    /// The scan's sample at which this run's slot 0 plays (0 for a scan of its own).
+    base: u64,
+    /// Drive written before the start, held off a buffer that is already playing.
+    staged: Vec<f64>,
     limit: u64,
     pub write: u64,
     pub device: u64,
@@ -122,6 +159,17 @@ impl OutputRing {
             buf: ScanBuffer::zeros(cap),
             cap: cap as u64,
             lead: lead as u64,
+            kept: false,
+            at_zero: false,
+            fade: Vec::new(),
+            fade_margin: (FADE_MARGIN_S * rate_hz).ceil() as u64,
+            rate_hz,
+            short: 0,
+            over: false,
+            fading: false,
+            faded: false,
+            base: 0,
+            staged: Vec::new(),
             limit: queue_limit as u64,
             write: 0,
             device: 0,
@@ -139,13 +187,103 @@ impl OutputRing {
         }
     }
 
+    /// A run on `buf`, which a scan is already playing. Every slot in it is zero.
+    pub fn on_kept(mut self, buf: ScanBuffer) -> Self {
+        debug_assert_eq!(buf.len() as u64, self.cap);
+        self.buf = buf;
+        self.kept = true;
+        self.at_zero = true;
+        self.fade = raised_cosine(1.0, FADE_MS, self.rate_hz)
+            .into_iter()
+            .map(f64::from)
+            .collect();
+        self
+    }
+
+    /// Frames of the run the driver has taken once its first frame plays: its lead.
+    pub fn taken_at_start(&self) -> u64 {
+        self.lead
+    }
+
+    /// Start this run on the scan already playing zeros: its first frame goes
+    /// `margin` frames past sample `ahead` of the scan, the furthest the driver
+    /// can have taken by now. Returns how many frames after now it reaches the
+    /// pin, by the driver's stated lead.
+    pub fn begin_on_kept(
+        &mut self,
+        drv: &mut dyn DtDriver,
+        ahead: u64,
+        margin: u64,
+    ) -> Result<u64, DtError> {
+        let died = |e: Option<DtError>| {
+            e.unwrap_or_else(|| {
+                DtError::Underrun("the output scan stopped on its own between runs".into())
+            })
+        };
+        let st = drv.output_status()?;
+        if !st.running || st.error.is_some() {
+            return Err(died(st.error));
+        }
+        // Behind the driver only if its two scans slipped against each other:
+        // the run then starts later, and its measured offset says so.
+        let from = ahead.max(st.total_samples);
+        self.base = from + margin;
+        self.at_zero = false;
+        for (a, v) in std::mem::take(&mut self.staged).into_iter().enumerate() {
+            self.buf.set(self.slot(a as u64), v);
+        }
+        self.lay_fade();
+        let st = drv.output_status()?;
+        if !st.running || st.error.is_some() {
+            return Err(died(st.error));
+        }
+        if st.total_samples > self.base {
+            return Err(DtError::Underrun(
+                "the driver passed the run's first frame while it was written".into(),
+            ));
+        }
+        self.started = true;
+        let plays_in = from - ahead + margin + self.lead;
+        // The writer is waited for from when its first frame plays.
+        self.last_write = Instant::now() + Duration::from_secs_f64(plays_in as f64 / self.rate_hz);
+        Ok(plays_in)
+    }
+
+    /// How many frames after input frame `now` this run's first frame is heard, on a scan
+    /// whose frame zero was heard at input frame `offset`.
+    pub fn heard_in(&mut self, offset: i64, now: u64) -> u64 {
+        let frames = (self.base as i64 + offset - now as i64).max(0) as u64;
+        self.last_write = Instant::now() + Duration::from_secs_f64(frames as f64 / self.rate_hz);
+        frames
+    }
+
+    /// The run's first frame is playing. The queue is kept to the stated lead, so a driver that
+    /// holds less leaves the writer room from the first block on.
+    pub fn first_frame_plays(&mut self, drv: &mut dyn DtDriver) -> Result<(), DtError> {
+        self.refresh(drv)?;
+        self.short = self.lead.saturating_sub(self.device);
+        self.last_write = Instant::now();
+        Ok(())
+    }
+
+    /// End the run and leave the scan playing zeros. Only for a run whose drive
+    /// has all been played.
+    pub fn rest(&mut self) {
+        for a in 0..self.cap {
+            self.buf.set(a as usize, 0.0);
+        }
+        self.started = false;
+        self.at_zero = true;
+    }
+
+    /// The buffer index of the run's slot `a`.
+    fn slot(&self, a: u64) -> usize {
+        ((a + self.base) % self.cap) as usize
+    }
+
     #[cfg(test)]
     pub fn capacity(&self) -> usize {
         self.cap as usize
-    }
-
-    pub fn lead(&self) -> usize {
-        self.lead as usize
     }
 
     /// Learn the driver's position, zero what it has taken, and report a scan
@@ -158,7 +296,7 @@ impl OutputRing {
         if let Some(e) = st.error {
             return Err(e);
         }
-        self.device = self.device.max(st.total_samples);
+        self.device = self.device.max(st.total_samples.saturating_sub(self.base));
         self.zero_consumed();
         if !st.running {
             return Err(DtError::Underrun(
@@ -176,7 +314,7 @@ impl OutputRing {
         }
         let from = self.zeroed.max(upto.saturating_sub(self.cap));
         for a in from..upto {
-            self.buf.set((a % self.cap) as usize, 0.0);
+            self.buf.set(self.slot(a), 0.0);
         }
         self.zeroed = upto;
     }
@@ -191,8 +329,9 @@ impl OutputRing {
         if self.started && self.device >= self.write {
             return 0;
         }
-        let by_zero = (self.zeroed + self.cap).saturating_sub(self.write);
-        let by_queue = (self.device.max(self.lead) + self.limit).saturating_sub(self.write);
+        let by_zero = (self.zeroed + self.cap).saturating_sub(self.write + self.fade.len() as u64);
+        let by_queue = ((self.device + self.short).max(self.taken_at_start()) + self.limit)
+            .saturating_sub(self.write);
         by_zero.min(by_queue) as usize
     }
 
@@ -211,8 +350,11 @@ impl OutputRing {
                 x = x.clamp(-c, c);
                 self.clipped += 1;
             }
-            self.buf
-                .set(((self.write + k as u64) % self.cap) as usize, x);
+            if self.kept && !self.started {
+                self.staged.push(x);
+            } else {
+                self.buf.set(self.slot(self.write + k as u64), x);
+            }
             last = x as f32;
         }
         if n > 0 {
@@ -221,9 +363,110 @@ impl OutputRing {
             // the pin plays.
             self.last_frame = last;
             self.last_write = Instant::now();
+            if self.started {
+                self.lay_fade();
+            }
             self.frontier.publish(self.write);
         }
         n
+    }
+
+    /// Put the fade behind the last frame written, over the one before it.
+    fn lay_fade(&self) {
+        for (k, w) in self.fade.iter().enumerate() {
+            self.buf.set(
+                self.slot(self.write + k as u64),
+                f64::from(self.last_frame) * w,
+            );
+        }
+    }
+
+    /// Make the fade behind the last frame written part of the drive: nothing more is
+    /// coming. False when this output has none.
+    pub fn end_on_fade(&mut self) -> bool {
+        if self.fade.is_empty() {
+            return false;
+        }
+        self.write += self.fade.len() as u64;
+        self.last_frame = 0.0;
+        self.frontier.publish(self.write);
+        true
+    }
+
+    /// The writer stalled: a kept output fades to zero and its scan runs on, any other
+    /// is stopped. A queue longer than the margin is not played out first.
+    fn run_out(&mut self, drv: &mut dyn DtDriver, why: DtError) {
+        if self.fade.is_empty() {
+            self.trip(drv, why);
+            return;
+        }
+        // The fade is there either way: this only brings the end forward.
+        let _ = drv.mute_output(true);
+        let at = self.device + self.fade_margin;
+        if at < self.write {
+            let from = f64::from(self.value_at(at - 1));
+            let ramp: Vec<f32> = self.fade.iter().map(|w| (from * w) as f32).collect();
+            self.splice(at, &ramp);
+        } else {
+            self.end_on_fade();
+        }
+        self.tripped = Some(why);
+        self.fading = true;
+    }
+
+    /// Follow a fade out; once it has reached the pin the scan is at rest on zeros.
+    pub fn follow_fade(&mut self, drv: &mut dyn DtDriver) {
+        if !self.fading {
+            return;
+        }
+        if self.refresh(drv).is_err() {
+            self.fading = false;
+            let _ = self.stop_at_zero(drv);
+        } else if self.device >= self.played_out() {
+            self.rest();
+            self.fading = false;
+            self.faded = true;
+        }
+    }
+
+    /// The driver's position once the last frame written has reached the pin.
+    pub fn played_out(&self) -> u64 {
+        // A scan left running is not cut at 0 V: what the converter still delays has
+        // to come out as well.
+        let delay = if self.kept {
+            2 * DAC_DELAY_FRAMES as u64
+        } else {
+            0
+        };
+        self.write + self.lead + delay
+    }
+
+    /// Look at the output and end it if it must end; why, if so.
+    pub fn check(&mut self, drv: &mut dyn DtDriver) -> Option<DtError> {
+        if let Err(e) = self.refresh(drv) {
+            self.trip(drv, e.clone());
+            return Some(e);
+        }
+        if self.kept && self.started && self.last_frame == 0.0 {
+            // Over rather than late: a test that plays a record writes the last of it and
+            // then only reads, until the response is in.
+            self.over |= self.device >= self.write;
+            return None;
+        }
+        let why = self.verdict()?;
+        self.run_out(drv, why.clone());
+        Some(why)
+    }
+
+    /// Why drive written now would be heard later than the run counts it, if it would.
+    pub fn too_late(&self) -> Option<DtError> {
+        self.over.then(|| {
+            DtError::Underrun(format!(
+                "output underrun: the drive had ended at zero and the driver was past its {} \
+                 frames when more was written",
+                self.write
+            ))
+        })
     }
 
     /// A stop's taper is draining: the end of the drive is expected, here
@@ -235,7 +478,7 @@ impl OutputRing {
 
     /// The sample in absolute slot `at` (one still in the ring).
     pub fn value_at(&self, at: u64) -> f32 {
-        self.buf.get((at % self.cap) as usize) as f32
+        self.buf.get(self.slot(at)) as f32
     }
 
     /// Replace everything queued from absolute slot `at` on: `ramp` goes at
@@ -245,12 +488,12 @@ impl OutputRing {
     pub fn splice(&mut self, at: u64, ramp: &[f32]) {
         let at = at.max(self.device);
         let end = at + ramp.len() as u64;
+        let old = self.write + self.fade.len() as u64;
         for (k, &v) in ramp.iter().enumerate() {
-            self.buf
-                .set(((at + k as u64) % self.cap) as usize, f64::from(v));
+            self.buf.set(self.slot(at + k as u64), f64::from(v));
         }
-        for a in end..self.write {
-            self.buf.set((a % self.cap) as usize, 0.0);
+        for a in end..old {
+            self.buf.set(self.slot(a), 0.0);
         }
         self.write = end;
         self.frontier.publish(self.write);
@@ -263,18 +506,22 @@ impl OutputRing {
         if !self.started || self.closing || self.tripped.is_some() {
             return None;
         }
+        let ends = if self.fade.is_empty() {
+            "was stopped and set to 0 V"
+        } else {
+            "fades out to 0 V"
+        };
         if self.device >= self.write {
             return Some(DtError::Underrun(format!(
                 "output underrun: the driver took every drive frame written ({}); the output \
-                 was stopped and set to 0 V",
+                 {ends}",
                 self.write
             )));
         }
         let quiet = self.last_write.elapsed();
         if quiet > self.silence {
             return Some(DtError::Underrun(format!(
-                "the drive writer went silent for {} ms (limit {} ms); the output was stopped \
-                 and set to 0 V",
+                "the drive writer went silent for {} ms (limit {} ms); the output {ends}",
                 quiet.as_millis(),
                 self.silence.as_millis()
             )));
@@ -282,7 +529,8 @@ impl OutputRing {
         None
     }
 
-    /// Zero every slot, then stop the output scan and put 0 V on the output.
+    /// Zero every slot, then stop the output scan and put 0 V on the output,
+    /// unless it is there already.
     ///
     /// Zeroing first means a scan that will not stop plays silence once the
     /// drive already in the library's transfers has played, never old drive
@@ -299,7 +547,12 @@ impl OutputRing {
         }
         self.stop_pending = false;
         self.started = false;
-        drv.write_output_value(0.0)
+        if self.at_zero {
+            return Ok(());
+        }
+        drv.zero_stopped_output()?;
+        self.at_zero = self.kept;
+        Ok(())
     }
 
     /// Stop the output at 0 V (see [`OutputRing::stop_at_zero`]) and record
@@ -345,21 +598,19 @@ pub(crate) fn service_once(shared: &Shared) {
         let _ = r.stop_at_zero(drv.as_mut());
         return;
     }
+    if r.fading {
+        let mut drv = shared.driver();
+        r.follow_fade(drv.as_mut());
+        return;
+    }
     if !r.started || r.tripped.is_some() {
         return;
     }
     let mut drv = shared.driver();
-    match r.refresh(drv.as_mut()) {
-        Ok(()) => {
-            if let Some(why) = r.verdict() {
-                r.trip(drv.as_mut(), why);
-            }
-        }
-        Err(e) => {
-            if !r.closing {
-                r.trip(drv.as_mut(), e);
-            }
-        }
+    if r.closing {
+        let _ = r.refresh(drv.as_mut());
+    } else {
+        r.check(drv.as_mut());
     }
 }
 
@@ -418,6 +669,8 @@ impl Service {
         let handle = std::thread::Builder::new()
             .name("dt9837-output-service".into())
             .spawn(move || {
+                // Refused, the reading thread is too, and says so.
+                let _ = crate::control_thread::raise();
                 while !flag.load(Ordering::Acquire) {
                     std::thread::sleep(SERVICE_POLL);
                     let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -629,6 +882,39 @@ mod tests {
         probe.advance(9.5 / rate);
         ring.refresh(drv.as_mut()).unwrap();
         assert_eq!(ring.free(), 10);
+    }
+
+    /// The fade is in the buffer before it is needed: with no thread left to look at
+    /// the output, the driver still plays it, whole and once, wherever the writer stopped.
+    #[test]
+    fn a_kept_output_fades_out_with_nobody_watching() {
+        for writes in [1, 7, 60, 400] {
+            let (mut drv, probe, rate) = emu(16);
+            let buf = ScanBuffer::zeros(capacity_frames(16, 64, rate));
+            drv.start_output_scan(rate, &buf).unwrap();
+            let mut ring =
+                OutputRing::new(16, 64, rate, Duration::from_secs(60), 10.0).on_kept(buf);
+            ring.write(&[0.5; 40]);
+            ring.begin_on_kept(drv.as_mut(), 0, 8).unwrap();
+            for _ in 0..writes {
+                ring.refresh(drv.as_mut()).unwrap();
+                let n = ring.free();
+                ring.write(&vec![0.5; n]);
+                probe.advance(20.0 / rate);
+            }
+            let frames = ring.write as usize;
+            probe.advance(3000.0 / rate);
+            let dac = probe.dac_history();
+            let first = dac.iter().position(|v| *v != 0.0).unwrap();
+            let fade: Vec<f64> = raised_cosine(1.0, FADE_MS, rate)
+                .into_iter()
+                .map(|w| 0.5 * f64::from(w))
+                .collect();
+            assert!(dac[first..first + frames].iter().all(|v| *v == 0.5));
+            let from = first + frames;
+            assert_eq!(dac[from..from + fade.len()], fade[..], "{writes} writes");
+            assert!(dac[from + fade.len()..].iter().all(|v| *v == 0.0));
+        }
     }
 
     /// Once the driver has reached the write position, nothing more is

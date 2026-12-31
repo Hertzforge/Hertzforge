@@ -107,6 +107,8 @@ pub struct PlanInput {
     pub meter_spec: Option<Spec>,
     /// The output that feeds the inputs; the first output when `None`.
     pub source: Option<ChannelRef>,
+    /// The station's sample rate, Hz, kept with each correction.
+    pub rate_hz: Option<f64>,
 }
 
 /// What the station drives on one output while every other output is at 0 V.
@@ -145,6 +147,8 @@ pub struct Level {
     pub hz: Option<f64>,
     /// The channels judged at this level: the source itself, or the inputs on it.
     pub targets: Vec<ChannelRef>,
+    /// The range they are on, volts.
+    pub range_v: f64,
 }
 
 /// A step of the plan.
@@ -167,6 +171,7 @@ pub enum Step {
     /// Corrections proposed for these channels; the operator accepts or declines.
     Review {
         channels: Vec<ChannelRef>,
+        range_v: f64,
     },
 }
 
@@ -230,8 +235,18 @@ fn dc_level(mode: Mode, fraction: f64, range: f64) -> f64 {
 }
 
 /// The spec for a product, by model.
-fn spec_for<'a>(specs: &'a [Spec], product: &str) -> Option<&'a Spec> {
-    specs.iter().find(|s| s.model == product)
+/// A device's specification for the channel's direction. One device can have both an output
+/// and an input file; limits an operator entered cover the whole device, so a lone file of
+/// the other role still answers.
+fn spec_for<'a>(specs: &'a [Spec], product: &str, direction: Direction) -> Option<&'a Spec> {
+    let role = match direction {
+        Direction::Output => Role::Output,
+        Direction::Input => Role::Input,
+    };
+    let of_model = || specs.iter().filter(|s| s.model == product);
+    of_model()
+        .find(|s| s.role == role)
+        .or_else(|| of_model().next())
 }
 
 /// Builds the plan.
@@ -263,7 +278,9 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
     let mut notes = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     for c in input.outputs.iter().chain(&input.inputs) {
-        if spec_for(&input.specs, &c.product).is_none() && !missing.contains(&c.product) {
+        if spec_for(&input.specs, &c.product, c.channel.direction).is_none()
+            && !missing.contains(&c.product)
+        {
             missing.push(c.product.clone());
         }
     }
@@ -295,6 +312,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 nominal: dc_level(mode, f, o.range_v),
                 hz: None,
                 targets: vec![o.channel.clone()],
+                range_v: o.range_v,
             })
         };
         let ac = |pass: Pass, f: f64| {
@@ -305,6 +323,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 nominal: f * o.range_v / std::f64::consts::SQRT_2,
                 hz: Some(AC_HZ),
                 targets: vec![o.channel.clone()],
+                range_v: o.range_v,
             })
         };
         let pass_of = |pass: Pass| {
@@ -318,6 +337,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
         if mode == Mode::Calibrate {
             steps.push(Step::Review {
                 channels: vec![o.channel.clone()],
+                range_v: o.range_v,
             });
             // Every as-found point is measured again as left, AC with DC: a
             // correction set from the DC points is shown to hold at 1 kHz too.
@@ -334,9 +354,14 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 .ok_or_else(|| format!("the source {} is not one of the outputs", name(s)))?,
             None => &input.outputs[0],
         };
-        let out_spec = spec_for(&input.specs, &source.product);
+        let out_spec = spec_for(&input.specs, &source.product, Direction::Output);
         let mut by_kind: Vec<(f64, bool, Vec<&PlanChannel>)> = Vec::new();
         for i in &input.inputs {
+            // A quick check looks at each input once, on its largest range.
+            let larger = |o: &PlanChannel| o.channel == i.channel && o.range_v > i.range_v;
+            if mode == Mode::QuickCheck && input.inputs.iter().any(larger) {
+                continue;
+            }
             let ac = i.coupling == Some(Coupling::Ac);
             match by_kind
                 .iter_mut()
@@ -346,6 +371,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 None => by_kind.push((i.range_v, ac, vec![i])),
             }
         }
+        let mut connected: Vec<ChannelRef> = Vec::new();
         for (range, ac, members) in by_kind {
             // The highest node level this group sees, held to the source's range.
             let top = (0.8 * range).min(0.95 * source.range_v);
@@ -359,7 +385,8 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
             for group in members.chunks(fan.max(1)) {
                 let targets: Vec<ChannelRef> = group.iter().map(|c| c.channel.clone()).collect();
                 let names: Vec<String> = targets.iter().map(name).collect();
-                steps.push(Step::Connect {
+                // The same inputs on another range keep the connection they have.
+                let connect = Step::Connect {
                     text: format!(
                         "Connect output {} to input{} {} and to the meter's voltage input, all on \
                          one node.{}",
@@ -374,7 +401,11 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                     ),
                     outputs: vec![source.channel.clone()],
                     inputs: targets.clone(),
-                });
+                };
+                if connected != targets {
+                    steps.push(connect);
+                    connected.clone_from(&targets);
+                }
                 let levels: Vec<(Quantity, f64, Option<f64>)> = if ac {
                     if mode == Mode::QuickCheck {
                         continue;
@@ -409,6 +440,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                                 nominal,
                                 hz,
                                 targets: targets.clone(),
+                                range_v: range,
                             })
                         })
                         .collect::<Vec<_>>()
@@ -417,6 +449,7 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 if mode == Mode::Calibrate {
                     steps.push(Step::Review {
                         channels: targets.clone(),
+                        range_v: range,
                     });
                     steps.extend(measure(Pass::AsLeft));
                 }
@@ -443,7 +476,9 @@ fn fan_out(out_spec: Option<&Spec>, specs: &[Spec], inputs: &[&PlanChannel], vol
     let current = out_spec.and_then(|s| s.output_current_a);
     let z = inputs
         .iter()
-        .filter_map(|i| spec_for(specs, &i.product).and_then(|s| s.input_impedance_ohm))
+        .filter_map(|i| {
+            spec_for(specs, &i.product, Direction::Input).and_then(|s| s.input_impedance_ohm)
+        })
         .min_by(|a, b| a.total_cmp(b));
     match (current, z) {
         (Some(a), Some(z)) if volts > 0.0 => ((a * z / volts).floor() as usize).max(1),
@@ -469,6 +504,11 @@ pub struct InputStats {
 
 /// The station, in raw volts: no correction applied.
 pub trait StationIo {
+    /// The range each input is on for the levels that follow. A station that has to
+    /// close to change one does so here, at 0 V.
+    fn set_ranges(&mut self, _ranges: &[(ChannelRef, f64)]) -> Result<(), String> {
+        Ok(())
+    }
     /// Drive `drive` on `output` and 0 V on every other output, then wait
     /// `settle_s`.
     fn drive(&mut self, output: &ChannelRef, drive: Drive, settle_s: f64) -> Result<(), String>;
@@ -487,6 +527,40 @@ pub trait MeterIo {
     /// Set the function and range (`None`: autorange).
     fn configure(&mut self, function: Function, range: Option<f64>) -> Result<(), String>;
     fn read(&mut self) -> Result<f64, String>;
+}
+
+/// Readings have settled when they stand together within the meter's accuracy, this share
+/// of the level or this many volts, whichever is most.
+const SETTLED_SHARE: f64 = 0.0005;
+const SETTLED_V: f64 = 0.001;
+/// The most readings waited for before a level is given up.
+const SETTLING_READINGS: usize = 40;
+
+/// `want` readings in a row within `limit` of one another. A meter that has just changed
+/// from DC to AC reads its old level for a while.
+fn settled(meter: &mut dyn MeterIo, want: usize, limit: f64) -> Result<Vec<f64>, String> {
+    let spread = |v: &[f64]| {
+        let (lo, hi) = v
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| {
+                (l.min(*x), h.max(*x))
+            });
+        hi - lo
+    };
+    let mut all: Vec<f64> = Vec::new();
+    while all.len() < want + SETTLING_READINGS {
+        all.push(meter.read()?);
+        let last = &all[all.len().saturating_sub(want)..];
+        if last.len() == want && spread(last) <= limit {
+            return Ok(last.to_vec());
+        }
+    }
+    let last = &all[all.len() - want..];
+    Err(format!(
+        "the reference meter did not settle: its last {want} readings spread {:.4} V, more than \
+         {limit:.4} V; check its connection and the level",
+        spread(last)
+    ))
 }
 
 // ---------------------------------------------------------------------------------
@@ -548,6 +622,21 @@ struct InForce {
     correction: Correction,
 }
 
+/// One pair for the fit.
+#[derive(Debug, Clone)]
+struct Raw {
+    channel: ChannelRef,
+    range_v: f64,
+    pass: Pass,
+    quantity: Quantity,
+    x: f64,
+    y: f64,
+}
+
+fn same_range(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
 /// A walk through a plan.
 pub struct Session {
     plan: Plan,
@@ -568,7 +657,7 @@ pub struct Session {
     /// Raw pairs for the fit: (channel, pass, quantity, x, y), where x is the
     /// command (outputs) or the meter (inputs) and y the meter (outputs) or the
     /// input's raw value (inputs).
-    raw: Vec<(ChannelRef, Pass, Quantity, f64, f64)>,
+    raw: Vec<Raw>,
     finished: bool,
 }
 
@@ -587,7 +676,10 @@ impl Session {
                 channel: c.channel.clone(),
                 range_v: c.range_v,
                 coupling: c.coupling,
-                correction: c.correction,
+                correction: match input.rate_hz {
+                    Some(r) => c.correction.at_rate(c.rate_hz, c.gain_per_hz, r),
+                    None => c.correction,
+                },
             })
             .collect();
         Ok(Session {
@@ -782,6 +874,7 @@ impl Session {
             lines,
             matching: None,
             input_impedance_ohm: None,
+            gain_per_hz: None,
             output_current_a: None,
         };
         spec.check()?;
@@ -851,7 +944,7 @@ impl Session {
             self.points.retain(|p| !group.contains(&p.channel));
             self.new.retain(|c| !group.contains(&c.channel));
             self.proposals.retain(|c| !group.contains(&c.channel));
-            self.raw.retain(|r| !group.contains(&r.0));
+            self.raw.retain(|r| !group.contains(&r.channel));
             self.pending.clear();
             self.cursor = b;
         }
@@ -862,8 +955,10 @@ impl Session {
         zeroed
     }
 
-    fn spec_for(&self, product: &str) -> Option<&Spec> {
-        spec_for(&self.input.specs, product).or_else(|| spec_for(&self.entered, product))
+    fn spec_for(&self, ch: &PlanChannel) -> Option<&Spec> {
+        let direction = ch.channel.direction;
+        spec_for(&self.input.specs, &ch.product, direction)
+            .or_else(|| spec_for(&self.entered, &ch.product, direction))
     }
 
     fn channel(&self, c: &ChannelRef) -> Option<&PlanChannel> {
@@ -872,6 +967,32 @@ impl Session {
             .iter()
             .chain(&self.input.inputs)
             .find(|p| same_channel(&p.channel, c))
+    }
+
+    fn channel_on(&self, c: &ChannelRef, range_v: f64) -> Option<&PlanChannel> {
+        self.input
+            .outputs
+            .iter()
+            .chain(&self.input.inputs)
+            .find(|p| same_channel(&p.channel, c) && same_range(p.range_v, range_v))
+    }
+
+    /// The range of every input at `level`: the level's own for the inputs it judges, the
+    /// largest for the rest, so a level meant for others does not overload them.
+    fn ranges(&self, level: &Level) -> Vec<(ChannelRef, f64)> {
+        let mut out: Vec<(ChannelRef, f64)> = Vec::new();
+        for i in &self.input.inputs {
+            let r = if level.targets.contains(&i.channel) {
+                level.range_v
+            } else {
+                i.range_v
+            };
+            match out.iter_mut().find(|(c, _)| *c == i.channel) {
+                Some(o) => o.1 = o.1.max(r),
+                None => out.push((i.channel.clone(), r)),
+            }
+        }
+        out
     }
 
     fn correction(&self, pass: Pass, c: &PlanChannel) -> Correction {
@@ -889,6 +1010,18 @@ impl Session {
             Pass::AsFound => old.unwrap_or(Correction::IDENTITY),
             Pass::AsLeft => find(&self.new).or(old).unwrap_or(Correction::IDENTITY),
         }
+    }
+
+    /// The corrections that were in force on channels measured now and stay so: the as-left
+    /// was measured with them, and only the newest record corrects a run.
+    fn kept(&self) -> impl Iterator<Item = &InForce> {
+        let same = |a: &InForce, c: &ChannelRef, range_v: f64| {
+            &a.channel == c && same_range(a.range_v, range_v)
+        };
+        self.old.iter().filter(move |o| {
+            !self.new.iter().any(|n| same(o, &n.channel, n.range_v))
+                && self.points.iter().any(|p| same(o, &p.channel, p.range_v))
+        })
     }
 
     /// The source output's correction for driving the inputs: as left where the
@@ -942,8 +1075,11 @@ impl Session {
     /// At the end of a group's as-found: propose its corrections. At the end of
     /// the plan: finish.
     fn after_measure(&mut self) {
-        if let Some(Step::Review { channels }) = self.current().cloned() {
-            self.pending = channels.iter().filter_map(|c| self.propose(c)).collect();
+        if let Some(Step::Review { channels, range_v }) = self.current().cloned() {
+            self.pending = channels
+                .iter()
+                .filter_map(|c| self.propose(c, range_v))
+                .collect();
         }
         if self.cursor >= self.plan.steps.len() {
             self.finished = true;
@@ -1004,6 +1140,7 @@ impl Session {
         } else {
             self.timing.settle_s
         };
+        station.set_ranges(&self.ranges(level))?;
         station.drive(&level.source, drive, settle)?;
         let function = if ac {
             Function::AcVoltage
@@ -1026,10 +1163,20 @@ impl Session {
         } else {
             station.read_inputs(&inputs, self.timing.window_s)?
         };
-        let mut readings = Vec::with_capacity(self.timing.readings);
-        for _ in 0..self.timing.readings.max(1) {
-            readings.push(meter.read()?);
-        }
+        let accuracy = self
+            .input
+            .meter_spec
+            .as_ref()
+            .zip(meter_range)
+            .and_then(|(s, r)| s.line(function, r, None, level.hz))
+            .map_or(0.0, |l| l.half_width(level.nominal));
+        let readings = settled(
+            meter,
+            self.timing.readings.max(1),
+            accuracy
+                .max(SETTLED_SHARE * level.nominal.abs())
+                .max(SETTLED_V),
+        )?;
         let reference = readings.iter().sum::<f64>() / readings.len() as f64;
         let mut meter_terms = Vec::new();
         if let (Some(spec), Some(r)) = (&self.input.meter_spec, meter_range) {
@@ -1058,7 +1205,7 @@ impl Session {
         } else {
             for (c, s) in level.targets.iter().zip(&stats) {
                 let ch = self
-                    .channel(c)
+                    .channel_on(c, level.range_v)
                     .cloned()
                     .ok_or("an input is not in the plan")?;
                 let corr = self.correction(level.pass, &ch);
@@ -1088,25 +1235,27 @@ impl Session {
                     terms,
                 )?;
                 // The raw value, for the fit.
-                self.raw.push((
-                    ch.channel.clone(),
-                    level.pass,
-                    level.quantity,
-                    reference,
-                    raw,
-                ));
+                self.raw.push(Raw {
+                    channel: ch.channel.clone(),
+                    range_v: ch.range_v,
+                    pass: level.pass,
+                    quantity: level.quantity,
+                    x: reference,
+                    y: raw,
+                });
                 self.put(&ch, level, m);
                 made += 1;
             }
         }
         if is_output {
-            self.raw.push((
-                source.channel.clone(),
-                level.pass,
-                level.quantity,
-                command,
-                reference,
-            ));
+            self.raw.push(Raw {
+                channel: source.channel.clone(),
+                range_v: source.range_v,
+                pass: level.pass,
+                quantity: level.quantity,
+                x: command,
+                y: reference,
+            });
         }
         Ok(made)
     }
@@ -1116,7 +1265,7 @@ impl Session {
             return None;
         }
         let function = level.quantity.function()?;
-        let spec = self.spec_for(&ch.product)?;
+        let spec = self.spec_for(ch)?;
         let line = spec.line(function, ch.range_v, ch.coupling, level.hz)?;
         Some(Tolerance::symmetric(
             line.half_width(level.nominal),
@@ -1162,6 +1311,7 @@ impl Session {
         let tol = self.tolerance(ch, level);
         let same = |p: &Point| {
             p.channel == ch.channel
+                && same_range(p.range_v, ch.range_v)
                 && p.quantity == level.quantity
                 && (p.nominal - level.nominal).abs() < 1e-12
                 && p.hz == level.hz
@@ -1191,13 +1341,15 @@ impl Session {
     }
 
     /// The correction proposed for a channel from its as-found raw values.
-    fn propose(&self, c: &ChannelRef) -> Option<Proposal> {
-        let ch = self.channel(c)?.clone();
+    fn propose(&self, c: &ChannelRef, range_v: f64) -> Option<Proposal> {
+        let ch = self.channel_on(c, range_v)?.clone();
         let raw: Vec<(f64, f64, Quantity)> = self
             .raw
             .iter()
-            .filter(|(r, pass, ..)| r == c && *pass == Pass::AsFound)
-            .map(|(_, _, q, x, y)| (*x, *y, *q))
+            .filter(|r| {
+                &r.channel == c && same_range(r.range_v, range_v) && r.pass == Pass::AsFound
+            })
+            .map(|r| (r.x, r.y, r.quantity))
             .collect();
         let old = self.correction(Pass::AsFound, &ch);
         let coupling = if c.direction == Direction::Input {
@@ -1217,7 +1369,7 @@ impl Session {
         let worst = self
             .points
             .iter()
-            .filter(|p| &p.channel == c)
+            .filter(|p| &p.channel == c && same_range(p.range_v, range_v))
             .filter_map(|p| {
                 p.tolerance
                     .as_ref()
@@ -1302,16 +1454,25 @@ impl Session {
         let corrections = if kind == Kind::Calibration {
             self.new
                 .iter()
+                .chain(self.kept())
                 .map(|c| ChannelCorrection {
                     channel: c.channel.clone(),
                     range_v: c.range_v,
                     coupling: c.coupling,
                     correction: c.correction,
+                    rate_hz: self.input.rate_hz,
+                    gain_per_hz: self
+                        .input
+                        .rate_hz
+                        .and(self.channel_on(&c.channel, c.range_v))
+                        .and_then(|ch| self.spec_for(ch))
+                        .and_then(|s| s.gain_per_hz),
                     replaces: self
                         .old
                         .iter()
                         .find(|o| o.channel == c.channel && (o.range_v - c.range_v).abs() < 1e-9)
-                        .map(|o| o.correction),
+                        .map(|o| o.correction)
+                        .filter(|o| *o != c.correction),
                 })
                 .collect()
         } else {
@@ -1347,7 +1508,10 @@ impl Session {
                 version: "1".into(),
                 software: meta.software,
             },
-            station: meta.station,
+            station: Station {
+                rate_hz: self.input.rate_hz.or(meta.station.rate_hz),
+                ..meta.station
+            },
             references: vec![meta.reference],
             acknowledgment: self.acknowledgment.clone(),
             decision_rule: self.rule,

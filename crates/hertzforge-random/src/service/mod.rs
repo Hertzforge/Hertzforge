@@ -4826,13 +4826,17 @@ fn measured_pipeline_lag(
     if d_rms <= 0.0 || r_rms <= 0.0 {
         return (0, 0.0, 0);
     }
-    let score = |lag: usize| -> f64 {
-        let mut acc = 0.0;
-        for i in 0..w {
-            acc += drive[i] * resp[i + lag];
-        }
-        ((acc / w as f64) / (d_rms * r_rms)).abs()
+    // Every lag's sum at once, by FFT. Summed lag by lag it is 1e8 multiplies, about a tenth
+    // of a second in which nothing feeds the output: all the drive a USB module has queued.
+    let Ok(sums) = hertzforge_dsp::xcorr::xcorr(
+        &drive[..w],
+        &resp[..w + max_lag],
+        hertzforge_dsp::xcorr::XcorrNorm::Raw,
+    ) else {
+        return (0, 0.0, 0);
     };
+    let score =
+        |lag: usize| -> f64 { ((sums.values[w - 1 + lag] / w as f64) / (d_rms * r_rms)).abs() };
     let mut best = (0usize, 0.0f64);
     let mut lag = 0usize;
     while lag < max_lag {
@@ -4932,6 +4936,31 @@ mod pipeline_lag_tests {
         assert_eq!(found(5000).0, lag);
         assert_eq!(found(0).0, 0);
         assert!(found(0).2 <= fs as usize);
+    }
+
+    /// The peak is the direct sum's, at the lag it is at, at a USB module's top rate.
+    #[test]
+    fn the_peak_found_is_the_direct_sums() {
+        // White noise, so every lag is looked at: 75,200 of them, on 1,329 samples each.
+        let (fs, lag, w) = (51_200.0, 17_443, 1_329);
+        let mut seed = 11u64;
+        let mut noise = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5
+        };
+        let x: Vec<f64> = (0..200_000).map(|_| noise()).collect();
+        let y: Vec<f64> = (0..x.len())
+            .map(|k| 0.5 * noise() - if k < lag { 0.0 } else { x[k - lag] })
+            .collect();
+        let t = std::time::Instant::now();
+        let (l, peak, _) = measured_pipeline_lag(&x, &y, fs, fs / 2.0, 16_384, 24_000, false);
+        println!("found in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        assert_eq!(l, lag);
+        let rms = |v: &[f64]| (v.iter().map(|a| a * a).sum::<f64>() / v.len() as f64).sqrt();
+        let (x, y) = (&x[16_384..], &y[16_384..]);
+        let direct = (0..w).map(|i| x[i] * y[i + lag]).sum::<f64>() / w as f64;
+        let direct = (direct / (rms(&x[..w]) * rms(y))).abs();
+        assert!((peak - direct).abs() < 1e-9, "{peak} against {direct}");
     }
 }
 

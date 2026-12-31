@@ -30,7 +30,7 @@
 
 use crate::control_thread;
 use crate::link::{put_back, reach, Link, Stream};
-use crate::output::{Driven, Output, ABORT_TAPER_MS};
+use crate::output::{Driven, Output};
 use crate::pace::Pace;
 use crate::plan::{plan_from_table, plan_outputs, LanXiInput, LanXiOutput};
 use crate::set::{wait_for, Member, NotYet, Sync};
@@ -1266,7 +1266,7 @@ impl Backend for LanXiBackend {
 
     /// The lookahead is a quarter of a second or more, and waits here and on the module.
     fn reserve_frames(&self) -> usize {
-        (f64::from(self.rate) * ABORT_TAPER_MS / 1000.0).ceil() as usize
+        crate::reserve_frames(f64::from(self.rate))
     }
 
     fn output_step_v(&self) -> Option<f64> {

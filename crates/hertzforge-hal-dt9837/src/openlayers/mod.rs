@@ -25,13 +25,18 @@
 //!   (`OL_WRP_MULTIPLE` and `OL_WRP_SINGLE` repeat a buffer, which would replay
 //!   old drive). A ready queue that runs dry stops the D/A; that is reported
 //!   as an underrun, and the backend's ring ends the run on it.
+//!   A module takes [`CARD_HOLDS`] samples as it starts, so that much silence is
+//!   queued ahead of the drive.
 //! - **Start.** The input runs alone from arm, for the IEPE settle. When the
 //!   output starts, the input is stopped, its buffers are returned, and both
 //!   are started from one simultaneous-start list. `olDaStart` is never called
 //!   on a subsystem on a list. The clock key records this start method
 //!   ([`crate::clock::START_SIMULTANEOUS_LIST`]); no shared clock is claimed.
-//! - **Stop.** `olDaStop`, then the output is switched to single-value data
-//!   flow and 0 V is written, and its buffers are released.
+//! - **Stop.** A stopped D/A holds the last value it played, so zeros are
+//!   queued until the last of the drive has left the module, and `olDaStop`
+//!   ends the scan on them. An output that stopped under the binding is
+//!   brought down by a scan of zeros. No single value is ever written: on the
+//!   other binding that write, after a scan, put a 10 V pulse on the output.
 //!
 //! # Notification: polling
 //!
@@ -44,13 +49,10 @@
 //! stopped with its ready queue empty; a removed module surfaces as a call
 //! failing with a link-lost code ([`is_link_lost`]).
 //!
-//! Polling a windowless program is NOT confirmed to work on the DT9837A. The
-//! documented fallback, not built: a message-only window on its own thread,
-//! registered with `olDaSetWndHandle`, its procedure turning `BUFFER_DONE`,
-//! `OVERRUN_ERROR`, `UNDERRUN_ERROR`, `QUEUE_STOPPED` and `DEVICE_REMOVAL` into
-//! a flag the keeper thread acts on by calling the same [`Core::service`]. If
-//! on the bench the queues do not move, or removal returns no error code from
-//! the polled calls, that fallback is required.
+//! Polling moves both queues on a DT9837A from a program with no window. That a
+//! removed module answers the polled calls with a link-lost code is not
+//! confirmed; the documented alternative is a message-only window registered
+//! with `olDaSetWndHandle`.
 //!
 //! # Sample format
 //!
@@ -72,7 +74,6 @@ use crate::driver::{
     Coupling, DeviceDescriptor, DtDriver, InputRange, InputScanSpec, InputSetup, OutputFrontier,
     ScanBuffer, ScanState,
 };
-use crate::emulator::OUTPUT_FIFO_SAMPLES;
 use crate::error::DtError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -106,7 +107,6 @@ pub(crate) const OL_ENC_2SCOMP: u32 = 201;
 pub(crate) const OL_TRG_SOFT: u32 = 300;
 pub(crate) const OL_CLK_INTERNAL: u32 = 400;
 pub(crate) const OL_DF_CONTINUOUS: u32 = 800;
-pub(crate) const OL_DF_SINGLEVALUE: u32 = 801;
 pub(crate) const OL_WRP_NONE: u32 = 1000;
 pub(crate) const OL_QUE_READY: u32 = 1100;
 pub(crate) const OL_QUE_DONE: u32 = 1101;
@@ -127,6 +127,7 @@ pub(crate) const OLSSC_SUP_INTERNAL_EXCITATION_CURRENT_SOURCE: u32 = 106;
 pub(crate) const OLSSC_SUP_IEPE: u32 = 148;
 /// Error codes the binding acts on.
 pub(crate) const OLBADDEVHANDLE: Ecode = 39;
+pub(crate) const OLNOTRUNNING: Ecode = 28;
 pub(crate) const OLBADSSHANDLE: Ecode = 40;
 pub(crate) const OLADOVRRN: Ecode = 61;
 pub(crate) const OLDAUNDRRN: Ecode = 63;
@@ -139,14 +140,28 @@ pub const READBACK_CHANNEL: u32 = 7;
 pub const IEPE_CURRENT_A: f64 = 0.004;
 /// Output buffers in the pool.
 pub const OUT_BUFFERS: usize = 16;
+/// Output samples the module holds beyond the queued buffers, at every rate from 10 to
+/// 51.2 kHz: what a DT9837A took at each start, and stayed ahead by.
+pub const CARD_HOLDS: usize = 4096;
+/// Added to the bound stated for an emergency stop, so that none timed was longer: read back
+/// through the input, 40 of them came up to 1,600 samples past the rest of the sum.
+pub const ABORT_MARGIN: usize = 2048;
 /// The keeper thread's poll period.
 pub const KEEPER_POLL: Duration = Duration::from_millis(2);
 /// Seconds of input the A/D's buffer pool holds.
 pub const IN_POOL_S: f64 = 0.5;
+/// The shortest input buffer, seconds. The SDK gives back one buffer every 15.6 ms at most,
+/// however short it is: with shorter ones the input falls behind the module.
+pub const IN_BUFFER_S: f64 = 0.020;
+/// How late the SDK may give back a full input buffer: 31 ms was the most over blocks of 20 to
+/// 80 ms on a module, and this is past it.
+pub const INPUT_LATE_BY: Duration = Duration::from_millis(50);
 /// The fewest input buffers (the SDK's manual asks for at least three).
 pub const MIN_IN_BUFFERS: usize = 4;
 const MAX_IN_BUFFERS: usize = 512;
 const STOP_WAIT_EXTRA: Duration = Duration::from_millis(50);
+/// Past the time the module's own samples take to play.
+const EMPTY_EXTRA: Duration = Duration::from_millis(20);
 
 /// True for the codes taken to mean the module is gone. The SDK has no
 /// dedicated "device removed" code (removal is a window message); a handle the
@@ -163,9 +178,9 @@ pub fn out_buffer_samples(rate_hz: f64) -> usize {
 }
 
 /// Samples the binding holds ahead of the output pin at `rate_hz`: the pool on
-/// the D/A's queues plus the module's FIFO.
+/// the D/A's queues plus what the module holds itself.
 pub fn output_lead_frames(rate_hz: f64) -> usize {
-    OUT_BUFFERS * out_buffer_samples(rate_hz) + OUTPUT_FIFO_SAMPLES
+    OUT_BUFFERS * out_buffer_samples(rate_hz) + CARD_HOLDS
 }
 
 /// What the binding needs from the SDK: exactly the calls it makes. The loaded
@@ -210,7 +225,6 @@ pub(crate) trait OlApi: Send {
     /// The next buffer off the done queue, or `None` when it is empty.
     fn get_buffer(&self, ss: Hdass) -> Result<Option<Hbuf>, Ecode>;
     fn queue_size(&self, ss: Hdass, queue: u32) -> Result<u32, Ecode>;
-    fn put_single_value(&self, ss: Hdass, code: i32, chan: u32, gain: f64) -> Result<(), Ecode>;
     fn ss_list(&self) -> Result<HssList, Ecode>;
     fn put_on_ss_list(&self, list: HssList, ss: Hdass) -> Result<(), Ecode>;
     fn ss_prestart(&self, list: HssList) -> Result<(), Ecode>;
@@ -342,6 +356,9 @@ struct InScan {
     /// The A/D's clock, Hz.
     rate_hz: f64,
     total: u64,
+    /// Frames still to drop: those taken while the output's silent lead-in plays, so that
+    /// the first frame kept is the one the first frame of drive plays in.
+    skip: usize,
     running: bool,
     error: Option<DtError>,
 }
@@ -363,8 +380,21 @@ struct OutScan {
     total: u64,
     running: bool,
     error: Option<DtError>,
+    /// One past the last sample handed over that was not 0 V; 0 when all were.
+    drive_end: u64,
+    /// Buffers of silence queued ahead of the first drive, each freed once played.
+    lead_in: Vec<Hbuf>,
+    /// Stopping: every further buffer is zeros, whatever the ring holds.
+    closing: bool,
     /// The loop's write frontier, when the backend handed one over.
     frontier: Option<Arc<OutputFrontier>>,
+}
+
+impl OutScan {
+    /// Every buffer the scan holds.
+    fn buffers(&self) -> Vec<Hbuf> {
+        self.pool.iter().chain(&self.lead_in).copied().collect()
+    }
 }
 
 /// The open module.
@@ -386,6 +416,11 @@ pub(crate) struct Core {
     raw: Vec<u8>,
     /// The frontier for the next output scan.
     frontier: Option<Arc<OutputFrontier>>,
+    /// The rate of an output scan that stopped before its drive had played out: the pin holds
+    /// the last value it played.
+    held_hz: Option<f64>,
+    /// The input's count when the last output start restarted it with the output.
+    restarted_at: Option<u64>,
 }
 
 impl Core {
@@ -471,11 +506,16 @@ impl Core {
     }
 
     /// Stop a subsystem in order, abort it if it does not stop within `wait`,
-    /// and move every buffer to its done queue.
-    fn halt(&self, ss: Hdass, wait: Duration, what: &str) -> Result<(), DtError> {
+    /// and move every buffer to its done queue. Whether it was still running.
+    fn halt(&self, ss: Hdass, wait: Duration, what: &str) -> Result<bool, DtError> {
         let api = self.api.as_ref();
-        api.stop(ss)
-            .map_err(|c| self.err(c, &format!("stopping the {what}")))?;
+        let mut ran = true;
+        match api.stop(ss) {
+            // One that stopped by itself says so here.
+            Ok(()) => {}
+            Err(OLNOTRUNNING) => ran = false,
+            Err(c) => return Err(self.err(c, &format!("stopping the {what}"))),
+        }
         let until = Instant::now() + wait;
         while api
             .is_running(ss)
@@ -489,7 +529,8 @@ impl Core {
             std::thread::sleep(Duration::from_millis(1));
         }
         api.flush_buffers(ss)
-            .map_err(|c| self.err(c, &format!("flushing the {what}'s buffers")))
+            .map_err(|c| self.err(c, &format!("flushing the {what}'s buffers")))?;
+        Ok(ran)
     }
 
     /// Take every buffer off the done queue and free the pool.
@@ -521,7 +562,7 @@ impl Core {
             // The driver may still fill these buffers: keep them, and the
             // scan, so the next stop tries again.
             self.dev.as_mut().expect("checked above").input = Some(inp);
-            return r;
+            return r.map(|_| ());
         }
         self.release_pool(ad, &inp.pool);
         if !self
@@ -532,7 +573,7 @@ impl Core {
         {
             self.release_ss();
         }
-        r
+        r.map(|_| ())
     }
 
     fn stop_output(&mut self) -> Result<(), DtError> {
@@ -540,11 +581,14 @@ impl Core {
             return Ok(());
         };
         let da = dev.da;
-        let Some(out) = dev.output.take() else {
+        if dev.output.is_none() {
+            return Ok(());
+        }
+        let at_zero = self.play_out();
+        let Some(out) = self.dev.as_mut().and_then(|d| d.output.take()) else {
             return Ok(());
         };
-        // The in-process buffer plays out (the backend's taper has already
-        // brought the drive to zero, and past the frontier the ring is zeros).
+        self.held_hz = (!at_zero).then_some(out.rate_hz);
         let wait = two_buffers(out.buf_samples, out.rate_hz);
         let r = self.halt(da, wait, "D/A");
         if keep_on_failed_stop(&r) {
@@ -552,10 +596,29 @@ impl Core {
             // refilling them from the ring (zeros past the frontier), so the
             // next stop tries again.
             self.dev.as_mut().expect("checked above").output = Some(out);
-            return r;
+            return r.map(|_| ());
         }
-        self.release_pool(da, &out.pool);
-        r
+        self.release_pool(da, &out.buffers());
+        if r? {
+            self.empty_the_card(out.rate_hz);
+        }
+        Ok(())
+    }
+
+    /// Wait for the samples a stopped D/A still holds to play. It reports itself stopped at
+    /// once and plays them all the same; programmed meanwhile, its next start dies.
+    fn empty_the_card(&mut self, rate_hz: f64) {
+        let held = Duration::from_secs_f64(CARD_HOLDS as f64 / rate_hz.max(1.0));
+        self.serve_for(held + EMPTY_EXTRA);
+    }
+
+    /// Let `time` pass with the queues kept moving.
+    fn serve_for(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            let _ = self.service();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Program the A/D for a continuous scan of `list` (channel, gain), with a
@@ -623,11 +686,7 @@ impl Core {
             return Err(DtError::config("the input ring does not hold whole frames"));
         }
         let rate = spec.rate_hz;
-        let buf_frames = if spec.block_frames > 0 {
-            spec.block_frames
-        } else {
-            out_buffer_samples(rate)
-        };
+        let buf_frames = spec.block_frames.max((IN_BUFFER_S * rate).ceil() as usize);
         let count = ((IN_POOL_S * rate / buf_frames as f64).ceil() as usize)
             .clamp(MIN_IN_BUFFERS, MAX_IN_BUFFERS);
         let mut list: Vec<(u32, f64)> = spec
@@ -700,6 +759,7 @@ impl Core {
             buf_frames,
             rate_hz: actual,
             total: 0,
+            skip: 0,
             running: true,
             error: None,
         });
@@ -740,6 +800,9 @@ impl Core {
             total: 0,
             running: false,
             error: None,
+            drive_end: 0,
+            lead_in: Vec::new(),
+            closing: false,
             frontier,
         };
         let programmed = (|| -> Result<f64, DtError> {
@@ -769,6 +832,17 @@ impl Core {
                 out.pool.push(b);
             }
             let mut raw = Vec::new();
+            // The module takes this much the moment it starts. Out of the drive's own
+            // buffers, that empties the queue before the host can refill it.
+            for _ in 0..CARD_HOLDS.div_ceil(n) {
+                let b = api
+                    .alloc_buffer(n as u32, alloc_bytes(out.conv.resolution))
+                    .map_err(|c| e(c, "allocating an output buffer"))?;
+                out.lead_in.push(b);
+                fill_with(api, b, &out.conv, n, &mut raw, |_| 0.0)?;
+                api.put_buffer(da, b)
+                    .map_err(|c| e(c, "queueing an output buffer"))?;
+            }
             for k in 0..OUT_BUFFERS {
                 let b = out.pool[k];
                 if fill_from_ring(api, b, &mut out, &mut raw)? > 0 {
@@ -785,11 +859,13 @@ impl Core {
             Ok(hz) => hz,
             Err(why) => {
                 let _ = api.flush_buffers(da);
-                self.release_pool(da, &out.pool);
+                self.release_pool(da, &out.buffers());
                 return Err(why);
             }
         };
-        let input_runs = self.dev()?.input.as_ref().is_some_and(|i| i.running);
+        let input = self.dev()?.input.as_ref().filter(|i| i.running);
+        let restarts_at = input.map(|i| i.total);
+        let input_runs = restarts_at.is_some();
         let started = if input_runs {
             self.start_together(ad, da)
         } else {
@@ -799,12 +875,18 @@ impl Core {
             let api = self.api.as_ref();
             let _ = api.abort(da);
             let _ = api.flush_buffers(da);
-            self.release_pool(da, &out.pool);
+            self.release_pool(da, &out.buffers());
             return Err(why);
         }
+        self.restarted_at = restarts_at;
         out.running = true;
         out.rate_hz = actual;
-        self.dev.as_mut().expect("checked above").output = Some(out);
+        let lead_in = out.lead_in.len() * n;
+        let dev = self.dev.as_mut().expect("checked above");
+        dev.output = Some(out);
+        if let Some(inp) = dev.input.as_mut().filter(|_| input_runs) {
+            inp.skip = lead_in;
+        }
         Ok(actual)
     }
 
@@ -864,19 +946,78 @@ impl Core {
         r
     }
 
-    fn write_value(&mut self, volts: f64) -> Result<(), DtError> {
+    /// Wait until the silent lead-in has played and the input counts again: a count that
+    /// stands still that long is otherwise a module that is gone.
+    fn play_lead_in(&mut self) {
+        let left = |c: &Core| c.dev.as_ref()?.input.as_ref().map(|i| (i.skip, i.rate_hz));
+        let Some((frames, hz)) = left(self) else {
+            return;
+        };
+        let until = Instant::now() + two_buffers(frames, hz);
+        while left(self).is_some_and(|(n, _)| n > 0) && Instant::now() < until {
+            if self.service().is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Bring a stopped output to 0 V. A scan that played its drive out ended there. One that
+    /// stopped under the binding left the pin at the last sample it played, and a scan of
+    /// zeros takes it down.
+    fn rest_output(&mut self) -> Result<(), DtError> {
         self.stop_output()?;
-        let api = self.api.as_ref();
-        let da = self.dev()?.da;
-        let e = |c: Ecode, what: &str| self.err(c, what);
-        api.set_data_flow(da, OL_DF_SINGLEVALUE)
-            .map_err(|c| e(c, "switching the D/A to single values"))?;
-        api.config(da).map_err(|c| e(c, "configuring the D/A"))?;
-        let conv = Conv::read(api, da).map_err(|c| e(c, "reading the D/A's range"))?;
-        conv.check("D/A")?;
-        let code = conv.volts_to_code(volts.clamp(-10.0, 10.0), 1.0);
-        api.put_single_value(da, code as i32, 0, 1.0)
-            .map_err(|c| e(c, "writing the output"))
+        let Some(rate) = self.held_hz else {
+            return Ok(());
+        };
+        self.start_output(rate, &ScanBuffer::zeros(out_buffer_samples(rate)))?;
+        // The module takes the first of the zeros, and plays what it holds once stopped.
+        self.serve_for(STOP_WAIT_EXTRA);
+        let died = self
+            .dev()?
+            .output
+            .as_ref()
+            .and_then(|o| o.error.clone())
+            .map_or(Ok(()), Err);
+        self.stop_output()?;
+        if died.is_err() {
+            self.held_hz = Some(rate);
+        }
+        died
+    }
+
+    /// Play zeros until the last sample of drive has left the module: a stopped D/A holds the
+    /// last value it played. False when it did not get there.
+    fn play_out(&mut self) -> bool {
+        let Some(out) = self.dev.as_mut().and_then(|d| d.output.as_mut()) else {
+            return true;
+        };
+        out.closing = true;
+        // One the binding gave up on may be playing still: the poll says.
+        out.running = true;
+        let lead = output_lead_frames(out.rate_hz) as u64;
+        let until = Instant::now()
+            + Duration::from_secs_f64(lead as f64 / out.rate_hz.max(1.0))
+            + two_buffers(out.buf_samples, out.rate_hz);
+        loop {
+            let polled = self.service();
+            let Some(out) = self.dev.as_ref().and_then(|d| d.output.as_ref()) else {
+                return true;
+            };
+            if out.drive_end == 0 || out.total >= out.drive_end + lead {
+                return true;
+            }
+            if polled.is_err() || Instant::now() >= until {
+                return false;
+            }
+            if !out.running {
+                // Run dry, it played all it was handed.
+                let da = self.dev.as_ref().map(|d| d.da);
+                let left = da.map(|da| self.api.queue_size(da, OL_QUE_READY));
+                return left == Some(Ok(0)) && out.drive_end < out.total;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn probe(&mut self, rate_hz: f64, with_output: bool) -> Result<(f64, Option<f64>), DtError> {
@@ -985,8 +1126,11 @@ fn drain_input(
         api.read_samples(b, valid, width, raw)
             .map_err(|c| ol(api, c, what))?;
         let w = width as usize;
-        for f in 0..valid as usize / list {
-            let base = inp.total + (f * inp.cols) as u64;
+        let frames = valid as usize / list;
+        let dropped = inp.skip.min(frames);
+        inp.skip -= dropped;
+        for f in dropped..frames {
+            let base = inp.total + ((f - dropped) * inp.cols) as u64;
             let at = |k: usize| &raw[(f * list + k) * w..(f * list + k + 1) * w];
             for (k, gain) in inp.gains.iter().enumerate() {
                 let v = inp.conv.code_to_volts(decode(at(k)), *gain);
@@ -1001,7 +1145,7 @@ fn drain_input(
                 inp.ring.set(((base + analog as u64) % len) as usize, v);
             }
         }
-        inp.total += (valid as usize / list * inp.cols) as u64;
+        inp.total += ((frames - dropped) * inp.cols) as u64;
         api.put_buffer(ad, b)
             .map_err(|c| ol(api, c, "returning an input buffer"))?;
     }
@@ -1010,7 +1154,7 @@ fn drain_input(
 
 /// A stop that failed while the module is still there leaves its scan (and
 /// buffers) in place for the next try; a module that is gone frees them.
-fn keep_on_failed_stop(r: &Result<(), DtError>) -> bool {
+fn keep_on_failed_stop<T>(r: &Result<T, DtError>) -> bool {
     matches!(r, Err(e) if !matches!(e, DtError::Disconnected(_)))
 }
 
@@ -1025,29 +1169,57 @@ fn fill_from_ring(
     out: &mut OutScan,
     raw: &mut Vec<u8>,
 ) -> Result<u64, DtError> {
-    let what = "filling an output buffer";
-    let width = api.data_width(b).map_err(|c| ol(api, c, what))?;
-    check_width(width, out.conv.resolution, &out.conv)?;
     // Read the frontier before the slots: a slot below it is written.
     let unwritten = match &out.frontier {
-        Some(f) if !f.closing() => {
+        Some(f) if !out.closing && !f.closing() => {
             let end = out.total + out.buf_samples as u64;
             end.saturating_sub(f.written().max(out.total))
         }
         _ => 0,
     };
     let len = out.ring.len() as u64;
+    let (from, closing) = (out.total, out.closing);
+    let ring = &out.ring;
+    let last = fill_with(api, b, &out.conv, out.buf_samples, raw, |k| {
+        if closing {
+            0.0
+        } else {
+            ring.get(((from + k) % len) as usize)
+        }
+    })?;
+    if let Some(k) = last {
+        out.drive_end = from + k + 1;
+    }
+    out.total += out.buf_samples as u64;
+    Ok(unwritten)
+}
+
+/// Fill an output buffer with `n` samples of `volts`. The last of them that is not 0 V.
+fn fill_with(
+    api: &dyn OlApi,
+    b: Hbuf,
+    conv: &Conv,
+    n: usize,
+    raw: &mut Vec<u8>,
+    volts: impl Fn(u64) -> f64,
+) -> Result<Option<u64>, DtError> {
+    let what = "filling an output buffer";
+    let width = api.data_width(b).map_err(|c| ol(api, c, what))?;
+    check_width(width, conv.resolution, conv)?;
+    let zero = conv.volts_to_code(0.0, 1.0);
+    let mut last = None;
     raw.clear();
-    for k in 0..out.buf_samples as u64 {
-        let v = out.ring.get(((out.total + k) % len) as usize);
-        let code = out.conv.volts_to_code(v, 1.0);
+    for k in 0..n as u64 {
+        let code = conv.volts_to_code(volts(k), 1.0);
+        if code != zero {
+            last = Some(k);
+        }
         raw.extend_from_slice(&code.to_le_bytes()[..width as usize]);
     }
     api.write_samples(b, raw).map_err(|c| ol(api, c, what))?;
-    api.set_valid_samples(b, out.buf_samples as u32)
+    api.set_valid_samples(b, n as u32)
         .map_err(|c| ol(api, c, what))?;
-    out.total += out.buf_samples as u64;
-    Ok(unwritten)
+    Ok(last)
 }
 
 /// Refill every buffer the D/A has finished and queue it again.
@@ -1066,6 +1238,11 @@ fn refill_output(
         let Some(b) = api.get_buffer(da).map_err(|c| ol(api, c, what))? else {
             break;
         };
+        if let Some(k) = out.lead_in.iter().position(|x| *x == b) {
+            out.lead_in.swap_remove(k);
+            let _ = api.free_buffer(b);
+            continue;
+        }
         unwritten += fill_from_ring(api, b, out, raw)?;
         api.put_buffer(da, b)
             .map_err(|c| ol(api, c, "queueing an output buffer"))?;
@@ -1098,6 +1275,8 @@ impl Keeper {
         let handle = std::thread::Builder::new()
             .name("dt9837-openlayers-poll".into())
             .spawn(move || {
+                // Refused, the reading thread is too, and says so.
+                let _ = crate::control_thread::raise();
                 while !flag.load(Ordering::Acquire) {
                     std::thread::sleep(KEEPER_POLL);
                     let mut c = core.lock().unwrap_or_else(|p| p.into_inner());
@@ -1144,6 +1323,8 @@ impl OlDriver {
                 notes: Vec::new(),
                 raw: Vec::new(),
                 frontier: None,
+                held_hz: None,
+                restarted_at: None,
             })),
             keeper: None,
             keep,
@@ -1190,6 +1371,11 @@ pub(crate) fn native_driver() -> Result<Box<dyn DtDriver>, DtError> {
     Ok(Box::new(OlDriver::new(Box::new(api::OlLib::load()?), true)))
 }
 
+/// The board's product, as this backend names it. The SDK's 7.8.9 driver writes "DT9837-A".
+fn product_of(api: &dyn OlApi, name: &str) -> Result<String, Ecode> {
+    Ok(api.board_model(name)?.trim().replace('-', ""))
+}
+
 impl DtDriver for OlDriver {
     fn list_devices(&mut self) -> Result<Vec<DeviceDescriptor>, DtError> {
         let c = self.core();
@@ -1201,9 +1387,7 @@ impl DtDriver for OlDriver {
         names
             .into_iter()
             .map(|name| {
-                let product = c
-                    .api
-                    .board_model(&name)
+                let product = product_of(c.api.as_ref(), &name)
                     .map_err(|code| c.err(code, &format!("reading board {name:?}'s model")))?;
                 Ok(DeviceDescriptor {
                     id: format!("{OL_PREFIX}{name}"),
@@ -1231,10 +1415,9 @@ impl DtDriver for OlDriver {
                     "no DT9837A found with id {id:?}"
                 )));
             }
-            let model = api
-                .board_model(&name)
+            let model = product_of(api, &name)
                 .map_err(|code| c.err(code, &format!("reading board {name:?}'s model")))?;
-            if model.trim() != crate::PRODUCT {
+            if model != crate::PRODUCT {
                 return Err(DtError::config(format!(
                     "board {name:?} is a {model}; this binding drives the {} only",
                     crate::PRODUCT
@@ -1353,7 +1536,16 @@ impl DtDriver for OlDriver {
     }
 
     fn start_output_scan(&mut self, rate_hz: f64, ring: &ScanBuffer) -> Result<f64, DtError> {
-        self.core().start_output(rate_hz, ring)
+        let mut c = self.core();
+        let rate = c.start_output(rate_hz, ring)?;
+        if self.keep {
+            c.play_lead_in();
+        }
+        Ok(rate)
+    }
+
+    fn input_restarted_at(&mut self) -> Result<Option<u64>, DtError> {
+        Ok(self.core().restarted_at)
     }
 
     fn output_status(&mut self) -> Result<ScanState, DtError> {
@@ -1365,11 +1557,31 @@ impl DtDriver for OlDriver {
     }
 
     fn write_output_value(&mut self, volts: f64) -> Result<(), DtError> {
-        self.core().write_value(volts)
+        if volts != 0.0 {
+            return Err(DtError::config(
+                "this binding puts only 0 V on a stopped output",
+            ));
+        }
+        self.core().rest_output()
     }
 
     fn output_lead_frames(&self, rate_hz: f64) -> usize {
         output_lead_frames(rate_hz)
+    }
+
+    /// On Windows, the worst of 5 to 8 stops at each rate, command to the last of the tone in
+    /// the readback, which reads late by up to an input buffer: 829 ms at 10 kHz, 667 at 12.8,
+    /// 438 at 25.6, 352 at 46.875 and 326 at 51.2. The backend's bound is past each.
+    fn abort_timed_hz(&self) -> Option<(f64, f64)> {
+        cfg!(windows).then_some((10_000.0, 51_200.0))
+    }
+
+    fn input_late_by(&self) -> Duration {
+        INPUT_LATE_BY
+    }
+
+    fn abort_margin_frames(&self) -> usize {
+        ABORT_MARGIN
     }
 
     fn close(&mut self) {

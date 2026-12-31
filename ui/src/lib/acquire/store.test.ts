@@ -243,27 +243,13 @@ describe('station and channel table', () => {
 		client.close();
 	});
 
-	it('asks once before using a physical DT9837A, and sends the acknowledgment only after it is confirmed', async () => {
+	it('uses a physical DT9837A without asking', async () => {
 		const { acq, client } = await controller({ dt9837Card: true });
 		acq.chooseStation('dt9837');
 		expect(acq.stationDraft.devices).toEqual(['DT9837A-1']);
-		expect(await acq.useStation()).toBe(false);
-		expect(acq.experimentalAsk).toBe('DT9837A-1');
-		expect(acq.selected?.kind).toBe('sim');
-		acq.cancelExperimental();
-		expect(acq.experimentalAsk).toBeNull();
-		expect(acq.selected?.kind).toBe('sim');
-
-		expect(await acq.useStation()).toBe(false);
-		expect(await acq.confirmExperimental()).toBe(true);
-		expect(acq.selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_real', source: 'HARDWARE', acknowledged_experimental: true });
-
-		// confirmed once in this window: selecting it again does not ask
-		acq.chooseStation('sim');
-		expect(await acq.useStation()).toBe(true);
-		acq.chooseStation('dt9837');
 		expect(await acq.useStation()).toBe(true);
 		expect(acq.experimentalAsk).toBeNull();
+		expect(acq.selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_real', source: 'HARDWARE', experimental: false });
 		client.close();
 	});
 
@@ -275,10 +261,23 @@ describe('station and channel table', () => {
 		expect(acq.stationDraft).toMatchObject({ kind: 'lanxi', devices: ['192.168.1.20'] });
 		expect(await acq.useStation()).toBe(false);
 		expect(acq.experimentalAsk).toBe('192.168.1.20');
+		expect(acq.selected?.kind).toBe('sim');
+		acq.cancelExperimental();
+		expect(acq.experimentalAsk).toBeNull();
+		expect(acq.selected?.kind).toBe('sim');
+
+		expect(await acq.useStation()).toBe(false);
 		expect(await acq.confirmExperimental()).toBe(true);
 		expect(acq.selected).toMatchObject({ kind: 'lanxi', class: 'lanxi_real', acknowledged_experimental: true });
 		expect(acq.stationRates).toEqual([131072, 65536, 32768, 16384, 8192, 4096]);
 		expect(acq.rows[0].physical).toEqual({ device: '192.168.1.20', channel: '192.168.1.20/ai1' });
+
+		// confirmed once in this window: selecting it again does not ask
+		acq.chooseStation('sim');
+		expect(await acq.useStation()).toBe(true);
+		acq.chooseStation('lanxi');
+		expect(await acq.useStation()).toBe(true);
+		expect(acq.experimentalAsk).toBeNull();
 		client.close();
 	});
 

@@ -593,7 +593,7 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
 		case 'dt9837_emulated':
 			return { text: 'DT9837A emulator', sim: true };
 		case 'dt9837_real':
-			return { text: 'DT9837A hardware, experimental', sim: false };
+			return { text: 'DT9837A hardware', sim: false };
 		case 'lanxi_emulated':
 			return { text: 'LAN-XI emulator', sim: true };
 		case 'lanxi_real':

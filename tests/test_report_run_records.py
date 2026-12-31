@@ -637,7 +637,7 @@ OUTCOME = {
              "24 points in the controller's settle window, not judged"),
     'mixed': 'floor: 12 of 12 lines within the alarm limits -3/+3 dB, worst +0.81 dB at 128 Hz',
     'classical_shock': ('control channel 1: 1 of 1 pulse within its tolerance, worst '
-                        'pulse 2 with 0.4% error'),
+                        'pulse 2 with 0.39% error'),
     'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',
     'twr': (('control channel 1: 1 of 1 play within the 5.5% rms gate, worst play 3 with '
              '5.03% rms error'),

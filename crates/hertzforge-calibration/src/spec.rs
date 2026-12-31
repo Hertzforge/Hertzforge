@@ -158,6 +158,10 @@ pub struct Spec {
     /// Each input's impedance, for planning how many inputs one drive feeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_impedance_ohm: Option<f64>,
+    /// How each channel's gain changes with the sample rate, per Hz, for a device whose
+    /// gain is not the same at every rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_per_hz: Option<f64>,
     /// Each output's rated current, for the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_current_a: Option<f64>,
@@ -231,6 +235,11 @@ impl Spec {
                 }
             }
         }
+        if self.gain_per_hz.is_some_and(|k| !k.is_finite()) {
+            return Err(format!(
+                "specification {who:?}: gain_per_hz must be a number"
+            ));
+        }
         Ok(())
     }
 
@@ -286,6 +295,8 @@ pub fn built_in() -> Vec<Spec> {
     [
         include_str!("../specs/ni-9263.json"),
         include_str!("../specs/ni-9234.json"),
+        include_str!("../specs/dt9837a-output.json"),
+        include_str!("../specs/dt9837a-input.json"),
     ]
     .iter()
     .map(|t| Spec::from_json(t).expect("a built-in specification is valid"))
@@ -320,6 +331,7 @@ mod tests {
             lines,
             matching: None,
             input_impedance_ohm: None,
+            gain_per_hz: None,
             output_current_a: None,
         }
     }
@@ -384,8 +396,11 @@ mod tests {
     #[test]
     fn the_built_in_specifications_load() {
         let b = built_in();
-        assert_eq!(b.len(), 2);
-        assert!(b.iter().any(|s| s.role == Role::Output));
-        assert!(b.iter().any(|s| s.role == Role::Input));
+        for model in ["NI 9263", "DT9837A"] {
+            assert!(b.iter().any(|s| s.model == model && s.role == Role::Output));
+        }
+        for model in ["NI 9234", "DT9837A"] {
+            assert!(b.iter().any(|s| s.model == model && s.role == Role::Input));
+        }
     }
 }

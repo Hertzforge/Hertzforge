@@ -261,7 +261,7 @@ export class AcquireState {
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
 	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS }, ptp: PTP_DEFAULT });
 	scanning = $state(false);
-	/** A physical DT9837A or LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
+	/** A physical LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
 	experimentalAsk = $state<string | null>(null);
 	/** The devices the operator has confirmed as experimental in this window: asked once each. */
 	private experimentalConfirmed = new Set<string>();
@@ -1106,7 +1106,7 @@ export class AcquireState {
 	}
 
 	/**
-	 * Select the drafted station. A physical DT9837A or LAN-XI module is an experimental station: the first time
+	 * Select the drafted station. A physical LAN-XI module is an experimental station: the first time
 	 * one is used in this window the operator is asked to confirm it (`experimentalAsk`), and the
 	 * selection is sent with the acknowledgment only after `confirmExperimental`.
 	 */

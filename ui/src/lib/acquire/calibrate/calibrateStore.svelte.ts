@@ -12,6 +12,7 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import {
 	CALIBRATE_TOPICS,
 	isCalibrateRun,
+	type CalibrateChoices,
 	type CalibrateMode,
 	type CalibratePlanResult,
 	type CalibrateRecords,
@@ -95,6 +96,8 @@ export class CalibrateStore {
 	status = $state.raw<CalibrateState | null>(null);
 	plan = $state.raw<CalibratePlanResult | null>(null);
 	records = $state.raw<CalibrateRecords | null>(null);
+	/** The meters and outputs to choose from, or null before the first scan. */
+	choices = $state.raw<CalibrateChoices | null>(null);
 	busy = $state<string | null>(null);
 	refusal = $state.raw<Refusal | null>(null);
 	syncError = $state<string | null>(null);
@@ -166,6 +169,20 @@ export class CalibrateStore {
 	private take(s: CalibrateState | null): boolean {
 		if (s === null) return false;
 		this.status = s;
+		return true;
+	}
+
+	/** Look for the meters and outputs, and drop a kept choice that is no longer there. */
+	async scan(): Promise<boolean> {
+		const c = await this.act<CalibrateChoices>('Scan', 'calibrate.choices');
+		if (!c || !Array.isArray(c.meters)) return false;
+		this.choices = c;
+		if (!c.meters.some((m) => m.name === this.draft.meter)) {
+			const only = !c.bench_meter && c.meters.length === 1 ? c.meters[0].name : '';
+			this.draft.meter = only;
+		}
+		// The first output is the blank choice.
+		if (!c.outputs.slice(1).includes(this.draft.source)) this.draft.source = '';
 		return true;
 	}
 

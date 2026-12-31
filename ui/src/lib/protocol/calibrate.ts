@@ -24,6 +24,18 @@ export interface CalibrateSetup {
 	warm_up_min?: number | null;
 }
 
+/** What a calibration can name, from a scan that opens nothing (`calibrate.choices`). */
+export interface CalibrateChoices {
+	/** The reference meters of the station's instrument list. `connected` is null for one not on USB. */
+	meters: { name: string; title: string | null; connected: boolean | null }[];
+	/** Instruments found on USB that the instrument list does not have. */
+	not_listed: { title: string; usb: string }[];
+	/** The selected station's outputs, `device/channel`. */
+	outputs: string[];
+	/** The simulator's own meter answers when none is named. */
+	bench_meter: boolean;
+}
+
 export interface ChannelRef {
 	device_id: string;
 	channel: string;
@@ -38,7 +50,7 @@ export interface CalibrateStationChannel {
 }
 
 export interface CalibrateStation {
-	kind: 'sim' | 'ni';
+	kind: 'sim' | 'ni' | 'dt9837';
 	devices: { device_id: string; product: string; serial: string }[];
 	outputs: CalibrateStationChannel[];
 	inputs: CalibrateStationChannel[];

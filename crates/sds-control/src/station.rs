@@ -111,8 +111,8 @@ pub enum Selection {
     Ni {
         devices: Vec<String>,
     },
-    /// One DT9837A, and whether the operator acknowledged that a physical card is
-    /// an experimental station (`acknowledge_experimental` at select).
+    /// One DT9837A, and whether the operator acknowledged an experimental station
+    /// (`acknowledge_experimental` at select).
     Dt9837 {
         device: String,
         acknowledged: bool,
@@ -602,8 +602,7 @@ impl Stations {
         Ok(())
     }
 
-    /// Select a DT9837A, checked against `scan` (fresh) and the hardware lock. A
-    /// physical card is experimental and needs `acknowledged`; the emulator does not.
+    /// Select a DT9837A, checked against `scan` (fresh) and the hardware lock.
     pub fn select_dt9837(
         &mut self,
         device: String,
@@ -789,8 +788,7 @@ impl Stations {
         let mut m = Map::new();
         m.insert("kind".into(), Value::from("dt9837"));
         m.insert("title".into(), Value::from("DT9837A"));
-        // The kind's physical class is experimental; each device says whether it is.
-        m.insert("experimental".into(), Value::from(true));
+        m.insert("experimental".into(), Value::from(false));
         match &self.last_dt9837 {
             None => {
                 m.insert("available".into(), Value::from(false));

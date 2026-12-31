@@ -43,8 +43,8 @@ open project, as on every test screen.
 ## Channels and DOFs
 
 The station is set for every test type in the Configure view, opened from **Configure** at the
-upper right of Acquire & Control. A Modal Test runs on the simulator or the NI hardware, and by
-hammer on two experimental stations: a DT9837A, and LAN-XI modules, which a release refuses to use
+upper right of Acquire & Control. A Modal Test runs on the simulator, the NI hardware or a DT9837A, and by
+hammer on an experimental station: LAN-XI modules, which a release refuses to use
 ([lanxi.md](lanxi.md)). The channel table is shared with the other test types. Each measured row needs a DOF: a node number and a direction, such as `3` and
 `Z+`. The **DOFs** section shows the table's input rows with their node, direction and role, and
 edits them in the table itself; there is no separate list of DOFs. Each row is one of:

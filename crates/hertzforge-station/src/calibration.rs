@@ -156,6 +156,12 @@ pub struct InForce {
     pub coupling: Option<Coupling>,
     pub gain: f64,
     pub offset_v: f64,
+    /// The sample rate the correction was measured at, Hz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_hz: Option<f64>,
+    /// How the gain changes with the sample rate, per Hz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain_per_hz: Option<f64>,
 }
 
 /// What a run records of the station's calibration.
@@ -270,6 +276,8 @@ pub fn resolve_at(
                     coupling: c.coupling,
                     gain: c.correction.gain,
                     offset_v: c.correction.offset_v,
+                    rate_hz: c.rate_hz,
+                    gain_per_hz: c.gain_per_hz,
                 })
                 .collect()
         })
@@ -337,7 +345,7 @@ pub struct CorrectionPlan {
 }
 
 impl CorrectionPlan {
-    /// The correction for `channel` at a requested range and coupling: the
+    /// The correction for `channel` at `rate_hz`, a requested range and coupling: the
     /// smallest corrected range that holds the request (the range a device
     /// coerces the request to), with a matching or unstated coupling.
     fn find(
@@ -345,6 +353,7 @@ impl CorrectionPlan {
         channel: &ChannelRef,
         range_v: Option<f64>,
         coupling: Option<Coupling>,
+        rate_hz: f64,
     ) -> Result<Option<Correction>, String> {
         let mut candidates: Vec<&InForce> = self
             .corrections
@@ -367,9 +376,12 @@ impl CorrectionPlan {
             }
             None => {}
         }
-        Ok(candidates.first().map(|c| Correction {
-            gain: c.gain,
-            offset_v: c.offset_v,
+        Ok(candidates.first().map(|c| {
+            Correction {
+                gain: c.gain,
+                offset_v: c.offset_v,
+            }
+            .at_rate(c.rate_hz, c.gain_per_hz, rate_hz)
         }))
     }
 }
@@ -417,7 +429,7 @@ impl CalibratedBackend {
     /// Maps the table's enabled rows to the plan's channels, in the order a
     /// backend assigns them: input rows to the inputs in table order, drive
     /// rows to the outputs.
-    fn map(&mut self, table: &ChannelTable) -> Result<(), String> {
+    fn map(&mut self, table: &ChannelTable, rate_hz: f64) -> Result<(), String> {
         let mut inputs = Vec::new();
         let mut outputs = Vec::new();
         for row in table.channels.iter().filter(|c| c.enabled) {
@@ -426,7 +438,7 @@ impl CalibratedBackend {
                     outputs.push(None);
                     continue;
                 };
-                outputs.push(self.plan.find(ch, None, None)?);
+                outputs.push(self.plan.find(ch, None, None, rate_hz)?);
             } else {
                 let Some(ch) = self.plan.inputs.get(inputs.len()) else {
                     inputs.push(None);
@@ -438,7 +450,9 @@ impl CalibratedBackend {
                     Interface::Iepe => Coupling::Ac,
                     Interface::SingleEnded => Coupling::Dc,
                 };
-                let c = self.plan.find(ch, Some(range_v.abs()), Some(coupling))?;
+                let c = self
+                    .plan
+                    .find(ch, Some(range_v.abs()), Some(coupling), rate_hz)?;
                 inputs.push(c.map(|correction| InputCorrection {
                     correction,
                     volts_per_eu,
@@ -503,8 +517,10 @@ impl Backend for CalibratedBackend {
         table: &ChannelTable,
         acq: &hertzforge_hal::AcquisitionConfig,
     ) -> Result<hertzforge_hal::ConfiguredActual, HalError> {
-        self.map(table).map_err(HalError::Config)?;
-        self.inner.configure(table, acq)
+        let actual = self.inner.configure(table, acq)?;
+        self.map(table, actual.actual_rate_hz)
+            .map_err(HalError::Config)?;
+        Ok(actual)
     }
     fn arm(&mut self) -> Result<(), HalError> {
         self.inner.arm()
