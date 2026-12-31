@@ -1109,6 +1109,10 @@ export interface ProjectSummary {
 	file: string | null;
 	/** Which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts another in its place has another. */
 	opened?: string;
+	/** Which project this is: its file keeps it through a save, a Save As, a rename, a copy and every opening. */
+	id?: string;
+	/** Its file is from before projects had an id: the one given here is in it once it is saved, and another opening of it has another. */
+	id_new?: boolean;
 	/** The unit system the project was saved in, where its file says. */
 	units?: string | null;
 	/** What the project says of its article and its operator, '' where nobody said. */

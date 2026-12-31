@@ -24,7 +24,8 @@ export const said = (d: ProjectDetails): string => [d.article, d.part_number && 
 let openings = 0;
 /** Another project in the place of the one open, or the same file opened again. */
 const opening = (): string => `mock-opened-${++openings}`;
-export const emptyProject = (title = 'Project'): ProjectSummary => ({ title, file: null, opened: opening(), units: null, details: { ...NO_DETAILS }, modified: false, objects: [], tests: [], runs: [], links: [], unresolved: [] });
+const identity = (): string => `mock-project-${++openings}`;
+export const emptyProject = (title = 'Project'): ProjectSummary => ({ title, file: null, opened: opening(), id: identity(), id_new: false, units: null, details: { ...NO_DETAILS }, modified: false, objects: [], tests: [], runs: [], links: [], unresolved: [] });
 
 /** A project as a file of the mock's holds it. */
 interface Stored {
@@ -97,6 +98,7 @@ function bracketQual(now: number): Partial<ProjectSummary> {
 	};
 }
 
+const withSuffix = (path: string): string => (/\.\w+$/.test(path) ? path : `${path}.hforge`);
 const words = (params: Record<string, unknown>, key: string): string => (typeof params[key] === 'string' ? (params[key] as string).trim() : '');
 
 export class MockProject {
@@ -114,8 +116,8 @@ export class MockProject {
 	/** `outcome`: how the run recorded in a folder ended, where the page knows it. */
 	constructor(now = Date.now() / 1000, private readonly outcome: (folder: string) => string | null = () => null) {
 		const held = (title: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({ ...emptyProject(title), ...over });
-		this.files.set(MOCK_RECENTS[0].path, { project: held('Bracket Qual', { file: MOCK_RECENTS[0].path, details: this.detailed({ article: 'Bracket', part_number: 'AB-1042', serial_number: '003', operator: 'A. Person' }), ...bracketQual(now) }), changed_unix: now - 600 });
-		this.files.set(MOCK_RECENTS[1].path, { project: held('Deck Survey', { file: MOCK_RECENTS[1].path }), changed_unix: now - 9 * 86_400 });
+		this.files.set(MOCK_RECENTS[0].path, { project: held('Bracket Qual', { id: 'mock-bracket-qual', file: MOCK_RECENTS[0].path, details: this.detailed({ article: 'Bracket', part_number: 'AB-1042', serial_number: '003', operator: 'A. Person' }), ...bracketQual(now) }), changed_unix: now - 600 });
+		this.files.set(MOCK_RECENTS[1].path, { project: held('Deck Survey', { id: 'mock-deck-survey', file: MOCK_RECENTS[1].path }), changed_unix: now - 9 * 86_400 });
 		this.kept = [{ id: 'kept-1', title: 'Slip Table Checkout', file: '', at: new Date((now - 86_400) * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC', said: '' }];
 	}
 
@@ -141,8 +143,8 @@ export class MockProject {
 	}
 
 	private write(path: string, project: ProjectSummary): ProjectSummary {
-		const file = /\.\w+$/.test(path) ? path : `${path}.hforge`;
-		const saved = { ...project, file, units: this.units, modified: false };
+		const file = withSuffix(path);
+		const saved = { ...project, file, units: this.units, modified: false, id_new: false };
 		this.files.set(file, { project: structuredClone(saved), changed_unix: Date.now() / 1000 });
 		return saved;
 	}
@@ -182,7 +184,7 @@ export class MockProject {
 	}
 
 	private meant(params: Record<string, unknown>, said: string): void {
-		if (params.opened !== undefined && params.opened !== this.now.opened) throw new MockError('refused', `${said} than the one open`, 'other_project');
+		if ((params.opened !== undefined && params.opened !== this.now.opened) || (params.id !== undefined && params.id !== this.now.id)) throw new MockError('refused', `${said} than the one open`, 'other_project');
 	}
 
 	private applySetup(params: Record<string, unknown>) {
@@ -272,11 +274,17 @@ export class MockProject {
 			const path = String(params.path);
 			const held = this.files.get(path);
 			if (!held) throw new MockError('not_found', `${path}: the file is not there`);
-			return this.put({ ...structuredClone(held.project), opened: opening() });
+			// a file from before ids has none: it is given one, which its next save keeps
+			return this.put({ ...structuredClone(held.project), opened: opening(), id: held.project.id ?? identity(), id_new: held.project.id === undefined });
 		},
 		'project.save': (params) => {
 			const path = words(params, 'path') || this.now.file;
 			if (!path) throw new MockError('bad_request', 'The project has no file yet: give the path to save it at');
+			const file = withSuffix(path);
+			if (params.ask_replace === true && file !== this.now.file && this.files.has(file)) {
+				const cut = file.lastIndexOf('/');
+				throw new MockError('refused', `${file.slice(0, cut)} already has a file named ${file.slice(cut + 1)}. Saving over it replaces what it holds`, 'file_exists', { path: file, choices: ['save_as', 'replace'] });
+			}
 			const { project } = this.put(this.write(path, this.now));
 			return { path: project.file, project };
 		},

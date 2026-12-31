@@ -26,14 +26,15 @@
 	const groups = $derived.by(() => {
 		const by = new Map<string, { of: WaitingRun | WaitingSetup; runs: WaitingRun[]; setups: WaitingSetup[] }>();
 		const group = (of: WaitingRun | WaitingSetup) => {
-			const key = of.home!.file ?? of.home!.opened;
+			const { id, idNew, file, opened } = of.home!;
+			const key = (idNew ? null : id) ?? file ?? opened;
 			const g = by.get(key) ?? { of, runs: [], setups: [] };
 			by.set(key, g);
 			return g;
 		};
 		for (const s of tests.heldSetups) if (tests.isAway(s)) group(s).setups.push(s);
 		for (const r of held) if (tests.isAway(r)) group(r).runs.push(r);
-		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
+		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, why: tests.isOpenFile(of.home!) ? tests.whyAway(of) : null, ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
 	});
 	const called = (s: WaitingSetup) => (s.series === undefined ? `${moduleTitle(s.module)} setup` : `Test series ${s.series}`);
 	async function addAll(setups: WaitingSetup[], runs: WaitingRun[]) {
@@ -48,16 +49,17 @@
 		`Take ${setups + runs === 1 ? 'it' : 'them'} off this list.${setups ? ' A setup is then in no project.' : ''}${runs ? ' Every run stays in its folder.' : ''}`;
 </script>
 
-{#each groups as { key, runs, setups, name, file, ended, live } (key)}
+{#each groups as { key, runs, setups, name, file, why, ended, live } (key)}
 	<div class="offer" role="group" aria-label="Waiting for {name}" data-testid="run-held">
 		{#if setups.length}<p>{setups.length} {setups.length === 1 ? 'setup' : 'setups'} applied in {name} {setups.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{#each setups as s (s.id)}<p class="cdesc">{called(s)}</p>{/each}
 		{#if ended.length}<p>{ended.length} {ended.length === 1 ? 'run' : 'runs'} made in {name} {ended.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{#if live}<p>The run that is live was started in {name}. It is added there once it has ended.</p>{/if}
 		{#each runs as run (run.folder)}<p class="cdesc mono" title={run.folder}>{baseName(run.folder)}</p>{/each}
+		{#if why}<p>{why}</p>{/if}
 		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length + setups.length === 1 ? 'this' : 'these'} to another project.</p>{/if}
 		<div class="starts">
-			{#if file}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
+			{#if file && !why}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
 			{#if (ended.length || setups.length) && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(setups, ended)}>Add to This Project</button>{/if}
 			{#if ended.length || setups.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(setups.length, ended.length)} onclick={() => leave(setups, ended)}>Leave Out</button>{/if}
 		</div>

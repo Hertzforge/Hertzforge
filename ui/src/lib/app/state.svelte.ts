@@ -2495,7 +2495,7 @@ export class ProjectState {
 	 * The run a folder holds, into the project that is open, an empty one too: a run never takes the
 	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
-	async addRun(path: string, more: { test?: string; histories?: 'all'; opened?: string } = {}): Promise<AddedRun> {
+	async addRun(path: string, more: { test?: string; histories?: 'all'; opened?: string; id?: string } = {}): Promise<AddedRun> {
 		await this.here('project.add_run');
 		const mine = this.busy === null;
 		if (mine) {

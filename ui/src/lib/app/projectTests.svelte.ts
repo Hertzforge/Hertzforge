@@ -7,7 +7,8 @@
  *   service has taken them. Nothing here is waited for: a save that failed is said, and the setup is
  *   applied all the same.
  * - A run belongs to the project that was open in the window that started it, for good: by which
- *   opening of a project that is (`ProjectSummary.opened`), and by its file. It is noted from its
+ *   opening of a project that is (`ProjectSummary.opened`), and by the project's own id, which its
+ *   file keeps under any name. A path alone says nothing: another file may be there now. It is noted from its
  *   start, in a list every window of this browser reads, and added when it has ended
  *   (`project.add_run`): by the window that started it, or where that one is gone, by the next that
  *   has the project open. No other project gets it unless a person says so there (`again`), and
@@ -55,9 +56,14 @@ const LOCK = 'hertzforge.page.';
 interface Home {
 	/** Which opening of it (`ProjectSummary.opened`); blank where the service does not say. */
 	opened: string;
+	/** Which project it is (`ProjectSummary.id`); absent where the service does not say. */
+	id?: string;
+	/** Its file did not have the id yet: another opening of it had another. */
+	idNew?: boolean;
 	file: string | null;
 	title: string;
 }
+type Homed = Pick<WaitingRun, 'home' | 'test'>;
 
 /** A run from its start until its project has it. */
 export interface WaitingRun {
@@ -322,7 +328,7 @@ export class ProjectTests implements RunInProject {
 			const down = 'the analysis service is not answering';
 			return s.series === undefined ? `It is not in the project yet: ${down}. It is saved in ${home} once the service is back.` : `The project has no test for it yet: ${down}. It gets one in ${home} once the service is back.`;
 		}
-		if (this.isAway(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${home}, which is not the project open now, and waits for it.`;
+		if (this.isAway(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${this.elsewhere(s.home!)}.`;
 		if (this.stuck && this.stuck === this.summary) return s.series === undefined ? `It is not saved in ${home} yet: the analysis service has another project open.` : `It has no test in ${home} yet.`;
 		return !s.home && s.page !== this.page ? 'The project it is for is not known.' : null;
 	}
@@ -364,7 +370,7 @@ export class ProjectTests implements RunInProject {
 		const now = this.home;
 		const { module } = what;
 		const test = what.series === undefined ? (this.at(module)?.id ?? null) : null;
-		const same = (s: WaitingSetup) => s.module === module && s.test === test && s.series === what.series && (test !== null || s.page === this.page) && (s.home && now ? this.isOpenAs(s.home, now) : s.home === now);
+		const same = (s: WaitingSetup) => s.module === module && s.test === test && s.series === what.series && (test !== null || s.page === this.page) && (s.home && now ? this.isOpenAs(s, now) : s.home === now);
 		this.tellSetup(module, null);
 		this.stuck = null;
 		this.setupsOwed.change((all) => [
@@ -482,16 +488,16 @@ export class ProjectTests implements RunInProject {
 
 	private get home(): Home | null {
 		const p = this.summary;
-		return p && { opened: p.opened ?? '', file: p.file, title: p.title };
+		return p && { opened: p.opened ?? '', ...(p.id ? { id: p.id } : {}), ...(p.id_new ? { idNew: true } : {}), file: p.file, title: p.title };
 	}
 	/** What waits, with its project as it is called now. */
-	private homed<T extends { home: Home | null; page: string }>(r: T, now: Home): T {
+	private homed<T extends Homed & { page: string }>(r: T, now: Home): T {
 		const mine = r.page === this.page;
 		let home = r.home;
 		// the first project this window has is the one it was done in
 		if (!home && mine) home = now;
-		else if (home && this.isOpenAs(home, now) && (home.opened === now.opened || mine || this.isGone(r))) home = { opened: now.opened, file: now.file ?? home.file, title: now.title };
-		const same = r.home === home || (r.home && home && r.home.opened === home.opened && r.home.file === home.file && r.home.title === home.title);
+		else if (home && this.isOpenAs(r, now) && (home.opened === now.opened || mine || this.isGone(r))) home = { ...now, file: now.file ?? home.file };
+		const same = r.home === home || (r.home && home && r.home.opened === home.opened && r.home.id === home.id && r.home.idNew === home.idNew && r.home.file === home.file && r.home.title === home.title);
 		return same ? r : { ...r, home };
 	}
 	/** The run with its project, and with the test it is in. */
@@ -500,13 +506,32 @@ export class ProjectTests implements RunInProject {
 		const test = r.test ?? (r.page === this.page && r.state === 'live' && this.inHome(r) ? (this.at(r.module)?.id ?? null) : null);
 		return test === r.test ? r : { ...r, test };
 	}
-	/** The project open now is the one a run was started in: that opening of it, or its file opened again. */
-	private isOpenAs(home: Home, now: Home): boolean {
-		return (home.opened !== '' && home.opened === now.opened) || (home.file !== null && home.file === now.file);
+	/**
+	 * The project open now is the one this was done in: that opening of it, or by the id the project has.
+	 * A file from before ids is it by its path only where it holds the test this was done in.
+	 */
+	private isOpenAs({ home, test }: Homed, now: Home): boolean {
+		if (!home) return false;
+		if ((home.opened !== '' && home.opened === now.opened) || (home.id !== undefined && home.id === now.id)) return true;
+		return this.isUntold(home, now) && test !== null && this.all.some((t) => t.id === test);
 	}
-	private inHome(run: Pick<WaitingRun, 'home'>): boolean {
+	/** The file at the same path is open, and one of the two openings had no id in it to tell the projects apart by. */
+	private isUntold(home: Home, now: Home): boolean {
+		return home.file !== null && home.file === now.file && (!home.id || !now.id || !!home.idNew || !!now.idNew);
+	}
+	private inHome(run: Homed): boolean {
 		const now = this.home;
-		return !!run.home && !!now && this.isOpenAs(run.home, now);
+		return !!now && this.isOpenAs(run, now);
+	}
+	/** The file it was done in is the one open now, whichever project that holds by now. */
+	isOpenFile(home: Home): boolean {
+		return home.file !== null && home.file === this.summary?.file;
+	}
+	/** Where it was done, and why that is not the project open now. */
+	private elsewhere(home: Home): string {
+		const name = this.homeSaid({ home });
+		if (!this.isOpenFile(home)) return `${name}, which is not the project open now, and waits for it`;
+		return this.isUntold(home, this.home!) ? `${name}, whose file is from before projects could be told apart, so it is not known whether this is the one` : `${name}, and the file of that name holds another project now`;
 	}
 	/** The page that started it is open no more. */
 	private isGone(run: Pick<WaitingRun, 'page'>): boolean {
@@ -534,8 +559,12 @@ export class ProjectTests implements RunInProject {
 		return this.waiting.filter((r) => this.adding !== r.folder && (r.state === 'live' && !this.isUnseen(r) ? !!r.home && !this.inHome(r) : this.whyWaits(r) !== null));
 	}
 	/** The run waits for a project that is not the one open now. */
-	isAway(run: Pick<WaitingRun, 'home'>): boolean {
+	isAway(run: Homed): boolean {
 		return !!run.home && !!this.summary && !this.inHome(run);
+	}
+	/** What of the file of its name that is open now is not the project it waits for. */
+	whyAway({ home }: Pick<WaitingRun, 'home'>): string {
+		return this.isUntold(home!, this.home!) ? `${this.homeSaid({ home })} is from before projects could be told apart. Add to This Project if this is the one.` : `The file of that name holds another project now. Open ${this.homeSaid({ home })} under the name it has.`;
 	}
 	/** What a run's project is called, in a line. */
 	homeSaid(run: Pick<WaitingRun, 'home'>): string {
@@ -546,7 +575,7 @@ export class ProjectTests implements RunInProject {
 	whyWaits(run: WaitingRun): string | null {
 		if (!this.app.analysis.isOpen) return 'The analysis service is not answering. The run is safe in its folder, and is added once the service is back.';
 		if (!run.home) return this.summary && run.page !== this.page ? 'It was not started from a window here, so its project is not known. The run is safe in its folder.' : null;
-		if (this.summary && !this.inHome(run)) return `It was made in ${this.homeSaid(run)}, which is not the project open now, and waits for it. The run is safe in its folder.`;
+		if (this.summary && !this.inHome(run)) return `It was made in ${this.elsewhere(run.home)}. The run is safe in its folder.`;
 		if (run.state === 'live') return 'Its folder does not say that it has ended. It is added here once it does.';
 		if (run.state === 'refused') return run.why ?? 'The analysis service refused it.';
 		return run.early ? NOT_FINISHED : null;
@@ -672,8 +701,9 @@ export class ProjectTests implements RunInProject {
 		}
 	}
 	/** The project a request is for, so that the service puts nothing into another. */
-	private get openedNow(): { opened?: string } {
-		return this.summary?.opened ? { opened: this.summary.opened } : {};
+	private get openedNow(): { opened?: string; id?: string } {
+		const { opened, id } = this.summary ?? {};
+		return { ...(opened ? { opened } : {}), ...(id ? { id } : {}) };
 	}
 	/** The project has the run: the list keeps it only while its folder is not finished. */
 	private taken(folder: string, whole: boolean): void {
@@ -726,7 +756,7 @@ export class ProjectTests implements RunInProject {
 			const run = this.waiting.find((r) => r.folder === folder);
 			if (!run || (run.state === 'live' && !this.isUnseen(run)) || !now || !this.ready) return;
 			this.set(folder, { state: 'waiting', why: undefined, page: this.page, ...(this.inHome(run) ? {} : { home: now, test: null, early: false }) });
-			if (this.isOpenAs(now, this.home!)) await this.add(run);
+			if (this.isOpenAs({ home: now, test: run.test }, this.home!)) await this.add(run);
 		});
 	}
 	/** The run is not wanted in the project: its folder stays. */

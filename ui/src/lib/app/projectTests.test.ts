@@ -353,6 +353,67 @@ describe('a run belongs to the project that was open in the window that started 
 		expect(window_({ storage, page: 'three' }).tests.waiting).toEqual([]);
 	});
 
+	/** The files of the service, as a person or another program changes them behind it. */
+	const filesOf = (w: ReturnType<typeof window_>) => (w.project as unknown as { files: Map<string, { project: ProjectSummary; changed_unix: number }> }).files;
+	const newAt = async (w: ReturnType<typeof window_>, title: string, path: string) => w.app.project.apply(((await w.project.methods['project.new']({ title, path }, {} as never)) as { project: ProjectSummary }).project);
+
+	it('and not to a new project made where its file was, which was given another name', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		w.tests.applied('random', {}, 'typed');
+		await w.tests.settle();
+		await w.open(DECK);
+		await w.end();
+		w.tests.applied('random', {}, 'typed');
+		await w.tests.settle();
+		const files = filesOf(w);
+		files.set('/Projects/Moved.hforge', files.get(QUAL)!);
+		files.delete(QUAL);
+		await newAt(w, 'Bracket Qual', QUAL);
+		await w.tick();
+		expect([w.count('project.add_run'), ran(w.app), w.tests.due]).toEqual([0, 0, false]);
+		expect(w.tests.whyWaits(w.tests.held[0])).toBe('It was made in Bracket Qual, and the file of that name holds another project now. The run is safe in its folder.');
+		expect(w.tests.isOpenFile(w.tests.held[0].home!)).toBe(true);
+		// its own project gets it under whatever name it has
+		await w.open('/Projects/Moved.hforge');
+		await w.tick();
+		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+	});
+
+	it('and not to another project saved over its file', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		w.app.project.apply(((await w.project.methods['project.save']({ path: QUAL }, {} as never)) as { project: ProjectSummary }).project);
+		await w.tick();
+		expect([w.app.project.summary!.file, w.count('project.add_run'), ran(w.app)]).toEqual([QUAL, 0, 0]);
+	});
+
+	it.each([true, false])('of a file from before ids goes to it by its name only where the project holds the test it ran in (%s)', async (holds) => {
+		const w = window_();
+		const files = filesOf(w);
+		const { id: _, ...old } = files.get(QUAL)!.project;
+		files.set(QUAL, { project: old as ProjectSummary, changed_unix: 0 });
+		await w.open();
+		if (holds) w.tests.place('random', 'mock-x');
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		await w.open();
+		await w.tick();
+		if (holds) {
+			expect([w.count('project.add_run'), runsOf(w.app, 'mock-x').length]).toEqual([1, 4]);
+			return;
+		}
+		expect([w.count('project.add_run'), w.tests.held.length]).toEqual([0, 1]);
+		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was made in Bracket Qual, whose file is from before projects could be told apart, so it is not known whether this is the one. The run is safe in its folder.', again: { label: 'Add to This Project' } });
+		await w.tests.again(FOLDER);
+		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+	});
+
 	it('and not to one opened while its folder is being finished', async () => {
 		const w = window_();
 		await w.open();
@@ -381,7 +442,7 @@ describe('a run belongs to the project that was open in the window that started 
 		expect([w.count('project.add_run'), ran(w.app), w.app.project.summary?.title]).toEqual([2, 1, 'Deck Survey']);
 	});
 
-	it('by whatever name it is saved and called meanwhile, and not in the one it was a copy of', async () => {
+	it('by whatever name it is saved and called meanwhile, and the file it was a copy of is that project too', async () => {
 		const w = window_();
 		await w.open();
 		w.live();
@@ -389,12 +450,12 @@ describe('a run belongs to the project that was open in the window that started 
 		await save('/Projects/Bracket/Bracket Qual B.hforge');
 		w.app.project.apply(((await w.project.methods['project.retitle']({ title: 'Bracket B' }, {} as never)) as { project: ProjectSummary }).project);
 		w.tests.see();
-		await w.open();
+		await w.open(DECK);
 		await w.end();
 		expect([w.count('project.add_run'), heldBy(w)]).toEqual([0, [[FOLDER, 'Bracket B']]]);
-		await w.open('/Projects/Bracket/Bracket Qual B.hforge');
+		await w.open();
 		await w.tests.settle();
-		expect([w.count('project.add_run'), ran(w.app)]).toEqual([1, 1]);
+		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
 	});
 
 	it('though it was never saved: the copy the service kept of it is that project', async () => {
@@ -516,7 +577,7 @@ describe('a setup applied while the analysis service is away belongs to the proj
 		await asked('project.retitle', { title: 'Bracket B' });
 		w.tests.see();
 		w.set.away = false;
-		await w.open();
+		await w.open(DECK);
 		await w.tests.settle();
 		expect([w.count('project.apply_setup'), heldBy(w)]).toEqual([0, [['random', 'Bracket B']]]);
 		await asked('project.new', { title: 'Rig' });
@@ -586,7 +647,7 @@ describe('a run that ends', () => {
 		await w.end();
 		w.tests.see();
 		await w.tests.settle();
-		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened }]);
+		expect([w.count('project.add_run'), w.sent('project.add_run')]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: w.app.project.summary!.opened, id: w.app.project.summary!.id }]);
 		expect(runsOf(w.app, 'mock-x')).toHaveLength(4);
 		expect([w.app.workspace, w.app.project.selection.objects, w.app.project.summary!.modified]).toEqual(['acquire', [], true]);
 		expect(w.tests.runLine(w.runs.random)).toEqual({ tone: 'pass', text: 'Added to Random, X Axis as Run 4, in Bracket Qual. The project is not saved yet.' });
@@ -769,7 +830,7 @@ describe('a run that ends', () => {
 		after.app.project.apply(before.app.project.summary!);
 		expect(after.tests.due).toBe(true);
 		await after.tests.settle();
-		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: after.app.project.summary!.opened }, []]);
+		expect([after.count('project.add_run'), after.sent('project.add_run'), after.tests.waiting]).toEqual([1, { path: FOLDER, test: 'mock-x', opened: after.app.project.summary!.opened, id: after.app.project.summary!.id }, []]);
 		// and the next page has nothing to do
 		expect(window_({ project, storage, page: 'four' }).tests.waiting).toEqual([]);
 	});
@@ -809,7 +870,7 @@ describe('a run that ends', () => {
 		w.set.away = true;
 		await w.end();
 		w.set.away = false;
-		w.app.project.apply({ ...w.app.project.summary!, opened: 'another', file: '/Projects/Other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
+		w.app.project.apply({ ...w.app.project.summary!, opened: 'another', id: 'another', file: '/Projects/Other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
 		await w.tests.settle();
 		expect([w.count('project.add_run'), w.tests.due]).toEqual([0, false]);
 		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was made in Bracket Qual, which is not the project open now, and waits for it. The run is safe in its folder.', again: { label: 'Add to This Project' } });
