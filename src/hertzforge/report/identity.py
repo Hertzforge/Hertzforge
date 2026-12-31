@@ -295,6 +295,9 @@ def edits(report: Any) -> list[str]:
 
 #: where a report issued keeps whether it drew on a derivation
 OF_A_DERIVATION = 'of_a_derivation'
+#: what the project said of its article and its operator when the report was issued, so that a word
+#: changed there since is no change of the issued report
+PROJECT_DETAILS = 'project_details'
 
 #: where a report keeps who turned off a feature that held entries, each act by its key
 TURNED_OFF = 'turned_off'
@@ -781,12 +784,14 @@ def settled(held: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def mark_issued(report: Any, status: str,
-                objects: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                objects: Mapping[str, Any] | None = None,
+                details: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Set the status `issue_ready` returned: around rendering the issued
     page (the page says it is issued), and when the issue is recorded.
     With the project's `objects`, whether the report draws on a derivation is
     kept with it, so the page says afterward what it was issued saying
-    (`persons.marks`). Returns the identity as it was, for `unmark`."""
+    (`persons.marks`), and so are the project's details, `details` where the page was written
+    with other ones than it has now. Returns the identity as it was, for `unmark`."""
     if status not in ('issued', 'amended'):
         raise ValueError(f'a report is issued as issued or amended, not '
                          f'{status!r}')
@@ -797,8 +802,21 @@ def mark_issued(report: Any, status: str,
         from .persons import marks
 
         held[OF_A_DERIVATION] = marks(report, objects)
+        held.pop(PROJECT_DETAILS, None)
+        said = getattr(objects, 'details', None) if details is None else details
+        if said:
+            held[PROJECT_DETAILS] = dict(said)
     report.identity = held
     return before
+
+
+def details_for(report: Any, objects: Any) -> dict[str, Any]:
+    """What the project says of its article and its operator (`Project.details`) as `report` is to
+    give it: a draft as it is now, an issued one as it was then."""
+    held = _identity(report)
+    if held.get('status', 'draft') == 'draft':
+        return dict(getattr(objects, 'details', None) or {})
+    return dict(held.get(PROJECT_DETAILS) or {})
 
 
 def unmark(report: Any, before: Mapping[str, Any]) -> None:

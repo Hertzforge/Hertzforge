@@ -31,7 +31,7 @@ WRITERS = {'export', 'export_report', 'export_report_pdf', 'export_state_space'}
 #: what writes the whole project, whose derivations go with it and say what is stale
 WHOLE = {'save', 'save_copy'}
 #: what takes a path and writes no file of an object
-NOT_WRITERS = {'import_file', 'index_file', 'attach_run_log', 'left_out_of'}
+NOT_WRITERS = {'import_file', 'add_run', 'index_file', 'attach_run_log', 'left_out_of'}
 #: what of the package itself takes an object and no project, so it cannot know what made it
 BARE = {'export_file', 'export_figure', 'export_html', 'save', 'save_figure', 'save_reading',
         'random_vibration_report', 'run_report', 'sine_report', 'system_id_report'}

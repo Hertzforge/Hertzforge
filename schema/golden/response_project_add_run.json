@@ -1,0 +1,128 @@
+{
+ "type": "response",
+ "id": 33,
+ "result": {
+  "test": "3f2a9c1b7e04",
+  "record": "Run Record",
+  "added": [
+   "response_psd",
+   "Run Record"
+  ],
+  "left": [
+   {
+    "name": "inputs",
+    "channels": 4,
+    "frames": 92160000,
+    "rate_hz": 25600.0,
+    "seconds": 3600.0,
+    "bytes": 2211840000
+   }
+  ],
+  "was": "added",
+  "moved": false,
+  "made_test": false,
+  "by": "told",
+  "project": {
+   "title": "Bracket Survey",
+   "file": "/Users/someone/tests/bracket/survey.hforge",
+   "units": null,
+   "modified": true,
+   "active_geometry": null,
+   "links": [],
+   "details": {
+    "article": "Bracket",
+    "part_number": "123-4",
+    "serial_number": "",
+    "operator": "",
+    "notes": "",
+    "article_said": "Bracket, part number 123-4"
+   },
+   "objects": [
+    {
+     "name": "Random Setup",
+     "kind": "test_setup",
+     "units_defined": true,
+     "groups": []
+    },
+    {
+     "name": "Random Channel Table",
+     "kind": "channel_table",
+     "units_defined": true,
+     "groups": []
+    },
+    {
+     "name": "response_psd",
+     "kind": "psd",
+     "records": 4,
+     "source": "SIM",
+     "units_defined": true,
+     "groups": [
+      "Group 1"
+     ]
+    },
+    {
+     "name": "Run Record",
+     "kind": "run_record",
+     "source": "SIM",
+     "units_defined": true,
+     "groups": [
+      "Group 1"
+     ]
+    }
+   ],
+   "tests": [
+    {
+     "id": "3f2a9c1b7e04",
+     "name": "Axis X",
+     "module": "random",
+     "kept": true,
+     "setup": "Random Setup",
+     "table": "Random Channel Table",
+     "runs": [
+      {
+       "record": "Run Record",
+       "run_uid": "5d0c",
+       "run_id": "r-0003",
+       "title": "Level 1",
+       "module": "random",
+       "state": "stopped",
+       "label": "Stopped",
+       "said": "operator stop: the operator pressed Stop.",
+       "source": "SIM",
+       "started_unix": 1794240000.25,
+       "ended_unix": 1794243600.25,
+       "utc_offset_s": -25200,
+       "objects": [
+        "response_psd",
+        "Run Record"
+       ],
+       "left": [
+        {
+         "name": "inputs",
+         "channels": 4,
+         "frames": 92160000,
+         "rate_hz": 25600.0,
+         "seconds": 3600.0,
+         "bytes": 2211840000
+        }
+       ],
+       "left_in": "/Users/someone/tests/runs/r-0003",
+       "missing": [],
+       "run_folder": "/Users/someone/tests/runs/r-0003"
+      }
+     ]
+    },
+    {
+     "id": "9b01de44c7a2",
+     "name": "Axis Y",
+     "module": "random",
+     "kept": true,
+     "setup": null,
+     "table": null,
+     "runs": []
+    }
+   ],
+   "runs": []
+  }
+ }
+}

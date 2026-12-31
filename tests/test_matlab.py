@@ -354,3 +354,11 @@ def test_a_suffix_in_capitals_is_still_matlab(tmp_path):
     os.replace(str(tmp_path / 'frf.mat'), path)
     assert matlab.sniff(path)
     assert np.array_equal(import_file(path).ordinate, frf.ordinate)
+
+
+def test_two_files_are_read_or_written_at_once():
+    """HDF5 refuses a second file of one name in a process, a file in memory too."""
+    from hertzforge.io import matlab
+
+    with matlab._memory_file() as one, matlab._memory_file() as other:
+        assert one and other

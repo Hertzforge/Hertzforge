@@ -543,7 +543,9 @@ def to_file(project: Project, created_by: str | None = None,
                 'active_geometry': project.active_geometry,
                 'names': names,
                 **({'display_units': project.display_units} if project.display_units else {}),
-                **({'made_from': project.made_from} if project.made_from else {})}
+                **({'made_from': project.made_from} if project.made_from else {}),
+                **({'details': project.details} if project.details else {}),
+                **({'tests': project._tests} if project._tests else {})}
     record.values['attachment_names'] = np.array(
         ['links.json', 'provenance.json', 'project.json'], dtype=object)
     record.values['attachments'] = [
@@ -1051,7 +1053,8 @@ def from_file(file: escdf.File) -> Project:
                **objects}
     project = Project(settings.get('name') or 'ESCDF import', objects,
                       settings.get('active_geometry'), settings.get('project_type'),
-                      provenance=provenance, made_from=settings.get('made_from'))
+                      provenance=provenance, made_from=settings.get('made_from'),
+                      details=settings.get('details'), tests=settings.get('tests'))
     project.shown_in(settings.get('display_units'))
     if links_record and all(m in objects for g in links_record for m in g['members']):
         project.object_groups = Project('x', object_groups=links_record).object_groups
