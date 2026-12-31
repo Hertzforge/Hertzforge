@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 
 import pytest
@@ -426,15 +427,22 @@ def test_a_save_to_an_exchange_format_is_an_export(tmp_path, suffix):
     # with no file of its own the project has none after it either
     first = client.ask('project.save', path=out, leave_out=True).result
     assert (first['path'], first['project']['file'], first['project']['modified']) == (out, None, True)
-    assert 'not saved' in ' '.join(first['notes'])
+    # what stays true once the project changes or is saved, apart from what does not
+    assert re.fullmatch(rf'out\.{suffix} was written at \d\d:\d\d with the project as it was then\.',
+                        first['export']['note'])
+    assert first['export']['unsaved'] == ('The project itself is still not saved: save it as '
+                                          '.hforge.')
+    assert 'not saved' not in ' '.join(first.get('notes', []))
     saved = client.ask('project.save', path=own).result
-    assert not saved['project']['modified'] and 'notes' not in saved
+    assert not saved['project']['modified'] and not {'notes', 'export'} & set(saved)
     # one with nothing unsaved is saved still
     again = client.ask('project.save', path=out, leave_out=True).result
-    assert not again['project']['modified'] and 'not saved' not in ' '.join(again['notes'])
+    assert not again['project']['modified'] and 'export' not in again
     client.ask('project.new_test', module='sine')
     by = client.connection.project.saved_by
-    other = client.ask('project.save', path=out, leave_out=True).result['project']
+    answer = client.ask('project.save', path=out, leave_out=True).result
+    assert answer['export']['unsaved'] == 'The project itself is still not saved in own.hforge.'
+    other = answer['project']
     assert (other['file'], other['modified'], client.connection.project.saved_by) == (own, True, by)
     # opened from such a file, that is its own
     client = Client(Project.open(out))

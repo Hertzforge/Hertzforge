@@ -2155,6 +2155,8 @@ export interface Bringing {
 
 /** How long a save waits to be told what its file is before it, to judge by where its answer does not come. */
 const LOOK_BEFORE_MS = 1_500;
+/** How long after a file was found as it was before a save it is looked at once more. */
+export const LOOK_AGAIN_MS = 10_000;
 
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
@@ -2207,6 +2209,8 @@ export class ProjectState {
 	question = $state.raw<{ ask: ImportQuestion; file: string; refused?: string; typed?: number | string } | null>(null);
 	/** What the service said of the files brought in, a sentence each. */
 	importNotes = $state.raw<string[]>([]);
+	/** What the last save said of a file that is not the project's own, until the next one: a `note` that stays true, and what is so only while the project is `unsaved`. */
+	exportNote = $state.raw<{ note: string; unsaved?: string } | null>(null);
 	/** What a double-click in the tree did not do, and why, until the next pick. */
 	notOpened = $state<string | null>(null);
 	/** The test picked in the tree, by its id: its actions are its row's. */
@@ -2916,24 +2920,28 @@ export class ProjectState {
 	}
 
 	/** Whether the save that had no answer was written, by what the file is now. */
-	private async lookAtSave(): Promise<void> {
+	private async lookAtSave(again = false): Promise<void> {
 		const was = this.unsure;
-		if (was?.written !== 'asking') return;
+		if (!was || (was.written !== 'asking' && !again)) return;
 		const { path, before } = was;
 		const name = baseName(path);
+		// a service that was only frozen goes on with the save after this
+		const notYet = { written: 'no', words: `${name} had not been written when it was looked at; it may still be being written.` } as const;
 		let next: Pick<typeof was, 'words' | 'written'>;
 		try {
 			const [file] = (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] })).files;
 			// by what the file was, and by no clock: a server's may be ahead of this computer's
-			if (!file.exists) next = file.gone ? { written: 'no', words: `${name} was not written: there is no such file.` } : { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
+			if (!file.exists) next = file.gone ? notYet : { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
 			else if (!before) next = { written: 'unknown', words: `${name} is there, but what it was before the save is not known.` };
-			else if (before.exists && before.changed_unix === file.changed_unix && before.size === file.size) next = { written: 'no', words: `${name} was not written: it is as it was before the save.` };
+			else if (before.exists && before.changed_unix === file.changed_unix && before.size === file.size) next = notYet;
 			else next = { written: 'yes', words: `${name} was written: it ${before.exists ? 'has changed since before the save' : 'was not there before the save'}.${file.problem ? ` ${file.problem}` : ''}` };
 		} catch (err) {
 			if (err instanceof RequestError && ['disconnected', 'offline'].includes(err.code)) return;
 			next = { written: 'unknown', words: `${name} cannot be looked at now: ${message(err)}` };
 		}
-		if (this.unsure === was) this.unsure = { ...was, ...next };
+		if (this.unsure !== was) return;
+		const said = (this.unsure = { ...was, ...next });
+		if (next === notYet && !again) setTimeout(() => this.unsure === said && void this.lookAtSave(true), LOOK_AGAIN_MS);
 	}
 
 	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */
@@ -3478,8 +3486,9 @@ export class ProjectState {
 				const left = (res as { recovery?: Recovery[] }).recovery ?? [];
 				this.recovery = [...left, ...this.recovery.filter((copy) => !left.some((each) => each.id === copy.id))];
 			}
-			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.cameIn = []), (this.askName = this.nameAsked = this.saveWaits = false), this.app.report.leave());
+			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.exportNote = null), (this.cameIn = []), (this.askName = this.nameAsked = this.saveWaits = false), this.app.report.leave());
 			if (method === 'project.open' || method === 'project.new' || method === 'project.save') this.fromAgent = null;
+			if (method === 'project.save') this.exportNote = (res as { export?: { note: string; unsaved: string } }).export ?? null;
 			// an import's own notes are kept once its questions are answered
 			if (method !== 'project.import') this.noted(res as { notes?: string[] });
 			this.apply(res.project);

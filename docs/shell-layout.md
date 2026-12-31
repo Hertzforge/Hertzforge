@@ -213,12 +213,15 @@ first, in the words `project.test_holds` gives.
 - **A save whose answer never came**, as where the service ended during it, may have been written all the
   same. The frame says that it is not known, looks at the file once the service is back, and says
   whether it is another than it was just before the save, by its time and size and by no clock, with a
-  button that opens it. Where what it was before is not known, that is said.
+  button that opens it. A service that was only frozen may still be writing it: the frame says that it had
+  not been written when it was looked at, and looks once more a little later. Where what it was before is
+  not known, that is said.
 - **Until that project is saved**, the run or setup stays noted as added and not saved, and is listed
   nowhere. The question before another project takes its place says "1 run added and not saved". Where
   the project goes away unsaved, by that or with its window, the run waits for it again and goes back in
   when it is opened. A `.mat` or ESCDF file that is not the project's own is an export: the project stays
-  Unsaved, and the run noted.
+  Unsaved, and the run noted. The project pane says when the file was written, and that the project itself
+  is not saved only while it is not. The next save, or another project, takes that away.
 - **A setup that waited goes in only over the setup and channel table it was applied over**, which the
   service checks in the request that writes it. A drive limit that waited does not take the place of a
   newer one. Where the test has another by then, or where it is not known what the setup was applied

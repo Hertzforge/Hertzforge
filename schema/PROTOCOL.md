@@ -1931,7 +1931,7 @@ of these is `refused` with `reason` `format_leaves_out` and nothing is written; 
 `left_out`, each of them in words, and `choices`: `save_as` (another `path`, as `.hforge`, which holds all of it) and
 `leave_out` (send the save again with `"leave_out": true`). It is not asked again for that path while the same
 is left out, and the answer's `notes` say it each time. A `.mat` or ESCDF file that is not the project's own is an export:
-the project keeps the `file` it has, or none, and is as `modified` as before, which `notes` say. With `"ask_replace": true` a file that is at `path` and is not the project's own is `refused` with
+the project keeps the `file` it has, or none, and is as `modified` as before. Where that is unsaved the answer has `export`, in words: `note`, that the file was written and when, which stays true, and `unsaved`, that the project itself is still not saved, which is true only while it is `modified`. With `"ask_replace": true` a file that is at `path` and is not the project's own is `refused` with
 `reason` `file_exists`, for a front end to ask first; `detail` holds `path`, its `key` and `seen`, one word for the file as it was then. The save sent again with
 `seen` replaces that file, and asks again, with another `seen`, where it was changed in between. A `file_changed` refusal has
 `seen` too, and `"overwrite": true` with it is refused again where the file was changed since. The project keeps the unit system of the

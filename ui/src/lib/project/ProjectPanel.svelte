@@ -16,6 +16,7 @@
 	import Pane from '$lib/shell/pane/Pane.svelte';
 	import ProjectTree from './ProjectTree.svelte';
 	import ImportNotes from './ImportNotes.svelte';
+	import { saidOf } from './importNotes';
 	import ImportQuestion from './ImportQuestion.svelte';
 	import TestLinks from './TestLinks.svelte';
 	import RunFolderActions from '$lib/acquire/RunFolderActions.svelte';
@@ -41,7 +42,8 @@
 	/** The runs that ended and are not in the project, each with why. */
 	const held = $derived(p.summary ? app.projectTests.stopped : 0);
 	/** What waits to be read here while the pane is folded. */
-	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : held ? { text: String(held), words: `${counted(held, app.projectTests.heldSetups.length ? 'run or setup' : 'run')} not in the project` } : null);
+	const said = $derived(saidOf(p));
+	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : said.length ? { text: String(said.length), words: `${counted(said.length, 'note')} on what was ${!p.exportNote ? 'imported' : p.importNotes.length ? 'imported or exported' : 'exported'}` } : held ? { text: String(held), words: `${counted(held, app.projectTests.heldSetups.length ? 'run or setup' : 'run')} not in the project` } : null);
 	const live = $derived(!!app.tests.live);
 	/** Why an act of the project's menu is not done now, or null: what opens a box is held while a run is live, for the box would stand over Stop and Abort. */
 	const off = (act: string): string | null => {

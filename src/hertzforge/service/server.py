@@ -1302,7 +1302,9 @@ class Connection:
         if not self.project.modified:
             self.page._changed = False
             await call(self.page._aside.drop)
-        return {'path': written, 'project': projects.summary(self.project), **self._file_notes()}
+        export = {'export': self.project.export} if self.project.export else {}
+        return {'path': written, 'project': projects.summary(self.project), **self._file_notes(),
+                **export}
 
     def _file_notes(self) -> dict[str, list[str]]:
         """What opening or saving found beside the project's file, for the answer: what a save

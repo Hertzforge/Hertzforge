@@ -18,6 +18,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -73,6 +74,8 @@ class OpenProject:
                                                          compare=False)
     #: who last saved its file at this station (`station_saves.last`)
     saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    #: what the last save says of a file that is not the project's own (`project.save`'s `export`)
+    export: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
     #: which opening this is of the project in hand: a save, a Save As and a rename keep it, and what puts
     #: another project in its place, or opens the same file again, has another
     opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
@@ -969,6 +972,7 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
         written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
+    state.export = None
     station_saves.keep(state.project, written)
     noted = station_saves.note(state.project, written)
     if key_of(written) == state.file_key:
@@ -976,9 +980,11 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
         state.saved_by = noted
     elif state.modified:
         own = state.project.file
-        state.project.file_notes.append(
-            f'{os.path.basename(written)} has the project as it is now. The project itself is still '
-            f'not saved{f" in {os.path.basename(own)}" if own else ": save it as .hforge"}')
+        state.export = {
+            'note': f'{os.path.basename(written)} was written at {datetime.now():%H:%M} with the '
+                    'project as it was then.',
+            'unsaved': 'The project itself is still not saved'
+                       f'{f" in {os.path.basename(own)}" if own else ": save it as .hforge"}.'}
     agent, now = acting.agent(), state.project._known_files.get(key_of(written))
     if agent and now is not None:
         saved_by(written, now, f'the agent client {agent}')

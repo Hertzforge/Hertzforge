@@ -3,15 +3,16 @@
  * there, and a run that ends added once, by the window that has the station, with the analysis
  * service there or away. The mock's project answers for the service; the runs are given by hand.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SETUP_MODULES, type SetupModule } from '$lib/acquire/setupFiles/setupFile';
 import type { TestTypeId } from '$lib/acquire/testTypes.svelte';
 import type { RunStores } from '$lib/app/liveRun';
 import { readConfig } from '$lib/app/config';
-import { AppState } from '$lib/app/state.svelte';
+import { AppState, LOOK_AGAIN_MS } from '$lib/app/state.svelte';
 import { ANALYSIS } from '$lib/app/workspaces';
 import { RequestError } from '$lib/protocol/client.svelte';
 import { MOCK_RECENTS, MockProject } from '$lib/protocol/mock/project';
+import { saidOf } from '$lib/project/importNotes';
 import { MockError } from '$lib/protocol/mock/socket';
 import type { ProjectSummary } from '$lib/protocol/types';
 import { moduleOf, ProjectTests, sameFolder, screenFor } from './projectTests.svelte';
@@ -985,6 +986,35 @@ describe('what was added by itself, until its project is saved', () => {
 		expect([w.tests.waiting.length, w.tests.setups.length]).toEqual([1, 1]);
 	});
 
+	it('says of an export what stays true, and that the project is not saved only while it is not', async () => {
+		const w = await added();
+		w.app.project.importNotes = ['a.csv: read'];
+		const said = () => saidOf(w.app.project);
+		const wrote = (name: string) => expect.stringMatching(new RegExp(`^${name}\\.mat was written at \\d\\d:\\d\\d with the project as it was then\\. The project itself is still not saved in Bracket Qual\\.hforge\\.$`));
+		await w.app.project.save('/Projects/Bracket/Out.mat');
+		expect(said()).toEqual([wrote('Out'), 'a.csv: read']);
+		// another export takes the place of what was said of the one before
+		await w.app.project.save('/Projects/Bracket/Out2.mat');
+		expect(said()).toEqual([wrote('Out2'), 'a.csv: read']);
+		w.app.project.apply({ ...w.app.project.summary!, modified: false });
+		expect(said()).toEqual([expect.stringMatching(/ with the project as it was then\.$/), 'a.csv: read']);
+		w.app.project.apply({ ...w.app.project.summary!, modified: true });
+		// a save that was refused changes nothing of it
+		w.set.refuse = 'project.save';
+		await w.app.project.save();
+		expect(said()).toEqual([wrote('Out2'), 'a.csv: read']);
+		w.set.refuse = null;
+		await w.app.project.save();
+		expect(said()).toEqual(['a.csv: read']);
+		await ask(w, 'project.retitle', { title: 'Second' });
+		expect(said()).toEqual(['a.csv: read']);
+		await w.app.project.save('/Projects/Bracket/Out.mat');
+		// with nothing to ask first
+		w.app.project.apply({ ...w.app.project.summary!, modified: false });
+		expect(await w.app.project.open(DECK)).toBe(true);
+		expect(said()).toEqual([]);
+	});
+
 	it('is the setup applied last that was taken: one refused after it does not take its place', async () => {
 		const w = await added();
 		w.set.refuse = 'project.apply_setup';
@@ -1741,6 +1771,9 @@ it('names each screen by its module and back', () => {
 });
 
 describe('a save whose answer never came', () => {
+	beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }));
+	afterEach(() => void vi.useRealTimers());
+
 	/** The connection breaks as the save is under way, `after` the file was written or before. */
 	async function cut(after: boolean, path?: string, before?: (w: ReturnType<typeof window_>) => void) {
 		const w = window_();
@@ -1777,8 +1810,38 @@ describe('a save whose answer never came', () => {
 	});
 
 	it('and not to have been where the file is as it was, is not there, or cannot be looked at', async () => {
-		expect((await cut(false)).app.project.unsure).toMatchObject({ written: 'no', words: 'Bracket Qual.hforge was not written: it is as it was before the save.' });
-		expect((await cut(false, JOB2)).app.project.unsure).toMatchObject({ written: 'no', words: 'Job2.hforge was not written: there is no such file.' });
+		expect((await cut(false)).app.project.unsure).toMatchObject({ written: 'no', words: 'Bracket Qual.hforge had not been written when it was looked at; it may still be being written.' });
+		expect((await cut(false, JOB2)).app.project.unsure).toMatchObject({ written: 'no', words: 'Job2.hforge had not been written when it was looked at; it may still be being written.' });
+	});
+
+	it('looks once more a little later, and puts right what it said where the file was written after all', async () => {
+		for (const path of [undefined, JOB2]) {
+			const w = await cut(false, path);
+			const looks = vi.fn(w.project.methods['project.describe']);
+			w.project.methods['project.describe'] = looks;
+			await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS / 2);
+			expect(looks).not.toHaveBeenCalled();
+			// the service was only frozen, and wrote it once it went on
+			await w.app.analysis.request('project.save', path ? { path } : {});
+			await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS / 2);
+			expect(w.app.project.unsure).toMatchObject({ written: 'yes', words: expect.stringMatching(/ was written: it (has changed since|was not there) before the save\.$/) });
+			await vi.advanceTimersByTimeAsync(5 * LOOK_AGAIN_MS);
+			expect(looks).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	it('and leaves what it said where nothing was written, and looks at no later save for it', async () => {
+		const w = await cut(false);
+		const looks = vi.fn(w.project.methods['project.describe']);
+		w.project.methods['project.describe'] = looks;
+		await vi.advanceTimersByTimeAsync(5 * LOOK_AGAIN_MS);
+		expect(looks).toHaveBeenCalledTimes(1);
+		expect(w.app.project.unsure).toMatchObject({ written: 'no', words: expect.stringContaining('had not been written when it was looked at') });
+		const put = await cut(false);
+		// a later save has its own look, and is not looked at for the one before it
+		const later = (put.app.project.unsure = { ...put.app.project.unsure!, written: 'asking' });
+		await vi.advanceTimersByTimeAsync(5 * LOOK_AGAIN_MS);
+		expect(put.app.project.unsure).toBe(later);
 	});
 
 	it('goes by what the file was before, and not by the time of any clock', async () => {
@@ -1789,7 +1852,6 @@ describe('a save whose answer never came', () => {
 	});
 
 	it('says that it is not known where nothing told what the file was before', async () => {
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const mute = (w: ReturnType<typeof window_>) => {
 			const real = w.project.methods['project.describe'];
 			// a drive that does not answer: the save is not held up by it for long
@@ -1797,7 +1859,6 @@ describe('a save whose answer never came', () => {
 		};
 		const done = cut(true, undefined, mute);
 		await vi.advanceTimersByTimeAsync(5_000);
-		vi.useRealTimers();
 		expect((await done).app.project.unsure).toMatchObject({ written: 'unknown', words: 'Bracket Qual.hforge is there, but what it was before the save is not known.' });
 	});
 

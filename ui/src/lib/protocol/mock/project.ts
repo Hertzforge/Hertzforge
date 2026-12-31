@@ -314,7 +314,10 @@ export class MockProject {
 				throw new MockError('refused', params.seen === undefined ? `${folder} already has a file named ${name}. Saving over it replaces what it holds` : `${name} in ${folder} was changed after the question about it, so nothing was written. Saving over it replaces what it holds now`, 'file_exists', { path: file, key: keyOf(file), choices: ['save_as', 'replace'], seen });
 			}
 			const { project } = this.put(this.write(path, this.now));
-			return { path: file, project };
+			if (!project.modified) return { path: file, project };
+			const [name, own] = [file, project.file ?? ''].map((each) => each.slice(each.lastIndexOf('/') + 1));
+			const note = `${name} was written at ${new Date().toTimeString().slice(0, 5)} with the project as it was then.`;
+			return { path: file, project, export: { note, unsaved: `The project itself is still not saved${own ? ` in ${own}` : ': save it as .hforge'}.` } };
 		},
 		'project.recovery': () => ({ copies: structuredClone(this.kept) }),
 		'project.recover': (params) => {
