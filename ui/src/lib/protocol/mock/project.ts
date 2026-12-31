@@ -288,7 +288,7 @@ export class MockProject {
 			const held = this.files.get(path);
 			if (!held) throw new MockError('not_found', `${path}: the file is not there`);
 			// a file from before ids has none: it is given one, which its next save keeps
-			return this.put({ ...structuredClone(held.project), opened: opening(), id: held.project.id ?? identity(), id_new: held.project.id === undefined });
+			return this.put({ ...structuredClone(held.project), file: path, opened: opening(), id: held.project.id ?? identity(), id_new: held.project.id === undefined });
 		},
 		'project.save': (params) => {
 			const path = words(params, 'path') || this.now.file;

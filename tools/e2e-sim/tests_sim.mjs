@@ -26,9 +26,12 @@
 // 7. A setup applied while the analysis service is stopped waits for its project in the same way,
 //    through a reload and a new service.
 // 8. Which project it is goes by the project and not by its path: its file moved and a new project of
-//    the name made there, another project saved over it (which asks first), and a copy of it, which is
-//    that project too. A second window that has the project open adds the run where the first has
-//    another. A run whose control service is killed is added as it is, and no other project is offered it.
+//    the name made there, another project saved over it (which asks first, and again where the file
+//    changed meanwhile), and a copy of it, which waits for a person to say so. A project saved under
+//    another name is another one: a run started and a setup applied in it do not go to the first, and
+//    wait for it through a new name. A second window that has the project open adds the run where the
+//    first has another, whose run card says so, and one that has a copy open does not. A run whose
+//    control service is killed is added as it is, and no other project is offered it.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -380,7 +383,7 @@ try {
 		await until(page, 'the end of the run', async (p) => (await outcomeOf(p)) !== null && (await outcomeOf(p)) !== '', 60_000);
 	};
 	const heldSaid = async (page) => ((await tid(page, 'run-held').count()) ? text(page, 'run-held') : '');
-	const waitsSaid = /^1 run made in Bracket Qual waits for it\./;
+	const waitsSaid = /^1 run made in Bracket Qual( \([^)]+\))? waits for it\./;
 	const added = (page, n) => until(page, `sine run ${n} in its project`, async (p) => (await sineRuns(p)).length === n, 60_000);
 
 	// a second window, with a project of its own
@@ -548,6 +551,9 @@ try {
 	check('a new project made where its file was does not get the run, and says so', (await runsSaid(a)).length === 0 && other.test(await heldSaid(a)), await heldSaid(a));
 	await shot(a, 'another_project_there');
 	await openAt(a, moved);
+	await a.waitForTimeout(8_000);
+	check('with another project at its path, a file with its id gets it by a person only', (await sineRuns(a)).length === 6 && (await tid(a, 'run-held-add').isVisible()), await heldSaid(a));
+	await tid(a, 'run-held-add').click();
 	await added(a, 7);
 	check('its own project has it under the name it was given on the disk', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
 
@@ -558,13 +564,70 @@ try {
 	await typed(a, moved);
 	await tid(a, 'notice-changed-file').waitFor({ timeout: 30_000 });
 	check('Save As over another file asks first, and nothing is written', /already has a file named Moved\.hforge/.test(await text(a, 'notice-changed-file')) && fs.statSync(moved).mtimeMs === before, await text(a, 'notice-changed-file'));
+	check('and it says that a run waits for the project in it', /1 run waits for the project in that file\./.test(await text(a, 'notice-changed-file')));
+	fs.copyFileSync(file, moved);
+	const changed = fs.statSync(moved).mtimeMs;
 	await tid(a, 'notice-changed-file').getByRole('button', { name: 'Save Over It' }).click();
-	await until(a, 'the save over it', () => fs.statSync(moved).mtimeMs > before, 30_000);
+	await until(a, 'that it is asked again', async (p) => (await tid(p, 'notice-changed-file').count()) === 1 && /was changed after the question about it/.test(await text(p, 'notice-changed-file')), 30_000);
+	check('a file that changed as the question stood is asked about again, and not written over', fs.statSync(moved).mtimeMs === changed, await text(a, 'notice-changed-file'));
+	await tid(a, 'notice-changed-file').getByRole('button', { name: 'Save Over It' }).click();
+	await until(a, 'the save over it', () => fs.statSync(moved).mtimeMs !== changed, 30_000);
 	await a.waitForTimeout(8_000);
-	check('another project saved over its file does not get the run', (await runsSaid(a)).length === 0 && other.test(await heldSaid(a)), await heldSaid(a));
+	check('another project saved over its file does not get the run', (await runsSaid(a)).length === 0 && /was saved over with another project|holds another project now\./.test(await heldSaid(a)) && (await tid(a, 'run-held-open').count()) === 0, await heldSaid(a));
 	await openAt(a, copy);
+	await a.waitForTimeout(8_000);
+	check('a copy of its file does not get it by itself, and offers to add it', (await sineRuns(a)).length === 7 && (await tid(a, 'run-held-add').isVisible()), await heldSaid(a));
+	await tid(a, 'run-held-add').click();
 	await added(a, 8);
-	check('a copy of its file is that project', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+	check('and gets it by a person', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+
+	// the last job as the template of the next: a project of its own from then on
+	const job2 = path.join(PROJECTS, 'Job2.hforge');
+	const job2Named = path.join(PROJECTS, 'Job2 Final.hforge');
+	const inJob2 = /made in Bracket Qual \(Job2\.hforge\) waits for it\./;
+	await save(a);
+	await a.keyboard.press('ControlOrMeta+Shift+s');
+	await typed(a, job2);
+	await until(a, 'the next job', async (p) => (await text(p, 'project-select')).includes('Job2.hforge') && fs.existsSync(job2), 30_000);
+	await sineRun(a);
+	await openAt(a, copy);
+	await abort(a);
+	await until(a, 'that the run waits for the next job', async (p) => inJob2.test(await heldSaid(p)), 60_000);
+	await a.waitForTimeout(8_000);
+	check('a run started after a Save As does not go to the project of the first file, and is said by its file', (await sineRuns(a)).length === 8 && inJob2.test(await heldSaid(a)), await heldSaid(a));
+	await shot(a, 'waits_for_the_next_job');
+	fs.renameSync(job2, job2Named);
+	await openAt(a, job2Named);
+	await added(a, 9);
+	check('its own project has it, by its id where the file was renamed', (await heldSaid(a)) === '', (await sineRuns(a)).join(' | '));
+	await save(a);
+
+	const away = new Promise((resolve) => served.once('exit', resolve));
+	served.kill();
+	await away;
+	await onSine(a);
+	await until(a, 'the sine screen', async (p) => tid(p, 'flow-setup').isVisible(), 30_000);
+	if (await tid(a, 'act-reset').isVisible()) await verb(a, 'act-reset');
+	await tid(a, 'flow-setup').click();
+	await section(a, 'limits');
+	await fillId(a, 'sine-drive-abort', 3.5);
+	await ready(a, 'sine-ready');
+	await verb(a, 'act-apply');
+	await until(a, 'that the setup waits', async (p) => /once the service is back\./.test(await text(p, 'setup-not-kept')), 30_000);
+	served = await analysis();
+	await connected();
+	await openAt(a, copy);
+	await a.waitForTimeout(8_000);
+	const setupWaits = /^1 setup applied in Bracket Qual \(Job2 Final\.hforge\) waits for it\./;
+	check('a setup applied after a Save As does not go to the project of the first file', setupWaits.test(await heldSaid(a)) && !/Unsaved/.test(await text(a, 'project-select')), await heldSaid(a));
+	await openAt(a, job2Named);
+	await until(a, 'the setup in its project', async (p) => (await openPane(p, 'project'), (await heldSaid(p)) === '') && /Unsaved/.test(await text(p, 'project-select')), 60_000);
+	check('and goes to its own', true);
+	await save(a);
+	await openAt(a, copy);
+	await a.waitForTimeout(1_000);
+	await onSine(a);
+	await takeControl();
 
 	await save(a);
 	await sineRun(a);
@@ -574,11 +637,18 @@ try {
 	// an address that names a workspace opens there, and not on the landing page
 	await second.goto(`${URL_}#acquire`);
 	await connected(true, second);
-	await openAt(second, copy);
+	const copy2 = path.join(PROJECTS, 'Copy2.hforge');
+	fs.copyFileSync(copy, copy2);
+	await openAt(second, copy2);
 	await abort(a);
+	await second.waitForTimeout(10_000);
+	check('a second window that has a copy open does not add it', (await sineRuns(second)).length === 8 && (await tid(second, 'run-held-add').isVisible()), await heldSaid(second));
+	await openAt(second, copy);
 	await added(second, 9);
 	check('a second window that has its project open adds it where the first has another', (await sineRuns(second)).at(-1) === 'Run 9 Aborted SIM' && (await heldSaid(second)) === '' && (await runsSaid(a)).length === 0, (await sineRuns(second)).join(' | '));
 	await until(a, 'nothing to wait in the first', async (p) => (await heldSaid(p)) === '', 30_000);
+	const card = await text(a, 'run-in-project');
+	check('and the window that ran it says where it went', /^Added to Sine as Run 9, in .*, by another window\. The project there is not saved yet\./.test(card), card);
 	await save(second);
 	await second.close();
 	await a.bringToFront();
@@ -600,7 +670,7 @@ try {
 	await a.waitForTimeout(8_000);
 	check('its own has it once', (await sineRuns(a)).length === 10, (await sineRuns(a)).join(' | '));
 
-	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 13, fs.readdirSync(DATA_ROOT).join(', '));
+	check('every run is under the data folder given', fs.readdirSync(DATA_ROOT).filter((f) => /_(random|sine|classical_shock)_/.test(f)).length === 14, fs.readdirSync(DATA_ROOT).join(', '));
 	await shot(a, 'tree_at_the_end');
 	check('nothing went wrong in the page', wrong.length === 0, wrong.join('; '));
 } catch (e) {

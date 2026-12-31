@@ -718,7 +718,7 @@ export class ProjectTests implements RunInProject {
 		if (kept && !isOpen) return null;
 		const else_ = 'what waits can be added to the project that is open, or left out.';
 		if (home.lost) return `The file of ${name} was saved over with another project, so it cannot be opened. W${else_.slice(1)}`;
-		if (isOpen || kept === false) return `${baseName(home.file)} holds another project now. If ${name} has another name by now, open it under that. If not, ${else_}`;
+		if (isOpen || kept === false) return `${baseName(home.file)} holds another project now. If ${projectName(home.title, home.file)} has another name, open it under that and add what waits there. It can be added to any other project too, or left out.`;
 		if (held?.gone) return `${baseName(home.file)} was renamed, moved or deleted. Open it under the name it has now. If it has none, ${else_}`;
 		return held && !held.exists ? `Its folder cannot be read now, as on a drive that is not connected. Open ${name} once it can be.` : null;
 	}

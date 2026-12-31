@@ -389,17 +389,17 @@ describe('a run belongs to the project that was open in the window that started 
 		await w.end();
 		w.tests.applied('random', {}, 'typed');
 		await w.tests.settle();
-		const files = filesOf(w);
-		files.set('/Projects/Moved.hforge', files.get(QUAL)!);
-		files.delete(QUAL);
+		copied(w, '/Projects/Moved.hforge', true);
 		await newAt(w, 'Bracket Qual', QUAL);
 		await w.tick();
 		expect([w.count('project.add_run'), ran(w.app), w.tests.due]).toEqual([0, 0, false]);
 		expect(w.tests.whyWaits(w.tests.held[0])).toBe('It was made in Bracket Qual, and the file of that name holds another project now. The run is safe in its folder.');
 		expect(w.tests.isOpenFile(w.tests.held[0].home!)).toBe(true);
-		// its own project gets it under whatever name it has
+		// a file with its id is no more than a copy while there is one at its path: a person says so
 		await w.open('/Projects/Moved.hforge');
 		await w.tick();
+		expect([w.count('project.add_run'), w.tests.runLine(w.runs.random)?.again?.label]).toEqual([0, 'Add to This Project']);
+		await w.tests.again(FOLDER);
 		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
 	});
 
@@ -832,7 +832,7 @@ describe('a save under a typed name that another file has', () => {
 		filesOf(w).get(QUAL)!.project.id = 'another';
 		w.tests.asked.clear();
 		await w.tick();
-		expect(w.tests.whyAway(w.tests.waiting[0])).toBe('Bracket Qual.hforge holds another project now. If Bracket Qual has another name by now, open it under that. If not, what waits can be added to the project that is open, or left out.');
+		expect(w.tests.whyAway(w.tests.waiting[0])).toBe('Bracket Qual.hforge holds another project now. If Bracket Qual has another name, open it under that and add what waits there. It can be added to any other project too, or left out.');
 		filesOf(w).delete(QUAL);
 		w.tests.asked.clear();
 		await w.tick();
