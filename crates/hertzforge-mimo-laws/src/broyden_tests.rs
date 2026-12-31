@@ -4,7 +4,7 @@
 // Index loops over lines and drives mirror the matrix algebra they check.
 #![allow(clippy::needless_range_loop)]
 
-#[path = "../../tests/common/mod.rs"]
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use super::*;

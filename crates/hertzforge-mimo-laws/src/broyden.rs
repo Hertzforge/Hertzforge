@@ -1746,4 +1746,5 @@ impl BuiltinMimoLaw for BroydenCongruenceLaw {
 }
 
 #[cfg(test)]
+#[path = "broyden_tests.rs"]
 mod tests;
