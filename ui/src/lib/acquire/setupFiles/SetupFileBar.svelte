@@ -12,7 +12,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { afterLayout, showTop } from './testFrom.svelte';
-	import { MODULE_TITLES, savedWords, standingMark, type SetupModule } from './setupFile';
+	import { LINES_SHOWN, MODULE_TITLES, savedWords, standingMark, type SetupModule } from './setupFile';
 	import { setupFilesOf } from './setupFilesOf';
 	import SeedPanel from './SeedPanel.svelte';
 	import type { RecordHost } from '../setup';
@@ -43,7 +43,7 @@
 	/** Random and SRS read a specification at a channel; Classical Shock and TWR a record. */
 	const by = $derived(readBy(module));
 	/** The differences listed before the rest are counted. */
-	const SHOWN = 12;
+	const SHOWN = LINES_SHOWN;
 
 	async function show(which: 'save' | 'setup' | 'run' | 'seed') {
 		files.refused = null;

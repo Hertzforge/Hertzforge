@@ -276,6 +276,22 @@ describe('the shared setup bar on every test', () => {
 		expect(files.originWords).toBe('New setup, not saved to a file');
 	});
 
+	it('names every law setting a screen no longer has at the head of the list, and fills nothing until told', async () => {
+		const { analysis, acq, bar } = await shell();
+		const files = bar('mimo_random');
+		const config = golden('request_mimo_random_setup.json').params.setup as Config;
+		const gone = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`gone_${i}`, i]));
+		analysis.setups.set('older laws', asSetup('mimo_random', { ...config, law: { ...(config.law as Config), params: gone } }, acq.server!.channels));
+		const before = files.host.key();
+		expect(await files.openSaved('older laws')).toBe(false);
+		// the panel shows the head of a long list only
+		const [head, ...rest] = files.pending!.vetting.config;
+		expect(head).toMatch(/^In the setup and not used here; each is left out: /);
+		for (const [k, v] of Object.entries(gone)) expect(head).toContain(`law.params.${k} (${v})`);
+		expect(rest.join(' ')).not.toContain('gone_');
+		expect(files.host.key()).toBe(before);
+	});
+
 	it('flags a setup made with another channel table and opens it only when told', async () => {
 		const { analysis, acq, bar } = await shell();
 		const files = bar('random');

@@ -171,6 +171,8 @@ const shown = (v: unknown, whole = false): string => {
 	return text === undefined ? 'nothing' : text.length > 40 && !whole ? `${text.slice(0, 37)}...` : text;
 };
 
+const NOT_KEPT = '); this screen does not keep it';
+
 /** Where two configurations differ, member by member, in words: what `ours` drops, adds or changes. A long value is cut unless they are to be `whole`. */
 export function configDifferences(theirs: unknown, ours: unknown, path = '', whole = false): string[] {
 	if (sameKey(canonical(theirs), canonical(ours))) return [];
@@ -180,7 +182,7 @@ export function configDifferences(theirs: unknown, ours: unknown, path = '', who
 		for (const k of keys) {
 			const at = path ? `${path}.${k}` : k;
 			if (theirs[k] === undefined) out.push(`${at}: not in the setup; this screen adds ${shown(ours[k], whole)}`);
-			else if (ours[k] === undefined) out.push(`${at}: in the setup (${shown(theirs[k], whole)}); this screen does not keep it`);
+			else if (ours[k] === undefined) out.push(`${at}: in the setup (${shown(theirs[k], whole)}${NOT_KEPT}`);
 			else out.push(...configDifferences(theirs[k], ours[k], at, whole));
 		}
 		return out;
@@ -275,7 +277,18 @@ export function vetSetup(setup: TestSetupObject, ctx: VetContext): Vetting {
 		: ctx.rows === null
 			? ['The control service has not said which channel table it holds.']
 			: tableDifferences(setup.table.rows, ctx.rows);
-	return { refused: null, table, config: configDifferences(setup.config, ours) };
+	return { refused: null, table, config: droppedFirst(configDifferences(setup.config, ours)) };
+}
+
+/** The lines of a list of differences the panel shows before "and more". */
+export const LINES_SHOWN = 12;
+
+/** A list that will be cut names what the screen leaves out first and in one line, since each of those has to be read. */
+function droppedFirst(lines: string[]): string[] {
+	const dropped = lines.filter((l) => l.endsWith(NOT_KEPT));
+	if (lines.length <= LINES_SHOWN || !dropped.length) return lines;
+	const named = dropped.map((l) => `${l.slice(0, -NOT_KEPT.length).replace(': in the setup (', ' (')})`);
+	return [`In the setup and not used here; each is left out: ${named.join(', ')}`, ...lines.filter((l) => !dropped.includes(l))];
 }
 
 /** What the list of saved setups says of `entry` on `module`'s screen, before it is opened. */
