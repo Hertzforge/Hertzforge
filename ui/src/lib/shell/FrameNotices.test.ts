@@ -158,12 +158,13 @@ describe('what the frame says', () => {
 	});
 
 	it('says what is known of a save that had no answer, and opens the file where it was written', () => {
-		const unsure = (written: string) => text({ project: { unsure: { path: '/d/s.hforge', at: 0, words: 'So it is.', written } } });
+		const unsure = (written: string) => text({ project: { unsure: { path: '/d/s.hforge', exported: false, words: 'So it is.', written } } });
 		expect(unsure('asking')).toMatch(/It is not known whether the project was saved\. So it is\.(?! Open)/);
 		expect(unsure('unknown')).toMatch(/It is not known whether the project was saved\. So it is\.(?! Open)/);
 		expect(unsure('no')).toMatch(/Not saved\. So it is\.(?! Open)/);
+		expect(text({ project: { unsure: { path: '/d/s.mat', exported: true, words: 'So it is.', written: 'yes' } } })).toMatch(/A copy of the project was written\. So it is\./);
 		expect(unsure('yes')).toMatch(/The project was saved\. So it is\. Open s\.hforge/);
-		expect(text({ project: { summary: { title: 's', file: '/d/s.hforge' }, unsure: { path: '/d/s.hforge', at: 0, words: 'So it is.', written: 'yes' } } })).not.toContain('Open s.hforge');
+		expect(text({ project: { summary: { title: 's', file: '/d/s.hforge' }, unsure: { path: '/d/s.hforge', exported: false, words: 'So it is.', written: 'yes' } } })).not.toContain('Open s.hforge');
 	});
 
 	it('gives the ways on where the format does not hold all of the project', () => {

@@ -186,6 +186,10 @@ export interface WaitingSetup {
 	apart?: boolean;
 	/** Its screen has another setup since. */
 	past?: boolean;
+	/** The `mark` of the test it was applied over, null where there was none; absent where it was noted before that was. */
+	over?: string | null;
+	/** The test had another setup by then: which opening of the project the service said so of, and the mark it has. */
+	clash?: { opened: string; mark: string };
 	added?: Added;
 }
 
@@ -203,6 +207,8 @@ export const sameFolder = (a: string, b: string): boolean => plain(a) === plain(
 const isAway = (err: unknown): boolean => err instanceof RequestError && (err.code === 'offline' || err.code === 'disconnected');
 /** The service has another project open than the page meant. */
 const isOther = (err: unknown): boolean => err instanceof RequestError && err.reason === 'other_project';
+/** What the test of a setup has by now, where the service would not put that over it. */
+const changedTo = (err: unknown): string | null => (err instanceof RequestError && err.reason === 'setup_changed' ? String(err.detail?.mark ?? '') : null);
 const said = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 function storageNow(): Storage | null {
@@ -460,8 +466,14 @@ export class ProjectTests implements RunInProject {
 		if (this.mayBe(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${this.homeSaid(s)}. ${this.mayBeSaid(s)}`;
 		if (this.isAway(s)) return `It was ${s.series === undefined ? 'applied' : 'loaded'} in ${this.elsewhere(s.home!)}.`;
 		if (this.stuck && this.stuck === this.summary) return s.series === undefined ? `It is not saved in ${home} yet: the analysis service has another project open.` : `It has no test in ${home} yet.`;
-		if (s.home && !this.isToAdd(s)) return `${this.holder(s, 'it was applied in')} has ${home} open too, and saves it.`;
-		return null;
+		const test = this.clashOf(s);
+		if (test) return `${s.clash ? 'The' : 'It is not known whether the'} setup of ${test.name} in ${home} has changed since this one was applied, so this one was not saved over it.`;
+		return s.home && !this.isToAdd(s) ? `${this.holder(s, 'it was applied in')} has ${home} open too, and saves it.` : null;
+	}
+	/** Its test, where that has another setup than the one it was applied over, or where that is not known: it goes there by a person only. */
+	clashOf(s: Homed & Partial<WaitingSetup>): ProjectTest | null {
+		if (!s.setup || !this.inHome(s) || (s.over !== undefined && s.clash?.opened !== this.summary?.opened)) return null;
+		return this.all.find((t) => t.id === s.test && t.module === s.module) ?? null;
 	}
 	/** The setups and series that wait, for a person to see: all but one that is just being saved. */
 	get heldSetups(): WaitingSetup[] {
@@ -515,13 +527,14 @@ export class ProjectTests implements RunInProject {
 	private owe(what: Pick<WaitingSetup, 'module' | 'setup' | 'channels' | 'environments' | 'key' | 'series'>): void {
 		const now = this.home;
 		const { module } = what;
-		const test = what.series === undefined ? (this.at(module)?.id ?? null) : null;
+		const at = what.series === undefined ? this.at(module) : null;
+		const test = at?.id ?? null;
 		const same = (s: WaitingSetup) => s.module === module && s.test === test && s.series === what.series && (test !== null || s.page === this.page) && (s.home && now ? this.isOpenAs(s, now) : s.home === now);
 		this.tellSetup(module, null);
 		this.stuck = null;
 		this.setupsOwed.change((all) => [
 			...all.filter((s) => s.added || !same(s)).map((s) => (s.module === module && s.page === this.page && !s.past ? { ...s, past: true } : s)),
-			{ ...what, id: `${this.page}:${Date.now()}:${++this.applies}`, test, home: now, page: this.page }
+			{ ...what, id: `${this.page}:${Date.now()}:${++this.applies}`, test, home: now, page: this.page, over: at ? at.mark : null }
 		]);
 	}
 	/** Taken off the list: a later setup of the same screen is another entry. */
@@ -529,11 +542,14 @@ export class ProjectTests implements RunInProject {
 		this.setupsOwed.change((all) => all.filter((s) => s.id !== owed.id));
 	}
 	/** In `test` of the project open now, in the place of what was added to it before. What else was for a test that went away with a project unsaved is for this one. */
-	private isIn(owed: WaitingSetup, test: string): void {
+	private isIn(owed: WaitingSetup, test: string, isNew: boolean): void {
 		const added = this.addedNow;
+		// the file has what the first of them since its last save was applied over
+		const first = added && this.setupsOwed.all.find((s) => s.id !== owed.id && s.added?.opened === added.opened && s.test === test);
+		const over = first ? first.over : isNew ? null : owed.over;
 		const was = owed.test !== test && !this.all.some((t) => t.id === owed.test) ? owed.test : null;
 		const follows = <T extends Homed & { added?: Added }>(r: T): T => (was !== null && r.test === was && !r.added && this.inHome(r) ? { ...r, test } : r);
-		this.setupsOwed.change((all) => all.flatMap((s) => (s.id === owed.id ? (added ? [{ ...s, test, added }] : []) : added && s.added?.opened === added.opened && s.test === test ? [] : [follows(s)])));
+		this.setupsOwed.change((all) => all.flatMap((s) => (s.id === owed.id ? (added ? [{ ...s, test, added, over, clash: undefined }] : []) : added && s.added?.opened === added.opened && s.test === test ? [] : [follows(s)])));
 		this.runsOwed.change((all) => all.map(follows));
 	}
 
@@ -542,11 +558,12 @@ export class ProjectTests implements RunInProject {
 		// the test it was applied in, while the project has it, and else one of its own
 		const test = this.all.find((t) => t.id === owed.test && t.module === module)?.id;
 		try {
-			const res = await this.app.analysis.request<{ test: string; setup: string; table: string | null; project: ProjectSummary }>('project.apply_setup', { ...(test ? { test } : {}), setup, ...(channels?.length ? { channels, environments } : {}), ...this.openedNow, ...this.homeOf(owed) });
+			const res = await this.app.analysis.request<{ test: string; setup: string; table: string | null; project: ProjectSummary }>('project.apply_setup', { ...(test ? { test, over: owed.over } : {}), setup, ...(channels?.length ? { channels, environments } : {}), ...this.openedNow, ...this.homeOf(owed) });
 			this.app.project.apply(res.project, false);
-			this.isIn(owed, res.test);
-			// one applied on the same screen while this was sent is in the test this made
-			if (!test) this.setupsOwed.change((all) => all.map((s) => (s.page === owed.page && s.module === module && s.test === null && !s.apart && !s.added && this.inHome(s) ? { ...s, test: res.test } : s)));
+			this.isIn(owed, res.test, !test);
+			// one applied on the same screen while this was sent is in the test this made, and over this one
+			const over = this.all.find((t) => t.id === res.test)?.mark;
+			this.setupsOwed.change((all) => all.map((s) => (s.page === owed.page && s.module === module && s.test === (test ?? null) && s.over === (test ? owed.over : null) && !s.apart && !s.added && this.inHome(s) ? { ...s, test: res.test, over } : s)));
 			// a screen that is in another test by now, and another window's, stay as they are
 			if (owed.page === this.page) {
 				if (!this.at(module)) this.place(module, res.test);
@@ -557,6 +574,12 @@ export class ProjectTests implements RunInProject {
 			if (isAway(err)) return;
 			if (isOther(err)) {
 				this.stuck = this.summary;
+				return;
+			}
+			const mark = changedTo(err);
+			if (mark !== null) {
+				const clash = { opened: this.summary?.opened ?? '', mark };
+				this.setupsOwed.change((all) => all.map((s) => (s.id === owed.id ? { ...s, clash } : s)));
 				return;
 			}
 			this.done(owed);
@@ -575,7 +598,7 @@ export class ProjectTests implements RunInProject {
 		try {
 			const id = here?.id ?? (await this.make('series', name, { ...this.openedNow, ...this.homeOf(owed) }));
 			if (owed.page === this.page) this.place('series', id);
-			this.isIn(owed, id);
+			this.isIn(owed, id, !here);
 			this.tellSetup('series', null);
 		} catch (err) {
 			if (isAway(err)) return;
@@ -584,12 +607,21 @@ export class ProjectTests implements RunInProject {
 		}
 	}
 
-	/** By a person's word the project that is open now is the setup's own. It goes into its own test where this may be its project, and else gets a new one: nothing there is written over unsaid. */
+	/**
+	 * By a person's word the project that is open now is the setup's own. It goes into its own test where this
+	 * may be its project, or where that test has another setup by now, over the one it has; and else gets a
+	 * new test: nothing there is written over unsaid.
+	 */
 	async saveHere(id: string): Promise<void> {
 		const now = this.home;
 		if (!now || !this.ready) return;
 		this.stuck = null;
-		this.setupsOwed.change((all) => all.map((s) => (s.id === id ? { ...s, home: now, page: this.page, ...(this.ownTest(s) ? {} : { test: null, apart: true }) } : s)));
+		this.setupsOwed.change((all) => all.map((s) => {
+			if (s.id !== id) return s;
+			const into = this.ownTest(s) ?? this.clashOf(s);
+			const mark = s.clash?.opened === now.opened ? s.clash.mark : into?.mark;
+			return { ...s, home: now, page: this.page, clash: undefined, ...(into ? { over: mark } : { test: null, apart: true, over: null }) };
+		}));
 		await this.settle();
 	}
 	/** The setup is not wanted in any project. */
@@ -893,7 +925,7 @@ export class ProjectTests implements RunInProject {
 		return run.state === 'waiting' && !run.early && !run.added && this.inHome(run) && this.isToAdd(run);
 	}
 	private setupGoes(s: WaitingSetup): boolean {
-		return !s.added && this.inHome(s) && this.isToAdd(s) && this.stuck !== this.summary;
+		return !s.added && this.inHome(s) && this.isToAdd(s) && !this.clashOf(s) && this.stuck !== this.summary;
 	}
 	/** Nothing else is being done with the project, and it is not the one the service would not have it in. */
 	private get free(): boolean {
@@ -1091,10 +1123,17 @@ export class ProjectTests implements RunInProject {
 	}
 	/** What the button does that puts these into the project open now, where a person says so: into their own tests where this may be their project. */
 	addSaid(setups: WaitingSetup[], runs: WaitingRun[]): string {
-		const named = (all: Homed[]): string[] => [...new Set(all.flatMap((r) => this.ownTest(r)?.name ?? []))];
+		const its = (r: Homed): ProjectTest | null => this.ownTest(r) ?? this.clashOf(r);
+		const named = (all: Homed[]): string[] => [...new Set(all.flatMap((r) => its(r)?.name ?? []))];
 		const [replaced, into] = [named(setups.filter((s) => s.series === undefined)), named(runs)];
-		if (!replaced.length) return into.length === 1 ? `Add to ${into[0]}` : into.length ? 'Add to Their Tests' : 'Add to This Project';
-		return `Replace the ${replaced.length === 1 ? `Setup of ${replaced[0]}` : `Setups of ${replaced.length} Tests`}${runs.length ? ` and Add ${runs.length === 1 ? 'the Run' : `${runs.length} Runs`}` : ''}`;
+		const made = setups.filter((s) => (s.series === undefined ? !its(s) : !this.all.some((t) => t.module === 'series' && t.name === s.series))).length;
+		if (!replaced.length && !(made && into.length)) return into.length === 1 ? `Add to ${into[0]}` : into.length ? 'Add to Their Tests' : 'Add to This Project';
+		const does = [
+			replaced.length ? `Replace the ${replaced.length === 1 ? `Setup of ${replaced[0]}` : `Setups of ${replaced.length} Tests`}` : '',
+			made ? `Make ${made === 1 ? 'a New Test' : `${made} New Tests`}` : '',
+			runs.length ? `Add ${runs.length === 1 ? 'the Run' : `${runs.length} Runs`}` : ''
+		].filter(Boolean);
+		return does.length < 3 ? does.join(' and ') : `${does.slice(0, -1).join(', ')} and ${does.at(-1)}`;
 	}
 	/** Try a run again in its own project, or by a person's word make the project that is open now its own. */
 	async again(folder: string): Promise<void> {

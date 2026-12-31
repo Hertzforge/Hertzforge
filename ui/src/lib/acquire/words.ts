@@ -303,6 +303,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	file_exists: 'The File Is Already There',
 	name_too_long: 'The Name Is Too Long',
 	other_project: 'Another Project Is Open',
+	setup_changed: 'The Setup of the Test Has Changed',
 	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',
 	not_controller: 'This Screen Is Observing',

@@ -87,7 +87,7 @@
 	<div class="offer" data-testid="setup-held">
 		<p>{called(s)}: {tests.setupSaid(s)}</p>
 		<div class="starts">
-			{#if !s.home && app.analysis.isOpen && !landing}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>Add to This Project</button>{/if}
+			{#if (!s.home || tests.clashOf(s)) && app.analysis.isOpen && !landing}<button type="button" class="btn sm" data-testid="setup-held-add" disabled={off} onclick={() => void tests.saveHere(s.id)}>{tests.addSaid([s], [])}</button>{/if}
 			<button type="button" class="btn ghost sm" data-testid="setup-held-leave" title={leftOut(1, 0)} onclick={() => tests.letSetupGo(s.id)}>Leave Out</button>
 		</div>
 	</div>

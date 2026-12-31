@@ -101,6 +101,7 @@ function bracketQual(now: number): Partial<ProjectSummary> {
 	};
 }
 
+const isExchange = (path: string): boolean => /\.(mat|h5|hdf5|escdf)$/i.test(path);
 const withSuffix = (path: string): string => (/\.\w+$/.test(path) ? path : `${path}.hforge`);
 const words = (params: Record<string, unknown>, key: string): string => (typeof params[key] === 'string' ? (params[key] as string).trim() : '');
 
@@ -137,7 +138,8 @@ export class MockProject {
 	}
 
 	private put(given: ProjectSummary): { project: ProjectSummary } {
-		const project = { ...given, key: given.file && keyOf(given.file) };
+		const heldBy = (name: string | null) => (name === null ? null : ((given.objects.find((o) => o.name === name) as Held | undefined)?.mock ?? name));
+		const project = { ...given, key: given.file && keyOf(given.file), ...(given.tests ? { tests: given.tests.map((t) => ({ ...t, mark: JSON.stringify([heldBy(t.setup), heldBy(t.table)]) })) } : {}) };
 		this.open = project;
 		if (this.page) this.claimed.set(this.page, project);
 		return { project: structuredClone(project) };
@@ -156,6 +158,11 @@ export class MockProject {
 	/** Written to another file than its own it is a project of its own, where the old one stays behind. */
 	private write(path: string, project: ProjectSummary): ProjectSummary {
 		const file = withSuffix(path);
+		if (isExchange(file) && file !== project.file) {
+			// an export: the project is as unsaved as before
+			this.files.set(file, { project: structuredClone({ ...project, id: identity(), modified: false }), changed_unix: Date.now() / 1000 });
+			return project;
+		}
 		const apart = project.file !== null && project.file !== file && !this.gone(project.file);
 		const saved = { ...project, ...(apart ? { id: identity() } : {}), file, units: this.units, modified: false, id_new: false };
 		this.files.set(file, { project: structuredClone(saved), changed_unix: Date.now() / 1000 });
@@ -210,6 +217,8 @@ export class MockProject {
 		const test = params.test === undefined ? this.newTest(setup.module, '') : { ...this.test(params) };
 		if (test.module === 'series') throw new MockError('refused', `${test.name} is a test series, which has no setup of its own: each of its steps has one`);
 		if (test.module !== setup.module) throw new MockError('refused', `${test.name} is a ${MODULE_TITLES[test.module as SetupModule]} test, and the setup is for ${MODULE_TITLES[setup.module]}`);
+		const now = test.setup && this.setupIn(test.setup);
+		if (params.test !== undefined && 'over' in params && params.over !== test.mark && JSON.stringify(now) !== JSON.stringify(setup)) throw new MockError('refused', `The setup of ${test.name} has changed since this one was applied, so this one was not saved over it`, 'setup_changed', { mark: test.mark });
 		const taken = this.taken();
 		const title = MODULE_TITLES[setup.module];
 		const last = test.runs.at(-1)?.record;
@@ -305,7 +314,7 @@ export class MockProject {
 				throw new MockError('refused', params.seen === undefined ? `${folder} already has a file named ${name}. Saving over it replaces what it holds` : `${name} in ${folder} was changed after the question about it, so nothing was written. Saving over it replaces what it holds now`, 'file_exists', { path: file, key: keyOf(file), choices: ['save_as', 'replace'], seen });
 			}
 			const { project } = this.put(this.write(path, this.now));
-			return { path: project.file, project };
+			return { path: file, project };
 		},
 		'project.recovery': () => ({ copies: structuredClone(this.kept) }),
 		'project.recover': (params) => {

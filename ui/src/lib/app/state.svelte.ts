@@ -17,7 +17,7 @@ import { syncWithRetry, type Syncable } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseFolder, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
-import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, whenSaid, type Recent } from '$lib/project/recent';
+import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
 import { projectName } from '$lib/project/names';
 import { MOCK_RECENTS } from '$lib/protocol/mock/project';
 import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
@@ -2153,6 +2153,9 @@ export interface Bringing {
 	waited: number;
 }
 
+/** How long a save waits to be told what its file is before it, to judge by where its answer does not come. */
+const LOOK_BEFORE_MS = 1_500;
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
 	/** How many times another project took the place of the one open: two may name everything alike. */
@@ -2226,8 +2229,8 @@ export class ProjectState {
 	putOff = $state.raw<string[]>([]);
 	/** A save refused because the file changed under the project, because (`without`) its format does not hold all the project does, or because another file is `there`: its ways on. `seen` is that file as it was then. */
 	changedFile = $state.raw<{ path: string; key?: string; words: string; without?: boolean; there?: boolean; ask?: boolean; seen?: string } | null>(null);
-	/** A save whose answer did not come: which file it was to, when it began, and what is known of it, looked up once the service is back. */
-	unsure = $state.raw<{ path: string; at: number; words: string; written: 'asking' | 'yes' | 'no' | 'unknown' } | null>(null);
+	/** A save whose answer did not come: which file it was to, what that was `before` where that is known, and what is known of it, looked up once the service is back. `exported` to a file that is not the project's own. */
+	unsure = $state.raw<{ path: string; before?: DescribedFile; exported: boolean; words: string; written: 'asking' | 'yes' | 'no' | 'unknown' } | null>(null);
 	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
 	form = $state<'new' | 'details' | 'name' | null>(null);
 	/** Why the form was refused, said in it. */
@@ -2622,8 +2625,12 @@ export class ProjectState {
 	 */
 	async save(path?: string, over = false, without = false, ask = false, seen?: string): Promise<boolean> {
 		this.changedFile = this.unsure = null;
-		const to = path ?? this.summary?.file;
-		const at = Date.now();
+		const given = path ?? this.summary?.file;
+		// a name typed with no ending has the project's own
+		const to = !given || /\.(hforge|vdyn|mat|h5|hdf5|escdf)$/i.test(given) ? given : `${given}.hforge`;
+		const exported = !!to && /\.(mat|h5|hdf5|escdf)$/i.test(to) && to !== this.summary?.file;
+		this.busy = 'Saving';
+		const before = to ? await this.asItIs(to) : undefined;
 		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}), ...(seen ? { seen } : {}) }, false);
 		if (ok) {
 			this.remember(this.app.units.name ?? undefined);
@@ -2634,12 +2641,21 @@ export class ProjectState {
 			this.changedFile = { path: String(detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(typeof detail?.key === 'string' ? { key: detail.key } : {}), ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}), ...(ask ? { ask } : {}), ...(now ? { seen: now } : {}) };
 			this.error = null;
 		} else if (to && ['disconnected', 'timeout'].includes(this.refusal?.code ?? '')) {
-			this.unsure = { path: to, at, written: 'asking', words: `The analysis service went away before it said whether ${baseName(to)} was written. The file is looked at once the service is back.` };
+			this.unsure = { path: to, before, exported, written: 'asking', words: `The analysis service went away before it said whether ${baseName(to)} was written. The file is looked at once the service is back.` };
 			this.error = this.asking = null;
 			// on a connection that is there still, nothing else asks
 			if (this.app.analysis.isOpen && !this.bringing) void this.lookAtSave();
 		}
 		return ok;
+	}
+	/** A file as it is now, or undefined where that is not told soon: a drive that does not answer holds nothing up. */
+	private async asItIs(path: string): Promise<DescribedFile | undefined> {
+		if (!this.app.analysis.isOpen) return undefined;
+		let late: ReturnType<typeof setTimeout> | undefined;
+		const asked = this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] }).then(({ files }) => files?.[0], () => undefined);
+		const file = await Promise.race([asked, new Promise<undefined>((done) => (late = setTimeout(() => done(undefined), LOOK_BEFORE_MS)))]);
+		clearTimeout(late);
+		return file && (file.exists || file.gone) ? file : undefined;
 	}
 	/** Yes to what `changedFile` asks: saved there all the same, over the file as it was when that was asked. */
 	async saveOver(): Promise<boolean> {
@@ -2903,26 +2919,21 @@ export class ProjectState {
 	private async lookAtSave(): Promise<void> {
 		const was = this.unsure;
 		if (was?.written !== 'asking') return;
-		const { path, at } = was;
-		// a name typed with no ending has the project's own
-		const paths = /\.(hforge|vdyn|mat|h5|hdf5|escdf)$/i.test(path) ? [path] : [`${path}.hforge`];
-		const name = baseName(paths[0]);
+		const { path, before } = was;
+		const name = baseName(path);
 		let next: Pick<typeof was, 'words' | 'written'>;
 		try {
-			const [file] = (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths })).files;
-			const changed = file.changed_unix ?? 0;
-			// a disk may keep a time to two seconds only
-			const written = file.exists && changed >= at / 1000 - 2;
-			const last = `its last change, ${whenSaid(changed)}, is from`;
-			if (written) next = { written: 'yes', words: `${name} was written: ${last} after the save began.${file.problem ? ` ${file.problem}` : ''}` };
-			else if (file.exists) next = { written: 'no', words: `${name} was not written: ${last} before the save began.` };
-			else if (file.gone) next = { written: 'no', words: `${name} was not written: there is no such file.` };
-			else next = { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
+			const [file] = (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] })).files;
+			// by what the file was, and by no clock: a server's may be ahead of this computer's
+			if (!file.exists) next = file.gone ? { written: 'no', words: `${name} was not written: there is no such file.` } : { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
+			else if (!before) next = { written: 'unknown', words: `${name} is there, but what it was before the save is not known.` };
+			else if (before.exists && before.changed_unix === file.changed_unix && before.size === file.size) next = { written: 'no', words: `${name} was not written: it is as it was before the save.` };
+			else next = { written: 'yes', words: `${name} was written: it ${before.exists ? 'has changed since before the save' : 'was not there before the save'}.${file.problem ? ` ${file.problem}` : ''}` };
 		} catch (err) {
 			if (err instanceof RequestError && ['disconnected', 'offline'].includes(err.code)) return;
 			next = { written: 'unknown', words: `${name} cannot be looked at now: ${message(err)}` };
 		}
-		if (this.unsure === was) this.unsure = { ...was, ...next, path: paths[0] };
+		if (this.unsure === was) this.unsure = { ...was, ...next };
 	}
 
 	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */

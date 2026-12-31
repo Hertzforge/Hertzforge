@@ -1018,6 +1018,8 @@ export interface ProjectTest {
 	/** Objects of the project, or null. */
 	setup: string | null;
 	table: string | null;
+	/** One word for what the two hold now, the same through a save: a setup that waited goes only over what it was applied over. */
+	mark?: string;
 	/** The record of its last run, where the setup it has now is not what that run ran. */
 	changed_since?: string;
 	/** In time order. */
@@ -1538,6 +1540,7 @@ export type RefusalReason =
 	| 'file_exists'
 	| 'name_too_long'
 	| 'other_project'
+	| 'setup_changed'
 	| 'format_leaves_out'
 	| 'bringing_back'
 	| 'voids_signature'

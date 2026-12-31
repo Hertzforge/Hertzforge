@@ -155,7 +155,7 @@
 	{#if p.unsure}
 		{@const u = p.unsure}
 		<div class="notice" role="alert" data-testid="notice-unsure-save">
-			<strong>{{ asking: UNKNOWN, unknown: UNKNOWN, yes: 'The project was saved.', no: 'Not saved.' }[u.written]}</strong>
+			<strong>{{ asking: UNKNOWN, unknown: UNKNOWN, yes: u.exported ? 'A copy of the project was written.' : 'The project was saved.', no: 'Not saved.' }[u.written]}</strong>
 			<span>{u.words}</span>
 			<span class="acts">
 				{#if u.written === 'yes' && p.summary?.file !== u.path}<button class="btn sm" disabled={!a.isOpen || p.busy !== null} onclick={() => void openSaved(u.path)}>Open {baseName(u.path)}</button>{/if}

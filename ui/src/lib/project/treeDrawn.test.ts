@@ -115,6 +115,17 @@ describe('the tree of a project with tests', () => {
 		expect(said(drawn(app))).toMatch(/or a copy of it\. Add to This Project Leave Out/);
 	});
 
+	it('says that the setup of a test changed since one was applied, with a button that puts that over it', async () => {
+		const app = await qual();
+		const { opened = '' } = app.project.summary!;
+		const s = { id: '1', module: 'random' as const, test: 'mock-x', home: { ...app.project.summary!, opened }, page: '', setup: {} as never, over: 'then' };
+		app.projectTests.setups = [{ ...s, clash: { opened, mark: 'now' } }];
+		expect(said(drawn(app))).toMatch(/Random setup: The setup of Random, X Axis in Bracket Qual has changed since this one was applied, so this one was not saved over it\. Replace the Setup of Random, X Axis Leave Out/);
+		// said of another opening, it is asked of this one again
+		app.projectTests.setups = [{ ...s, clash: { opened: 'before', mark: 'now' } }];
+		expect(said(drawn(app))).not.toContain('Replace the Setup');
+	});
+
 	it('lists a few of what waits and folds the rest, on the landing page too', async () => {
 		const app = await qual();
 		const home = { opened: 'x', id: 'x', file: '/Projects/Other.hforge', title: 'Other' };

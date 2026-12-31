@@ -975,6 +975,16 @@ describe('what was added by itself, until its project is saved', () => {
 		expect([w.tests.waiting, line(w)]).toEqual([[], undefined]);
 	});
 
+	it('stays unsaved, and noted, where the project was only exported to another format', async () => {
+		const w = await added();
+		expect(await w.app.project.save('/Projects/Bracket/Out.mat')).toBe(true);
+		w.tests.see();
+		expect([w.app.project.summary?.modified, w.app.project.summary?.file, kept(w)]).toEqual([true, QUAL, [1, 1]]);
+		expect(line(w)).toMatch(/The project is not saved yet\.$/);
+		await w.open(DECK);
+		expect([w.tests.waiting.length, w.tests.setups.length]).toEqual([1, 1]);
+	});
+
 	it('is the setup applied last that was taken: one refused after it does not take its place', async () => {
 		const w = await added();
 		w.set.refuse = 'project.apply_setup';
@@ -989,6 +999,108 @@ describe('what was added by itself, until its project is saved', () => {
 		await w.tests.settle();
 		await w.open(DECK);
 		expect(w.tests.setups.map((s) => s.setup!.config)).toEqual([{ n: 3 }]);
+	});
+});
+
+describe('a setup that waits goes only over what it was applied over', () => {
+	const X = 'mock-x';
+	const inX = (w: ReturnType<typeof window_>) => (w.app.project.summary!.objects.find((o) => o.name === w.app.project.summary!.tests!.find((t) => t.id === X)!.setup) as unknown as { mock?: { setup: { config: unknown } } }).mock?.setup.config;
+	const applies = (w: ReturnType<typeof window_>) => w.count('project.apply_setup');
+	/** `n` is applied to the test and the file saved, by another program. */
+	const elsewhere = async (w: ReturnType<typeof window_>, n: number) => {
+		for (const [method, params] of [['project.open', { path: QUAL }], ['project.apply_setup', { test: X, setup: { module: 'random', config: { n } } }], ['project.save', {}], ['project.new', { title: 'Between' }]] as const) await w.project.methods[method](params as never, {} as never);
+	};
+	/** 1 is applied over what the file has, and the project left without a save. */
+	async function left(n = [1]) {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', X);
+		for (const each of n) {
+			w.tests.applied('random', { n: each }, `${each}`);
+			await w.tests.settle();
+		}
+		expect([inX(w), w.tests.setups]).toEqual([{ n: n.at(-1) }, []]);
+		await w.open(DECK);
+		return w;
+	}
+
+	it('waits where the test has another setup since, says so, and goes over it by a person only', async () => {
+		const w = await left();
+		await elsewhere(w, 8);
+		await w.open();
+		for (let k = 0; k < 3; k++) await w.tests.settle();
+		// asked once, and the service said no
+		expect([applies(w), inX(w), w.app.project.summary!.modified, w.tests.due]).toEqual([2, { n: 8 }, false, false]);
+		const [s] = w.tests.heldSetups;
+		expect(w.tests.setupSaid(s)).toBe('The setup of Random, X Axis in Bracket Qual has changed since this one was applied, so this one was not saved over it.');
+		expect(w.tests.setupTold.random?.text).toBe('The setup is applied. The setup of Random, X Axis in Bracket Qual has changed since this one was applied, so this one was not saved over it.');
+		expect([w.tests.stopped, w.tests.addSaid([s], [])]).toEqual([1, 'Replace the Setup of Random, X Axis']);
+		const tests = w.app.project.summary!.tests!.length;
+		await w.tests.saveHere(s.id);
+		expect([inX(w), w.app.project.summary!.tests!.length, w.tests.setups]).toEqual([{ n: 1 }, tests, []]);
+	});
+
+	it('goes in by itself where the file is as it was, whatever was applied one after the other', async () => {
+		const w = await left([1, 2, 3]);
+		await w.open();
+		await w.tests.settle();
+		expect([inX(w), w.tests.setups]).toEqual([{ n: 3 }, []]);
+	});
+
+	it('is judged against the last file it was in: applied over a saved one, it is over that', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', X);
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		await ask(w, 'project.save', {});
+		w.tests.applied('random', { n: 2 }, 'b');
+		await w.tests.settle();
+		await w.open(DECK);
+		await w.open();
+		await w.tests.settle();
+		expect([inX(w), w.tests.setups]).toEqual([{ n: 2 }, []]);
+	});
+
+	it('is not stopped by the one applied just before it, still on its way as this one was', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', X);
+		const real = w.project.methods['project.apply_setup'];
+		let go = () => {};
+		const gate = new Promise<void>((done) => (go = done));
+		w.project.methods['project.apply_setup'] = async (params, conn) => (await gate, real(params, conn));
+		w.tests.applied('random', { n: 1 }, 'a');
+		await vi.waitFor(() => expect(applies(w)).toBe(1));
+		w.tests.applied('random', { n: 2 }, 'b');
+		go();
+		await w.tests.settle();
+		expect([applies(w), inX(w), w.tests.setups]).toEqual([2, { n: 2 }, []]);
+	});
+
+	it('waits where it is not known what it was applied over, as one stored before that was noted', async () => {
+		const w = await left();
+		w.tests.setups = w.tests.setups.map(({ over: _, ...s }) => s);
+		await w.open();
+		await w.tests.settle();
+		const [s] = w.tests.heldSetups;
+		expect([applies(w), w.tests.setupSaid(s)]).toEqual([1, 'It is not known whether the setup of Random, X Axis in Bracket Qual has changed since this one was applied, so this one was not saved over it.']);
+		await w.tests.saveHere(s.id);
+		expect([inX(w), w.tests.setups]).toEqual([{ n: 1 }, []]);
+	});
+
+	it('names in its button what else that does', async () => {
+		const w = await left();
+		await ask(w, 'project.open', { path: QUAL });
+		copied(w);
+		await w.open(COPY);
+		const [s] = w.tests.setups;
+		const run = { folder: '/r/1', test: X, home: s.home } as never;
+		const fresh = { ...s, id: 'new', test: 'gone' };
+		expect(w.tests.addSaid([s, fresh], [])).toBe('Replace the Setup of Random, X Axis and Make a New Test');
+		expect(w.tests.addSaid([s, fresh, { ...fresh, id: 'newer' }], [run])).toBe('Replace the Setup of Random, X Axis, Make 2 New Tests and Add the Run');
+		expect(w.tests.addSaid([fresh], [run])).toBe('Make a New Test and Add the Run');
+		expect(w.tests.addSaid([fresh], [])).toBe('Add to This Project');
 	});
 });
 
@@ -1630,11 +1742,12 @@ it('names each screen by its module and back', () => {
 
 describe('a save whose answer never came', () => {
 	/** The connection breaks as the save is under way, `after` the file was written or before. */
-	async function cut(after: boolean, path?: string) {
+	async function cut(after: boolean, path?: string, before?: (w: ReturnType<typeof window_>) => void) {
 		const w = window_();
 		w.app.analysis.opens += 1;
 		await w.app.project.connected();
 		await w.open();
+		before?.(w);
 		const { opens } = w.app.analysis;
 		const real = w.app.analysis.request.bind(w.app.analysis);
 		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
@@ -1658,13 +1771,38 @@ describe('a save whose answer never came', () => {
 
 	it.each([JOB2, JOB2.replace('.hforge', '')])('is looked up once the service is back, and is said to have been written where it was: %s', async (path) => {
 		const w = await cut(true, path);
-		expect(w.app.project.unsure).toMatchObject({ path: JOB2, written: 'yes', words: expect.stringMatching(/^Job2\.hforge was written: its last change, Today, .*, is from after the save began\.$/) });
+		expect(w.app.project.unsure).toMatchObject({ path: JOB2, written: 'yes', words: 'Job2.hforge was written: it was not there before the save.' });
 		await w.app.project.save();
 		expect(w.app.project.unsure).toBeNull();
 	});
 
 	it('and not to have been where the file is as it was, is not there, or cannot be looked at', async () => {
-		expect((await cut(false)).app.project.unsure).toMatchObject({ written: 'no', words: expect.stringMatching(/^Bracket Qual\.hforge was not written: its last change, .*, is from before the save began\.$/) });
+		expect((await cut(false)).app.project.unsure).toMatchObject({ written: 'no', words: 'Bracket Qual.hforge was not written: it is as it was before the save.' });
 		expect((await cut(false, JOB2)).app.project.unsure).toMatchObject({ written: 'no', words: 'Job2.hforge was not written: there is no such file.' });
+	});
+
+	it('goes by what the file was before, and not by the time of any clock', async () => {
+		const clock = (s: number) => (w: ReturnType<typeof window_>) => void (filesOf(w).get(QUAL)!.changed_unix = Date.now() / 1000 + s);
+		// a file on a server whose clock is a minute ahead, and one saved a second ago
+		for (const s of [60, -1]) expect((await cut(false, undefined, clock(s))).app.project.unsure).toMatchObject({ written: 'no' });
+		expect((await cut(true, undefined, clock(60))).app.project.unsure).toMatchObject({ written: 'yes', words: 'Bracket Qual.hforge was written: it has changed since before the save.' });
+	});
+
+	it('says that it is not known where nothing told what the file was before', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const mute = (w: ReturnType<typeof window_>) => {
+			const real = w.project.methods['project.describe'];
+			// a drive that does not answer: the save is not held up by it for long
+			w.project.methods['project.describe'] = () => ((w.project.methods['project.describe'] = real), new Promise(() => {}) as never);
+		};
+		const done = cut(true, undefined, mute);
+		await vi.advanceTimersByTimeAsync(5_000);
+		vi.useRealTimers();
+		expect((await done).app.project.unsure).toMatchObject({ written: 'unknown', words: 'Bracket Qual.hforge is there, but what it was before the save is not known.' });
+	});
+
+	it('says of an export that a copy was written', async () => {
+		expect((await cut(true, '/Projects/Bracket/Out.mat')).app.project.unsure).toMatchObject({ written: 'yes', exported: true });
+		expect((await cut(true, JOB2)).app.project.unsure).toMatchObject({ exported: false });
 	});
 });
