@@ -45,10 +45,7 @@
 //! The ninth is N. Hunter's, from his unpublished note, used with his
 //! permission:
 //!
-//! - [`BroydenCongruenceLaw`]: autospectra only. The inverse of the reference
-//!   first, then each loop a gain (and a phase) per drive, `X <- D X D^H`,
-//!   which keeps the coherence between drives, solved through a sensitivity
-//!   that a damped Broyden secant update corrects from what each step did.
+//! - [`BroydenCongruenceLaw`]: autospectra only. Not written yet.
 //!
 //! The tenth is from the published literature:
 //!
@@ -78,6 +75,7 @@
 mod band_average;
 mod broyden;
 mod buzz;
+mod detmath;
 mod excitation;
 mod factor;
 mod frf_update;
@@ -98,19 +96,14 @@ mod zero;
 pub mod law_file;
 
 pub use band_average::BandAverageLaw;
-pub use broyden::{
-    detmath, resonance_gains, BroydenConfig, BroydenCongruenceLaw, LineRecord, BROYDEN_DELTA,
-    FLOOR_REL, MIN_WINDOW_LINES, MODEL_CEILING_FACTOR, STEP_REPEATS,
-};
+pub use broyden::BroydenCongruenceLaw;
 pub use buzz::{buzz_reference, BuzzConfig, BuzzMatchedLaw};
 pub use frf_update::{
     FrfUpdateSettings, FrfUpdater, WithFrfUpdate, FRF_UPDATES, FRF_UPDATE_PARAMS,
 };
 pub use independent::{
-    independent_levels, independent_levels_with, nearly_independent_reference,
-    nearly_independent_reference_with, nonnegative_least_squares, squared_magnitudes,
-    IndependentConfig, IndependentDrivesLaw, IndependentLevels, LevelSolve,
-    NearlyIndependentConfig, NearlyIndependentLaw, Nnls, SolveOptions, NNLS_ITERATIONS_PER_UNKNOWN,
+    independent_levels, nearly_independent_reference, IndependentConfig, IndependentDrivesLaw,
+    IndependentLevels, NearlyIndependentConfig, NearlyIndependentLaw,
 };
 pub use lcurve::{LCurveConfig, LCurveTikhonovLaw};
 pub use min_drive::{MinimumDriveConfig, MinimumDriveLaw};

@@ -456,15 +456,14 @@ fn a_line_with_no_specification_gets_no_drive_and_bad_inputs_are_refused() {
 }
 
 #[test]
-fn broyden_starts_from_the_mean_of_the_last_ten_solves_and_keeps_nothing_from_before() {
+fn the_second_handoff_of_a_range_keeps_nothing_from_the_first() {
     let mut t = Told::new(reachable(12, 6, 3), &[]);
     let right = t.s.frf.clone();
     // Another estimate every loop, so no two solves are alike. The level changes after the
     // first pass; the second is given the same as the first.
     let pass = |t: &mut Told| {
-        let (mut solves, mut after) = (Vec::new(), Vec::new());
+        let mut after = Vec::new();
         for l in 0..24 {
-            solves.push(t.last.clone());
             t.s.frf = perturbed(&right, 100 + l, 0.05);
             let (out, has) = t.tell(|_| 3.0);
             assert_eq!(has.contains(&true), l >= 19);
@@ -472,26 +471,11 @@ fn broyden_starts_from_the_mean_of_the_last_ten_solves_and_keeps_nothing_from_be
                 after.push(out.drive);
             }
         }
-        (solves, after)
+        after
     };
-    let (solves, first) = pass(&mut t);
-    let coherence = |x: &dyn Fn(usize, usize) -> C64| {
-        let mut out = Vec::new();
-        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
-            out.push(x(i, j).norm() / (x(i, i).re * x(j, j).re).sqrt());
-        }
-        out
-    };
-    for line in BAND.0..BAND.1 {
-        let last_ten = &solves[10..20];
-        let mean = coherence(&|i, j| last_ten.iter().map(|d| d.get(line, i, j)).sum());
-        let got = coherence(&|i, j| first[0].get(line, i, j));
-        for (a, b) in mean.iter().zip(&got) {
-            assert!((a - b).abs() < 1e-9, "line {line}: {mean:?} {got:?}");
-        }
-    }
+    let first = pass(&mut t);
     t.index += 5;
-    let (_, second) = pass(&mut t);
+    let second = pass(&mut t);
     // What the solves start from differs, so they agree to the solver's tolerance.
     for (a, b) in first.iter().zip(&second) {
         for line in BAND.0..BAND.1 {

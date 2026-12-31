@@ -58,7 +58,8 @@
 //!    clock and so no such limit; the controller's own budget stops it.
 //! 9. **At most [`STEPS`] steps a loop.** Ten gave the same result on the structures tried.
 
-use crate::broyden::{detmath, BroydenConfig, BroydenCongruenceLaw};
+use crate::broyden::BroydenCongruenceLaw;
+use crate::detmath;
 use crate::level_solve::{Options, Workspace};
 use crate::pinv::ALL_SHAPES;
 use crate::spec::{DiagDecl, DiagKind, LawSpec, ParamDecl, ParamKindDecl, ParamVal};
@@ -333,11 +334,8 @@ impl OptimalDiagonalLaw {
     pub fn new(setup: &MimoSetup, cfg: &OptimalDiagonalConfig) -> Result<Self, LawError> {
         setup.check()?;
         let second = if cfg.handoff {
-            let broyden = BroydenConfig {
-                max_drive_coherence: cfg.max_drive_coherence,
-                ..BroydenConfig::default()
-            };
-            Some(BroydenCongruenceLaw::new(setup, &broyden)?)
+            // `max_drive_coherence` is to hold on the lines handed over too.
+            Some(BroydenCongruenceLaw::new(setup)?)
         } else {
             None
         };
@@ -547,7 +545,7 @@ impl MimoControlLaw for OptimalDiagonalLaw {
         self.loops_cut_short = 0;
         self.ranges = Ranges::new(&self.setup);
         if let Some(b) = self.second.as_mut() {
-            // Its own first drive is not used: the floor it sets for each line is.
+            // Its own first drive is not used.
             b.seed(inputs)?;
         }
         self.solve(inputs.frf, &vec![true; band.1 - band.0], true);
@@ -817,46 +815,6 @@ mod tests {
             sysid_drive: None,
             sysid_noise: None,
             loop_spectra: None,
-        }
-    }
-
-    #[test]
-    fn the_broyden_law_steps_only_its_own_lines_and_judges_only_those() {
-        let (setup, frf) = plant();
-        let coherence = vec![1.0; LINES * setup.controls];
-        let mut response = setup.reference.clone();
-        let mut all = BroydenCongruenceLaw::new(&setup, &BroydenConfig::default()).unwrap();
-        let mut some = BroydenCongruenceLaw::new(&setup, &BroydenConfig::default()).unwrap();
-        let first = {
-            let i = inputs(&setup, &frf, &response, &coherence, &setup.reference, 0);
-            some.seed(&i).unwrap();
-            all.seed(&i).unwrap().drive
-        };
-        let _ = response.scale_lines(&vec![2.0; LINES]);
-        // A quarter of the lines are its own. The other law drives the rest at 100 times the
-        // power, which says nothing about whether this law's command was played.
-        let own = |line: usize| line.is_multiple_of(4);
-        let mut played = first.clone();
-        let gain: Vec<f64> = (0..LINES)
-            .map(|l| if own(l) { 1.0 } else { 100.0 })
-            .collect();
-        let _ = played.scale_lines(&gain);
-        some.step_only((BAND.0..BAND.1).map(own).collect());
-        let a = all
-            .iterate(&inputs(&setup, &frf, &response, &coherence, &first, 1))
-            .unwrap();
-        let b = some
-            .iterate(&inputs(&setup, &frf, &response, &coherence, &played, 1))
-            .unwrap();
-        for line in BAND.0..BAND.1 {
-            let want = if own(line) { &a.drive } else { &first };
-            assert_eq!(b.drive.line(line), want.line(line), "line {line}");
-        }
-        assert_ne!(a.drive.line(16), first.line(16));
-        let base = b.diagnostics.iter().find(|d| d.key == "base_played");
-        match base.map(|d| &d.data) {
-            Some(DiagnosticData::PerLine(v)) => assert!(v.iter().all(|v| *v == 0.0)),
-            other => panic!("{other:?}"),
         }
     }
 

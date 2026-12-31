@@ -1191,14 +1191,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hertzforge-law-mimo-broyden-congruence"
-version = "0.1.57"
-dependencies = [
- "hertzforge-law-sdk",
- "hertzforge-mimo-laws",
-]
-
-[[package]]
 name = "hertzforge-law-mimo-buzz"
 version = "0.1.57"
 dependencies = [

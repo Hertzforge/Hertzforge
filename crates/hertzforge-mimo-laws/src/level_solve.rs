@@ -45,7 +45,7 @@
 // Index loops over drives and controls mirror the matrix algebra.
 #![allow(clippy::needless_range_loop)]
 
-use crate::broyden::detmath;
+use crate::detmath;
 use crate::support::ZERO;
 use hertzforge_sdm::C64;
 
