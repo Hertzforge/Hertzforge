@@ -78,6 +78,7 @@
      "kept": true,
      "setup": "Random Setup",
      "table": "Random Channel Table",
+     "mark": "2c26b46b68ffc68f-fcde2b2edba56bf4",
      "runs": [
       {
        "record": "Run Record",
@@ -119,6 +120,7 @@
      "kept": true,
      "setup": null,
      "table": null,
+     "mark": "none-none",
      "runs": []
     }
    ],

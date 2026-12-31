@@ -670,3 +670,23 @@ def test_a_page_that_reloads_still_takes_its_own_project_back_beside_an_offer(pl
         service.close()
 
     asyncio.run(asyncio.wait_for(run(), 60))
+
+
+def test_the_copy_stays_where_the_project_was_only_exported(places, tmp_path):
+    data, _home = places
+
+    async def work(client):
+        await client.call('project.new', {'title': 'Bracket'})
+        await an_environment(client)
+        await copied(data)
+        await client.call('project.save', {'path': str(tmp_path / 'out.mat')})
+        await asyncio.sleep(0.3)
+        assert files(data), 'the .mat is not the file of the project'
+
+    served(work)
+
+    async def after(client):
+        (copy,) = (await client.call('project.recovery'))['copies']
+        assert copy['title'] == 'Bracket'
+
+    served(after)

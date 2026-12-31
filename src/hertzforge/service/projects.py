@@ -926,7 +926,8 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     project does is refused too, with what it would leave out, until
     `leave_out` says to. `ask_replace` refuses a file that is there and is not
     the project's own, for a front end to ask about first. `seen` is what such a refusal said of
-    the file: one that changed after it is asked about again. `shown_in` is the unit system of the page that saves,
+    the file: one that changed after it is asked about again. A file of another format than .hforge
+    that is not the project's own is an export: the project is as unsaved after it as before. `shown_in` is the unit system of the page that saves,
     kept with the project; an agent's is kept where the project has none."""
     from hertzforge.io.atomic import check, key_of, saved_by
 
@@ -968,11 +969,16 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
         written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
-    state.modified = False
-    if state.project.file == os.path.abspath(os.path.expanduser(written)):
-        state.id_new = False
     station_saves.keep(state.project, written)
-    state.saved_by = station_saves.note(state.project, written)
+    noted = station_saves.note(state.project, written)
+    if key_of(written) == state.file_key:
+        state.modified = state.id_new = False
+        state.saved_by = noted
+    elif state.modified:
+        own = state.project.file
+        state.project.file_notes.append(
+            f'{os.path.basename(written)} has the project as it is now. The project itself is still '
+            f'not saved{f" in {os.path.basename(own)}" if own else ": save it as .hforge"}')
     agent, now = acting.agent(), state.project._known_files.get(key_of(written))
     if agent and now is not None:
         saved_by(written, now, f'the agent client {agent}')

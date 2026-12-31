@@ -22,7 +22,7 @@ def listed(project: Any, run_folders: Mapping[str, str]) -> dict[str, list[dict[
     tests, loose = project_tests.all_of(project)
     return {'tests': [{**{key: test[key] for key in ('id', 'name', 'module', 'kept', 'setup',
                                                      'table')},
-                       **_since(project, test),
+                       'mark': project_tests.mark(project, test), **_since(project, test),
                        'runs': [_run(project, run, run_folders) for run in test['runs']]}
                       for test in tests],
             'runs': [_run(project, run, run_folders) for run in loose]}
@@ -166,7 +166,8 @@ def remove_test(state: projects.OpenProject | None, params: Mapping[str, Any]) -
 def apply_setup(state: projects.OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.apply_setup`: a test's own setup, and its channel table where `channels` are given,
     made what a screen applies now. Nothing is configured, and the runs made before stay as they
-    were."""
+    were. `over` is the `mark` of the test it was applied over: where the test has another by now, a
+    change of it is refused."""
     from hertzforge.core.test_setup import TestSetup
 
     method = 'project.apply_setup'
@@ -178,6 +179,8 @@ def apply_setup(state: projects.OpenProject | None, params: Mapping[str, Any]) -
         raise bad_request(f'{method} needs "setup", with "module" and "config"')
     if params.get('channels') is not None and not isinstance(params['channels'], list):
         raise bad_request(f'{method} "channels" is the rows of a channel table')
+    if not isinstance(over := params.get('over'), str | None):
+        raise bad_request(f'{method} "over" is the "mark" of the test it was applied over')
     try:
         setup = TestSetup.from_dict(given)
     except (KeyError, TypeError, ValueError) as error:
@@ -186,6 +189,16 @@ def apply_setup(state: projects.OpenProject | None, params: Mapping[str, Any]) -
     def apply(project: Any) -> str:
         if test is not None:
             held = project_tests.find(project_tests.to_keep(project)[0], test)
+            if 'over' in params and over != (now := project_tests.mark(project, held)):
+                # what it holds already may be this very setup, and that is no change; a refused request
+                # is put back whole (`hand_edits.running`)
+                lines = len(project.journal)
+                name = project.apply_setup(setup, test=test, channels=params.get('channels'),
+                                           environments=params.get('environments'))
+                if len(project.journal) == lines:
+                    return name
+                raise refused(f'The setup of {held["name"]} has changed since this one was applied, '
+                              'so this one was not saved over it', 'setup_changed', {'mark': now})
             projects.a_persons_to_remove(project, [
                 held[key] for key in project_tests.its_own(project, held)
                 if key == 'setup' or params.get('channels')], 'replacing')

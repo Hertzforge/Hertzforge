@@ -1213,7 +1213,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.rename_test` | `{"test","name"}` | `{"test","project"}` |
 | `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
 | `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
-| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?,"opened"?,"home"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
+| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?,"over"?,"opened"?,"home"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
 | `project.add_run` | `{"path","test"?,"histories"?,"opened"?,"home"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
@@ -1930,7 +1930,8 @@ shape sets, or an object held in another file that is not at hand. A save to one
 of these is `refused` with `reason` `format_leaves_out` and nothing is written; `detail` holds `path`,
 `left_out`, each of them in words, and `choices`: `save_as` (another `path`, as `.hforge`, which holds all of it) and
 `leave_out` (send the save again with `"leave_out": true`). It is not asked again for that path while the same
-is left out, and the answer's `notes` say it each time. With `"ask_replace": true` a file that is at `path` and is not the project's own is `refused` with
+is left out, and the answer's `notes` say it each time. A `.mat` or ESCDF file that is not the project's own is an export:
+the project keeps the `file` it has, or none, and is as `modified` as before, which `notes` say. With `"ask_replace": true` a file that is at `path` and is not the project's own is `refused` with
 `reason` `file_exists`, for a front end to ask first; `detail` holds `path`, its `key` and `seen`, one word for the file as it was then. The save sent again with
 `seen` replaces that file, and asks again, with another `seen`, where it was changed in between. A `file_changed` refusal has
 `seen` too, and `"overwrite": true` with it is refused again where the file was changed since. The project keeps the unit system of the
@@ -1987,7 +1988,7 @@ A project holds its tests. Its summary carries `tests` and `runs`, all a tree ne
 
 ```json
 {"tests": [{"id": "3f2a9c1b7e04", "name": "Axis X", "module": "random", "kept": true,
-            "setup": "Random Setup", "table": "Random Channel Table",
+            "setup": "Random Setup", "table": "Random Channel Table", "mark": "2c26b46b68ffc68f-fcde2b2edba56bf4",
             "runs": [{"record": "Run Record", "run_uid": "c1", "run_id": "r-0003", "title": "Level 1",
                       "module": "random", "state": "stopped", "label": "Stopped",
                       "said": "operator stop: the operator pressed Stop.", "source": "SIM",
@@ -2001,8 +2002,9 @@ A project holds its tests. Its summary carries `tests` and `runs`, all a tree ne
   that has no test of that id. A request takes the test's name in its place.
 - `module` is one of the sixteen setup modules, or `series`, whose test holds runs of any module and has no
   setup of its own.
-- `setup` and `table` name objects of the project, or are null. A test's runs are in time order, by the start
-  their records give.
+- `setup` and `table` name objects of the project, or are null. `mark` is one word for what the two hold now:
+  it is the same before and after a save, and another once either is changed. A test's runs are in time order,
+  by the start their records give.
 - `state` is how the run ended, from the reason its record gives: `complete`; `stopped`, by a person;
   `stopped_by_service`, by the control service itself; `aborted`, by an abort command, a protection or a fault;
   `did_not_end` (the folder has no end); `did_not_start`; or `other` for a word this build does not read. `label`
@@ -2024,7 +2026,10 @@ setup what a screen applies, in place, and its table with `channels`, the rows a
 `project.put_channel_table` takes. Only what an earlier Apply made for the test is changed in place: a setup or
 a table it was started from, one another test uses and one a run recorded stay as they are, and the test
 gets its own at the first Apply. Without `test` a new one is made. The runs made before keep the configuration they ran
-with, which is in their records. The same again changes nothing.
+with, which is in their records. The same again changes nothing. `over` is the `mark` of `test` as the setup was
+applied, null where there was no such test: where the test has another `mark` by now and the setup would change it, the
+request is `refused` with `reason` `setup_changed` and `detail` `{"mark"}`, the one it has, and nothing is changed. So a
+setup that waited, a drive limit as it may be, is not put over a newer one unsaid.
 
 `project.add_run` adds the run of a folder to the open project, an empty one included, which keeps its name,
 its file and its units, and is not saved. With no project open a new one is made first. `was` is `added`; `already`, for a

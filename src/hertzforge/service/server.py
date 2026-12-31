@@ -1123,8 +1123,8 @@ class Connection:
                  'project.rename_test': (project_tests.rename_test, ('test', 'name')),
                  'project.remove_test': (project_tests.remove_test, ('test',)),
                  'project.apply_setup': (project_tests.apply_setup,
-                                         ('test', 'setup', 'channels', 'environments', 'opened',
-                                          'home'))}
+                                         ('test', 'setup', 'channels', 'environments', 'over',
+                                          'opened', 'home'))}
         if method in tests:
             edit, keys = tests[method]
             _only(params, keys, method)
@@ -1299,8 +1299,9 @@ class Connection:
                        'ask_replace', 'seen'), method)
         written = await call(acting.running_as, self._asker(), projects.save, self.project, params,
                              self.page.units)
-        self.page._changed = False
-        await call(self.page._aside.drop)
+        if not self.project.modified:
+            self.page._changed = False
+            await call(self.page._aside.drop)
         return {'path': written, 'project': projects.summary(self.project), **self._file_notes()}
 
     def _file_notes(self) -> dict[str, list[str]]:

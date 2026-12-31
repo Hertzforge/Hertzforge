@@ -483,6 +483,13 @@ def content(obj: Any) -> str:
     return content_hash(obj)
 
 
+def mark(project: Mapping[str, Any], test: Mapping[str, Any]) -> str:
+    """One word for the setup and the channel table a test has now, the same before and after a
+    save and another once either is changed."""
+    return '-'.join(content(project[test[key]])[:16] if test[key] else 'none'
+                    for key in ('setup', 'table'))
+
+
 def origins_of(project: Any, run: Mapping[str, Any], brought: Mapping[str, Any],
                waiting: Mapping[str, Any], same: bool) -> dict[str, dict[str, Any]]:
     """What each object of a run is in the run, by its name there: `name`, what the project calls

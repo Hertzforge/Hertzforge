@@ -357,6 +357,91 @@ def test_a_setup_changed_since_the_last_run_says_which_run(tmp_path, validate):
     assert changed['tests'][0]['changed_since'] == added['record']
 
 
+def test_a_setup_goes_only_over_what_it_was_applied_over(tmp_path, validate):
+    """A drive limit that waited does not take the place of a newer one, whoever changed that, and
+    neither does it where the channel table alone is another."""
+    folder, client = golden(tmp_path), Client(Project('T'))
+    setup = setup_of(folder).as_dict()
+    with open(os.path.join(folder, 'table.json'), encoding='utf-8') as file:
+        rows = json.load(file)['rows']
+
+    def limited(volts):
+        return {**setup, 'config': {**setup['config'], 'drive_vpk_ceiling': volts}}
+
+    def mark(answer):
+        return answer.result['project']['tests'][0]['mark']
+
+    first = client.ask('project.apply_setup', setup=limited(2.0), channels=rows)
+    validate(first.result, 'projectApplySetupResult')
+    test, over = first.result['test'], mark(first)
+    newer = client.ask('project.apply_setup', test=test, setup=limited(1.8), over=over)
+    assert newer.ok and mark(newer) != over
+    held = client.project.tests[0]
+    journal, there = list(client.project.journal), client.project[held['setup']]
+    waited = {'test': test, 'setup': limited(1.5), 'channels': rows, 'over': over}
+    validate(waited, 'projectApplySetupParams')
+    client.connection.project.modified = False
+    late = client.ask('project.apply_setup', **waited)
+    assert (late.error['code'], late.error['reason'], late.error['detail']) == (
+        'refused', 'setup_changed', {'mark': mark(newer)})
+    assert 'has changed since' in late.error['message']
+    assert client.project[held['setup']] == there and list(client.project.journal) == journal
+    assert client.project.tests[0] == held and not client.connection.project.modified
+    # what the test holds already is no change, whatever it was applied over
+    assert mark(client.ask('project.apply_setup', test=test, setup=limited(1.8), over=over)) == mark(newer)
+    # the table is a part of what it was applied over
+    moved = [{**rows[0], 'description': 'Moved'}, *rows[1:]]
+    table = client.ask('project.apply_setup', test=test, setup=limited(1.8), channels=moved)
+    assert mark(table) != mark(newer)
+    assert client.ask('project.apply_setup', test=test, setup=limited(1.5), over=mark(newer)
+                      ).error['reason'] == 'setup_changed'
+    # and the mark is the same in the file, whichever kind it is
+    for suffix in ('hforge', 'mat', 'h5'):
+        path = str(tmp_path / f'kept.{suffix}')
+        client.project.save(path)
+        assert Client(Project.open(path)).ask('project.setups').ok
+        opened = projects.summary(projects.open_file({'path': path}))
+        assert opened['tests'][0]['mark'] == mark(table), suffix
+
+
+def test_a_test_with_no_setup_yet_has_a_mark_too():
+    client = Client(Project('T'))
+    made = client.ask('project.new_test', module='random').result
+    over = made['project']['tests'][0]['mark']
+    setup = {'module': 'random', 'config': {'a': 1}}
+    assert client.ask('project.apply_setup', test=made['test'], setup=setup, over=over).ok
+    assert client.ask('project.apply_setup', test=made['test'], over=over,
+                      setup={**setup, 'config': {'a': 2}}).error['reason'] == 'setup_changed'
+    # one that was applied where there was no such test goes over none
+    assert client.ask('project.apply_setup', test=made['test'], over=None,
+                      setup={**setup, 'config': {'a': 2}}).error['reason'] == 'setup_changed'
+
+
+@pytest.mark.parametrize('suffix', ['mat', 'h5', 'escdf'])
+def test_a_save_to_an_exchange_format_is_an_export(tmp_path, suffix):
+    """What was added stays unsaved until the project's own file has it."""
+    folder, client = golden(tmp_path), Client(Project('T'))
+    out, own = str(tmp_path / f'out.{suffix}'), str(tmp_path / 'own.hforge')
+    client.ask('project.add_run', path=folder)
+    # with no file of its own the project has none after it either
+    first = client.ask('project.save', path=out, leave_out=True).result
+    assert (first['path'], first['project']['file'], first['project']['modified']) == (out, None, True)
+    assert 'not saved' in ' '.join(first['notes'])
+    saved = client.ask('project.save', path=own).result
+    assert not saved['project']['modified'] and 'notes' not in saved
+    # one with nothing unsaved is saved still
+    again = client.ask('project.save', path=out, leave_out=True).result
+    assert not again['project']['modified'] and 'not saved' not in ' '.join(again['notes'])
+    client.ask('project.new_test', module='sine')
+    by = client.connection.project.saved_by
+    other = client.ask('project.save', path=out, leave_out=True).result['project']
+    assert (other['file'], other['modified'], client.connection.project.saved_by) == (own, True, by)
+    # opened from such a file, that is its own
+    client = Client(Project.open(out))
+    client.ask('project.new_test', module='shock')
+    assert not client.ask('project.save', leave_out=True).result['project']['modified']
+
+
 @pytest.mark.parametrize('method, params, words', [
     ('project.new_test', {'module': 'shaker'}, 'a test is of one of'),
     ('project.new_test', {'module': 'random', 'name': ' '}, 'is a name, not empty'),

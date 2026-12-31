@@ -1075,11 +1075,12 @@
     "projectTestModule": {"oneOf": [{"$ref": "#/$defs/testSetupModule"}, {"const": "series"}]},
     "projectTest": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "name", "module", "kept", "setup", "table", "runs"],
+      "required": ["id", "name", "module", "kept", "setup", "table", "mark", "runs"],
       "properties": {
         "id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1},
         "module": {"type": "string", "minLength": 1}, "kept": {"type": "boolean"},
         "setup": {"type": ["string", "null"]}, "table": {"type": ["string", "null"]},
+        "mark": {"type": "string", "minLength": 1},
         "changed_since": {"type": "string", "minLength": 1},
         "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}}
       }
@@ -1146,7 +1147,7 @@
       "properties": {"test": {"type": "string", "minLength": 1},
         "setup": {"type": "object", "required": ["module", "config"]},
         "channels": {"type": "array", "items": {"$ref": "#/$defs/channelRow"}},
-        "environments": {"type": "object"}}
+        "environments": {"type": "object"}, "over": {"type": ["string", "null"]}}
     },
     "projectApplySetupResult": {
       "type": "object", "required": ["test", "setup", "table", "project"], "additionalProperties": false,

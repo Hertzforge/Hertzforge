@@ -12847,12 +12847,13 @@
       {
         "name": "project.apply_setup",
         "min_level": 2,
-        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?,\"opened\"?,\"home\"?}`",
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?,\"over\"?,\"opened\"?,\"home\"?}`",
         "names": [
           "test",
           "setup",
           "channels",
           "environments",
+          "over",
           "opened",
           "home"
         ]
