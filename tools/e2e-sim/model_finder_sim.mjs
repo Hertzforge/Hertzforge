@@ -191,7 +191,16 @@ async function seat(port) {
 			pending.set(++id, { resolve, reject, method });
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
-	await call('session.claim', { name: 'Station setup' });
+	// a page closed just before may still hold control: the service lets go when it sees the connection end
+	for (const until = Date.now() + 10_000; ; ) {
+		try {
+			await call('session.claim', { name: 'Station setup' });
+			break;
+		} catch (e) {
+			if (!/controller_held/.test(e.message) || Date.now() > until) throw e;
+			await new Promise((r) => setTimeout(r, 100));
+		}
+	}
 	const leave = async () => {
 		await call('session.release');
 		ws.close();
@@ -1000,7 +1009,11 @@ try {
 } finally {
 	await browser.close();
 	stopAll();
-	fs.rmSync(DATA_ROOT, { recursive: true, force: true });
+	try {
+		fs.rmSync(DATA_ROOT, { recursive: true, force: true, maxRetries: 5 });
+	} catch {
+		console.error(`not removed: ${DATA_ROOT}`);
+	}
 }
 
 const big = shots.filter((s) => s.kb > 1024);
