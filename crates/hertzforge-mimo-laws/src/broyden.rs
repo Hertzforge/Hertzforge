@@ -24,7 +24,8 @@
 //!
 //! The method is N. Hunter's. This implementation was written from a description of the
 //! mathematics and from the literature, not from N. Hunter's code. The settings, the constants and
-//! the way it is worked out are Hertzforge's.
+//! the way it is worked out are Hertzforge's. The defaults are fitted to the drives N. Hunter's
+//! program gives on synthetic cases (see [`BroydenConfig::default`]).
 //!
 //! # Choices This Implementation Makes
 //!
@@ -54,7 +55,9 @@
 //!    specified controls less than [`ENOUGH_READ`] is read is therefore given only a part of a
 //!    common rise, down to none where nothing is read. The other drives get all of it: with one
 //!    dead sensor among several they rise together, and the control without a reading comes to
-//!    its reference with the rest. A common fall is applied whole.
+//!    its reference with the rest. A common fall is applied whole. A drive that moves
+//!    no control that is read has no sensitivities on those that are: scatter could give it some, and
+//!    raise it.
 //! 8. **The same steps everywhere.** Logarithms, exponentials, sines and cosines are from
 //!    [`crate::detmath`], and no random numbers are used.
 
@@ -179,29 +182,36 @@ pub struct BroydenConfig {
 }
 
 impl Default for BroydenConfig {
+    /// The values with which this law's drives come closest to those recorded from N. Hunter's
+    /// program on synthetic cases, with three exceptions. The ceiling stays at 6 dB although 12
+    /// comes closer: at 12 a control with a dead sensor could be driven to 18 dB over its reference.
+    /// `played_tolerance_db` stays at 2 although 5 comes a little closer: from 3 on, a line the
+    /// controller holds down is commanded further over what is played than a safety test allows. And
+    /// the settings the recordings hardly depend on (`least_change_db`, `most_averages`,
+    /// `peak_reach_oct`, `peak_least`) keep the values reasoned from what they do.
     fn default() -> Self {
         BroydenConfig {
             regularization: "truncated".into(),
             regularization_amount: 1e-3,
-            first_drive_cut_db: 0.0,
-            learning_rate: 0.5,
-            model_share: 0.1,
+            first_drive_cut_db: 9.0,
+            learning_rate: 0.6,
+            model_share: 0.05,
             most_averages: 1000.0,
             least_change_db: 0.1,
             coherence_weighting: 1.0,
             level_apart: true,
-            damping: 0.05,
+            damping: 0.1,
             convergence: 0.5,
             level_step_db: 3.0,
             turn_phases: true,
-            phase_step_deg: 10.0,
-            peak_slowing: 0.25,
+            phase_step_deg: 15.0,
+            peak_slowing: 1.0,
             peak_reach_oct: 1.0 / 6.0,
             peak_least: 0.25,
             ceiling_db: 6.0,
             most_correlation: 0.95,
             corrected_drive: "commanded".into(),
-            played_tolerance_db: 1.0,
+            played_tolerance_db: 2.0,
         }
     }
 }
@@ -794,6 +804,34 @@ fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line
         })
         .collect();
 
+    let weights: Vec<f64> = (0..nc)
+        .map(|k| {
+            if use_[k] {
+                rules.weight(at.coherence[k])
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // How far each drive may rise with the others, by how much of what it does to the specified
+    // controls is done to those that are read.
+    let seen: Vec<f64> = (0..nd)
+        .map(|i| {
+            let (mut read, mut all) = (0.0, 0.0);
+            for k in (0..nc).filter(|&k| usable(at.specified[k]) && usable(level[k])) {
+                let effect = (part[k * nd + i] / level[k]).norm_sqr();
+                all += effect;
+                if weights[k] > 0.0 {
+                    read += effect;
+                }
+            }
+            if all > 0.0 {
+                (read / all / ENOUGH_READ).min(1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
     // The sensitivities: revised from the last correction, drawn toward the frequency response's,
     // held to what is physical.
     let model = from_model(&level, &part, nd, unknowns);
@@ -827,13 +865,24 @@ fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line
                     *b = (1.0 - rules.model_share) * *b + rules.model_share * m;
                 }
             }
-            // A drive that has gone dead since is known to do nothing.
-            for (v, u) in b.iter_mut().zip((0..unknowns).cycle()) {
-                if !live[u % nd] {
-                    *v = 0.0;
+            // A drive that has gone dead since is known to do nothing. Neither does one that moves no
+            // control that is read do anything to those that are: a value there would only be
+            // scatter, or its share of another drive's, and could raise it.
+            for (k, (row, m)) in b
+                .chunks_mut(unknowns)
+                .zip(model.chunks(unknowns))
+                .enumerate()
+            {
+                let moves: Vec<bool> = (0..nd)
+                    .map(|i| live[i] && (weights[k] <= 0.0 || seen[i] > 0.0))
+                    .collect();
+                for (v, u) in row.iter_mut().zip(0..unknowns) {
+                    if !moves[u % nd] {
+                        *v = 0.0;
+                    }
                 }
+                hold_physical(row, m, &moves, unknowns);
             }
-            hold_physical(&mut b, &model, &live, unknowns);
             b
         }
     };
@@ -843,34 +892,6 @@ fn correct(rules: &Rules, at: &AtLine<'_>, line: &Line, base: Vec<C64>) -> (Line
         .map(|k| {
             if use_[k] {
                 detmath::ln(at.specified[k] / at.measured[k])
-            } else {
-                0.0
-            }
-        })
-        .collect();
-    let weights: Vec<f64> = (0..nc)
-        .map(|k| {
-            if use_[k] {
-                rules.weight(at.coherence[k])
-            } else {
-                0.0
-            }
-        })
-        .collect();
-    // How far each drive may rise with the others, by how much of what it does to the specified
-    // controls is done to those that are read.
-    let seen: Vec<f64> = (0..nd)
-        .map(|i| {
-            let (mut read, mut all) = (0.0, 0.0);
-            for k in (0..nc).filter(|&k| usable(at.specified[k]) && usable(level[k])) {
-                let effect = (part[k * nd + i] / level[k]).norm_sqr();
-                all += effect;
-                if weights[k] > 0.0 {
-                    read += effect;
-                }
-            }
-            if all > 0.0 {
-                (read / all / ENOUGH_READ).min(1.0)
             } else {
                 0.0
             }

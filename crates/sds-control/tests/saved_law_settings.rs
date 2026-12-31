@@ -264,12 +264,6 @@ fn each_earlier_setting_is_read_as_the_one_that_took_its_place() {
         ),
         (
             BROYDEN,
-            json!({"start_cap_db": -12}),
-            "first_drive_cut_db",
-            json!(0.0),
-        ),
-        (
-            BROYDEN,
             json!({"max_step_db": 1.5}),
             "level_step_db",
             json!(1.5),
@@ -434,7 +428,8 @@ fn each_earlier_setting_is_read_as_the_one_that_took_its_place() {
         assert_eq!(errors, [], "{given}");
         same(&s.law.params, &json!({now: want}));
         assert_eq!(words.len(), 1, "{given}: {words:?}");
-        assert!(words[0].contains("present default"), "{}", words[0]);
+        let left_out = "at its present default, which may differ from the earlier one";
+        assert!(words[0].contains(left_out), "{}", words[0]);
     }
 }
 
@@ -442,12 +437,26 @@ fn each_earlier_setting_is_read_as_the_one_that_took_its_place() {
 /// default and the nearest one is, and a second message says so.
 #[test]
 fn a_value_out_of_the_present_range_is_replaced_and_said() {
+    let default = |law: &str, key: &str| {
+        let found = declared(law).into_iter().find(|p| p.key == key).unwrap();
+        match found.kind {
+            ParamKind::Number(n) => n.default,
+            _ => panic!("{key} is a number"),
+        }
+    };
     let rows = [
+        // Given without the toggle that made it act.
+        (
+            json!({"start_cap_db": -12}),
+            "start_cap_db",
+            "first_drive_cut_db",
+            default(BROYDEN, "first_drive_cut_db"),
+        ),
         (
             json!({"exact_tolerance": 1e-3}),
             "exact_tolerance",
             "met_tolerance",
-            1e-9,
+            default(NEARLY, "met_tolerance"),
         ),
         (
             json!({"start_cap": true, "start_cap_db": -30}),
@@ -465,13 +474,13 @@ fn a_value_out_of_the_present_range_is_replaced_and_said() {
             json!({"max_step_db": 12}),
             "max_step_db",
             "level_step_db",
-            3.0,
+            default(BROYDEN, "level_step_db"),
         ),
         (
             json!({"resonance_halfwidth_oct": 2}),
             "resonance_halfwidth_oct",
             "peak_reach_oct",
-            1.0 / 6.0,
+            default(BROYDEN, "peak_reach_oct"),
         ),
         (
             json!({"resonance_min_gain": 0}),
@@ -483,7 +492,7 @@ fn a_value_out_of_the_present_range_is_replaced_and_said() {
             json!({"split_level": true, "ceiling_db": 30}),
             "ceiling_db",
             "ceiling_db",
-            6.0,
+            default(BROYDEN, "ceiling_db"),
         ),
         (
             json!({"split_level": true, "ceiling_db": 0}),
@@ -495,7 +504,7 @@ fn a_value_out_of_the_present_range_is_replaced_and_said() {
             json!({"realize_tol_db": 40}),
             "realize_tol_db",
             "played_tolerance_db",
-            1.0,
+            default(BROYDEN, "played_tolerance_db"),
         ),
         (
             json!({"realize_tol_db": 0}),

@@ -840,6 +840,8 @@ fn the_drive_is_moved_by_the_solution_times_the_gain_the_slowing_and_the_shorten
         level_step_db: 1.5,
         phase_step_deg: 4.0,
         ceiling_db: 20.0,
+        peak_slowing: 0.25,
+        first_drive_cut_db: 0.0,
         ..Default::default()
     };
     let mut law = law_for(&s, cfg);
@@ -1226,6 +1228,8 @@ fn two_loops_on_a_line_worked_by_hand() {
             model_share: 0.0,
             level_step_db: 6.0,
             ceiling_db: 20.0,
+            learning_rate: 0.5,
+            first_drive_cut_db: 0.0,
             ..Default::default()
         },
     );
@@ -1279,4 +1283,74 @@ fn two_loops_on_a_line_worked_by_hand() {
             close(b[k * 2 + d], model[d] + by[k] * gains[d], 5e-6, "learned");
         }
     }
+}
+
+#[test]
+fn a_drive_that_moves_nothing_read_keeps_what_was_learned_of_it_and_gains_nothing() {
+    // Drive 3 alone moves controls 3 and 4, and moves no other. They fall silent for loops 4 and 5.
+    let mut s = imperfect(71, 4, 3);
+    for h in [&mut s.plant, &mut s.frf] {
+        for l in 0..h.lines() {
+            for (c, d) in [(0, 2), (1, 2), (2, 0), (2, 1), (3, 0), (3, 1)] {
+                h.set(l, c, d, ZERO);
+            }
+        }
+    }
+    let mut law = law_for(&s, BroydenConfig::default());
+    let mut played = step(&mut law, &s, &s.sysid_response, &s.sysid_drive, 0).drive;
+    let mut kept = 0;
+    for l in 1..=5 {
+        let mut y = s.respond(&played, l);
+        if l >= 4 {
+            for k in 0..y.lines() {
+                (2..4).for_each(|c| y.set(k, c, c, ZERO));
+            }
+        }
+        played = step(&mut law, &s, &y, &played, l).drive;
+        for line in &law.state.as_ref().unwrap().lines {
+            let b = &line.past.as_ref().unwrap().b;
+            if l >= 4 {
+                for (c, d) in [(0, 2), (0, 5), (1, 2), (1, 5)] {
+                    assert_eq!(b[c * 6 + d], 0.0, "loop {l}");
+                }
+                // The frequency response gives 2; what was learned is still there.
+                for c in 2..4 {
+                    assert!(b[c * 6 + 2] > 0.0, "loop {l}: {}", b[c * 6 + 2]);
+                    kept += usize::from((b[c * 6 + 2] - 2.0).abs() > 0.01);
+                }
+            }
+        }
+    }
+    assert!(kept > 50, "{kept} learned sensitivities kept");
+}
+
+#[test]
+fn the_defaults_are_the_ones_fitted() {
+    // Each is on the drive path: a change here is a change of what a test is driven with.
+    let d = BroydenConfig::default();
+    let numbers = [
+        (d.regularization_amount, 0.001),
+        (d.first_drive_cut_db, 9.0),
+        (d.learning_rate, 0.6),
+        (d.model_share, 0.05),
+        (d.most_averages, 1000.0),
+        (d.least_change_db, 0.1),
+        (d.coherence_weighting, 1.0),
+        (d.damping, 0.1),
+        (d.convergence, 0.5),
+        (d.level_step_db, 3.0),
+        (d.phase_step_deg, 15.0),
+        (d.peak_slowing, 1.0),
+        (d.peak_reach_oct, 1.0 / 6.0),
+        (d.peak_least, 0.25),
+        (d.ceiling_db, 6.0),
+        (d.most_correlation, 0.95),
+        (d.played_tolerance_db, 2.0),
+    ];
+    for (i, (got, want)) in numbers.into_iter().enumerate() {
+        assert_eq!(got, want, "setting {i}");
+    }
+    assert!(d.level_apart && d.turn_phases);
+    assert_eq!(d.regularization, "truncated");
+    assert_eq!(d.corrected_drive, "commanded");
 }

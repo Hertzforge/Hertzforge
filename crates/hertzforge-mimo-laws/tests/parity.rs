@@ -355,8 +355,9 @@ fn the_congruence_and_independent_laws_agree_at_their_other_settings() {
         ("phase_step_deg", num(2.0)),
         ("damping", num(0.3)),
         ("most_averages", num(20.0)),
-        ("peak_slowing", num(1.0)),
-        ("peak_least", num(0.6)),
+        ("peak_slowing", num(0.25)),
+        ("first_drive_cut_db", num(0.0)),
+        ("peak_least", num(0.9)),
         ("played_tolerance_db", num(0.2)),
     ];
     let open: Given = vec![("closed_loop", ParamVal::Toggle(false))];

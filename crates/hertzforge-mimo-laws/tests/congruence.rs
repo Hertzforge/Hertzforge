@@ -36,6 +36,15 @@ fn plain() -> BroydenConfig {
         phase_step_deg: 90.0,
         ceiling_db: 20.0,
         peak_slowing: 0.0,
+        first_drive_cut_db: 0.0,
+        ..Default::default()
+    }
+}
+
+/// The defaults with the first drive at the level the frequency response asks for.
+fn full_level() -> BroydenConfig {
+    BroydenConfig {
+        first_drive_cut_db: 0.0,
         ..Default::default()
     }
 }
@@ -135,6 +144,7 @@ fn the_first_drive_is_the_inverse_of_the_whole_reference() {
                 regularization: kind.into(),
                 regularization_amount: 0.01,
                 most_correlation: 1.0,
+                first_drive_cut_db: 0.0,
                 ..Default::default()
             };
             let g = first(&mut law(&s, &cfg), &s);
@@ -168,7 +178,7 @@ fn a_reduced_first_drive_is_predicted_that_far_under_and_never_raised() {
         }
     }
     for s in [&square, &tall] {
-        let full = first(&mut law(s, &BroydenConfig::default()), s);
+        let full = first(&mut law(s, &full_level()), s);
         for cut in [0.0, 3.0, 10.0] {
             let cfg = BroydenConfig {
                 first_drive_cut_db: cut,
@@ -849,6 +859,7 @@ fn a_correction_is_the_solution_times_every_factor_reported() {
     let (x, kept, peak) = gains(&BroydenConfig {
         convergence: 0.8,
         level_step_db: 1.5,
+        first_drive_cut_db: 0.0,
         ceiling_db: 20.0,
         ..Default::default()
     });
@@ -869,6 +880,7 @@ fn a_line_far_over_is_at_the_ceiling_after_one_loop() {
     s.frf = scaled(&s.plant, C64::new(0.1, 0.0));
     let cfg = BroydenConfig {
         ceiling_db: 6.0,
+        first_drive_cut_db: 0.0,
         ..Default::default()
     };
     let free = BroydenConfig {
@@ -933,7 +945,7 @@ fn a_control_with_no_reading_is_left_out_and_the_others_go_on() {
         for l in 0..LINES {
             s2.coherence[l * 4 + 1] = coherence;
         }
-        let mut law = law(&s2, &BroydenConfig::default());
+        let mut law = law(&s2, &full_level());
         let mut g = first(&mut law, &s2);
         let mut drives = Vec::new();
         for l in 1..5 {
@@ -1093,7 +1105,7 @@ fn with_a_dead_sensor_among_others_the_drives_rise_together() {
                 .0;
             congruence(&hp, &s.setup.reference)
         });
-        let mut law = law(&s, &BroydenConfig::default());
+        let mut law = law(&s, &full_level());
         let start = first(&mut law, &s);
         let mut g = start.clone();
         for l in 1..40 {
@@ -1407,8 +1419,8 @@ fn after_four_hundred_loops_at_the_floor_a_line_comes_back_at_the_limit() {
     let s = ordinary(82, 4, 3);
     let floor = floors(&s);
     let stuck = 25..28usize;
-    let run = |fault: bool, loops: u64| {
-        let mut law = law(&s, &BroydenConfig::default());
+    let run = |fault: bool, loops: u64, cfg: &BroydenConfig| {
+        let mut law = law(&s, cfg);
         let mut g = first(&mut law, &s);
         let mut out = vec![g.clone()];
         for l in 1..=loops {
@@ -1435,36 +1447,46 @@ fn after_four_hundred_loops_at_the_floor_a_line_comes_back_at_the_limit() {
         }
         out
     };
-    // What the way up needs at 3 dB a loop, for the line that has to climb furthest.
-    let (free, faulty) = (run(false, 480), run(true, 480));
-    let climb = stuck
-        .clone()
-        .map(|k| db(free[480].trace(k) / floor[k]) / 3.0)
-        .fold(0.0f64, f64::max);
-    let mut back = 0;
-    for l in 1..=480usize {
-        for k in BAND.0..BAND.1 {
-            let (g, was, free) = (&faulty[l], &faulty[l - 1], &free[l]);
-            if !stuck.contains(&k) {
-                assert_eq!(g.line(k), free.line(k), "loop {l}, line {k}");
-            } else if (380..=400).contains(&l) {
-                assert!((g.trace(k) / floor[k] - 1.0).abs() < 1e-9, "at the floor");
-            } else if l > 400 {
-                let rise = db(g.trace(k) / was.trace(k));
-                assert!(rise < 3.0 + 1e-9, "loop {l}: {rise} dB");
-                let y = congruence(&s.plant, g);
-                let z = congruence(&s.plant, free);
-                let apart = (0..4)
-                    .map(|c| db(y.get(k, c, c).re / z.get(k, c, c).re).abs())
-                    .fold(0.0f64, f64::max);
-                if apart > 2.0 {
-                    back = back.max(l - 400);
+    // What was learned from the stuck reading fades by the share from the frequency response, so with
+    // half the share the way back is longer.
+    for (share, most) in [(0.1, 2.0), (0.05, 4.0)] {
+        let cfg = BroydenConfig {
+            model_share: share,
+            ..Default::default()
+        };
+        // What the way up needs at 3 dB a loop, for the line that has to climb furthest.
+        let (free, faulty) = (run(false, 480, &cfg), run(true, 480, &cfg));
+        let climb = stuck
+            .clone()
+            .map(|k| db(free[480].trace(k) / floor[k]) / 3.0)
+            .fold(0.0f64, f64::max);
+        let mut back = 0;
+        for l in 1..=480usize {
+            for k in BAND.0..BAND.1 {
+                let (g, was, free) = (&faulty[l], &faulty[l - 1], &free[l]);
+                if !stuck.contains(&k) {
+                    assert_eq!(g.line(k), free.line(k), "loop {l}, line {k}");
+                } else if (380..=400).contains(&l) {
+                    assert!((g.trace(k) / floor[k] - 1.0).abs() < 1e-9, "at the floor");
+                } else if l > 400 {
+                    let rise = db(g.trace(k) / was.trace(k));
+                    assert!(rise < 3.0 + 1e-9, "loop {l}: {rise} dB");
+                    let y = congruence(&s.plant, g);
+                    let z = congruence(&s.plant, free);
+                    let apart = (0..4)
+                        .map(|c| db(y.get(k, c, c).re / z.get(k, c, c).re).abs())
+                        .fold(0.0f64, f64::max);
+                    if apart > 2.0 {
+                        back = back.max(l - 400);
+                    }
                 }
             }
         }
+        println!(
+            "share {share}: back within 2 dB after {back} loops; the limit alone takes {climb:.1}"
+        );
+        assert!((back as f64) < most * climb, "{back} loops against {climb}");
     }
-    println!("back within 2 dB after {back} loops; the limit alone takes {climb:.1}");
-    assert!((back as f64) < 2.0 * climb, "{back} loops against {climb}");
 }
 
 #[test]

@@ -250,7 +250,8 @@ fn translated(law: &Value) -> Option<(Map<String, Value>, Vec<String>)> {
             " unless another is given here"
         },
         if left_out {
-            " A setting the setup does not give is at its present default."
+            " A setting the setup does not give is at its present default, which may differ from \
+             the earlier one."
         } else {
             ""
         },
@@ -328,11 +329,28 @@ fn shown(x: f64) -> f64 {
     format!("{x:.5e}").parse().unwrap_or(x)
 }
 
+fn default_alone(to: &ParamSpec) -> (Value, Option<String>) {
+    let ParamKind::Number(n) = &to.kind else {
+        unreachable!("the first drive's reduction is a number")
+    };
+    let words = format!(
+        "The setup gives \"{CAP_DB}\" without \"{CAP}\", so \"{}\" is at its present default. It is \
+         set to {} {}; check it before a run.",
+        to.label,
+        shown(n.default),
+        n.unit
+    );
+    (Value::from(n.default), Some(words))
+}
+
 /// The first drive's reduction from the toggle and the level it was given by.
 fn first_drive(given: &Map<String, Value>, to: &ParamSpec) -> (Value, Option<String>) {
     let below = match given.get(CAP) {
-        // Off, or left at its default, off: the level said nothing.
-        None | Some(Value::Bool(false)) => return (Value::from(0.0), None),
+        // Off: the level said nothing.
+        Some(Value::Bool(false)) => return (Value::from(0.0), None),
+        // A level alone did nothing either, but nobody turned the reduction off: as for any
+        // setting left out, the present default, which may start the drive lower.
+        None => return default_alone(to),
         Some(Value::Bool(true)) => match given.get(CAP_DB) {
             None => -CAP_DB_DEFAULT,
             Some(v) => match v.as_f64() {
