@@ -87,8 +87,11 @@ function window_({ project = new MockProject(), storage = shelf(), page = 'one',
 	const sent = (method: string) => asked.filter(([m]) => m === method).at(-1)?.[1];
 	/** The window is closed, or loaded again under another name. */
 	const close = () => [...there].forEach((each) => (each === page || each.startsWith(`${page}/`)) && there.delete(each));
-	/** What a window does every little while. */
-	const tick = () => tests.look();
+	/** What a window does every little while, with what it asked for answered. */
+	const tick = async () => {
+		await tests.look();
+		await new Promise((done) => setTimeout(done));
+	};
 	return { app, tests, project, storage, asked, questions, runs, open, live, end, count, sent, close, tick, set: it_ };
 }
 const filesOf = (w: ReturnType<typeof window_>) => (w.project as unknown as { files: Map<string, { project: ProjectSummary; changed_unix: number }> }).files;
@@ -510,7 +513,7 @@ describe('a run belongs to the project that was open in the window that started 
 		await first.tick();
 		expect([first.count('project.add_run'), first.tests.due]).toEqual([0, false]);
 		// two of one name, in files of one name: the folder tells them apart
-		expect(first.tests.runLine(first.runs.random)).toMatchObject({ text: expect.stringMatching(/^It was made in Bracket Qual \(Bracket\/Bracket Qual\.hforge\), which is not the project open now/), again: { label: 'Add to This Project' } });
+		expect(first.tests.runLine(first.runs.random)).toMatchObject({ text: 'It was made in Bracket Qual (Bracket/Bracket Qual.hforge). This file may be Bracket Qual (Bracket/Bracket Qual.hforge) under another name, or a copy of it. The run is safe in its folder.', again: { label: 'Add to This Project' } });
 		// the window with the copy does not stand in the way of the one with the file
 		await first.open(DECK);
 		const third = window_({ storage, page: 'zwei' });
@@ -519,36 +522,118 @@ describe('a run belongs to the project that was open in the window that started 
 		expect([second.count('project.add_run'), third.count('project.add_run'), ran(third.app)]).toEqual([0, 1, 1]);
 	});
 
-	it('and is found by its id alone where its file has another name, and not where its drive is away', async () => {
+	it.each(['renamed', 'copied'])('and never goes by its id alone into its file under another name, which may be a copy (%s): a person puts it in its own test there', async (how) => {
+		const storage = shelf();
+		const [w, other] = ['one', 'two'].map((page) => window_({ storage, page }));
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		for (const each of [w, other]) {
+			copied(each, JOB2, how === 'renamed');
+			await each.open(JOB2);
+		}
+		for (const each of [other, w, other, w]) await each.tick();
+		expect([w.count('project.add_run'), other.count('project.add_run'), w.tests.due]).toEqual([0, 0, false]);
+		const [run] = w.tests.waiting;
+		const line = 'This file may be Bracket Qual (Bracket Qual.hforge) under another name, or a copy of it.';
+		expect([w.tests.whyAway(run), w.tests.mayOpen(run), w.tests.addSaid([], [run])]).toEqual([line, how === 'copied', 'Add to Random, X Axis']);
+		const card = w.tests.runLine(w.runs.random)!;
+		expect(card).toMatchObject({ tone: 'warn', text: `It was made in Bracket Qual (Bracket Qual.hforge). ${line} The run is safe in its folder.`, again: { label: 'Add to Random, X Axis' } });
+		// whichever test the screen is in by now
+		w.tests.place('random', 'none');
+		card.again!.act();
+		await w.tests.settle();
+		expect([w.count('project.add_run'), w.sent('project.add_run')!.test, ran(w.app), w.tests.waiting]).toEqual([1, 'mock-x', 1, []]);
+	});
+
+	it('and a setup neither, which replaces that of its own test where a person says so, and gets a new test where that is not there', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		w.set.away = true;
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		w.set.away = false;
+		copied(w, JOB2, true);
+		await w.open(JOB2);
+		await w.tick();
+		const [setup] = w.tests.setups;
+		expect([w.count('project.apply_setup'), w.tests.setupTold.random?.text]).toEqual([0, 'The setup is applied. It was applied in Bracket Qual (Bracket Qual.hforge). This file may be Bracket Qual (Bracket Qual.hforge) under another name, or a copy of it.']);
+		expect([w.tests.addSaid([setup], []), w.tests.addSaid([setup], [{ test: null, home: null } as never])]).toEqual(['Replace the Setup of Random, X Axis', 'Replace the Setup of Random, X Axis and Add the Run']);
+		const tests = w.app.project.summary!.tests!.length;
+		await w.tests.saveHere(setup.id);
+		expect([w.sent('project.apply_setup')!.test, w.app.project.summary!.tests!.length, w.tests.setups]).toEqual(['mock-x', tests, []]);
+		// a test the file does not have
+		w.set.away = true;
+		w.tests.applied('random', { n: 2 }, 'b');
+		w.set.away = false;
+		copied(w, COPY, true, JOB2);
+		filesOf(w).get(COPY)!.project.tests = [];
+		await w.open(COPY);
+		expect(w.tests.addSaid(w.tests.setups, [])).toBe('Add to This Project');
+	});
+
+	it.each([['a file in other letter case', QUAL.toUpperCase()], ['a link', '/link/Qual.hforge']])('and has its file under another spelling: %s', async (_, spelled) => {
 		const w = window_();
 		await w.open();
 		w.live();
 		await w.open(DECK);
 		await w.end();
-		copied(w, JOB2, true);
-		w.project.away.add('/Projects/Bracket');
-		await w.open(JOB2);
-		await w.tick();
-		expect([w.count('project.add_run'), w.tests.whyAway(w.tests.waiting[0])]).toEqual([0, expect.stringMatching(/^Its folder cannot be read now, as on a drive that is not connected\./)]);
-		w.project.away.clear();
-		await w.tick();
-		expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
+		copied(w, spelled);
+		await w.open(spelled);
+		w.app.project.apply({ ...w.app.project.summary!, key: QUAL.toLowerCase() });
+		w.tests.see();
+		expect(w.tests.waitsAt({ path: spelled, key: QUAL.toLowerCase() })).toBeNull();
+		await w.tests.settle();
+		if (spelled.startsWith('/link')) expect(w.sent('project.add_run')).toMatchObject({ home: { file: spelled } });
+		else expect([w.count('project.add_run'), ran(w.app), w.tests.waiting]).toEqual([1, 1, []]);
 	});
 
-	it('and is added by one window where two have its renamed file open and its own has another', async () => {
-		const storage = shelf();
-		const [first, second, third] = ['one', 'two', 'three'].map((page) => window_({ storage, page }));
-		await first.open();
-		first.live();
-		await first.open(DECK);
-		await first.end();
-		for (const w of [second, third]) {
-			copied(w, JOB2, true);
-			await w.open(JOB2);
-		}
-		await Promise.all([second.tick(), third.tick()]);
-		await Promise.all([third.tick(), second.tick()]);
-		expect([second.count('project.add_run') + third.count('project.add_run'), first.count('project.add_run'), first.tests.waiting.length]).toEqual([1, 0, 1]);
+	it('and is named where a file of another spelling is to be saved over', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		const path = QUAL.toUpperCase();
+		expect([w.tests.waitsAt({ path }), w.tests.waitsAt({ path, key: QUAL.toLowerCase() })]).toEqual([null, expect.stringMatching(/^1 run waits for the project in that file\./)]);
+	});
+
+	it('and does not wait for the file of another project to be looked at, on a drive that does not answer, which is asked for once', async () => {
+		const w = window_();
+		await w.open();
+		w.live();
+		await w.open(DECK);
+		await w.end();
+		const real = w.app.analysis.request.bind(w.app.analysis);
+		let looks = 0;
+		(w.app.analysis as unknown as { request: unknown }).request = (method: string, params: Record<string, unknown>) => (method === 'project.describe' ? (looks++, new Promise(() => {})) : real(method, params));
+		w.tests.asked.clear();
+		const other = '/data/other';
+		w.live(other, 'sine');
+		await w.end('sine');
+		expect([w.count('project.add_run'), w.sent('project.add_run')!.path]).toEqual([1, other]);
+		w.live(`${other}-2`, 'sine');
+		await w.end('sine');
+		await w.tick();
+		w.tests.asked.clear();
+		await w.tick();
+		expect([w.count('project.add_run'), looks]).toEqual([2, 1]);
+		// a question that failed is not asked again at once either
+		(w.app.analysis as unknown as { request: unknown }).request = async (method: string, params: Record<string, unknown>) => {
+			if (method !== 'project.describe') return real(method, params);
+			looks++;
+			throw new RequestError('refused', 'no', method);
+		};
+		const again = window_({ storage: w.storage, page: 'two' });
+		Object.assign(again.app.analysis, { request: w.app.analysis.request });
+		await again.open(DECK);
+		looks = 0;
+		await again.tick();
+		await again.tick();
+		expect(looks).toBe(1);
 	});
 
 	it('and says where another window put it, in the window that ran it', async () => {
@@ -782,13 +867,138 @@ describe('a setup applied while the analysis service is away belongs to the proj
 	});
 });
 
+describe('what was added by itself, until its project is saved', () => {
+	const inTree = (w: ReturnType<typeof window_>) => (w.app.project.summary?.tests ?? []).flatMap((t) => t.runs).filter((r) => sameFolder(r.run_folder ?? '', FOLDER)).length;
+	const line = (w: ReturnType<typeof window_>) => w.tests.runLine(w.runs.random)?.text;
+	const kept = (w: ReturnType<typeof window_>) => ['hertzforge.runs.waiting.v1', 'hertzforge.setups.waiting.v1'].map((key) => (JSON.parse(w.storage.getItem(key) ?? '[]') as unknown[]).length);
+	async function added() {
+		const w = window_();
+		await w.open();
+		w.tests.place('random', 'mock-x');
+		w.tests.applied('random', { n: 1 }, 'a');
+		w.live();
+		await w.end();
+		return w;
+	}
+
+	it('is listed nowhere, named in the question before another project takes the place, and waits again once one has', async () => {
+		const w = await added();
+		expect([w.tests.waiting, w.tests.setups, w.tests.stopped, kept(w), inTree(w)]).toEqual([[], [], 0, [1, 1], 1]);
+		const asks = vi.fn((_: string) => false);
+		vi.stubGlobal('confirm', asks);
+		expect(await w.app.project.open(DECK)).toBe(false);
+		vi.unstubAllGlobals();
+		expect(asks.mock.calls[0][0]).toMatch(/replaces it\. 1 setup and 1 run added and not saved wait for it again, and go back in when it is opened\. Open it anyway\?$/);
+		await w.open(DECK);
+		expect([w.tests.waiting.map((r) => r.home?.title), w.tests.setups.length, w.tests.unsavedSaid]).toEqual([['Bracket Qual'], 1, '']);
+		expect(line(w)).toBe('It was made in Bracket Qual, which is not the project open now, and waits for it. The run is safe in its folder.');
+		await w.open();
+		await w.tests.settle();
+		expect([w.sent('project.add_run')!.test, inTree(w), w.tests.waiting, w.tests.setups]).toEqual(['mock-x', 1, [], []]);
+		expect(line(w)).toBe('Added to Random, X Axis as Run 4, in Bracket Qual. The project is not saved yet.');
+	});
+
+	it('is done with once the project is saved, under another name too', async () => {
+		const w = await added();
+		await ask(w, 'project.save', { path: JOB2 });
+		expect([kept(w), w.tests.unsavedSaid, line(w)]).toEqual([[0, 0], '', 'Added to Random, X Axis as Run 4, in Bracket Qual (Job2.hforge).']);
+		await w.open(DECK);
+		expect([w.tests.waiting, line(w)]).toEqual([[], 'Added to Random, X Axis as Run 4, in Bracket Qual (Job2.hforge).']);
+	});
+
+	it('stays noted when the page is loaded again, and is not added twice to the copy the service kept, whichever page takes that', async () => {
+		const w = await added();
+		w.close();
+		const later = window_({ storage: w.storage, page: 'two', project: w.project });
+		later.app.project.apply({ ...w.app.project.summary! });
+		later.tests.see();
+		expect([later.tests.waiting, kept(later)]).toEqual([[], [1, 1]]);
+		const was = w.app.project.summary!;
+		// the copy the service kept is another opening of it, with the run in it
+		const restored = { ...was, opened: 'restored' };
+		(w.project as unknown as { open: ProjectSummary }).open = restored;
+		later.app.project.apply(restored);
+		later.tests.restored(was.opened);
+		later.tests.see();
+		expect(later.tests.waiting).toHaveLength(1);
+		await later.tests.settle();
+		expect([later.tests.waiting, inTree(later)]).toEqual([[], 1]);
+	});
+
+	it('is left alone while another window has the project, and waits once that window is gone', async () => {
+		const w = await added();
+		const other = window_({ storage: w.storage, page: 'two' });
+		await other.open(DECK);
+		for (let n = 0; n < 3; n++) await other.tick();
+		expect([other.tests.waiting, other.tests.waitsAt({ path: QUAL })]).toEqual([[], null]);
+		w.close();
+		await other.tick();
+		// a page that is loaded again is away for a moment
+		expect(other.tests.waiting).toEqual([]);
+		await other.tick();
+		expect([other.tests.waiting.length, other.tests.setups.length]).toEqual([1, 1]);
+		await other.open();
+		await other.tick();
+		expect([inTree(other), other.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('goes to the test its setup makes again, where the project went away with the first', async () => {
+		const w = window_();
+		await w.open();
+		w.tests.applied('random', { n: 1 }, 'a');
+		await w.tests.settle();
+		const first = w.tests.at('random')!.id;
+		w.live();
+		await w.end();
+		await w.open(DECK);
+		await w.open();
+		expect(w.app.project.summary!.tests!.some((t) => t.id === first)).toBe(false);
+		await w.tests.settle();
+		const made = w.app.project.summary!.tests!.filter((t) => t.kept && t.setup && t.runs.some((r) => sameFolder(r.run_folder ?? '', FOLDER)));
+		expect([made.length, w.tests.waiting]).toEqual([1, []]);
+	});
+
+	it('is told by the name the project has now, and not at all once it was taken out', async () => {
+		const w = await added();
+		await ask(w, 'project.retitle', { title: 'Second' });
+		expect(line(w)).toMatch(/, in Second \(Bracket Qual\.hforge\)\. The project is not saved yet\.$/);
+		const run = w.app.project.summary!.tests![0].runs.at(-1)!;
+		w.app.project.apply({ ...w.app.project.summary!, tests: w.app.project.summary!.tests!.map((t) => ({ ...t, runs: t.runs.filter((r) => r !== run) })) });
+		w.tests.see();
+		expect(line(w)).toBeUndefined();
+	});
+
+	it('has no line of where it was once it is left out of that', async () => {
+		const w = await added();
+		await w.open(DECK);
+		w.tests.letGo(FOLDER);
+		expect([w.tests.waiting, line(w)]).toEqual([[], undefined]);
+	});
+
+	it('is the setup applied last that was taken: one refused after it does not take its place', async () => {
+		const w = await added();
+		w.set.refuse = 'project.apply_setup';
+		w.tests.applied('random', { n: 2 }, 'b');
+		await w.tests.settle();
+		w.set.refuse = null;
+		await w.open(DECK);
+		expect(w.tests.setups.map((s) => s.setup!.config)).toEqual([{ n: 1 }]);
+		await w.open();
+		await w.tests.settle();
+		w.tests.applied('random', { n: 3 }, 'c');
+		await w.tests.settle();
+		await w.open(DECK);
+		expect(w.tests.setups.map((s) => s.setup!.config)).toEqual([{ n: 3 }]);
+	});
+});
+
 describe('a save under a typed name that another file has', () => {
 	it('asks first, writes nothing until it is answered, and is written over by Save Over It', async () => {
 		const w = window_();
 		await w.open();
 		expect(await w.app.project.save(DECK, false, false, true)).toBe(false);
 		expect(w.sent('project.save')).toEqual({ path: DECK, ask_replace: true });
-		expect(w.app.project.changedFile).toEqual({ path: DECK, words: expect.stringMatching(/already has a file named .*\.hforge\. Saving over it replaces what it holds$/), there: true, ask: true, seen: expect.any(String) });
+		expect(w.app.project.changedFile).toEqual({ path: DECK, words: expect.stringMatching(/already has a file named .*\.hforge\. Saving over it replaces what it holds$/), there: true, ask: true, seen: expect.any(String), key: DECK.toLowerCase() });
 		expect([w.app.project.error, w.app.project.summary!.file]).toEqual([null, QUAL]);
 		// the file changed as the question stood
 		const { seen } = w.app.project.changedFile!;
@@ -811,8 +1021,8 @@ describe('a save under a typed name that another file has', () => {
 		await w.open(DECK);
 		await w.end();
 		await w.tick();
-		expect([w.tests.whyAway(w.tests.waiting[0]), w.tests.waitsAt(DECK)]).toEqual([null, null]);
-		expect(w.tests.waitsAt(QUAL)).toBe('1 setup and 1 run wait for the project in that file. Saved over, it cannot be opened for them any more. They stay on the list, and can be added to another project.');
+		expect([w.tests.whyAway(w.tests.waiting[0]), w.tests.waitsAt({ path: DECK })]).toEqual([null, null]);
+		expect(w.tests.waitsAt({ path: QUAL })).toBe('1 setup and 1 run wait for the project in that file. Saved over, it cannot be opened for them any more. They stay on the list, and can be added to another project.');
 		await w.app.project.save(QUAL, false, false, true);
 		await w.app.project.saveOver();
 		for (const go of [w.tick, () => w.open(DECK)]) {
@@ -1034,7 +1244,7 @@ describe('a run that ends', () => {
 		w.live();
 		await w.end();
 		expect([w.tests.waiting.length, w.tests.held]).toEqual([1, []]);
-		await w.project.methods['project.save']({}, {} as never);
+		await ask(w, 'project.save', {});
 		await w.open(DECK);
 		const line = w.tests.runLine(w.runs.random)!;
 		expect([w.tests.held, line.tone, line.again]).toEqual([[], 'pass', undefined]);
@@ -1049,16 +1259,16 @@ describe('a run that ends', () => {
 		expect([w.count('project.add_run'), w.tests.waiting]).toEqual([2, []]);
 	});
 
-	it('and is not put right in a home that does not have it, having been left without a save', async () => {
+	it('and goes in again as a whole where its home was left without a save', async () => {
 		const w = window_();
 		await w.open();
 		w.set.unfinished = Infinity;
 		w.live();
 		await w.end();
-		await w.open();
 		w.set.unfinished = 0;
+		await w.open();
 		await w.tick();
-		expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]);
+		expect([w.count('project.add_run'), w.tests.waiting, w.app.project.summary!.tests![0].runs.length]).toEqual([2, [], 4]);
 	});
 
 	it('promises to be put right only while the control service that made it is there, and is not watched for good', async () => {
@@ -1262,7 +1472,7 @@ describe('a run that ends', () => {
 		w.set.away = true;
 		await w.end();
 		w.set.away = false;
-		w.app.project.apply({ ...w.app.project.summary!, opened: 'another', id: 'another', file: '/Projects/Other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
+		w.app.project.apply({ ...w.app.project.summary!, opened: 'another', id: 'another', file: '/Projects/Other.hforge', key: '/projects/other.hforge', title: 'Other', tests: [], runs: [], objects: [] });
 		await w.tests.settle();
 		expect([w.count('project.add_run'), w.tests.due]).toEqual([0, false]);
 		expect(w.tests.runLine(w.runs.random)).toMatchObject({ text: 'It was made in Bracket Qual, which is not the project open now, and waits for it. The run is safe in its folder.', again: { label: 'Add to This Project' } });

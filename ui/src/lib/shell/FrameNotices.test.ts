@@ -153,7 +153,7 @@ describe('what the frame says', () => {
 	it('asks before a save takes the place of another file', () => {
 		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: '/d already has a file named s.hforge', there: true } } })).toMatch(/named s\.hforge\. Save As Save Over It Cancel/);
 		// and says what waits for the project in it
-		const waitsAt = (path: string) => `1 run waits for the project in ${path}.`;
+		const waitsAt = ({ path }: { path: string }) => `1 run waits for the project in ${path}.`;
 		expect(text({ project: { changedFile: { path: '/d/s.hforge', words: 'It is there', there: true } }, projectTests: { waitsAt } })).toMatch(/It is there\. 1 run waits for the project in \/d\/s\.hforge\. Save As/);
 	});
 

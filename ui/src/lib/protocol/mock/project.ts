@@ -25,6 +25,9 @@ let openings = 0;
 /** Another project in the place of the one open, or the same file opened again. */
 const opening = (): string => `mock-opened-${++openings}`;
 const identity = (): string => `mock-project-${++openings}`;
+/** The one name of a file: this disk takes two letter cases for one. */
+const keyOf = (path: string): string => path.toLowerCase();
+
 export const emptyProject = (title = 'Project'): ProjectSummary => ({ title, file: null, opened: opening(), id: identity(), id_new: false, units: null, details: { ...NO_DETAILS }, modified: false, objects: [], tests: [], runs: [], links: [], unresolved: [] });
 
 /** A project as a file of the mock's holds it. */
@@ -133,7 +136,8 @@ export class MockProject {
 		return (this.open ??= emptyProject());
 	}
 
-	private put(project: ProjectSummary): { project: ProjectSummary } {
+	private put(given: ProjectSummary): { project: ProjectSummary } {
+		const project = { ...given, key: given.file && keyOf(given.file) };
 		this.open = project;
 		if (this.page) this.claimed.set(this.page, project);
 		return { project: structuredClone(project) };
@@ -195,8 +199,8 @@ export class MockProject {
 	private meant(params: Record<string, unknown>, said: string): void {
 		const { opened, id, id_new, file, tests = [] } = this.now;
 		const home = params.home as { opened: string; id?: string; id_new?: boolean; file?: string | null } | undefined;
-		const isPath = !!home?.file && home.file === file;
-		const isHome = !home || home.opened === opened || (home.id === id ? isPath || (!!home.file && this.gone(home.file)) : isPath && !!(home.id_new || id_new) && tests.some((t) => t.id === params.test));
+		const isPath = !!home?.file && !!file && keyOf(home.file) === keyOf(file);
+		const isHome = !home || home.opened === opened || (isPath && (home.id === id || (!!(home.id_new || id_new) && tests.some((t) => t.id === params.test))));
 		if ((params.opened !== undefined && params.opened !== opened) || !isHome) throw new MockError('refused', `${said} than the one open`, 'other_project');
 	}
 
@@ -298,7 +302,7 @@ export class MockProject {
 			if (params.ask_replace === true && file !== this.now.file && this.files.has(file) && params.seen !== seen) {
 				const cut = file.lastIndexOf('/');
 				const [folder, name] = [file.slice(0, cut), file.slice(cut + 1)];
-				throw new MockError('refused', params.seen === undefined ? `${folder} already has a file named ${name}. Saving over it replaces what it holds` : `${name} in ${folder} was changed after the question about it, so nothing was written. Saving over it replaces what it holds now`, 'file_exists', { path: file, choices: ['save_as', 'replace'], seen });
+				throw new MockError('refused', params.seen === undefined ? `${folder} already has a file named ${name}. Saving over it replaces what it holds` : `${name} in ${folder} was changed after the question about it, so nothing was written. Saving over it replaces what it holds now`, 'file_exists', { path: file, key: keyOf(file), choices: ['save_as', 'replace'], seen });
 			}
 			const { project } = this.put(this.write(path, this.now));
 			return { path: project.file, project };

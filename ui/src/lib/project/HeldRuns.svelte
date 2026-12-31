@@ -1,12 +1,13 @@
 <script lang="ts">
 	/**
 	 * The runs and the applied setups that are not in the project open now, each with why. Those of
-	 * another project stand together under its name, with Open and Add to This Project; one that was
+	 * another project stand together under its name, with Open and Add to This Project, or the button that
+	 * puts them into their own tests where the project open now may be theirs; one that was
 	 * refused, that another window is to add, or that waits for the service has its reason. A run that is
 	 * live says where it goes. A few are listed, and the rest folded.
 	 */
 	import type { Snippet } from 'svelte';
-	import { moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
+	import { keyOfHome, moduleTitle, type WaitingRun, type WaitingSetup } from '$lib/app/projectTests.svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import Dismiss from '$lib/shell/Dismiss.svelte';
 	import Section from '$lib/shell/pane/Section.svelte';
@@ -33,15 +34,14 @@
 	const groups = $derived.by(() => {
 		const by = new Map<string, { of: WaitingRun | WaitingSetup; runs: WaitingRun[]; setups: WaitingSetup[] }>();
 		const group = (of: WaitingRun | WaitingSetup) => {
-			const { id, idNew, file, opened } = of.home!;
-			const key = `${(!idNew && id) || ''}|${file ?? opened}`;
+			const key = keyOfHome(of.home!);
 			const g = by.get(key) ?? { of, runs: [], setups: [] };
 			by.set(key, g);
 			return g;
 		};
 		for (const s of tests.heldSetups) if (tests.isAway(s)) group(s).setups.push(s);
 		for (const r of held) if (tests.isAway(r)) group(r).runs.push(r);
-		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, why: tests.whyAway(of), ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
+		return [...by].map(([key, { of, runs, setups }]) => ({ key, runs, setups, name: tests.homeSaid(of), file: of.home!.file, opens: tests.mayOpen(of), why: tests.whyAway(of), ended: runs.filter((r) => r.state !== 'live' || tests.isUnseen(r)), live: runs.some((r) => r.state === 'live' && !tests.isUnseen(r)) }));
 	});
 	const called = (s: WaitingSetup) => (s.series === undefined ? `${moduleTitle(s.module)} setup` : `Test series ${s.series}`);
 	async function addAll(setups: WaitingSetup[], runs: WaitingRun[]) {
@@ -67,7 +67,7 @@
 {#snippet setupLine(id: string)}{@const s = tests.setups.find((each) => each.id === id)}{#if s}<p class="cdesc">{called(s)}</p>{/if}{/snippet}
 {#snippet runLine(folder: string)}<p class="cdesc mono" title={folder}>{baseName(folder)}</p>{/snippet}
 
-{#snippet group({ key, runs, setups, name, file, why, ended, live }: (typeof groups)[number])}
+{#snippet group({ key, runs, setups, name, file, opens, why, ended, live }: (typeof groups)[number])}
 	<div class="offer" role="group" aria-label="Waiting for {name}" data-testid="run-held">
 		{#if setups.length}<p>{setups.length} {setups.length === 1 ? 'setup' : 'setups'} applied in {name} {setups.length === 1 ? 'waits' : 'wait'} for it.</p>{/if}
 		{@render few(setups.map((s) => s.id), 'Setup', setupLine, `setups ${key}`)}
@@ -77,8 +77,8 @@
 		{#if why}<p>{why}</p>{/if}
 		{#if !file}<p class="cdesc">It has no file. Restore its unsaved work, or add {runs.length + setups.length === 1 ? 'this' : 'these'} to another project.</p>{/if}
 		<div class="starts">
-			{#if file && !why}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file, !landing)}>Open {name}</button>{/if}
-			{#if (ended.length || setups.length) && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(setups, ended)}>Add to This Project</button>{/if}
+			{#if opens}<button type="button" class="btn sm" data-testid="run-held-open" title={file} disabled={off} onclick={() => void p.open(file!, !landing)}>Open {name}</button>{/if}
+			{#if (ended.length || setups.length) && !landing}<button type="button" class="btn sm" data-testid="run-held-add" disabled={off} onclick={() => void addAll(setups, ended)}>{tests.addSaid(setups, ended)}</button>{/if}
 			{#if ended.length || setups.length}<button type="button" class="btn ghost sm" data-testid="run-held-leave" title={leftOut(setups.length, ended.length)} onclick={() => leave(setups, ended)}>Leave Out</button>{/if}
 		</div>
 	</div>

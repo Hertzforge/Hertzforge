@@ -1111,9 +1111,11 @@ export interface DescribedFile {
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
+	/** The one name of that file, the same whichever letter case or link its path was written with; null where there is none. */
+	key?: string | null;
 	/** Which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts another in its place has another. */
 	opened?: string;
-	/** Which project this is: its file keeps it through a save, a rename and every opening. A Save As gives the new file another; a copy made on the disk has the same, and only `file` tells them apart. */
+	/** Which project this is: its file keeps it through a save, a rename and every opening. A Save As gives the new file another; a copy made on the disk has the same, and only the file tells them apart. */
 	id?: string;
 	/** Its file is from before projects had an id: the one given here is in it once it is saved, and another opening of it has another. */
 	id_new?: boolean;

@@ -198,8 +198,10 @@ first, in the words `project.test_holds` gives.
   together ([hforge-format.md](hforge-format.md)). Saved under another name the project is another one, with
   an id of its own: the live run and what was done in that window go with it, and the file that stays
   behind gets nothing of what is done after. A copy of the file made on the disk has the same id, so the
-  id alone is enough only where the file was renamed or moved, its folder readable. Where neither holds,
-  the run waits and Add to This Project is offered. `project.add_run` refuses by the same rule. A path says
+  id alone is never enough: a project of that id at another path is said to be "under another name, or a
+  copy of it", and one button puts the run into its own test there. For a setup the button says that it
+  replaces that test's setup. Elsewhere the run waits and Add to This Project is offered. A path is the
+  same whatever its letter case or a link to it. `project.add_run` refuses by the same rule. A path says
   nothing of its own either: a new project made where the file was does not get the run. A file from
   before projects had an id is taken for the same one only where it holds the test the run was made in,
   and else the run waits and says so.
@@ -208,6 +210,10 @@ first, in the words `project.test_holds` gives.
   it. What waits is listed until it has gone in, with who is to add it. The person stays on the
   run screen, where a short line says which project it was added to, or why it was not. It says so in the
   window that ran it whichever window added it. The project is then Unsaved, and is not saved by itself.
+- **Until that project is saved**, the run or setup stays noted as added and not saved, and is listed
+  nowhere. The question before another project takes its place says "1 run added and not saved". Where
+  the project goes away unsaved, by that or with its window, the run waits for it again and goes back in
+  when it is opened.
 - **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
   its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open
   Alpha, Add to This Project and Leave Out. Add to This Project makes the open project the run's own.

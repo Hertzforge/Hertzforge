@@ -132,7 +132,7 @@
 		{@const c = p.changedFile}
 		<div class="notice" role="alert" data-testid="notice-changed-file">
 			<strong>Not saved.</strong>
-			<span>{refusal(c.words)}{#if c.there}{@const waits = app.projectTests.waitsAt(c.path)}{#if waits}{' '}{waits}{/if}{/if}</span>
+			<span>{refusal(c.words)}{#if c.there}{@const waits = app.projectTests.waitsAt(c)}{#if waits}{' '}{waits}{/if}{/if}</span>
 			<span class="acts">
 				<button class="btn sm" onclick={() => { p.changedFile = null; void p.fileAct('save-as'); }}>Save As</button>
 				{#if c.without}

@@ -101,6 +101,20 @@ describe('the tree of a project with tests', () => {
 		expect(said(drawn(app))).toMatch(/Bracket Qual is from before projects could be told apart\. Add to This Project if this is the one\. Add to This Project Leave Out/);
 	});
 
+	it('says that the file may be the project something waits for, or a copy of it, with one button for its own test', async () => {
+		const app = await qual();
+		const { id } = app.project.summary!;
+		const home = { opened: 'x', id, file: '/Projects/Old Name.hforge', title: 'Old Name' };
+		const run = { folder: '/data/a run', screen: 'random' as const, module: 'random' as const, test: 'mock-x', home, page: '', at: '', state: 'waiting' as const };
+		app.projectTests.waiting = [run];
+		expect(said(drawn(app))).toMatch(/1 run made in Old Name waits for it\. a run This file may be Old Name under another name, or a copy of it\. Add to Random, X Axis Leave Out/);
+		app.projectTests.setups = [{ id: '1', module: 'random' as const, test: 'mock-x', home, page: '', setup: {} as never }];
+		expect(said(drawn(app))).toMatch(/or a copy of it\. Replace the Setup of Random, X Axis and Add the Run Leave Out/);
+		app.projectTests.setups = [];
+		app.projectTests.waiting = [{ ...run, test: 'gone' }];
+		expect(said(drawn(app))).toMatch(/or a copy of it\. Add to This Project Leave Out/);
+	});
+
 	it('lists a few of what waits and folds the rest, on the landing page too', async () => {
 		const app = await qual();
 		const home = { opened: 'x', id: 'x', file: '/Projects/Other.hforge', title: 'Other' };
