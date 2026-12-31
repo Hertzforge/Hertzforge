@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import project_details
 from ..core.data import Psd, Specification, autospectrum
 from ..core.derivation import DerivationRecord
 from ..core.environment import content_hash
@@ -63,6 +64,8 @@ NUMBERS = ('moving_mass', 'time_on_test')
 
 NOT_SPECIFIED = 'NOT SPECIFIED'
 ENTERED, CALCULATED = 'Entered', 'Calculated'
+#: who set the article where nobody entered one and the project's details name it
+PROJECTS = 'The project\'s details'
 #: how a peak of a random test is given: this project's own choice, the usual one of a data sheet
 SIGMA = 3.0
 #: the significant figures both pages give a number to: what a controller holds and a shaker's data
@@ -363,6 +366,15 @@ _QUANTITIES = {'force': 'Force', 'acceleration': 'Acceleration', 'velocity': 'Ve
                'displacement': 'Displacement'}
 
 
+def _entry(key: str, entries: Mapping[str, Any]) -> tuple[str | None, str]:
+    """What an entry that is words says, None where nothing does, and who set it: a person here, or
+    the project's details for an article nobody entered."""
+    if key not in entries and key == 'article':
+        article = project_details.article_said(project_details.read())
+        return (derivation_body.prose(article) if article else None), PROJECTS
+    return (derivation_body.prose(entries[key]) if key in entries else None), ENTERED
+
+
 def _requirements(name: str, spec: Any, entries: dict[str, Any], objects: Mapping[str, Any],
                   us: UnitSystem) -> str:
     seconds, timed_by = _time(name, spec, entries, objects)
@@ -371,8 +383,7 @@ def _requirements(name: str, spec: Any, entries: dict[str, Any], objects: Mappin
                   for each in _besides(spec) if each.startswith('Overall rms: ')), '')
     parts: list[tuple[str, list[tuple[str, str | None, str]]]] = []
     for heading, rows in ENTRIES.items():
-        made = [(title, None if key not in entries else derivation_body.prose(entries[key]),
-                 ENTERED) for key, title, _what in rows]
+        made = [(title, *_entry(key, entries)) for key, title, _what in rows]
         if heading == 'Run Sequence':
             if level:
                 made.append(('Full level, overall rms', level, CALCULATED))

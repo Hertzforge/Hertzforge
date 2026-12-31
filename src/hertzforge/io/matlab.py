@@ -92,6 +92,7 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -179,8 +180,9 @@ def _memory_file() -> h5py.File:
     import h5py
 
     # the core driver with no backing store is an HDF5 file that never
-    # touches disk; the name is a label
-    return h5py.File('hertzforge.mat', 'w', driver='core',
+    # touches disk; the name is one of its own, since HDF5 opens no second
+    # file of one name at a time
+    return h5py.File(f'mat-{uuid.uuid4().hex}', 'w', driver='core',
                      backing_store=False)
 
 
@@ -295,7 +297,8 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
                                   active_geometry=obj.active_geometry,
                                   project_type=obj.project_type,
                                   object_groups=obj.object_groups, provenance=obj.provenance,
-                                  display_units=obj.display_units, made_from=obj.made_from)
+                                  display_units=obj.display_units, made_from=obj.made_from,
+                                  details=obj.details, tests=obj._tests)
         else:
             native.save_into(shown(obj), f)
         tree = _tree_out(f)

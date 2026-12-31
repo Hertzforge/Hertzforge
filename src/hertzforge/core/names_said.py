@@ -178,3 +178,4 @@ def of_project(objects: Mapping[str, Any]) -> Iterator[str]:
         yield from of_file(entry.path or entry.name)
         yield from entry.objects
     yield from names_in(getattr(objects, 'object_groups', None) or [])
+    yield from (test['name'] for test in getattr(objects, '_tests', ()))

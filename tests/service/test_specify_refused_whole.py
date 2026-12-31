@@ -118,17 +118,17 @@ def test_a_step_refused_part_way_leaves_what_the_first_parts_made_out(monkeypatc
 def test_a_step_begins_while_a_shape_set_is_read_ahead(monkeypatch):
     """The reader thread keeps what it parsed on a set (`projects.read_ahead`), which here comes in
     the middle of noting what the set holds."""
+    from hertzforge.core import as_it_was
     from hertzforge.core.correlate import partial_nodes
-    from hertzforge.service import whole_steps
 
     shapes = ShapeSet([10.0], [0.01], ['1X+', '1Y+'], [[1.0, 2.0]])
-    fields, copied = set(vars(shapes)), whole_steps._copied
+    fields, copied = set(vars(shapes)), as_it_was._copied
 
     def read_meanwhile(value):
         partial_nodes(shapes)
         return copied(value)
 
-    monkeypatch.setattr(whole_steps, '_copied', read_meanwhile)
-    noted = whole_steps.AsItWas(Project('P'), also=[shapes])
+    monkeypatch.setattr(as_it_was, '_copied', read_meanwhile)
+    noted = as_it_was.AsItWas(Project('P'), also=[shapes])
     assert set(vars(shapes)) > fields, 'nothing was kept on it meanwhile'
     assert set(noted.held[id(shapes)][1]) == fields

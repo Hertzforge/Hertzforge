@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.6` and the analysis service `2.2`. `1.1` added sequences,
+The control service sends `2.6` and the analysis service `2.3`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -257,7 +257,11 @@ The analysis service's `2.0` added the operation `project.align_layout` and took
 `seen`, `handle` and `slide_by`. An `op.run` that names one of them is refused. Infer Geometry reads the
 signals alone, and Align Layout moves what it found onto a geometry that holds some of the nodes. Its
 `2.1` added the optional member `limit_side` to a curve of a `spectrum` view.
-The analysis service's `2.2` added `project.declare_component`, `project.state_stood`,
+Its `2.2` added `project.set_details` and `project.describe`, the optional params `details`, `units`, `path` and
+`folder` of `project.new`, `details` in a project's summary ("Project Details"), `project.new_test`,
+`project.rename_test`, `project.test_holds`, `project.remove_test`, `project.apply_setup` and `project.add_run`, and
+`tests` and `runs` in the summary ("Tests in a Project").
+Its `2.3` added `project.declare_component`, `project.state_stood`,
 `project.declare_region`, `project.make_component_map`, `project.compare_component_routes`,
 `project.check_component_map`, `project.map_to_component`, `project.map_tones`,
 `project.derive_for_component`, `project.add_expansion_allowance`, `project.compare_component_test`,
@@ -1163,7 +1167,9 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `op.run` | `{"op","params":{...},"preview"?,"span"?,"derivation"?,"preselected"?,"ask_replace"?}` | `{"views":[view...],"project"}`; `preselected` lists the params sent whose values the form filled in and nobody touched, which a derivation records as the program's choice and not the person's (an agent's request is its own choice whatever it lists); `derivation` is `{"built_for","open"}`, the derivation a form was filled in for and the one on screen, and an operation whose form is of another one is refused; with `ask_replace` true, an operation that would do a step of the derivation again and take its place changes nothing and is refused with the reason `replaces_step` and the question as its message (`detail` is `{"step","operation","title","reads"}`): ask it, and send the request again without `ask_replace` for yes |
 | `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept. The project of a connection that broke off is kept for 10 minutes, and of a page that went away (close code 1001: a reload, or a closed tab) for 1 minute; a page keeps its session across a reload. Its recovery copy is offered to every other page meanwhile (`project.recovery`), and one that takes it or discards it ends the wait |
 | `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
-| `project.new` | `{"title"?}` | `{"project"}` |
+| `project.new` | `{"title"?,"details"?,"units"?,"path"?,"folder"?}` | `{"project"}`: with `path` or `folder` its file is written at once (Project Details below) |
+| `project.set_details` | `{"details"?,"units"?}` | `{"project"}`: what the project says of its article and its operator (Project Details below) |
+| `project.describe` | `{"paths"}` | `{"files":[{"path","exists","title","changed_unix","size","tests","runs","problem"}...]}`: what each file of a list of recent projects is, read without loading it (Project Details below) |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project","notes"?,"recovery"?}`, `recovery` the copies of work on that file not saved, as `project.recovery` gives them |
 | `project.recovery` | `{}` | `{"copies":[{"id","title","file","at","agent","by","last_step","saved_since","said"}...]}`: work not saved when a service or a page ended, from the moment it did, the latest first; `file` is '' for a project never saved, `at` its time in words, `agent` the agent whose changes they are, '' for a person's, `by` the person where they gave a name, `last_step` the step done last in a derivation of it, `saved_since` when the file was saved after the copy was made, '' where it was not. An agent is given its own alone |
 | `project.recover` | `{"id","action"}` | `{"project"}`: `restore` opens the copy, modified and bound to the file it is of, and what a person did in an agent's copy waits to be confirmed; `discard` removes it |
@@ -1206,6 +1212,12 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.define_units` | `{"name","units":[{"side","key","unit"}]}` | `{"converted":[record...],"project"}` |
 | `project.setups` | `{"origin"?}` | `{"setups":[...],"runs":[...],"origin"?}`: what a test's screen can open; with the `origin` of a setup on a screen, only what that is now (Test Setups below) |
 | `project.save_setup` | `{"name","setup","replace"?}` | `{"name","project"}` |
+| `project.new_test` | `{"module","name"?,"setup"?,"table"?}` | `{"test","project"}`: a test made in the project, by its id (Tests in a Project below) |
+| `project.rename_test` | `{"test","name"}` | `{"test","project"}` |
+| `project.test_holds` | `{"test"}` | `{"objects","runs","stays","said"}`: what goes with a test, to ask before `project.remove_test`. It changes nothing |
+| `project.remove_test` | `{"test"}` | `{"removed":[name...],"project"}`: a test, its setup, its table and its runs' objects removed; no run folder is deleted |
+| `project.apply_setup` | `{"test"?,"setup","channels"?,"environments"?}` | `{"test","setup","table","project"}`: a test's own setup and channel table made what a screen applies |
+| `project.add_run` | `{"path","test"?,"histories"?}` | `{"test","record","added":[name...],"left":[{"name","channels","frames","rate_hz","seconds","bytes"}...],"was","moved","made_test","by","notes"?,"project"}`: the run a folder holds, in a test of the open project. `histories` is `auto`, `all` or `none` |
 | `project.open_setup` | `{"name"}` | `{"setup"}`: a saved setup, or the setup a run record holds |
 | `project.channel_table` | `{"name"?}` | `{"name","channels":[row...],"tables","environments","warnings"}`: a channel table as the control service's rows (The Channel Table's Home below) |
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
@@ -1232,7 +1244,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `article_model.exposure` | `{"path"}` or `{"object"}` | `{"content_hash","source","rows","total_s","lower_bound","level_reference"}` |
 | `article_model.directions` | `{"path"}` or `{"object"}` | `{"content_hash","source","levels"}` |
 | `article_model.timeline` | `{"path","ledger"?}` or `{"object"}` | `{"content_hash","source","newer","verdict","verdict_words","own","checks","used","copies"}` |
-| `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
+| `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted","project_files"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
 
@@ -1920,7 +1932,7 @@ connection that saves it, and its summary says it as `units`, null when no save 
 project asks for that system (`units.system`), so it comes back as it was shown. An agent's save changes it
 only where there is none. `project.open` and `project.save` answer `notes`, in words, when they found and
 removed what an earlier save, stopped before the end, had left beside the file. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
-empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
+empty one; it takes an optional `title` and defaults it to "Project" (Project Details below has the rest). `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that
 index, from 0), and the report blocks that show it follow. With `group`, `solid` or `mate`, it renames one element group, solid or set of mated surfaces of a geometry instead, by its id, and with `mode` it writes the description of one mode of a shape set, numbered from 1. `project.remove` takes `names`, a list,
@@ -1933,6 +1945,111 @@ nothing else names one. `project.duplicate` adds a copy of each object in `names
 its source, in place and under its own name; an empty list refreshes every stale object, sources
 first. Each answers with the project. A `.png`, `.jpg` or `.jpeg` path is a photo: it is added to the project's Photos object,
 made on first use, and `added` names that object.
+
+#### Project Details
+
+A project says what it is of, all of it optional. Its summary carries `details`, every member a string,
+'' where nobody said: `article`, `part_number`, `serial_number`, `operator`, `notes`, and `article_said`,
+the article on one line as a test's record takes it ("Bracket, part number 123-4, serial number 007").
+A shell fills the article and the operator of a new test from it where its form has none. A report gives the
+article where the run's own record names none, and says it is the project's; the project's operator is never
+put on a run already made. A run's record, or an entry of a report, always wins. An issued report keeps the
+article it was issued with.
+
+`project.new` takes `details` (any of the first five) and `units`, the name of a unit system. With `path`,
+a file on the service's machine, or `folder`, where a file named for the title goes, the project is written
+at once and that is its file. The folder is made where there is none. A file already there is refused with
+`reason` `file_exists` and `detail` `{"path"}`, found and taken in one step, so of two that ask at once one
+is refused; a place that cannot be written, and a format a project is not kept in (`.vdyn`), are refused in
+words. Either way nothing is written, no folder is left made, and the project that was open stays open. An agent needs
+Prepare for a `project.new` that writes a file, and Plan for one that does not.
+
+`project.set_details` changes them: one left out stays, '' clears it. The project is then modified.
+
+`project.describe` takes at most 100 `paths` and answers one entry for each, in order. `exists` is false for a file
+that is not there, with the rest null and `problem` in words. `title` and `runs`, the number of run
+records, are read beside the objects, none of which is loaded; `tests` is null where the file does not say.
+A `.mat` or ESCDF file, which would have to be read to say, has null for all three, and a file of more than 200
+objects that an earlier build saved has null for `runs`. An empty file, a folder no control run recorded, a
+picture or a document, a file named `.hforge` that is none, and one that cannot be read have why in `problem`. It is answered beside whatever is running, as `project.actions` is.
+
+#### Tests in a Project
+
+A project holds its tests. Its summary carries `tests` and `runs`, all a tree needs to list them:
+
+```json
+{"tests": [{"id": "3f2a9c1b7e04", "name": "Axis X", "module": "random", "kept": true,
+            "setup": "Random Setup", "table": "Random Channel Table",
+            "runs": [{"record": "Run Record", "run_uid": "c1", "run_id": "r-0003", "title": "Level 1",
+                      "module": "random", "state": "stopped", "label": "Stopped",
+                      "said": "operator stop: the operator pressed Stop.", "source": "SIM",
+                      "started_unix": 1794240000.25, "ended_unix": 1794240060.25,
+                      "utc_offset_s": -25200, "objects": ["Time History", "Run Record"],
+                      "left": [], "missing": [], "run_folder": "/runs/r-0003"}]}],
+ "runs": []}
+```
+
+- `id` names the test in every request, and stays through a rename, a save and an import into another project
+  that has no test of that id. A request takes the test's name in its place.
+- `module` is one of the sixteen setup modules, or `series`, whose test holds runs of any module and has no
+  setup of its own.
+- `setup` and `table` name objects of the project, or are null. A test's runs are in time order, by the start
+  their records give.
+- `state` is how the run ended, from the reason its record gives: `complete`; `stopped`, by a person;
+  `stopped_by_service`, by the control service itself; `aborted`, by an abort command, a protection or a fault;
+  `did_not_end` (the folder has no end); `did_not_start`; or `other` for a word this build does not read. `label`
+  is that in Title Case, the record's own word for `other`, and `said` in a sentence. `source` is null where the record does not say.
+- `objects` are the run's own and what was computed from them, but for a specification, which stands by
+  itself. `run_folder` is left out where the folder is not there any more.
+- `left` lists the streams whose time histories were left in the run's folder, `left_in`, each with its `name`,
+  `channels`, `frames`, `rate_hz`, `seconds` and the `bytes` bringing it in writes. They are no objects of the
+  project. It is [] where nothing was left.
+- The top-level `runs` are the runs in no test.
+- `kept` is false for a test gathered as the project is read, from a file saved before projects held tests:
+  the runs that ran the configuration of a setup saved in it, under that setup's name. Reading writes nothing
+  and does not mark the project modified. Its `id` is the same each time, and the first change of the
+  project's tests keeps it.
+
+`project.new_test` makes a test of `module`, named for it unless `name` is given, numbered where the name is
+taken. `setup` and `table` name saved ones for it to start from. `project.apply_setup` makes the test's own
+setup what a screen applies, in place, and its table with `channels`, the rows and the `environments`
+`project.put_channel_table` takes. Only what an earlier Apply made for the test is changed in place: a setup or
+a table it was started from, one another test uses and one a run recorded stay as they are, and the test
+gets its own at the first Apply. Without `test` a new one is made. The runs made before keep the configuration they ran
+with, which is in their records. The same again changes nothing.
+
+`project.add_run` adds the run of a folder to the open project, an empty one included, which keeps its name,
+its file and its units, and is not saved. With no project open a new one is made first. `was` is `added`; `already`, for a
+run the project holds by its `run_uid`; or `updated`, where the folder has more than the project had. Each
+object is known by what it is in the run, whatever it was renamed: one that changed in the folder is replaced
+under its name, one that is new there comes in as new, one a person changed is kept and the new data comes in
+beside it, and one a person removed or merged stays so. `notes` says each of these but the first two. A run the project
+got by opening or importing keeps no list of what came with it: what its record there names, and the project has not, was removed
+and stays out; anything else the project has not comes in, and `notes` names it. The run goes to `test`, and moves there where it was in
+another (`moved`). With none told, `by` says why it went where it did: `held`, the test it is in already;
+`setup`, the test whose setup it ran, whatever its title, its operator and its notes; `origin`, the
+test whose setup was made from it; `run`, the test that holds a run of the same configuration; or
+`module`, a new test named for its module (`made_test`). A run that did not end cleanly is added, and `notes` says
+what it lacks. A test takes the runs of its own module, and a series any. A path that is no run
+folder, and a folder that cannot be converted, are refused in words with nothing changed.
+`project.progress` is published as for an import, and what an import holds by reference is held so here.
+
+`histories` says whether the run's time histories come in with the rest. They are converted to a file in the run
+folder, which takes about two and a half times what the run recorded. `auto`, where it is not given, brings
+them in where they take 256 MiB at most together, or where a file beside the run is just as this run was converted; longer ones, and any the
+disk has no room for, are left in the folder, nothing of them is written, and the run lists them in `left`. `all` brings
+them in whatever they take, and `none` leaves them. The same run added again with `all` is `updated`: the
+histories join its objects, and nothing else of the project changes. A conversion that would leave less than
+256 MiB free on the disk is refused before it writes, with the size it needs and the size free. A converted file
+is never written over: where the run has more since, what it holds now goes in a new file beside it.
+What comes in is what the run recorded, from its folder or from a file that is just as it was converted. A
+file a person saved there is not read, and stays as it is; opening or importing it brings in what they saved.
+`project.open` and `project.import` of a run folder bring in all of it, from the file a person
+saved last in it, where that is of the run as it ended and no older than it, and else from its newest conversion. `notes`
+names any other file of the run that may hold saved work, each time. Adding the run to a project changes nothing of this.
+
+`project.remove_test` removes what `project.test_holds` lists: `objects`, but for `stays`, what another test uses
+and the setup or the table the test was only started from. It never deletes a run folder.
 
 Units a file did not state are declared by channel, not by record. `project.units` gives an object's tables: a geometry's one row (`side`
 `object`, key `length`), a shape set's (key `mass`), and a data object's channels, one row per
@@ -2387,8 +2504,11 @@ it resolves them (`docs/run-folder.md`): `path`; `source`, `environment` when
 `HERTZFORGE_DATA_ROOT` names it and `default` otherwise (the desktop app starts both services with
 the variable set to the folder it keeps, so there it is `environment`); `exists`; and while it
 exists, `writable`, whether a file can be made in it now, with `reason` when not. `runs.delete`
-deletes a run's folder and its converted project file (`<run name>.hforge` inside it) and answers
-what went; with `dry_run` it makes every check, deletes nothing and answers what would go, which
+deletes a run's folder and the project files it was converted to inside it (`<run name>.hforge`,
+`<run name> (2).hforge` and on), and answers what went: `project_file` the first of them by its name,
+there or not (`project_file_exists`), and `project_files` every one that is there, `{"path","saved"}`,
+`saved` true where a person may have saved work in it (an earlier build's conversion does not say, so it is
+true too). A confirmation names each, and says which may hold saved work; with `dry_run` it makes every check, deletes nothing and answers what would go, which
 is what a confirmation names. It is refused (`refused`, the message saying why, nothing deleted)
 for a folder that is not inside the data folder or is the data folder itself, one reached through
 a link or junction, one that holds no `run.json` of the run folder schema, one with a link or

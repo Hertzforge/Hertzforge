@@ -7809,7 +7809,7 @@
     ]
   },
   "analysis": {
-    "interface": "2.2",
+    "interface": "2.3",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -13096,6 +13096,27 @@
         ]
       },
       {
+        "name": "project.add_run",
+        "min_level": 1,
+        "params": "`{\"path\",\"test\"?,\"histories\"?}`",
+        "names": [
+          "path",
+          "test",
+          "histories"
+        ]
+      },
+      {
+        "name": "project.apply_setup",
+        "min_level": 2,
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?}`",
+        "names": [
+          "test",
+          "setup",
+          "channels",
+          "environments"
+        ]
+      },
+      {
         "name": "project.averaging",
         "min_level": 1,
         "params": "`{\"name\",\"averaging\"?}`",
@@ -13160,6 +13181,14 @@
         "names": [
           "derivation",
           "suggestions"
+        ]
+      },
+      {
+        "name": "project.describe",
+        "min_level": 0,
+        "params": "`{\"paths\"}`",
+        "names": [
+          "paths"
         ]
       },
       {
@@ -13281,9 +13310,24 @@
       {
         "name": "project.new",
         "min_level": 1,
-        "params": "`{\"title\"?}`",
+        "params": "`{\"title\"?,\"details\"?,\"units\"?,\"path\"?,\"folder\"?}`",
         "names": [
-          "title"
+          "title",
+          "details",
+          "units",
+          "path",
+          "folder"
+        ]
+      },
+      {
+        "name": "project.new_test",
+        "min_level": 1,
+        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?}`",
+        "names": [
+          "module",
+          "name",
+          "setup",
+          "table"
         ]
       },
       {
@@ -13354,6 +13398,14 @@
         ]
       },
       {
+        "name": "project.remove_test",
+        "min_level": 1,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
+        ]
+      },
+      {
         "name": "project.rename",
         "min_level": 1,
         "params": "`{\"name\",\"to\",\"index\"?,\"group\"?,\"solid\"?,\"mate\"?,\"mode\"?}`",
@@ -13365,6 +13417,15 @@
           "solid",
           "mate",
           "mode"
+        ]
+      },
+      {
+        "name": "project.rename_test",
+        "min_level": 1,
+        "params": "`{\"test\",\"name\"}`",
+        "names": [
+          "test",
+          "name"
         ]
       },
       {
@@ -13425,6 +13486,15 @@
         "params": "`{\"module\"}`",
         "names": [
           "module"
+        ]
+      },
+      {
+        "name": "project.set_details",
+        "min_level": 1,
+        "params": "`{\"details\"?,\"units\"?}`",
+        "names": [
+          "details",
+          "units"
         ]
       },
       {
@@ -13769,6 +13839,14 @@
           "derivation",
           "dof",
           "level_at"
+        ]
+      },
+      {
+        "name": "project.test_holds",
+        "min_level": 0,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
         ]
       },
       {

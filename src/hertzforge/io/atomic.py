@@ -436,10 +436,11 @@ def clean(path: str | os.PathLike, ended: bool = False) -> list[str]:
     many = removed != 1
     return [(f'{removed} earlier save{"s" if many else ""} of {name} {"were" if many else "was"} '
             f'stopped before the end. What {"they" if many else "it"} left beside the file '
-            f'({_bytes(freed)}) was removed; the file itself is whole.')]
+            f'({bytes_said(freed)}) was removed; the file itself is whole.')]
 
 
-def _bytes(count: int) -> str:
+def bytes_said(count: int) -> str:
+    """A size in words, in the largest unit it is one or more of: '2.52 GB'."""
     size = float(count)
     for unit in ('bytes', 'KB', 'MB'):
         if size < 1000:

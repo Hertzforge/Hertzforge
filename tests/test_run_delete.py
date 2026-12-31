@@ -202,6 +202,28 @@ def test_refused_for_a_folder_that_is_not_there(tmp_path):
     _refused('not_found', root / 'gone', root)
 
 
+def test_every_file_a_run_was_converted_to_is_named_and_which_may_hold_saved_work(tmp_path):
+    from hertzforge import Project
+    from hertzforge.io import run_convert
+    from hertzforge.service import run_files
+
+    root = tmp_path / 'data'
+    folder, project_file = _converted(root)
+    mine = Project.open(project_file)
+    mine.save(project_file)
+    second = run_convert.convert(folder).path
+    with open(os.path.join(folder, 'notes.hforge'), 'wb'):
+        pass                                    # no file the run was converted to
+    plan = df.plan_delete(folder, root)
+    first, second = os.path.realpath(project_file), os.path.realpath(second)
+    assert plan.project_files == (first, second) and plan.saved == (first,)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv('HERTZFORGE_DATA_ROOT', str(root))
+        said = run_files.request('runs.delete', {'folder': folder, 'dry_run': True}, [])
+    assert said['project_files'] == [{'path': first, 'saved': True}, {'path': second, 'saved': False}]
+    assert said['project_file'] == first and said['project_file_exists'] is True
+
+
 def test_the_service_names_what_it_would_delete_then_deletes_it(tmp_path, monkeypatch):
     from hertzforge.service import run_files
     from hertzforge.service.protocol import ProtocolError
@@ -215,7 +237,8 @@ def test_the_service_names_what_it_would_delete_then_deletes_it(tmp_path, monkey
     plan = run_files.request('runs.delete', {'folder': folder, 'dry_run': True}, [])
     assert plan == {'folder': os.path.realpath(folder),
                     'project_file': os.path.realpath(project_file),
-                    'project_file_exists': True, 'complete': True, 'deleted': False}
+                    'project_file_exists': True, 'complete': True, 'deleted': False,
+                    'project_files': [{'path': os.path.realpath(project_file), 'saved': False}]}
     with pytest.raises(ProtocolError) as caught:
         run_files.request('runs.delete', {'folder': folder}, [project_file])
     assert caught.value.code == 'refused'

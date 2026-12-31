@@ -45,7 +45,15 @@ METHODS: dict[str, int | None] = {
     'project.recover': PLAN,
     'project.station': PERSON_ONLY,
     'project.join': PERSON_ONLY,
+    # with a file of its own it writes that file (`level_of`)
     'project.new': PLAN,
+    'project.describe': OBSERVE,
+    'project.set_details': PLAN,
+    'project.new_test': PLAN,
+    'project.rename_test': PLAN,
+    'project.test_holds': OBSERVE,
+    'project.remove_test': PLAN,
+    'project.add_run': PLAN,
     'project.open': PLAN,
     'project.import': PLAN,
     'project.upload': PLAN,
@@ -94,6 +102,7 @@ METHODS: dict[str, int | None] = {
     'project.actions': OBSERVE,
     'project.setups': OBSERVE,
     'project.save_setup': PREPARE,
+    'project.apply_setup': PREPARE,
     'project.open_setup': OBSERVE,
     'project.channel_table': OBSERVE,
     'project.put_channel_table': PREPARE,
@@ -566,6 +575,9 @@ OPERATIONS: dict[str, int | None] = {
 def level_of(method: str, params: Any) -> int | None:
     """The lowest level that may call `method` with `params`. KeyError for a method or an
     operation no table classes."""
+    if method == 'project.new' and isinstance(params, Mapping) and (
+            {'path', 'folder'} & set(params)):
+        return PREPARE
     if method != 'op.run':
         return METHODS[method]
     op = params.get('op') if isinstance(params, Mapping) else None

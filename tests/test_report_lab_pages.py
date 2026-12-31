@@ -3,6 +3,7 @@ of test requirements beside any."""
 
 from __future__ import annotations
 
+import html
 import re
 
 import numpy as np
@@ -205,6 +206,18 @@ def test_what_is_entered_prints_with_who_set_it_and_is_no_longer_counted():
     assert 'Magnesium cube | first mode' in text and '**1400 Hz**' in text
     assert f'{len(WORDS) + 2} entries are not specified' in text
     assert re.search(r'1400 Hz\*\* Entered', text)
+
+
+def test_the_projects_article_stands_where_nobody_entered_one():
+    project = project_of()
+    name = made_of(project, mounting='Bolted')
+    before = the(pages(project, name), 'Test Requirements')
+    project.set_details(article='Bracket', part_number='123-4')
+    page = the(pages(project, name), 'Test Requirements')
+    assert "Article Bracket, part number 123-4 The project's details" in html.unescape(page)
+    assert before.count(NOT_SPECIFIED) == page.count(NOT_SPECIFIED) + 1
+    project.report_test_requirements(name, NAME, article='Housing')
+    assert 'Article Housing Entered' in the(pages(project, name), 'Test Requirements')
 
 
 def test_the_shaker_is_asked_for_three_sigma_of_the_specification():

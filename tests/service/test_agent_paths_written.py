@@ -34,6 +34,7 @@ SOURCE = Path(hertzforge.__file__).parent
 #: requests that write a file and take no path for it, by where the service puts it
 OWN_PLACE = {
     'project.drag_out': 'a temporary folder', 'project.plant_file': 'a temporary folder',
+    'project.apply_setup': 'the project',
     'project.save_setup': 'the project', 'project.put_channel_table': 'the project',
     'runlog.open': 'the log named, which is there', 'runlog.close': 'the log open',
     'runlog.write': 'the log open', 'runlog.accept_event': 'the log open',

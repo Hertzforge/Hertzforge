@@ -155,6 +155,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
     whether its units are declared, the groups it is in, the core verbs
     that apply to it, the analysis settings it carries, and why it is
     stale when its source's settings changed after it was computed."""
+    from . import project_files, project_tests  # they read this module
+
     project = state.project
     labels = [group.get('role') or group.get('name') or f'Group {k + 1}'
               for k, group in enumerate(project.object_groups)]
@@ -240,7 +242,9 @@ def summary(state: OpenProject) -> dict[str, Any]:
            'links': [{'members': [m for m in group['members'] if m in project],
                       'role': group.get('role'), 'name': group.get('name') or ''}
                      for group in project.object_groups
-                     if any(m in project for m in group['members'])]}
+                     if any(m in project for m in group['members'])],
+           'details': project_files.details_of(project),
+           **project_tests.listed(project, run_folders)}
     if state.saved_by is not None and state.saved_by['agent']:
         at = str(state.saved_by['at'])
         out['saved_by'] = {'agent': state.saved_by['agent'], 'steps': state.saved_by['steps'],
@@ -325,9 +329,10 @@ def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
 
 def _run_folders(project: Any) -> dict[str, str]:
     """The run folder each run record came from, by object name, where
-    that folder is still there: the folder of a run's converted file the
-    project was opened from or imported, for Show Folder and Delete Run."""
+    that folder is still there: the folder of a run's own file, or its
+    converted one, the project was opened from or imported, for Show Folder and Delete Run."""
     from hertzforge.io.native import is_run_file
+    from hertzforge.io.run_folder import recorded_in
 
     records = [name for name, obj in project.items() if kind_of(obj) == 'run_record']
     if not records:
@@ -335,10 +340,11 @@ def _run_folders(project: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for entry in project.data_index.records():
         path = entry.get('path')
-        if isinstance(path, str) and path and is_run_file(path):
+        folder = recorded_in(path) if isinstance(path, str) and path else None
+        if folder is not None:
             for name in entry.get('objects', ()):
                 if name in records:
-                    out[name] = os.path.dirname(os.path.abspath(path))
+                    out[name] = folder
     if project.file and is_run_file(project.file):
         for name in records:
             out.setdefault(name, os.path.dirname(os.path.abspath(project.file)))
@@ -481,10 +487,10 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
     with no location (`Project.import_file`). What the file's reader said of
     it goes in `notes` where one is given."""
     import hertzforge as hz
+    from hertzforge.core.as_it_was import as_it_was
     from hertzforge.io import wav
 
     from . import bring_in  # these read modules that read this one
-    from .whole_steps import as_it_was
 
     path = _path(params, 'project.import')
     # the journal names a received file as the person had it, to be imported from beside the
@@ -530,7 +536,8 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
             # shares of full scale are in a unit only at the full scale it was stated of
             same = not wav.sniff(path) or bool(known[0].read_as) and known[0].read_as == \
                 wav.full_scale_of(options.get('scale'), options.get('units'))
-            added = _in_its_place(project, known[1], added, same)
+            with core_refusals():
+                added = project._in_its_place(known[1], added, same)
         if called is not None:
             project.name = called
     except BaseException as error:
@@ -734,45 +741,6 @@ def changed_on_disk(entry: Any) -> bool:
         return _READ[key] != entry.sha256
     except (OSError, ValueError):
         return False                            # not at hand, which is said of it elsewhere
-
-
-def _in_its_place(project: Any, names: Sequence[str], added: Sequence[str],
-                  same: bool = True) -> list[str]:
-    """Put each object a file gave now in place of the one of its kind that came from the file
-    before, in the order the file has them; the names of what the file gave, as they are then.
-    `same` is whether its numbers are read as they were, so that a unit stated of them holds."""
-    from .ops_specify_names import no_unit
-    from .redo import in_place_of
-
-    left, out = list(names), []
-    for new in added:
-        old = next((name for name in left if kind_of(project[name]) == kind_of(project[new])), None)
-        if old is None:
-            out.append(new)
-            continue
-        left.remove(old)
-        with core_refusals():
-            project.check_not_issued(old)
-        was, now = project[old], project[new]
-        if getattr(was, 'source', None) and not getattr(now, 'source', None):
-            now.source = was.source             # what a person said of it is said of it still
-        silent = no_unit(now) if same else ()
-        if silent and was.reference_dof is None and was.num_records == now.num_records \
-                and list(was.response_dof) == list(now.response_dof):
-            now.define_units({k: was.ordinate_unit[k] or None for k in silent})
-        for held in (project.provenance, project.made_from, project.references,
-                     project.unresolved):
-            held.pop(old, None)
-            if new in held:
-                held[old] = held.pop(new)
-        project.data_index.forget_objects([old])
-        project.data_index.rename_object(new, old)
-        with in_place_of(project, [old]), project.journal_as(
-                f'project[{old!r}] = project[{new!r}]; project.remove({new!r})'):
-            project[old] = now
-            project.remove(new)
-        out.append(old)
-    return out
 
 
 def import_question(params: Mapping[str, Any], project: Any = None) -> dict[str, Any] | None:
