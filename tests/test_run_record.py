@@ -152,6 +152,17 @@ def test_a_matlab_file_written_without_the_arrays_opens_and_says_so(tmp_path, mo
                             'the name of the law file, called law.py here' + without]
 
 
+def test_a_matlab_file_keeps_the_order_of_more_results_than_ten(tmp_path):
+    record = _record()
+    record.arrays = {f'result {k}': {f'array {j}': np.array([k, j]) for j in range(12)}
+                     for k in range(12)}
+    matlab.save(record, tmp_path / 'many.mat')
+    held = matlab.load(tmp_path / 'many.mat')
+    assert held == record
+    assert [list(each) for each in (held.arrays, held.arrays['result 11'])] == [
+        [f'{what} {k}' for k in range(12)] for what in ('result', 'array')]
+
+
 def test_a_matlab_file_refuses_a_name_it_would_leave_out(tmp_path, monkeypatch):
     whole = matlab._tree_out
     monkeypatch.setattr(matlab, '_tree_out', lambda group: {**whole(group), '0000': 1.0})
