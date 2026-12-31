@@ -90,8 +90,9 @@ ITERATIVE_MODE_LIMIT = 200
 #: beside it: 1.6 measured on a block of bricks
 AMG_OVER_MATRIX = 2.0
 #: blocks of a solve's width held at once: LOBPCG's X, R and P and their
-#: products with K - sigma M and M, and the V-cycle's work in each thread
-BLOCKS_HELD = 24
+#: products with K - sigma M and M, the V-cycle's work in each thread, and
+#: the best block of the rounds before
+BLOCKS_HELD = 25
 #: copies of the modes found held while a solve runs: the modes
 #: themselves, their product with M that LOBPCG keeps for its
 #: constraints, and the vectors returned
@@ -408,6 +409,8 @@ class IterativeSolver:
         self.values: list[float] = []
         self.residuals: list[float] = []
         self.guard: np.ndarray | None = None
+        #: how many of `values`, the first ones, are the soft motions' modes
+        self.apart: int = 0
         #: products taken a slice of columns per thread, while a solve runs
         self.columns: Any = None
 
@@ -488,11 +491,9 @@ class IterativeSolver:
         threads = os.cpu_count() or 1
         with ThreadPoolExecutor(max_workers=threads) as pool, _all_blas_threads():
             self.columns = columns = _Columns(pool, threads)
-            if len(self.values) < wanted:
+            if self._short(wanted):
                 self._build()
-                grown = np.empty((size, rigid + wanted), order='F')
-                grown[:, :self.found.shape[1]] = self.found
-                self.found = grown
+                self._hold(rigid + wanted)
             ticker = self.ticker
             cycle = self.cycle if wanted else None
             # the bar counts the modes: how many iterations a batch takes is not known, so each
@@ -532,19 +533,21 @@ class IterativeSolver:
                     lobpcg, shifted, scaled_mass, operator(precondition),
                     soft * math.sqrt(self.mass_scale),
                     self.found[:, :rigid] if rigid else None, count_soft, rigid,
-                    accept=self._soft_accept(soft))
+                    accept=self._soft_accept(soft), started_near=True)
                 self.found[:, rigid:rigid + count_soft] = block
                 self.values.extend(float(value) for value in values)
                 self.residuals.extend(float(value) for value in residuals)
-            while len(self.values) < wanted:
+                self.apart = count_soft
+            while self._short(wanted):
                 done = len(self.values)
-                take = min(batch, wanted - done)
+                take = min(batch, max(wanted - done, 1))
+                self._hold(rigid + done + take)
                 block = rng.standard_normal((size, take + ITERATIVE_GUARD))
                 if self.guard is not None:
                     kept = min(self.guard.shape[1], block.shape[1])
                     block[:, :kept] = self.guard[:, :kept]
                 constraints = self.found[:, :rigid + done] if rigid + done else None
-                batch_units['left'] = MODE_UNITS * take
+                batch_units['left'] = MODE_UNITS * take if done < wanted else 0
                 values, residuals, block = self._rounds(
                     lobpcg, shifted, scaled_mass, operator(precondition), block,
                     constraints, take, rigid + done)
@@ -555,29 +558,57 @@ class IterativeSolver:
                 self.residuals.extend(float(value) for value in residuals[:take])
                 self.guard = block[:, take:]
             # LOBPCG's vectors are normal in the scaled M; these are in M
-            vectors = self.found[:, :rigid + wanted] / math.sqrt(self.mass_scale)
+            kept = np.sort(np.argsort(self.values, kind='stable')[:wanted]).astype(int)
+            vectors = self.found[:, np.concatenate([np.arange(rigid), rigid + kept])]
+            vectors /= math.sqrt(self.mass_scale)
             fixed_values, fixed_residuals = relative_residuals(
                 self.shifted, self.mass, self.sigma, vectors[:, :rigid], columns)
             self.columns = None
-        values = np.concatenate([fixed_values, self.values[:wanted]])
-        residuals = np.concatenate([fixed_residuals, self.residuals[:wanted]])
+        values = np.concatenate([fixed_values, np.array(self.values)[kept]])
+        residuals = np.concatenate([fixed_residuals, np.array(self.residuals)[kept]])
         order = np.argsort(values, kind='stable')
         return values[order], vectors[:, order], residuals[order]
 
+    def _hold(self, columns: int) -> None:
+        """Room for `columns` modes in `found`, those in it kept."""
+        if self.found.shape[1] < columns:
+            grown = np.empty((self.found.shape[0], columns), order='F')
+            grown[:, :self.found.shape[1]] = self.found
+            self.found = grown
+
+    def _short(self, wanted: int) -> bool:
+        """Whether the `wanted` lowest modes are not all known to be found.
+
+        The modes solved apart are the ones nearest the rigid motions, not the
+        lowest: a slender bar's bending can lie below its bounce, and in a
+        plane the springs do not reach nothing brings it into their block. The
+        others come in ascending order, so the lowest are all found once the
+        last of them is above every mode returned."""
+        if len(self.values) < wanted:
+            return True
+        if not wanted or not self.apart:
+            return False
+        reached = max(self.values[self.apart:], default=-math.inf)
+        return sorted(self.values)[wanted - 1] > reached
+
     def _rounds(self, lobpcg: Any, shifted: Any, scaled_mass: Any, operator: Any,
                 block: np.ndarray, constraints: np.ndarray | None, wanted: int,
-                first: int, accept: float = ITERATIVE_ACCEPT
+                first: int, accept: float = ITERATIVE_ACCEPT, started_near: bool = False
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Run LOBPCG a round at a time until the `wanted` lowest of the
         block, modes `first` + 1 on, converge, stall, or
         `ITERATIVE_ITERATIONS` are spent; the block comes back in
-        ascending order, in LOBPCG's scale."""
+        ascending order, in LOBPCG's scale. A block `started_near` its modes
+        has its tolerance from the start."""
         best = math.inf
         idle = 0
         # scipy reads a tolerance of zero as its own default, which a
-        # block of small residuals meets at once: the first round runs whole
-        tolerance = 1e-300
+        # block of small residuals meets at once: the first round runs whole.
+        # Vectors that start near their modes converge within it, and iterated
+        # on past that they break LOBPCG down
+        tolerance = self._tolerance(block) if started_near else 1e-300
         failure = ''
+        accepted: tuple[np.ndarray, np.ndarray, np.ndarray, float] | None = None
         started = self.iterations
         while True:
             with warnings.catch_warnings(record=True) as said:
@@ -593,6 +624,8 @@ class IterativeSolver:
             order = np.argsort(values, kind='stable')
             values, residuals, block = values[order], residuals[order], block[:, order]
             worst = float(residuals[:wanted].max())
+            if worst < min(accept, best):
+                accepted = values, residuals, block, worst
             self.history.append((self.iterations, worst))
             failed = failure or next((str(w.message) for w in said
                                       if str(w.message).startswith('Failed at')), '')
@@ -600,18 +633,27 @@ class IterativeSolver:
                 break
             idle = idle + 1 if worst > STALL_SHARE * best else 0
             best = min(best, worst)
-            if idle >= STALL_ROUNDS or failed or self.iterations - started >= ITERATIVE_ITERATIONS:
+            # a round that broke down is not the end of the solve: the next starts
+            # afresh from its vectors, without the directions that failed
+            if idle >= STALL_ROUNDS or self.iterations - started >= ITERATIVE_ITERATIONS:
                 break
-            # the tolerance LOBPCG drops a converged vector at: its
-            # residual is absolute, of an M-normal vector, and the
-            # relative one asked for is that over |(K - sigma M) x|
-            reach = np.concatenate(self.columns.each(
-                lambda part: np.linalg.norm(self.shifted @ part, axis=0), block[:, :wanted]))
-            tolerance = ITERATIVE_RESIDUAL * float(reach.min())
+            tolerance = self._tolerance(block[:, :wanted])
+        if accepted is not None:
+            # modes at their round-off are iterated on for what they cannot reach,
+            # and a round of that can break down and lose them
+            values, residuals, block, worst = accepted
         if not worst < accept:
             raise IterativeStalled(self._stall_message(first, wanted, worst, failed),
                                    self.iterations - started, worst)
         return values, residuals, block
+
+    def _tolerance(self, block: np.ndarray) -> float:
+        """The tolerance LOBPCG drops a converged vector of `block` at: its
+        residual is absolute, of an M-normal vector, and the relative one asked
+        for is that over |(K - sigma M) x|."""
+        reach = np.concatenate(self.columns.each(
+            lambda part: np.linalg.norm(self.shifted @ part, axis=0), block))
+        return ITERATIVE_RESIDUAL * float(reach.min())
 
     def _soft_accept(self, soft: np.ndarray) -> float:
         """The residual the soft motions' modes are accepted at.
