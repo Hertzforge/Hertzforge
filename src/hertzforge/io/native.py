@@ -1732,7 +1732,8 @@ def load_run_record(group: h5py.Group) -> RunRecord:
     for key in sorted(group.get('arrays', {})):
         sub = group['arrays'][key]
         arrays[str(sub.attrs['result'])] = {
-            str(sub[name].attrs['name']): sub[name][()] for name in sorted(sub)}
+            str(sub[name].attrs['name']): sub[name][()] for name in sorted(sub)
+            if name.isdecimal()}
     return RunRecord(text('manifest'), text('table'), text('setup'),
                      log=[json.loads(line) for line in lines if line],
                      end=text('end'), law=text('law'), law_file=law_file,

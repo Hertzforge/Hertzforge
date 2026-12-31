@@ -783,6 +783,12 @@ entries.
                               attr name, the array as written, a
                               repeating result's records first
 
+In a `.mat`, which has no field called `0000`, the arrays of a result are a
+cell array `datasets` of structs (`name`, `values`, `shape`), and the law
+file's name is in `law_file_attributes`. A `.mat` saved before 2026-12-30 was
+written without them; the record it gives says under `missing` which arrays it
+does not have.
+
 The control service's own record of one run, kept whole beside the
 objects the run converts to (below), so nothing in the run folder is
 lost. `complete` is true for a run whose manifest says so and that has
