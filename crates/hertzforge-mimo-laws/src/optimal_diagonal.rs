@@ -49,9 +49,16 @@
 //!    that soften this left whole ranges 10 to 25 dB low for ten loops, and choice 7 then sent them
 //!    back. So until the old part is under [`OLD_SHARE`] of the average, Broyden reads what the
 //!    newest loop alone measured: the average less the last one's share of it. The averages behind
-//!    the two tell the share: each loop adds as many, until the average has its full length. Where
-//!    they do not tell it, or a reading contradicts it, Broyden reads the average. One loop's
-//!    reading scatters more, and Broyden is told its averages.
+//!    the two tell the share: each loop adds as many, until the average has its full length. They do
+//!    not tell it while they still grow, and need not: a change in them gives every range back
+//!    (choice 8), so they have been the same for two [`WINDOW`]s when a range is handed over. So does
+//!    a pause longer than usual. Where each drive is heard a loop late, every pause is two loops,
+//!    and the newest reading is a mean of both, one of them of the drive before.
+//!
+//!    What is taken out is exactly that loop's own reading, so it scatters as one loop does and is
+//!    never negative; Broyden is told the averages of one loop, and trusts it less. A reading under
+//!    what the share leaves of the last one means the share is wrong, and then the whole average is
+//!    read on that loop. A sensor that has died reads nothing at once.
 //! 7. **When a range comes back**: when its mean error over [`WINDOW`] loops, all of them after the
 //!    handoff, is [`BACK`] above the error it was handed over with. It then stays with the solve
 //!    until the level changes.

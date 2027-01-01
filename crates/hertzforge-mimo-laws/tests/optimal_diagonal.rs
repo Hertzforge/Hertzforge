@@ -659,54 +659,96 @@ impl Softening {
 /// of the true response, dB, and the ranges returned so far.
 type Left = (f64, f64, f64);
 
-/// A run as the controller makes it: each loop's 32 frames go into an average that remembers
-/// `memory` loops, and no drive falls by more than 6 dB or rises by more than 3.5 dB in a loop.
+/// How the controller averages and calls a law.
+#[derive(Clone, Copy, Debug)]
+struct Controller {
+    /// Loops the average remembers, and the frames of one loop.
+    memory: f64,
+    frames: usize,
+    /// Each drive is heard one loop late. The loop before counts in the average with no call.
+    behind: bool,
+    /// The level moves before this call: three loops count in the average with no call, then two
+    /// settle and the average starts again.
+    moves: Option<usize>,
+}
+
+const USUAL: Controller = Controller {
+    memory: 4.0,
+    frames: 32,
+    behind: false,
+    moves: None,
+};
+
+/// A run as the controller makes it, `calls` of the law long. No drive falls by more than 6 dB or
+/// rises by more than 3.5 dB in a call.
 fn under_the_controller(
     law: &mut dyn MimoControlLaw,
     (at, s): (&Softening, &Synthetic),
-    memory: f64,
-    loops: u64,
+    by: Controller,
+    calls: usize,
 ) -> Vec<Left> {
-    let ((nc, nd), frames) = (at.size, 32);
+    let (nc, nd) = at.size;
     let needs = law.needs().to_vec();
     let csd = MatrixStack::zeros(LINES, nc, nd);
     let mut rng = Rng::new(at.seed + 400);
     let mut moved = [0.0; Softening::MODES];
     let first = s.inputs(&s.sysid_response, &s.sysid_drive, &csd, 0, &needs);
     let mut played = law.seed(&first).expect("a drive").drive;
-    let mut average = vec![0.0; LINES * nc];
+    let mut before = played.clone();
+    // The loop's index, the loops in the average and the average.
+    let (mut index, mut held, mut average) = (0u64, 0u32, vec![0.0; LINES * nc]);
     let mut left = Vec::new();
-    for l in 1..=loops {
-        at.settle(&mut moved, &played);
-        let truth = congruence(&at.plant(&moved), &played);
-        let (mut square, mut level) = (0.0, 0.0);
-        let count = ((BAND.1 - BAND.0) * nc) as f64;
-        let new = (2.0 / (memory + 1.0)).max(1.0 / l as f64);
+    for call in 0..calls {
+        let moves = by.moves == Some(call);
+        let uncalled = if moves { 3 } else { usize::from(by.behind) };
+        let (mut square, mut level, mut alpha) = (0.0, 0.0, 1.0);
+        for loop_ in 0..=uncalled {
+            if moves && loop_ == uncalled {
+                (index, held) = (index + 2, 0);
+            }
+            let drive = if by.behind && loop_ == 0 {
+                &before
+            } else {
+                &played
+            };
+            at.settle(&mut moved, drive);
+            let truth = congruence(&at.plant(&moved), drive);
+            (index, held) = (index + 1, held + 1);
+            (square, level) = (0.0, 0.0);
+            alpha = (2.0 / (by.memory + 1.0)).max(1.0 / f64::from(held));
+            for line in BAND.0..BAND.1 {
+                for c in 0..nc {
+                    let v = truth.get(line, c, c).re;
+                    let a = s.setup.reference.get(line, c, c).re;
+                    let (e, n) = (10.0 * (v / a).log10(), ((BAND.1 - BAND.0) * nc) as f64);
+                    (square, level) = (square + e * e / n, level + e / n);
+                    let scatter = (0..by.frames)
+                        .map(|_| rng.cnormal().norm_sqr())
+                        .sum::<f64>()
+                        / by.frames as f64;
+                    let y = &mut average[line * nc + c];
+                    *y += alpha * (v * scatter - *y);
+                }
+            }
+        }
         let mut y = HermitianStack::zeros(LINES, nc);
         for line in BAND.0..BAND.1 {
             for c in 0..nc {
-                let (v, a) = (
-                    truth.get(line, c, c).re,
-                    s.setup.reference.get(line, c, c).re,
-                );
-                let e = 10.0 * (v / a).log10();
-                (square, level) = (square + e * e / count, level + e / count);
-                let scatter =
-                    (0..frames).map(|_| rng.cnormal().norm_sqr()).sum::<f64>() / f64::from(frames);
-                let held = &mut average[line * nc + c];
-                *held += new * (v * scatter - *held);
-                y.set(line, c, c, C64::new(*held, 0.0));
+                y.set(line, c, c, C64::new(average[line * nc + c], 0.0));
             }
         }
-        let mut inputs = s.inputs(&y, &played, &csd, l, &needs);
-        inputs.response_dof = 2.0 * f64::from(frames) * (l as f64).min(memory + 1.0);
+        let mut inputs = s.inputs(&y, &played, &csd, index, &needs);
+        inputs.response_dof = 2.0 * by.frames as f64 * f64::from(held).min(2.0 / alpha);
         let out = law.iterate(&inputs).expect("a drive");
-        let returned = out
-            .diagnostics
-            .iter()
-            .any(|d| d.key == "ranges_returned")
-            .then(|| scalar(&out, "ranges_returned"));
-        left.push((square.sqrt(), level, returned.unwrap_or(0.0)));
+        let count = |key: &str| {
+            let has = out.diagnostics.iter().any(|d| d.key == key);
+            if has {
+                scalar(&out, key)
+            } else {
+                0.0
+            }
+        };
+        left.push((square.sqrt(), level, count("ranges_returned")));
         let mut held = vec![1.0; LINES * nd];
         for line in BAND.0..BAND.1 {
             for d in 0..nd {
@@ -714,7 +756,7 @@ fn under_the_controller(
                 held[line * nd + d] = change.clamp(10f64.powf(-0.6), 10f64.powf(0.35)) / change;
             }
         }
-        played = out.drive;
+        before = std::mem::replace(&mut played, out.drive);
         played.diagonal_congruence(&held).expect("sizes");
     }
     left
@@ -724,15 +766,31 @@ fn under_the_controller(
 /// that, a level that has come down is turned down again on every loop.
 #[test]
 fn the_level_does_not_fall_away_after_the_handoff() {
-    for (seed, size, memory) in [
-        (1, (6, 3), 4.0),
-        (2, (6, 3), 4.0),
-        (3, (8, 4), 4.0),
-        (1, (6, 3), 1.0),
-        (1, (6, 3), 12.0),
+    let eight = Controller { frames: 8, ..USUAL };
+    let remembers = |memory: f64| Controller { memory, ..USUAL };
+    let behind = Controller {
+        behind: true,
+        ..eight
+    };
+    let moves = Controller {
+        moves: Some(28),
+        ..eight
+    };
+    // Where each drive is heard a loop late, half of what the newest loops measured is of the drive
+    // before, and the level falls somewhat.
+    for (seed, size, by, low) in [
+        (1, (6, 3), USUAL, -1.5),
+        (2, (6, 3), USUAL, -1.5),
+        (3, (8, 4), USUAL, -1.5),
+        (1, (6, 3), remembers(1.0), -1.5),
+        (1, (6, 3), remembers(12.0), -1.5),
+        (1, (6, 3), eight, -1.5),
+        (3, (8, 4), eight, -1.5),
+        (1, (6, 3), behind, -2.5),
+        (1, (6, 3), moves, -1.5),
     ] {
         let (at, s) = Softening::run(seed, size);
-        let run = |law: &mut dyn MimoControlLaw| under_the_controller(law, (&at, &s), memory, 90);
+        let run = |law: &mut dyn MimoControlLaw| under_the_controller(law, (&at, &s), by, 90);
         let on = run(&mut law(&s, &[]));
         let solve = run(&mut law(&s, &off()));
         let alone = run(&mut BroydenCongruenceLaw::with_params(&s.setup, &[]).expect("builds"));
@@ -742,16 +800,16 @@ fn the_level_does_not_fall_away_after_the_handoff() {
         let lowest = on[19..].iter().map(|l| l.1).fold(0.0, f64::min);
         // Twenty loops after the handoff. On the 8 x 4 structure Broyden then slowly takes the top
         // range from 2.8 to 5.2 dB, and it comes back as it should.
-        let (end, returned) = (on[89].0, on[if memory > 4.0 { 52 } else { 43 }].2);
+        let (end, returned) = (on[89].0, on[if by.memory > 4.0 { 52 } else { 43 }].2);
         println!(
-            "{size:?}, seed {seed}, {memory} loops remembered: {before:.2} dB before, then at \
+            "{size:?}, seed {seed}, {by:?}: {before:.2} dB before, then at \
              worst {worst:.2} and {lowest:.2} on average, {end:.2} at the end, {returned} returned; \
              solve alone {:.2}, Broyden alone {:.2}",
             solve[89].0, alone[89].0
         );
         assert!(before > 3.0, "{before} dB is nothing to correct");
         assert!(worst < 1.05 * before, "{worst} dB after {before}");
-        assert!(lowest > -1.5, "{lowest} dB");
+        assert!(lowest > low, "{lowest} dB");
         assert_eq!(returned, 0.0);
         assert!(end < 0.6 * solve[89].0, "{end} dB");
     }
