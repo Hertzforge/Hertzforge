@@ -28,6 +28,10 @@ async def call(socket, method, params, ident=1):
             return message
 
 
+#: longer than a step of the clock the service reads, 16 ms on Windows
+CLOCK_S = 0.05
+
+
 def names(message):
     return [o['name'] for o in message['result']['project']['objects']]
 
@@ -189,7 +193,7 @@ def test_a_closed_tabs_project_is_let_go_after_the_time_a_reload_takes(monkeypat
         socket = await opened(url, 'page-1')
         await socket.close(1001)
         await ended(service)
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(CLOCK_S)
         service.let_go()
         assert not service.kept
 
@@ -203,7 +207,7 @@ def test_a_kept_project_is_let_go_after_its_time(monkeypatch):
         socket = await opened(url, 'page-1')
         socket.transport.abort()
         await ended(service)
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(CLOCK_S)
         async with connect(url, max_size=None) as again:
             await again.recv()
             claimed = await call(again, 'project.claim', {'session': 'page-1'})
@@ -332,7 +336,7 @@ def test_a_page_that_ends_in_the_middle_of_its_work_is_taken_back_once_that_is_d
 
         before.tasks.add(asyncio.create_task(working()))
         while not under_way.is_set():
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(CLOCK_S)
         async with connect(url, max_size=None) as again:
             await again.recv()
             if ended_first:
@@ -563,7 +567,7 @@ def test_a_project_put_back_is_let_go_after_its_time(slow, monkeypatch):
         await page.socket.close(1001)
         await old.close(1001)
         await ended(service)
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(CLOCK_S)
         service.let_go()
         assert not service.kept
         go_on.set()

@@ -24,3 +24,12 @@ export function latestOfEach<T extends { file: string; title: string; agent?: st
 		return !seen.has(project) && !!seen.add(project);
 	});
 }
+
+/**
+ * Whether the frame's notice says that a project is being brought back: a second after the service
+ * says it waits, so that a page loaded again during short work does not move down and up, and where
+ * the service says nothing at all, after a while. Opening is held from the start either way.
+ */
+export function saysBringing(b: { title: string; waited: number } | null | undefined): boolean {
+	return !!b && b.waited >= (b.title !== '' ? 1 : 5);
+}

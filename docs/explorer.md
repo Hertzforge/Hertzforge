@@ -211,7 +211,7 @@ and the specification the run was made to go in with it. The time histories can 
 
 The folder is written before the station is opened: a data folder that cannot be written refuses
 the start, and nothing is driven. While the run goes, the screen names the folder; a problem
-writing it is a notice, and the run goes on. A finished run offers **Open in Analysis**, which
-converts the folder and opens its data in the analysis side's Signals workspace, and **Copy Folder
+writing it is a notice, and the run goes on. A finished run is added to the open
+project and offers **Open in Analysis**, which shows its data in Analysis, and **Copy Folder
 Path**. The survey line and the spectra are magnitudes with no phase, so on the analysis side they
 stay in the run's record as named arrays; the time histories become signals there.

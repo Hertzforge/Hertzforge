@@ -72,6 +72,37 @@ export function spans(links: ProjectSummary['links'] | undefined, order: string[
 	return out;
 }
 
+/** A group's bracket within one of the tree's folders or sections. */
+export interface Piece extends Span {
+	/** The words are said once, at the first of a group's pieces in view. */
+	lead: boolean;
+}
+
+/**
+ * The spans cut where the tree puts a group's members in different places (`at`: each object's folder,
+ * run or section), with the rows not in view left out: a bracket runs only down rows that stand
+ * together, and the pieces of one group share its color. A group that lies in one test's folder and has
+ * no name, or the name its run was recorded under (`runs`), has none, for the folder says as much.
+ */
+export function pieces(all: Span[], at: ReadonlyMap<string, { place: string; test: string | null }>, seen: ReadonlySet<string>, runs: ReadonlySet<string> = new Set()): Piece[] {
+	const out: Piece[] = [];
+	for (const span of all) {
+		const tests = new Set(span.rows.map((r) => at.get(r)?.test ?? null));
+		if (!span.bold && (!span.name || runs.has(span.name)) && tests.size === 1 && !tests.has(null)) continue;
+		const places = new Map<string, string[]>();
+		for (const row of span.rows) {
+			if (!seen.has(row)) continue;
+			const place = at.get(row)?.place ?? '';
+			places.set(place, [...(places.get(place) ?? []), row]);
+		}
+		[...places.values()].forEach((rows, k) => out.push({ ...span, rows, lead: k === 0 }));
+	}
+	const order = [...seen];
+	out.sort((a, b) => order.indexOf(a.rows[0]) - order.indexOf(b.rows[0]));
+	out.forEach((piece, k) => (piece.column = k % 2));
+	return out;
+}
+
 export interface Tick {
 	/** The Matched Modes object's row. */
 	row: string;

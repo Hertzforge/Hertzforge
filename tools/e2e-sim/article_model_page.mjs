@@ -166,6 +166,9 @@ try {
 	const act = async (name) => {
 		await tid(page, 'project-select').click();
 		await page.locator('[data-pane="actions"]').getByText(name, { exact: true }).first().click();
+		// with no File menu, on Windows and Linux, Open lists the recent projects first; Browse asks the dialog
+		const browse = page.locator('[data-testid="project-path-form"]').getByRole('button', { name: 'Browse', exact: true });
+		if (name === 'Open' && (await browse.isVisible())) await browse.click();
 	};
 	const connected = () => waitFor('the analysis service in the shell', async () => (await tid(page, 'conn-analysis').getAttribute('data-status')) === 'open');
 

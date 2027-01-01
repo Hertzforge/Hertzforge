@@ -147,10 +147,24 @@ otherwise):
                       here where the run's own record names none, and
                       says so, and never the operator. A key a reader
                       does not know is kept with the project and written
-                      again
+                      again. One more key, "id", is no detail: it names
+                      the project itself
+
+The `id` is made with the project. A save, and a rename or a move of the
+file, keep it. A save under another name writes a new id to the new file
+where the old file stays behind: people start a job from the last one, and
+the two are two projects. The first save of a project that was in no file
+keeps its id. A copy of the file made on the disk holds the same id, so an
+id alone does not say which file is meant: a run or a setup that waits goes
+in by itself only where the id and the path both match. The same id in a file
+of another name is that project renamed, or a copy of it, and a person says
+which. A file without one, from before there were ids or written by a script, reads
+and saves as before. The analysis service gives it one when it opens the
+file, which is no change of the project, and its next save writes it.
 
 A reader older than the dataset opens the file and shows no details, and
-drops them when it saves.
+drops them, with the id, when it saves. A reader that knows the dataset and
+not the id keeps it.
 
 A project of more than 200 objects has one more attribute at the root:
 
@@ -766,6 +780,12 @@ entries.
                               attr result (its name); dsets <j>, each with
                               attr name, the array as written, a
                               repeating result's records first
+
+In a `.mat`, which has no field called `0000`, the arrays of a result are a
+cell array `datasets` of structs (`name`, `values`, `shape`), and the law
+file's name is in `law_file_attributes`. A `.mat` saved before 2026-12-30 was
+written without them; the record it gives says under `missing` which arrays it
+does not have.
 
 The control service's own record of one run, kept whole beside the
 objects the run converts to (below), so nothing in the run folder is

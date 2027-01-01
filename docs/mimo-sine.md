@@ -329,7 +329,8 @@ hold, notch, alarm, unusable call, request and trip, and the end holds how the r
 report. Every input as read and every drive as played are kept as time histories unless the
 setup switches them off. The run is labeled SIM or HARDWARE from the station it ran on.
 
-**Open in Analysis** turns the folder into a project:
+Once the run has ended it is added to the open project (`docs/shell-layout.md`, "Tests in the
+project"), and **Open in Analysis** shows it there. What the folder holds becomes:
 
 | In the run folder | In the project |
 |---|---|

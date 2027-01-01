@@ -7,11 +7,16 @@
 	import { tick } from 'svelte';
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
+	import HeldRuns from './HeldRuns.svelte';
 	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
+	import Popover from '$lib/acquire/screen/Popover.svelte';
+	import { TEST_GROUPS, typesIn } from '$lib/acquire/testTypes.svelte';
+	import { moduleOf } from '$lib/app/projectTests.svelte';
 	import Icon from '$lib/shell/Icon.svelte';
 	import Pane from '$lib/shell/pane/Pane.svelte';
 	import ProjectTree from './ProjectTree.svelte';
 	import ImportNotes from './ImportNotes.svelte';
+	import { saidOf } from './importNotes';
 	import ImportQuestion from './ImportQuestion.svelte';
 	import TestLinks from './TestLinks.svelte';
 	import RunFolderActions from '$lib/acquire/RunFolderActions.svelte';
@@ -34,8 +39,20 @@
 	});
 	/** The one object picked, where the project holds specifications an environment issued: the tests it is for. */
 	const picked = $derived(p.selection.objects.length === 1 && (p.summary?.objects ?? []).some((o) => o.events?.some((e) => e.issued.length)) ? p.selection.objects[0] : null);
+	/** The runs that ended and are not in the project, each with why. */
+	const held = $derived(p.summary ? app.projectTests.stopped : 0);
 	/** What waits to be read here while the pane is folded. */
-	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : p.importNotes.length ? { text: String(p.importNotes.length), words: `${counted(p.importNotes.length, 'note')} on what was imported` } : null);
+	const said = $derived(saidOf(p));
+	const mark = $derived(p.error && !p.asking ? { text: '!', words: 'something was refused' } : said.length ? { text: String(said.length), words: `${counted(said.length, 'note')} on what was ${!p.exportNote ? 'imported' : p.importNotes.length ? 'imported or exported' : 'exported'}` } : held ? { text: String(held), words: `${counted(held, app.projectTests.heldSetups.length ? 'run or setup' : 'run')} not in the project` } : null);
+	const live = $derived(!!app.tests.live);
+	/** Why an act of the project's menu is not done now, or null: what opens a box is held while a run is live, for the box would stand over Stop and Abort. */
+	const off = (act: string): string | null => {
+		if (p.fileOff) return p.fileOff;
+		if (!p.summary && (act.startsWith('save') || act === 'details')) return 'No project is open.';
+		return live && act !== 'save' ? p.overLive('This can be done') : null;
+	};
+	/** What the menu of test types hangs from, while it is open. */
+	let picking = $state<HTMLElement | null>(null);
 	const fraction = $derived(p.progress && p.progress.total > 0 ? p.progress.done / p.progress.total : null);
 
 	// The project row dragged a few pixels starts the system's drag of a copy of the project, to
@@ -101,24 +118,25 @@
 
 
 {#snippet menu(close: () => void)}
-	{@const off = !app.analysis.isOpen || p.busy !== null}
 	{#each [['new', 'New Project'], ['open', 'Open'], ['import', 'Import'], ['save', 'Save'], ['save-as', 'Save As']] as const as [act, label] (act)}
-		<MenuItem {label} disabled={off || (act.startsWith('save') && !p.summary)} reason={app.analysis.isOpen ? 'The project is busy.' : 'The analysis service is not connected.'} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
+		<MenuItem {label} disabled={off(act) !== null} reason={off(act)} testid="project-menu-{act}" onclick={() => (close(), void p.fileAct(act))} />
 	{/each}
+	<MenuItem label="Project Details" disabled={off('details') !== null} reason={off('details')} testid="project-menu-details" onclick={() => (close(), p.showForm('details'))} />
 {/snippet}
 
 {#snippet tools()}
 	{#if p.summary}
 		<span class="counts">{counted(p.summary.objects.length, 'object')}</span>
 	{:else}
-		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
-		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
+		<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={off('open') !== null} title={off('open')}>Open</button>
+		<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={off('import') !== null} title={off('import')}>Import</button>
 	{/if}
 {/snippet}
 
 <Pane id="project" testid="project-panel" {menu} {tools} {mark}>
 <div class="project">
-	{#if p.busy}
+	<!-- a page that has its project at once does not flash that it looked for it -->
+	{#if p.busy && !(p.bringing && p.bringing.waited < 0.5)}
 		<div class="busy" role="status" data-testid="project-busy">
 			<span>{p.busy}</span>
 			{#if fraction !== null}
@@ -128,7 +146,6 @@
 		</div>
 	{/if}
 	{#if p.error && !p.asking}<p class="error" role="alert" data-testid="project-error">{p.error}</p>{/if}
-	{#if p.notOpened}<p class="muted told" role="status" data-testid="tree-said">{p.notOpened}</p>{/if}
 	<ImportQuestion project={p} />
 	<ImportNotes project={p} />
 
@@ -162,14 +179,21 @@
 				{@render fileLine(p.summary.file)}
 			</button>
 		{/if}
+		<div class="starts">
+			{#if app.config.control}
+				<button type="button" class="btn sm" data-testid="new-test" aria-haspopup="menu" aria-expanded={!!picking} aria-disabled={!!app.projectTests.newBlocked} title={app.projectTests.newBlocked ?? 'Start a test in this project'} onclick={(e) => { if (!app.projectTests.newBlocked) picking = picking ? null : e.currentTarget; }}>New Test</button>
+			{/if}
+			<button type="button" class="btn ghost sm" data-testid="tree-import" disabled={!app.analysis.isOpen || p.busy !== null} aria-disabled={live} title={live ? p.overLive('Files can be imported') : undefined} onclick={() => { if (!live) void p.fileAct('import'); }}>Import</button>
+		</div>
+		<HeldRuns {app} />
 		{#if specifyWork && !app.specifyShown}
 			<div class="offer" data-testid="specify-offer">
 				<p>This project holds {specifyWork}. The Specify workspace, where it is worked on, is turned off.</p>
 				<button class="btn sm" data-testid="specify-turn-on" onclick={() => { app.showSpecify(true); app.go('specify'); }}>Turn On Specify</button>
 			</div>
 		{/if}
-		{#if p.summary.objects.length || p.summary.unresolved?.length}
-			{#if p.summary.objects.length}
+		{#if p.summary.objects.length || p.summary.tests?.length || p.summary.unresolved?.length}
+			{#if p.summary.objects.length || p.summary.tests?.length}
 				<ProjectTree {app} />
 			{/if}
 			{#if picked && app.config.control}<TestLinks {app} name={picked} />{/if}
@@ -211,16 +235,66 @@
 			{#if app.catalogError}{app.catalogError}{:else if app.analysis.isOpen}Loading the catalog.{:else}Waiting for the analysis service at <span class="mono">{app.analysis.url}</span>.{/if}
 		</p>
 	{/if}
+	<!-- at the pane's foot, its room always kept: a line that came and went between the two clicks of a double-click moved another row under the second -->
+	<div class="told" class:said={!!p.notOpened} role="status"><p data-testid={p.notOpened ? 'tree-said' : undefined}>{p.notOpened ?? ''}</p></div>
 </div>
 </Pane>
 
+{#if picking}
+	<Popover anchor={picking} label="Test types" menu testid="new-test-menu" onclose={() => (picking = null)}>
+		{#each TEST_GROUPS as g (g.id)}
+			<p class="group" role="presentation">{g.title}</p>
+			{#each typesIn(g.id, app.tests.types) as t (t.id)}
+				<MenuItem label={t.title} disabled={!t.ready} reason="Coming" testid="new-test-{t.id}" onclick={() => ((picking = null), void app.projectTests.start(moduleOf(t.id)))} />
+			{/each}
+		{/each}
+	</Popover>
+{/if}
+
 <style>
 	.project {
-		padding: 0 var(--sp-3) var(--sp-4);
+		padding: 0 var(--sp-3);
 	}
 
 	.told {
-		margin-bottom: var(--sp-2);
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		align-items: flex-end;
+		min-height: 72px;
+		margin: 0 calc(-1 * var(--sp-3));
+		pointer-events: none;
+	}
+
+	.told p {
+		flex: 1;
+		margin: 0;
+		padding: 0 var(--sp-3);
+		color: var(--text-2);
+		font-size: var(--text-xs);
+	}
+
+	.told.said p {
+		padding-block: var(--sp-2);
+		background: var(--bg-1);
+	}
+
+
+	.starts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin: var(--sp-2) 0;
+	}
+
+	.starts [aria-disabled='true'] {
+		opacity: 0.45;
+	}
+
+	.group {
+		margin: 6px 10px 2px;
+		color: var(--text-3);
+		font-size: var(--text-2xs);
 	}
 
 	.waits {

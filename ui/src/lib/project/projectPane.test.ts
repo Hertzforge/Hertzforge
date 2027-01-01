@@ -24,6 +24,10 @@ it('says on its folded strip what waits to be read there', () => {
 	expect(strip(drawn(it))).toContain('aria-label="Open Project"');
 	it.project.importNotes = ['Flight: origin not stated'];
 	expect(strip(drawn(it))).toContain('aria-label="Open Project, 1 note on what was imported"');
+	it.project.exportNote = { note: 'a.mat was written.' };
+	expect(strip(drawn(it))).toContain('aria-label="Open Project, 2 notes on what was imported or exported"');
+	it.project.importNotes = [];
+	expect(strip(drawn(it))).toContain('aria-label="Open Project, 1 note on what was exported"');
 	it.project.error = 'The file could not be read.';
 	expect(strip(drawn(it))).toContain('aria-label="Open Project, something was refused"');
 });

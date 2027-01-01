@@ -109,13 +109,35 @@ def test_a_detail_a_later_build_wrote_is_kept(tmp_path):
     assert again.details == {**GIVEN, 'operator': 'B. Tester', 'fixture': 'Cube'}
 
 
+@pytest.mark.parametrize('suffix', ['.hforge', '.mat', '.h5'])
+def test_the_id_is_kept_with_the_details_and_is_none_of_them(tmp_path, suffix):
+    project = detailed()
+    project.identity = 'an-id'
+    project.add('Table', Project.open(random_run(str(tmp_path / 'r')))['Channel Table'])
+    opened = Project.open(project.save(str(tmp_path / f'p{suffix}')))
+    assert (opened.identity, opened.details) == ('an-id', GIVEN)
+    taker = Project()
+    taker.import_file(str(tmp_path / f'p{suffix}'))
+    assert (taker.identity, taker.details) == (None, GIVEN)
+
+
+def test_a_file_with_an_id_opens_in_a_reader_that_knows_the_details_only(tmp_path):
+    project = Project('Bench')
+    project.identity = 'an-id'
+    path = project.save(str(tmp_path / 'p.hforge'))
+    with h5py.File(path, 'r') as f:
+        # such a reader keeps a key it does not know, and the stamp says it may open the file
+        assert json.loads(f['details'][()]) == {'id': 'an-id'}
+        assert f.attrs[native.STAMP] == 1
+
+
 def test_an_older_file_has_none_and_is_not_changed_by_opening():
     corpus = Path(fixture_path('hforge_corpus'))
     for path in sorted(corpus.glob('*.hforge')):
         if native.glance(path)['title'] is None:
             continue                              # one object, and no project
         project = Project.open(str(path))
-        assert project.details == {}, path.name
+        assert (project.details, project.identity) == ({}, None), path.name
 
 
 def test_the_journal_says_them_again():
@@ -207,10 +229,10 @@ def test_a_glance_reads_the_name_and_counts_the_runs(tmp_path):
     project.import_file(unfinished_run(str(tmp_path / 'two')))
     project.name = 'Two Runs'
     path = project.save(str(tmp_path / 'p.hforge'))
-    assert native.glance(path) == {'title': 'Two Runs', 'runs': 2, 'tests': None}
+    assert native.glance(path) == {'title': 'Two Runs', 'id': None, 'runs': 2, 'tests': None}
     other = tmp_path / 'notes.txt'
     other.write_text('no project')
-    assert native.glance(other) == {'title': None, 'runs': None, 'tests': None}
+    assert native.glance(other) == {'title': None, 'id': None, 'runs': None, 'tests': None}
 
 
 def test_the_run_of_a_project_is_shown_with_them(tmp_path):

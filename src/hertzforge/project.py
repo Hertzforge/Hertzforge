@@ -23,6 +23,7 @@ import inspect
 import os
 import re
 import types
+import uuid
 import warnings
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple
@@ -873,7 +874,11 @@ class Project(dict):
         #: gives them, each only where a person said it (`set_details`). One a later build
         #: wrote in the file is kept with them
         self.details: dict[str, Any] = {name: value for name, value in dict(details or {}).items()
-                                        if value}
+                                        if value and name != project_details.ID}
+        #: which project this is, by an id its file keeps with the details: a save, another name and
+        #: a copy of the file are the same project. None where nothing has given it one; the
+        #: analysis service does, to each project it makes or opens
+        self.identity: str | None = project_details.id_in(details)
         #: the tests as they are kept (`core.project_tests`): what `tests` reads
         self._tests: list[dict[str, Any]] = project_tests.held(tests)
         #: what each file was agreed not to hold (`left_out_of`), by path: not asked twice
@@ -14697,6 +14702,12 @@ class Project(dict):
         `.mat` or ESCDF file has no place for (`left_out_of`) is said in a
         warning and in `file_notes`.
 
+        A project with an id (`identity`) that is saved to another file than
+        its own is another project from then on, and the new file has an id of
+        its own: the old one stays behind with what it holds, and what is done
+        next is not of it. The id stays where nothing stays behind, for a
+        project in no file yet and for one whose file was renamed or moved.
+
         Parameters
         ----------
         path : str or os.PathLike
@@ -14743,6 +14754,7 @@ class Project(dict):
             # changed, while this save waited its turn is not the one that was meant
             known, before = atomic.held(target), 'while this save was being made'
         now: list[atomic.Held | None] = []
+        own = self.identity
 
         def ready(partial: str) -> None:
             if not overwrite:
@@ -14758,24 +14770,31 @@ class Project(dict):
                     self._changed_files[key] = changed
                     raise
                 over = changed
-            left = self.left_out_of(target)
-            self._say([*atomic.clean(target), *(
-                [f'{os.path.basename(target)} does not hold ' + '; '.join(left) + '. Save the '
-                 'project as .hforge to keep all of it'] if left else [])])
-            if text.lower().endswith('.mat'):
-                export_file(self, text, before=ready, **options)
-            elif exchanged:
-                # by name: the writer's own suffix is `.h5`, and picking by
-                # suffix would refuse the other two it keeps
-                export_file(self, text, format='escdf', before=ready, **options)
-            else:
-                kept = self._kept_references(target)
-                self._write(target, kept, compress, ready)
-                # an object edited since it was read is in this file now, whole
-                for name in set(self.references) - set(kept):
-                    del self.references[name]
-                    del self._reference_prints[name]
-                self.file = target
+            if (own and self.file and atomic.key_of(self.file) != key
+                    and (exchanged or not atomic.gone(self.file))):
+                self.identity = uuid.uuid4().hex
+            try:
+                left = self.left_out_of(target)
+                self._say([*atomic.clean(target), *(
+                    [f'{os.path.basename(target)} does not hold ' + '; '.join(left) + '. Save the '
+                     'project as .hforge to keep all of it'] if left else [])])
+                if text.lower().endswith('.mat'):
+                    export_file(self, text, before=ready, **options)
+                elif exchanged:
+                    # by name: the writer's own suffix is `.h5`, and picking by
+                    # suffix would refuse the other two it keeps
+                    export_file(self, text, format='escdf', before=ready, **options)
+                else:
+                    kept = self._kept_references(target)
+                    self._write(target, kept, compress, ready)
+                    # an object edited since it was read is in this file now, whole
+                    for name in set(self.references) - set(kept):
+                        del self.references[name]
+                        del self._reference_prints[name]
+                    self.file = target
+            finally:
+                if self.file != target:
+                    self.identity = own             # nothing was saved, or an exchange file was
             if now[0] is not None:
                 # the disk answers for a file that is there, so its key is asked for now
                 self._known_files[atomic.key_of(target)] = now[0]
@@ -14822,7 +14841,7 @@ class Project(dict):
                   data_index=self.data_index.records(), compress=compress,
                   references={**kept, **self.unresolved}, before=before,
                   display_units=self.display_units, made_from=self.made_from,
-                  details=self.details, tests=self._tests)
+                  details=project_details.kept(self), tests=self._tests)
 
     def _say(self, notes: Sequence[str]) -> None:
         """Say what opening or saving a file found beside it: a warning in a

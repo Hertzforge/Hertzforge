@@ -192,9 +192,8 @@ Play card shows the phase, the time played of the file's length with the share p
 the file is read ahead, the level, the ceiling, the rate and the drive rows. The length of a file
 is limited only by the disk: the file is read from disk while it plays.
 
-When the run has finished, the Run card shows how it ended, with **Open in Analysis**, which
-converts the run folder and opens its inputs and drives in the analysis side's Signals workspace,
-and **Copy Folder Path**. **New Run** plays the same setup again, after the same checks.
+When the run has finished it is added to the open project. The Run card shows how it ended, with
+**Open in Analysis**, which shows its inputs and drives in Analysis, and **Copy Folder Path**. **New Run** plays the same setup again, after the same checks.
 
 ## Stop, Abort and Protections
 

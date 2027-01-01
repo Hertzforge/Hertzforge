@@ -60,9 +60,9 @@ export function opensOnDrop(path: string, emptyProject: boolean): boolean {
 	return emptyProject || !SHARED_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
-/** Whether the person will lose the unsaved changes in `title` to open `next`. */
-export async function askToReplace(title: string, next: string): Promise<boolean> {
-	const text = `${title} has unsaved changes, and opening ${next} replaces it. Open it anyway?`;
+/** Whether the person will lose the unsaved changes in `title` to open `next`; `more` says what of them is not lost for good. */
+export async function askToReplace(title: string, next: string, more = ''): Promise<boolean> {
+	const text = `${title} has unsaved changes, and opening ${next} replaces it.${more && ` ${more}`} Open it anyway?`;
 	if (asking.shown) return asking.put({ title: 'Unsaved Changes', text, ok: 'Open', cancel: 'Keep Working' });
 	const ask = tauri()?.dialog?.ask;
 	if (ask) return ask(text, { title: 'Hertzforge', okLabel: 'Open', cancelLabel: 'Keep Working' });
@@ -132,6 +132,12 @@ export async function chooseSavePath(title: string): Promise<string | null> {
 	const dialog = tauri()?.dialog;
 	if (!dialog) return null;
 	return dialog.save({ title: 'Save Project', defaultPath: `${title}.hforge`, filters: [{ name: 'Hertzforge project', extensions: ['hforge'] }] });
+}
+
+/** A folder chosen in the desktop app's dialog, or null when cancelled. */
+export async function chooseFolder(title: string, start = ''): Promise<string | null> {
+	const picked = await tauri()?.dialog?.open({ title, directory: true, multiple: false, ...(start ? { defaultPath: start } : {}) });
+	return Array.isArray(picked) ? (picked[0] ?? null) : (picked ?? null);
 }
 
 /** A path for a run log's export chosen in the native save dialog, or null when cancelled. */
@@ -312,8 +318,8 @@ export async function chooseRunLog(purpose: 'open' | 'new'): Promise<string | nu
 }
 
 /** Whether to let a project's unsaved changes go: asked in the app's own box, as `confirmFirst` asks. */
-export async function discardUnsaved(title: string): Promise<boolean> {
-	const text = `${title} has unsaved changes. Discard them?`;
+export async function discardUnsaved(title: string, more = ''): Promise<boolean> {
+	const text = `${title} has unsaved changes.${more && ` ${more}`} Discard them?`;
 	if (asking.shown) return asking.put({ title: 'Unsaved Changes', text, ok: 'Discard', cancel: 'Cancel' });
 	const dialog = tauri()?.dialog;
 	if (dialog) return dialog.ask(text, { title: 'Unsaved Changes', kind: 'warning', okLabel: 'Discard', cancelLabel: 'Cancel' });

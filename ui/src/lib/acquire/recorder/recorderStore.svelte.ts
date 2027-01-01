@@ -672,6 +672,7 @@ export class RecorderStore {
 		this.live = null;
 		this.answer = null;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('recorder', config, key);
 		this.served = { run_id: res.state.run_id, config, derived: res.derived };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();

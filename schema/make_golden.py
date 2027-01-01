@@ -667,6 +667,7 @@ TEXT_GOLDENS = {
                 'tests': [
                     {'id': '3f2a9c1b7e04', 'name': 'Axis X', 'module': 'random', 'kept': True,
                      'setup': 'Random Setup', 'table': 'Random Channel Table',
+                     'mark': '2c26b46b68ffc68f-fcde2b2edba56bf4',
                      'runs': [{
                          'record': 'Run Record', 'run_uid': '5d0c', 'run_id': 'r-0003',
                          'title': 'Level 1', 'module': 'random', 'state': 'stopped',
@@ -679,7 +680,8 @@ TEXT_GOLDENS = {
                          'left_in': '/Users/someone/tests/runs/r-0003', 'missing': [],
                          'run_folder': '/Users/someone/tests/runs/r-0003'}]},
                     {'id': '9b01de44c7a2', 'name': 'Axis Y', 'module': 'random', 'kept': True,
-                     'setup': None, 'table': None, 'runs': []}],
+                     'setup': None, 'table': None, 'mark': 'none-none',
+                     'runs': []}],
                 'runs': []}},
     },
     # a zoomed plot asking again for the request that drew it, over the span it shows

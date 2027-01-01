@@ -651,7 +651,7 @@ def test_a_project_with_no_test_is_stored_as_it_always_was(tmp_path):
     assert native.glance(tmp_path / 'a.hforge')['tests'] is None
     project.new_test('random')
     project.save(tmp_path / 'a.hforge')
-    assert native.glance(tmp_path / 'a.hforge') == {'title': 'Bench', 'runs': 0, 'tests': 1}
+    assert native.glance(tmp_path / 'a.hforge') == {'title': 'Bench', 'id': None, 'runs': 0, 'tests': 1}
 
 
 def test_what_a_later_build_wrote_of_a_test_is_kept(tmp_path):

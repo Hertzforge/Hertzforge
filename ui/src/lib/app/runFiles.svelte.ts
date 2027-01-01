@@ -6,7 +6,7 @@
  * be changed there, from the services' next start; in a browser it is read from the analysis
  * service, which resolves it as the control service does, and is shown only. Showing a folder in
  * the file manager needs the desktop app. A run is deleted by the analysis service alone
- * (`runs.delete`), after a confirmation that names the folder and its project file; the shell
+ * (`runs.delete`), after a confirmation that names the folder and each of its project files; the shell
  * deletes nothing itself. A run that did not end cleanly is deleted only when the control service,
  * asked just then, reports no live run recording into its folder; while it cannot be asked, or when
  * the folder is a live run's record, the run is not deleted.
@@ -55,15 +55,19 @@ function said(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
-/** The confirmation of a delete: both paths, by name, that a run which did not end cleanly may hold a partial record, and that it cannot be undone. */
-export function deleteQuestion(plan: Pick<RunDeletePlan, 'folder' | 'project_file' | 'project_file_exists'> & { complete?: boolean }): string {
-	const file = plan.project_file_exists
-		? `and its project file, inside it:\n${plan.project_file}`
+/** The confirmation of a delete: the folder and every project file in it, by name, which of them may hold work a person saved, that a run which did not end cleanly may hold a partial record, and that it cannot be undone. */
+export function deleteQuestion(plan: Pick<RunDeletePlan, 'folder' | 'project_file' | 'project_file_exists' | 'project_files'> & { complete?: boolean }): string {
+	// a service from before the files were listed names one, and cannot say whether anything was saved in it
+	const files = plan.project_files ?? (plan.project_file_exists ? [{ path: plan.project_file, saved: false }] : []);
+	const saved = files.filter((f) => f.saved).length;
+	const kept = saved ? `\n\n${saved === 1 ? (files.length === 1 ? 'It may hold work you saved in it.' : 'The one marked may hold work you saved in it.') : 'Those marked may hold work you saved in them.'} To keep it, open the file and save it somewhere else first.` : '';
+	const file = files.length
+		? `and its project ${files.length === 1 ? 'file' : 'files'}, inside it:\n${files.map((f) => `${f.path}${f.saved ? ' (may hold saved work)' : ''}`).join('\n')}${kept}`
 		: `It has not been opened in Analysis, so it has no project file (${plan.project_file}).`;
 	const model = /_model_finder_[^/\\]*$/.test(plan.folder) ? '\n\nThe article model the run stored is in this folder and goes with it. A project that has the model keeps its own copy.' : '';
 	const unclean =
 		plan.complete === false ? '\n\nThis run did not end cleanly: its record may be partial. The control service reports no live run recording into this folder.' : '';
-	return `Delete this run folder?\n${plan.folder}\n\n${file}${model}${unclean}\n\n${plan.project_file_exists ? 'Both go' : 'The folder goes'} from the disk. This cannot be undone.`;
+	return `Delete this run folder?\n${plan.folder}\n\n${file}${model}${unclean}\n\n${files.length === 0 ? 'The folder goes' : files.length === 1 ? 'Both go' : 'All of it goes'} from the disk. This cannot be undone.`;
 }
 
 /**
@@ -314,8 +318,8 @@ export class RunFiles {
 /** The line under a run's actions, for its delete status; null when there is nothing to say. */
 export function deleteLine(status: DeleteStatus, refusal: string | null): string | null {
 	if (status === 'asking') return 'Checking the run folder before asking.';
-	if (status === 'working') return 'Deleting the run folder and its project file.';
-	if (status === 'done') return 'Deleted the run folder and its project file.';
+	if (status === 'working') return 'Deleting the run folder and its project files.';
+	if (status === 'done') return 'Deleted the run folder and its project files.';
 	if (status === 'refused') return `The run was not deleted. ${refusal ?? ''}`.trim();
 	return null;
 }

@@ -1018,6 +1018,10 @@ export interface ProjectTest {
 	/** Objects of the project, or null. */
 	setup: string | null;
 	table: string | null;
+	/** One word for what the two hold now, the same through a save: a setup that waited goes only over what it was applied over. */
+	mark?: string;
+	/** The record of its last run, where the setup it has now is not what that run ran. */
+	changed_since?: string;
 	/** In time order. */
 	runs: ProjectRun[];
 }
@@ -1091,7 +1095,11 @@ export interface AddedRun {
 export interface DescribedFile {
 	path: string;
 	exists: boolean;
+	/** It is not there and its folder can be read: it was renamed, moved or deleted, and is not on a drive that is away. */
+	gone: boolean;
 	title: string | null;
+	/** The project's own id; null where the file has none. */
+	id: string | null;
 	changed_unix: number | null;
 	size: number | null;
 	/** Null where the file does not say. */
@@ -1105,6 +1113,14 @@ export interface DescribedFile {
 export interface ProjectSummary {
 	title: string;
 	file: string | null;
+	/** The one name of that file, the same whichever letter case or link its path was written with; null where there is none. */
+	key?: string | null;
+	/** Which opening of a project this is: a save, a Save As and a rename keep it, and whatever puts another in its place has another. */
+	opened?: string;
+	/** Which project this is: its file keeps it through a save, a rename and every opening. A Save As gives the new file another; a copy made on the disk has the same, and only the file tells them apart. */
+	id?: string;
+	/** Its file is from before projects had an id: the one given here is in it once it is saved, and another opening of it has another. */
+	id_new?: boolean;
 	/** The unit system the project was saved in, where its file says. */
 	units?: string | null;
 	/** What the project says of its article and its operator, '' where nobody said. */
@@ -1521,6 +1537,10 @@ export const CONTROL_TOPICS = {
 
 export type RefusalReason =
 	| 'file_changed'
+	| 'file_exists'
+	| 'name_too_long'
+	| 'other_project'
+	| 'setup_changed'
 	| 'format_leaves_out'
 	| 'bringing_back'
 	| 'voids_signature'

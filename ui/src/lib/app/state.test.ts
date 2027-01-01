@@ -1339,34 +1339,51 @@ describe('a finished run opened in Analysis', () => {
 		const sent: [string, Record<string, unknown>][] = [];
 		const answers = { refuse: '' };
 		const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
-			if (method === 'project.open' || method === 'project.import') {
+			if (['project.open', 'project.import', 'project.add_run'].includes(method)) {
 				sent.push([method, params]);
 				if (answers.refuse) throw new RequestError('refused', answers.refuse, method);
-				const before = method === 'project.import' ? (app.project.summary?.objects ?? []) : [];
-				return { added: runObjects.map((o) => o.name), project: { ...summary, title: 'run', file: null, objects: [...before, ...runObjects] } };
+				const objects = runObjects.map((o) => o.name);
+				const run = { record: 'Run Record', run_uid: 'u', run_id: 'r', title: 'Run', module: 'random', state: 'complete', label: 'Complete', said: '', run_folder: params.path, objects, left: [] };
+				return {
+					test: 't1', record: 'Run Record', added: objects, left: [], was: 'added', moved: false, made_test: true, by: 'module',
+					project: { ...app.project.summary, objects: [...(app.project.summary?.objects ?? []), ...runObjects], tests: [{ id: 't1', name: 'Random', module: 'random', setup: null, channel_table: null, runs: [run] }], runs: [] }
+				};
 			}
 			if (method === 'project.actions') return { table: { kinds: [], rows: [], more: [] } };
 			return {};
 		});
 		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
 		app.project.summary = start;
 		app.workspace = 'acquire';
 		return { app, sent, answers };
 	}
 
-	it('opens the folder as the project when the project holds nothing, and shows the analysis', async () => {
-		const { app, sent } = runApp({ ...summary, objects: [], active_geometry: null } as unknown as ProjectSummary);
+	it('adds the run to a project that holds nothing, never in its place, and shows the analysis', async () => {
+		const { app, sent } = runApp({ ...summary, title: 'Bracket', objects: [], active_geometry: null } as unknown as ProjectSummary);
 		expect(await app.runOpen.open('/data/20261113-180000_random_r-0001')).toBe(true);
-		expect(sent).toEqual([['project.open', { path: '/data/20261113-180000_random_r-0001' }]]);
+		expect(sent.map(([m, params]) => [m, params.path])).toEqual([['project.add_run', '/data/20261113-180000_random_r-0001']]);
+		expect(app.project.summary?.title).toBe('Bracket');
 		expect(app.workspace).toBe('signals');
 		expect(app.project.selection.objects).toEqual(runObjects.map((o) => o.name));
 		expect(app.project.busy).toBeNull();
 	});
 
-	it('imports it into a project that holds objects, keeping them', async () => {
+	it('shows a run the project has, and adds nothing', async () => {
+		const { app, sent } = runApp(summary);
+		await app.runOpen.open('/data/run');
+		sent.length = 0;
+		app.go('acquire');
+		app.project.pick(['G']);
+		expect(await app.shockRunOpen.open('/data/run')).toBe(true);
+		expect(sent).toEqual([]);
+		expect(app.project.selection.objects).toEqual(runObjects.map((o) => o.name));
+	});
+
+	it('adds it to a project that holds objects, keeping them', async () => {
 		const { app, sent } = runApp(summary);
 		expect(await app.runOpen.open('/data/run')).toBe(true);
-		expect(sent.map(([m]) => m)).toEqual(['project.import']);
+		expect(sent.map(([m]) => m)).toEqual(['project.add_run']);
 		expect(app.project.summary?.objects.map((o) => o.name)).toEqual(['G', 'H', ...runObjects.map((o) => o.name)]);
 		expect(app.project.selection.objects).toEqual(runObjects.map((o) => o.name));
 		expect(app.workspace).toBe('signals');
@@ -2498,16 +2515,17 @@ describe('the analysis service connecting again', () => {
 		expect(p.summary?.title).toBe('Plate');
 	});
 
-	it('brings a finished run in once the project is back, and adds it to what that holds', async () => {
+	it('adds a finished run once the project is back, and to that one', async () => {
 		const { app, sent, answer } = waiting();
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
 		const done = app.project.connected();
-		const taken = app.project.takeRun('/runs/1');
+		const added = app.project.addRun('/runs/1');
 		await Promise.resolve();
-		expect(sent).toHaveLength(1);
+		expect(sent.map(([method]) => method)).toEqual(['project.claim']);
 		answer({ project: kept });
 		await done;
-		await taken;
-		expect(sent.at(-1)).toEqual(['project.import', { path: '/runs/1' }]);
+		await added;
+		expect(sent.filter(([method]) => method.startsWith('project.add') || method === 'project.new')).toEqual([['project.add_run', { path: '/runs/1' }]]);
 	});
 
 	it('shows what the claim brings whatever came before its answer', async () => {
@@ -2539,6 +2557,50 @@ describe('the analysis service connecting again', () => {
 		expect(app.project.summary).toBe(empty);
 		expect(app.project.lost).toBeNull();
 		expect(app.project.error).toBeNull();
+	});
+
+	it('offers what was not saved in a project it went on without, once the service has it to offer', async () => {
+		vi.useFakeTimers();
+		try {
+			const { app, sent, answer, says } = waiting();
+			Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+			const done = app.project.connected();
+			says({ title: 'Plate', doing: 'Import', unsaved: true });
+			const claimed = app.analysis.request;
+			let copies: { id: string }[] = [{ id: 'old' }];
+			let silent = false;
+			(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+				if (method === 'project.recovery') {
+					sent.push([method, params]);
+					if (silent) throw new RequestError('timeout', 'no answer', method);
+					return { copies };
+				}
+				if (!params.without) return claimed(method, params);
+				answer({ project: null });
+				return { project: empty };
+			});
+			await app.project.goOn();
+			await done;
+			const asked = () => sent.filter(([method]) => method === 'project.recovery').length;
+			const offered = () => app.project.recovery.map((copy) => copy.id);
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect([asked(), offered()]).toEqual([1, ['old']]);
+			// the work goes on, and a service that does not answer once takes no offer back
+			silent = true;
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect([asked(), offered()]).toEqual([2, ['old']]);
+			silent = false;
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(asked()).toBe(3);
+			// its connection has ended
+			copies = [{ id: 'old' }, { id: 'left' }];
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect([asked(), offered()]).toEqual([4, ['old', 'left']]);
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(asked()).toBe(4);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('asks again when the service was silent, and starts nothing in the place of what it may hold', async () => {

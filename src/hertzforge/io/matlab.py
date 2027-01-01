@@ -38,6 +38,18 @@ convert them in both directions:
   `matrix_fields` cellstr naming it, written only in that case and
   read if present.
 
+Two more are for a run record. MATLAB has no field called `0000`, so the
+numbered datasets of a group (the arrays of a result no analysis class
+holds) are one cell array `datasets`, each a struct with the dataset's
+attributes, its `values` and its `shape`. A dataset with attributes that
+stands alone (the law file, whose attribute is its name) has them in a
+struct `<name>_attributes` beside it. Every other name must be one MATLAB
+can hold: `save` refuses one it cannot, because the library that writes
+the file leaves such a field out and says so only in a warning. Files
+written before 2026-12-30 lost those arrays that way. They are read
+without them, and the run record says what is missing
+(`_without_the_lost`).
+
 HDF5 attributes and datasets both become plain fields
 (`frf.function_type` beside `frf.ordinate`), because a MATLAB struct
 has only one kind of member and a hidden marker would be clutter. On
@@ -119,6 +131,11 @@ SYSTEM = 'unit_system'
 MATRIX_FIELDS = 'matrix_fields'
 #: ends the field that says what the structs of a cell array are numbered by
 NUMBERS = '_numbers'
+#: the cell array of a group's numbered datasets, and what each struct in it
+#: has beside the attributes of its dataset
+DATASETS, VALUES, SHAPE = 'datasets', 'values', 'shape'
+#: ends the field that holds the attributes of a dataset
+ATTRIBUTES = '_attributes'
 #: scipy's MAT-5 writer raises once a matrix passes 2**32 bytes — after
 #: writing most of the file. Refuse first, and say which array.
 MAX_BYTES = 2 ** 32 - 1
@@ -135,6 +152,7 @@ _BARE_KINDS = (('data', ('abscissa', 'ordinate')),
 _ARRAYS = ("Arrays in it are read as time histories with format='mat_arrays', "
            'naming the variables: data=, and time= or sample_rate=.')
 _DIGITS = re.compile(r'^\d+$')
+_FIELD = re.compile(r'^[A-Za-z]\w{0,62}$', re.ASCII)
 
 
 def handles(obj: Any) -> bool:
@@ -224,7 +242,16 @@ def _tree_out(group: h5py.Group) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, value in group.attrs.items():
         out[name] = _attr_out(value)
+    numbered = [name for name, item in group.items()
+                if isinstance(item, h5py.Dataset) and _DIGITS.match(name)]
+    if numbered or 'result' in group.attrs:
+        out[DATASETS] = _cell([
+            {**{name: _attr_out(value) for name, value in group[key].attrs.items()},
+             VALUES: group[key][()], SHAPE: np.array(group[key].shape, dtype=np.int64)}
+            for key in sorted(numbered, key=int)])
     for name, item in group.items():
+        if name in numbered:
+            continue
         if isinstance(item, h5py.Group):
             members = list(item.items())
             if members and all(isinstance(sub, h5py.Group)
@@ -241,6 +268,9 @@ def _tree_out(group: h5py.Group) -> dict[str, Any]:
                 out[name] = _tree_out(item)
         else:
             out[name] = _dataset_out(item)
+            if item.attrs:
+                out[name + ATTRIBUTES] = {
+                    key: _attr_out(value) for key, value in item.attrs.items()}
     for name in [n for n in out if n.endswith('_flat')]:
         stem = name[:-len('_flat')]
         if f'{stem}_offsets' in out:
@@ -271,6 +301,22 @@ def _check_size(tree: dict[str, Any], where: str = '') -> None:
                 'project as .hforge, which MATLAB reads with h5read')
 
 
+def _check_names(tree: dict[str, Any], where: str = '') -> None:
+    """Refuse a field MATLAB has no name for, which the library that writes the
+    file would leave out."""
+    for name, value in tree.items():
+        label = f'{where}.{name}' if where else name
+        if not _FIELD.match(name):
+            raise ValueError(f'{label} is not a name a MATLAB file can hold, so what is under it '
+                             'would be lost; save the project as .hforge')
+        if isinstance(value, dict):
+            _check_names(value, label)
+        elif isinstance(value, np.ndarray) and value.dtype == object:
+            for k, item in enumerate(value):
+                if isinstance(item, dict):
+                    _check_names(item, f'{label}{{{k + 1}}}')
+
+
 def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
          before: Callable[[str], None] | None = None, **_ignored: Any) -> None:
     """Write an object, or a whole project, as a `.mat` file.
@@ -292,18 +338,21 @@ def save(obj: Any, path: str | os.PathLike, unit_system: Any = None,
 
     with _memory_file() as f:
         if isinstance(obj, Project):
+            from ..core import project_details
+
             native.save_test_into(f, obj.name,
                                   {name: shown(item) for name, item in obj.items()},
                                   active_geometry=obj.active_geometry,
                                   project_type=obj.project_type,
                                   object_groups=obj.object_groups, provenance=obj.provenance,
                                   display_units=obj.display_units, made_from=obj.made_from,
-                                  details=obj.details, tests=obj._tests)
+                                  details=project_details.kept(obj), tests=obj._tests)
         else:
             native.save_into(shown(obj), f)
         tree = _tree_out(f)
     if unit_system is not None:
         tree[SYSTEM] = unit_system.name
+    _check_names(tree)
     _check_size(tree)
     path = str(path)
     if not path.lower().endswith(SUFFIX):
@@ -481,7 +530,8 @@ def _write_field(group: h5py.Group, name: str, value: Any,
             group.create_dataset(f'{name}_offsets', data=np.zeros(1, dtype=np.int64))
         elif isinstance(value[0], dict):
             container = group.create_group(name)
-            width = 4 if name == 'objects' else 1
+            # four figures where the loader takes the names in the order of text
+            width = 4 if name in ('objects', 'arrays') else 1
             for k, item in zip(range(len(value)) if numbers is None else numbers, value):
                 _write_tree(container.create_group(f'{k:0{width}d}'), item)
         elif isinstance(value[0], str):
@@ -504,6 +554,17 @@ def _write_field(group: h5py.Group, name: str, value: Any,
 
 
 def _write_tree(group: h5py.Group, tree: dict[str, Any]) -> None:
+    tree = dict(tree)
+    for k, item in enumerate(tree.pop(DATASETS, None) or []):
+        # the shape says what MATLAB has no form for: no dimensions, one, or a
+        # last one of length one
+        held = group.create_dataset(f'{k:04d}', data=np.asarray(item[VALUES]).reshape(
+            [int(n) for n in np.ravel(item[SHAPE])]))
+        for name, value in item.items():
+            if name not in (VALUES, SHAPE):
+                held.attrs[name] = value
+    attributes = {name: tree.pop(name + ATTRIBUTES) for name in list(tree)
+                  if isinstance(tree.get(name + ATTRIBUTES), dict)}
     noted = tree.get(MATRIX_FIELDS, [])
     matrices = frozenset([noted] if isinstance(noted, str) else noted)
     numbered = {name: [int(k) for k in np.atleast_1d(tree[name + NUMBERS]).ravel()]
@@ -519,6 +580,33 @@ def _write_tree(group: h5py.Group, tree: dict[str, Any]) -> None:
             _write_field(group, name, value, matrices)
     for name, numbers in numbered.items():
         _write_field(group, name, tree[name], matrices, numbers)
+    for name, held in attributes.items():
+        for key, value in held.items():
+            group[name].attrs[key] = value
+
+
+def _without_the_lost(value: Any) -> None:
+    """Make a run record written before 2026-12-30 one that can be read, in
+    place: its results' arrays and the name of its law file are not in the
+    file (see the module docstring), and it says so among what is missing."""
+    import json
+
+    for item in value.values() if isinstance(value, dict) else value:
+        if isinstance(item, dict) or isinstance(item, list) and item and isinstance(item[0], dict):
+            _without_the_lost(item)
+    if not isinstance(value, dict) or not {'run_uid', 'manifest', 'missing'} <= value.keys():
+        return
+    lost = [held for held in value.get('arrays') or [] if DATASETS not in held]
+    if lost:
+        value['arrays'] = [held for held in value['arrays'] if DATASETS in held]
+    said = [f'the arrays of the result {held["result"]}, which the MATLAB file this was read from '
+            'was written without' for held in lost]
+    if 'law_file' in value and f'law_file{ATTRIBUTES}' not in value:
+        value[f'law_file{ATTRIBUTES}'] = {'name': 'law.py'}
+        said.append('the name of the law file, called law.py here, which the MATLAB file this '
+                    'was read from was written without')
+    if said:
+        value['missing'] = json.dumps([*json.loads(value['missing']), *said])
 
 
 def _bare_kind(variables: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -583,6 +671,7 @@ def load(path: str | os.PathLike, **_ignored: Any) -> Any:
         kind, fields = bare
         variables = {STAMP: native.BASE_SCHEMA, kind: fields}
     shown = variables.pop(SYSTEM, None)
+    _without_the_lost(variables)
     with _memory_file() as f:
         _write_tree(f, variables)
         loaded = native.load_from(f, path=path)

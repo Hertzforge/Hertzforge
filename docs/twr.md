@@ -313,8 +313,8 @@ the law and the run's log. It then holds, written as the run goes:
 
 With the time histories left out, the folder keeps everything but the shots.
 The **Records** on the Plays page come from the control service's memory, for
-the most recent eight plays; a finished run opens in Analysis from
-the run card with **Open in Analysis**.
+the most recent eight plays; a finished run is added to the
+open project, and **Open in Analysis** on the run card shows it there.
 
 ## The Run
 

@@ -247,8 +247,8 @@ finished before it.
 
 ## Opening the Test in the Fit
 
-**Open in Analysis**, once the test has ended, opens the run in the analysis side's modal fit. The
-FRFs are there with their DOFs, coherence and windows, and each measurement's accepted frames as a
+Once the test has ended the run is added to the open project, and **Open in Analysis** opens it in the
+analysis side's modal fit. The FRFs are there with their DOFs, coherence and windows, and each measurement's accepted frames as a
 time history. A roving hammer survey's FRFs are also turned round by reciprocity into the fixed
 reference form a modal fit needs, each record marked so. A fit of FRFs taken with the exponential
 window notes the added damping on each mode (see `docs/modal-test-analysis.md`, "The Exponential

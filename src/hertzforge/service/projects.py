@@ -15,9 +15,11 @@ import os
 import re
 import shutil
 import tempfile
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -53,6 +55,9 @@ from .protocol import (
     refused,
 )
 
+if TYPE_CHECKING:
+    from hertzforge.io.atomic import Held
+
 #: what `project.open` reads as a whole project (`Project.open`); anything
 #: else is a file to import into one
 PROJECT_SUFFIXES = ('.hforge', '.vdyn', '.mat', '.h5', '.hdf5', '.escdf')
@@ -69,6 +74,31 @@ class OpenProject:
                                                          compare=False)
     #: who last saved its file at this station (`station_saves.last`)
     saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    #: what the last save says of a file that is not the project's own (`project.save`'s `export`)
+    export: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
+    #: which opening this is of the project in hand: a save, a Save As and a rename keep it, and what puts
+    #: another project in its place, or opens the same file again, has another
+    opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
+    #: its file is from before projects had an id: the one given here is in it once it is saved
+    id_new: bool = field(default=False, init=False, repr=False, compare=False)
+    _key: tuple[str | None, str | None] | None = field(default=None, init=False, repr=False,
+                                                       compare=False)
+
+    def __post_init__(self) -> None:
+        if self.project.identity is None:
+            self.project.identity = uuid.uuid4().hex
+            self.id_new = self.project.file is not None
+
+    @property
+    def file_key(self) -> str | None:
+        """The one name of its file, whichever spelling or link it is open by; None where it has none.
+        The disk is asked once for each path: a summary does not wait for a drive."""
+        from hertzforge.io.atomic import key_of
+
+        file = self.project.file
+        if self._key is None or self._key[0] != file:
+            self._key = (file, None if file is None else key_of(file))
+        return self._key[1]
 
 
 def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
@@ -229,7 +259,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file, 'units': project.display_units,
+    out = {'title': project.name, 'file': project.file, 'key': state.file_key, 'opened': state.opened, 'id': project.identity,
+           'id_new': state.id_new, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
            if project.active_geometry in project else None,
@@ -377,6 +408,7 @@ def _refusal(error: Exception) -> ProtocolError:
         when = error.when.isoformat(timespec='seconds') if error.when else None
         return refused(str(error), 'file_changed', {
             'path': error.path, 'saved_by': error.who or None, 'saved_at': when,
+            **({'seen': error.now.said} if error.now else {}),
             'choices': ['save_as', 'open_again', 'overwrite']})
     return refused(str(error))
 
@@ -851,6 +883,42 @@ def _ask_left_out(project: Any, path: str) -> None:
                                             'choices': ['save_as', 'leave_out']})
 
 
+def _seen(params: Mapping[str, Any]) -> Held | None:
+    """The file a person was asked about, as the refusal that asked said it."""
+    from hertzforge.io.atomic import Held
+
+    if (said := params.get('seen')) is None:
+        return None
+    try:
+        return Held.of(said)
+    except (ValueError, AttributeError):
+        raise bad_request('project.save "seen" is what the refusal that asked said') from None
+
+
+def _ask_replace(project: Any, path: str, seen: Held | None) -> None:
+    """Ask before a save under another name takes the place of a file that is there and is not the
+    project's own, and again where the file is not the one `seen` when it was asked."""
+    from hertzforge.io.atomic import held, key_of
+    from hertzforge.io.escdf_objects import SUFFIXES
+    from hertzforge.io.native import hforge_path
+
+    target = path if path.lower().endswith(('.mat', *SUFFIXES)) else hforge_path(path)
+    if not os.path.exists(target) or project.file and key_of(target) == key_of(project.file):
+        return
+    try:
+        now = held(target)
+    except OSError as error:
+        raise _refusal(error) from None
+    if seen is None or now is None or not now.is_same(seen):
+        folder, name = os.path.split(target)
+        raise refused((f'{folder} already has a file named {name}. Saving over it replaces what '
+                       'it holds') if seen is None else
+                      f'{name} in {folder} was changed after the question about it, so nothing '
+                      'was written. Saving over it replaces what it holds now', 'file_exists',
+                      {'path': target, 'key': key_of(target), 'choices': ['save_as', 'replace'],
+                       **({'seen': now.said} if now else {})})
+
+
 def save(state: OpenProject | None, params: Mapping[str, Any],
          shown_in: str | None = None) -> str:
     """`project.save`: the project written to `path`, or to the file it
@@ -859,9 +927,12 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     who changed it and when, where that is known, and what can be done, and
     `overwrite` saves over it on purpose. A format that does not hold all the
     project does is refused too, with what it would leave out, until
-    `leave_out` says to. `shown_in` is the unit system of the page that saves,
+    `leave_out` says to. `ask_replace` refuses a file that is there and is not
+    the project's own, for a front end to ask about first. `seen` is what such a refusal said of
+    the file: one that changed after it is asked about again. A file of another format than .hforge
+    that is not the project's own is an export: the project is as unsaved after it as before. `shown_in` is the unit system of the page that saves,
     kept with the project; an agent's is kept where the project has none."""
-    from hertzforge.io.atomic import key_of, saved_by
+    from hertzforge.io.atomic import check, key_of, saved_by
 
     from . import station_saves  # it reads modules that read this one
 
@@ -880,22 +951,40 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     overwrite = params.get('overwrite', False)
     if not isinstance(overwrite, bool):
         raise bad_request('project.save "overwrite" is true or false')
+    ask_replace = params.get('ask_replace', False)
+    if not isinstance(ask_replace, bool):
+        raise bad_request('project.save "ask_replace" is true or false')
     leave_out = params.get('leave_out', False)
     if not isinstance(leave_out, bool):
         raise bad_request('project.save "leave_out" is true or false')
     if leave_out:
         state.project.agreed_left_out[path] = state.project.left_out_of(path)
+    seen = _seen(params)
     station_saves.refuse_a_persons(path)
+    if ask_replace:
+        _ask_replace(state.project, path, seen)
     _ask_left_out(state.project, path)
     if shown_in and (acting.agent() is None or state.project.display_units is None):
         state.project.shown_in(shown_in)
     try:
+        if overwrite and seen:
+            check(os.path.abspath(os.path.expanduser(path)), seen, 'after the question about it')
         written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
-    state.modified = False
+    state.export = None
     station_saves.keep(state.project, written)
-    state.saved_by = station_saves.note(state.project, written)
+    noted = station_saves.note(state.project, written)
+    if key_of(written) == state.file_key:
+        state.modified = state.id_new = False
+        state.saved_by = noted
+    elif state.modified:
+        own = state.project.file
+        state.export = {
+            'note': f'{os.path.basename(written)} was written at {datetime.now():%H:%M} with the '
+                    'project as it was then.',
+            'unsaved': 'The project itself is still not saved'
+                       f'{f" in {os.path.basename(own)}" if own else ": save it as .hforge"}.'}
     agent, now = acting.agent(), state.project._known_files.get(key_of(written))
     if agent and now is not None:
         saved_by(written, now, f'the agent client {agent}')

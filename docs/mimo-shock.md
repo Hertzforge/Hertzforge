@@ -374,8 +374,8 @@ failing disk is a notice on the screen and an entry in the log, and the run goes
 written however the run ends. `docs/run-folder.md`, "What a MIMO Shock Run Saves", lists every
 file.
 
-The run card names the folder from arm on. Once the run has ended, **Open in Analysis** converts it
-into a project and opens it in the Shock workspace: the time histories of every shot, each
+The run card names the folder from arm on. Once the run has ended it is
+added to the open project, and **Open in Analysis** shows it there: the time histories of every shot, each
 control's target SRS as a shock specification (or a classical target as a transient
 specification), each pulse's SRS, the identification's transfer function matrix and coherence,
 and the run record with the setup, the log and the outcome. **Copy Folder Path** puts the folder's

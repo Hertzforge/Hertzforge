@@ -117,8 +117,9 @@ class Screens:
                 host, port = address.rsplit(':', 1)
                 # the rest of what it says is read off so its pipe never fills
                 _drain(stream)
+                # an address that names a workspace opens on it, past the landing page
                 return (f'http://{host}:{port}/?analysis=ws://{host}:{port}/&control=none'
-                        f'&theme={self.theme}')
+                        f'&theme={self.theme}#signals')
         self._stop_service()
         raise ScreensError('the analysis service did not start: '
                            + (' / '.join(heard[-5:]) or 'it said nothing'))

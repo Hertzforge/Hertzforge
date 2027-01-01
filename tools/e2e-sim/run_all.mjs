@@ -34,6 +34,8 @@ const SCRIPTS = [
 	['mimo_shock_protocol', 'mimo_shock_protocol.mjs', [], true],
 	['mimo_sine_mock', 'mimo_sine_mock.mjs', []],
 	['mimo_twr_mock', 'mimo_twr_mock.mjs', []],
+	['landing_mock', 'landing_mock.mjs', []],
+	['tests_mock', 'tests_mock.mjs', []],
 	['panes_mock', 'panes_mock.mjs', p],
 	['reach_mock', 'reach_mock.mjs', []],
 	['switches', 'switches_sim.mjs', []],
@@ -59,6 +61,7 @@ const SCRIPTS = [
 	['mimo_shock_abort_key', 'mimo_shock_sim.mjs', ['--abort-key']],
 	...['random', 'sine', 'shock', 'srs', 'twr', 'mixed', 'mimo_random', 'explorer', 'recorder']
 		.map((m) => [`opens_${m}`, 'run_opens.mjs', ['--module', m, ...p]]),
+	['tests', 'tests_sim.mjs', p],
 	['series', 'series_sim.mjs', p],
 	['article_model_page', 'article_model_page.mjs', p],
 	['model_finder', 'model_finder_sim.mjs', p]
@@ -130,7 +133,12 @@ for (const [name, script, extra, needsService] of chosen) {
 		console.error(err);
 	} finally {
 		await service?.stop();
-		fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+		// On Windows a program the script left behind can still hold a file: the folder stays, and the rest run.
+		try {
+			fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+		} catch (err) {
+			console.error(`not removed: ${data} (${err.code})`);
+		}
 	}
 	results.push({ name, ok });
 	console.log(`${ok ? 'pass' : 'FAIL'}  ${name.padEnd(22)} ${Math.round((Date.now() - started) / 1000)} s  ${log}`);
