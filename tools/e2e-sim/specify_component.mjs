@@ -200,7 +200,7 @@ try {
 	await page.goto(`http://127.0.0.1:${shellPort}/?control=none&analysis=ws://127.0.0.1:${analysisPort}/&theme=light#signals`);
 	await waitFor('the analysis service in the shell', async () => (await tid('conn-analysis').getAttribute('data-status')) === 'open');
 	await tid('project-select').click();
-	await page.locator('aside.actions').getByText('Open', { exact: true }).first().click();
+	await page.getByText('Open', { exact: true }).first().click();
 	await waitFor('the project', () => seen('object-Box'));
 	await page.evaluate(() => (location.hash = '#specify'));
 	await waitFor('the stages', () => seen('stage-1'));
