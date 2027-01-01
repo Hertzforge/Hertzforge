@@ -883,6 +883,7 @@ hertzforge-hal-dt9837   tests/emulated_backend.rs              ending_a_run_whil
 hertzforge-hal-dt9837   src/ring.rs                            a_kept_output_fades_out_with_nobody_watching underrun  a DT9837A output fades to zero with no thread left to watch it
 hertzforge-hal-dt9837   src/ring.rs                            drive_past_the_ceiling_is_clipped_and_counted             drive-ceiling  DT9837A drive past the row's ceiling is clipped
 hertzforge-hal-dt9837   src/config.rs                          the_drive_ceiling_is_the_rows_volts_and_never_past_ten    drive-ceiling  the DT9837A drive ceiling is the row's volts and never past 10 V
+hertzforge-hal-dt9837   src/multirate.rs                       an_arm_the_running_module_refuses_leaves_the_drive_and_the_record_whole stop-ramp  a DT9837A run that goes on from window to window plays its drive with no break at the joins
 hertzforge-hal-dt9837   tests/emulated_backend.rs              stop_tapers_the_drive_to_zero_over_250_ms                 stop-ramp  a DT9837A stop tapers the drive to zero at the pin
 hertzforge-hal-dt9837   tests/engine_loopback.rs               a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero stop-ramp  an engine run on the DT9837A ends with the drive tapered to zero
 hertzforge-hal-dt9837   tests/emulated_backend.rs              abort_tapers_the_drive_to_zero_within_25_ms               abort-to-zero  a DT9837A abort takes the drive to zero within 25 ms
