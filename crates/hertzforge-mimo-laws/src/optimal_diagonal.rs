@@ -42,20 +42,30 @@
 //! 5. **What Broyden starts from**: the mean of the solve's drives over the last [`WINDOW`] loops.
 //!    The limits are convex, so a mean of drives that meet them meets them too, and it holds less
 //!    of the measurement's noise than the last drive does.
-//! 6. **When a range comes back**: when its mean error over [`WINDOW`] loops, all of them after the
+//! 6. **What Broyden reads after the handoff.** The response a law is given is an average over
+//!    several loops, about four by default, so for a while it still holds the drive from before the
+//!    handoff. Where that drive was far too loud its part outweighs the new one, and corrections
+//!    worked from the average go on turning down a level that has already come down. On structures
+//!    that soften this left whole ranges 10 to 25 dB low for ten loops, and choice 7 then sent them
+//!    back. So until the old part is under [`OLD_SHARE`] of the average, Broyden reads what the
+//!    newest loop alone measured: the average less the last one's share of it. The averages behind
+//!    the two tell the share: each loop adds as many, until the average has its full length. Where
+//!    they do not tell it, or a reading contradicts it, Broyden reads the average. One loop's
+//!    reading scatters more, and Broyden is told its averages.
+//! 7. **When a range comes back**: when its mean error over [`WINDOW`] loops, all of them after the
 //!    handoff, is [`BACK`] above the error it was handed over with. It then stays with the solve
 //!    until the level changes.
-//! 7. **A change of level gives every range back.** The controller never tells a law the level. The
+//! 8. **A change of level gives every range back.** The controller never tells a law the level. The
 //!    law takes a longer pause between two of its calls than it has seen before (loops played
 //!    while the level moves are not given to a law), or another number of averages than on the last
-//!    call, as the sign of a change. The history so starts when the averages have filled. A step of level with no ramp shows neither; then the halves of choice 4, and choice 6, are what protect the range.
-//! 8. **The time limit.** The solve stops at [`TIME_SHARE`] of the time the controller allows a
+//!    call, as the sign of a change. The history so starts when the averages have filled. A step of level with no ramp shows neither; then the halves of choice 4, and choice 7, are what protect the range.
+//! 9. **The time limit.** The solve stops at [`TIME_SHARE`] of the time the controller allows a
 //!    call. Every line then has a drive inside its limits, the last loop's where the solve had not
 //!    come to it, and the lines that have waited longest go first on the next loop. How many lines were cut short,
 //!    and on how many loops so far, are declared values, kept with the run: such a run depends on
 //!    the speed of the computer, and would not repeat to the digit on another. A law file has no
 //!    clock and so no such limit; the controller's own budget stops it.
-//! 9. **At most [`STEPS`] steps a loop.** Ten gave the same result on the structures tried.
+//! 10. **At most [`STEPS`] steps a loop.** Ten gave the same result on the structures tried.
 
 use crate::broyden::{BroydenConfig, BroydenCongruenceLaw};
 use crate::detmath;
@@ -75,7 +85,7 @@ use std::time::{Duration, Instant};
 
 const NEEDS: [MimoInput; 1] = [MimoInput::LastDrive];
 
-/// Loops a range's error is averaged over (choices 4 to 6).
+/// Loops a range's error is averaged over (choices 4, 5 and 7).
 pub const WINDOW: usize = 10;
 /// A range whose error falls by less than this fraction in [`WINDOW`] loops has stopped improving.
 pub const GAIN: f64 = 0.02;
@@ -83,6 +93,11 @@ pub const GAIN: f64 = 0.02;
 pub const LARGE_DB: f64 = 1.0;
 /// A range whose error rises by more than this fraction after the handoff comes back.
 pub const BACK: f64 = 0.05;
+/// A range's readings hold too little of the drive before the handoff to matter when its share of the
+/// average is under this. A reading 20 dB over then adds a tenth to one that is right.
+pub const OLD_SHARE: f64 = 1e-3;
+/// A newest reading under this fraction of the averaged one is rounding, and is none.
+const ROUNDING: f64 = 1e-9;
 /// Newton steps on a line in one loop, at most.
 pub const STEPS: usize = 3;
 /// Newton steps on a line in the first solve, at most.
@@ -186,7 +201,7 @@ impl Ranges {
         self.barred.fill(false);
     }
 
-    /// Whether the level has changed since the last call, as far as a law can tell (choice 7).
+    /// Whether the level has changed since the last call, as far as a law can tell (choice 8).
     fn level_changed(&mut self, index: u64, dof: f64) -> bool {
         let Some((before, averages)) = self.last.replace((index, dof)) else {
             return false;
@@ -249,7 +264,7 @@ impl Ranges {
         out
     }
 
-    /// Take this loop's `errors` and decide who has each range from here (choices 4 and 6). The
+    /// Take this loop's `errors` and decide who has each range from here (choices 4 and 7). The
     /// ranges handed over on this loop are returned.
     fn decide(&mut self, errors: Vec<f64>) -> Vec<bool> {
         self.loops += 1;
@@ -283,6 +298,22 @@ impl Ranges {
         new
     }
 
+    /// The ranges whose averaged reading still holds too much of the drive before the handoff, when
+    /// a loop leaves the last average the share `old` of the new one (choice 6).
+    fn catching_up(&self, old: f64) -> Vec<bool> {
+        (0..self.broyden.len())
+            .map(|k| {
+                // `since` is from before the last start where the solve has the range.
+                let loops = if self.broyden[k] {
+                    self.loops - self.since[k]
+                } else {
+                    0
+                };
+                loops > 0 && (0..loops).fold(1.0, |left, _| left * old) > OLD_SHARE
+            })
+            .collect()
+    }
+
     /// The mean of the kept drives.
     fn mean_drive(&self) -> Option<HermitianStack> {
         let first = self.drives.front()?;
@@ -300,10 +331,75 @@ impl Ranges {
     }
 }
 
+/// What the newest loop alone measured, taken out of the average the law is given (choice 6).
+#[derive(Default)]
+struct Newest {
+    /// The averages one loop adds: the largest step that another followed, so that it was not cut
+    /// short by the average reaching its length.
+    one: f64,
+    /// The step of the last call, per loop.
+    step: f64,
+    /// The loop index and the averages of the last call, and the autospectra it gave in the band,
+    /// controls by line.
+    last: Option<(u64, f64)>,
+    before: Vec<f64>,
+    now: Vec<f64>,
+}
+
+impl Newest {
+    /// Take a loop's readings. Returns the share the last call's average has of this one's: 0 where
+    /// there is none or the averages do not show it.
+    fn take(&mut self, setup: &MimoSetup, inputs: &MimoLoopInputs<'_>) -> f64 {
+        std::mem::swap(&mut self.before, &mut self.now);
+        self.now.clear();
+        for line in setup.band.0..setup.band.1 {
+            self.now.extend(inputs.response.diagonal(line));
+        }
+        let (index, dof) = (inputs.loop_index, inputs.response_dof);
+        let Some((before, held)) = self.last.replace((index, dof)) else {
+            return 0.0;
+        };
+        let loops = index.saturating_sub(before);
+        if loops == 0 || !(held > 0.0 && dof >= held && dof.is_finite()) {
+            self.step = 0.0;
+            return 0.0;
+        }
+        if dof > held {
+            self.one = self.one.max(self.step);
+            self.step = (dof - held) / loops as f64;
+            return 0.0;
+        }
+        self.step = 0.0;
+        if self.one == 0.0 {
+            return 0.0;
+        }
+        // An average of its full length takes in a loop with the weight 2 over its length in loops.
+        let kept = 1.0 - (2.0 * self.one / dof).min(1.0);
+        let share = (0..loops).fold(1.0, |share, _| share * kept);
+        // No reading can be less than what is left of the last one.
+        let less = |(now, before): (&f64, &f64)| *now < (1.0 - ROUNDING) * share * before;
+        if self.now.iter().zip(&self.before).any(less) {
+            return 0.0;
+        }
+        share
+    }
+
+    /// The autospectrum at `i` the loops since the last call measured, when the last average has the
+    /// share `old` of this one.
+    fn at(&self, i: usize, old: f64) -> f64 {
+        let v = (self.now[i] - old * self.before[i]) / (1.0 - old);
+        if v > ROUNDING * self.now[i] {
+            v
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Seconds since some moment, for the time limit.
 type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
-/// How long the solve may run, by which clock (choice 8).
+/// How long the solve may run, by which clock (choice 9).
 #[derive(Clone)]
 struct TimeLimit {
     clock: Clock,
@@ -322,6 +418,7 @@ pub struct OptimalDiagonalLaw {
     /// The in-band frequency response the lines were last solved with.
     key: Vec<C64>,
     ranges: Ranges,
+    newest: Newest,
     second: Option<BroydenCongruenceLaw>,
     /// The last drive returned.
     last: Option<HermitianStack>,
@@ -350,6 +447,7 @@ impl OptimalDiagonalLaw {
             lines: Vec::new(),
             key: Vec::new(),
             ranges: Ranges::new(setup),
+            newest: Newest::default(),
             second,
             last: None,
             loops_cut_short: 0,
@@ -510,6 +608,30 @@ impl OptimalDiagonalLaw {
                 .collect(),
         })
     }
+
+    /// The response and the averages Broyden reads in place of the average, while a range still holds
+    /// too much of the drive before its handoff (choice 6). The last average has the share `old` of
+    /// this one. Only the autospectra of such ranges differ from `averaged`.
+    fn newest_for_broyden(
+        &self,
+        averaged: &HermitianStack,
+        old: f64,
+    ) -> Option<(HermitianStack, f64)> {
+        let catching_up = self.ranges.catching_up(old);
+        if !catching_up.contains(&true) {
+            return None;
+        }
+        let (mut response, nc) = (averaged.clone(), self.setup.controls);
+        for (i, &k) in self.ranges.of.iter().enumerate() {
+            if catching_up[k] {
+                for c in 0..nc {
+                    let v = C64::new(self.newest.at(i * nc + c, old), 0.0);
+                    response.set(self.setup.band.0 + i, c, c, v);
+                }
+            }
+        }
+        Some((response, self.newest.one))
+    }
 }
 
 /// Write the drives-by-drives matrix `x` into `out` at `line`.
@@ -547,6 +669,7 @@ impl MimoControlLaw for OptimalDiagonalLaw {
         self.last = None;
         self.loops_cut_short = 0;
         self.ranges = Ranges::new(&self.setup);
+        self.newest = Newest::default();
         if let Some(b) = self.second.as_mut() {
             // Its own first drive is not used.
             b.seed(inputs)?;
@@ -565,6 +688,7 @@ impl MimoControlLaw for OptimalDiagonalLaw {
         }
         self.check(inputs)?;
         let mut errors = Vec::new();
+        let mut old = 0.0;
         if self.cfg.handoff {
             if self
                 .ranges
@@ -572,6 +696,7 @@ impl MimoControlLaw for OptimalDiagonalLaw {
             {
                 self.ranges.start_again();
             }
+            old = self.newest.take(&self.setup, inputs);
             errors = self
                 .ranges
                 .error_db(&self.setup, inputs.response, inputs.response_dof);
@@ -601,10 +726,21 @@ impl MimoControlLaw for OptimalDiagonalLaw {
             .collect();
         let ours: Vec<bool> = theirs.iter().map(|t| !t).collect();
         self.solve(inputs.frf, &ours, false);
+        let newest = self.newest_for_broyden(inputs.response, old);
         let mut drive = match self.second.as_mut() {
             Some(b) if theirs.contains(&true) => {
                 b.step_only(theirs);
-                b.iterate(inputs)?.drive
+                match newest {
+                    Some((response, response_dof)) => {
+                        let inputs = MimoLoopInputs {
+                            response: &response,
+                            response_dof,
+                            ..inputs.clone()
+                        };
+                        b.iterate(&inputs)?.drive
+                    }
+                    None => b.iterate(inputs)?.drive,
+                }
             }
             _ => HermitianStack::zeros(self.setup.lines, self.setup.drives),
         };
@@ -818,6 +954,173 @@ mod tests {
             sysid_noise: None,
             loop_spectra: None,
         }
+    }
+
+    /// The shares and the newest readings `Newest` finds on loops of one reading each, `(loop index,
+    /// averages, averaged reading)`.
+    fn newest(calls: &[(u64, f64, f64)]) -> Vec<(f64, f64)> {
+        let (setup, frf) = plant();
+        let coherence = vec![1.0; LINES * setup.controls];
+        let mut n = Newest::default();
+        calls
+            .iter()
+            .map(|&(index, dof, y)| {
+                let mut response = HermitianStack::zeros(LINES, setup.controls);
+                response.set(BAND.0 + 2, 1, 1, C64::new(y, 0.0));
+                let mut i = inputs(&setup, &frf, &response, &coherence, &response, index);
+                i.response_dof = dof;
+                let old = n.take(&setup, &i);
+                let newest = if old > 0.0 {
+                    n.at(2 * setup.controls + 1, old)
+                } else {
+                    y
+                };
+                (old, newest)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_newest_loop_is_taken_out_of_the_controllers_average_exactly() {
+        // As the controller averages: a plain mean until it holds `2 / new` loops of 16 frames, then
+        // an exponential one. The reading falls by 20 dB and the sensor dies.
+        for memory in [1.0, 4.0, 9.0] {
+            let most = 2.0 / (memory + 1.0);
+            let loops: Vec<f64> = (0..40)
+                .map(|l| [100.0, 1.0, 0.0][(l > 25) as usize + (l > 30) as usize])
+                .collect();
+            let (mut y, mut calls, mut shares) = (0.0, Vec::new(), Vec::new());
+            for (l, v) in loops.iter().enumerate() {
+                let new = f64::max(most, 1.0 / (l + 1) as f64);
+                y += new * (v - y);
+                let dof = 32.0 * f64::min((l + 1) as f64, 2.0 / most);
+                calls.push((7 + l as u64, dof, y));
+                shares.push(1.0 - new);
+            }
+            for (l, (old, v)) in newest(&calls)
+                .into_iter()
+                .enumerate()
+                .skip(memory as usize + 1)
+            {
+                assert!((old - shares[l]).abs() < 1e-12, "loop {l}: {old}");
+                assert!((v - loops[l]).abs() < 1e-9 * y.max(100.0), "loop {l}: {v}");
+                // A dead sensor reads nothing at once, not what the average has left of it.
+                assert!(loops[l] > 0.0 || v == 0.0, "loop {l}: {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_averages_that_show_it_no_share_is_taken_and_never_more_than_there_is() {
+        let shares = |calls: &[(u64, f64)]| -> Vec<f64> {
+            let calls: Vec<_> = calls.iter().map(|&(i, dof)| (i, dof, 1.0)).collect();
+            newest(&calls).into_iter().map(|(old, _)| old).collect()
+        };
+        // The same averages on every loop, none, or no number.
+        assert_eq!(shares(&[(1, 160.0), (2, 160.0), (3, 160.0)]), [0.0; 3]);
+        let odd = [(1, 0.0), (2, 0.0), (3, f64::NAN), (4, 9.0), (5, 9.0)];
+        assert_eq!(shares(&odd), [0.0; 5]);
+        // Five loops remembered hold 0.6 of the last average once the averages have stopped growing.
+        let most = |calls: &[(u64, f64)]| *shares(calls).last().unwrap();
+        let grown = [
+            (1, 32.0),
+            (2, 64.0),
+            (3, 96.0),
+            (4, 128.0),
+            (5, 160.0),
+            (6, 160.0),
+        ];
+        assert!((most(&grown) - 0.6).abs() < 1e-12);
+        assert_eq!(shares(&grown)[..5], [0.0; 5]);
+        // A station that is behind calls every second loop, and its last step is cut short.
+        let behind = [(2, 64.0), (4, 128.0), (6, 160.0), (8, 160.0)];
+        assert!((most(&behind) - 0.36).abs() < 1e-12);
+        // Steps that differ, as when a control drops out for a loop: the largest whole one.
+        let uneven = [(1, 32.0), (2, 48.0), (3, 80.0), (4, 112.0), (5, 128.0)];
+        let uneven = [&uneven[..], &[(6, 160.0), (7, 160.0)]].concat();
+        assert!((most(&uneven) - 0.6).abs() < 1e-12);
+        // Three loops remembered: the only step is cut short, and says nothing.
+        assert_eq!(most(&[(2, 64.0), (4, 96.0), (6, 96.0)]), 0.0);
+        // Nor do two that a pause parts.
+        let cut = [(2, 64.0), (4, 96.0), (6, 96.0), (8, 128.0), (10, 128.0)];
+        assert_eq!(most(&cut), 0.0);
+        // A loop index that goes back, and averages that start again or lose a control's.
+        for l in [(6, 160.0), (3, 160.0), (7, 32.0), (7, 128.0)] {
+            assert_eq!(most(&[&grown[..], &[l]].concat()), 0.0);
+        }
+    }
+
+    #[test]
+    fn a_reading_below_what_the_share_leaves_shows_the_share_to_be_wrong() {
+        // The averages say 0.6 is left of the last reading. One that fell to half says otherwise.
+        let grown = [32.0, 64.0, 96.0, 128.0, 160.0, 160.0];
+        for (y, share) in [(0.61, 0.6), (0.5, 0.0)] {
+            let mut calls: Vec<_> = (1..).zip(grown).map(|(l, dof)| (l, dof, 1.0)).collect();
+            calls.push((7, 160.0, y));
+            let (old, v) = newest(&calls)[6];
+            assert!((old - share).abs() < 1e-12, "{y}: {old}");
+            let want = (y - share) / (1.0 - share);
+            assert!((v - want).abs() < 1e-12, "{y}: {v}");
+        }
+    }
+
+    #[test]
+    fn broyden_reads_the_newest_loop_until_little_of_the_drive_before_is_left() {
+        let (setup, frf) = plant();
+        let coherence = vec![1.0; LINES * setup.controls];
+        let mut law = OptimalDiagonalLaw::new(&setup, &OptimalDiagonalConfig::default()).unwrap();
+        // All read 10 on average and 2 on the newest loop, which has a part of 0.4 in it.
+        let flat = |v: f64| {
+            let mut y = setup.reference.clone();
+            for line in 0..LINES {
+                for c in 0..setup.controls {
+                    y.set(line, c, c, C64::new(v, 0.0));
+                    if c > 0 {
+                        y.set(line, c, 0, C64::new(0.1, 0.2));
+                    }
+                }
+            }
+            y
+        };
+        let (before, now) = (flat(10.0), flat(0.6 * 10.0 + 0.4 * 2.0));
+        let mut old = 0.0;
+        for (l, dof) in (1..).zip([32.0, 64.0, 96.0, 128.0, 160.0, 160.0, 160.0]) {
+            let y = if l < 7 { &before } else { &now };
+            let mut i = inputs(&setup, &frf, y, &coherence, &setup.reference, l);
+            i.response_dof = dof;
+            old = law.newest.take(&setup, &i);
+        }
+        assert!((old - 0.6).abs() < 1e-12);
+        // No range is Broyden's. `since` is left from before the level changed.
+        law.ranges.loops = 30;
+        law.ranges.since.fill(29);
+        assert!(law.newest_for_broyden(&now, old).is_none());
+        // 0.6^13 is over a thousandth and 0.6^14 is under it. The handoff's own loop is no part.
+        let k = law.ranges.of[20];
+        law.ranges.broyden[k] = true;
+        for loops in 0..20 {
+            law.ranges.since[k] = 30 - loops;
+            let read = law.newest_for_broyden(&now, old);
+            assert_eq!(read.is_some(), (1..=13).contains(&loops), "{loops} loops");
+            let Some((read, dof)) = read else { continue };
+            assert_eq!(dof, 32.0);
+            for line in 0..LINES {
+                let i = line.wrapping_sub(setup.band.0);
+                let newest = law.ranges.of.get(i) == Some(&k);
+                for c in 0..setup.controls {
+                    let want = if newest { 2.0 } else { 6.8 };
+                    let v = read.get(line, c, c).re;
+                    assert!((v - want).abs() < 1e-12, "line {line}: {v}");
+                    assert!(c == 0 || read.get(line, c, 0) == now.get(line, c, 0));
+                }
+            }
+        }
+        // Nothing is read where the averages do not show the share, and a new start forgets it.
+        law.ranges.since[k] = 29;
+        assert!(law.newest_for_broyden(&now, 0.0).is_none());
+        let i = inputs(&setup, &frf, &now, &coherence, &setup.reference, 0);
+        law.seed(&i).unwrap();
+        assert!(law.newest.last.is_none() && law.newest.one == 0.0);
     }
 
     #[test]

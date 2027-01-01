@@ -5,10 +5,10 @@ mod common;
 
 use common::*;
 use hertzforge_mimo_laws::{
-    with_threads, BuiltinMimo, BuiltinMimoLaw, OptimalDiagonalLaw, ParamVal,
+    with_threads, BroydenCongruenceLaw, BuiltinMimo, BuiltinMimoLaw, OptimalDiagonalLaw, ParamVal,
 };
 use hertzforge_sdm::law::{DiagnosticData, MimoControlLaw, MimoLoopOutputs};
-use hertzforge_sdm::{HermitianStack, C64};
+use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,7 +68,8 @@ impl Told {
         self.of.last().expect("lines") + 1
     }
 
-    /// One loop with every control of range `k` off by `error(k)` dB beyond the scatter.
+    /// One loop with every control of range `k` off by `error(k)` dB beyond the scatter, over the
+    /// specification or, where it is negative, under it.
     fn tell(&mut self, error: impl Fn(usize) -> f64) -> (MimoLoopOutputs, Vec<bool>) {
         self.index += 1;
         let scatter = (10.0 / 10f64.ln()).powi(2) / (self.dof / 2.0);
@@ -76,7 +77,8 @@ impl Told {
         let mut y = HermitianStack::zeros(LINES, nc);
         for (i, &k) in self.of.iter().enumerate() {
             let line = BAND.0 + i;
-            let g = 10f64.powf((error(k).powi(2) + scatter).sqrt() / 10.0);
+            let e = error(k);
+            let g = 10f64.powf((e.powi(2) + scatter).sqrt().copysign(e) / 10.0);
             for c in 0..nc {
                 y.set(line, c, c, self.s.setup.reference.get(line, c, c) * g);
             }
@@ -236,6 +238,31 @@ fn a_range_that_gets_worse_comes_back_and_stays_until_the_level_changes() {
         assert!(!t.tell(|_| 3.0).1.contains(&true));
     }
     assert!(!t.tell(|_| 3.0).1.contains(&false));
+}
+
+/// Over the specification or under it, coming closer or not: what counts is that the last ten loops
+/// were further off than before the handoff.
+#[test]
+fn a_range_that_is_further_off_comes_back_on_whichever_side_it_is() {
+    let mut t = Told::new(reachable(14, 6, 3), &[]);
+    for _ in 0..20 {
+        t.tell(|_| 3.0);
+    }
+    let error = |k: usize, l: i32| match k {
+        0 => 2.5,
+        1 => -2.5,
+        2 => 9.0 * 0.93f64.powi(l),
+        3 => -4.0,
+        _ => 4.0,
+    };
+    for l in 0..30 {
+        let (out, has) = t.tell(|k| error(k, l));
+        for (k, has) in has.iter().enumerate() {
+            assert_eq!(*has, k < 2 || l < 9, "loop {l}, range {k}");
+        }
+        let returned = if l < 9 { 0 } else { t.ranges() - 2 };
+        assert_eq!(scalar(&out, "ranges_returned"), returned as f64);
+    }
 }
 
 #[test]
@@ -516,5 +543,216 @@ fn broyden_goes_on_from_the_drives_averaged_before_the_handoff() {
                 "line {line}, drive {j}: {is}, {was}"
             );
         }
+    }
+}
+
+/// A structure whose resonances fall and whose damping rises as it moves more.
+struct Softening {
+    seed: u64,
+    size: (usize, usize),
+    at_hz: Vec<f64>,
+    shape: Vec<f64>,
+    /// The mean square motion of each mode at which half of the fall has come.
+    half: Vec<f64>,
+}
+
+impl Softening {
+    const MODES: usize = 12;
+    /// The most any resonance falls.
+    const FALL: f64 = 0.2;
+    const DF: f64 = 2.5;
+
+    fn new(seed: u64, size: (usize, usize)) -> Self {
+        let mut rng = Rng::new(seed);
+        let n = Self::MODES;
+        Softening {
+            seed,
+            size,
+            at_hz: (0..n)
+                .map(|m| 95.0 * 6.0f64.powf((m as f64 + 0.5 * rng.uniform()) / n as f64))
+                .collect(),
+            shape: (0..n * (size.0 + size.1)).map(|_| rng.normal()).collect(),
+            half: vec![f64::INFINITY; n],
+        }
+    }
+
+    /// Each mode's receptance at `hz` and its shape, with the modes moved by `moved` (0 to 1).
+    fn mode(&self, m: usize, hz: f64, moved: &[f64]) -> (C64, &[f64]) {
+        let r = hz / (self.at_hz[m] * (1.0 - Self::FALL * moved[m]));
+        let damping = 0.02 * (1.0 + moved[m]);
+        let n = self.size.0 + self.size.1;
+        let q = C64::new(r * r, 0.0) / C64::new(1.0 - r * r, 2.0 * damping * r);
+        (q, &self.shape[m * n..(m + 1) * n])
+    }
+
+    fn plant(&self, moved: &[f64]) -> MatrixStack {
+        let (nc, nd) = self.size;
+        let mut h = MatrixStack::zeros(LINES, nc, nd);
+        for line in 0..LINES {
+            for m in 0..Self::MODES {
+                let (q, shape) = self.mode(m, line as f64 * Self::DF, moved);
+                for c in 0..nc {
+                    for d in 0..nd {
+                        let rigid = if m == 0 { 0.1 } else { 0.0 };
+                        h.set(
+                            line,
+                            c,
+                            d,
+                            h.get(line, c, d) + q * shape[c] * shape[nc + d] + rigid,
+                        );
+                    }
+                }
+            }
+        }
+        h
+    }
+
+    fn motion(&self, moved: &[f64], drive: &HermitianStack) -> Vec<f64> {
+        let (nc, nd) = self.size;
+        (0..Self::MODES)
+            .map(|m| {
+                let mut sum = 0.0;
+                for line in BAND.0..BAND.1 {
+                    let (q, shape) = self.mode(m, line as f64 * Self::DF, moved);
+                    for i in 0..nd {
+                        for j in 0..nd {
+                            let p = shape[nc + i] * shape[nc + j];
+                            sum += q.norm_sqr() * p * drive.get(line, i, j).re;
+                        }
+                    }
+                }
+                sum
+            })
+            .collect()
+    }
+
+    /// Let the modes come to rest where `drive` takes them.
+    fn settle(&self, moved: &mut [f64], drive: &HermitianStack) {
+        for _ in 0..12 {
+            let motion = self.motion(moved, drive);
+            for (v, (a, h)) in moved.iter_mut().zip(motion.iter().zip(&self.half)) {
+                *v += 0.4 * (a / (a + h) - *v);
+            }
+        }
+    }
+
+    /// The structure, and a run whose estimate was made at a low level and whose specification is
+    /// what equal, uncorrelated drives give with half of the fall.
+    fn run(seed: u64, size: (usize, usize)) -> (Self, Synthetic) {
+        let mut at = Self::new(seed, size);
+        let mut equal = HermitianStack::zeros(LINES, size.1);
+        for line in BAND.0..BAND.1 {
+            for d in 0..size.1 {
+                equal.set(line, d, d, C64::new(1.0, 0.0));
+            }
+        }
+        let moved = [0.5; Self::MODES];
+        at.half = at.motion(&moved, &equal);
+        let reference = congruence(&at.plant(&moved), &equal);
+        let low = at.plant(&[0.0; Self::MODES]);
+        let s = run_on(seed, low.clone(), low, reference, BAND, 0.0);
+        (at, s)
+    }
+}
+
+/// What a loop under the controller left: the rms error and the mean level over the specification
+/// of the true response, dB, and the ranges returned so far.
+type Left = (f64, f64, f64);
+
+/// A run as the controller makes it: each loop's 32 frames go into an average that remembers
+/// `memory` loops, and no drive falls by more than 6 dB or rises by more than 3.5 dB in a loop.
+fn under_the_controller(
+    law: &mut dyn MimoControlLaw,
+    (at, s): (&Softening, &Synthetic),
+    memory: f64,
+    loops: u64,
+) -> Vec<Left> {
+    let ((nc, nd), frames) = (at.size, 32);
+    let needs = law.needs().to_vec();
+    let csd = MatrixStack::zeros(LINES, nc, nd);
+    let mut rng = Rng::new(at.seed + 400);
+    let mut moved = [0.0; Softening::MODES];
+    let first = s.inputs(&s.sysid_response, &s.sysid_drive, &csd, 0, &needs);
+    let mut played = law.seed(&first).expect("a drive").drive;
+    let mut average = vec![0.0; LINES * nc];
+    let mut left = Vec::new();
+    for l in 1..=loops {
+        at.settle(&mut moved, &played);
+        let truth = congruence(&at.plant(&moved), &played);
+        let (mut square, mut level) = (0.0, 0.0);
+        let count = ((BAND.1 - BAND.0) * nc) as f64;
+        let new = (2.0 / (memory + 1.0)).max(1.0 / l as f64);
+        let mut y = HermitianStack::zeros(LINES, nc);
+        for line in BAND.0..BAND.1 {
+            for c in 0..nc {
+                let (v, a) = (
+                    truth.get(line, c, c).re,
+                    s.setup.reference.get(line, c, c).re,
+                );
+                let e = 10.0 * (v / a).log10();
+                (square, level) = (square + e * e / count, level + e / count);
+                let scatter =
+                    (0..frames).map(|_| rng.cnormal().norm_sqr()).sum::<f64>() / f64::from(frames);
+                let held = &mut average[line * nc + c];
+                *held += new * (v * scatter - *held);
+                y.set(line, c, c, C64::new(*held, 0.0));
+            }
+        }
+        let mut inputs = s.inputs(&y, &played, &csd, l, &needs);
+        inputs.response_dof = 2.0 * f64::from(frames) * (l as f64).min(memory + 1.0);
+        let out = law.iterate(&inputs).expect("a drive");
+        let returned = out
+            .diagnostics
+            .iter()
+            .any(|d| d.key == "ranges_returned")
+            .then(|| scalar(&out, "ranges_returned"));
+        left.push((square.sqrt(), level, returned.unwrap_or(0.0)));
+        let mut held = vec![1.0; LINES * nd];
+        for line in BAND.0..BAND.1 {
+            for d in 0..nd {
+                let change = out.drive.get(line, d, d).re / played.get(line, d, d).re;
+                held[line * nd + d] = change.clamp(10f64.powf(-0.6), 10f64.powf(0.35)) / change;
+            }
+        }
+        played = out.drive;
+        played.diagonal_congruence(&held).expect("sizes");
+    }
+    left
+}
+
+/// The average a law is given still holds the loud drive from before the handoff. Corrected from
+/// that, a level that has come down is turned down again on every loop.
+#[test]
+fn the_level_does_not_fall_away_after_the_handoff() {
+    for (seed, size, memory) in [
+        (1, (6, 3), 4.0),
+        (2, (6, 3), 4.0),
+        (3, (8, 4), 4.0),
+        (1, (6, 3), 1.0),
+        (1, (6, 3), 12.0),
+    ] {
+        let (at, s) = Softening::run(seed, size);
+        let run = |law: &mut dyn MimoControlLaw| under_the_controller(law, (&at, &s), memory, 90);
+        let on = run(&mut law(&s, &[]));
+        let solve = run(&mut law(&s, &off()));
+        let alone = run(&mut BroydenCongruenceLaw::with_params(&s.setup, &[]).expect("builds"));
+        // The handoff is on loop 24 or 33, when the averages have been full for twenty loops.
+        let before = on[18].0;
+        let worst = on[19..].iter().map(|l| l.0).fold(0.0, f64::max);
+        let lowest = on[19..].iter().map(|l| l.1).fold(0.0, f64::min);
+        // Twenty loops after the handoff. On the 8 x 4 structure Broyden then slowly takes the top
+        // range from 2.8 to 5.2 dB, and it comes back as it should.
+        let (end, returned) = (on[89].0, on[if memory > 4.0 { 52 } else { 43 }].2);
+        println!(
+            "{size:?}, seed {seed}, {memory} loops remembered: {before:.2} dB before, then at \
+             worst {worst:.2} and {lowest:.2} on average, {end:.2} at the end, {returned} returned; \
+             solve alone {:.2}, Broyden alone {:.2}",
+            solve[89].0, alone[89].0
+        );
+        assert!(before > 3.0, "{before} dB is nothing to correct");
+        assert!(worst < 1.05 * before, "{worst} dB after {before}");
+        assert!(lowest > -1.5, "{lowest} dB");
+        assert_eq!(returned, 0.0);
+        assert!(end < 0.6 * solve[89].0, "{end} dB");
     }
 }
