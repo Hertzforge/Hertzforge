@@ -77,13 +77,15 @@ _savers: dict[str, tuple[Held, str]] = {}
 class FileChanged(ValueError):
     """A save over a file that is no longer the one the project was opened from
     or last saved to. `when` is the time of the file there now and `who` saved
-    it, where that is known ('' otherwise)."""
+    it, where that is known ('' otherwise). `now` is the file there."""
 
     def __init__(self, path: str, when: dt.datetime | None = None, who: str = '',
-                 before: str = 'since this project opened or last saved it') -> None:
+                 before: str = 'since this project opened or last saved it',
+                 now: Held | None = None) -> None:
         self.path: str = path
         self.when: dt.datetime | None = when
         self.who: str = who
+        self.now: Held | None = now
         at = f' on {when:%Y-%m-%d} at {when:%H:%M:%S}' if when else ''
         by = f' by {who}' if who else ''
         super().__init__(
@@ -118,6 +120,17 @@ class Held:
         if self.sha256 and other.sha256:
             return self.sha256 == other.sha256
         return (self.size, self.modified_ns) == (other.size, other.modified_ns)
+
+    @property
+    def said(self) -> str:
+        """This file in one word, for a front end to send back with an answer about it."""
+        return f'{self.size}-{self.modified_ns}-{self.sha256}'
+
+    @classmethod
+    def of(cls, said: str) -> Held:
+        """The file `said` names. ValueError where it is no such word."""
+        size, modified, sha256 = said.split('-')
+        return cls(int(size), int(modified), sha256)
 
 
 def key_of(path: str | os.PathLike) -> str:
@@ -195,6 +208,16 @@ def held(path: str | os.PathLike) -> Held | None:
         return None
 
 
+def gone(path: str | os.PathLike) -> bool:
+    """Whether the file at `path` was renamed, moved or deleted: it is not there, and its folder
+    can be read. A folder that cannot be, as on a drive that is not connected, says nothing."""
+    try:
+        os.listdir(os.path.dirname(os.path.abspath(path)))
+    except OSError:
+        return False
+    return not os.path.lexists(path)
+
+
 @contextlib.contextmanager
 def in_turn(path: str | os.PathLike) -> Iterator[None]:
     """Saves of one path from this process, one after the other."""
@@ -214,7 +237,8 @@ def check(path: str, known: Held | None,
     saved, who = _savers.get(key_of(path), (None, ''))
     if saved is None or not now.is_same(saved):
         who = _owner(path)
-    raise FileChanged(path, dt.datetime.fromtimestamp(now.modified_ns / 1e9), who, before)
+    raise FileChanged(path, dt.datetime.fromtimestamp(now.modified_ns / 1e9), who, before,
+                      now)
 
 
 def saved_by(path: str, file: Held, who: str) -> None:

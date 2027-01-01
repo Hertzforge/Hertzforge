@@ -191,7 +191,16 @@ async function seat(port) {
 			pending.set(++id, { resolve, reject, method });
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
-	await call('session.claim', { name: 'Station setup' });
+	// a page closed just before may still hold control: the service lets go when it sees the connection end
+	for (const until = Date.now() + 10_000; ; ) {
+		try {
+			await call('session.claim', { name: 'Station setup' });
+			break;
+		} catch (e) {
+			if (!/controller_held/.test(e.message) || Date.now() > until) throw e;
+			await new Promise((r) => setTimeout(r, 100));
+		}
+	}
 	const leave = async () => {
 		await call('session.release');
 		ws.close();
@@ -834,6 +843,8 @@ try {
 	await both('still_different', toClosing);
 	await tid(light, 'mf-open-model').click();
 	await until(light, 'the model on its page', (p) => tid(p, 'model-page').isVisible(), 60_000);
+	// the run is in the project beside its model, so what is counted is that nothing is added
+	const listed = await light.locator('[data-testid^="object-"]').count();
 	check('the model\'s page has the reading it was stored with and both later surveys', (await attr(light, 'model-closing', 'data-state')) === 'different' && (await light.locator('[data-testid="model-again"]').count()) === 2, await text(light, 'model-climb'));
 	await light.evaluate(() => (location.hash = '#acquire'));
 	await until(light, 'the run again', (p) => tid(p, 'mf-closing').isVisible(), 30_000);
@@ -848,7 +859,7 @@ try {
 		await tid(p, 'model-climb').scrollIntoViewIfNeeded();
 	};
 	await both('model_page_again', page2);
-	check('opened again, the model is given the survey and not added twice', (await light.locator('[data-testid^="object-"]').count()) === 1 && /Came Back After/.test(await text(light, 'model-climb')), await text(light, 'model-climb'));
+	check('opened again, the model is given the survey and not added twice', (await light.locator('[data-testid^="object-"]').count()) === listed && /Came Back After/.test(await text(light, 'model-climb')), await text(light, 'model-climb'));
 	await tid(light, 'model-report').click();
 	await until(light, 'the report of the model', () => light.getByRole('heading', { name: 'Article Model Report' }).isVisible(), 60_000);
 	await until(light, 'the closing reading and the later surveys in the report', async (p) => {
@@ -936,7 +947,19 @@ try {
 	await faultRun('Bracket Model, Its Folder Deleted');
 	await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
 	const runFolder = [...fs.readdirSync(DATA_ROOT, { recursive: true })].map(String).filter((f) => path.basename(f) === 'run.json').map((f) => path.join(DATA_ROOT, path.dirname(f))).sort((a, b) => fs.statSync(b).birthtimeMs - fs.statSync(a).birthtimeMs)[0];
-	fs.renameSync(runFolder, path.join(DATA_ROOT, 'deleted'));
+	// Windows moves no folder that has an open file in it: there it is deleted in place until nothing puts a file back
+	try {
+		fs.renameSync(runFolder, path.join(DATA_ROOT, 'deleted'));
+	} catch {
+		for (const until = Date.now() + 10_000; fs.existsSync(runFolder) && Date.now() < until; ) {
+			try {
+				fs.rmSync(runFolder, { recursive: true, force: true });
+			} catch {
+				await new Promise((r) => setTimeout(r, 5));
+			}
+		}
+		if (fs.existsSync(runFolder)) throw new Error('the folder stays');
+	}
 	await finished(light);
 	check('a run whose folder is deleted ends, says so, and keeps the time driven', (await attr(light, 'mf-end', 'data-reason')) === 'record_incomplete' && (await tid(light, 'mf-no-model').isVisible()) && !(await tid(light, 'act-open-analysis').isVisible()) && !/^0 s/.test(await text(light, 'run-driven')), `${await text(light, 'mf-end')} ${await text(light, 'run-driven')}`);
 	await both('record_incomplete');
@@ -998,9 +1021,13 @@ try {
 } finally {
 	await browser.close();
 	stopAll();
-	fs.rmSync(DATA_ROOT, { recursive: true, force: true });
+	try {
+		fs.rmSync(DATA_ROOT, { recursive: true, force: true, maxRetries: 5 });
+	} catch {
+		console.error(`not removed: ${DATA_ROOT}`);
+	}
 }
 
 const big = shots.filter((s) => s.kb > 1024);
 console.log(`\n${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots, largest ${Math.max(0, ...shots.map((s) => s.kb))} kB${big.length ? `; over 1 MB: ${big.map((s) => s.file).join(', ')}` : ''}`);
-if (failed || big.length) process.exit(1);
+process.exit(failed || big.length ? 1 : 0);

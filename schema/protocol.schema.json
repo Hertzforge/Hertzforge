@@ -1027,6 +1027,10 @@
       "properties": {
         "title": {"type": "string"},
         "file": {"type": ["string", "null"]},
+        "key": {"type": ["string", "null"]},
+        "opened": {"type": "string", "minLength": 1},
+        "id": {"type": "string", "minLength": 1},
+        "id_new": {"type": "boolean"},
         "units": {"type": ["string", "null"]},
         "details": {"$ref": "#/$defs/projectDetails"},
         "modified": {"type": "boolean"},
@@ -1074,11 +1078,13 @@
     "projectTestModule": {"oneOf": [{"$ref": "#/$defs/testSetupModule"}, {"const": "series"}]},
     "projectTest": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "name", "module", "kept", "setup", "table", "runs"],
+      "required": ["id", "name", "module", "kept", "setup", "table", "mark", "runs"],
       "properties": {
         "id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1},
         "module": {"type": "string", "minLength": 1}, "kept": {"type": "boolean"},
         "setup": {"type": ["string", "null"]}, "table": {"type": ["string", "null"]},
+        "mark": {"type": "string", "minLength": 1},
+        "changed_since": {"type": "string", "minLength": 1},
         "runs": {"type": "array", "items": {"$ref": "#/$defs/projectRun"}}
       }
     },
@@ -1144,7 +1150,7 @@
       "properties": {"test": {"type": "string", "minLength": 1},
         "setup": {"type": "object", "required": ["module", "config"]},
         "channels": {"type": "array", "items": {"$ref": "#/$defs/channelRow"}},
-        "environments": {"type": "object"}}
+        "environments": {"type": "object"}, "over": {"type": ["string", "null"]}}
     },
     "projectApplySetupResult": {
       "type": "object", "required": ["test", "setup", "table", "project"], "additionalProperties": false,
@@ -1179,9 +1185,9 @@
       "type": "object", "required": ["files"], "additionalProperties": false,
       "properties": {"files": {"type": "array", "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["path", "exists", "title", "changed_unix", "size", "tests", "runs", "problem"],
-        "properties": {"path": {"type": "string"}, "exists": {"type": "boolean"},
-          "title": {"type": ["string", "null"]}, "changed_unix": {"type": ["number", "null"]},
+        "required": ["path", "exists", "gone", "title", "id", "changed_unix", "size", "tests", "runs", "problem"],
+        "properties": {"path": {"type": "string"}, "exists": {"type": "boolean"}, "gone": {"type": "boolean"},
+          "title": {"type": ["string", "null"]}, "id": {"type": ["string", "null"]}, "changed_unix": {"type": ["number", "null"]},
           "size": {"type": ["integer", "null"]}, "tests": {"type": ["integer", "null"]},
           "runs": {"type": ["integer", "null"]}, "problem": {"type": "string"}}}}}
     },

@@ -13112,22 +13112,27 @@
       {
         "name": "project.add_run",
         "min_level": 1,
-        "params": "`{\"path\",\"test\"?,\"histories\"?}`",
+        "params": "`{\"path\",\"test\"?,\"histories\"?,\"opened\"?,\"home\"?}`",
         "names": [
           "path",
           "test",
-          "histories"
+          "histories",
+          "opened",
+          "home"
         ]
       },
       {
         "name": "project.apply_setup",
         "min_level": 2,
-        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?}`",
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?,\"over\"?,\"opened\"?,\"home\"?}`",
         "names": [
           "test",
           "setup",
           "channels",
-          "environments"
+          "environments",
+          "over",
+          "opened",
+          "home"
         ]
       },
       {
@@ -13336,12 +13341,14 @@
       {
         "name": "project.new_test",
         "min_level": 1,
-        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?}`",
+        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?,\"opened\"?,\"home\"?}`",
         "names": [
           "module",
           "name",
           "setup",
-          "table"
+          "table",
+          "opened",
+          "home"
         ]
       },
       {
@@ -13461,12 +13468,14 @@
       {
         "name": "project.save",
         "min_level": 2,
-        "params": "`{\"path\"?,\"compress\"?,\"overwrite\"?,\"leave_out\"?}`",
+        "params": "`{\"path\"?,\"compress\"?,\"overwrite\"?,\"leave_out\"?,\"ask_replace\"?,\"seen\"?}`",
         "names": [
           "path",
           "compress",
           "overwrite",
-          "leave_out"
+          "leave_out",
+          "ask_replace",
+          "seen"
         ]
       },
       {

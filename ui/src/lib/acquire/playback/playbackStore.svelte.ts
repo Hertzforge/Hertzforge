@@ -672,6 +672,7 @@ export class PlaybackStore {
 		this.status = res.state;
 		this.live = null;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('playback', config, key);
 		this.served = { run_id: res.state.run_id, config, check: res.check, derived: res.derived };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();

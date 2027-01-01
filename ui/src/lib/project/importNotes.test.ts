@@ -16,6 +16,12 @@ it('keeps the first few in sight and folds the rest, with how many there are', (
 	expect(more).toContain('7 more notes');
 	expect(more.match(/<li>/g)).toHaveLength(7);
 });
+it('draws what is said of an export, with its last part only while the project is Unsaved', () => {
+	const exportNote = { note: 'a.mat was written at 21:43 with the project as it was then.', unsaved: 'The project itself is still not saved in a.hforge.' };
+	const said = (modified: boolean) => render(ImportNotes as never, { props: { project: { importNotes: [], exportNote, summary: { modified } } } as never }).body;
+	expect(said(true)).toContain(`<li>${exportNote.note} ${exportNote.unsaved}</li>`);
+	expect(said(false)).toContain(`<li>${exportNote.note}</li>`);
+});
 it('folds nothing where one line would be folded', () => {
 	expect(drawn(3)).not.toContain('<details');
 });

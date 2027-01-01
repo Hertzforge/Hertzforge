@@ -258,9 +258,21 @@ def test_a_copy_leaves_the_project_with_its_own_file(tmp_path):
     assert list(Project.open(tmp_path / 'copy.hforge')) == ['A']
 
 
+def test_the_first_save_of_a_file_without_an_id_is_a_change_to_another_window(tmp_path):
+    path = str(tmp_path / 'T.hforge')
+    project('A').save(path)         # as a script writes it, or a version from before ids
+    one, two = projects.open_file({'path': path}), projects.open_file({'path': path})
+    projects.save(one, {})
+    with pytest.raises(ProtocolError) as refused:
+        projects.save(two, {})
+    assert refused.value.reason == 'file_changed'
+    assert Project.open(path).identity == one.project.identity != two.project.identity
+
+
 def test_the_service_refuses_with_who_when_and_the_choices(tmp_path):
     path = str(tmp_path / 'T.hforge')
     project('A').save(path)
+    projects.save(projects.open_file({'path': path}), {})       # the file has an id from here on
     one, two = projects.open_file({'path': path}), projects.open_file({'path': path})
     projects.save(one, {})
     projects.save(two, {})          # what is there is the same, byte for byte or not

@@ -26,6 +26,12 @@ demand: a `.dmg` each for macOS on Apple silicon and on Intel, an NSIS installer
 a `.deb` and an AppImage for Linux x64, as workflow artifacts kept for 14 days. It is not a required
 check.
 
+## What It Opens On
+
+Started by itself, the app opens on the landing page: New Project, Open Project, the projects opened
+lately, and Start Without a Name. Started by a file (a double-clicked project, or a run's `run.json`),
+it opens that file instead. [How the shell is laid out](shell-layout.md) says when each is shown.
+
 ## Trying a Change in the App
 
 `scripts/dev_app.sh` opens the app from the checkout without packaging it: the real window, menus
@@ -202,7 +208,7 @@ Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
   Windows or Linux, so a run opens through its `run.json`. On macOS the app is listed under Open
   With for JSON files, as an alternate viewer that never becomes the default
   (`tauri.macos.conf.json`); on Windows and Linux, Open With and the app chosen by hand pass the
-  file as an argument. Either way the shell opens it as Open in Analysis does. A `.hforge` file is
+  file as an argument. Either way the shell adds it to the open project and shows it in Analysis. A `.hforge` file is
   associated with the app on every system (`bundle.fileAssociations`) and opens the same way.
 - **Large run files on Windows.** Arrays of 64 MB or more are mapped from the file rather than
   read (`io/native.py`), everywhere but Windows, where a mapped file cannot be replaced by the next

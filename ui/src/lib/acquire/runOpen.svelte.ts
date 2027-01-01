@@ -1,7 +1,7 @@
 /**
- * A finished run's way to its data: Open in Analysis hands the run folder's path to the analysis
- * service, which converts the folder and opens it as the project, or imports it into the project
- * already open; the shell then shows the analysis workspace that suits the run. Copy Folder Path
+ * A finished run's way to its data: Open in Analysis shows the run the project already holds (it was
+ * added as it ended), and hands the run folder's path to the analysis service to add one the project
+ * does not; the shell then shows the analysis workspace that suits the run. Copy Folder Path
  * puts the folder's path on the clipboard. The shell converts nothing itself: the folder is the
  * control service's, the project file the analysis service's.
  */
@@ -12,8 +12,8 @@ import { toRefusal, type Refusal } from './words';
 export type RunOpenStatus = 'idle' | 'working' | 'done' | 'refused';
 
 export interface RunOpenHost {
-	/** Bring the run folder into the analysis side; resolves with the objects it added, rejects with the service's refusal. */
-	bring(folder: string): Promise<string[]>;
+	/** The run's objects in the project, added now if it has none of it, or `more` than it had; rejects with the service's refusal. */
+	bring(folder: string, more?: boolean): Promise<string[]>;
 	/** Show a workspace with these objects of the project selected. */
 	show(workspace: Workspace, names: string[]): void;
 }
@@ -42,7 +42,7 @@ const VERB = 'Open in Analysis';
 export function runOpenWords(status: RunOpenStatus, refusal: Refusal | null, added: string[]): { label: string; line: string | null } {
 	switch (status) {
 		case 'working':
-			return { label: 'Opening in Analysis', line: 'Converting the run folder for the analysis side.' };
+			return { label: 'Opening in Analysis', line: 'Finding the run in the project, or adding it.' };
 		case 'done':
 			return { label: 'Show in Analysis', line: `Opened in Analysis: ${added.length} ${added.length === 1 ? 'object' : 'objects'} from this run in the project.` };
 		case 'refused':
@@ -84,12 +84,13 @@ export class RunOpen {
 			this.host.show(workspaceForRun(this.test), this.added);
 			return true;
 		}
+		const more = this.folder === folder && this.status === 'done';
 		this.folder = folder;
 		this.status = 'working';
 		this.refusal = null;
 		this.added = [];
 		try {
-			const added = await this.host.bring(folder);
+			const added = await this.host.bring(folder, more);
 			if (this.folder !== folder) return false;
 			this.added = added;
 			this.had = has;

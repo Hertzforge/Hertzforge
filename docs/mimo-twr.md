@@ -494,8 +494,8 @@ switch), the channel table as it was used, and the law. Then:
 The run's log holds the arm, the identification and any coherence hold, the prediction and its
 hold with your answers, each play with its level, each law call, miss and fault, level changes and
 your actions, overloads, alarms and trips naming a channel, the repeats, stop or abort, and how the
-run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. **Open in
-Analysis** turns the folder into a project, with each reference as a transient reference and the
+run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. Once it has
+ended it is added to the open project, and **Open in Analysis** shows it there, with each reference as a transient reference and the
 identification as an FRF and a coherence; the time response comparison and the fatigue tools then
 work on the finished run.
 

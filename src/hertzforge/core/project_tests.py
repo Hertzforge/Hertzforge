@@ -219,6 +219,13 @@ def _ran(record: RunRecord, module: str, config: Mapping[str, Any]) -> bool:
         config)
 
 
+def ran(project: Mapping[str, Any], test: Mapping[str, Any], record: str) -> bool:
+    """Whether a run ran the setup its test has now. One whose record keeps no configuration does not
+    say, and counts as having."""
+    setup, run = project[test['setup']], project[record]
+    return not run.config or not isinstance(setup, TestSetup) or _ran(run, setup.module, setup.config)
+
+
 def _made_from(setup: Any, record: RunRecord) -> bool:
     return (isinstance(setup, TestSetup) and setup.module == record.test
             and setup.origin['kind'] == 'run' and bool(record.run_uid)
@@ -474,6 +481,13 @@ def content(obj: Any) -> str:
         obj = copy.copy(obj)
         obj.log = []
     return content_hash(obj)
+
+
+def mark(project: Mapping[str, Any], test: Mapping[str, Any]) -> str:
+    """One word for the setup and the channel table a test has now, the same before and after a
+    save and another once either is changed."""
+    return '-'.join(content(project[test[key]])[:16] if test[key] else 'none'
+                    for key in ('setup', 'table'))
 
 
 def origins_of(project: Any, run: Mapping[str, Any], brought: Mapping[str, Any],

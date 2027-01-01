@@ -21,9 +21,10 @@ from collections.abc import Callable
 #: run folder's `run.json` opens too
 PROJECT_TYPES = ('hforge', 'vdyn', 'mat', 'h5', 'hdf5', 'escdf', 'json')
 
-PURPOSES = ('open', 'import', 'save')
+PURPOSES = ('open', 'import', 'save', 'folder')
 
-TITLES = {'open': 'Open Project', 'import': 'Import Files', 'save': 'Save Project'}
+TITLES = {'open': 'Open Project', 'import': 'Import Files', 'save': 'Save Project',
+          'folder': 'Choose a Folder'}
 
 
 class DialogUnavailable(Exception):
@@ -42,8 +43,8 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
             which: Callable[[str], str | None] = shutil.which,
             environ: dict[str, str] | None = None) -> list[str]:
     """The program and arguments that show the dialog for `purpose` ('open' one
-    project, 'import' several files, 'save' a project as `name`) and print each path
-    chosen on a line of its own. `DialogUnavailable` where none can be shown."""
+    project, 'import' several files, 'save' a project as `name`, 'folder' one folder) and
+    print each path chosen on a line of its own. `DialogUnavailable` where none can be shown."""
     if purpose not in PURPOSES:
         raise ValueError(f'a dialog is for one of {", ".join(PURPOSES)}, not {purpose!r}')
     title = TITLES[purpose]
@@ -62,6 +63,8 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
                       'set out to out & POSIX path of one & linefeed',
                       'end repeat',
                       'out']
+        elif purpose == 'folder':
+            script = [f'POSIX path of (choose folder with prompt {prompt})']
         else:
             default = _applescript_text(name or 'Project.hforge')
             script = [f'POSIX path of (choose file name with prompt {prompt} default name {default})']
@@ -78,6 +81,8 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
             dialog = ('$d = New-Object System.Windows.Forms.SaveFileDialog; '
                       f'$d.FileName = {_powershell_text(name or "Project.hforge")}; '
                       "$d.Filter = 'Hertzforge project|*.hforge|All files|*.*'")
+        elif purpose == 'folder':
+            dialog = '$d = New-Object System.Windows.Forms.FolderBrowserDialog'
         else:
             patterns = ';'.join(f'*.{t}' for t in PROJECT_TYPES)
             kinds = (f"'Projects|{patterns}|All files|*.*'" if purpose == 'open'
@@ -85,11 +90,14 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
             dialog = ('$d = New-Object System.Windows.Forms.OpenFileDialog; '
                       f'$d.Filter = {kinds}; '
                       f'$d.Multiselect = ${"true" if purpose == "import" else "false"}')
+        # the folder dialog says what it is for in a line of its own, and gives one path
+        said, picked = (('Description', '$d.SelectedPath') if purpose == 'folder'
+                        else ('Title', '$d.FileNames'))
         script = ('Add-Type -AssemblyName System.Windows.Forms; '
-                  f'{dialog}; $d.Title = {_powershell_text(title)}; '
+                  f'{dialog}; $d.{said} = {_powershell_text(title)}; '
                   # an owner kept on top brings the dialog in front of the browser
                   '$o = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; '
-                  "if ($d.ShowDialog($o) -eq 'OK') { $d.FileNames }")
+                  f"if ($d.ShowDialog($o) -eq 'OK') {{ {picked} }}")
         return [shell, '-NoProfile', '-STA', '-Command', script]
     if not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')):
         raise DialogUnavailable('there is no desktop session here to show a dialog in')
@@ -99,6 +107,8 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
             args.append('--file-filter=Projects | ' + ' '.join(f'*.{t}' for t in PROJECT_TYPES))
         elif purpose == 'import':
             args += ['--multiple', '--separator=\n']
+        elif purpose == 'folder':
+            args.append('--directory')
         else:
             args += ['--save', f'--filename={name or "Project.hforge"}']
         return args
@@ -109,6 +119,8 @@ def command(purpose: str, name: str = '', platform: str = sys.platform,
         if purpose == 'import':
             return ['kdialog', '--title', title, '--getopenfilename', '.', '--multiple',
                     '--separate-output']
+        if purpose == 'folder':
+            return ['kdialog', '--title', title, '--getexistingdirectory', '.']
         return ['kdialog', '--title', title, '--getsavefilename', name or 'Project.hforge']
     raise DialogUnavailable('neither zenity nor kdialog is installed to show a dialog')
 

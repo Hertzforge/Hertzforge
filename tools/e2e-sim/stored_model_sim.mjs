@@ -827,7 +827,5 @@ steps: try {
 }
 
 console.log(`\n${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots`);
-if (failed) {
-	console.log('stopped before the end: the checks after this one were not made');
-	process.exit(1);
-}
+if (failed) console.log('stopped before the end: the checks after this one were not made');
+process.exit(failed ? 1 : 0);

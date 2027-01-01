@@ -265,7 +265,7 @@ describe('Open in Analysis', () => {
 
 		const going = o.open('/d/run-1');
 		expect(o.at('/d/run-1')).toBe('working');
-		expect(runOpenWords('working', null, [])).toEqual({ label: 'Opening in Analysis', line: 'Converting the run folder for the analysis side.' });
+		expect(runOpenWords('working', null, [])).toEqual({ label: 'Opening in Analysis', line: 'Finding the run in the project, or adding it.' });
 		expect(await o.open('/d/run-1')).toBe(false);
 		release(['Channel Table', 'inputs', 'drives', 'Specification', 'Run Record']);
 		expect(await going).toBe(true);

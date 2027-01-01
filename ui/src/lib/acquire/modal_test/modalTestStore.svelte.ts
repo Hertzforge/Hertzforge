@@ -604,6 +604,7 @@ export class ModalTestStore {
 		this.status = res.state;
 		this.live = null;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('modal_test', config, key);
 		this.served = { run_id: res.state.run_id, config, check: res.check };
 		void this.loadLog(res.state.run_id);
 		void this.readServed();

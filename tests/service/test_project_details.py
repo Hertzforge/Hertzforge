@@ -79,6 +79,15 @@ def test_a_place_that_cannot_be_written_is_refused_and_leaves_nothing(tmp_path):
         project_files.new({'title': 'Bench', 'folder': str(tmp_path / 'file' / 'a')})
 
 
+@pytest.mark.parametrize('title', ['N' * 300, 'N' * 249])
+def test_a_name_too_long_for_the_disk_says_the_name_is(tmp_path, title):
+    with pytest.raises(ProtocolError, match='is too long for this disk. Give the project a shorter '
+                                            'name') as said:
+        project_files.new({'title': title, 'folder': str(tmp_path / 'made')})
+    assert said.value.reason == 'name_too_long'
+    assert os.listdir(tmp_path) == []
+
+
 def test_folders_made_for_a_save_that_failed_are_taken_away(tmp_path, monkeypatch):
     def full(*_args, **_kwargs):
         raise OSError(28, 'No space left on device')
@@ -173,13 +182,13 @@ def test_a_file_of_many_objects_is_described_without_going_through_them(tmp_path
         project.add(f'S{k}', TestSetup('random', {'k': k}))
     project.new_test('random')
     path = project.save(str(tmp_path / 'many.hforge'))
-    assert native.glance(path) == {'title': 'Many', 'runs': 0, 'tests': 1}
+    assert native.glance(path) == {'title': 'Many', 'id': None, 'runs': 0, 'tests': 1}
     # one an earlier build saved does not say, and it is not gone through to find out
     with h5py.File(path, 'r+') as f:
         del f.attrs[native.COUNTS]
         for group in f['objects'].values():
             del group.attrs['kind']
-    assert native.glance(path) == {'title': 'Many', 'runs': None, 'tests': 1}
+    assert native.glance(path) == {'title': 'Many', 'id': None, 'runs': None, 'tests': 1}
 
 
 def test_a_format_a_project_is_not_kept_in_is_refused_in_words(tmp_path):

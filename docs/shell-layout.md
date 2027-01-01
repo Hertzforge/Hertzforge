@@ -21,6 +21,48 @@ From left to right:
 The frame of Simulate's test screens and a window opened from the shell draw neither the project pane
 nor the menu.
 
+## How a session starts
+
+![The landing page](screenshots/landing-light.png)
+
+With no project the window opens on the landing page (`shell/Landing.svelte`). It leads with New
+Project, Open Project and the projects opened lately, each with its folder, when it was changed and how
+many tests and runs it holds. A project whose file is not there says so and can be taken off the list.
+Work kept from a session that ended without a save is offered there. Start Without a Name goes straight
+to the workspaces.
+
+A page that is loaded again may have a project, with work that is not saved, and the service gives it
+back only once the work in progress on it is done. Until the service has said whether there is one,
+`ProjectState.bringing` is set, from the page's start and again on each new connection. It is the one
+state of this, and everything goes by it: the landing page does not come (`shell/Awaited.svelte` stands
+in its place), New, Open and Import are off, nothing that starts, opens or fills a project is sent, and
+the frame says it in one notice (`shell/FrameNotices.svelte`) with, after a while, Go On Without It. A
+claim that gets no answer is not taken for an answer: it is sent again. Where the service does not
+answer at all, the test screens can still be gone to.
+
+`app/landing.svelte.ts` decides when it is shown. It is not shown when a file was opened from the
+desktop, when a run is live, when the address names a workspace, in Simulate's frame, or in a display
+window. Once something is chosen the address names a workspace, so a reload comes back to the project.
+
+`project/ProjectForm.svelte` is the one form of a project, in three kinds:
+
+| Kind | Asks for | Where it opens |
+|---|---|---|
+| New Project | A name. The folder to save in, the display units, the test article with its part and serial numbers, the operator and notes may be left empty. With a folder the file is made at once | The landing page, File > New, the palette |
+| Project Details | The same, but not the folder | The project pane's menu, the palette |
+| Name the Project | A name and a folder | The first save of a project nobody has named |
+
+A project nobody has named is also asked for its name once after its first run, in a notice that holds
+nothing up. No form and no notice of this kind is ever shown over a live run, or before Arm or Abort. A
+save asked for during a run waits for its end.
+
+A Save As to a path typed in the page asks before it takes the place of another file, with Save As, Save
+Over It and Cancel. The system's own dialog asks that itself.
+
+When the project names its operator, the frame does not ask who is at the station. The operator and the
+article fill the run record of a test where it says nothing (`acquire/record/operator.ts`). What a
+person typed there stays.
+
 ## What each kind of thing does
 
 | What it is | How it hides and comes back | Its words | Drawn by |
@@ -115,11 +157,101 @@ room goes in `acquire/SideScroll.svelte`, which scrolls it and says so.
 ## The project tree in every workspace
 
 One click selects, in every workspace, by the rules of selection in `AGENTS.md`. A selection computes
-only what the workspace on show draws. A double-click in Analysis renames, as F2 does anywhere. In
-another workspace it opens a data object in Analysis, except while a run is live and on screen: nothing
-leaves a run screen, and a line under the tree says so. `AppState.openFromTree` decides it.
+only what the workspace on show draws. A double-click opens in every workspace, Analysis included: a
+setup in its test screen, a run or a data object in Analysis, a report in Report. While a run is live
+nothing opened from the tree leaves the run screen, arms or applies, and a line under the tree says so.
+`AppState.openFromTree` decides it. An object is renamed with F2 or from its row's menu, which the
+picked row has at its end and a right click opens.
 
 Anything a workspace makes goes into the project, where the tree shows it.
+
+`project/testTree.ts` arranges the tree. First comes a folder for each test: its setup, its channel
+table, and its runs in time order, each with how it ended and SIM or HARDWARE in words, and with its
+results under it. After the tests come the runs in no test, the specifications, the geometry and
+models, the reports, and a named section for each other kind. Every object of the project is in the
+tree exactly once, which `project/testTree.test.ts` holds it to. A run's results are shown without the
+number that only keeps a name apart in the project (`Control PSD (5)`), unless two of the same run would
+then read alike. The tooltip, the rename box and a screen reader have the whole name. A new kind of object needs a section
+there, or it lands in Other.
+
+## Tests in the project
+
+New Test at the top of the tree makes a test, and a test's menu renames or removes it. Remove asks
+first, in the words `project.test_holds` gives.
+
+- **Apply Setup** on any test type or series also saves the setup and the channel table into the test
+  on screen, or into a new one when none is. The control service's own Apply never waits for this and
+  never fails by it. When the save failed, a line on the screen says why.
+- **A setup belongs to the project** it was applied in, as a run does, and so does the test made for a
+  series that was loaded. One applied while the analysis service is away waits in a list in the browser's
+  storage, so a reload loses nothing, and goes to the test it was applied in. The project pane and the landing page
+  say "1 setup applied in Alpha waits for it". A later one from the same test takes its place. Add to This Project
+  gives it a new test, so nothing there is written over.
+  `project.apply_setup` and `project.new_test` refuse what was meant for another project than the one open.
+- **Opening a setup** from the tree puts it on its test screen, where the changed rows of its channel
+  table are reviewed as for any restored table. Nothing runs before that.
+- **The setup row** says "changed since Run 4" when the setup was changed after the test's last run. Each
+  run's own record holds the setup it ran.
+- **A run belongs to the project** that was open in the window that started it, for good. It is noted
+  from its start in a list in the browser's storage, so a reload or a closed window loses nothing. Its
+  project is known by `opened`, which opening of it is in hand, or by the `id` its file holds and the path
+  together ([hforge-format.md](hforge-format.md)). Saved under another name the project is another one, with
+  an id of its own: the live run and what was done in that window go with it, and the file that stays
+  behind gets nothing of what is done after. A copy of the file made on the disk has the same id, so the
+  id alone is never enough: a project of that id at another path is said to be "under another name, or a
+  copy of it", and one button puts the run into its own test there. For a setup the button says that it
+  replaces that test's setup. Elsewhere the run waits and Add to This Project is offered. A path is the
+  same whatever its letter case or a link to it. `project.add_run` refuses by the same rule. A path says
+  nothing of its own either: a new project made where the file was does not get the run. A file from
+  before projects had an id is taken for the same one only where it holds the test the run was made in,
+  and else the run waits and says so.
+- **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
+  from. Where that window is gone, or has another project open, one that has the run's project open adds
+  it. What waits is listed until it has gone in, with who is to add it. The person stays on the
+  run screen, where a short line says which project it was added to, or why it was not. It says so in the
+  window that ran it whichever window added it. The project is then Unsaved, and is not saved by itself.
+- **A save whose answer never came**, as where the service ended during it, may have been written all the
+  same. The frame says that it is not known, looks at the file once the service is back, and says
+  whether it is another than it was just before the save, by its time and size and by no clock, with a
+  button that opens it. A service that was only frozen may still be writing it: the frame says that it had
+  not been written when it was looked at, and looks once more a little later. Where what it was before is
+  not known, that is said.
+- **Until that project is saved**, the run or setup stays noted as added and not saved, and is listed
+  nowhere. The question before another project takes its place says "1 run added and not saved". Where
+  the project goes away unsaved, by that or with its window, the run waits for it again and goes back in
+  when it is opened. A `.mat` or ESCDF file that is not the project's own is an export: the project stays
+  Unsaved, and the run noted. The project pane says when the file was written, and that the project itself
+  is not saved only while it is not. The next save, or another project, takes that away.
+- **A setup that waited goes in only over the setup and channel table it was applied over**, which the
+  service checks in the request that writes it. A drive limit that waited does not take the place of a
+  newer one. Where the test has another by then, or where it is not known what the setup was applied
+  over, it waits, the line says that the test's setup has changed since, and Replace the Setup of the
+  test puts it there.
+- **When its project is not the one open**, or the analysis service is away, the run waits and is safe in
+  its folder. The project pane and the landing page say "1 run made in Alpha waits for it", with Open
+  Alpha, Add to This Project and Leave Out. Add to This Project makes the open project the run's own.
+  Nothing else moves a run to another project. Three of a kind are listed, and the rest are folded.
+  A project is named with its file where the two differ, or where another here has the same name. Open is
+  not offered where the file is gone, holds another project now or is on a drive that is not connected,
+  and the line says which. A save over a file that something waits for says so before it is done.
+- **A run made with no project open** is on the landing page, and goes to the project that is opened or
+  made there next in that window.
+- **The list cannot be kept** where the browser's storage is full, and is made again where it was
+  damaged. Both are said above it. Windows write it under one lock, so none loses another's change.
+- **A folder that is not finished** 20 s after the run ended is added as it is, and the line says so. The
+  run is added again once the folder is finished, within a day. It is in its project meanwhile, so no
+  other one is offered it. The line drops that promise when the control service is gone.
+- **While a run is live** nothing of the project asks a question or opens a box over Stop and Abort. Such
+  an act is held, with the reason: New Test, Remove Test, a deletion that asks, the project's forms, and
+  opening another project over unsaved changes.
+- **Long time histories** stay in the run folder. They are listed under the run with their length and
+  size, and Bring In puts them all into the project.
+
+`app/projectTests.svelte.ts` holds all of this, and `acquire/runInProject.svelte.ts` tells it that a
+run has ended. The control service says that a run ended a moment before it has written the last of the
+folder, so the shell waits for the folder to be finished before it adds the run. Each page holds a lock of
+the browser's (`navigator.locks`) while it is open, by which another page knows that it is gone, and one
+that names the project it has open.
 
 ## What is not a pane
 

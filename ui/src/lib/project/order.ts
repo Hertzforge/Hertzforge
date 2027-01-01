@@ -34,7 +34,7 @@ export function treeOrder(listed: Listed[], links: ProjectSummary['links'] | und
 		if (home) follows.set(home, [...(follows.get(home) ?? []), m]);
 	}
 	for (const group of groups) {
-		const members = group.members
+		const members = [...new Set(group.members)]
 			.map((name) => byName.get(name))
 			.filter((m): m is { o: Listed; i: number } => !!m && !placed.has(m.o.name))
 			.sort(byKind);

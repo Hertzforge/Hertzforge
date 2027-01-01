@@ -200,7 +200,7 @@ try {
 			page = await ctx.newPage();
 			page.setDefaultTimeout(10_000);
 			page.on('pageerror', (e) => wrong.push(`${id}: ${e}`));
-			await page.goto(`http://127.0.0.1:${shellPort}/?mock=1&theme=dark`);
+			await page.goto(`http://127.0.0.1:${shellPort}/?mock=1&theme=dark#acquire`); // an address with a package: no landing page first
 			await page.locator('[data-testid="station-unnamed"]').first().click({ timeout: 60_000 }); // the dev server's first build
 			const [store, screen, file] = TYPES[id];
 			const status = { ...golden(file), state: LIVE[id] ?? 'running', end: null };

@@ -46,6 +46,7 @@ const STORED: Record<string, string[]> = {
 	'The layout of a run screen, its dock with it, by test type and setup.': ['hertzforge.screen.v2:*:*', 'hertzforge.screen.v2:*:*last', 'hertzforge.screen.page:*', 'hertzforge.display.v1:*:*', 'hertzforge.display.v1:*:*last', 'hertzforge.display.mimo.page'],
 	'What a person prefers.': ['hertzforge.units', 'hertzforge.show.prefs', 'hertzforge.setupHelp', 'hertzforge.specify.shown', 'hertzforge.updates.onLaunch', 'hertzforge.channelColumns', 'hertzforge.channelsFrom', 'hertzforge.plot.scales', 'hertzforge.shape3d.dofLabels', 'hertzforge.shape3d.nodeNumbers', 'sds.theme'],
 	'Who and what was here last.': ['hertzforge.station.person', 'hertzforge.runlog.initials', 'hertzforge.projects.recent', 'hertzforge.page_session', 'hertzforge.page_session_left', 'hertzforge.lastAppliedTable', 'hertzforge.lastHardware', 'hertzforge.acquire.lease', 'hertzforge.acquire.models.recent.v1', 'hertzforge.acquire.series.path.v1'],
+	'The tests of a project: which one each test type is on, the setups saved in it, the runs and setups that wait for their project, and where the last runs went.': ['hertzforge.tests.places.v1', 'hertzforge.tests.saved.v1', 'hertzforge.runs.waiting.v1', 'hertzforge.setups.waiting.v1', 'hertzforge.runs.went.v2'],
 	'What a person typed, by test type.': [
 		'hertzforge.acquire.setup.v1', 'hertzforge.acquire.setup.base.v1', 'hertzforge.acquire.setup.held-table.v1', 'hertzforge.acquire.seedControls.v1', 'hertzforge.acquire.seedTable.v1',
 		'hertzforge.acquire.typedNumbers.v1', 'hertzforge.acquire.*.setup.origin.v1', 'hertzforge.acquire.series.plan.v1', 'hertzforge.acquire.calibrate.setup.v1', 'hertzforge.acquire.calibrate.sensor.setup.v1',
@@ -56,7 +57,9 @@ const STORED: Record<string, string[]> = {
 
 /** Names of the same form that the browser's storage does not hold. */
 const NOT_STORED: Record<string, string> = {
-	'hertzforge.acquire': 'The database of reference files.'
+	'hertzforge.acquire': 'The database of reference files.',
+	'hertzforge.page.': 'The lock an open page holds, by which another sees that it is open.',
+	'hertzforge.list.*': 'The lock a window has as it writes a list that all of them share.'
 };
 
 /** Files with a button of one bare word, and why. */

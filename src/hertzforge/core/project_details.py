@@ -19,11 +19,25 @@ FIELDS: dict[str, str] = {
     'article': 'test article', 'part_number': 'part number', 'serial_number': 'serial number',
     'operator': 'operator', 'notes': 'notes'}
 
+#: the key a project's id is kept under beside its details, of which it is none
+ID = 'id'
+
 #: what is said after a fact the project gives and the run's record does not
 BY_PROJECT = '(from the project\'s details; the run record does not say)'
 
 #: the details of the project whose report or record is being read (`reading`)
 _READ: ContextVar[Mapping[str, Any] | None] = ContextVar('project_details_read', default=None)
+
+
+def id_in(details: Mapping[str, Any] | None) -> str | None:
+    """The id kept with the `details` of a file, None where there is none."""
+    held = (details or {}).get(ID)
+    return held if isinstance(held, str) and held else None
+
+
+def kept(project: Any) -> dict[str, Any]:
+    """The details of a project as its file keeps them, with its id where it has one."""
+    return {**project.details, **({ID: project.identity} if project.identity else {})}
 
 
 def checked(given: Mapping[str, Any]) -> dict[str, str]:

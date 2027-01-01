@@ -102,7 +102,8 @@ async function opened(url, width, theme) {
 	await page.addInitScript((file) => {
 		globalThis.__TAURI__ = { dialog: { open: async () => file, ask: async () => true, save: async () => null } };
 	}, PROJECT);
-	await page.goto(`${url}&theme=${theme}`);
+	// the address names a package, so the page opens there and not on the landing page
+	await page.goto(`${url}&theme=${theme}#signals`);
 	await tid(page, 'station-unnamed').click({ timeout: 60_000 }); // the dev server's first build
 	return page;
 }
