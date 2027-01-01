@@ -34,6 +34,9 @@ import type {
 	ShockTrip
 } from '../shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { windowOf } from './history';
+import { checkSpec, specFactor } from './pulseSpec';
+import { liveViews, pickInputs, pulseReview } from './pulseLive';
 import { checksLogText, mockChecks, withChecks } from './prerun';
 
 /** What the shock mock needs of the control service around it. */
@@ -65,6 +68,9 @@ const TICK_MS = 50;
 const LIVE_MS = 200;
 const SYSID_S = 2;
 const FIRE_S = 0.3;
+const QUANTITIES: ShockQuantity[] = ['pulse', 'velocity', 'displacement', 'srs', 'spectrum', 'identification', 'frf', 'coherence', 'time', 'spectrogram', 'law', 'readings', 'pulses'];
+/** Drawn from the samples as they come. */
+const LIVE_QUANTITIES: ShockQuantity[] = ['time', 'spectrogram'];
 
 function refuse(code: 'refused' | 'bad_request', reason: RefusalReason | 'not_yet' | 'wrong_mode' | 'drive_ceiling', message: string, detail?: Record<string, unknown>): never {
 	throw new MockError(code, message, reason as RefusalReason, detail);
@@ -377,9 +383,15 @@ function spectrumView(p: ShockPulse, scale: number, ratio: number): SpectrumView
 // ---------------------------------------------------------------------------------------------
 // The run
 
+/** The configuration as it is run: the pulse's peak times its scale. */
+const asRun = (c: ShockConfig): ShockConfig => ({ ...c, pulse: { ...c.pulse, amplitude_g: c.pulse.amplitude_g * specFactor(c.pulse.scale) } });
+
 interface Run {
 	id: string;
+	/** As it is run (`asRun`); `sent` is as it was configured. */
 	config: ShockConfig;
+	sent: ShockConfig;
+	aboveSpecConfirmed: boolean;
 	derived: ShockDerived;
 	views: View[];
 	state: ShockRunState;
@@ -410,6 +422,7 @@ interface Run {
 	/** The pulse in flight: where it came from and the drive-limit scale applied. */
 	pending: { origin: ShockPulseRow['origin']; limitScale: number } | null;
 	identification: ShockState['identification'];
+	review: ShockState['review'] | null;
 	prediction: ShockState['prediction'];
 	feasibility: ShockState['feasibility'];
 	end: ShockEnd | null;
@@ -464,6 +477,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 				clock: null,
 				mode: null,
 				levels_db: null,
+				spec_scale_db: null,
 				level_db: null,
 				rung: null,
 				pulses: { fired: 0, passed: 0, at_level: 0, of_level: 0 },
@@ -490,6 +504,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			clock: started ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			spec_scale_db: r.derived.scale?.db ?? null,
 			level_db: r.levelDb,
 			rung: r.levels.findIndex((l) => Math.abs(l - r.levelDb) < 1e-9) >= 0 ? r.levels.findIndex((l) => Math.abs(l - r.levelDb) < 1e-9) : null,
 			pulses: { fired: r.rows.length, passed: r.rows.filter((x) => x.passed).length, at_level: r.firedAtLevel, of_level: r.pulsesPer[r.rung] ?? 1 },
@@ -502,6 +517,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, misses: 0 },
 			feasibility: r.feasibility,
 			end: r.end,
+			...(r.review ? { review: r.review } : {}),
 			...(r.record ? { record: { ...r.record } } : {})
 		};
 	}
@@ -532,7 +548,8 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 
 	// ---- checking a configuration ---------------------------------------------------------------
 
-	function check(config: ShockConfig): { errors: ShockReportItem[]; warnings: ShockReportItem[]; derived: ShockDerived | null; views: View[] } {
+	function check(sent: ShockConfig): { errors: ShockReportItem[]; warnings: ShockReportItem[]; derived: ShockDerived | null; views: View[] } {
+		const config = asRun(sent);
 		const errors: ShockReportItem[] = [];
 		const warnings: ShockReportItem[] = [];
 		const item = (reason: ShockReportItem['reason'], message: string, field: string): ShockReportItem => ({ reason, message, field });
@@ -542,7 +559,9 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		const s = config.schedule;
 		if (!s.levels_db.length) errors.push(item('levels_empty', 'The schedule has no levels.', 'config.schedule.levels_db'));
 		for (let i = 1; i < s.levels_db.length; i++) if (s.levels_db[i] < s.levels_db[i - 1]) errors.push(item('levels_not_ascending', 'Levels rise, or stay level, from one to the next.', `config.schedule.levels_db[${i}]`));
-		if (s.levels_db.length && Math.abs(s.levels_db[s.levels_db.length - 1]) > 1e-9) errors.push(item('out_of_range', 'The last level is full level, 0 dB.', `config.schedule.levels_db[${s.levels_db.length - 1}]`));
+		const spec = checkSpec({ peak_g: sent.pulse.amplitude_g, of: 'g peak', scale: sent.pulse.scale, levels_db: s.levels_db, at: 'pulse.scale.value' });
+		errors.push(...spec.errors);
+		warnings.push(...spec.warnings);
 		if (s.pulses.length !== 1 && s.pulses.length !== s.levels_db.length) errors.push(item('pulses_length_mismatch', 'Give one pulse count for every level, or one per level.', 'config.schedule.pulses'));
 		const lim = config.limits;
 		if (!(lim.drive_vpk_ceiling > 0 && lim.drive_vpk_ceiling <= 10)) errors.push(item('out_of_range', 'The drive ceiling is above 0 and at most 10 V pk.', 'config.limits.drive_vpk_ceiling'));
@@ -578,6 +597,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		const total = T * (1 + comp.pre_frac + (comp.symmetric ? comp.pre_frac : comp.post_frac)) * 1.5;
 		const len = 2 ** Math.ceil(Math.log2(Math.max(256, total * fs)));
 		const derived: ShockDerived = {
+			...spec.derived,
 			grid: { fs_hz: fs, record_len: len, actual: false },
 			reference: { peak_g: facts.peak_g, velocity_change_ips: facts.velocity_change_ips, displacement_pk_pk_in: facts.displacement_pk_pk_in, main_start: facts.main_start, main_len: facts.main_len },
 			quiet_window: qw,
@@ -602,7 +622,9 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		const startDb = config.schedule.mode === 'manual' ? (config.schedule.start_db ?? levels[0]) : levels[0];
 		return {
 			id: `s-${String(++runCount).padStart(4, '0')}`,
-			config: structuredClone(config),
+			config: structuredClone(asRun(config)),
+			sent: structuredClone(config),
+			aboveSpecConfirmed: false,
 			derived,
 			views,
 			state: 'configured',
@@ -629,6 +651,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			stopBy: undefined,
 			pending: null,
 			identification: null,
+			review: null,
 			prediction: null,
 			feasibility: null,
 			end: null,
@@ -656,6 +679,10 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 				return;
 			}
 			host.broadcast('shock.live', liveOf(run) as unknown as Record<string, unknown>);
+			for (const [conn, sub] of subs) {
+				const moves = run.phase === 'sysid' || (run.state !== 'armed' && sub.plots.some((p) => LIVE_QUANTITIES.includes(p.quantity)));
+				if (moves) conn.emit('shock.data', dataFor(run, sub.plots) as unknown as Record<string, unknown>);
+			}
 		}, LIVE_MS);
 	}
 
@@ -672,7 +699,13 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		if (streams === 'off') addLog('record', "the run's streams are not recorded: switched off in the setup");
 	}
 
-	function arm(r: Run, ack: string | undefined) {
+	function arm(r: Run, ack: string | undefined, confirmed = false) {
+		if (confirmed && r.derived.above_spec && !r.aboveSpecConfirmed) {
+			r.aboveSpecConfirmed = true;
+			addLog('note', `confirmed: ${r.derived.above_spec.message}`);
+		}
+		const above = r.derived.above_spec;
+		if (above && !r.aboveSpecConfirmed) refuse('refused', 'above_spec_unconfirmed', `${above.message} Confirm it to arm.`, { above_spec: above });
 		if (r.config.feasibility && host.feasibilityExceeds && !ack) {
 			r.feasibility = { verdict: 'exceeded', message: "The pulse's displacement exceeds the shaker's stroke." };
 			setPhase(r, 'blocked', 'feasibility_blocked');
@@ -691,14 +724,28 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 	function start(r: Run) {
 		setPhase(r, 'running', 'sysid');
 		const id = r.config.identification ?? {};
-		addLog('state', `identification at ${id.drive_vrms ?? 0.05} V rms for ${id.duration_s ?? 4} s`);
+		addLog('state', `identification at ${id.drive_vrms ? `${id.drive_vrms} V rms` : `${id.level_db ?? -12} dB against the pulse`} for ${id.duration_s ?? 4} s`);
 		if (r.timer) clearInterval(r.timer);
 		r.timer = setInterval(() => tick(r), TICK_MS);
 	}
 
+	/** The peak each limited channel is held to. */
+	function limitsOf(r: Run): Map<number, number> {
+		const limits = new Map((r.config.limits.monitors ?? []).map((m) => [m.channel, m.peak_ceiling]));
+		const control = host.rows().find((x) => x.enabled && x.role === 'control');
+		if (control && r.config.limits.peak_accel_g) limits.set(control.index, Math.min(r.config.limits.peak_accel_g, limits.get(control.index) ?? Infinity));
+		return limits;
+	}
+
+	/** The identification as drawn: building while it plays, its own once it is done. */
+	function identified(r: Run): SpectrumView[] {
+		if (!r.identification && !(r.phase === 'sysid' && r.phaseT > SYSID_S / 4)) return [];
+		return identificationViews(r.config.control?.band_hz ?? [5, 5000], 0.97, r.config.control?.coherence_floor ?? 0.9);
+	}
+
 	function finishIdentification(r: Run) {
 		const id = r.config.identification ?? {};
-		const vrms = id.drive_vrms ?? 0.05;
+		const vrms = id.drive_vrms ?? round((0.02 * r.config.pulse.amplitude_g * 10 ** ((id.level_db ?? -12) / 20)) / 4.2, 4);
 		const min = id.min_mean_coherence ?? 0.8;
 		r.identification = { drive_vrms: vrms, drive_vpk: round(vrms * 4.2, 3), coherence_mean: 0.994, min_mean_coherence: min, passed: true };
 		const fullVpk = round(0.02 * r.config.pulse.amplitude_g, 3);
@@ -711,6 +758,10 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			displacement_pk_pk_in: r.derived.reference.displacement_pk_pk_in
 		};
 		addLog('gate', 'identification done: mean coherence 0.994 in the band');
+		const level_db = Math.max(...r.levels);
+		const scale = 10 ** (level_db / 20);
+		r.review = pulseReview(host.rows(), { level_db, peak: r.config.pulse.amplitude_g * scale, vpk: fullVpk * scale, ceiling: r.config.limits.drive_vpk_ceiling }, limitsOf(r));
+		addLog('note', `identification review: ${r.review.summary}`);
 		const checks = mockChecks('shock');
 		r.feasibility = withChecks(r.feasibility, checks);
 		addLog('feasibility', checksLogText(checks));
@@ -959,7 +1010,8 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 		};
 	}
 
-	function plotViews(r: Run, q: ShockQuantity): View[] {
+	function plotViews(r: Run, pl: ShockSubscribePlot): View[] {
+		const q = pl.quantity;
 		const p = r.config.pulse;
 		const fs = r.derived.grid.fs_hz;
 		const scale = 10 ** (r.levelDb / 20);
@@ -978,7 +1030,17 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			case 'spectrum':
 				return [spectrumView(p, scale, r.rows.at(-1)?.peak_ratio ?? 1)];
 			case 'identification':
-				return r.identification ? identificationViews(r.config.control?.band_hz ?? [5, 5000], 0.97, r.config.control?.coherence_floor ?? 0.9) : [];
+				return identified(r);
+			case 'frf':
+				return identified(r).slice(0, 1);
+			case 'coherence':
+				return identified(r).slice(2);
+			case 'time':
+			case 'spectrogram': {
+				if (r.state === 'configured' || r.state === 'armed') return [];
+				const peak = p.amplitude_g * (r.phase === 'sysid' ? 0.25 : r.phase === 'firing' ? scale : 0.005);
+				return liveViews(r, q, pickInputs(host.rows(), pl.channels, [...limitsOf(r).keys()]), r.t, peak, pl, r.config.control?.band_hz ?? [5, 5000]);
+			}
 			case 'law':
 				return [lawReading(r)];
 			case 'readings':
@@ -989,7 +1051,12 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 	}
 
 	function dataFor(r: Run, plots: ShockSubscribePlot[]) {
-		return { ...liveOf(r), plots: plots.map((pl) => ({ id: pl.id, quantity: pl.quantity, views: plotViews(r, pl.quantity) })) };
+		return { ...liveOf(r), plots: plots.map((pl) => ({
+				id: pl.id,
+				quantity: pl.quantity,
+				...(LIVE_QUANTITIES.includes(pl.quantity) ? { channels: pickInputs(host.rows(), pl.channels, [...limitsOf(r).keys()]).map((x) => x.index) } : {}),
+				views: plotViews(r, pl)
+			})) };
 	}
 
 	function publishData(r: Run) {
@@ -1074,10 +1141,11 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 				stateChanged(true);
 				return { state: stateOf(run), derived: checked.derived, warnings: checked.warnings };
 			},
-			'shock.config': () => (run ? { run_id: run.id, config: run.config, derived: run.derived, views: [pulseView(run.config.pulse, run.derived.grid.fs_hz, run.config.standard, 1), ...kinematicViews(run.config.pulse, run.derived.grid.fs_hz, 1)] } : { run_id: null, config: null, derived: null, views: [] }),
+			'shock.config': () => (run ? { run_id: run.id, config: run.sent, derived: run.derived, views: [pulseView(run.config.pulse, run.derived.grid.fs_hz, run.config.standard, 1), ...kinematicViews(run.config.pulse, run.derived.grid.fs_hz, 1)] } : { run_id: null, config: null, derived: null, views: [] }),
 			'shock.preview': (params) => {
 				if (!isObject(params.pulse)) refuse('bad_request', 'bad_params', 'A preview needs a pulse.', { param: 'pulse' });
-				const p = params.pulse as unknown as ShockPulse;
+				const sent = params.pulse as unknown as ShockPulse;
+				const p = { ...sent, amplitude_g: sent.amplitude_g * specFactor(sent.scale) };
 				if (!(p.amplitude_g > 0) || !(p.duration_ms > 0)) refuse('bad_request', 'bad_params', 'The pulse needs an amplitude and a duration above 0.', { param: 'pulse.amplitude_g' });
 				const fs = typeof params.fs_hz === 'number' ? params.fs_hz : 51200;
 				const standard = (isObject(params.standard) ? params.standard : undefined) as ShockStandard | undefined;
@@ -1093,7 +1161,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 				if (r.state === 'finished') refuse('refused', 'run_finished', 'This run has finished; reset or configure again to run.', { outcome: r.end?.outcome });
 				notWhileLive('arming again');
 				notWhileOther();
-				arm(r, ack as string | undefined);
+				arm(r, ack as string | undefined, params.above_spec_confirmed === true);
 				stateChanged();
 				return stateOf(r);
 			},
@@ -1194,8 +1262,8 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 				host.own(conn);
 				const r = needRun();
 				notWhileLive('resetting');
-				const checked = check(r.config);
-				run = newRun(r.config, checked.derived ?? r.derived, checked.views);
+				const checked = check(r.sent);
+				run = newRun(r.sent, checked.derived ?? r.derived, checked.views);
 				pulseViews.clear();
 				log = [];
 				addLog('state', `reset; configured "${r.config.title}" again`);
@@ -1230,14 +1298,18 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			'shock.subscribe': (params, conn) => {
 				if (params.default === true) {
 					subs.delete(conn);
-					return { default: true, rate_hz: 5, plots: null, quantities: ['pulse', 'velocity', 'displacement', 'srs', 'spectrum', 'identification', 'law', 'readings', 'pulses'] };
+					return { default: true, rate_hz: 5, plots: null, quantities: [...QUANTITIES] };
 				}
 				if (!Array.isArray(params.plots)) refuse('bad_request', 'bad_params', 'A subscription lists its plots, or asks for the default.', { param: 'plots' });
 				const plots = (params.plots as ShockSubscribePlot[]).filter((p) => typeof p.id === 'string');
 				plots.forEach((p, i) => {
-					if (p.points != null && !['pulse', 'velocity', 'displacement'].includes(p.quantity)) {
-						refuse('bad_request', 'bad_params', '"points" applies to the pulse, velocity and displacement plots', { param: `plots[${i}].points` });
+					if (p.points != null && !['pulse', 'velocity', 'displacement', 'time'].includes(p.quantity)) {
+						refuse('bad_request', 'bad_params', '"points" applies to the pulse, velocity, displacement and time plots', { param: `plots[${i}].points` });
 					}
+					if (p.channels != null && !LIVE_QUANTITIES.includes(p.quantity)) {
+						refuse('bad_request', 'bad_params', '"channels" applies to time and spectrogram plots only', { param: `plots[${i}].channels` });
+					}
+					Object.assign(p, windowOf(p.quantity, p.window_s, (m) => refuse('bad_request', 'bad_params', m, { param: `plots[${i}].window_s` })));
 				});
 				const rate = typeof params.rate_hz === 'number' ? params.rate_hz : 2;
 				subs.set(conn, { rate, plots });
@@ -1247,7 +1319,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 						if (subs.has(conn) && run === r) conn.emit('shock.data', dataFor(r, plots) as unknown as Record<string, unknown>);
 					}, 30);
 				}
-				return { default: false, rate_hz: rate, plots, quantities: ['pulse', 'velocity', 'displacement', 'srs', 'spectrum', 'identification', 'law', 'readings', 'pulses'] };
+				return { default: false, rate_hz: rate, plots, quantities: [...QUANTITIES] };
 			}
 		}
 	};

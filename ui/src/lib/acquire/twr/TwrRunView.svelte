@@ -47,6 +47,7 @@
 		switch (p.plot.quantity) {
 			case 'response':
 				return 'The response is drawn once a play has been judged.';
+			case 'control_error':
 			case 'error':
 				return 'The error is drawn once a play has been judged.';
 			case 'target':

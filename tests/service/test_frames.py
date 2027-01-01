@@ -131,8 +131,8 @@ def test_random_data_carries_each_plot_with_its_own_views():
     message = frames.decode((GOLDEN / 'event_random_data.bin').read_bytes())
     data = message['data']
     assert 'views' not in data
-    assert [p['id'] for p in data['plots']] == ['ctl', 'lim', 't1']
-    ctl, lim, t1 = data['plots']
+    assert [p['id'] for p in data['plots']] == ['ctl', 'lim', 't1', 'frf']
+    ctl, lim, t1, frf = data['plots']
     assert ctl['channels'] is None and len(ctl['views']) == 1
     assert lim['channels'] == [1, 2] and len(lim['views']) == 2
     measured, limit = lim['views'][1]['series']
@@ -142,6 +142,10 @@ def test_random_data_carries_each_plot_with_its_own_views():
     assert np.array_equal(limit['edges'], measured['edges'][1:4])
     series = t1['views'][0]['series'][0]
     assert t1['views'][0]['x']['scale'] == 'linear' and 'shape' not in series
+    # the identified response to the drive, which no channel owns
+    assert frf['channels'] is None and len(frf['views']) == 1
+    response = frf['views'][0]['series'][0]
+    assert response['x'].shape == response['y'].shape
 
 
 def test_header_padding_and_alignment():

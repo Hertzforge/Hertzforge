@@ -17,8 +17,9 @@ pub const MAX_RATE_HZ: f64 = 10.0;
 pub const MAX_PLOTS: usize = 16;
 
 /// The quantities a plot may show.
-pub const QUANTITIES: [&str; 7] = [
+pub const QUANTITIES: [&str; 8] = [
     "control",
+    "control_error",
     "residual",
     "cross",
     "drive",
@@ -165,6 +166,9 @@ pub fn data_json(v: &MimoMixedView, sub: &Subscription, arrays: &mut Arrays) -> 
             let parts = p.parts.as_deref();
             let view = match (p.quantity, v.spectra.as_deref()) {
                 ("control", Some(sp)) => view::control_view(v, sp, &pick, arrays),
+                ("control_error", Some(sp)) => {
+                    view::control_error_view(v, sp, parts, &pick, arrays)
+                }
                 ("residual", Some(sp)) => view::residual_view(v, sp, &pick, arrays),
                 ("cross", Some(sp)) => view::cross_view(v, sp, &pick, arrays),
                 ("drive", Some(sp)) => view::drive_view(v, sp, arrays),

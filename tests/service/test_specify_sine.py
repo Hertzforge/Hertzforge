@@ -155,9 +155,8 @@ def test_two_tables_become_an_issued_sine_and_a_seeded_setup():
     assert sets['test.band_hz'] == [5.0, 500.0] and sets['test.direction'] == 'up'
     # two levels on the way up, a sweep each, and the four at full level
     assert sets['schedule.levels_db'] == [-12, -6, 0]
-    assert (sets['schedule.per_level'], sets['schedule.full_level']) == (
-        {'sweeps': 1}, {'sweeps': 4})
-    assert sets['test.end'] == {'sweeps': 6}
+    assert sets['schedule.holds'] == [{'sweeps': 1}, {'sweeps': 1}, {'sweeps': 4}]
+    assert sets['test.path'] == 'up_down' and 'test.end' not in sets
     assert sets['profile.alarm_db'] == pytest.approx([1.5, 1.5])
     at = {row['freq_hz']: row['value'] for row in sets['profile.rows']}
     assert min(at.values()) >= 0.25 and at[500.0] == pytest.approx(2.825, abs=1e-3)
@@ -198,18 +197,20 @@ def test_what_a_laboratory_needs_and_nobody_stated_is_a_finding_and_the_draft_ke
     assert 'No alarm and no abort and no frequency tolerance is stated' in str(last(p)['quality'])
     assert 'test_seconds' not in last(p)['quality'][0]
     part = seeds.seed(p, spec, 'sine')
-    assert 'schedule.full_level' not in [each['path'] for each in part['sets']]
+    assert 'schedule.holds' not in [each['path'] for each in part['sets']]
     assert 'Sweeps at full level' in [each['label'] for each in part['not_filled']]
 
 
-def test_a_sweep_one_way_says_the_test_turns_back():
+def test_a_sweep_one_way_runs_every_sweep_that_way():
     p = service()
     profile, _ = to_profile(p)
     spec, _ = made_by(p, 'sweep_sine', source=profile, rate='1 oct/min', direction='down',
                       sweeps=3, alarm_db=1.0, abort_db=2.0, derivation='Record')
     part = seeds.seed(p, spec, 'sine')
-    assert {each['path']: each['value'] for each in part['sets']}['test.direction'] == 'down'
-    assert [each['label'] for each in part['not_filled']] == ['Direction']
+    sets = {each['path']: each['value'] for each in part['sets']}
+    assert (sets['test.direction'], sets['test.path']) == ('down', 'every_down')
+    assert sets['schedule.holds'][-1] == {'sweeps': 3}
+    assert part['not_filled'] == []
 
 
 # ---- each step -------------------------------------------------------------------------------

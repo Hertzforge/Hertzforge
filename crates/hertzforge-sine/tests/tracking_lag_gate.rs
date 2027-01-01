@@ -11,11 +11,15 @@
 //! The two rows that matter are the two configurations the chassis actually ran:
 //! the wire probe's (60-500 Hz, `FixedHz(10)`, 60 oct/min) must REFUSE, and the
 //! gate sections' (proportional corner, 1-4 oct/min) must pass untouched.
+//!
+//! Before that gate the service widens the filter to suit the sweep (`suit_tracking`), so it
+//! only ever warns or refuses of a sweep the widest filter there is cannot follow.
 
 use hertzforge_dsp::sweep::SweepRate;
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_sine::service::config::{
-    assess_tracking_lag, TrackingLagVerdict, TRACKING_LAG_ADVISORY_RATIO, TRACKING_LAG_REFUSE_RATIO,
+    assess_tracking_lag, suit_tracking, TrackingLagVerdict, TRACKING_LAG_ADVISORY_RATIO,
+    TRACKING_LAG_REFUSE_RATIO,
 };
 
 /// The chassis rate and the lag the sysID cross-correlation measured there.
@@ -234,12 +238,11 @@ fn a_linear_law_is_judged_at_the_band_bottom() {
 // The gate is WIRED, not merely present.
 // ---------------------------------------------------------------------------
 
-/// The check reaches an actual `arm()`. Uses the SimBackend's own 4-frame
-/// lookahead as the estimate, with a config hostile enough that even 4 frames
-/// of lag beats a narrow corner - which is the point: this row proves the wiring,
-/// the rows above prove the arithmetic.
+/// The widening and the check both reach an actual `arm()`, on the SimBackend's own
+/// 4-frame lookahead as the estimate: a narrow corner that even 4 frames of lag beats is
+/// widened, said in the log, and armed; a sweep past the widest filter is still refused.
 #[test]
-fn arm_refuses_a_configuration_the_check_rejects() {
+fn arm_suits_the_filter_to_the_sweep_and_refuses_only_what_none_can_follow() {
     use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
     use hertzforge_hal_sim::SimConfig;
     use hertzforge_sine::profile::{ProfileRow, SineProfile};
@@ -268,12 +271,12 @@ fn arm_refuses_a_configuration_the_check_rejects() {
     // 4 frames at 16384 Hz is 0.244 ms. To beat a corner by more than half at
     // 500 Hz that needs a very fast sweep and a very narrow corner - 3000
     // oct/min against a 0.02 Hz corner. Absurd as a test, which is fine: the
-    // question here is whether arm() consults the check at all.
-    let cfg = SineTestConfig {
-        profile,
+    // question here is whether arm() suits the filter at all.
+    let cfg = |oct_per_min: f64| SineTestConfig {
+        profile: profile.clone(),
         mode: SineMode::Sweep(BidirSweepConfig {
             band: (60.0, 500.0),
-            rate: hertzforge_dsp::sweep::SweepRate::LogOctPerMin(3000.0),
+            rate: hertzforge_dsp::sweep::SweepRate::LogOctPerMin(oct_per_min),
             start_hz: 60.0,
             initial_direction: SweepDirection::Up,
             target: SweepTarget::Sweeps(1),
@@ -314,6 +317,7 @@ fn arm_refuses_a_configuration_the_check_rejects() {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     };
 
     let sim = SimConfig::new()
@@ -324,18 +328,33 @@ fn arm_refuses_a_configuration_the_check_rejects() {
         .shared_clock(true)
         .max_output_channels(2)
         .seed(1);
-    let mut svc = SineService::new(
-        cfg,
-        table,
-        Box::new(sim.build()),
-        hertzforge_module_abi::StationClass::HertzforgeSim,
-        1,
-        None,
-    )
-    .expect("the config is otherwise valid - the gate lives at arm, not at new");
+    let service = |oct_per_min: f64| {
+        let mut svc = SineService::new(
+            cfg(oct_per_min),
+            table.clone(),
+            Box::new(sim.clone().build()),
+            hertzforge_module_abi::StationClass::HertzforgeSim,
+            1,
+            None,
+        )
+        .expect("the config is otherwise valid - the gate lives at arm, not at new");
+        svc.assess_feasibility()
+            .expect("no shaker record, so feasibility is not evaluated");
+        svc
+    };
+    let mut svc = service(3000.0);
+    svc.arm().expect("the filter suits itself to the sweep");
+    let BandwidthMode::FixedHz(set) = svc.tracking_bw() else {
+        panic!("a fixed filter stays fixed: {:?}", svc.tracking_bw());
+    };
+    assert!(set > 0.02, "the filter was widened: {set} Hz");
+    let said =
+        svc.log().events().iter().any(|e| {
+            format!("{e:?}").contains(&format!("the tracking filter set itself to {set} Hz"))
+        });
+    assert!(said, "{:?}", svc.log().events());
 
-    svc.assess_feasibility()
-        .expect("no shaker record, so feasibility is not evaluated");
+    let mut svc = service(3.0e5);
     let err = svc.arm().expect_err("arm must refuse");
     let text = format!("{err}");
     println!("  arm refused with: {text}");
@@ -371,4 +390,69 @@ fn a_linear_sweep_that_crosses_zero_inside_one_lag_is_refused() {
         4096.0,
     );
     assert!(!slow.is_refusal() && slow.ratio() < TRACKING_LAG_ADVISORY_RATIO);
+}
+
+/// A filter the sweep outruns is widened until the sweep passes, no further than it needs
+/// and never narrowed; one that follows already is left alone.
+#[test]
+fn the_filter_widens_to_suit_the_sweep() {
+    let suit = |rate, bw| suit_tracking(PROBE_BAND, rate, bw, MEASURED_LAG, FS);
+    let verdict = |rate, bw| assess_tracking_lag(PROBE_BAND, rate, bw, MEASURED_LAG, FS);
+    for rate in [
+        SweepRate::LogOctPerMin(60.0),
+        SweepRate::LogOctPerMin(-60.0),
+        SweepRate::LinearHzPerSec(100.0),
+    ] {
+        for bw in [
+            BandwidthMode::FixedHz(10.0),
+            BandwidthMode::FixedHz(0.01),
+            BandwidthMode::Proportional {
+                pct: 1.0,
+                max_hz: 2.0,
+            },
+        ] {
+            let set = suit(rate, bw);
+            let v = verdict(rate, set);
+            println!("  {rate:?} {bw:?} -> {set:?} ratio {:.3}", v.ratio());
+            assert!(matches!(v, TrackingLagVerdict::Ok { .. }), "{set:?}: {v:?}");
+            assert!(
+                v.ratio() > 0.9 * TRACKING_LAG_ADVISORY_RATIO,
+                "no wider than it needs: {set:?}, ratio {:.3}",
+                v.ratio()
+            );
+        }
+    }
+    let usual = BandwidthMode::Proportional {
+        pct: 10.0,
+        max_hz: 100.0,
+    };
+    assert_eq!(suit(SweepRate::LogOctPerMin(1.0), usual), usual);
+
+    // Too fast for any filter: half the frequency is the widest there is, and the check still
+    // refuses, asking for a slower sweep and not for a wider filter.
+    let v = verdict(
+        SweepRate::LogOctPerMin(1000.0),
+        suit(SweepRate::LogOctPerMin(1000.0), usual),
+    );
+    assert!(v.is_refusal(), "{v:?}");
+    let text = v.message().unwrap();
+    assert!(
+        text.contains("slow the sweep") && !text.contains("widen"),
+        "{text}"
+    );
+    // No delay, no band, nothing to suit.
+    assert_eq!(
+        suit_tracking(PROBE_BAND, SweepRate::LogOctPerMin(60.0), usual, 0, FS),
+        usual
+    );
+    assert_eq!(
+        suit_tracking(
+            (f64::NAN, 500.0),
+            SweepRate::LogOctPerMin(60.0),
+            usual,
+            9,
+            FS
+        ),
+        usual
+    );
 }

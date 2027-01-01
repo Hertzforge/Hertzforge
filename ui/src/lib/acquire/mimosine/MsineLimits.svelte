@@ -98,7 +98,7 @@
 				<div class="aq-group">
 					<h3>The Shaker on Drive {s.drive}</h3>
 					<label for="msine-shaker-{i}" class="lbl">Shaker record (JSON)</label>
-					<textarea id="msine-shaker-{i}" class="field mono" rows="3" bind:value={s.shaker_text} disabled={locked}></textarea>
+					<textarea id="msine-shaker-{i}" class="field mono" rows="8" bind:value={s.shaker_text} disabled={locked}></textarea>
 					<div class="aq-fields">
 						{#each MASSES as [k, label] (k)}
 							<NumberField id="msine-mass-{i}-{k}" label={label} unit="lb" step={1} min={0} bind:value={s.moving_mass_lb[k]} disabled={locked} />

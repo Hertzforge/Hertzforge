@@ -21,7 +21,7 @@
 //! seconds since 1970.
 
 use hertzforge_hal::{AcquisitionConfig, Backend, InputRead};
-use hertzforge_hal_dt9837::{enumerate, DriverChoice, Dt9837Backend, DtConfig, PRODUCT};
+use hertzforge_hal_dt9837::{enumerate, DriverChoice, Dt9837Backend, DtConfig, Multirate, PRODUCT};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -44,7 +44,12 @@ fn told(why: String) -> String {
 }
 
 /// Start the armed run and play the tone for `seconds`.
-fn play(b: &mut Dt9837Backend, level: f64, seconds: f64, started: &str) -> Result<(), String> {
+fn play(
+    b: &mut Multirate<Dt9837Backend>,
+    level: f64,
+    seconds: f64,
+    started: &str,
+) -> Result<(), String> {
     b.start().map_err(|e| format!("start: {e}"))?;
     event(started);
     let rate = b.caps().sample_rate_hz;
@@ -98,13 +103,17 @@ fn run(
         .as_mut()
         .ok_or("no output in the plan")?
         .ceiling_v = CEILING_V;
-    let mut b = Dt9837Backend::new(choice, cfg, AcquisitionConfig::new(asked_hz, BLOCK));
+    let mut b = Multirate::built(
+        &AcquisitionConfig::new(asked_hz, ((asked_hz / 50.0) as usize).clamp(16, BLOCK)),
+        true,
+        |acq| Dt9837Backend::new(choice, cfg, acq),
+    );
     event("opening");
     b.open().map_err(|e| format!("open: {e}"))?;
     let rate = b.caps().sample_rate_hz;
     println!(
         "  rate {rate:.3} Hz, output lead {} frames",
-        b.output_lead_frames()
+        b.inner().output_lead_frames() / b.multiple()
     );
     b.arm().map_err(|e| format!("arm: {e}"))?;
     let level = if mode == "silent" { 0.0 } else { TONE_V };
@@ -158,9 +167,9 @@ fn main() {
                 }
             },
             "--rate" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
-                Some(r) if (10_000.0..=52_734.0).contains(&r) => rate = r,
+                Some(r) if (1_000.0..=52_734.0).contains(&r) => rate = r,
                 _ => {
-                    eprintln!("--rate needs a number from 10000 to 52734");
+                    eprintln!("--rate needs a number from 1000 to 52734");
                     std::process::exit(2);
                 }
             },

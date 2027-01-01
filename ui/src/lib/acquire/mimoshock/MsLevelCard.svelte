@@ -12,6 +12,7 @@
 	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { clock, db } from '../words';
 	import { abortLineOf, driveNeeds, endWords, floorNote, ladderRungs, lastPulseWords, msLevelStatus, msOutcomeTone, MS_OUTCOME_WORDS, rungWord, signedDb, stepNoteWords, VERDICT_WORDS } from './msWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		status: MimoShockState | null;
@@ -22,7 +23,7 @@
 	}
 	let { status, rows, names = NUMBERS, compact = false }: Props = $props();
 
-	const st = $derived(msLevelStatus(status));
+	const st = $derived(withArming(msLevelStatus(status), status?.state));
 	const last = $derived(rows.at(-1) ?? status?.last_pulse ?? null);
 	const lastWords = $derived(lastPulseWords(last));
 	const rungs = $derived(ladderRungs(status?.levels_db ?? null, rows, status?.level_db ?? null));

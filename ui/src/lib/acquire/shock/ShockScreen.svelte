@@ -3,9 +3,9 @@
 	 * The operator's screen for classical shock, on the test screen's frame: Setup in sections with
 	 * its summary beside every one, then Run with its pages of plots and the control dock. The header
 	 * carries the pulses fired and passed, and the time to the next one, beside the run's state and
-	 * level. The review hold after identification brings the page with the identified system
-	 * forward, once per hold.
+	 * level.
 	 */
+	import AboveSpecDialog from '$lib/acquire/AboveSpecDialog.svelte';
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
@@ -38,26 +38,15 @@
 	const now = $derived(shock.now);
 	const channels = $derived(runChannels(shock.rows));
 
-	// The review hold brings the identified system forward, once per hold.
-	let reviewed: string | null = null;
+	// The run comes forward as it starts identifying and as it holds for review, once each; the page
+	// turns with it (`screen/sysid.ts`).
+	let watched: string | null = null;
 	$effect(() => {
 		const s = shock.status;
-		if (s?.state !== 'review' || !s.run_id || reviewed === s.run_id) return;
-		reviewed = s.run_id;
-		untrack(() => {
-			shock.step = 'run';
-			views.bringForward('identification');
-		});
-	});
-
-	// The pulses begin: the test comes forward in place of the identification, once per run, unless the
-	// operator has gone to another page.
-	let begun: string | null = null;
-	$effect(() => {
-		const s = shock.status;
-		if ((s?.phase !== 'waiting' && s?.phase !== 'firing') || !s.run_id || begun === s.run_id) return;
-		begun = s.run_id;
-		untrack(() => views.moveOn('identification', 'pulse'));
+		const at = s?.phase === 'sysid' ? 'sysid' : s?.state === 'review' ? 'review' : null;
+		if (!at || !s?.run_id || watched === `${at}:${s.run_id}`) return;
+		watched = `${at}:${s.run_id}`;
+		untrack(() => (shock.step = 'run'));
 	});
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -132,6 +121,8 @@
 	proceedTitle="Apply the setup and show the run: start identification from there."
 	{abortKeys}
 />
+
+<AboveSpecDialog acq={shock} />
 
 <OverrideDialog
 	acq={shock.acq}

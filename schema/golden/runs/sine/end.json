@@ -10,7 +10,7 @@
     "trip": null
   },
   "at_unix": 1794240060.25,
-  "station_frames": 158636,
+  "station_frames": 119724,
   "summary": {
     "elapsed_s": 5.586564263488846,
     "t_s": 6.70654296875,
@@ -43,12 +43,12 @@
         ],
         "worst": [
           {
-            "hz": 312.527,
+            "hz": 308.221,
             "error_db": -0.28,
             "within": true
           },
           {
-            "hz": 308.221,
+            "hz": 312.527,
             "error_db": -0.28,
             "within": true
           },
@@ -59,7 +59,7 @@
           },
           {
             "hz": 315.797,
-            "error_db": -0.27,
+            "error_db": -0.26,
             "within": true
           },
           {
@@ -83,7 +83,7 @@
         "worst": [
           {
             "hz": 305.03,
-            "error_db": -16.65,
+            "error_db": -16.66,
             "within": true
           },
           {

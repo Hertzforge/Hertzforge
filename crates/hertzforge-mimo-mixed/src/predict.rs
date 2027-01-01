@@ -10,7 +10,7 @@
 //! frequency (stated phases, or zero). Peaks add (theory 4.4); mean squares
 //! add, a tone of peak `A` contributing `A^2 / 2`.
 
-use crate::band::{increment, weights_at};
+use crate::band::{fold_into_reference, increment, resolve_band_law, weights_at, BandResolution};
 use crate::budget::model_drive;
 use crate::config::{MimoMixedConfig, MimoMixedConfigError};
 use crate::mat::{CMat, Z_REGULARIZATION};
@@ -114,6 +114,33 @@ pub fn random_reference(cfg: &MimoMixedConfig) -> Result<HermitianStack, MimoMix
         }
     }
     Ok(g)
+}
+
+/// The drive the floor's law settles on under `model`, full level, before any cap or limit: the
+/// inverse of the floor's reference with every band folded into it at its starting center.
+pub fn floor_drive(
+    cfg: &MimoMixedConfig,
+    model: &MatrixStack,
+) -> Result<HermitianStack, MimoMixedConfigError> {
+    let proj = cfg.projection(0);
+    let now = PartClock::new(&proj)?.tick(0.0).to_vec();
+    let mut g = cfg.reference.sdm.clone();
+    for (i, part, b) in cfg.bands() {
+        let law = resolve_band_law(&cfg.law.bands, part, b)?;
+        if let (BandResolution::Fold, Some(c)) = (law, now[i].freq_hz) {
+            fold_into_reference(&mut g, &b.statement, &b.width, c, cfg.df_hz());
+        }
+    }
+    let band = cfg.reference.band;
+    let mut s = HermitianStack::zeros(g.lines(), cfg.m());
+    for l in band.0..band.1.min(g.lines()).min(model.lines()) {
+        if let Ok(z) = CMat::from_stack(model, l).pinv(Z_REGULARIZATION) {
+            CMat::from_hermitian(&g, l)
+                .congruence(&z)
+                .store_hermitian(&mut s, l);
+        }
+    }
+    Ok(s)
 }
 
 /// How long the run's step holds a random peak before it has fallen by

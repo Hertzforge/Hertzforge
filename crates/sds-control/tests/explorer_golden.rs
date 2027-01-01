@@ -14,6 +14,7 @@ use sds_control::explorer::subscribe::{self, DataContext};
 use sds_control::explorer::view::{
     self, ControlMotion, ExplorerView, Grid, Health, LiveChannel, RecordRef, State, StationRef,
 };
+use sds_control::time_keep::Window;
 use sds_control::{protocol, table};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -170,6 +171,22 @@ fn explorer_a_subscription_refuses_a_key_a_quantity_does_not_take() {
         "plots[0].points",
     );
     refused(
+        json!([{"id": "s", "quantity": "survey", "motion": "stroke"}]),
+        "plots[0].motion",
+    );
+    refused(
+        json!([{"id": "t", "quantity": "time", "motion": "displacement"}]),
+        "plots[0].motion",
+    );
+    refused(
+        json!([{"id": "t", "quantity": "time", "window_s": 61}]),
+        "plots[0].window_s",
+    );
+    refused(
+        json!([{"id": "s", "quantity": "survey", "window_s": 1}]),
+        "plots[0].window_s",
+    );
+    refused(
         json!([{"id": "x", "quantity": "phase"}]),
         "plots[0].quantity",
     );
@@ -177,6 +194,49 @@ fn explorer_a_subscription_refuses_a_key_a_quantity_does_not_take() {
         json!([{"id": "a", "quantity": "time"}, {"id": "a", "quantity": "time"}]),
         "plots[1].id",
     );
+}
+
+/// A dwell at 5 Hz, 0.5 g peak: 2 x 0.5 x 386.0886 / (2 pi 5)^2 = 0.3912 in peak to peak, worked
+/// by hand. The same level one octave up is a quarter of it.
+#[test]
+fn explorer_a_survey_is_shown_in_displacement_as_a_sines_is() {
+    let mut v = running();
+    let survey = [(5.0, 0.5), (10.0, 0.5)];
+    let shown = |v: &view::ExplorerView, motion: Value| {
+        let params = json!({"plots": [{"id": "s", "quantity": "survey", "motion": motion}]});
+        let sub = subscribe::parse(&serde_json::from_value(params).unwrap())
+            .unwrap()
+            .unwrap();
+        let ctx = DataContext {
+            view: v,
+            survey: &survey,
+            spectra: &[],
+            history: None,
+            time: None,
+        };
+        let mut arrays = Arrays::new();
+        let data = subscribe::data_json(&ctx, &sub, &mut arrays);
+        let bytes = codec::encode(&protocol::event("explorer.data", 1, data), &arrays).unwrap();
+        codec::decode(&bytes).unwrap().expanded()["data"]["plots"][0]["views"].clone()
+    };
+    let close = |got: &Value, want: [f64; 2]| {
+        for (k, w) in want.iter().enumerate() {
+            let g = got[0]["series"][0]["y"]["values"][k].as_f64().unwrap();
+            assert!((g - w).abs() < 1e-4 * w, "{g} for {w}");
+        }
+    };
+    let d = shown(&v, json!("displacement"));
+    assert_eq!(d[0]["y"]["label"], json!("Displacement"));
+    assert_eq!(d[0]["y"]["unit"], json!("in pk-pk"));
+    close(&d, [0.391_197, 0.097_799]);
+    let s = shown(&v, json!("velocity"));
+    assert_eq!(s[0]["y"]["unit"], json!("in/s"));
+    close(&s, [6.144_79, 3.072_4]);
+    let a = shown(&v, Value::Null);
+    assert_eq!(a[0]["y"]["unit"], json!("g"));
+    close(&a, [0.5, 0.5]);
+    v.control_unit = "V".into();
+    assert_eq!(shown(&v, json!("displacement")), json!([]));
 }
 
 const BINARY: [&str; 2] = ["event_explorer_live", "event_explorer_data"];
@@ -304,6 +364,10 @@ fn running() -> ExplorerView {
         velocity_ips: Some(0.04916),
         displacement_mil: Some(0.0313),
         settling: false,
+        tone: Some(view::Tone {
+            hz: 25.0,
+            level: 0.1999,
+        }),
     });
     v.peak = Some((250.0, 0.1999));
     v
@@ -393,13 +457,17 @@ fn explorer_the_live_and_data_frames_are_the_golden_bytes() {
             vec![0.00048828125, 0.0009765625, 0.000244140625, 0.0001220703125],
         ),
     ];
-    let time = [0.0, 0.125, 0.1875, 0.125];
+    let last = |_: u64| Window::Every {
+        first: 529_408,
+        samples: vec![0.0, 0.125, 0.1875, 0.125],
+    };
     let v = running();
     let ctx = DataContext {
         view: &v,
         survey: &SURVEY,
         spectra: &spectra,
-        time: Some((529_408, 12_800.0, &time)),
+        history: None,
+        time: Some((12_800.0, &last)),
     };
     let mut arrays = Arrays::new();
     let data = subscribe::data_json(&ctx, &sub, &mut arrays);

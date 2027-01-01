@@ -882,6 +882,41 @@ pub fn spectra_view(p: &PlayRecords, units: &str, arrays: &mut Arrays) -> Option
     ))
 }
 
+/// The Control Error view: `abs(Y)` of the last play over `abs(R)` at its level on the bins the
+/// correction trusts, dB. A TWR is judged over the record, so there are no bounds by frequency.
+pub fn control_error_view(
+    p: &PlayRecords,
+    mask: Option<&MaskFigures>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let s = p.spectra.as_ref()?;
+    let trusted = |f: f64| {
+        mask.is_none_or(|m| {
+            let k = m.freqs_hz.partition_point(|x| *x < f * (1.0 - 1e-9));
+            m.freqs_hz.get(k).is_some_and(|x| *x <= f * (1.0 + 1e-9)) && m.trusted[k] > 0.0
+        })
+    };
+    let error_db = (0..s.freqs_hz.len())
+        .map(|k| match trusted(s.freqs_hz[k]) {
+            true => views::error_of(s.response[k], s.target[k], 20.0),
+            false => f64::NAN,
+        })
+        .collect();
+    Some(views::control_error(
+        arrays,
+        views::ControlError {
+            x: Axis::new("Frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &s.freqs_hz,
+            binned: true,
+            controls: vec![("Control".to_owned(), error_db)],
+            parts: Vec::new(),
+            held: Vec::new(),
+            bounds: Vec::new(),
+        },
+    ))
+}
+
 /// The identification's views: Identification Gain and Identification Phase.
 pub fn frf_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value> {
     let x = Axis::new("Frequency", Some("Hz"), Scale::Log);

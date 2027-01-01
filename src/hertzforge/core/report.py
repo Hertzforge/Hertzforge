@@ -719,13 +719,24 @@ def _concludes(report: Report, record: Any) -> None:
 
 def _verdict_and_standing(record: Any) -> str:
     """What a reader needs of a run before anything else: the controller's verdict, for a test
-    that has one, and how the specification it was set up from stood, where its setup says."""
-    from ..report.run_readings import JUDGED, standing_mark, standing_text
+    that has one, that it was set to go above its test spec, and how the specification it was set
+    up from stood, where its setup says."""
+    from ..report.run_readings import (
+        JUDGED,
+        above_spec_text,
+        spec_scale_text,
+        standing_mark,
+        standing_text,
+    )
 
     out = ''
     if record.test in JUDGED:
         out += (f'\n\n**Verdict of the controller:** {_rec("run_verdict")}. '
                 f'It ended {_rec("outcome")}.')
+    if spec_scale_text(record):
+        out += f'\n\n**Test Spec:** {_rec("run_spec_scale")}'
+    if above_spec_text(record):
+        out += f'\n\n**Above Test Spec:** {_rec("run_above_spec")}.'
     if standing_text(record):
         mark = standing_mark(record)
         out += (f'\n\n**Set up from:** {f"**{mark}.** " if mark else ""}'

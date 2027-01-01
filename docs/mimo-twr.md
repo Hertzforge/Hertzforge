@@ -467,7 +467,9 @@ envelopes, each control's error by play, the drives against their ceilings, the 
 against their bounds, every play's readings in a table that sorts, the identified gains, the identification with the
 prediction, and the law's reported values. The time plots show the last play as measured; the
 service keeps the last eight plays' records (fewer when they are long), and the scope follows the
-play in flight. Pass and miss differ by a mark and a word as well as by
+play in flight. **Control Error**, from **+ Plot**, draws how far each control was from its target on
+the last play, in dB by third-octave band about a flat line: the four controls furthest out, or the
+one picked. A play is judged over its record, so no bounds are drawn by frequency. Pass and miss differ by a mark and a word as well as by
 color.
 
 ## What a Run Saves

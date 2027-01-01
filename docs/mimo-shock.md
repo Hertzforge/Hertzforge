@@ -115,8 +115,9 @@ computation, never a measurement.
 
 ### Schedule and Identification
 
-- **Levels.** The ladder climbs from its first level to full level, 0 dB. The usual ladder is
-  -12, -9, -6, -3, -1.5 and 0 dB: 3 dB steps with a half step before full level.
+- **Levels.** The ladder climbs from its first level to full level, 0 dB. A new setup
+  starts with the Default Levels of the Configure screen, -12, -9, -6, -3 and 0 dB unless you
+  change them. Any rising levels are allowed.
 - **Firing.** Automatic fires each pulse once the time between pulses has passed; Manual waits for
   you to press **Fire**. In both, the ladder alone sets the level.
 - **Pulses a level.** A level below full level moves on at its first passing pulse; a level that
@@ -354,6 +355,11 @@ draws, and the control dock beside them. Its pages to start with:
 - **Identification**: the identified gain from every drive to a control, every control's
   coherence, and the reachable floors.
 - **Law**: the law's named values on its last call.
+
+**Control Error**, from **+ Plot**, draws each control's SRS error in dB about a flat target, with the
+tolerance above and below it (an SRS target). With more than four controls it draws the four furthest
+out; pick a control to see that one. Limit channels here stop a run on their peak and do not shape the
+drives by frequency, so none is drawn.
 
 The dock holds the Run card (the verbs, Fire in the manual mode, and the acknowledgement when the run
 holds for one), the level card (the law, the ladder, the floors before the first pulse, the end),

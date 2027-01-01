@@ -54,6 +54,7 @@
 		switch (p.plot.quantity) {
 			case 'pulse':
 			case 'srs':
+			case 'control_error':
 			case 'drives':
 			case 'verdicts':
 				return 'Drawn once a pulse has fired.';

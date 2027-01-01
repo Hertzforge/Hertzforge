@@ -287,7 +287,14 @@ impl ShockEngine for SimulatedEngine {
             let c = self.cfg()?;
             (
                 c.sysid_duration_s,
-                c.sysid_drive_vrms,
+                c.sysid_drive_vrms.unwrap_or_else(|| {
+                    hertzforge_shock_host::service::identification_target_rms(
+                        c.amplitude_g,
+                        c.sysid_level_db,
+                        c.sysid_band_hz.1,
+                        c.sysid_duration_s,
+                    ) * GAIN_V_PER_G
+                }),
                 c.drive_vpk_ceiling,
                 c.sysid_min_mean_coherence,
                 c.review,

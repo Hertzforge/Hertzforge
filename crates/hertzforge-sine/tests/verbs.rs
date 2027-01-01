@@ -108,6 +108,7 @@ fn cfg(mode: SineMode, table_db: Vec<f64>, rung_s: f64) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 

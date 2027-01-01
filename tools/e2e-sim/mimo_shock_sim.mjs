@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, screenshots, waitFor } from './harness.mjs';
+import { bothTabs, freePort, screenshots, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -124,12 +124,12 @@ async function channelTable(page, nc, nd) {
 	await section(page, 'channels');
 	const ctl = [0, ...Array.from({ length: nc - 1 }, (_, k) => k + 2)];
 	const drv = [1, ...Array.from({ length: nd - 1 }, (_, k) => nc + 1 + k)];
-	const states = await page.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked]));
+	const states = await bothTabs(page, (p) => p.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked])));
 	for (const [i, checked] of states) {
 		const on = ctl.includes(i) || drv.includes(i);
-		if (checked !== on) await page.locator(`[data-testid="channel-on-${i}"]`).setChecked(on, { force: true });
+		if (checked !== on) await (await showRow(page, `channel-on-${i}`)).setChecked(on, { force: true });
 	}
-	for (const i of [...ctl, ...drv]) if (i > 1) await tid(page, `channel-role-${i}`).selectOption(ctl.includes(i) ? 'control' : 'drive');
+	for (const i of [...ctl, ...drv]) if (i > 1) await (await showRow(page, `channel-role-${i}`)).selectOption(ctl.includes(i) ? 'control' : 'drive');
 	await page.waitForTimeout(300);
 	if (await tid(page, 'table-apply').isVisible()) {
 		await tid(page, 'table-apply').click();

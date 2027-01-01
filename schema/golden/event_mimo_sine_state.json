@@ -91,6 +91,14 @@
      "flagged": false
     }
    ],
+   "limits": [
+    {
+     "channel": 5,
+     "description": "Bracket",
+     "mark": "limiting",
+     "words": "Limit will be active from 230 to 240 Hz: it holds the drive down on 2 lines, by up to 3.5 dB"
+    }
+   ],
    "acknowledged": null
   },
   "law": {

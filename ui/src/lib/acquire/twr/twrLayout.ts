@@ -60,7 +60,7 @@ export const TWR_PAGE_QUANTITIES: Record<TwrPageKind, TwrQuantity[]> = {
 };
 
 /** Every quantity the service offers, in the order its result lists them. */
-export const TWR_QUANTITIES: readonly TwrQuantity[] = ['target', 'response', 'error', 'drive', 'envelope', 'frf', 'coherence', 'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays'];
+export const TWR_QUANTITIES: readonly TwrQuantity[] = ['target', 'response', 'control_error', 'error', 'drive', 'envelope', 'frf', 'coherence', 'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays'];
 
 export const TWR_PAGES: PulsePageSet<TwrPageKind, TwrQuantity> = {
 	testType: 'twr',
@@ -79,6 +79,7 @@ export const TWR_SCREEN: PulseScreenSpec<TwrPageKind, TwrQuantity> = {
 	pages: TWR_PAGES,
 	plots: [
 		['response', { words: 'Response', help: "The last play's response over the target at its level, across the record.", group: 'time', families: ['measured', 'reference'] }],
+		['control_error', { words: 'Control Error', help: "How far the last response's spectrum is from the target's, in dB, on the bins the correction trusts.", group: 'frequency', families: ['measured', 'reference'] }],
 		['error', { words: 'Error', help: "The last play's response less the target, across the record.", group: 'time', families: ['measured'] }],
 		['target', { words: 'Target', help: 'The target at the present level, across the record.', group: 'time', families: ['reference'] }],
 		['drive', { words: 'Drive', help: 'The drive the last play played, in volts.', group: 'time', families: ['drive'] }],

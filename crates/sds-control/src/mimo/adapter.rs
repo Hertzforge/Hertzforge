@@ -48,7 +48,7 @@ use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
 use crate::stored_model::{self, Do, Loaded, Part, Signed, TestSetup};
 use crate::table::{Item, Report};
-use crate::views::Role;
+use crate::views::{self, ErrorBounds, HeldBy, Role};
 use hertzforge_article_model::hold::{self, Decision, Released};
 use hertzforge_article_model::ledger::ActionKind;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -2041,6 +2041,60 @@ fn rows_of(s: hertzforge_mimo_random::Series, rows: &[usize]) -> Option<Series> 
     })
 }
 
+/// The errors of the controls `rows` with their bounds, and the limits that held the drives down
+/// while the last judged loop played.
+fn control_errors(snap: &QuantitySnapshot, setup: &MimoSetup, rows: &[usize]) -> Option<Series> {
+    let errors = snap.quantity(&MimoQuantity::ErrorDb)?;
+    let controls = rows
+        .iter()
+        .map(|i| {
+            let r = snap.quantity(&MimoQuantity::Ref(*i))?;
+            let of = |name: &str| r.traces.iter().find(|t| t.label == name).map(|t| &t.y);
+            let target = of("reference")?;
+            // a side with no bound is drawn as none
+            let about = |name: &str| -> Option<Vec<f64>> {
+                let db = of(name)?.iter().zip(target).map(|(y, t)| {
+                    let db = views::error_of(*y, *t, 10.0);
+                    if db.is_finite() {
+                        db
+                    } else {
+                        f64::NAN
+                    }
+                });
+                Some(db.collect())
+            };
+            let bounds = ErrorBounds {
+                alarm_hi: about("alarm upper")?,
+                alarm_lo: about("alarm lower")?,
+                abort_hi: about("abort upper")?,
+                abort_lo: about("abort lower")?,
+            };
+            Some((*i, errors.traces.get(*i)?.y.clone(), bounds))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let holds = snap.limit_holds();
+    let (channels, combined) = (&setup.limits, &setup.virtual_limits);
+    let held = (0..channels.len() + combined.len())
+        .filter(|i| holds.iter().flatten().any(|(by, _)| by == i))
+        .map(|i| HeldBy {
+            channel: channels.get(i).map(|l| l.channel),
+            description: match channels.get(i) {
+                Some(l) => l.label.clone(),
+                None => combined[i - channels.len()].label.clone(),
+            },
+            error_db: holds
+                .iter()
+                .map(|h| h.filter(|(by, _)| *by == i).map_or(f64::NAN, |(_, db)| db))
+                .collect(),
+        })
+        .collect();
+    Some(Series::Errors {
+        freqs: Arc::new(errors.x),
+        controls,
+        held,
+    })
+}
+
 const PAIR_NAMES: &[(&str, &str, Role)] = &[
     ("measured", "Measured", Role::Measured),
     ("reference", "Reference", Role::Reference),
@@ -2092,6 +2146,7 @@ pub fn quantity_of(
             Some(lines_of(get(MimoQuantity::CsdMag(*i, *j))?, PAIR_NAMES))
         }
         QuantitySelector::ErrorDb(rows) => rows_of(get(MimoQuantity::ErrorDb)?, rows),
+        QuantitySelector::ControlError(rows) => control_errors(snap, setup, rows),
         QuantitySelector::CohError(rows) => rows_of(get(MimoQuantity::CohError)?, rows),
         QuantitySelector::DrivePsd(k) => Some(lines_of(
             get(MimoQuantity::DrivePsd(*k))?,
@@ -2257,6 +2312,14 @@ fn quantity_kept(
         Q::PredSdmBlock(b) => Q::PredSdmBlock(all(b)?),
         Q::ErrorDb(r) => return rows(r, Q::ErrorDb),
         Q::CohError(r) => return rows(r, Q::CohError),
+        Q::ControlError(r) => {
+            let present = r.iter().filter_map(p).collect();
+            let mut s = quantity_of(snap, setup, &Q::ControlError(present))?;
+            if let Series::Errors { controls, .. } = &mut s {
+                controls.iter_mut().for_each(|c| c.0 = kept[c.0]);
+            }
+            return Some(s);
+        }
         other => other.clone(),
     };
     quantity_of(snap, setup, &mapped)
@@ -2805,7 +2868,7 @@ impl Actor {
         let hardware = built.station.is_hardware();
         if hardware {
             self.lock = Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &self.opts.data_root,
                     &self.opts.bind,
                     &built.provenance.station_label,
@@ -4172,6 +4235,13 @@ impl Actor {
                 .map(|r| DriveVerdict {
                     verdict: verdict_name(&r.verdict),
                     message: r.detail.clone(),
+                })
+                .collect(),
+            limits: (self.svc.as_ref()?.limit_margins().iter())
+                .map(|(channel, label, margins)| {
+                    let row = (self.setup.limits.iter()).find(|l| Some(l.channel) == *channel);
+                    let name = row.map_or(label, |l| &l.label);
+                    crate::limit_review::row(*channel, name, margins)
                 })
                 .collect(),
         })

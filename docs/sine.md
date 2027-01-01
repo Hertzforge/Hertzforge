@@ -20,26 +20,34 @@ A run goes through these steps in order:
    that rate and passes its gate. Nothing is driven. When a shaker is given, the profile is checked
    against its ratings first; a profile over them blocks the run until the operator arms past it in
    their own words.
-2. **Identification.** A white-noise burst under full level. The controller measures how each
-   control channel answers across the band, how well (the coherence), and the delay between the
-   drive and the response. A band coherence under the one asked for holds the run before anything is
+2. **Identification.** A noise burst at a level set against the test, 20 dB under it as a rule. The
+   controller finds the drive for that level first, in short noise steps from far under any drive
+   the test would use, each started and ended at rest with the output stopped between them. Then
+   the burst plays at that drive, and the controller measures how each control channel answers
+   across the band, how well (the coherence), and the delay between the drive and the response. No
+   step and no burst passes the drive ceiling; when the ceiling is too low for the level, the run
+   ends there and says so. A band coherence under the one asked for holds the run before anything is
    driven at test level.
-3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds. The pre-run checks are listed there too: each
+3. **Review.** With the review hold on, the run waits with the identified gain, its coherence and the
+   Identification Review (below) on screen. Nothing drives until the operator proceeds. The pre-run checks are listed there too: each
    place the test moves the target by more than 1 dB in one step (a break in the profile's table),
    with where the identified gain predicts the response lands after the controller scales the drive
    for the jump, and the full-level drive the identification predicts against the drive ceiling. A
    warning does not hold the run on its own; it is in the log and the record either way.
 4. **Engage.** The control law is built from the identification, and the tone starts at the first
    level of the schedule. Its first drive is at most the identification's prediction there plus
-   6 dB, and never over the drive ceiling.
+   6 dB, and never over the drive ceiling. Where the identification is not trusted at the start
+   frequency, the first drive comes from the nearest frequency it is trusted at, within a sixth of
+   an octave, or is a small fixed figure; the log says which. The abort bands are then not judged
+   until the level has had time to settle, the delay between drive and response included. The
+   drive ceiling, the drive abort and the watchdog on the raw input are on from the first sample.
 5. **Each tick.** The controller reads every input at the tone's frequency, combines the control
    channels, holds the limit channels under their bounds, and asks the law for one amplitude. It then
    limits how far that amplitude may move in a tick and in a second, keeps it under the notch and the
    drive ceiling, and judges the control point against the profile's alarm and abort bands at the
    present frequency.
-6. **End.** The test reaches its end (a count of sweeps, a test time, a dwell's length or the last
-   step) and the drive ramps down; or the run is stopped, aborted, held at identification, or the
+6. **End.** The level schedule is done (its sweeps, a dwell's seconds or the last step) and the
+   drive ramps down; or the run is stopped, aborted, held at identification, or the
    law gives no usable drive.
 
 The controller holds every law to the same checks, whichever law it is.
@@ -83,6 +91,13 @@ bound as limit channels.
   it found; a row it cannot read is named, and the table keeps what it had. The rows replace the
   table; the bands stay.
 
+- **Scale the Test Spec:** runs the whole profile higher or lower, by a multiplier on the peak g (2x
+  is +6 dB) or by dB. The rows stay as they were entered, so the original is kept in the setup; the
+  panel shows the peak and each row before and after. The run controls to the scaled profile, its
+  alarm and abort bands move with it, and the run screen and the report say what was applied. Limit
+  channels, the drive limits and the channels' aborts do not scale. A scale over the original is
+  marked and confirmed as a level above 0 dB is (below).
+
 Beside the table the control service draws the profile at full level as acceleration, velocity and
 displacement, says where it changes unit, and gives its peaks over the band: a computation, never a
 measurement. With a shaker given under Limits, it also says whether the profile is within the
@@ -90,37 +105,67 @@ shaker's ratings.
 
 ## The Test
 
-- **Sweep:** the frequency moves across the band, at octaves a minute or hertz a second, up and
-  down. **Start at** is the band's low edge unless given; **First leg** says which way it starts
-  at the first level; each later level goes on the way the sweep was heading. The
-  run ends after a count of one-way sweeps, a test time, or whichever comes first, counted over the
-  whole run from engage at every level.
-- **Dwell:** the tone holds one frequency for some seconds or cycles.
+- **Sweep:** the frequency moves across the band, at octaves a minute or hertz a second. **Start at**
+  is the edge the first sweep runs from unless given. How many sweeps, and which way, are the level
+  schedule's.
+- **Dwell:** the tone holds one frequency, for the seconds the level schedule gives each level.
 - **Step:** the tone holds each step across the band in turn, so many steps an octave, evenly in
   octaves or in hertz, each for as long as it needs, or for some seconds or cycles.
 - **Rate:** the samples a second asked of the station; the usual rate is 16384 Hz. The band ends
   under 0.45 times the rate.
 
-The control service gives the test's length in test time, the identification burst's length, and
-whether the tracking filter can follow the sweep: a sweep too fast for it is warned of, or refused
-when the readout would fall far behind the tone.
+The control service gives the test's length in test time and the identification burst's length. Where
+the sweep is too fast for the tracking filter of the setup, the filter sets itself wider to suit it,
+and the setup says to what. The identification then measures the delay from the drive to the
+response, and the filter may set itself wider still; the run screen and the run's log say what was
+used. The setup keeps the filter as you entered it, and the next run starts from that. Only a sweep
+too fast for the widest filter there is (half the tone's frequency) is warned of, or refused when
+the readout would fall far behind the tone: slow the sweep.
 
 ## The Schedule and Identification
 
-- **Automatic** moves the level by itself: each level but the last is held for some one-way sweeps
-  (a sweep test only) or seconds, then full level for its own. **Manual** holds the level until the
-  operator steps it during the run. The ladder can be handed over between the two during a run.
+The level schedule alone sets how long the test runs.
+
+- **Automatic** moves the level by itself: each level lasts for its own sweeps, or its seconds in a
+  dwell, and the run ends with the last one. **Manual** holds the level until the operator steps it,
+  and the run goes on until the operator stops it. The ladder can be handed over between the two
+  during a run; the levels' sweeps or seconds count from there.
+- **Path,** for a sweep. One sweep is one way across the band. **Up and Down** turns back at each
+  edge: 2 sweeps are up then down, 4 are up, down, up, down; **First sweep** says which way the first
+  one goes, and each level goes on the way the sweep was heading. **Every Sweep Up** and **Every Sweep
+  Down** run each sweep the same way: at its end the drive ramps to zero, the tone goes back to the
+  start with nothing driven, and the drive ramps up again. The way back is not counted as a sweep or
+  as test time, and no alarm or abort band is judged on it. Each level's row says the ways it goes.
+- **Total sweeps** and **Test time** are worked out by the control service and only shown.
+- A step test ends with its last step. Each level but the last is held for some seconds, and a test
+  that would end before full level has held is refused.
+- A setup saved while a test had an end of its own still opens and runs the same. An end counted as
+  the levels are becomes the last level's sweeps or seconds. Any other (a test time, whichever came
+  first, cycles) is kept and said on the page, until **Let the Level Schedule End It** is chosen.
 - **Levels:** relative to the profile, in dB, rising; the last is full level. **Engage at** is a
   level of the schedule.
-- The run itself ends at the test's end. A test that would end before the ladder has held full level
-  is refused.
-- **Burst peak under the ceiling:** how far under the drive ceiling the burst's peaks are. It is set
-  from the ceiling and not from the profile, so the response to it can be over the profile; Setup
-  says the burst's length and its peak in volts, and says so when it is longer than the test.
+  A new setup has the Default Levels set in Configure, -12, -9, -6, -3 and 0 dB until you
+  change them; **Use Default Levels** puts them in the setup that is open.
+- **Above 0 dB:** a level may go to +12 dB. It is striped and named "Above Test Spec" in the schedule
+  and on the run screen, and the schedule says what it comes to in g peak and asks whether a minus
+  sign is missing. Arm or Start then asks once for a confirmation, which the run's log keeps, and the
+  report says that the run was set to go above its test spec and when it did. The drive ceiling and
+  every abort work as at any other level.
+- **Level against the test:** how strong the identification is, in dB under the test. The control
+  response's g rms in the band is held to the profile's own less this: the rms of the profile's
+  sine, averaged evenly over the octaves of the band, or the target at the tone for a dwell. The
+  usual level is -20 dB. Setup says the g rms it comes to and the burst's length, and says so when
+  the burst is longer than the test. A response this small can sit in the noise of the sensor: the
+  coherence shows it, and the level is not raised by itself. A setup saved while this figure was
+  the burst's peak under the drive ceiling keeps its number and takes the new meaning.
+- **How long it takes:** the burst plays 600 cycles of the band's low edge, 30 s from 20 Hz, and
+  the steps before it a few seconds each. The gain is averaged over a third of the width of a
+  resonance of Q 50, so the peak of one that sharp reads about 0.3 dB low, and of a duller one
+  less. Near the band's low edge that is four averages, and noise adds a few tenths of a dB.
 - **Coherence it must reach:** over the band. Under it the run is held and never drives at test
   level.
 - **Hold for review:** the run waits after identification with the identified gain and its
-  coherence on the Identification page; **Proceed** in the run bar goes on.
+  coherence on the System ID page; **Proceed** in the run bar goes on.
 
 **Not from a stored model.** A Sine test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
@@ -143,7 +188,8 @@ identification predicts at the present frequency. Its prediction weight is live.
   weight), the lowest or the highest.
 - **Tracking filter:** each input is read at the tone's frequency through a narrow filter that
   follows the tone: a share of the frequency, capped, or a fixed bandwidth. Narrow is steady and
-  slow to follow a fast sweep; wide follows fast and lets more noise in.
+  slow to follow a fast sweep; wide follows fast and lets more noise in. For a sweep too fast for
+  it the filter sets itself wider, never narrower.
 - **Control tick:** how often the law decides, from 2 ms for a built-in law and 8 ms for a law
   file. The usual tick is 10 ms.
 - **Where the identification is trusted:** the law is told the prediction only where the coherence
@@ -231,11 +277,34 @@ and against time (the last minute) in a dwell:
   abort bands, and the drive as played.
 - **Limits:** each limit channel against its bound.
 - **Responses:** every input's amplitude at the tone's frequency, and its phase against the drive.
-- **Identification:** the identified gain with its trust floor, and the coherence with the
-  frequencies the identification trusts.
 - **Law:** the control law's values on its last call, and the run in numbers.
 
-**Phase**, **Distortion** and **Time History** pages can be added. Pages can be added, renamed and
+The **System ID** page, a tab of its own after them, shows the identification as it plays: the
+identified gain with its trust floor and the coherence with the frequencies the identification
+trusts, over the inputs' time history and spectrogram. The screen turns to it when identification
+starts, stays there through the hold for review, and turns back to the page shown before when the
+tone engages.
+
+Under the plots, the **Identification Review** says what the identification predicts of the test at
+the last level of the schedule. The first table has the control and the limited channels, problems
+first; the second has every channel in order. Each row has a mark (a word beside its symbol), the
+channel's signal to noise ratio, its predicted rms and its largest predicted amplitude, and says
+what was found: a channel that did not answer, a control predicted outside its alarm or abort band,
+a peak near the channel's own abort limits or its input range. **Every limited channel says whether
+its limit will be active**: from which frequency to which, and by how much at most it holds the
+drive down, or how far under the limit the channel stays and at what frequency it comes nearest. The
+drive is given in volts peak beside the drive limit. Each number takes the article to respond in
+proportion to the drive, so an article that softens or stiffens with level will differ from it.
+Where a row has a dash, the number cannot be said. The review is kept in the run's log.
+
+**Control Error**, in **+ Plot** beside **Control**, draws how far the control is from its profile in
+dB: the target is flat at 0 dB, with the alarm and abort lines about it. Where a limit channel holds
+the drive down, the control is under its profile on purpose. There the plot draws the limit channel's
+own distance from its limit in the control's place, dash-dot-dot, and the stretch is shaded and
+labeled **Ch 3 Limit Active**. The Control plot still shows the control under its profile there.
+
+**Phase**, **Distortion**, **Time History** and **Spectrogram** pages can be added (the last two are
+described in `docs/explorer.md`, "Reading the Survey Line"). Pages can be added, renamed and
 removed, and a page opens in a window of its own for another monitor; every window keeps Stop and
 Abort, and Cmd or Ctrl and period aborts from any of them.
 
@@ -252,7 +321,7 @@ has ended it is added to the open project, **Open in Analysis** shows its data t
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The test reached its end; the drive ramped down |
+| Completed | The level schedule, or the test's last step, was done; the drive ramped down |
 | Stopped on command | Stop: the drive ramped down |
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; the drive ramped down |

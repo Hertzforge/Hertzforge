@@ -19,6 +19,7 @@
  */
 
 import type { ChannelRow, DataSource, LogEntry, LogKind, RefusalReason, RunRecordRef, Series, SimulatorChoice, SpectrumView, StationRef, View } from '../types';
+import { controlErrorView, errorOf } from './controlError';
 import type {
 	MimoShockConfig,
 	MimoShockControlVerdict,
@@ -290,6 +291,22 @@ function srsView(channel: number, points: [number, number][], scale: number, tol
 	];
 	if (errDb !== null) series.push({ name: 'Measured', role: 'measured', x, y: meas });
 	return { view: 'spectrum', title: `SRS ${channel}`, x: freqAxis, y: { label: 'Peak acceleration', unit: 'g', scale: 'log' }, series, link: 'frequency', channel } as SpectrumView;
+}
+
+/** The Control Error view of the SRS views drawn: each measured SRS and the tolerance over its target, dB. */
+function srsError(srs: SpectrumView[]): SpectrumView[] {
+	const y = (v: SpectrumView, name: string) => v.series.find((s) => s.name === name)?.y ?? [];
+	const over = (v: SpectrumView, name: string, i: number) => errorOf(y(v, name)[i], y(v, 'Target')[i], 20);
+	if (!srs.length) return [];
+	const points = srs[0].series[0].x;
+	return [
+		controlErrorView({
+			x: freqAxis,
+			points,
+			controls: srs.map((v) => ({ name: v.title.replace('SRS', 'Control'), db: Array.from(points, (_, i) => over(v, 'Measured', i)) })),
+			bounds: [{ at: (i) => [over(srs[0], 'Tolerance low', i), over(srs[0], 'Tolerance high', i)] }]
+		})
+	];
 }
 
 function drivesView(drives: number[], vpk: number[], n: number, durS: number): SpectrumView {
@@ -845,7 +862,10 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			case 'pulse':
 				return views.filter((v) => /^Control, channel /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
 			case 'srs':
-				return views.filter((v) => /^SRS /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
+			case 'control_error': {
+				const srs = views.filter((v) => /^SRS /.test((v as SpectrumView).title) && (p.channel === undefined || (v as SpectrumView & { channel?: number }).channel === p.channel));
+				return q === 'srs' ? srs : srsError(srs as SpectrumView[]);
+			}
 			case 'drives':
 				return views.filter((v) => (v as SpectrumView).title === 'Drives');
 			case 'verdicts':
@@ -894,7 +914,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 		{ id: 'ladder', quantity: 'ladder' },
 		{ id: 'readings', quantity: 'readings' }
 	];
-	const QUANTITIES: MimoShockQuantity[] = ['pulse', 'srs', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses'];
+	const QUANTITIES: MimoShockQuantity[] = ['pulse', 'srs', 'control_error', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses'];
 
 	// ---- methods --------------------------------------------------------------------------------
 

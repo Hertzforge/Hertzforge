@@ -57,6 +57,7 @@
   ],
   "quantities": [
    "control",
+   "control_error",
    "residual",
    "cross",
    "drive",

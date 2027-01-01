@@ -13,8 +13,8 @@ const plot = (id: string, quantity: string, channels: number[] | 'all' = 'all', 
 
 describe('the MIMO Shock run screen', () => {
 	it('offers every quantity the service draws, per control where the service draws one control', () => {
-		expect(MS_PLOT_TYPES.map((t) => t.id)).toEqual(['pulse', 'srs', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses']);
-		expect(MS_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['pulse', 'srs', 'identification']);
+		expect(MS_PLOT_TYPES.map((t) => t.id)).toEqual(['pulse', 'srs', 'control_error', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses']);
+		expect(MS_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['pulse', 'srs', 'control_error', 'identification']);
 		expect(MS_PLOT_TYPES.filter((t) => t.time).map((t) => t.id)).toEqual(['pulse', 'drives']);
 	});
 

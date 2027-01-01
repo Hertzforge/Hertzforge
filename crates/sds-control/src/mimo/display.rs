@@ -17,13 +17,14 @@ use super::driver::{
 use super::setup::MimoSetup;
 use crate::codec::{Array, ArrayData, Arrays};
 use crate::protocol::{num, MethodError};
-use crate::views::{self, Axis, Role, Row, Scale, Status};
+use crate::views::{self, Axis, ErrorBounds, HeldBy, Role, Row, Scale, Status};
 use serde_json::{json, Map, Value};
 use std::ops::Range;
 
 /// The quantities MIMO Random offers, in the order the result lists them.
-pub const MIMO_QUANTITIES: [&str; 24] = [
+pub const MIMO_QUANTITIES: [&str; 25] = [
     "psd",
+    "control_error",
     "coh",
     "phase",
     "csd_mag",
@@ -98,7 +99,7 @@ impl Selector {
 fn selectors(q: &str) -> &'static [&'static str] {
     match q {
         "psd" | "drive_psd" | "mcoh" => &["index", "diagonal"],
-        "cap" | "pred_drive_rms" | "pred_drive_accel" => &["diagonal", "index"],
+        "control_error" | "cap" | "pred_drive_rms" | "pred_drive_accel" => &["diagonal", "index"],
         "coh" | "phase" | "csd_mag" | "drive_coh" | "frf" => &["pair"],
         "error_db" | "coh_error" => &["rows"],
         "pred_error_db" => &["index"],
@@ -550,6 +551,12 @@ pub fn resolve(p: &MimoPlot, controls: usize, drives: usize) -> Vec<QuantitySele
         ("coh", Selector::Pair(i, j)) if c(*i) && c(*j) => q(QuantitySelector::Coh(*i, *j)),
         ("phase", Selector::Pair(i, j)) if c(*i) && c(*j) => q(QuantitySelector::Phase(*i, *j)),
         ("csd_mag", Selector::Pair(i, j)) if c(*i) && c(*j) => q(QuantitySelector::CsdMag(*i, *j)),
+        ("control_error", Selector::Index(i)) if c(*i) => {
+            q(QuantitySelector::ControlError(vec![*i]))
+        }
+        ("control_error", Selector::Diagonal) => {
+            q(QuantitySelector::ControlError((0..controls).collect()))
+        }
         ("error_db", Selector::Rows(None)) => q(QuantitySelector::ErrorDb((0..controls).collect())),
         ("error_db", Selector::Rows(Some(r))) => {
             let r: Vec<usize> = r.iter().copied().filter(|i| c(*i)).collect();
@@ -739,6 +746,69 @@ fn spread_view(
         &Axis::new("Control error", Some("dB"), Scale::Linear),
         series,
         Some("frequency"),
+    )
+}
+
+/// The **Control Error** view: the errors of the controls given, the ones
+/// furthest out where there are many, each limit's own error where it held the drives down.
+/// A plot narrower than the lines draws each column at the line furthest out in it.
+fn control_error_view(
+    arrays: &mut Arrays,
+    labels: &[String],
+    freqs: &[f64],
+    controls: &[(usize, Vec<f64>, ErrorBounds)],
+    held: &[HeldBy],
+    width: usize,
+) -> Value {
+    let errors: Vec<&[f64]> = controls.iter().map(|c| c.1.as_slice()).collect();
+    let shown = views::furthest_out(&errors, held);
+    let groups = columns(freqs, width, true);
+    let furthest = |y: &[f64]| -> Vec<f64> {
+        let of = |g: &Range<usize>| {
+            let on = g.clone().filter(|k| y[*k].is_finite());
+            on.max_by(|a, b| y[*a].abs().total_cmp(&y[*b].abs()))
+        };
+        groups
+            .iter()
+            .map(|g| of(g).map_or(f64::NAN, |k| y[k]))
+            .collect()
+    };
+    let middle =
+        |y: &[f64]| -> Vec<f64> { groups.iter().map(|g| y[(g.start + g.end) / 2]).collect() };
+    let bounds = shown
+        .iter()
+        .map(|i| {
+            let (at, _, b) = &controls[*i];
+            let bounds = ErrorBounds {
+                alarm_hi: middle(&b.alarm_hi),
+                alarm_lo: middle(&b.alarm_lo),
+                abort_hi: middle(&b.abort_hi),
+                abort_lo: middle(&b.abort_lo),
+            };
+            (format!(" {}", label(labels, *at)), bounds)
+        })
+        .collect();
+    views::control_error(
+        arrays,
+        views::ControlError {
+            x: freq_axis(),
+            link: "frequency",
+            points: &middle(freqs),
+            binned: true,
+            controls: shown
+                .iter()
+                .map(|i| (label(labels, controls[*i].0), furthest(&controls[*i].1)))
+                .collect(),
+            parts: Vec::new(),
+            held: held
+                .iter()
+                .map(|h| HeldBy {
+                    error_db: furthest(&h.error_db),
+                    ..h.clone()
+                })
+                .collect(),
+            bounds: views::shared_bounds(bounds),
+        },
     )
 }
 
@@ -1130,7 +1200,7 @@ pub fn plot_views(
                 let (title, value) = if p.quantity == "coh_error" {
                     ("Coherence Error", ("Coherence error", ""))
                 } else {
-                    ("Control Error", ("Error", "dB"))
+                    ("Error Heatmap", ("Error", "dB"))
                 };
                 vec![heatmap_view(
                     arrays, title, value, lab, bands, freqs, rows, p.points,
@@ -1182,6 +1252,16 @@ pub fn plot_views(
                     ),
                 ]
             }
+            _ => Vec::new(),
+        },
+        "control_error" => match data.first() {
+            Some(Some(Series::Errors {
+                freqs,
+                controls,
+                held,
+            })) => vec![control_error_view(
+                arrays, ctx.labels, freqs, controls, held, p.points,
+            )],
             _ => Vec::new(),
         },
         "error_spread" => match data.first() {

@@ -108,7 +108,7 @@ fn file_factory(params: &ServoBlendParams) -> Arc<dyn SineLawFactory> {
     Arc::new(WasmSineLawFactory::new(law, p))
 }
 
-/// The worst relative difference between the two runs' drives and values, and
+/// The worst difference between the two runs' drives and values, relative (a step's in dB), and
 /// whether every discrete fact agreed.
 fn compare(a: &Run, b: &Run) -> (f64, bool) {
     let rel = |x: f64, y: f64| {
@@ -126,7 +126,8 @@ fn compare(a: &Run, b: &Run) -> (f64, bool) {
     for (x, y) in a.ticks.iter().zip(&b.ticks) {
         worst = worst
             .max(rel(x.drive, y.drive))
-            .max(rel(x.servo_step_db, y.servo_step_db))
+            // a step is a change in dB and settles to nothing, so its difference is held in dB
+            .max((x.servo_step_db - y.servo_step_db).abs())
             .max(rel(x.servo_level_db, y.servo_level_db))
             .max(rel(x.measured, y.measured));
         same &= x.tick == y.tick && x.notch_binding == y.notch_binding && x.level_db == y.level_db;

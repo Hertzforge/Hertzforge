@@ -90,6 +90,7 @@ fn cfg() -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: Some(LawGuards::default()),
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 

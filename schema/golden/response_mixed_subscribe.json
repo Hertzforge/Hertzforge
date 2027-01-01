@@ -50,10 +50,12 @@
   ],
   "quantities": [
    "control",
+   "control_error",
    "residual",
    "drive",
    "response",
    "time",
+   "spectrogram",
    "coherence",
    "identification",
    "amplitude",

@@ -816,6 +816,58 @@ fn notched_bins_are_excluded_from_renormalization() {
     );
 }
 
+/// The drive's level after `loops` loops at `level_db`, lines 2 to 7 held down by a limit to a
+/// tenth of their target and the rest read `rest` times theirs.
+fn level_under_a_limit(level_db: f64, rest: f64, held: std::ops::Range<usize>) -> (f64, bool) {
+    let (n, band) = (12, (2, 10));
+    let target = flat_target(n, band.0, band.1, 1.0);
+    let mut law = HinvLaw::new(HinvConfig::default(), &target, band, 1.0).unwrap();
+    let scale = 10f64.powf(level_db / 20.0);
+    let mut fx = Fixture {
+        target: target.clone(),
+        measured: target.clone(),
+        h_mag2: vec![1.0; n],
+        coherence: vec![1.0; n],
+        notched: vec![],
+        level_db,
+        df_hz: 1.0,
+        band,
+    };
+    law.init(&fx.inputs()).expect("valid inputs");
+    law.retarget_level(LevelCommand {
+        level_db,
+        target_rms: 8f64.sqrt() * scale,
+    })
+    .expect("retargets");
+    fx.notched = (0..n).map(|k| held.contains(&k)).collect();
+    fx.measured = (0..n)
+        .map(|k| target[k] * scale * scale * if held.contains(&k) { 0.1 } else { rest })
+        .collect();
+    let mut out = None;
+    for _ in 0..10 {
+        out = Some(law.iterate(&fx.inputs()).expect("valid inputs"));
+    }
+    let out = out.unwrap();
+    (out.level_cmd_db - level_db, out.diagnostics.servo_faulted)
+}
+
+/// With six of eight lines held down the level stays where the other two are on target, at any
+/// level; it still comes down when those two read high; and a gauge that dies meanwhile is a
+/// fault and not a reason to drive harder.
+#[test]
+fn a_limit_does_not_raise_the_level_of_the_lines_it_leaves() {
+    for level_db in [0.0, -12.0] {
+        let (moved, faulted) = level_under_a_limit(level_db, 1.0, 2..8);
+        assert!(moved.abs() < 1e-9 && !faulted, "{level_db}: {moved} dB");
+        let (moved, _) = level_under_a_limit(level_db, 1.5, 2..8);
+        assert!(moved < -1.0, "{level_db}: {moved} dB");
+        let (moved, faulted) = level_under_a_limit(level_db, 0.0, 2..8);
+        assert!(moved.abs() < 1e-9 && faulted, "{level_db}: {moved} dB");
+        let (moved, _) = level_under_a_limit(level_db, 1.0, 2..10);
+        assert!(moved.abs() < 1e-9, "every line held: {moved} dB");
+    }
+}
+
 #[test]
 fn servo_fault_hold_on_dead_measurement() {
     // A measured RMS far below target (dead control channel) must latch the servo
@@ -925,6 +977,106 @@ fn retarget_moves_the_drive_by_exactly_the_commanded_scale() {
         );
     }
     assert!((out.level_cmd_db + 12.0).abs() < 1e-9);
+}
+
+/// A level change keeps what the servo took off the drive, up to 6 dB of it, and never what
+/// it added: a drive held at a ceiling winds the servo up.
+#[test]
+fn a_level_change_carries_the_trim_down_and_never_the_trim_up() {
+    let n = 16;
+    let band = (2, 12);
+    let target = flat_target(n, band.0, band.1, 1.0);
+    // The response's power over the reference at every loop, and the drive after a 6 dB
+    // step down relative to the identification's own.
+    let after = |over: f64, loops: usize| {
+        let mut law = HinvLaw::new(HinvConfig::default(), &target, band, 1.0).unwrap();
+        let mut fx = Fixture {
+            target: target.clone(),
+            measured: vec![0.0; n],
+            h_mag2: vec![1.0; n],
+            coherence: vec![1.0; n],
+            notched: vec![],
+            level_db: 0.0,
+            df_hz: 1.0,
+            band,
+        };
+        let seed = law.init(&fx.inputs()).expect("valid inputs").drive_psd[5];
+        fx.measured = target.iter().map(|t| t * over).collect();
+        let mut before = 0.0;
+        for _ in 0..loops {
+            before = law
+                .iterate(&fx.inputs())
+                .expect("valid inputs")
+                .level_cmd_db;
+        }
+        let out = law
+            .retarget_level(LevelCommand {
+                level_db: -6.0,
+                target_rms: law.target_inband_rms() * 10f64.powf(-6.0 / 20.0),
+            })
+            .expect("retarget");
+        (before, 10.0 * (out.drive_psd[5] / seed).log10())
+    };
+    let (before, drive) = after(1.3, 5);
+    assert!(before < -1.0, "the servo took {before:.2} dB");
+    assert!((drive - (before - 6.0)).abs() < 1e-6, "{drive:.2} dB");
+    let (before, drive) = after(1.0 / 1.3, 5);
+    assert!(before > 1.0, "the servo added {before:.2} dB");
+    assert!((drive + 6.0).abs() < 1e-6, "{drive:.2} dB");
+    let (before, drive) = after(4.0, 20);
+    assert!(before < -10.0, "the servo took {before:.2} dB");
+    assert!((drive + 6.0 + 6.0206).abs() < 1e-3, "{drive:.2} dB");
+}
+
+/// How far the shape trim moves the level. It keeps the mean drive, not the mean response, so
+/// on an article with deep low-gain lines the level moves while the shape is corrected; the
+/// servo takes it out. A resonance and an antiresonance 2 % off the identification, which is
+/// lines 4 to 8 dB out, move the level by a quarter of a dB for a few loops and leave nothing.
+#[test]
+fn the_shape_trim_moves_the_level_by_a_quarter_of_a_db_at_most() {
+    let (n, band) = (400, (10, 390));
+    let target = flat_target(n, band.0, band.1, 0.01);
+    let gain = |zero: f64, pole: f64| -> Vec<f64> {
+        let part = |r: f64, q: f64| (1.0 - r * r).powi(2) + (r / q).powi(2);
+        (0..n)
+            .map(|k| part(k as f64 / zero, 50.0) / part(k as f64 / pole, 25.0))
+            .collect()
+    };
+    let identified = gain(250.0, 120.0);
+    for (zero, pole) in [(1.02, 1.0), (1.0, 1.02), (1.01, 1.01), (0.98, 1.0)] {
+        let now = gain(250.0 * zero, 120.0 * pole);
+        let mut law = HinvLaw::new(HinvConfig::default(), &target, band, 1.0).unwrap();
+        let mut fx = Fixture {
+            target: target.clone(),
+            measured: vec![0.0; n],
+            h_mag2: identified.clone(),
+            coherence: vec![1.0; n],
+            notched: vec![],
+            level_db: 0.0,
+            df_hz: 1.0,
+            band,
+        };
+        let mut drive = law.init(&fx.inputs()).expect("valid inputs").drive_psd;
+        let mut level = Vec::new();
+        for _ in 0..30 {
+            fx.measured = drive.iter().zip(&now).map(|(d, h)| d * h).collect();
+            let power: f64 = fx.measured[band.0..band.1].iter().sum();
+            level.push(10.0 * (power / (0.01 * (band.1 - band.0) as f64)).log10());
+            drive = law.iterate(&fx.inputs()).expect("valid inputs").drive_psd;
+        }
+        // The trim's own: how far the level goes past where the change of gain put it.
+        let start = level[0].abs();
+        let most = level.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+        assert!(
+            most - start < 0.25,
+            "{zero} {pole}: {start:.2} to {most:.2} dB"
+        );
+        assert!(
+            level[29].abs() < 0.02,
+            "{zero} {pole}: {:+.3} dB",
+            level[29]
+        );
+    }
 }
 
 #[test]

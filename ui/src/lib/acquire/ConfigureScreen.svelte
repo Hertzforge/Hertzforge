@@ -2,7 +2,8 @@
 	/**
 	 * Configure: the station every test type runs on, set once for all of them. The simulator,
 	 * NI-DAQmx devices, a DT9837A or a LAN-XI module (the station picker), the models the simulator plays for the multiple-drive
-	 * test types, what the simulator gives a Recorder run, and where runs are kept. The test types
+	 * test types, what the simulator gives a Recorder run, the levels a new
+	 * setup starts with, and where runs are kept. The test types
 	 * show only their channel tables; they take the station from here.
 	 *
 	 * The choice is a draft until Use This Station, which sends the station and, on the simulator,
@@ -14,6 +15,7 @@
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import type { SimModel, SimModels } from '$lib/protocol/types';
+	import DefaultLevelsSetting from './DefaultLevelsSetting.svelte';
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import AgentAccess from '$lib/agent/AgentAccess.svelte';
@@ -181,6 +183,10 @@
 		<section class="aq-panel use" aria-label="Station calibration" data-testid="station-calibration">
 			<p class="current"><span class="eyebrow">Calibration</span> Calibrate or verify the station's outputs and inputs against a reference meter.</p>
 			<div class="aq-actions"><button class="btn sm" data-testid="configure-calibrate" disabled={acq.stationDirty} onclick={() => tests.toCalibrate()}>Calibrate the Station</button></div>
+		</section>
+
+		<section class="aq-panel" aria-labelledby="default-levels-title" data-testid="default-levels-panel">
+			<DefaultLevelsSetting onkeep={(levels) => acq.setDefaultLevels(levels)} />
 		</section>
 
 		<section class="aq-panel" aria-label="Where runs are kept">

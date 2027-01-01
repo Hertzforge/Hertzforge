@@ -16,8 +16,10 @@ import { newPlotSpec, type LineFamily, type PlotType } from '../plots/types';
 import { tiling } from '../screen/grid';
 import { cleanName, DEFAULT_ASPECT, DEFAULT_RATE, defaultDock, MAX_PAGES, RATES, savedPlot } from '../screen/layout';
 import type { PlotPanel, ScreenHooks } from '../screen/screen.svelte';
-import { GRID_COLS, GRID_ROWS, type CardKind, type Panel, type ScreenLayout, type ScreenPage } from '../screen/types';
+import { SYSID_PAGE_ID, SYSID_PAGE_NAME, type SysidPageSpec } from '../screen/sysid';
+import { GRID_COLS, GRID_ROWS, type Cell, type CardKind, type Panel, type ScreenLayout, type ScreenPage } from '../screen/types';
 import { pulseLayoutFromSaved, type PulsePageSet } from './pulseLayout';
+import { timeAsked } from '../plots/window';
 
 /** What a test type's screen reads of its store, and the steps and sections it moves. */
 export interface PulseScreenHost extends RunBarHost, NoticesHost {
@@ -42,10 +44,17 @@ export interface QuantityWords {
 	help: string;
 	group: PlotType['group'];
 	families?: LineFamily[];
+	/** What its levels can be shown as beside the control row's own unit, sent as the plot's `motion`. */
+	units?: PlotType['units'];
+	/** The times it can show (`PlotType.window`), and whether it is a spectrogram. */
+	window?: PlotType['window'];
+	spectrogram?: boolean;
 	/** What the plot does not show by itself, said under it on every page (`PlotType.note`). */
 	note?: string;
 	/** What a plot on every channel is titled for its channels (`PlotType.allWords`). */
 	allWords?: string;
+	/** What the quantity was called before (`PlotType.was`). */
+	was?: string[];
 }
 
 /** A test type's screen on the pulse page layer. */
@@ -68,7 +77,11 @@ export function pulsePlotTypes<K extends string, Q extends string>(spec: PulseSc
 		const channels = spec.pages.channelQuantities?.includes(id) ?? false;
 		const t: PlotType = { id, words: w.words, help: w.help, group: w.group, channels, time: spec.pages.timeQuantities.includes(id) };
 		if (w.families) t.families = [...w.families];
+		if (w.units) t.units = w.units;
+		if (w.window) t.window = w.window;
+		if (w.spectrogram) t.spectrogram = true;
 		if (w.note) t.note = w.note;
+		if (w.was) t.was = [...w.was];
 		if (channels && spec.selectors) t.selectors = [...spec.selectors];
 		if (channels && w.allWords) t.allWords = w.allWords;
 		return t;
@@ -190,8 +203,34 @@ export function pulseSubscription(types: PlotType[], plots: PlotPanel[], rate: n
 				const c = p.plot.channels;
 				out.channels = Array.isArray(c) ? [...c] : !type.selectors || type.selectors.includes(c) ? c : 'all';
 			}
-			if (type?.time) out.points = p.plot.points;
+			Object.assign(out, timeAsked(type, p.plot));
+			if (type?.units?.some((u) => u.id === p.plot.display.y.unit)) out.motion = p.plot.display.y.unit;
 			return out;
+		})
+	};
+}
+
+/**
+ * The System ID page of a test that fires pulses: the identified gain and its coherence over the
+ * time history and the spectrogram of the identification itself, two by two, with the review of
+ * every channel under them.
+ */
+export function pulseSysid(types: PlotType[]): SysidPageSpec {
+	const plot = (q: string, at: Cell): Panel => ({ id: `pl-sysid-${q}`, kind: 'plot', at, plot: newPlotSpec(types.find((t) => t.id === q)!, 'all') });
+	return {
+		page: () => ({
+			id: SYSID_PAGE_ID,
+			name: SYSID_PAGE_NAME,
+			cols: GRID_COLS,
+			rows: GRID_ROWS,
+			linkTime: false,
+			panels: [
+				plot('frf', { x: 0, y: 0, w: 6, h: 4 }),
+				plot('coherence', { x: 6, y: 0, w: 6, h: 4 }),
+				plot('time', { x: 0, y: 4, w: 6, h: 4 }),
+				plot('spectrogram', { x: 6, y: 4, w: 6, h: 4 }),
+				{ id: 'cd-sysid-review', kind: 'card', card: 'review', at: { x: 0, y: 8, w: 12, h: 4 } }
+			]
 		})
 	};
 }

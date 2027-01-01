@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow, NiDevice, StationList } from '$lib/protocol/types';
-import { applyEdit, bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, untouched, type Hardware } from './table';
+import { applyEdit, bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, tabRows, untouched, type Hardware } from './table';
 
 const ch = (prefix: string, n: number) => Array.from({ length: n }, (_, k) => ({ id: `${prefix}${k}`, label: `${prefix}${k}` }));
 
@@ -292,5 +292,31 @@ describe('a unit change', () => {
 		expect(row.units).toBe('V');
 		expect(row.channel_type).toBeUndefined();
 		expect([row.node, row.direction]).toEqual([12, 'Z+']);
+	});
+});
+
+describe("the table's Inputs and Outputs tabs", () => {
+	it('hold every row once, at its place in the table, by the direction the hardware fixes', () => {
+		const sized = sizeTable([], ni());
+		expect(tabRows(sized, 'inputs')).toEqual([0, 1, 2, 3]);
+		expect(tabRows(sized, 'outputs')).toEqual([4, 5]);
+	});
+
+	it('leave a table with drives among its inputs in its order, with its channel numbers', () => {
+		const rows = [newRow(1, 'control'), newRow(2, 'drive'), newRow(3, 'monitor'), newRow(7, 'drive')];
+		const sized = sizeTable(rows, hardwareOf(stations('sim')));
+		const numbers = (tab: 'inputs' | 'outputs') => tabRows(sized, tab).map((i) => sized[i].row.index);
+		expect(numbers('inputs').slice(0, 2)).toEqual([1, 3]);
+		expect(numbers('outputs')).toEqual([2, 7]);
+		expect([...tabRows(sized, 'inputs'), ...tabRows(sized, 'outputs')].sort((a, b) => a - b)).toEqual(sized.map((_, i) => i));
+	});
+
+	it('move a row with its role where nothing fixes its direction, and keep one on an input there', () => {
+		const rows = [newRow(1, 'control')];
+		const free = sizeTable(rows, null);
+		applyEdit(free[0].row, { field: 'role', value: 'drive' });
+		expect(tabRows(free, 'outputs')).toEqual([0]);
+		const sized = sizeTable([bound(newRow(1, 'drive'), 'cDAQ1Mod1', 'ai0')], ni());
+		expect(tabRows(sized, 'inputs')[0]).toBe(0);
 	});
 });

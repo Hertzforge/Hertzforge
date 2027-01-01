@@ -25,6 +25,7 @@ import type {
 	ChannelTable,
 	RandomLogEvent,
 	SessionChanged,
+	StationArming,
 	Request
 } from './types';
 import { CONTROL_TOPICS, dt9837StationOf, lanxiStationOf, niStationOf } from './types';
@@ -55,6 +56,7 @@ const TEXT = [
 	'response_channels_get',
 	'event_random_state',
 	'event_session_changed',
+	'event_station_arming',
 	'event_random_log',
 	'request_random_model_store',
 	'request_random_model_load',
@@ -64,6 +66,7 @@ const TEXT = [
 	'request_random_subscribe',
 	'response_random_subscribe',
 	'response_error_controller_held',
+	'response_error_above_spec_unconfirmed',
 	'response_error_table_invalid',
 	'request_channels_set_restored',
 	'response_channels_get_restored',
@@ -159,7 +162,8 @@ describe('random.data golden', () => {
 		expect(data.plots.map((p) => [p.id, p.quantity, p.channels, p.views.length])).toEqual([
 			['ctl', 'control', null, 1],
 			['lim', 'response', [1, 2], 2],
-			['t1', 'time', [1], 1]
+			['t1', 'time', [1], 1],
+			['frf', 'frf', null, 1]
 		]);
 		const [ch1, ch2] = data.plots[1].views as SpectrumView[];
 		expect([ch1.title, ch2.title]).toEqual(['Channel 1: Control', 'Channel 2: Fixture corner']);
@@ -171,6 +175,8 @@ describe('random.data golden', () => {
 		// The limit covers only the lines its rows cover.
 		expect(Array.from(ch2.series[1].x)).toEqual([106.25, 112.5]);
 		expect(ch2.series[1].edges?.length).toBe(3);
+		const frf = data.plots[3].views[0] as SpectrumView;
+		expect([frf.title, frf.y.unit, frf.y.scale, frf.series[0].name]).toEqual(['Drive to control', 'g/V', 'log', 'Control']);
 		const time = data.plots[2].views[0] as SpectrumView;
 		expect([time.x.label, time.x.unit, time.x.scale, time.y.unit, time.y.scale]).toEqual(['Time', 's', 'linear', 'g', 'linear']);
 		expect(time.series[0].shape).toBeUndefined();
@@ -187,7 +193,7 @@ describe('random.data golden', () => {
 				{ id: 'lim', quantity: 'response', channels: 'limited' },
 				{ id: 't2', quantity: 'time', channels: [2, 3], points: 1024 }
 			],
-			quantities: ['control', 'drive', 'response', 'time', 'coherence', 'readings']
+			quantities: ['control', 'control_error', 'drive', 'response', 'time', 'spectrogram', 'frf', 'coherence', 'readings']
 		};
 		expect(res).toEqual(expected);
 	});
@@ -283,6 +289,20 @@ describe('control text goldens', () => {
 				level_db: 0,
 				trip: { kind: 'envelope', abort_lines: 14, worst_db: 7.2, at_level_db: 0, at_loop: 212 }
 			},
+			review: {
+				level_db: 0,
+				summary: '4 channels: 1 dead, 1 predicted to alarm, 1 limiting, 1 with nothing wrong',
+				counts: { dead: 1, abort: 0, alarm: 1, check: 0, limiting: 1, ok: 0, plain: 1 },
+				drive: { rms_v: 0.4123, ceiling_v: 2.5, mark: 'plain', flags: [] },
+				controls: [1, 2],
+				rows: [
+					{ channel: 1, description: 'Control', control: true, limited: false, unit: 'g', snr_db: 31.3, rms: 6.021, peak: 31.2, mark: 'alarm', flags: ['3 of 317 lines predicted outside the alarm band, worst +3.4 dB at 512 Hz'] },
+					{ channel: 2, description: 'Fixture corner', control: false, limited: true, unit: 'g', snr_db: 28, rms: 7.35, peak: 38.1, mark: 'limiting', flags: ['Limit will be active from 480 to 524 Hz: it holds the drive down on 12 lines, by up to 2.1 dB'] },
+					{ channel: 3, description: 'Lid', control: false, limited: false, unit: 'g', snr_db: null, rms: null, peak: null, mark: 'dead', flags: ['No response to the drive. Check the gauge and its cable'] },
+					{ channel: 4, description: 'Base', control: false, limited: false, unit: 'g', snr_db: 30.5, rms: 5.9, peak: 30.6, mark: 'plain', flags: [] }
+				],
+				basis: 'Predicted from this identification, taking the article to respond in proportion to the drive.'
+			},
 			record: { folder: '/home/operator/Hertzforge_Data/20261101-142233_random_r-0007', streams: 'on', problem: null }
 		};
 		expect((decodeFrame(readFileSync(golden('event_random_state.json'), 'utf-8')) as unknown as Event<RandomState>).data).toEqual(state);
@@ -317,7 +337,8 @@ describe('control text goldens', () => {
 			source: 'HARDWARE',
 			inputs: 4,
 			outputs: 4,
-			timing_family: 'cDAQ1'
+			timing_family: 'cDAQ1',
+			sample_rates_hz: [2048, 2560, 3200, 51200 / 12, 5120, 6400, 51200 / 6, 10240, 12800, 51200 / 3, 25600, 51200]
 		} satisfies StationList['selected']);
 
 		const table = (readJson('response_channels_get.json') as ResponseOk<ChannelTable>).result;
@@ -326,6 +347,7 @@ describe('control text goldens', () => {
 
 		const session: SessionChanged = { role: 'observer', controller: { name: 'Shell on bench-pc', present: false }, orphan_s: 21.5 };
 		expect(readJson('event_session_changed.json').data).toEqual(session);
+		expect(readJson('event_station_arming.json').data).toEqual({ active: true, step: 'settling', elapsed_s: 12.5 } satisfies StationArming);
 
 		const log: RandomLogEvent = {
 			run_id: 'r-0007',

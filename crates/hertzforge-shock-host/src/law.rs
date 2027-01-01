@@ -50,6 +50,9 @@ use hertzforge_twr::inverse::InverseConfig;
 use hertzforge_twr::sysid::SysIdConfig;
 use serde::{Deserialize, Serialize};
 
+/// The identification levels a run takes, dB against the pulse's peak.
+pub const SYSID_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
+
 /// Default identification drive, volts rms (band-limited random).
 pub const DEFAULT_SYSID_DRIVE_VRMS: f64 = 0.05;
 /// Default identification length, seconds.
@@ -350,6 +353,12 @@ pub struct ClassicalControl {
     /// its peak capped by the drive ceiling; holds the run when the in-band
     /// mean coherence is under `min_mean_coherence`.
     pub sysid: SysIdConfig,
+    /// How strong the identification is, dB against the test: the largest peak its
+    /// control response is expected to reach, against the pulse's peak at full level.
+    /// Short noise steps find the drive for it, none over the drive ceiling. `None`
+    /// plays `sysid.drive_rms` volts whatever the test.
+    #[serde(default)]
+    pub sysid_level_db: Option<f64>,
     /// The correction band's low edge, Hz.
     pub band_lo_hz: f64,
     /// The correction band's high edge, Hz.
@@ -410,6 +419,7 @@ impl ClassicalControl {
                 min_mean_coherence: DEFAULT_SYSID_MIN_MEAN_COHERENCE,
                 ..SysIdConfig::default()
             },
+            sysid_level_db: None,
             band_lo_hz: DEFAULT_BAND_LO_HZ,
             band_hi_hz,
             inverse: InverseConfig {
@@ -449,6 +459,14 @@ impl ClassicalControl {
         self.inverse
             .validate()
             .map_err(|e| format!("control.inverse: {e}"))?;
+        if let Some(db) = self.sysid_level_db {
+            if !(SYSID_LEVEL_DB_RANGE.0..=SYSID_LEVEL_DB_RANGE.1).contains(&db) {
+                return Err(format!(
+                    "control.sysid_level_db: {db} dB is not from {} to {} dB",
+                    SYSID_LEVEL_DB_RANGE.0, SYSID_LEVEL_DB_RANGE.1
+                ));
+            }
+        }
         if !(self.band_lo_hz.is_finite()
             && self.band_hi_hz.is_finite()
             && self.band_lo_hz > 0.0

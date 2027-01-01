@@ -51,6 +51,7 @@ import {
 	type MimoMixedState,
 	type MimoMixedToneBody
 } from '../mimoMixed';
+import { controlErrorView, errorOf, limitRow } from './controlError';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 
 export interface MimoMixedMockHost {
@@ -741,12 +742,17 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 			const tr = Math.sqrt(tones.reduce((s, p) => s + p.target[i] ** 2 / 2, 0));
 			return { control: ch, random_rms: sig(rr, 4), tone_rms: sig(tr, 4), total_rms: sig(Math.sqrt(rr * rr + tr * tr), 4) };
 		});
+		const limits = (r.config.limits ?? []).map((l) => {
+			const ceiling = (f: number) => (l.ceiling_psd.length === 1 ? l.ceiling_psd[0] : (l.ceiling_psd[Math.round(f / r.derived.grid.df_hz)] ?? Infinity));
+			const margins = r.freqs.map((f, k) => [f, 10 * Math.log10(ceiling(f) / r.psd[0][k])] as const).filter((m) => Number.isFinite(m[1]));
+			return limitRow(l.channel_index, host.rows().find((x) => x.index === l.channel_index)?.description ?? '', margins);
+		});
 		const points = drives.map((d) => ({ drive: d.drive, time_s: round(r.config.full_level_duration_s ?? 60, 3), need_v: d.peak_v, ceiling_v: d.ceiling_peak_v }));
 		const worst = points.reduce<(typeof points)[number] | null>((w, x) => (!w || x.need_v / x.ceiling_v > w.need_v / w.ceiling_v ? x : w), null);
 		// the floor alone over a drive's peak: no schedule fits it
 		const misfit = drives.find((d) => (d.random_peak_v ?? 0) > (d.ceiling_peak_v ?? Infinity));
 		const cannot = misfit ? { drive: misfit.drive, time_s: 0, need_v: misfit.random_peak_v, ceiling_v: misfit.ceiling_peak_v } : null;
-		return { drives, controls, forecast: { step_s: FORECAST_STEP_S, worst: cannot ?? worst, cannot_fit: cannot, refused: cannot ? 'budget_cannot_fit' : null }, within: drives.every((d) => d.within) };
+		return { drives, controls, forecast: { step_s: FORECAST_STEP_S, worst: cannot ?? worst, cannot_fit: cannot, refused: cannot ? 'budget_cannot_fit' : null }, within: drives.every((d) => d.within), limits };
 	}
 
 	/** Engage from the review: refused when the forecast cannot fit, as the engine refuses it. */
@@ -1010,12 +1016,47 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 		return { view: 'spectrum', title, x, y, link, series } as SpectrumView;
 	}
 
+	/** The limit nearest its ceiling on a line, each limited channel reading the first control's floor, and the share of the floor it leaves. */
+	function heldBy(r: Run, k: number): { limit: number; share: number } {
+		let out = { limit: -1, share: Infinity };
+		(r.config.limits ?? []).forEach((l, i) => {
+			const share = (l.ceiling_psd.length === 1 ? l.ceiling_psd[0] : (l.ceiling_psd[Math.round(r.freqs[k] / r.derived.grid.df_hz)] ?? Infinity)) / (r.psd[0][k] ?? 0);
+			if (share < out.share) out = { limit: i, share };
+		});
+		return out;
+	}
+
+	function controlErrorOf(r: Run, pick: number[], wanted: string[] | null): SpectrumView {
+		const held = r.freqs.map((_, k) => heldBy(r, k));
+		const parts = partsIn(r) ? r.parts.filter((p) => p.kind !== 'floor' && p.ramp > 0 && p.freq !== null && (!wanted || wanted.includes(p.id))) : [];
+		const under = (f: number) => parts.some((p) => Math.abs(f - (p.freq as number)) <= Math.max(widthOf(r, p), r.freqs[1] - r.freqs[0]) / 2);
+		const la2 = levelAmp(r) ** 2;
+		const [lo, hi] = floorBand(r);
+		return controlErrorView({
+			x: fAxis,
+			points: r.freqs,
+			controls: pick.map((i) => {
+				const y = measuredPsd(r, i, false);
+				return { name: `Control ${r.config.controls[i]}`, db: r.freqs.map((f, k) => (under(f) ? NaN : errorOf(y[k], r.psd[i][k] * la2, 10))) };
+			}),
+			parts: parts.flatMap((p) => {
+				const i = pick.reduce((a, b) => (Math.abs(p.err[b]) > Math.abs(p.err[a]) ? b : a), pick[0]);
+				return i === undefined ? [] : [{ name: `${p.name}, Control ${r.config.controls[i]}`, hz: p.freq as number, db: p.err[i] }];
+			}),
+			held: (r.config.limits ?? []).map((l, i) => ({
+				channel: l.channel_index,
+				db: r.freqs.map((_, k) => (held[k].limit === i && held[k].share < 1 ? 10 * Math.log10(1 + 0.15 * noise(k + 7)) : NaN))
+			})),
+			bounds: [{ at: () => [-lo, hi, -2 * lo, 2 * hi] }]
+		});
+	}
+
 	function measuredPsd(r: Run, i: number, tones: boolean): number[] {
 		const la2 = levelAmp(r) ** 2;
 		const parts = r.parts.filter((p) => p.kind !== 'floor' && p.ramp > 0 && p.freq !== null);
 		const df = r.freqs.length > 1 ? r.freqs[1] - r.freqs[0] : 1;
 		return r.freqs.map((f, k) => {
-			let y = (r.psd[i][k] ?? 0) * la2 * amp(r.floorErr[i] ?? 0) ** 2 * (1 + 0.15 * noise(k + i));
+			let y = (r.psd[i][k] ?? 0) * la2 * amp(r.floorErr[i] ?? 0) ** 2 * (1 + 0.15 * noise(k + i)) * Math.min(1, heldBy(r, k).share);
 			for (const p of parts) {
 				const near = Math.abs(f - (p.freq as number)) <= df / 2;
 				if (p.kind === 'tone' && tones && near) y += (p.target[i] * Math.sqrt(la2) * p.ramp * p.scale) ** 2 / 2 / df;
@@ -1067,6 +1108,8 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 		switch (p.quantity) {
 			case 'control':
 				return hasSpectra(r) ? controlView(r, pick) : null;
+			case 'control_error':
+				return hasSpectra(r) ? controlErrorOf(r, pick, p.parts) : null;
 			case 'residual':
 				return hasSpectra(r)
 					? spectrum('Residual spectra', { label: 'PSD', unit: psdUnit(r), scale: 'log' }, [...pick.flatMap((i) => [ser(label(r, i), 'measured', r.freqs, measuredPsd(r, i, false)), ser(`${label(r, i)} reference`, 'reference', r.freqs, r.psd[i].map((y) => y * la2))]), ...crossSeries(r, pick, 'other')])

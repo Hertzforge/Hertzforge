@@ -130,7 +130,8 @@
 						<NumberField id="nc-hz" label="Bandwidth" unit="Hz" step={1} min={0} bind:value={c.tracking.hz} errors={errs('control.tracking')} warnings={W['control.tracking'] ?? []} disabled={locked} testid="sine-tracking-hz" />
 					{/if}
 				</div>
-				<p class="aq-small aq-muted">Usual: 10% of the frequency, at most 100 Hz. A sweep too fast for the filter is warned of or refused.</p>
+				<p class="aq-small aq-muted">Usual: 10% of the frequency, at most 100 Hz. For a sweep too fast for it the filter sets itself wider.</p>
+				{#if dry?.tracking.set_to}<p class="aq-notice aq-small" data-testid="sine-tracking-set">{dry.tracking.message}</p>{/if}
 			</div>
 
 			<div class="aq-group">

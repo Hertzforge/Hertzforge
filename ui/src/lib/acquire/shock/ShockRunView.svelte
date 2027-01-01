@@ -8,6 +8,7 @@
 	 * monitor shows the same, compact.
 	 */
 	import LawLine from '../pulse/LawLine.svelte';
+	import IdentificationReview from '../screen/IdentificationReview.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
@@ -46,7 +47,13 @@
 			case 'displacement':
 				return 'Drawn once a pulse has fired.';
 			case 'identification':
-				return 'The identified system is drawn once identification is done.';
+			case 'frf':
+			case 'coherence':
+				return 'Drawn as the identification plays, from what has been heard so far.';
+			case 'time':
+				return 'The samples are drawn as identification starts.';
+			case 'spectrogram':
+				return 'The spectrum is drawn as identification starts.';
 			case 'spectrum':
 				return 'The spectra are drawn once a pulse has fired.';
 			case 'law':
@@ -65,6 +72,8 @@
 		<ShockLevelCard {status} planned={shock.planned} {compact} />
 	{:else if kind === 'pulses'}
 		<ShockPulseTable pulses={shock.pulses} picked={shock.overlay} ontoggle={(i) => void shock.toggleOverlay(i)} />
+	{:else if kind === 'review'}
+		<IdentificationReview review={status?.review} />
 	{/if}
 {/snippet}
 
@@ -77,6 +86,7 @@
 	feasibility={status?.feasibility ?? null}
 	lower="To lower it: stop this run and, in Setup, lower the peak under Pulse."
 	review="The identified system and its coherence are drawn; nothing fires until you proceed."
+	found={status?.review ?? null}
 	{cards}
 	{channels}
 	{empty}

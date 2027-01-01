@@ -51,6 +51,8 @@ import { binEdges } from './bins';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 import { checksLogText, mockChecks, withChecks } from './prerun';
+import { controlErrorView, errorOf, limitAt, limitRow } from './controlError';
+import { spectrogram, timeWindow, windowOf } from './history';
 
 const TICK_MS = 50;
 const LIVE_MS = 200;
@@ -62,8 +64,8 @@ const HISTORY_POINTS = 1200;
 const MAX_LINES = 320;
 const G_IPS2 = 386.089;
 
-const QUANTITIES: MixedLiveQuantity[] = ['control', 'residual', 'drive', 'response', 'time', 'coherence', 'identification', 'amplitude', 'frequency', 'level', 'law', 'readings'];
-const WITH_CHANNELS: MixedLiveQuantity[] = ['response', 'time'];
+const QUANTITIES: MixedLiveQuantity[] = ['control', 'control_error', 'residual', 'drive', 'response', 'time', 'spectrogram', 'coherence', 'identification', 'amplitude', 'frequency', 'level', 'law', 'readings'];
+const WITH_CHANNELS: MixedLiveQuantity[] = ['response', 'time', 'spectrogram'];
 const WITH_PARTS: MixedLiveQuantity[] = ['amplitude', 'frequency', 'level'];
 
 function refuse(code: 'refused' | 'bad_request', reason: RefusalReason | 'part_refused' | 'adjust_refused', message: string, detail?: Record<string, unknown>): never {
@@ -962,7 +964,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 		}
 		if (r.state === 'running' && r.phase === 'coherence_gate') {
 			if (r.phaseT >= GATE_S) {
-				r.identification = { level_db: c.control?.pretest?.level_db ?? -20, band_coherence: 0.97, gate_coherence: c.control?.coherence_floor ?? 0.5, lag_frames: 0, trusted_frac: 0.96, passed: true };
+				r.identification = { level_db: c.control?.pretest?.level_db ?? -20, band_coherence: 0.97, gate_coherence: c.control?.coherence_floor ?? 0.5, lag_frames: 0, trusted_frac: 0.96, passed: true, limits: limitsSaid(r) };
 				addLog('gate', 'Coherence 0.97 against 0.50: passed.');
 				r.checks = mockChecks('mixed');
 				addLog('feasibility', checksLogText(r.checks));
@@ -1122,7 +1124,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 		const g = r.grid;
 		const refs = referenceSeries(r.config, g, centersNow(r), r.level);
 		const ref = refs[0].y as Float64Array;
-		const y = Array.from(ref, (v, i) => v * (0.82 + 0.36 * Math.abs(Math.sin(i * 12.9898 + r.loop * 0.7))));
+		const held = holds(r);
+		const y = Array.from(ref, (v, i) => (held[i]?.ceiling ?? v) * wobble(r, i));
 		if (title === 'Control')
 			for (const p of r.parts) {
 				if (p.part.kind !== 'tone' || p.measured === null) continue;
@@ -1134,6 +1137,50 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			.map((e) => ({ x0: e.lo_hz, x1: e.hi_hz, kind: 'cut' as const, label: `Left out: ${r.names.get(e.part) ?? e.part}` }));
 		const started = r.loop > 0 || r.phaseT > 0.5;
 		return { view: 'spectrum', title, x: freqAxis, y: psdAxis, link: 'frequency', series: [...(started ? [stepped(title, 'measured', g, y)] : []), ...refs], regions };
+	}
+
+	const wobble = (r: Run, i: number) => 0.82 + 0.36 * Math.abs(Math.sin(i * 12.9898 + r.loop * 0.7));
+
+	/** What the review says of each limit, every input reading as the control does at full level. */
+	function limitsSaid(r: Run) {
+		const ref = referenceSeries(r.config, r.grid, centersNow(r), 0)[0].y as Float64Array;
+		return (r.config.limits.channels ?? []).map((l) => {
+			const margins = r.grid.lines.map((f, i) => [f, 10 * Math.log10(limitAt(l.rows, f) / ref[i])] as const).filter((m) => Number.isFinite(m[1]));
+			return limitRow(l.channel, host.rows().find((x) => x.index === l.channel)?.description ?? '', margins);
+		});
+	}
+
+	/** The limit holding each line of the floor down: here every input reads as the control does. */
+	function holds(r: Run): ({ channel: number; ceiling: number } | null)[] {
+		const ref = referenceSeries(r.config, r.grid, centersNow(r), r.level)[0].y as Float64Array;
+		const limits = r.config.limits.channels ?? [];
+		return r.grid.lines.map((f, i) => {
+			const own = limits.map((l) => ({ channel: l.channel, ceiling: limitAt(l.rows, f) })).filter((l) => l.ceiling < ref[i]);
+			return own.sort((a, b) => a.ceiling - b.ceiling)[0] ?? null;
+		});
+	}
+
+	/** The floor against its reference in dB, each part by its own error, and an active limit in their place. */
+	function errorView(r: Run): SpectrumView {
+		const g = r.grid;
+		const refs = referenceSeries(r.config, g, centersNow(r), r.level);
+		const db = (name: string) => refs.find((s) => s.name === name)?.y.map((y, i) => errorOf(y, refs[0].y[i], 10)) ?? [];
+		const bands = ['Alarm low', 'Alarm high', 'Abort low', 'Abort high'].map(db);
+		const residual = controlView(r, 'Residual');
+		const cut = (f: number) => residual.regions?.some((c) => f >= c.x0 && f <= (c.x1 ?? c.x0)) ?? false;
+		const held = holds(r);
+		const at = (f: number) => held[g.lines.findIndex((_, k) => f >= g.edges[k] && f < g.edges[k + 1])];
+		const channels = [...new Set(held.flatMap((h) => (h ? [h.channel] : [])))];
+		const started = residual.series[0].name === 'Residual';
+		return controlErrorView({
+			x: freqAxis,
+			points: g.lines,
+			edges: g.edges,
+			controls: started ? [{ name: 'Floor', db: g.lines.map((f, i) => (cut(f) ? NaN : errorOf(residual.series[0].y[i], refs[0].y[i], 10))) }] : [],
+			parts: rows(r).flatMap((p) => (p.on && p.freq_hz !== null && p.error_db !== null && (p.kind === 'tone' || !at(p.freq_hz)) ? [{ name: p.name, hz: p.freq_hz, db: p.error_db }] : [])),
+			held: (started ? channels : []).map((channel) => ({ channel, description: host.rows().find((x) => x.index === channel)?.description, db: held.map((h, i) => (h?.channel === channel ? 10 * Math.log10(wobble(r, i)) : NaN)) })),
+			bounds: [{ at: (i) => [bands[0][i], bands[1][i], bands[2][i], bands[3][i]] }]
+		});
 	}
 
 	function driveView(r: Run): SpectrumView {
@@ -1237,12 +1284,30 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			case 'control':
 			case 'residual':
 				return { channels: null, parts: null, views: engaged ? [controlView(r, p.quantity === 'control' ? 'Control' : 'Residual')] : [] };
+			case 'control_error':
+				return { channels: null, parts: null, views: engaged ? [errorView(r)] : [] };
 			case 'drive':
 				return { channels: null, parts: null, views: engaged ? [driveView(r)] : [] };
 			case 'response':
-			case 'time': {
+			case 'time':
+			case 'spectrogram': {
 				const chs = resolveChannels(p.channels);
 				if (!engaged) return { channels: chs, parts: null, views: [] };
+				const at = (ch: number) => ({ title: `Channel ${ch}`, unit: 'g', now: r.t, fs: r.derived.grid.fs_hz });
+				const tones = r.parts.filter((q) => q.part.kind === 'tone' && q.measured !== null).map((q) => ({ hz: q.freq, g: q.measured as number }));
+				if (p.quantity === 'time' && p.window_s !== undefined) {
+					const peak = tones.reduce((s, q) => s + q.g, 5);
+					return { channels: chs, parts: null, views: chs.map((ch) => timeWindow({ ...at(ch), name: 'Samples' }, p.window_s as number, p.points ?? 1024, (t) => tones.reduce((s, q) => s + q.g * Math.sin(2 * Math.PI * q.hz * t), 4 * (Math.random() - 0.5)), () => peak * (0.7 + 0.3 * Math.random()))) };
+				}
+				if (p.quantity === 'spectrogram') {
+					const c = controlView(r, 'Control').series[0];
+					const floor = (hz: number) => {
+						const i = Array.prototype.findIndex.call(c?.x ?? [], (f: number) => f >= hz);
+						return i > 0 ? (c.y[i] as number) : 1e-6;
+					};
+					const L = r.grid.lines;
+					return { channels: chs, parts: null, views: chs.map((ch) => spectrogram(r, at(ch), p.window_s ?? 30, [L[0], L[L.length - 1]], true, (lo, hi) => floor((lo + hi) / 2) * (0.4 + 1.2 * Math.random()))) };
+				}
 				const base = controlView(r, 'Control');
 				const views = chs.map((ch, k): SpectrumView => {
 					if (p.quantity === 'response') return { ...base, title: `Channel ${ch}`, regions: [], series: [{ ...base.series[0], name: 'Response', y: f64(Array.from(base.series[0]?.y ?? [], (v) => v * (1 + 0.3 * k))) }] };
@@ -1394,14 +1459,14 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 		const plots = list.map((raw, i): MixedSubscribePlot => {
 			const at = `plots[${i}]`;
 			if (!isObject(raw)) bad(at, `${at} is an object.`);
-			const extra = Object.keys(raw).find((k) => !['id', 'quantity', 'channels', 'parts', 'points'].includes(k));
-			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels, parts and points; not "${extra}".`);
+			const extra = Object.keys(raw).find((k) => !['id', 'quantity', 'channels', 'parts', 'points', 'window_s'].includes(k));
+			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels, parts, points and window_s; not "${extra}".`);
 			if (typeof raw.id !== 'string' || raw.id.length < 1 || raw.id.length > 64) bad(`${at}.id`, 'A plot id is 1 to 64 characters.');
 			if (seen.has(raw.id as string)) bad(`${at}.id`, `The plot id "${raw.id}" is used twice.`);
 			seen.add(raw.id as string);
 			if (!QUANTITIES.includes(raw.quantity as MixedLiveQuantity)) bad(`${at}.quantity`, `"quantity" is one of ${QUANTITIES.join(', ')}.`);
 			const quantity = raw.quantity as MixedLiveQuantity;
-			const out: MixedSubscribePlot = { id: raw.id as string, quantity };
+			const out: MixedSubscribePlot = { id: raw.id as string, quantity, ...windowOf(quantity, raw.window_s, (m) => bad(`${at}.window_s`, m)) };
 			if (WITH_CHANNELS.includes(quantity)) {
 				const ch = raw.channels ?? 'all';
 				const ok = ch === 'all' || ch === 'control' || ch === 'limited' || (Array.isArray(ch) && ch.every((x) => Number.isInteger(x) && x >= 0));

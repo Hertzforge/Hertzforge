@@ -1,6 +1,7 @@
 <script lang="ts">
 	/**
-	 * The steering panel: the tone's frequency large, fine and coarse steps down and up, and a field
+	 * The steering panel: the tone's frequency large, fine and coarse steps down and up (one arrow and
+	 * two, sideways for the frequency and upright for the level, each under its size), and a field
 	 * to go to a frequency; the level in volts peak with fine and coarse steps in dB and a field to
 	 * set it in volts; a sweep up or down at a rate, and Hold. Every number shown is the service's:
 	 * the frequency and the level as the run reports them, and under them the service's answer to
@@ -70,7 +71,21 @@
 	}
 
 	const tip = (id: ExplorerVerbId) => ({ onfocus: () => (hintId = id), onmouseenter: () => (hintId = id), onblur: () => hintId === id && (hintId = null), onmouseleave: () => hintId === id && (hintId = null) });
+
+	/** One arrow, and a second behind it for the coarse step, drawn pointing right and turned. */
+	const TURN = { right: 0, down: 90, left: 180, up: 270 } as const;
 </script>
+
+{#snippet step(id: ExplorerVerbId, to: keyof typeof TURN, coarse: boolean, value: string, words: string, testid: string, fn: () => unknown)}
+	<div class="step">
+		<span class="num" aria-hidden="true">{value}</span>
+		<button class="btn sm" data-testid={testid} aria-label={words} title={words} aria-disabled={!v[id].enabled} class:off={!v[id].enabled} onclick={() => go(id, fn)} {...tip(id)}>
+			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" style:transform="rotate({TURN[to]}deg)">
+				<path d={coarse ? 'M3.5 3.5L8 8l-4.5 4.5M8.5 3.5L13 8l-4.5 4.5' : 'M6 3.5L10.5 8 6 12.5'} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+			</svg>
+		</button>
+	</div>
+{/snippet}
 
 {#if any}
 	<!-- The panel takes the keyboard focus so that its keys steer only while it holds it. -->
@@ -81,11 +96,11 @@
 				<h3>Frequency</h3>
 				<span class="big num" data-testid="explorer-steer-hz">{hz(now?.frequency_hz)}</span>
 			</div>
-			<div class="row" role="group" aria-label="Step the frequency">
-				<button class="btn sm" data-testid="explorer-freq-coarse-down" aria-label="Down {octaveStep(coarseOct(steps))}" aria-disabled={!v.frequency.enabled} class:off={!v.frequency.enabled} onclick={() => go('frequency', () => explorer.stepFrequency(-coarseOct(steps)))} {...tip('frequency')}>-{octaveStep(coarseOct(steps))}</button>
-				<button class="btn sm" data-testid="explorer-freq-fine-down" aria-label="Down {octaveStep(fineOct(steps))}" aria-disabled={!v.frequency.enabled} class:off={!v.frequency.enabled} onclick={() => go('frequency', () => explorer.stepFrequency(-fineOct(steps)))} {...tip('frequency')}>-{octaveStep(fineOct(steps))}</button>
-				<button class="btn sm" data-testid="explorer-freq-fine-up" aria-label="Up {octaveStep(fineOct(steps))}" aria-disabled={!v.frequency.enabled} class:off={!v.frequency.enabled} onclick={() => go('frequency', () => explorer.stepFrequency(fineOct(steps)))} {...tip('frequency')}>+{octaveStep(fineOct(steps))}</button>
-				<button class="btn sm" data-testid="explorer-freq-coarse-up" aria-label="Up {octaveStep(coarseOct(steps))}" aria-disabled={!v.frequency.enabled} class:off={!v.frequency.enabled} onclick={() => go('frequency', () => explorer.stepFrequency(coarseOct(steps)))} {...tip('frequency')}>+{octaveStep(coarseOct(steps))}</button>
+			<div class="steps" role="group" aria-label="Step the frequency">
+				{@render step('frequency', 'left', true, `-${octaveStep(coarseOct(steps))}`, `Down ${octaveStep(coarseOct(steps))}`, 'explorer-freq-coarse-down', () => explorer.stepFrequency(-coarseOct(steps)))}
+				{@render step('frequency', 'left', false, `-${octaveStep(fineOct(steps))}`, `Down ${octaveStep(fineOct(steps))}`, 'explorer-freq-fine-down', () => explorer.stepFrequency(-fineOct(steps)))}
+				{@render step('frequency', 'right', false, `+${octaveStep(fineOct(steps))}`, `Up ${octaveStep(fineOct(steps))}`, 'explorer-freq-fine-up', () => explorer.stepFrequency(fineOct(steps)))}
+				{@render step('frequency', 'right', true, `+${octaveStep(coarseOct(steps))}`, `Up ${octaveStep(coarseOct(steps))}`, 'explorer-freq-coarse-up', () => explorer.stepFrequency(coarseOct(steps)))}
 			</div>
 			<form class="row" onsubmit={(e) => (e.preventDefault(), go('frequency', goto))}>
 				<input class="field num" aria-label="Go to frequency, Hz" placeholder="Hz" inputmode="decimal" bind:value={gotoText} data-testid="explorer-goto-hz" {...tip('frequency')} />
@@ -101,11 +116,11 @@
 				     between a press and the next (bench, 2026-12-12). -->
 				<span class="sub num" class:idle={!moving} aria-hidden={!moving}>to {vpk(moving ? now?.target_vpk : (now?.drive_vpk ?? 0))}</span>
 			</div>
-			<div class="row" role="group" aria-label="Step the level">
-				<button class="btn sm" data-testid="explorer-level-coarse-down" aria-label="Down {dbStep(steps.coarse_db)}" aria-disabled={!v.levelStep.enabled} class:off={!v.levelStep.enabled} onclick={() => go('levelStep', () => explorer.stepLevel(-steps.coarse_db))} {...tip('levelStep')}>-{dbStep(steps.coarse_db)}</button>
-				<button class="btn sm" data-testid="explorer-level-fine-down" aria-label="Down {dbStep(steps.fine_db)}" aria-disabled={!v.levelStep.enabled} class:off={!v.levelStep.enabled} onclick={() => go('levelStep', () => explorer.stepLevel(-steps.fine_db))} {...tip('levelStep')}>-{dbStep(steps.fine_db)}</button>
-				<button class="btn sm" data-testid="explorer-level-fine-up" aria-label="Up {dbStep(steps.fine_db)}" aria-disabled={!v.levelStep.enabled} class:off={!v.levelStep.enabled} onclick={() => go('levelStep', () => explorer.stepLevel(steps.fine_db))} {...tip('levelStep')}>+{dbStep(steps.fine_db)}</button>
-				<button class="btn sm" data-testid="explorer-level-coarse-up" aria-label="Up {dbStep(steps.coarse_db)}" aria-disabled={!v.levelStep.enabled} class:off={!v.levelStep.enabled} onclick={() => go('levelStep', () => explorer.stepLevel(steps.coarse_db))} {...tip('levelStep')}>+{dbStep(steps.coarse_db)}</button>
+			<div class="steps" role="group" aria-label="Step the level">
+				{@render step('levelStep', 'down', true, `-${dbStep(steps.coarse_db)}`, `Down ${dbStep(steps.coarse_db)}`, 'explorer-level-coarse-down', () => explorer.stepLevel(-steps.coarse_db))}
+				{@render step('levelStep', 'down', false, `-${dbStep(steps.fine_db)}`, `Down ${dbStep(steps.fine_db)}`, 'explorer-level-fine-down', () => explorer.stepLevel(-steps.fine_db))}
+				{@render step('levelStep', 'up', false, `+${dbStep(steps.fine_db)}`, `Up ${dbStep(steps.fine_db)}`, 'explorer-level-fine-up', () => explorer.stepLevel(steps.fine_db))}
+				{@render step('levelStep', 'up', true, `+${dbStep(steps.coarse_db)}`, `Up ${dbStep(steps.coarse_db)}`, 'explorer-level-coarse-up', () => explorer.stepLevel(steps.coarse_db))}
 			</div>
 			<form class="row" onsubmit={(e) => (e.preventDefault(), go('levelVolts', setVolts))}>
 				<input class="field num" aria-label="Level, volts peak" placeholder="V pk" inputmode="decimal" bind:value={voltsText} data-testid="explorer-volts" {...tip('levelVolts')} />
@@ -200,6 +215,32 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 4px;
+	}
+
+	/* four equal columns, each step's size over its arrow */
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 4px;
+	}
+
+	.step {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		align-items: stretch;
+		text-align: center;
+	}
+
+	.step span {
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		white-space: nowrap;
+	}
+
+	.step .btn {
+		justify-content: center;
+		padding-inline: 0;
 	}
 
 	.row input {

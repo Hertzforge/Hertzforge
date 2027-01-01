@@ -24,14 +24,20 @@ import type {
 	SineDwellFor,
 	SineProfile,
 	SineProfileRow,
+	SinePath,
 	SineProfileValidateParams,
 	SineQuantity,
 	SineRstdTest,
 	SineRungFor,
+	SineSchedule,
+	SineSpecScale,
+	SineSweepEnd,
+	SineTestProfile,
 	SineTest
 } from '$lib/protocol/sine';
+import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
-import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
+import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft, type SpecScaleDraft } from '../setup';
 import { runChannels } from '../shock/shockSetup';
 
 export { runChannels };
@@ -67,12 +73,29 @@ export interface SineLimitChannelDraft {
 
 export type SineTestKindDraft = 'sweep' | 'dwell' | 'step' | 'rstd';
 
-/** How a sweep ends: after a count of one-way sweeps, a test time, or whichever comes first. */
-export type SineEndBy = 'sweeps' | 'duration' | 'both';
+/** How long one level lasts: the sweep test takes the sweeps, the dwell the seconds. */
+export interface SineHold {
+	sweeps: number;
+	seconds: number;
+}
+
+/**
+ * The end a setup was saved with when the level schedule's own counts cannot say the same: it is
+ * sent as it came, so the setup runs as it did, until the operator lets the schedule end the run.
+ */
+export interface SineSavedEnd {
+	test: 'sweep' | 'dwell';
+	end: SineSweepEnd | SineDwellFor | null;
+	rungs: Pick<SineSchedule, 'holds' | 'per_level' | 'full_level'>;
+}
+
+/** The test spec scaled: not at all, by a multiplier on its peak g, or by dB. */
+export type SineScaleDraft = Omit<SpecScaleDraft, 'on'>;
 
 export interface SineDraft {
 	title: string;
 	profile: SineProfileDraft;
+	scale: SineScaleDraft;
 	test: {
 		kind: SineTestKindDraft;
 		/** The sweep's and the step test's band. */
@@ -83,15 +106,15 @@ export interface SineDraft {
 			hz_per_s: number;
 			/** Null: the band's low edge. */
 			start_hz: number | null;
+			path: SinePath;
+			/** The first sweep of an up and down path. */
 			direction: SineDirection;
-			end_by: SineEndBy;
-			sweeps: number;
-			duration_s: number;
 		};
-		dwell: { freq_hz: number; by: 'seconds' | 'cycles'; seconds: number; cycles: number };
+		dwell: { freq_hz: number };
 		step: { steps_per_octave: number; spacing: 'log' | 'linear'; by: 'computed' | 'seconds' | 'cycles'; seconds: number; cycles: number };
 		/** A resonance search a setup came with, kept as it came; the editor does not offer it. */
 		rstd: SineRstdTest | null;
+		saved_end: SineSavedEnd | null;
 	};
 	acquisition: { fs_hz: number | null; tick_ms: number };
 	schedule: {
@@ -99,8 +122,11 @@ export interface SineDraft {
 		/** Ascending dB; the last is full level. */
 		levels: number[];
 		start_db: number;
-		per_level: { by: 'sweeps' | 'seconds'; n: number };
-		full_level: { by: 'sweeps' | 'seconds'; n: number };
+		/** One for each level; they alone set how long a sweep or a dwell runs. */
+		holds: SineHold[];
+		/** A step test and a resonance search end by themselves: what each level takes of that. */
+		per_level_s: number;
+		full_level_s: number;
 	};
 	identification: { level_db: number; gate_coherence: number; trust_coherence: number; trust_h_floor_frac: number; review: boolean };
 	law: LawDraft;
@@ -160,6 +186,73 @@ export function newLimitChannel(row: ChannelRow | undefined, band: readonly [num
 	};
 }
 
+/** One sweep or half a minute at each level, and twice that at full level. */
+const usualHolds = (n: number): SineHold[] => fitHolds([{ sweeps: 1, seconds: 30 }, { sweeps: 2, seconds: 60 }], n);
+
+/** One hold for each of `n` levels: the last stays full level's, and a level without one takes the first's. */
+export function fitHolds(holds: readonly SineHold[], n: number): SineHold[] {
+	if (holds.length === n) return holds.map((h) => ({ ...h }));
+	const full = holds[holds.length - 1];
+	return Array.from({ length: n }, (_, i) => ({ ...(i === n - 1 ? full : i < holds.length - 1 ? holds[i] : holds[0]) }));
+}
+
+/**
+ * The holds that say what a schedule from the wire or an older draft says. An end of its own counted
+ * like the levels are is the last level's: the run was there until it came. Any other is kept whole.
+ */
+function holdsFrom(
+	kind: 'sweep' | 'dwell',
+	sch: Pick<SineSchedule, 'mode' | 'start_db' | 'holds' | 'per_level' | 'full_level'>,
+	levels: readonly number[],
+	end: SineSavedEnd['end']
+): { holds: SineHold[]; saved_end: SineSavedEnd | null } {
+	const usual = usualHolds(levels.length);
+	const { holds, per_level, full_level } = sch;
+	const last = levels.length - 1;
+	const rungs: SineRungFor[] = holds ?? levels.map((_, i) => (i === last ? full_level : per_level) ?? { sweeps: 1 });
+	const count = (r: SineRungFor): number | null => (kind === 'sweep' ? ('sweeps' in r ? r.sweeps : null) : 'seconds' in r ? r.seconds : null);
+	const counts = rungs.map(count);
+	const kept = (): { holds: SineHold[]; saved_end: SineSavedEnd } => ({
+		holds: usual,
+		saved_end: { test: kind, end, rungs: structuredClone({ ...(holds ? { holds } : {}), ...(per_level ? { per_level } : {}), ...(full_level ? { full_level } : {}) }) }
+	});
+	if (counts.length !== levels.length || counts.some((c) => c === null)) return kept();
+	const n = counts as number[];
+	if (end) {
+		const total = kind === 'sweep' ? ((end as SineSweepEnd).duration_s == null ? ((end as SineSweepEnd).sweeps ?? null) : null) : 'seconds' in end ? end.seconds : null;
+		if (total === null || (sch.mode ?? 'auto') !== 'auto') return kept();
+		const from = Math.max(0, levels.indexOf(sch.start_db ?? levels[0]));
+		const rest = total - n.slice(from, last).reduce((a, b) => a + b, 0);
+		if (!(rest >= n[last])) return kept();
+		n[last] = rest;
+	}
+	return { holds: n.map((v, i) => (kind === 'sweep' ? { ...usual[i], sweeps: v } : { ...usual[i], seconds: v })), saved_end: null };
+}
+
+/** What a draft from before the schedule alone set the sweeps held of its end. */
+interface OlderEnd {
+	sweep?: { end_by?: 'sweeps' | 'duration' | 'both'; sweeps?: number; duration_s?: number };
+	dwell?: { by?: 'seconds' | 'cycles'; seconds?: number; cycles?: number };
+	schedule?: { per_level?: { by: 'sweeps' | 'seconds'; n: number }; full_level?: { by: 'sweeps' | 'seconds'; n: number } };
+}
+
+/** An older draft's end and holds, in today's form. Its own defaults fill what it leaves out. */
+function fromOlder(out: SineDraft, was: OlderEnd) {
+	const rung = (r: { by: 'sweeps' | 'seconds'; n: number } | undefined, n: number): SineRungFor => (!r ? { sweeps: n } : r.by === 'seconds' ? { seconds: r.n } : { sweeps: r.n });
+	const per = rung(was.schedule?.per_level, 1);
+	const full = rung(was.schedule?.full_level, 2);
+	if ('seconds' in per) out.schedule.per_level_s = per.seconds;
+	if ('seconds' in full) out.schedule.full_level_s = full.seconds;
+	const kind = out.test.kind;
+	if (kind !== 'sweep' && kind !== 'dwell') return;
+	const { end_by = 'sweeps', sweeps = 4, duration_s = 900 } = was.sweep ?? {};
+	const { by = 'seconds', seconds = 60, cycles = 6000 } = was.dwell ?? {};
+	const end = kind === 'sweep' ? { sweeps: end_by === 'duration' ? null : sweeps, duration_s: end_by === 'sweeps' ? null : duration_s } : by === 'seconds' ? { seconds } : { cycles };
+	const got = holdsFrom(kind, { mode: out.schedule.mode, start_db: out.schedule.start_db, per_level: per, full_level: full }, out.schedule.levels, end);
+	out.schedule.holds = got.holds;
+	out.test.saved_end = got.saved_end;
+}
+
 export function defaultSineSetup(): SineDraft {
 	return {
 		// Empty: the title follows the profile and the test (`sineTitle`) until the operator types one.
@@ -171,16 +264,18 @@ export function defaultSineSetup(): SineDraft {
 			alarm_db: [1.5, 1.5],
 			abort_db: [3, 3]
 		},
+		scale: { how: 'none', multiplier: 1, db: 0 },
 		test: {
 			kind: 'sweep',
 			band_hz: [20, 2000],
-			sweep: { law: 'log', oct_per_min: 2, hz_per_s: 5, start_hz: null, direction: 'up', end_by: 'sweeps', sweeps: 4, duration_s: 900 },
-			dwell: { freq_hz: 100, by: 'seconds', seconds: 60, cycles: 6000 },
+			sweep: { law: 'log', oct_per_min: 2, hz_per_s: 5, start_hz: null, path: 'up_down', direction: 'up' },
+			dwell: { freq_hz: 100 },
 			step: { steps_per_octave: 3, spacing: 'log', by: 'computed', seconds: 10, cycles: 1000 },
-			rstd: null
+			rstd: null,
+			saved_end: null
 		},
 		acquisition: { fs_hz: null, tick_ms: 10 },
-		schedule: { mode: 'auto', levels: [-12, -6, 0], start_db: -12, per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 } },
+		schedule: { mode: 'auto', levels: defaultLevels(), start_db: defaultLevels()[0], holds: usualHolds(defaultLevels().length), per_level_s: 10, full_level_s: 10 },
 		identification: { level_db: -20, gate_coherence: 0.5, trust_coherence: 0.5, trust_h_floor_frac: 0.05, review: true },
 		law: { id: DEFAULT_SINE_LAW, params: {} },
 		control: {
@@ -238,25 +333,38 @@ export function sineTitleOf(d: SineDraft): string {
 /** The default an older shell wrote into every draft, whatever its profile. */
 const STALE_SINE_TITLES = ['Sine 1 g, 20 to 2000 Hz'];
 
+/** `base` with the saved values of its own fields; a field it no longer has is left behind. */
+function known<T extends object>(base: T, saved: Partial<T> | undefined): T {
+	const out = { ...base };
+	for (const k of Object.keys(base) as (keyof T)[]) if (saved?.[k] !== undefined) out[k] = saved[k] as T[keyof T];
+	return out;
+}
+
 export function mergeSineSetup(saved: Partial<SineDraft> | null): SineDraft {
 	const base = defaultSineSetup();
 	if (!saved || typeof saved !== 'object') return base;
 	const out = { ...base, ...saved } as SineDraft;
 	out.profile = mergeProfile(base.profile, saved.profile);
+	out.scale = known(base.scale, saved.scale);
 	const t = (saved.test ?? {}) as Partial<SineDraft['test']>;
 	out.test = {
 		...base.test,
 		...t,
-		sweep: { ...base.test.sweep, ...(t.sweep ?? {}) },
-		dwell: { ...base.test.dwell, ...(t.dwell ?? {}) },
+		sweep: known(base.test.sweep, t.sweep),
+		dwell: known(base.test.dwell, t.dwell),
 		step: { ...base.test.step, ...(t.step ?? {}) },
-		rstd: t.rstd ?? null
+		rstd: t.rstd ?? null,
+		saved_end: t.saved_end ?? null
 	};
 	if (!Array.isArray(out.test.band_hz) || out.test.band_hz.length !== 2) out.test.band_hz = base.test.band_hz;
 	out.acquisition = { ...base.acquisition, ...(saved.acquisition ?? {}) };
 	const s = (saved.schedule ?? {}) as Partial<SineDraft['schedule']>;
-	out.schedule = { ...base.schedule, ...s, per_level: { ...base.schedule.per_level, ...(s.per_level ?? {}) }, full_level: { ...base.schedule.full_level, ...(s.full_level ?? {}) } };
+	out.schedule = known(base.schedule, s);
 	if (!Array.isArray(out.schedule.levels) || !out.schedule.levels.length) out.schedule.levels = base.schedule.levels;
+	const holds = Array.isArray(s.holds) && s.holds.length ? s.holds.map((h) => ({ ...base.schedule.holds[0], ...h })) : base.schedule.holds;
+	out.schedule.holds = fitHolds(holds, out.schedule.levels.length);
+	const was = { sweep: t.sweep, dwell: t.dwell, schedule: s } as OlderEnd;
+	if (was.sweep?.end_by || was.dwell?.by || was.schedule?.per_level || was.schedule?.full_level) fromOlder(out, was);
 	out.identification = { ...base.identification, ...(saved.identification ?? {}) };
 	out.law = { ...base.law, ...(saved.law ?? {}) };
 	const c = (saved.control ?? {}) as Partial<SineDraft['control']>;
@@ -298,6 +406,13 @@ export function profileOf(p: SineProfileDraft): SineProfile {
 }
 
 /** A profile from the wire as the editor holds it; bands the profile leaves out are `base`'s. */
+/** The control profile as it is sent: the rows as entered, and the scale beside them. */
+function scaledProfileOf(d: SineDraft): SineTestProfile {
+	const s = d.scale;
+	const scale: SineSpecScale | null = s.how === 'none' ? null : s.how === 'db' ? { by: 'db', value: s.db } : { by: 'peak_g', value: s.multiplier };
+	return { ...profileOf(d.profile), ...(scale ? { scale } : {}) };
+}
+
 export function profileDraftOf(p: SineProfile, base: SineProfileDraft): SineProfileDraft {
 	const alarm = p.alarm_db ? pair(p.alarm_db) : base.alarm_db;
 	const abort = p.abort_db ? pair(p.abort_db) : base.abort_db;
@@ -317,17 +432,35 @@ export function profileDraftOf(p: SineProfile, base: SineProfileDraft): SineProf
 }
 
 const forOf = (by: 'seconds' | 'cycles', seconds: number, cycles: number): SineDwellFor => (by === 'seconds' ? { seconds } : { cycles });
-const rungOf = (r: { by: 'sweeps' | 'seconds'; n: number }): SineRungFor => (r.by === 'sweeps' ? { sweeps: r.n } : { seconds: r.n });
+
+/** The end the draft's test was saved with, while its kind is the one it was saved for. */
+export const savedEndOf = (d: SineDraft): SineSavedEnd | null => (d.test.saved_end?.test === d.test.kind ? d.test.saved_end : null);
+
+/** How long each level lasts, as the wire takes it. */
+function rungsOf(d: SineDraft): SineSavedEnd['rungs'] {
+	const saved = savedEndOf(d);
+	if (saved) return JSON.parse(JSON.stringify(saved.rungs));
+	const s = d.schedule;
+	switch (d.test.kind) {
+		case 'sweep':
+			return { holds: s.holds.map((h) => ({ sweeps: h.sweeps })) };
+		case 'dwell':
+			return { holds: s.holds.map((h) => ({ seconds: h.seconds })) };
+		default:
+			return { per_level: { seconds: s.per_level_s }, full_level: { seconds: s.full_level_s } };
+	}
+}
 
 /** The test the draft describes, the chosen kind's settings only. */
 export function testOf(d: SineDraft): SineTest {
 	const t = d.test;
+	const saved = savedEndOf(d)?.end;
 	switch (t.kind) {
 		case 'rstd':
 			if (t.rstd) return structuredClone(t.rstd);
 			break;
 		case 'dwell':
-			return { kind: 'dwell', freq_hz: t.dwell.freq_hz, end: forOf(t.dwell.by, t.dwell.seconds, t.dwell.cycles) };
+			return { kind: 'dwell', freq_hz: t.dwell.freq_hz, ...(saved ? { end: { ...(saved as SineDwellFor) } } : {}) };
 		case 'step':
 			return { kind: 'step', band_hz: [t.band_hz[0], t.band_hz[1]], steps_per_octave: t.step.steps_per_octave, spacing: t.step.spacing, dwell: t.step.by === 'computed' ? null : forOf(t.step.by, t.step.seconds, t.step.cycles) };
 		default:
@@ -338,11 +471,15 @@ export function testOf(d: SineDraft): SineTest {
 		kind: 'sweep',
 		band_hz: [t.band_hz[0], t.band_hz[1]],
 		rate: s.law === 'log' ? { law: 'log', oct_per_min: s.oct_per_min } : { law: 'linear', hz_per_s: s.hz_per_s },
-		start_hz: s.start_hz ?? t.band_hz[0],
-		direction: s.direction,
-		end: { sweeps: s.end_by === 'duration' ? null : s.sweeps, duration_s: s.end_by === 'sweeps' ? null : s.duration_s }
+		start_hz: s.start_hz ?? startEdge(d),
+		...(s.path === 'up_down' ? { direction: s.direction } : {}),
+		path: s.path,
+		...(saved ? { end: { ...(saved as SineSweepEnd) } } : {})
 	};
 }
+
+/** Where a sweep starts when the setup does not say: the edge its one direction runs from, else the low one. */
+export const startEdge = (d: SineDraft): number => d.test.band_hz[d.test.sweep.path === 'every_down' ? 1 : 0];
 
 /** The band the test covers: a dwell's is its one frequency. */
 export function bandOf(d: SineDraft): [number, number] {
@@ -366,15 +503,14 @@ export function toSineConfig(d: SineDraft, law: LawEntry | null, rows?: ChannelR
 	const [document, clause] = [r.document.trim(), r.clause.trim()];
 	return {
 		title: sineTitleOf(d),
-		profile: profileOf(d.profile),
+		profile: scaledProfileOf(d),
 		test: testOf(d),
 		acquisition: { fs_hz: d.acquisition.fs_hz, tick_ms: d.acquisition.tick_ms },
 		schedule: {
 			mode: d.schedule.mode,
 			levels_db: [...d.schedule.levels],
 			start_db: d.schedule.start_db,
-			per_level: rungOf(d.schedule.per_level),
-			full_level: rungOf(d.schedule.full_level)
+			...rungsOf(d)
 		},
 		identification: { ...d.identification },
 		control: {
@@ -425,20 +561,16 @@ function sineDraftOf(c: SineConfig): SineDraft {
 	test.kind = t.kind;
 	if (t.kind === 'sweep') {
 		test.band_hz = [t.band_hz[0], t.band_hz[1]];
-		const sweeps = t.end.sweeps ?? null;
-		const duration = t.end.duration_s ?? null;
 		test.sweep = {
 			law: t.rate.law,
 			oct_per_min: t.rate.law === 'log' ? t.rate.oct_per_min : base.test.sweep.oct_per_min,
 			hz_per_s: t.rate.law === 'linear' ? t.rate.hz_per_s : base.test.sweep.hz_per_s,
 			start_hz: t.start_hz ?? null,
-			direction: t.direction ?? 'up',
-			end_by: sweeps !== null && duration !== null ? 'both' : duration !== null ? 'duration' : 'sweeps',
-			sweeps: sweeps ?? base.test.sweep.sweeps,
-			duration_s: duration ?? base.test.sweep.duration_s
+			path: t.path ?? 'up_down',
+			direction: t.direction ?? 'up'
 		};
 	} else if (t.kind === 'dwell') {
-		test.dwell = { ...test.dwell, freq_hz: t.freq_hz, ...dwellBy(t.end) };
+		test.dwell = { freq_hz: t.freq_hz };
 	} else if (t.kind === 'step') {
 		test.band_hz = [t.band_hz[0], t.band_hz[1]];
 		const by = t.dwell ? dwellBy(t.dwell) : { by: 'computed' as const };
@@ -448,24 +580,29 @@ function sineDraftOf(c: SineConfig): SineDraft {
 		test.band_hz = [t.band_hz[0], t.band_hz[1]];
 	}
 	const sch = c.schedule ?? {};
-	const levels = sch.levels_db ?? [-12, -9, -6, -3, 0];
-	const rung = (r: SineRungFor | undefined, fallback: SineDraft['schedule']['per_level']) => (!r ? { by: 'sweeps' as const, n: 1 } : 'sweeps' in r ? { by: 'sweeps' as const, n: r.sweeps } : 'seconds' in r ? { by: 'seconds' as const, n: r.seconds } : fallback);
+	const levels = sch.levels_db ?? [...STANDARD_LEVELS];
+	const got = t.kind === 'sweep' || t.kind === 'dwell' ? holdsFrom(t.kind, sch, levels, t.end ?? null) : { holds: usualHolds(levels.length), saved_end: null };
+	test.saved_end = got.saved_end;
+	const seconds = (r: SineRungFor | undefined, fallback: number) => (r && 'seconds' in r ? r.seconds : fallback);
 	const ctl = c.control ?? {};
 	const tr = ctl.tracking;
 	const lim = c.limits;
+	const x = c.profile.scale;
 	const wireId = { level_db: -20, gate_coherence: 0.5, trust_coherence: 0.5, trust_h_floor_frac: 0.05, review: true };
 	const wireControl = { law_budget: 0.25, law_misses: 3, max_step_db: 1, max_rise_db_per_s: 240, divergence_s: 1, fault_debounce_ticks: 50 };
 	return {
 		title: c.title ?? '',
 		profile: profileDraftOf(c.profile, base.profile),
+		scale: !x ? base.scale : x.by === 'db' ? { ...base.scale, how: 'db', db: x.value } : { ...base.scale, how: 'multiplier', multiplier: x.value },
 		test,
 		acquisition: { fs_hz: c.acquisition?.fs_hz ?? null, tick_ms: c.acquisition?.tick_ms ?? 10 },
 		schedule: {
 			mode: sch.mode ?? 'auto',
 			levels: [...levels],
 			start_db: sch.start_db ?? levels[0],
-			per_level: rung(sch.per_level, base.schedule.per_level),
-			full_level: rung(sch.full_level, base.schedule.full_level)
+			holds: got.holds,
+			per_level_s: seconds(sch.per_level, base.schedule.per_level_s),
+			full_level_s: seconds(sch.full_level, base.schedule.full_level_s)
 		},
 		identification: { ...wireId, ...(c.identification ?? {}) },
 		law: { id: ctl.law?.id ?? DEFAULT_SINE_LAW, params: { ...((ctl.law?.params ?? {}) as LawDraft['params']) } },
@@ -519,12 +656,13 @@ export function validateParams(d: SineDraft): SineProfileValidateParams | null {
 		nums.push(r.freq_hz, r.value);
 		if (r.own_bands) nums.push(...r.alarm_db, ...r.abort_db);
 	}
+	if (d.scale.how !== 'none') nums.push(d.scale.how === 'db' ? d.scale.db : d.scale.multiplier);
 	if (!nums.every(Number.isFinite)) return null;
 	const band = bandOf(d);
 	const f = d.feasibility;
 	const shaker = f.enabled ? shakerRecord(f.shaker_text) : null;
 	return {
-		profile: profileOf(p),
+		profile: scaledProfileOf(d),
 		band_hz: band.every(Number.isFinite) && band[1] > band[0] ? band : null,
 		feasibility: shaker && Object.values(f.moving_mass_lb).every(Number.isFinite) ? { shaker, moving_mass_lb: { ...f.moving_mass_lb } } : null
 	};
@@ -570,6 +708,8 @@ export function sineItemKey(item: Pick<ReportItem, 'field' | 'channel' | 'row'> 
 		if (path === 'schedule.levels_db') return 'schedule.levels';
 		if (/^schedule\.per_level(\.|$)/.test(path)) return 'schedule.per_level';
 		if (/^schedule\.full_level(\.|$)/.test(path)) return 'schedule.full_level';
+		m = /^schedule\.holds\.(\d+)(\.|$)/.exec(path);
+		if (m) return `schedule.holds.${m[1]}`;
 		if (/^test\.rate(\.|$)/.test(path)) return 'test.rate';
 		m = /^test\.band_hz\.(\d)$/.exec(path);
 		if (m) return `test.band_hz.${m[1]}`;
@@ -601,6 +741,7 @@ export function sineByKey(items: { field?: string | null; channel?: number | nul
 export function sineSectionOf(key: string): SineSection {
 	if (/^station|^table|^channel/.test(key)) return 'station';
 	if (/^profile(\.|$)/.test(key)) return 'profile';
+	if (/^test\.(end|path|direction)(\.|$)/.test(key)) return 'schedule';
 	if (/^(test|acquisition\.fs_hz)(\.|$)/.test(key)) return 'test';
 	if (/^identification\.(trust_coherence|trust_h_floor_frac)$/.test(key)) return 'control';
 	if (/^(schedule|identification)(\.|$)/.test(key)) return 'schedule';
@@ -652,6 +793,7 @@ function profileErrors(out: FieldErrors, p: SineProfileDraft, at: string) {
 export function localErrors(d: SineDraft, rows: ChannelRow[] = []): FieldErrors {
 	const out: FieldErrors = {};
 	profileErrors(out, d.profile, 'profile');
+	if (d.scale.how !== 'none') need(out, 'profile.scale.value', d.scale.how === 'db' ? d.scale.db : d.scale.multiplier);
 	const t = d.test;
 	if (t.kind === 'sweep' || t.kind === 'step') {
 		need(out, 'test.band_hz.0', t.band_hz[0]);
@@ -661,12 +803,8 @@ export function localErrors(d: SineDraft, rows: ChannelRow[] = []): FieldErrors 
 		const s = t.sweep;
 		need(out, 'test.rate', s.law === 'log' ? s.oct_per_min : s.hz_per_s);
 		if (s.start_hz !== null) need(out, 'test.start_hz', s.start_hz);
-		if (s.end_by !== 'duration') need(out, 'test.end.sweeps', s.sweeps, true);
-		if (s.end_by !== 'sweeps') need(out, 'test.end.duration_s', s.duration_s);
 	} else if (t.kind === 'dwell') {
 		need(out, 'test.freq_hz', t.dwell.freq_hz);
-		if (t.dwell.by === 'seconds') need(out, 'test.end.seconds', t.dwell.seconds);
-		else need(out, 'test.end.cycles', t.dwell.cycles);
 	} else if (t.kind === 'step') {
 		need(out, 'test.steps_per_octave', t.step.steps_per_octave);
 		if (t.step.by === 'seconds') need(out, 'test.dwell.seconds', t.step.seconds);
@@ -678,9 +816,11 @@ export function localErrors(d: SineDraft, rows: ChannelRow[] = []): FieldErrors 
 	if (!sch.levels.length) add(out, 'schedule.levels', 'Give at least one level.');
 	sch.levels.forEach((l, i) => need(out, `schedule.levels.${i}`, l));
 	need(out, 'schedule.start_db', sch.start_db);
-	for (const k of ['per_level', 'full_level'] as const) {
-		need(out, `schedule.${k}`, sch[k].n, sch[k].by === 'sweeps');
-		if (sch.mode === 'auto' && sch[k].by === 'sweeps' && t.kind !== 'sweep') add(out, `schedule.${k}`, 'Sweeps count in a sweep test only; give seconds.');
+	if (t.kind === 'step' || t.kind === 'rstd') {
+		need(out, 'schedule.per_level', sch.per_level_s);
+		need(out, 'schedule.full_level', sch.full_level_s);
+	} else if (!savedEndOf(d)) {
+		sch.holds.forEach((h, i) => need(out, `schedule.holds.${i}`, t.kind === 'sweep' ? h.sweeps : h.seconds, t.kind === 'sweep'));
 	}
 	const id = d.identification;
 	for (const k of ['level_db', 'gate_coherence', 'trust_coherence', 'trust_h_floor_frac'] as const) need(out, `identification.${k}`, id[k]);

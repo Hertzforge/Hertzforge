@@ -73,13 +73,13 @@ pub use profile::{
 pub use scheduler::{
     BidirSweep, BidirSweepConfig, DwellFor, DwellPlan, DwellRun, LadderConfig, LadderPlan,
     LadderProgress, RstdConfig, RstdDwellMode, RstdEvent, RstdPlan, RstdState, RungFor, StepSine,
-    StepSineConfig, StepSineProgress, StepSpacing, SweepDirection, SweepProgress, SweepState,
-    SweepTarget,
+    StepSineConfig, StepSineProgress, StepSpacing, SweepDirection, SweepPath, SweepProgress,
+    SweepState, SweepTarget,
 };
 #[cfg(feature = "service")]
 pub use service::config::{
     CaptureConfig, CaptureRule, ColaConfig, ColaWaveform, ConfigError, ControlChannel, ControlSet,
-    LimitProfile, MetaField, SineMode, SineTestConfig,
+    LevelSchedule, LimitProfile, MetaField, SineMode, SineTestConfig,
 };
 #[cfg(feature = "service")]
 pub use service::display::{

@@ -53,10 +53,7 @@
     },
     "start_hz": 20,
     "direction": "up",
-    "end": {
-     "sweeps": 4,
-     "duration_s": null
-    }
+    "path": "up_down"
    },
    "acquisition": {
     "fs_hz": null,
@@ -70,12 +67,17 @@
      0
     ],
     "start_db": -12,
-    "per_level": {
-     "sweeps": 1
-    },
-    "full_level": {
-     "sweeps": 2
-    }
+    "holds": [
+     {
+      "sweeps": 1
+     },
+     {
+      "sweeps": 1
+     },
+     {
+      "sweeps": 2
+     }
+    ]
    },
    "identification": {
     "level_db": -20,

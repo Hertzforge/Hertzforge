@@ -299,7 +299,7 @@ A pulse module's stream is a run of shots, and its `stream.json` lists them in
 the file) and `frames` (what the file holds of it), `first_station_frame`,
 `pre_frames` (the frames of the shot before its firing), `station_frame` (the
 station frame it fired at, the first plus `pre_frames`), its `level_db`, and
-`what` it was (`identification` or `pulse`) with its `pulse` (from 0) and
+`what` it was (`identification_level`, `identification` or `pulse`) with its `pulse` (from 0) and
 `origin`. The marks travel in order with the samples, so a shot's place is the
 file's own, a gap included.
 
@@ -540,7 +540,7 @@ against the golden run folder (`schema/golden/runs/classical_shock/`) by
 
 | File | What |
 |---|---|
-| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for the identification and one for each pulse (`kind` `inputs`) |
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each short play that looked for the identification's level (`what` `identification_level`), one for the identification and one for each pulse (`kind` `inputs`) |
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/pulse_reference` | The nominal pulse at full level and its time-domain tolerance band, time from the main pulse's start (`kind` `pulse_reference`, kept as arrays) |
 | `results/srs_reference` | The nominal pulse's SRS at full level and its informational band (`kind` `srs_reference`) |
@@ -586,7 +586,7 @@ these files, each checked against the golden run folder
 
 | File | What |
 |---|---|
-| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for the identification and one for each pulse (`kind` `inputs`) |
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each short play that looked for the identification's level (`what` `identification_level`), one for the identification and one for each pulse (`kind` `inputs`) |
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/srs_reference` | The target SRS at full level on the run's bands, with the envelope's alarm band and abort band (`kind` `srs_reference`) |
 | `results/synthesis` | The pulse the configuration was synthesized to, at full level and the configured rate, with its velocity, displacement and SRS on the bands (`kind` `srs_synthesis`, kept as arrays) |
@@ -948,7 +948,10 @@ the loop ran at, the loop and the station frame. The control estimate averages
 the loops it has seen, as many as the run's control degrees of freedom need (at the
 default 120 and 4 averages a loop, about 15), carried to each loop's drive: it is the
 smoother of the two, and the loop's own `loop_composite` and channel spectra are
-what the control reached on that loop. On the analysis side each record
+what the control reached on that loop. Read those, not `composite`, for a record kept
+while the level moves: the estimate is stated at the level the ramp had reached by the end
+of the loop, the spectra are what was measured on the way there, and in a controlled
+stop's last loop (`end`) the two have been 11.8 dB apart. On the analysis side each record
 is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
 report compares the full-level record with the specification: the figure draws it,
 its caption names it and the bars judge it. A run with no full-level record (one

@@ -6,6 +6,7 @@ use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
 use crate::protocol::{self, num, ErrorCode, MethodError};
+use crate::pulse::live::Due;
 use crate::pulse::rails::{Jobs, Shared};
 use crate::session::Signed;
 use crate::shock::config::{self, CheckContext, LawFacts, WireShock};
@@ -28,6 +29,8 @@ use std::time::{Duration, Instant};
 pub struct ShockDisplay {
     sub: Arc<Subscription>,
     last: Option<Instant>,
+    /// Something new it has not been sent: its last frame was too recent.
+    owed: bool,
 }
 
 /// How long to wait for the run thread to answer: its identification, a record,
@@ -274,12 +277,10 @@ impl Service {
         &self,
         params: &Map<String, Value>,
     ) -> Result<(Value, Arrays), MethodError> {
-        let pulse = config::parse_pulse(
-            params
-                .get("pulse")
-                .ok_or_else(|| MethodError::bad_params("pulse", "A preview needs a pulse."))?,
-            "pulse",
-        )?;
+        if params.get("pulse").is_none() {
+            return Err(MethodError::bad_params("pulse", "A preview needs a pulse."));
+        }
+        config::parse_pulse(&params["pulse"], "pulse")?;
         let (standard, _, _) = config::parse_standard(params.get("standard"), "standard")?;
         let fs_hz = protocol::named_f64(params, "fs_hz")?.unwrap_or(config::DEFAULT_FS_HZ);
         // The same checks a configuration's pulse gets.
@@ -290,6 +291,7 @@ impl Service {
             "limits": {"drive_vpk_ceiling": 1, "drive_vpk_abort": 2},
         });
         let w = config::parse(&probe)?;
+        let pulse = w.pulse();
         let mut items = Vec::new();
         let tbl = {
             let mut t = table::Table::new().table;
@@ -453,6 +455,7 @@ impl Service {
                     )),
                 }
             };
+        let above_spec_confirmed = !start && crate::pulse::spec_scale::confirmed(params)?;
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -511,7 +514,15 @@ impl Service {
                 None => None,
             };
             run.jobs
-                .ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
+                .ask(
+                    |reply| Cmd::Arm {
+                        ack,
+                        above_spec_confirmed,
+                        ctx,
+                        reply,
+                    },
+                    ARM_WAIT,
+                )
                 .await?;
         }
         self.spawn_shock_live(run.clone());
@@ -841,6 +852,7 @@ impl Service {
                     ShockDisplay {
                         sub: sub.clone(),
                         last: None,
+                        owed: false,
                     },
                 );
                 let run = self.inner.lock().await.shock.clone();
@@ -858,13 +870,17 @@ impl Service {
     fn emit_shock_data(&self, conn: u64, run: &ShockRun, sub: &Subscription) {
         let v = run.view();
         let last = run.data.last_figures();
-        let ident = run.data.identification();
+        let ident = run
+            .data
+            .identification()
+            .or_else(|| run.data.heard_identification(run.wire.coherence_floor));
         let law = run.data.law();
         let (rows, _) = run.data.rows_since(0);
         let ctx = DataContext {
             view: &v,
             last: last.as_deref(),
             identification: ident.as_deref(),
+            live: &run.data.live,
             law: &law,
             rows: &rows,
         };
@@ -881,21 +897,21 @@ impl Service {
         }
     }
 
-    /// Each subscribed connection whose frame is due (every one when `last`).
-    fn shock_data_due(&self, run: &ShockRun, last: bool) {
+    /// Each subscribed connection with something to be sent (`why`) whose frame is due.
+    fn shock_data_due(&self, run: &ShockRun, why: Due) {
         let now = Instant::now();
         let due: Vec<(u64, Arc<Subscription>)> = {
             let mut displays = self.shock_displays();
             displays
                 .iter_mut()
-                .filter(|(_, d)| {
-                    last || d
+                .filter_map(|(id, d)| {
+                    let in_time = d
                         .last
-                        .is_none_or(|t| now + DATA_SLACK >= t + d.sub.period())
-                })
-                .map(|(id, d)| {
-                    d.last = Some(now);
-                    (*id, d.sub.clone())
+                        .is_none_or(|t| now + DATA_SLACK >= t + d.sub.period());
+                    why.now(&mut d.owed, d.sub.is_live(), in_time).then(|| {
+                        d.last = Some(now);
+                        (*id, d.sub.clone())
+                    })
                 })
                 .collect()
         };
@@ -959,7 +975,7 @@ impl Service {
         }
         let finished = v.state == State::Finished;
         if rows_now > first_new || ident_new || finished {
-            self.shock_data_due(&run, finished);
+            self.shock_data_due(&run, if finished { Due::Last } else { Due::New });
         }
     }
 
@@ -999,6 +1015,18 @@ impl Service {
                 if last || last_live.is_none_or(|t| now >= t + DISPLAY_PERIOD - DATA_SLACK) {
                     last_live = Some(now);
                     svc.emit_binary("shock.live", view::live_json(&v), &Arrays::new());
+                }
+                if !last {
+                    // The samples and the identification move between pulses' frames.
+                    let identifying = v.state == State::Running && v.phase == "sysid";
+                    svc.shock_data_due(
+                        &run,
+                        if identifying {
+                            Due::Identifying
+                        } else {
+                            Due::Samples
+                        },
+                    );
                 }
                 if last {
                     break;

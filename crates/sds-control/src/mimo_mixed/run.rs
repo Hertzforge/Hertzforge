@@ -27,6 +27,7 @@ use crate::session::UNNAMED_SENDER;
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
+use crate::views::{self, ErrorBounds, HeldBy};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_mixed::service::records::LawRecord;
 use hertzforge_mimo_mixed::service::{
@@ -338,6 +339,8 @@ struct Actor {
     svc: Option<MimoMixedService>,
     lock: Option<hertzforge_station::lock::LockGuard>,
     view: MimoMixedView,
+    /// Each limit channel's description in the table the run is armed on.
+    limit_words: Vec<String>,
     forwarded: usize,
     stop: Option<(&'static str, String)>,
     stop_at_t: Option<f64>,
@@ -434,6 +437,7 @@ pub fn spawn(
             svc: None,
             lock: None,
             view: initial,
+            limit_words: Vec::new(),
             forwarded: 0,
             stop: None,
             stop_at_t: None,
@@ -666,7 +670,7 @@ impl Actor {
         let hardware = station.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &station.provenance.station_label,
@@ -834,6 +838,12 @@ impl Actor {
             );
         }
         let names = Names::of(svc.config(), &table);
+        self.limit_words = (names.limits.iter())
+            .map(|c| {
+                let row = table.channels.iter().find(|r| r.index == *c);
+                row.map_or_else(String::new, |r| r.description.clone())
+            })
+            .collect();
         let (name, d, arrays) =
             mrec::reference_result(svc.config(), &names, &self.plan.facts.source);
         record.put_result(&name, d, arrays, None);
@@ -985,7 +995,19 @@ impl Actor {
                 "awaiting_review"
             }
         };
-        if let Some(p) = &self.view.prediction {
+        if let Some(p) = &mut self.view.prediction {
+            p["limits"] = (self
+                .plan
+                .core
+                .limits
+                .iter()
+                .zip(svc.limit_margins())
+                .enumerate())
+            .map(|(i, (l, m))| {
+                let name = self.limit_words.get(i).map_or("", String::as_str);
+                crate::limit_review::row(Some(l.channel_index), name, &m)
+            })
+            .collect();
             self.shared.add_log_data(
                 "identification",
                 format!(
@@ -1549,6 +1571,7 @@ impl Actor {
                 .collect()
         };
         let (reference, alarm, abort) = view::reference_lines(core, band, level_db);
+        let (error, held) = self.errors(svc, &g_res, &clean);
         let sp = Spectra {
             composite: self
                 .composite
@@ -1577,6 +1600,8 @@ impl Actor {
             alarm,
             abort,
             drive: (0..drive.n()).map(|j| diag(drive, j)).collect(),
+            error,
+            held,
         };
         let frame = self.shared.station_frame.load(Ordering::Relaxed);
         if let Some(k) = self.keep.as_mut() {
@@ -1594,6 +1619,60 @@ impl Actor {
             k.spectra_at_full = self.view.phase == "full_level";
         }
         self.view.spectra = Some(Arc::new(sp));
+    }
+
+    /// Each control's residual `g` over the floor law's reference on the band's `clean` lines,
+    /// dB, with its bounds about it, and the limit channels holding the floor down.
+    fn errors(
+        &self,
+        svc: &MimoMixedService,
+        g: &hertzforge_sdm::HermitianStack,
+        clean: &[bool],
+    ) -> (Vec<(Vec<f64>, ErrorBounds)>, Vec<HeldBy>) {
+        let core = &self.plan.core;
+        let (lo, hi) = self.view.grid.band;
+        let n = core.n();
+        let holds = svc.limit_holds();
+        let hold = |l: usize| holds.get(l).copied().flatten();
+        let held = (core.limits.iter().enumerate())
+            .map(|(i, limit)| HeldBy {
+                channel: Some(limit.channel_index),
+                description: self.limit_words.get(i).cloned().unwrap_or_default(),
+                error_db: (lo..hi)
+                    .map(|l| hold(l).filter(|h| h.0 == i).map_or(f64::NAN, |h| h.1))
+                    .collect(),
+            })
+            .filter(|h| h.error_db.iter().any(|e| !e.is_nan()))
+            .collect();
+        let Some(reference) = svc.floor_reference() else {
+            return (Vec::new(), held);
+        };
+        let t = core.floor_tolerances_about(reference);
+        let error = (0..n)
+            .map(|i| {
+                let of = |l: usize| reference.get(l, i, i).re;
+                let about = |y: &[f64]| -> Vec<f64> {
+                    let at = |l: usize| y.get(l * n + i).copied().unwrap_or(f64::NAN);
+                    (lo..hi)
+                        .map(|l| views::error_of(at(l), of(l), 10.0))
+                        .collect()
+                };
+                let bounds = ErrorBounds {
+                    alarm_hi: about(&t.alarm_upper),
+                    alarm_lo: about(&t.alarm_lower),
+                    abort_hi: about(&t.abort_upper),
+                    abort_lo: about(&t.abort_lower),
+                };
+                let db = (lo..hi)
+                    .map(|l| match clean.get(l) {
+                        Some(true) => views::error_of(g.get(l, i, i).re, of(l), 10.0),
+                        _ => f64::NAN,
+                    })
+                    .collect();
+                (db, bounds)
+            })
+            .collect();
+        (error, held)
     }
 
     fn histories(

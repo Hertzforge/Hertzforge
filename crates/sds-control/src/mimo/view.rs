@@ -83,6 +83,7 @@ pub fn prediction_json(p: &Prediction) -> Value {
         "drive_accel": list(&p.drive_accel, 4),
         "accel_control": p.accel_control,
         "feasibility": p.feasibility.iter().map(|v| json!({"verdict": v.verdict, "message": v.message})).collect::<Vec<_>>(),
+        "limits": p.limits,
     })
 }
 

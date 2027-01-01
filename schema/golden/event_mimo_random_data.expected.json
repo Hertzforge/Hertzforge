@@ -231,7 +231,7 @@
     "views": [
      {
       "view": "heatmap",
-      "title": "Control Error",
+      "title": "Error Heatmap",
       "rows": {
        "label": "Control",
        "ticks": [

@@ -131,6 +131,7 @@ pub(crate) struct View<'a> {
     /// Each control's noise floor (line-major), empty until it is measured.
     pub noise: &'a [f64],
     pub error_lines: &'a [f64],
+    pub limit_holds: &'a [Option<(usize, f64)>],
     pub drive_full: &'a HermitianStack,
     pub frf: Option<&'a MatrixStack>,
     pub coherence: &'a [f64],
@@ -162,6 +163,7 @@ pub struct QuantitySnapshot {
     pub(crate) live_response: Vec<f64>,
     pub(crate) noise: Vec<f64>,
     pub(crate) error_lines: Vec<f64>,
+    pub(crate) limit_holds: Vec<Option<(usize, f64)>>,
     pub(crate) drive_full: HermitianStack,
     pub(crate) frf: Option<MatrixStack>,
     pub(crate) coherence: Vec<f64>,
@@ -189,6 +191,7 @@ impl QuantitySnapshot {
             live_response: &self.live_response,
             noise: &self.noise,
             error_lines: &self.error_lines,
+            limit_holds: &self.limit_holds,
             drive_full: &self.drive_full,
             frf: self.frf.as_ref(),
             coherence: &self.coherence,
@@ -227,6 +230,15 @@ impl QuantitySnapshot {
     /// The level the run was at, dB (not finite before the loop engages).
     pub fn level_db(&self) -> f64 {
         self.level_db
+    }
+
+    /// On each line of the band, the limit that held the drive down while the last judged loop
+    /// played and its measured level over its ceiling, dB: a limit channel by its place in the
+    /// configuration, a virtual limit by its place after them.
+    pub fn limit_holds(&self) -> Vec<Option<(usize, f64)>> {
+        (self.band.0..self.band.1)
+            .map(|line| self.limit_holds.get(line).copied().flatten())
+            .collect()
     }
 
     /// The controlled band, half-open, in lines.
@@ -332,6 +344,7 @@ impl MimoRandomService {
                 Vec::new()
             },
             error_lines: v.error_lines.to_vec(),
+            limit_holds: v.limit_holds.to_vec(),
             drive_full: v.drive_full.clone(),
             frf: v.frf.cloned(),
             coherence: v.coherence.to_vec(),

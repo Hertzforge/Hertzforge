@@ -18,6 +18,7 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LadderMode, LogEntry, StationClass } from '$lib/protocol/types';
 import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
 import {
+	type SineAboveSpec,
 	SINE_TOPICS,
 	type SineAdjustResult,
 	type SineConfig,
@@ -172,6 +173,8 @@ export class SineStore {
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
+	/** The run goes above the test spec and waits for the operator to confirm it, as the service put it. */
+	aboveSpecAsk = $state.raw<SineAboveSpec | null>(null);
 	syncError = $state<string | null>(null);
 
 	/** Which came last for this run: the live frame (true) or the state. */
@@ -286,6 +289,11 @@ export class SineStore {
 
 	get fieldWarnings(): FieldErrors {
 		return this.check && this.checkedKey === this.key ? sineByKey(actionable(this.check.warnings)) : {};
+	}
+
+	/** The scale the service applied to the test spec, dB, which every level runs from. */
+	get specScaleDb(): number {
+		return this.setup.scale.how === 'none' ? 0 : (this.check?.derived?.scale?.db ?? 0);
 	}
 
 	/** Errors and warnings per section. */
@@ -526,6 +534,8 @@ export class SineStore {
 
 	/** The run's log from the start, after a new run or a reconnection. */
 	async loadLog(runId: string | null): Promise<void> {
+		// each run numbers its entries from 0: the last run's would keep the new one's out
+		if (runId !== this.logRun) this.log = [];
 		this.logRun = runId;
 		if (!runId) {
 			this.log = [];
@@ -743,7 +753,28 @@ export class SineStore {
 	async arm(ack?: string): Promise<boolean> {
 		const res = await this.act<SineState>(ack ? 'Arm Past Feasibility' : 'Arm', 'sine.arm', ack ? { override_ack: ack } : {});
 		if (res) this.onStatus(res);
+		else this.askAboveSpec();
 		return res !== null;
+	}
+
+	/** An arm refused because the run goes above its test spec asks the operator (`AboveSpecDialog`). */
+	private askAboveSpec() {
+		if (this.#refusal?.reason === 'above_spec_unconfirmed') this.aboveSpecAsk = (this.#refusal.detail?.above_spec as SineAboveSpec | undefined) ?? null;
+	}
+
+	/** The operator confirmed that the run goes above the test spec: arm it. The service asks once a run. */
+	async confirmAboveSpec(): Promise<boolean> {
+		if (!this.aboveSpecAsk) return false;
+		this.aboveSpecAsk = null;
+		const res = await this.act<SineState>('Arm', 'sine.arm', { above_spec_confirmed: true });
+		if (res) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** The operator went back: nothing is armed. */
+	cancelAboveSpec() {
+		this.aboveSpecAsk = null;
+		if (this.#refusal?.reason === 'above_spec_unconfirmed') this.#refusal = null;
 	}
 
 	/** Identification first, then the review hold or the tone engaged at the first level. */
@@ -752,7 +783,7 @@ export class SineStore {
 		if (res) {
 			this.onStatus(res);
 			this.step = 'run';
-		}
+		} else this.askAboveSpec();
 		return res !== null;
 	}
 

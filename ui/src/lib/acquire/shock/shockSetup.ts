@@ -27,6 +27,8 @@ import type {
 } from '$lib/protocol/shock';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleCase, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
+import { defaultLevels, defaultPulseRows } from '../defaultLevels.svelte';
+import { scaleFromWire, scaleReads, scaleToWire, unscaled, type PulseScaleDraft } from '../pulse/pulseScale';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -48,6 +50,7 @@ export interface ShockDraft {
 		fall_frac: number;
 		compensation: { shape: CompensationShape; pre_frac: number; post_frac: number; symmetric: boolean };
 	};
+	scale: PulseScaleDraft;
 	standard: {
 		name: ShockStandardName;
 		tolerance_abort: 'full_level' | 'every_level';
@@ -68,7 +71,8 @@ export interface ShockDraft {
 	};
 	spacing: { cooling_s: number; settling_s: number; compute_s: number };
 	identification: {
-		drive_vrms: number;
+		/** The response's largest peak against the pulse's, dB. */
+		level_db: number;
 		duration_s: number;
 		nfft: number;
 		band_hz: [number, number];
@@ -149,28 +153,23 @@ export function defaultShockSetup(): ShockDraft {
 			fall_frac: 0.1,
 			compensation: { shape: 'rectangular', pre_frac: 4, post_frac: 4, symmetric: true }
 		},
+		scale: unscaled(),
 		standard: { name: 'mil_std_810_516', tolerance_abort: 'full_level', overshoot_abort: null },
 		acquisition: { fs_hz: 51200, srs: { f_lo_hz: 20, f_hi_hz: 2000, bands_per_octave: 3, band_tol_db: 3 }, pvss: false },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, pulses: 1 },
-				{ db: -9, pulses: 1 },
-				{ db: -6, pulses: 1 },
-				{ db: -3, pulses: 1 },
-				{ db: 0, pulses: 3 }
-			],
-			start_db: -12,
+			levels: defaultPulseRows(1, 3),
+			start_db: defaultLevels()[0],
 			advance: 'on_pass',
 			max_pulses_per_level: 5
 		},
 		spacing: { cooling_s: 1, settling_s: 0.5, compute_s: 0.25 },
-		identification: { drive_vrms: 0.05, duration_s: 4, nfft: 8192, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
+		identification: { level_db: -12, duration_s: 4, nfft: 8192, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
 		law: { id: DEFAULT_CLASSICAL_LAW, params: {} },
 		control: {
 			band_hz: [5, 5000],
 			coherence_floor: 0.9,
-			tikhonov_floor: 0.05,
+			tikhonov_floor: 0.01,
 			ref_floor_db: 50,
 			min_band_energy: 0.9,
 			law_budget: 0.25,
@@ -196,7 +195,13 @@ export function defaultShockSetup(): ShockDraft {
 	};
 }
 
-/** A draft read back from storage, every section filled from the defaults where it is missing. */
+/** A saved identification. One from when it had a drive in volts opens at the usual level: the
+ * drive that was right for one pulse says nothing about the next. */
+function identificationOf(base: ShockDraft, saved: (Partial<ShockDraft['identification']> & { drive_vrms?: number | null }) | null | undefined): ShockDraft['identification'] {
+	const { drive_vrms: _, ...kept } = saved ?? {};
+	return { ...base.identification, ...kept };
+}
+
 /** The title the pulse gives: "Half-Sine 20 g 11 ms". */
 export function shockTitle(d: ShockDraft): string {
 	const p = d.pulse;
@@ -213,19 +218,21 @@ export function shockTitleOf(d: ShockDraft): string {
 /** The default an older shell wrote into every draft, whatever its pulse. */
 const STALE_SHOCK_TITLES = ['Half-Sine 20 g 11 ms'];
 
+/** A draft read back from storage, every section filled from the defaults where it is missing. */
 export function mergeShockSetup(saved: Partial<ShockDraft> | null): ShockDraft {
 	const base = defaultShockSetup();
 	if (!saved || typeof saved !== 'object') return base;
 	const out = { ...base, ...saved } as ShockDraft;
 	out.pulse = { ...base.pulse, ...(saved.pulse ?? {}) };
 	out.pulse.compensation = { ...base.pulse.compensation, ...(saved.pulse?.compensation ?? {}) };
+	out.scale = { ...base.scale, ...(saved.scale ?? {}) };
 	out.standard = { ...base.standard, ...(saved.standard ?? {}) };
 	out.acquisition = { ...base.acquisition, ...(saved.acquisition ?? {}) };
 	out.acquisition.srs = { ...base.acquisition.srs, ...(saved.acquisition?.srs ?? {}) };
 	out.schedule = { ...base.schedule, ...(saved.schedule ?? {}) };
 	if (!Array.isArray(out.schedule.levels) || !out.schedule.levels.length) out.schedule.levels = base.schedule.levels;
 	out.spacing = { ...base.spacing, ...(saved.spacing ?? {}) };
-	out.identification = { ...base.identification, ...(saved.identification ?? {}) };
+	out.identification = identificationOf(base, saved.identification);
 	out.law = { ...base.law, ...(saved.law ?? {}) };
 	out.control = { ...base.control, ...(saved.control ?? {}) };
 	out.limits = { ...base.limits, ...(saved.limits ?? {}) };
@@ -258,7 +265,8 @@ export function toShockConfig(d: ShockDraft, law: LawEntry | null): ShockConfig 
 			polarity: d.pulse.polarity,
 			rise_frac: trapezoid ? d.pulse.rise_frac : null,
 			fall_frac: trapezoid ? d.pulse.fall_frac : null,
-			compensation: { ...d.pulse.compensation }
+			compensation: { ...d.pulse.compensation },
+			...scaleToWire(d.scale)
 		},
 		standard: { name: d.standard.name, tolerance_abort: d.standard.tolerance_abort, overshoot_abort: d.standard.overshoot_abort },
 		acquisition: { fs_hz: d.acquisition.fs_hz, srs: { ...d.acquisition.srs }, pvss: d.acquisition.pvss },
@@ -322,6 +330,7 @@ function shockDraftOf(c: ShockConfig): ShockDraft {
 			fall_frac: c.pulse.fall_frac ?? base.pulse.fall_frac,
 			compensation: comp ? { ...comp } : { shape: 'rectangular', pre_frac: 4, post_frac: 4, symmetric: true }
 		},
+		scale: scaleFromWire(c.pulse.scale),
 		standard: {
 			name: c.standard?.name ?? 'mil_std_810_516',
 			tolerance_abort: c.standard?.tolerance_abort ?? 'full_level',
@@ -341,8 +350,7 @@ function shockDraftOf(c: ShockConfig): ShockDraft {
 		},
 		spacing: { ...base.spacing, ...(c.spacing ?? {}) },
 		identification: {
-			...base.identification,
-			...(c.identification ?? {}),
+			...identificationOf(base, c.identification),
 			band_hz: c.identification?.band_hz ? [c.identification.band_hz[0], c.identification.band_hz[1]] : base.identification.band_hz
 		},
 		law: { id: c.control?.law?.id ?? DEFAULT_CLASSICAL_LAW, params: { ...((c.control?.law?.params ?? {}) as LawDraft['params']) } },
@@ -387,7 +395,7 @@ export function previewParams(d: ShockDraft): ShockPreviewParams | null {
 	const p = d.pulse;
 	const nums = [p.amplitude_g, p.duration_ms, p.compensation.pre_frac, p.compensation.post_frac, d.acquisition.fs_hz];
 	if (p.shape === 'trapezoid') nums.push(p.rise_frac, p.fall_frac);
-	if (!nums.every(Number.isFinite)) return null;
+	if (!nums.every(Number.isFinite) || !scaleReads(d.scale)) return null;
 	const trapezoid = p.shape === 'trapezoid';
 	return {
 		pulse: {
@@ -397,7 +405,8 @@ export function previewParams(d: ShockDraft): ShockPreviewParams | null {
 			polarity: p.polarity,
 			rise_frac: trapezoid ? p.rise_frac : null,
 			fall_frac: trapezoid ? p.fall_frac : null,
-			compensation: { ...p.compensation }
+			compensation: { ...p.compensation },
+			...scaleToWire(d.scale)
 		},
 		standard: { name: d.standard.name, tolerance_abort: d.standard.tolerance_abort, overshoot_abort: d.standard.overshoot_abort },
 		fs_hz: d.acquisition.fs_hz
@@ -502,6 +511,7 @@ export function localErrors(d: ShockDraft, rows: ChannelRow[] = []): FieldErrors
 	const p = d.pulse;
 	need(out, 'pulse.amplitude_g', p.amplitude_g);
 	need(out, 'pulse.duration_ms', p.duration_ms);
+	if (!scaleReads(d.scale)) add(out, 'pulse.scale.value', NUMBER);
 	if (p.shape === 'trapezoid') {
 		need(out, 'pulse.rise_frac', p.rise_frac);
 		need(out, 'pulse.fall_frac', p.fall_frac);
@@ -522,7 +532,7 @@ export function localErrors(d: ShockDraft, rows: ChannelRow[] = []): FieldErrors
 	if (s.advance === 'on_pass') need(out, 'schedule.max_pulses_per_level', s.max_pulses_per_level, true);
 	for (const k of ['cooling_s', 'settling_s', 'compute_s'] as const) need(out, `spacing.${k}`, d.spacing[k]);
 	const id = d.identification;
-	for (const k of ['drive_vrms', 'duration_s', 'min_mean_coherence'] as const) need(out, `identification.${k}`, id[k]);
+	for (const k of ['level_db', 'duration_s', 'min_mean_coherence'] as const) need(out, `identification.${k}`, id[k]);
 	need(out, 'identification.nfft', id.nfft, true);
 	if (!(Number.isFinite(id.band_hz[0]) && Number.isFinite(id.band_hz[1]))) add(out, 'identification.band_hz', 'Give both edges of the band.');
 	const c = d.control;

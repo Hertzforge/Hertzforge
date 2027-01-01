@@ -8,6 +8,7 @@
 	 * are the service's views as they come: against frequency on the sweep grid in a sweep or a
 	 * stepped sine, against time in a dwell. The window on another monitor shows the same, compact.
 	 */
+	import LimitReview from '../screen/LimitReview.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
@@ -71,6 +72,7 @@
 			{:else if status.test === 'sweep'}
 				<p class="aq-small aq-muted">The sweep spends at least two time constants inside every resonance the identification found.</p>
 			{/if}
+			<LimitReview limits={status.review?.limits} testid="msine-limits" />
 			<label class="lbl" for="msine-ack">Your words for the log (optional)</label>
 			<textarea id="msine-ack" class="field" rows="2" bind:value={ms.acknowledgement} disabled={!ms.isController} data-testid="msine-ack"></textarea>
 		</div>

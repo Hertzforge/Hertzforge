@@ -1,16 +1,18 @@
 <script lang="ts">
 	/**
-	 * What the test does with the frequency: a sweep across a band at a rate, up and down, until a
-	 * count of one-way sweeps or a test time; a dwell at one frequency for some seconds or cycles; or
-	 * a step test that holds each step across a band. The frequency, its direction and the tone's
+	 * What the test does with the frequency: a sweep across a band at a rate; a dwell at one frequency;
+	 * or a step test that holds each step across a band. How many sweeps, which way, and how long a
+	 * dwell lasts are the level schedule's alone. The frequency, its direction and the tone's
 	 * phase are the control service's, never the control law's. The rate the station runs at is
 	 * here too. Each kind keeps its own settings, so a change of kind loses nothing.
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import type { SineStore } from './sineStore.svelte';
-	import { bandWords } from './sineWords';
+	import { startEdge } from './sineSetup';
+	import { bandWords, testTimeWords } from './sineWords';
 
 	interface Props {
 		sine: SineStore;
@@ -30,8 +32,8 @@
 		return `At most ${formatNumber(0.45 * fs, 5)} Hz at the station rate of ${formatNumber(fs, 6)} Hz (0.45 of it).`;
 	});
 	const KINDS = [
-		{ id: 'sweep' as const, label: 'Sweep', help: 'The frequency moves across the band at a rate, up and down.' },
-		{ id: 'dwell' as const, label: 'Dwell', help: 'The tone holds one frequency.' },
+		{ id: 'sweep' as const, label: 'Sweep', help: 'The frequency moves across the band at a rate. The level schedule sets how many sweeps, and which way.' },
+		{ id: 'dwell' as const, label: 'Dwell', help: 'The tone holds one frequency. The level schedule sets how long.' },
 		{ id: 'step' as const, label: 'Step', help: 'The tone holds each step across the band in turn.' }
 	];
 </script>
@@ -54,18 +56,6 @@
 		{:else if t.kind === 'dwell'}
 			<div class="aq-fields spaced">
 				<NumberField id="nm-df" label="Frequency" unit="Hz" step={10} min={0} bind:value={t.dwell.freq_hz} errors={errs('test.freq_hz')} warnings={W['test.band_hz.0'] ?? []} disabled={locked} testid="sine-dwell-hz" />
-				<div class="sel">
-					<span class="lbl" id="nm-dby-l">For</span>
-					<div class="aq-seg sm" role="radiogroup" aria-labelledby="nm-dby-l">
-						<button type="button" role="radio" aria-checked={t.dwell.by === 'seconds'} disabled={locked} onclick={() => (t.dwell.by = 'seconds')} data-testid="sine-dwell-by-seconds">Seconds</button>
-						<button type="button" role="radio" aria-checked={t.dwell.by === 'cycles'} disabled={locked} onclick={() => (t.dwell.by = 'cycles')} data-testid="sine-dwell-by-cycles">Cycles</button>
-					</div>
-				</div>
-				{#if t.dwell.by === 'seconds'}
-					<NumberField id="nm-ds" label="Test time" unit="s" step={10} min={0} bind:value={t.dwell.seconds} errors={errs('test.end.seconds')} disabled={locked} testid="sine-dwell-seconds" />
-				{:else}
-					<NumberField id="nm-dc" label="Cycles" step={1000} min={0} bind:value={t.dwell.cycles} errors={errs('test.end.cycles')} disabled={locked} testid="sine-dwell-cycles" />
-				{/if}
 			</div>
 		{:else}
 			<div class="aq-fields spaced">
@@ -89,35 +79,7 @@
 						{:else}
 							<NumberField id="nm-hzs" label="Sweep rate" unit="Hz/s" step={1} min={0} bind:value={s.hz_per_s} errors={errs('test.rate')} warnings={W['control.tracking'] ?? []} disabled={locked} testid="sine-rate" />
 						{/if}
-						<NumberField id="nm-start" label="Start at" unit="Hz" nullable="The band's low edge" fallback={Number.isFinite(t.band_hz[0]) ? t.band_hz[0] : 20} step={10} min={0} bind:value={s.start_hz} errors={errs('test.start_hz')} disabled={locked} testid="sine-start" />
-						<div class="sel">
-							<span class="lbl" id="nm-dir-l">First leg</span>
-							<div class="aq-seg sm" role="radiogroup" aria-labelledby="nm-dir-l">
-								<button type="button" role="radio" aria-checked={s.direction === 'up'} disabled={locked} onclick={() => (s.direction = 'up')} data-testid="sine-dir-up">Up</button>
-								<button type="button" role="radio" aria-checked={s.direction === 'down'} disabled={locked} onclick={() => (s.direction = 'down')} data-testid="sine-dir-down">Down</button>
-							</div>
-							<span class="aq-small aq-muted">At the first level. Each later level goes on the way the sweep was heading.</span>
-						</div>
-					</div>
-				</div>
-				<div class="aq-group">
-					<h3>End</h3>
-					<p class="aq-lead aq-small">Counted over the whole run from engage, at every level: a sweep from one edge of the band to the other is one sweep.</p>
-					<div class="aq-fields">
-						<div class="sel wide">
-							<span class="lbl" id="nm-end-l">The run ends after</span>
-							<div class="aq-seg sm" role="radiogroup" aria-labelledby="nm-end-l">
-								<button type="button" role="radio" aria-checked={s.end_by === 'sweeps'} disabled={locked} onclick={() => (s.end_by = 'sweeps')} data-testid="sine-end-sweeps">A count of sweeps</button>
-								<button type="button" role="radio" aria-checked={s.end_by === 'duration'} disabled={locked} onclick={() => (s.end_by = 'duration')} data-testid="sine-end-duration">A test time</button>
-								<button type="button" role="radio" aria-checked={s.end_by === 'both'} disabled={locked} onclick={() => (s.end_by = 'both')} data-testid="sine-end-both">Whichever comes first</button>
-							</div>
-						</div>
-						{#if s.end_by !== 'duration'}
-							<NumberField id="nm-sw" label="Sweeps" integer step={1} min={1} bind:value={s.sweeps} errors={errs('test.end.sweeps')} disabled={locked} testid="sine-sweeps" />
-						{/if}
-						{#if s.end_by !== 'sweeps'}
-							<NumberField id="nm-dur" label="Test time" unit="s" step={60} min={0} bind:value={s.duration_s} errors={errs('test.end.duration_s')} disabled={locked} testid="sine-duration" />
-						{/if}
+						<NumberField id="nm-start" label="Start at" unit="Hz" nullable={s.path === 'every_down' ? "The band's high edge" : "The band's low edge"} fallback={Number.isFinite(startEdge(sine.setup)) ? startEdge(sine.setup) : 20} step={10} min={0} bind:value={s.start_hz} errors={errs('test.start_hz')} disabled={locked} testid="sine-start" />
 					</div>
 				</div>
 			{:else}
@@ -150,22 +112,22 @@
 				</div>
 			{/if}
 		{/if}
-		<Findings items={[...errs('test'), ...errs('test.kind'), ...errs('test.end')].map((message) => ({ level: 'error' as const, message }))} testid="sine-test-findings" />
+		<Findings items={[...errs('test'), ...errs('test.kind')].map((message) => ({ level: 'error' as const, message }))} testid="sine-test-findings" />
 	</section>
 
 	<section class="aq-panel" aria-labelledby="nm-rate" data-testid="sine-acquisition">
 		<div class="aq-head"><h2 id="nm-rate">Station Rate</h2><span class="aq-sub">The samples a second the station runs at.</span></div>
 		<div class="aq-fields">
-			<NumberField id="nm-fs" label="Rate" unit="Hz" nullable="The usual rate, 16384 Hz" fallback={16384} step={1024} min={1000} max={204800} bind:value={acq.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="sine-fs" help="Asked of the station, 1000 to 204800 Hz; the run says the rate the station adopted." />
+			<SampleRateField id="nm-fs" label="Rate" unit="Hz" nullable="The usual rate, 16384 Hz" fallback={16384} step={1024} min={1000} max={204800} bind:value={acq.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="sine-fs" help="Asked of the station, 1000 to 204800 Hz; the run says the rate the station adopted." />
 		</div>
 		{#if dry}
 			<dl class="facts" data-testid="sine-test-derived">
 				<div><dt>Rate</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 				<div><dt>Band</dt><dd class="num">{bandWords(dry.band_hz[0], dry.band_hz[1])}</dd></div>
-				<div><dt>Test time</dt><dd class="num" data-testid="sine-test-s">{dry.test_s === null ? 'Set by hand in manual' : `${formatNumber(dry.test_s, 4)} s`}</dd></div>
+				<div><dt>Test time</dt><dd class="num" data-testid="sine-test-s">{testTimeWords(dry.test_s, sine.setup.schedule.mode)}</dd></div>
 				<div><dt>Identification</dt><dd class="num" data-testid="sine-identification-s">{formatNumber(dry.identification_s, 4)} s</dd></div>
 			</dl>
-			{#if dry.tracking.message}<p class="aq-notice aq-small" class:warn={dry.tracking.verdict !== 'ok'} data-testid="sine-tracking">{dry.tracking.message}</p>{/if}
+			{#if dry.tracking.message}<p class="aq-notice aq-small" class:warn={dry.tracking.verdict === 'advisory' || dry.tracking.verdict === 'refused'} data-testid="sine-tracking">{dry.tracking.message}</p>{/if}
 		{:else if sine.checking}
 			<p class="aq-muted aq-small">Checking the setup.</p>
 		{/if}

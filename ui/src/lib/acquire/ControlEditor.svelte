@@ -270,7 +270,7 @@
 						<span class="aq-small aq-muted">{f.shaker_source ? `Loaded from ${f.shaker_source}` : f.shaker_text.trim() ? 'Pasted' : 'No record yet'}</span>
 					</div>
 					<label for="feas-text" class="lbl">Shaker record</label>
-					<textarea id="feas-text" class="field mono" rows="4" bind:value={f.shaker_text} disabled={locked} spellcheck="false" aria-invalid={(E['feasibility.shaker'] ?? []).length > 0} data-testid="feas-text"></textarea>
+					<textarea id="feas-text" class="field mono" rows="8" bind:value={f.shaker_text} disabled={locked} spellcheck="false" aria-invalid={(E['feasibility.shaker'] ?? []).length > 0} data-testid="feas-text"></textarea>
 					<Findings items={(E['feasibility.shaker'] ?? []).map((message) => ({ level: 'error' as const, message }))} />
 					<h4>Moving Mass</h4>
 					<div class="aq-fields">

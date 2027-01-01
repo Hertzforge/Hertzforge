@@ -22,7 +22,8 @@
    },
    {
     "id": "err",
-    "quantity": "error"
+    "quantity": "control_error",
+    "channels": "all"
    },
    {
     "id": "lim",

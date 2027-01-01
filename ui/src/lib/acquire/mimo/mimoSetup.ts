@@ -28,6 +28,7 @@ import type {
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { lawWireParams, type LawValue } from '../law/lawForm';
 import type { Brought } from '../setupFiles/brought';
+import { defaultLevelRows } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -223,11 +224,7 @@ export function defaultMimoSetup(): MimoDraft {
 		control: { level_ramp_s: 3, shutdown_ramp_s: 3, max_loops_out: 5, lines_out_as: 'percent', max_lines_out: 10, max_lines_out_percent: 10, abort_on: 'lines', abort_bands_per_octave: null, cap_up_db: 3.5, cap_down_db: 6, law_budget: 0.25, law_misses: 3 },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, dwell_s: 10 },
-				{ db: -6, dwell_s: 10 },
-				{ db: 0, dwell_s: 0 }
-			],
+			levels: defaultLevelRows(10),
 			full_level_s: 60
 		},
 		record: defaultRecord()

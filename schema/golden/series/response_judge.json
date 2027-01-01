@@ -59,7 +59,7 @@
         "measure": "dB over",
         "test": "at most",
         "limit": 0.0,
-        "measured": -12.55,
+        "measured": -12.71,
         "result": "pass",
         "why": null
       },
@@ -92,7 +92,7 @@
         "value": "none"
       }
     ],
-    "seal": "sha256:377d6079f5a8898e9a7b405e4f5762cebfad7a7146bba5410b64c7372fa9f109",
+    "seal": "sha256:7b6266dd85adb43d5fb9d7eaa4d4baf6ff6ff00393913ed00d1de53831593faa",
     "judged_on": "the spectra kept at full level, loop 9, record 1 of control_psd",
     "stretch": "",
     "alarms": {

@@ -173,7 +173,7 @@ def test_each_pulse_is_judged_at_the_level_it_was_fired_at(projects, name):
 
 @pytest.mark.parametrize('name, levels', [
     ('mimo_shock', '-6 dB at 8.0 s, 0 dB at 11.0 s'),
-    ('classical_shock', '-6 dB at 13.0 s, 0 dB at 16.0 s')])
+    ('classical_shock', '-6 dB at 14.0 s, 0 dB at 17.0 s')])
 def test_the_levels_a_shock_run_climbed_are_listed(projects, name, levels):
     assert rec.field_value(projects[name]['Run Record'], 'level_changes') == levels
 

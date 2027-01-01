@@ -8,7 +8,7 @@
 //! written, in the reader's form (`hertzforge.io.run_folder`). Values are in the
 //! channels' own units, as the table names them: the analysis side converts.
 
-use super::config::{direction_name, mode_name, WireSine, WireTest};
+use super::config::{direction_name, mode_name, path_name, WireSine, WireTest};
 use crate::protocol::num;
 use crate::random::record as rrec;
 use crate::record::outcome::{FullLevelClock, Judged, Outcome, Points};
@@ -127,13 +127,15 @@ fn test_json(t: &WireTest) -> Value {
             rate,
             start_hz,
             direction,
+            path,
             sweeps,
             duration_s,
         } => json!({"kind": "sweep", "band_hz": pair(*band), "rate": rate_json(rate),
                     "start_hz": start_hz.map(num), "direction": direction_name(*direction),
+                    "path": path_name(*path),
                     "sweeps": sweeps, "duration_s": duration_s.map(num)}),
         WireTest::Dwell { freq_hz, end } => {
-            json!({"kind": "dwell", "freq_hz": num(*freq_hz), "dwell": dwell_json(end)})
+            json!({"kind": "dwell", "freq_hz": num(*freq_hz), "dwell": end.as_ref().map(dwell_json)})
         }
         WireTest::Step {
             band,
@@ -227,7 +229,10 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                          "levels_db": cfg.levels_db.iter().map(|l| num(*l)).collect::<Vec<_>>(),
                          "start_db": num(cfg.start_level()),
                          "per_level": rung_json(cfg.per_level),
-                         "full_level": rung_json(cfg.full_level)},
+                         "full_level": rung_json(cfg.full_level),
+                         "holds": (0..cfg.levels_db.len()).map(|i| rung_json(cfg.hold_at(i)))
+                             .collect::<Vec<_>>(),
+                         "total_sweeps": cfg.total_sweeps()},
             "tolerances": {"alarm_db": pair(cfg.profile.global_alarm_db),
                            "abort_db": pair(cfg.profile.global_abort_db)},
             "limits": limits,

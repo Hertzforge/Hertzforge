@@ -37,6 +37,7 @@ import {
 	toSaved,
 	type Offer
 } from './layout';
+import { stageOf, sysidPageOf, SysidTurn, withSysidPage, type SysidPageSpec, type SysidStage } from './sysid';
 import { GRID_COLS, GRID_ROWS, type CardKind, type Dock, type Panel, type ScreenLayout, type ScreenPage } from './types';
 
 export type PlotPanel = Extract<Panel, { kind: 'plot' }>;
@@ -80,6 +81,8 @@ export interface ScreenHooks {
 	defaultLayout(aspect: number): ScreenLayout;
 	/** A kept layout with the pages this screen no longer opens with replaced by today's. */
 	renew?(layout: ScreenLayout, aspect: number): ScreenLayout;
+	/** Its System ID page: every layout has one, and `follow` turns the window to it. */
+	sysid?: SysidPageSpec;
 	/** Where its layouts were kept in an earlier form, and how one is taken over. */
 	legacy?: { key(setupTitle: string | null): string; last: string; read(text: string | null): ScreenLayout | null };
 	feed?: ScreenFeed;
@@ -90,6 +93,11 @@ export interface ScreenOptions {
 	setupTitle: () => string | null;
 	/** True while this window shows its plots; otherwise it asks for none. */
 	showing: () => boolean;
+	/**
+	 * The test type's run, read reactively, for a window that turns to its System ID page and back
+	 * with it. A window of its own on another monitor gives none, and keeps its page.
+	 */
+	run?: () => { run_id: string | null; state: string; phase: string } | null | undefined;
 	/** Where layouts are kept (shared by this browser's windows); null keeps nothing. */
 	storage?: Storage | null;
 	/** Where this window remembers its page; null keeps nothing. */
@@ -169,6 +177,7 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	private sentKey = '';
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private inflight = false;
+	private readonly turn = new SysidTurn();
 
 	constructor(control: ServiceClient, hooks: ScreenHooks, opts: ScreenOptions) {
 		this.control = control;
@@ -177,7 +186,7 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		this.storage = opts.storage === undefined ? storageOf('localStorage') : opts.storage;
 		this.session = opts.session === undefined ? storageOf('sessionStorage') : opts.session;
 		this.pageKey = `hertzforge.screen.page:${hooks.testType}`;
-		this.layout = hooks.defaultLayout(DEFAULT_ASPECT);
+		this.layout = this.whole(hooks.defaultLayout(DEFAULT_ASPECT));
 		this.pageId = opts.page ?? read(this.session, this.pageKey) ?? this.layout.pages[0].id;
 		if (hooks.feed) control.on(hooks.feed.topic, (d) => (this.data = d as unknown as D));
 	}
@@ -202,11 +211,25 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 	}
 
 	get canAddPage(): boolean {
-		return this.layout.pages.length < MAX_PAGES;
+		return this.ownPages < MAX_PAGES;
 	}
 
+	/** The page shown can be removed: the operator's last stays, and so does System ID. */
 	get canRemovePage(): boolean {
-		return this.layout.pages.length > 1;
+		return this.removable(this.page.id);
+	}
+
+	/** The pages but System ID, which is the screen's own. */
+	private get ownPages(): number {
+		return this.layout.pages.filter((p) => !this.isSysid(p.id)).length;
+	}
+
+	private isSysid(id: string): boolean {
+		return !!this.hooks.sysid && sysidPageOf(this.layout, this.hooks.sysid)?.id === id;
+	}
+
+	private removable(id: string): boolean {
+		return !this.isSysid(id) && this.ownPages > 1;
 	}
 
 	get canAddPlot(): boolean {
@@ -277,6 +300,13 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		write(this.session, this.pageKey, id);
 	}
 
+	/** The run's stage as it changes: to the System ID page as identification begins, back as the test does (`SysidTurn`). */
+	private follow(run: string | null, stage: SysidStage): void {
+		const spec = this.hooks.sysid;
+		const to = spec ? this.turn.next(run, stage, this.layout, spec, this.page.id) : null;
+		if (to) this.selectPage(to);
+	}
+
 	addPage(name?: string): string | null {
 		if (!this.canAddPage) return null;
 		const id = nextId(this.layout, 'pg');
@@ -297,7 +327,7 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 
 	/** Remove a page; the last page stays. Cards on it go back to the dock. */
 	removePage(id: string): boolean {
-		if (!this.canRemovePage) return false;
+		if (!this.removable(id)) return false;
 		const i = this.layout.pages.findIndex((p) => p.id === id);
 		if (i < 0) return false;
 		for (const p of this.layout.pages[i].panels) if (p.kind === 'card') this.showCard(p.card, true);
@@ -332,9 +362,20 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		if (page) page.panels = grid.arrangeEvenly(page.panels, page.cols, page.rows, this.aspect);
 	}
 
+	/** The page's panels in one column, or side by side in one row; whether they fit so. */
+	arrangeIn(way: 'column' | 'row', pageId = this.pageId): boolean {
+		const page = this.layout.pages.find((p) => p.id === pageId);
+		if (!page) return false;
+		const n = page.panels.length;
+		const cells = grid.inColumns(n, way === 'column' ? 1 : n, page.cols, page.rows);
+		if (!cells.length) return false;
+		page.panels = grid.onCells(page.panels, cells);
+		return true;
+	}
+
 	/** Back to the test type's own pages. */
 	resetLayout(): void {
-		this.layout = this.hooks.defaultLayout(this.aspect);
+		this.layout = this.whole(this.hooks.defaultLayout(this.aspect));
 		this.selectPage(this.layout.pages[0].id);
 	}
 
@@ -511,6 +552,13 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 					write(this.storage, lastScreenKey(this.hooks.testType), text);
 				});
 			});
+			// The page follows the run, once as each of its stages begins.
+			$effect(() => {
+				const run = this.opts.run?.();
+				if (run === undefined) return;
+				const [id, stage] = [run?.run_id ?? null, stageOf(run)];
+				untrack(() => this.follow(id, stage));
+			});
 			// The subscription follows the plots on screen, on every connection: a subscription belongs
 			// to its connection, so a new one is asked again.
 			const feed = this.hooks.feed;
@@ -538,14 +586,21 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		};
 	}
 
+	/** A layout with the System ID page, where the test type has one. */
+	private whole(layout: ScreenLayout): ScreenLayout {
+		return this.hooks.sysid ? withSysidPage(layout, this.hooks.sysid, this.aspect) : layout;
+	}
+
 	private parse(text: string | null): ScreenLayout | null {
 		const kept = fromSaved(text, this.offer, this.aspect);
-		return kept && this.hooks.renew ? this.hooks.renew(kept, this.aspect) : kept;
+		const now = kept && this.hooks.renew ? this.hooks.renew(kept, this.aspect) : kept;
+		return now && this.whole(now);
 	}
 
 	private legacy(key: string): ScreenLayout | null {
 		const l = this.hooks.legacy;
-		return l ? l.read(read(this.storage, key)) : null;
+		const kept = l ? l.read(read(this.storage, key)) : null;
+		return kept && this.whole(kept);
 	}
 
 	private load(title: string | null) {
@@ -559,11 +614,11 @@ export class ScreenState<D extends ScreenFrame = ScreenFrame, A = unknown> {
 		// A setup's layout from before is taken over once: written in the new form the first time it is read.
 		const next =
 			own ??
-			(lost ? this.hooks.defaultLayout(this.aspect) : null) ??
+			(lost ? this.whole(this.hooks.defaultLayout(this.aspect)) : null) ??
 			(legacy ? this.legacy(legacy.key(title)) : null) ??
 			this.parse(read(this.storage, lastScreenKey(this.hooks.testType))) ??
 			(legacy ? this.legacy(legacy.last) : null) ??
-			this.hooks.defaultLayout(this.aspect);
+			this.whole(this.hooks.defaultLayout(this.aspect));
 		this.key = key;
 		this.notice = lost ? LOST_LAYOUT : null;
 		// A setup with no layout of its own gets this one written for it; its own is kept as it is.

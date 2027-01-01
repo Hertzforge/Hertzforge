@@ -252,6 +252,82 @@ def test_a_replication_says_what_the_high_pass_did_to_the_waveform(projects):
     assert 'as filtered' not in page and 'run_highpass' not in page
 
 
+def test_a_run_above_its_test_spec_says_so_before_anything_else(projects):
+    """With what it came to, and when it went there, or that it ended first."""
+    project = copy.deepcopy(projects['random'])
+    record = project['Run Record']
+
+    def printed():
+        report = project[reports.generate(project, {'template': 'run'})]
+        return report.blocks[0]['text'], render_html(report, project, object_groups=project.object_groups)
+
+    first, page = printed()
+    assert 'Above Test Spec' not in first + page and 'run_above_spec' not in page
+    record.setup['derived'] = {**record.setup['derived'], 'above_spec': {
+        'db': 3, 'spec_grms_g': 6.06, 'grms_g': 8.56,
+        'message': 'This run goes to 8.56 g RMS, 3 dB above the test spec of 6.06 g RMS.'}}
+    first, page = printed()
+    assert '**Above Test Spec:**' in first
+    assert '3 dB above the test spec of 6.06 g RMS. It ended before it went above the spec.' in page
+    for event in record.log:
+        if (event.get('data') or {}).get('level_db') == 0:
+            event['data']['level_db'] = 3
+    assert re.search(r'It went above the spec at \+?3 dB from [\d.]+ s', printed()[1])
+
+
+def test_a_scaled_test_spec_is_told_with_what_it_was(projects):
+    project = copy.deepcopy(projects['random'])
+    record = project['Run Record']
+
+    def printed():
+        report = project[reports.generate(project, {'template': 'run'})]
+        return render_html(report, project, object_groups=project.object_groups)
+
+    assert 'run_spec_scale' not in printed()
+    record.setup['derived']['scale'] = {
+        'by': 'g_rms', 'value': 2, 'db': 6.021, 'spec_grms_g': 6.06, 'grms_g': 12.12, 'rows': [],
+        'message': 'Scaled 2x on g RMS (+6.02 dB): 12.12 g RMS, where the test spec is 6.06 g RMS.'}
+    page = printed()
+    assert 'Scaled 2x on g RMS (+6.02 dB): 12.12 g RMS' in page and 'Above Test Spec' not in page
+    # A level under 0 dB of a spec scaled up is over the original.
+    record.setup['derived']['above_spec'] = {
+        'db': 6.021, 'spec_grms_g': 6.06, 'grms_g': 12.12,
+        'message': 'This run goes to 12.12 g RMS, 6.02 dB above the test spec of 6.06 g RMS.'}
+    assert re.search(r'It went above the spec at -?\d+ dB from [\d.]+ s', printed())
+
+
+def test_a_sine_run_tells_its_scale_and_when_it_went_above_its_spec(projects):
+    project = copy.deepcopy(projects['sine'])
+    derived = project['Run Record'].setup['derived']
+    derived['scale'] = {
+        'by': 'peak_g', 'value': 2, 'db': 6.021, 'spec_peak_g': 1, 'peak_g': 2, 'rows': [],
+        'message': 'Scaled 2x on peak g (+6.02 dB): 2 g peak, where the test spec is 1 g peak.'}
+    derived['above_spec'] = {
+        'db': 6.021, 'spec_peak_g': 1, 'peak_g': 2,
+        'message': 'This run goes to 2 g peak, 6.02 dB above the test spec of 1 g peak.'}
+    report = project[reports.generate(project, {'template': 'run'})]
+    page = render_html(report, project, object_groups=project.object_groups)
+    assert 'Scaled 2x on peak g (+6.02 dB): 2 g peak' in page
+    assert re.search(r'above the test spec of 1 g peak. It went above the spec at -6 dB from [\d.]+ s', page)
+
+
+@pytest.mark.parametrize('kind', ('classical_shock', 'srs'))
+def test_a_shock_run_scaled_and_above_its_test_spec_is_told_alike(projects, kind):
+    """In the words its service put in the run's setup, which are of its peak g."""
+    project = copy.deepcopy(projects[kind])
+    record = project['Run Record']
+    scaled = 'Scaled 2x on peak g (+6.02 dB): 4 g peak, where the test spec is 2 g peak.'
+    above = 'This run goes to 4 g peak, 6.02 dB above the test spec of 2 g peak.'
+    record.setup['derived'] = {
+        **(record.setup.get('derived') or {}),
+        'scale': {'by': 'peak_g', 'value': 2, 'db': 6.021, 'spec_peak_g': 2, 'peak_g': 4, 'message': scaled},
+        'above_spec': {'db': 6.021, 'spec_peak_g': 2, 'peak_g': 4, 'message': above}}
+    report = project[reports.generate(project, {'template': 'run'})]
+    page = render_html(report, project, object_groups=project.object_groups)
+    assert scaled in page and above in page
+    assert re.search(r'It went above the spec .*at 0 dB from [\d.]+ s', page)
+
+
 def test_the_play_judged_has_one_number(projects):
     """Counted from 1 in the tolerance line, as the figure and the screen count it."""
     said = _said(projects['twr'], 'run_met')

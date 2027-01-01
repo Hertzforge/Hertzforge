@@ -287,6 +287,11 @@ fn running() -> MixedView {
         trusted_frac: 0.97,
         passed: true,
     });
+    v.limit_review = vec![sds_control::limit_review::row(
+        Some(3),
+        "Fixture",
+        &[(430.0, 6.0), (440.0, 4.2)],
+    )];
     if let Some(l) = v.law.as_mut() {
         l.built = true;
         l.tones.misses = 1;
@@ -346,6 +351,8 @@ fn display() -> MixedDisplay {
             (1.0 / 4096.0),
         ]),
         excluded: vec![false, true, true, false],
+        held_by: Vec::new(),
+        held_error_db: Vec::new(),
         tones: vec![ToneHistory {
             part: "t2".into(),
             t_s: vec![131.0, 131.25, 131.5],

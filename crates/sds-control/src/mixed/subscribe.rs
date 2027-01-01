@@ -3,20 +3,23 @@
 //! frame built for it from a [`MixedView`]. Random's form, with `parts` for the
 //! per-part histories; a key a quantity does not take is `bad_params` naming it.
 
-use super::view::{self, MixedView};
+use super::view::{self, LiveChannel, MixedView};
 use crate::codec::Arrays;
+use crate::history;
 use crate::protocol::{num, MethodError};
 use crate::views::{self, Axis, Role, Row, Scale, Series, Status};
 use hertzforge_mixed::MixedDisplay;
 use serde_json::{json, Map, Value};
 
 /// The quantities, in the order the result lists them.
-pub const QUANTITIES: [&str; 12] = [
+pub const QUANTITIES: [&str; 14] = [
     "control",
+    "control_error",
     "residual",
     "drive",
     "response",
     "time",
+    "spectrogram",
     "coherence",
     "identification",
     "amplitude",
@@ -41,10 +44,12 @@ pub const HISTORY_POINTS: usize = 1200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quantity {
     Control,
+    ControlError,
     Residual,
     Drive,
     Response,
     Time,
+    Spectrogram,
     Coherence,
     Identification,
     Amplitude,
@@ -59,10 +64,12 @@ impl Quantity {
         QUANTITIES.iter().position(|q| *q == name).map(|i| {
             [
                 Quantity::Control,
+                Quantity::ControlError,
                 Quantity::Residual,
                 Quantity::Drive,
                 Quantity::Response,
                 Quantity::Time,
+                Quantity::Spectrogram,
                 Quantity::Coherence,
                 Quantity::Identification,
                 Quantity::Amplitude,
@@ -80,7 +87,10 @@ impl Quantity {
 
     /// Whether `channels` applies.
     pub fn has_channels(self) -> bool {
-        matches!(self, Quantity::Response | Quantity::Time)
+        matches!(
+            self,
+            Quantity::Response | Quantity::Time | Quantity::Spectrogram
+        )
     }
 
     /// Whether `parts` applies.
@@ -182,6 +192,8 @@ pub struct Plot {
     pub channels: Option<Channels>,
     pub parts: Option<Parts>,
     pub points: Option<usize>,
+    /// The newest seconds a `time` plot or a `spectrogram` shows.
+    pub window_s: Option<f64>,
 }
 
 /// What one connection asked to be sent, every default filled in.
@@ -263,13 +275,13 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
         if let Some(k) = o.keys().find(|k| {
             !matches!(
                 k.as_str(),
-                "id" | "quantity" | "channels" | "parts" | "points"
+                "id" | "quantity" | "channels" | "parts" | "points" | "window_s"
             )
         }) {
             return Err(bad(
                 &at(k),
                 format!(
-                    "a plot takes \"id\", \"quantity\", \"channels\", \"parts\" and \"points\", \
+                    "a plot takes \"id\", \"quantity\", \"channels\", \"parts\", \"points\" and \"window_s\", \
                      not \"{k}\""
                 ),
             ));
@@ -332,7 +344,7 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
                 return Err(bad(
                     &at("channels"),
                     format!(
-                        "\"channels\" applies to response and time plots, not to {}",
+                        "\"channels\" applies to response, time and spectrogram plots, not to {}",
                         quantity.name()
                     ),
                 ))
@@ -400,6 +412,7 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
             channels,
             parts,
             points,
+            window_s: history::parse_window(quantity.name(), o.get("window_s"), &at("window_s"))?,
         });
     }
     Ok(Some(Subscription { rate_hz, plots }))
@@ -432,6 +445,9 @@ pub fn result_json(sub: Option<&Subscription>) -> Value {
             }
             if let Some(n) = p.points {
                 m.insert("points".into(), Value::from(n));
+            }
+            if let Some(s) = p.window_s {
+                m.insert("window_s".into(), num(s));
             }
             Value::Object(m)
         })
@@ -490,6 +506,14 @@ fn limit_series(d: &MixedDisplay, rows: &[(f64, f64)]) -> Option<Series> {
     Some(s)
 }
 
+fn channel_title(c: &LiveChannel) -> String {
+    if c.description.is_empty() {
+        format!("Channel {}", c.index)
+    } else {
+        format!("Channel {}: {}", c.index, c.description)
+    }
+}
+
 /// One channel's response spectrum (tones in), and its limit when it is a
 /// limit channel (a control channel too).
 fn response_view(
@@ -500,13 +524,7 @@ fn response_view(
     arrays: &mut Arrays,
 ) -> Value {
     let c = v.channels.iter().find(|c| c.index == ch);
-    let title = c.map_or(format!("Channel {ch}"), |c| {
-        if c.description.is_empty() {
-            format!("Channel {ch}")
-        } else {
-            format!("Channel {ch}: {}", c.description)
-        }
-    });
+    let title = c.map_or(format!("Channel {ch}"), channel_title);
     let unit = c.map_or("g".to_owned(), |c| c.unit.clone());
     let series = d
         .channels
@@ -741,6 +759,9 @@ pub fn data_json(
             let mut parts = Value::Null;
             let views: Vec<Value> = match (p.quantity, d) {
                 (Quantity::Control, Some(d)) if engaged => vec![view::control_view(v, d, arrays)],
+                (Quantity::ControlError, Some(d)) if engaged => {
+                    vec![view::control_error_view(v, d, arrays)]
+                }
                 (Quantity::Residual, Some(d)) if engaged => {
                     vec![view::residual_view(v, d, arrays)]
                 }
@@ -749,7 +770,7 @@ pub fn data_json(
                 (Quantity::Identification, Some(d)) => identification_view(d, arrays),
                 (Quantity::Law, _) => law_readings(v),
                 (Quantity::Readings, _) => vec![view::run_reading(v)],
-                (Quantity::Response | Quantity::Time, _) => {
+                (Quantity::Response | Quantity::Time | Quantity::Spectrogram, _) => {
                     let pos = p
                         .channels
                         .as_ref()
@@ -761,8 +782,23 @@ pub fn data_json(
                             .iter()
                             .map(|i| response_view(v, d, v.channels[*i].index, limits, arrays))
                             .collect(),
-                        // The acquired samples reach the frame from the run thread's
-                        // tap; until a run has them there is nothing to draw.
+                        (Quantity::Time | Quantity::Spectrogram, _) => pos
+                            .iter()
+                            .map(|i| &v.channels[*i])
+                            .map(|c| {
+                                let (h, title) = (v.history.as_deref(), channel_title(c));
+                                if p.quantity == Quantity::Time {
+                                    let points = p.points.unwrap_or(DEFAULT_POINTS);
+                                    history::time(h, c.index, &title, &c.unit, p.window_s, points, arrays)
+                                } else {
+                                    let band = d.map(|d| {
+                                        let g = &d.grid;
+                                        (g.f0_hz, g.f0_hz + g.df_hz * g.lines.saturating_sub(1) as f64)
+                                    });
+                                    history::plot(h, c.index, &title, &c.unit, p.window_s, band, arrays)
+                                }
+                            })
+                            .collect(),
                         _ => Vec::new(),
                     }
                 }

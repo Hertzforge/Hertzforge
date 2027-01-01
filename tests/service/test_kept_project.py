@@ -31,6 +31,10 @@ async def call(socket, method, params, ident=1):
 #: longer than a step of the clock the service reads, 16 ms on Windows
 CLOCK_S = 0.05
 
+#: the longest wait for what is to come. A build machine with all its cores busy has taken more
+#: than 10 s over an import that takes half a second by itself
+PATIENCE_S = 60
+
 
 def names(message):
     return [o['name'] for o in message['result']['project']['objects']]
@@ -66,10 +70,7 @@ async def opened(url, session):
 
 async def ended(service, count=0):
     """Wait for the service to finish with the connections that went."""
-    for _ in range(200):
-        if service.connections == count:
-            return
-        await asyncio.sleep(0.01)
+    await until(lambda: service.connections == count)
 
 
 def test_a_project_of_a_connection_that_broke_off_is_claimed_by_its_page(caplog):
@@ -416,12 +417,11 @@ class Page:
 
 
 async def until(ready):
-    for _ in range(1000):
-        found = ready()
-        if found:
-            return found
+    end = asyncio.get_running_loop().time() + PATIENCE_S
+    while not (found := ready()):
+        assert asyncio.get_running_loop().time() < end, 'it did not come'
         await asyncio.sleep(0.01)
-    raise AssertionError('it did not come')
+    return found
 
 
 @pytest.fixture
@@ -434,7 +434,7 @@ def slow(monkeypatch, tmp_path):
         if go_on.is_set() or not Path(args[1]['path']).name.startswith('modal'):
             return real(*args, **kwargs)
         under_way.set()
-        assert go_on.wait(20)
+        assert go_on.wait(5 * PATIENCE_S)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(projects, 'import_file', held)
@@ -482,7 +482,7 @@ def test_nothing_takes_the_place_of_a_project_that_is_still_being_brought_back(
         first = page.ask(method, params)
         told = await page.told()
         assert told == {'title': project.project.name, 'doing': 'Import', 'unsaved': True}
-        refused = await asyncio.wait_for(page.ask(method, params), 5)
+        refused = await asyncio.wait_for(page.ask(method, params), PATIENCE_S)
         assert refused['error']['code'] == 'refused'
         assert refused['error']['reason'] == 'bringing_back'
         assert 'being brought back' in refused['error']['message']
@@ -591,20 +591,20 @@ def test_a_page_goes_on_without_a_project_whose_work_does_not_end(slow, ended_fi
         claim = page.ask('project.claim', {'session': 'page-1'})
         await page.told()
         went = await asyncio.wait_for(page.ask('project.claim', {'session': 'page-1',
-                                                                 'without': True}), 5)
+                                                                 'without': True}), PATIENCE_S)
         assert names(went) == []
         assert (await claim)['result'] == {'project': None}
         now = service.pages['page-1']
         assert now.project is not project and not len(now.project.project)
-        assert 'error' not in await asyncio.wait_for(page.ask('project.new'), 5)
+        assert 'error' not in await asyncio.wait_for(page.ask('project.new'), PATIENCE_S)
         if not ended_first:
             await old.close(1001)
             await ended(service, 1)
             await service.copies_written()
         assert service.pages['page-1'] is now
-        (copy,) = (await asyncio.wait_for(page.ask('project.recovery'), 5))['result']['copies']
+        (copy,) = (await asyncio.wait_for(page.ask('project.recovery'), PATIENCE_S))['result']['copies']
         back = await asyncio.wait_for(page.ask('project.recover', {
-            'id': copy['id'], 'action': 'restore'}), 10)
+            'id': copy['id'], 'action': 'restore'}), PATIENCE_S)
         assert 'Time History' in names(back)
         go_on.set()
         await until(lambda: not lock.work)

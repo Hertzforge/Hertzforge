@@ -339,7 +339,9 @@
     "synthesis.engine",
     "synthesis.max_gain_db_per_iter",
     "synthesis.max_iters",
-    "synthesis.tol_db"
+    "synthesis.tol_db",
+    "target.scale.by",
+    "target.scale.value"
    ],
    "never": [
     "control.law_budget",

@@ -20,6 +20,7 @@ import { layoutKey, lastLayoutKey } from '../display/layout';
 import { DEFAULT_ASPECT } from '../screen/layout';
 import type { PlotPanel, ScreenHooks } from '../screen/screen.svelte';
 import type { ScreenLayout } from '../screen/types';
+import { historyWindow, SPECTROGRAM_WINDOW, timeAsked } from '../plots/window';
 
 export type MixedPageKind = 'control' | 'parts' | 'tones' | 'bands' | 'drive' | 'responses' | 'identification' | 'law' | 'time';
 
@@ -59,13 +60,13 @@ export const MIXED_PAGE_QUANTITIES: Record<MixedPageKind, MixedLiveQuantity[]> =
 /** Which parts each page's per-part plots ask for. */
 export const MIXED_PAGE_PARTS: Partial<Record<MixedPageKind, PartSelector>> = { parts: 'all', tones: 'tones', bands: 'bands' };
 
-export const MIXED_CHANNEL_QUANTITIES: readonly MixedLiveQuantity[] = ['response', 'time'];
+export const MIXED_CHANNEL_QUANTITIES: readonly MixedLiveQuantity[] = ['response', 'time', 'spectrogram'];
 export const MIXED_TIME_QUANTITIES: readonly MixedLiveQuantity[] = ['time'];
 /** The per-part histories and the parts each takes. */
 export const MIXED_PART_QUANTITIES: Partial<Record<MixedLiveQuantity, 'tones' | 'bands' | 'both'>> = { amplitude: 'tones', frequency: 'both', level: 'bands' };
 
 /** Every quantity the service offers, in the order its result lists them. */
-export const MIXED_QUANTITIES: readonly MixedLiveQuantity[] = ['control', 'residual', 'drive', 'response', 'time', 'coherence', 'identification', 'amplitude', 'frequency', 'level', 'law', 'readings'];
+export const MIXED_QUANTITIES: readonly MixedLiveQuantity[] = ['control', 'control_error', 'residual', 'drive', 'response', 'time', 'spectrogram', 'coherence', 'identification', 'amplitude', 'frequency', 'level', 'law', 'readings'];
 
 export const MIXED_PAGES: PulsePageSet<MixedPageKind, MixedLiveQuantity> = {
 	testType: 'mixed',
@@ -86,10 +87,12 @@ export const MIXED_SCREEN: PulseScreenSpec<MixedPageKind, MixedLiveQuantity> = {
 	pages: MIXED_PAGES,
 	plots: [
 		['control', { words: 'Control', help: 'The control spectrum with the tones in, against the reference (the floor and each narrowband where it is now) with its alarm and abort lines.', group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'], note: 'One reading, not averaged, with the tones in: nothing is judged here. The floor is judged on Residual.' }],
+		['control_error', { words: 'Control Error', help: 'How far the floor is from its reference, in dB, with its alarm and abort bands about 0, and each tone and narrowband by its own error at its frequency. Where a limit is active, that limit is the target.', group: 'frequency', families: ['measured', 'limit', 'other', 'reference', 'tolerance', 'abort'] }],
 		['residual', { words: 'Residual', help: 'The control spectrum with each tracked tone taken out: what the floor and the narrowbands are judged on.', group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'] }],
 		['drive', { words: 'Drive', help: 'The random part of the drive (floor and narrowbands) as made for the next segment.', group: 'frequency', families: ['drive'] }],
 		['response', { words: 'Response', help: "Each input's spectrum with the tones in, and a limit channel's ceiling.", group: 'frequency', families: ['measured', 'limit'] }],
-		['time', { words: 'Time History', help: "Each input's samples from the last loop, tones in.", group: 'time', families: ['measured'] }],
+		['time', { words: 'Time History', help: "Each control channel's newest samples, tones in.", group: 'time', window: historyWindow(), families: ['measured'] }],
+		['spectrogram', { words: 'Spectrogram', help: "Each control channel's spectrum over the last seconds, as a scrolling map, a waterfall or a 3D surface.", group: 'frequency', spectrogram: true, window: SPECTROGRAM_WINDOW }],
 		['coherence', { words: 'Coherence', help: "The identification's coherence across the band.", group: 'frequency', families: ['measured', 'tolerance'] }],
 		['identification', { words: 'Identification', help: 'The identified gain from the drive to the control point, and where the tones may trust it.', group: 'frequency', families: ['measured', 'reference'] }],
 		['amplitude', { words: 'Tone Amplitude', help: "Each tone's tracked amplitude against its target and its alarm and abort lines, over the last minute.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'] }],
@@ -147,8 +150,7 @@ export function mixedSubscription(plots: PlotPanel[], rate: number): Record<stri
 				const s = p.plot.parts ?? 'all';
 				out.parts = Array.isArray(s) ? [...s] : s;
 			}
-			if (type?.time) out.points = p.plot.points;
-			return out;
+			return { ...out, ...timeAsked(type, p.plot) };
 		})
 	};
 }

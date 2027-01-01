@@ -8,6 +8,7 @@
  * protection: it opens nothing before the acknowledgment, keeps the station at zero while a person
  * acts, and refuses the acknowledgment and the review to an agent.
  */
+import type { CalibrationRecordAnswer } from './calibrateResults';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import {
 	CALIBRATE_TOPICS,
@@ -96,6 +97,8 @@ export class CalibrateStore {
 	status = $state.raw<CalibrateState | null>(null);
 	plan = $state.raw<CalibratePlanResult | null>(null);
 	records = $state.raw<CalibrateRecords | null>(null);
+	/** The record whose results are open. */
+	shown = $state.raw<CalibrationRecordAnswer | null>(null);
 	/** The meters and outputs to choose from, or null before the first scan. */
 	choices = $state.raw<CalibrateChoices | null>(null);
 	busy = $state<string | null>(null);
@@ -245,5 +248,15 @@ export class CalibrateStore {
 	async loadRecords(): Promise<void> {
 		const r = await this.act<CalibrateRecords>('Read the Records', 'calibrate.records');
 		if (r) this.records = r;
+	}
+
+	/** One record whole, to look at, print or save. */
+	async readRecord(record_id: string): Promise<CalibrationRecordAnswer | null> {
+		return (await this.act<CalibrationRecordAnswer>('Read the Record', 'calibrate.record', { record_id })) ?? null;
+	}
+
+	/** Show a record's results, or put them away. */
+	async show(record_id: string | null): Promise<void> {
+		this.shown = record_id === null ? null : await this.readRecord(record_id);
 	}
 }

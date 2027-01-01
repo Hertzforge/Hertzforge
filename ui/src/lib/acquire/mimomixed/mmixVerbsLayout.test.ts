@@ -3,7 +3,7 @@
  * a ceiling, and the override needs the words; a forecast that refuses holds the Proceed with no
  * override; a part switch never takes the floor; plain words for every phase, outcome, end name and
  * refusal the service names, and the facts a refusal's detail carries; the drives' budget in words;
- * and the screen's plot types (the seven quantities the service draws, and no others), its cards
+ * and the screen's plot types (the eight quantities the service draws, and no others), its cards
  * and the subscription it sends.
  */
 import { describe, expect, it } from 'vitest';
@@ -117,10 +117,10 @@ describe('words', () => {
 });
 
 describe('the screen', () => {
-	it('offers the seven quantities the service draws, and the parts, drives and limits cards', () => {
+	it('offers the eight quantities the service draws, and the parts, drives and limits cards', () => {
 		expect(MMIX_PLOT_TYPES.map((t) => t.id)).toEqual([...MMIX_QUANTITIES]);
 		expect([...MMIX_QUANTITIES]).toEqual([...MIMO_MIXED_QUANTITIES]);
-		expect(MMIX_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['control', 'residual', 'cross', 'tone_amplitude', 'tone_phase', 'band_level']);
+		expect(MMIX_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['control', 'control_error', 'residual', 'cross', 'tone_amplitude', 'tone_phase', 'band_level']);
 		expect(MMIX_SCREEN.cards).toEqual(expect.arrayContaining(['run', 'parts', 'drives', 'limits', 'level', 'log']));
 		expect(MMIX_SCREEN.cards).not.toContain('station');
 		const control = MMIX_SCREEN.plots.find(([q]) => q === 'control')?.[1];

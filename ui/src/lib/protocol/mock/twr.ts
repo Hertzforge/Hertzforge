@@ -47,6 +47,7 @@ import type {
 	TwrTrip
 } from '../twr';
 import { TWR_POINTS_QUANTITIES } from '../twr';
+import { controlErrorView, errorOf } from './controlError';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 import { checksLogText, MOCK_HIGHPASS, mockChecks, withChecks } from './prerun';
@@ -71,7 +72,7 @@ const COMMITTED = 256;
 /** The fewest ticks a play takes, whatever the speed. */
 const MIN_PLAY_TICKS = 3;
 
-const QUANTITIES: TwrQuantity[] = ['target', 'response', 'error', 'drive', 'envelope', 'frf', 'coherence', 'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays'];
+const QUANTITIES: TwrQuantity[] = ['target', 'response', 'control_error', 'error', 'drive', 'envelope', 'frf', 'coherence', 'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays'];
 const WITH_POINTS: readonly TwrQuantity[] = TWR_POINTS_QUANTITIES;
 
 type TwrReason = RefusalReason | 'wrong_mode' | 'drive_ceiling' | 'reference_unreadable' | 'not_converged' | 'coherence_hold';
@@ -859,6 +860,7 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 				return identified ? identificationViews(r).coherence : [];
 			case 'mask':
 				return identified ? identificationViews(r).mask : [];
+			case 'control_error':
 			case 'spectra': {
 				if (!rec) return [];
 				const corr = r.config.correction?.band_hz ?? [20, 2000];
@@ -866,6 +868,7 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 				const s = 10 ** ((r.level ?? 0) / 20);
 				const R = f.map((x) => s * (Math.exp(-(((Math.log10(x) - Math.log10(250)) / 0.25) ** 2)) + 0.6 * Math.exp(-(((Math.log10(x) - Math.log10(620)) / 0.2) ** 2)) + 0.03));
 				const Y = R.map((v, i) => v * (1 + (rec.err / 100) * Math.sin(i / 9)));
+				if (pl.quantity === 'control_error') return [controlErrorView({ x: FREQ_AXIS, points: f, controls: [{ name: 'Control', db: Y.map((y, i) => errorOf(y, R[i], 20)) }] })];
 				const D = R.map((v, i) => v / (G_PER_V * (0.6 + 0.4 * Math.cos(i / 40))));
 				return [{ view: 'spectrum', title: 'Spectra', x: FREQ_AXIS, y: { label: 'Magnitude', unit: unit(), scale: 'log' }, series: [line('Target', 'reference', f, R), line('Response', 'measured', f, Y), line('Drive', 'drive', f, D)], link: 'frequency' }];
 			}

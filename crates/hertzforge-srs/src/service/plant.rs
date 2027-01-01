@@ -211,6 +211,12 @@ pub trait PulsePlant {
         None
     }
 
+    /// What the device's driver reported since the last call, in its own words: an
+    /// underrun, a late sample, a rate it changed. A plant with no driver has none.
+    fn take_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// PARK the plant: stop the device task and unreserve it, leaving the plant
     /// re-armable by the next [`Self::fire`]. The clean-stop teardown
     /// ("complete the current pulse, cancel at the next inter-pulse boundary,
@@ -726,6 +732,10 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
 
     fn take_input_overload(&mut self) -> Option<InputOverload> {
         self.overload.take()
+    }
+
+    fn take_warnings(&mut self) -> Vec<String> {
+        self.backend.take_warnings()
     }
 
     fn stop(&mut self) -> Result<(), String> {

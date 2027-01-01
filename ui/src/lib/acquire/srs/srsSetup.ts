@@ -23,6 +23,8 @@ import type { SrsBandDb, SrsConfig, SrsDampedSineRow, SrsEngine, SrsExcitation, 
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
 import { newMonitor, runChannels, type ShockDraft } from '../shock/shockSetup';
+import { defaultLevels, defaultPulseRows } from '../defaultLevels.svelte';
+import { scaleFromWire, scaleReads, scaleToWire, unscaled, type PulseScaleDraft } from '../pulse/pulseScale';
 
 export { newMonitor, runChannels };
 
@@ -61,6 +63,7 @@ export interface SrsDraft {
 	title: string;
 	/** Both forms are kept, so a change of kind loses nothing; the wire carries the chosen one. */
 	target: { kind: 'flat' | 'breakpoints'; accel_g: number; points: SrsPointDraft[] };
+	scale: PulseScaleDraft;
 	bands: { f_lo_hz: number; f_hi_hz: number; bands_per_octave: number; q: number };
 	synthesis: {
 		engine: SrsEngine;
@@ -93,7 +96,7 @@ export interface SrsDraft {
 	identification: {
 		excitation: SrsExcitation;
 		level_db: number;
-		/** Volts peak; null: a tenth of the drive ceiling. */
+		/** Volts peak; null: the drive ceiling. */
 		max_vpk: number | null;
 		nfft: number;
 		h_floor_frac: number;
@@ -162,18 +165,15 @@ export function defaultSrsSetup(): SrsDraft {
 				{ freq_hz: 2500, accel_g: 100 }
 			]
 		},
+		scale: unscaled(),
 		bands: { f_lo_hz: 100, f_hi_hz: 2000, bands_per_octave: 3, q: 10 },
 		synthesis: { engine: 'wavsyn', table: false, wavelets: [], sines: [], max_iters: 50, tol_db: 1.5, max_gain_db_per_iter: 3 },
 		envelope: { per_band: false, alarm_db: [3, 3], abort_db: [9, 6], bands: [] },
 		acquisition: { fs_hz: 51200, ring_out_s: 0.05, pvss: true },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, pulses: 2 },
-				{ db: -6, pulses: 2 },
-				{ db: 0, pulses: 3 }
-			],
-			start_db: -12,
+			levels: defaultPulseRows(2, 3),
+			start_db: defaultLevels()[0],
 			advance: 'on_pass',
 			max_pulses_per_level: 5
 		},
@@ -227,6 +227,7 @@ export function mergeSrsSetup(saved: Partial<SrsDraft> | null): SrsDraft {
 	const out = { ...base, ...saved } as SrsDraft;
 	out.target = { ...base.target, ...(saved.target ?? {}) };
 	if (!Array.isArray(out.target.points)) out.target.points = base.target.points;
+	out.scale = { ...base.scale, ...(saved.scale ?? {}) };
 	out.bands = { ...base.bands, ...(saved.bands ?? {}) };
 	out.synthesis = { ...base.synthesis, ...(saved.synthesis ?? {}) };
 	if (!Array.isArray(out.synthesis.wavelets)) out.synthesis.wavelets = [];
@@ -260,7 +261,10 @@ export function mergeSrsSetup(saved: Partial<SrsDraft> | null): SrsDraft {
 const pair = (v: readonly number[]): SrsBandDb => [v[0], v[1]];
 
 function targetOf(d: SrsDraft): SrsTarget {
-	return d.target.kind === 'flat' ? { kind: 'flat', accel_g: d.target.accel_g } : { kind: 'breakpoints', points: d.target.points.map((p) => [p.freq_hz, p.accel_g] as [number, number]) };
+	const scale = scaleToWire(d.scale);
+	return d.target.kind === 'flat'
+		? { kind: 'flat', accel_g: d.target.accel_g, ...scale }
+		: { kind: 'breakpoints', points: d.target.points.map((p) => [p.freq_hz, p.accel_g] as [number, number]), ...scale };
 }
 
 function synthesisOf(d: SrsDraft): SrsSynthesis {
@@ -355,6 +359,7 @@ function srsDraftOf(c: SrsConfig): SrsDraft {
 			t.kind === 'flat'
 				? { kind: 'flat', accel_g: t.accel_g, points: base.target.points }
 				: { kind: 'breakpoints', accel_g: base.target.accel_g, points: t.points.map(([freq_hz, accel_g]) => ({ freq_hz, accel_g })) },
+		scale: scaleFromWire(t.scale),
 		bands: {
 			f_lo_hz: c.bands.f_lo_hz,
 			f_hi_hz: c.bands.f_hi_hz,
@@ -447,7 +452,7 @@ export function previewParams(d: SrsDraft): SrsPreviewParams | null {
 	}
 	const env = d.envelope;
 	nums.push(env.alarm_db[0], env.alarm_db[1], env.abort_db[0], env.abort_db[1]);
-	if (!nums.every(Number.isFinite)) return null;
+	if (!nums.every(Number.isFinite) || !scaleReads(d.scale)) return null;
 	return { target: targetOf(d), bands: bandsOf(d), synthesis: synthesisOf(d), envelope: { alarm_db: pair(env.alarm_db), abort_db: pair(env.abort_db), per_band: null }, fs_hz: d.acquisition.fs_hz };
 }
 
@@ -563,6 +568,7 @@ export function localErrors(d: SrsDraft, rows: ChannelRow[] = []): FieldErrors {
 			need(out, `target.points.${i}.accel_g`, p.accel_g);
 		});
 	}
+	if (!scaleReads(d.scale)) add(out, 'target.scale.value', NUMBER);
 	for (const k of ['f_lo_hz', 'f_hi_hz', 'q'] as const) need(out, `bands.${k}`, d.bands[k]);
 	need(out, 'bands.bands_per_octave', d.bands.bands_per_octave, true);
 	const s = d.synthesis;

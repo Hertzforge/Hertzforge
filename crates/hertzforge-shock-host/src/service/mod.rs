@@ -61,8 +61,14 @@ mod closed;
 mod closed_run;
 pub mod config;
 pub mod firer;
+mod ident_level;
+mod in_band;
 pub mod pacer;
 pub mod report;
+pub mod review;
+
+pub use ident_level::identification_target_rms;
+pub use in_band::best_in_band;
 
 use crate::law::ClassicalLawFactory;
 use crate::spec::ClassicalPulseSpec;
@@ -181,6 +187,21 @@ pub enum ServiceError {
         /// The drive abort, volts peak.
         abort_vpk: f64,
     },
+    /// The identification could not be brought to its level against the test.
+    IdentificationLevel {
+        /// The level asked for, dB against the pulse's peak.
+        level_db: f64,
+        /// The control response it asks for, g rms.
+        target_rms: f64,
+        /// The response the last step was judged on, g rms.
+        reached_rms: f64,
+        /// The last drive tried, V rms.
+        drive_vrms: f64,
+        /// That drive was the most the drive ceiling allows.
+        at_ceiling: bool,
+        ceiling_vpk: f64,
+        steps: usize,
+    },
     /// An invariant this service is supposed to maintain did not hold.
     ///
     /// These were once five `expect()` calls. Each one was true when it
@@ -213,6 +234,40 @@ impl std::fmt::Display for ServiceError {
                 "the shot was brought up and not started (the wait before it was stopped \
                  or held); nothing played"
             ),
+            ServiceError::IdentificationLevel {
+                level_db,
+                target_rms,
+                reached_rms,
+                drive_vrms,
+                at_ceiling,
+                ceiling_vpk,
+                steps,
+            } => {
+                let g = ident_level::sig3;
+                write!(
+                    f,
+                    "the identification at {level_db} dB against the pulse needs {} g rms at the \
+                     control; ",
+                    g(*target_rms)
+                )?;
+                if *at_ceiling {
+                    write!(
+                        f,
+                        "at the most the {ceiling_vpk} V pk drive ceiling allows, {} V rms, it \
+                         read {} g rms. Check the amplifier and the control gauge, lower the \
+                         identification's level, or raise the drive ceiling",
+                        g(*drive_vrms),
+                        g(*reached_rms)
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{steps} steps did not settle on it, the last reading {} g rms. Check \
+                         the control gauge and its cable",
+                        g(*reached_rms)
+                    )
+                }
+            }
             ServiceError::DriveCeiling {
                 level_db,
                 vpk,
@@ -368,6 +423,8 @@ pub struct ClassicalShockService<F: PulseFirer> {
     law_clock: Arc<dyn LawClock>,
     /// The closed loop's state, built at arm when `cfg.control` is set.
     closed: Option<closed::ClosedLoop>,
+    /// The short plays that looked for the identification's level.
+    ident_steps: usize,
     /// The factor, dB, the identified gain is scaled by before inversion (the
     /// law check's identification-error case; 0 otherwise).
     identification_scale_db: f64,
@@ -452,6 +509,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             law_factory: None,
             law_clock: Arc::new(MonotonicClock::new()),
             closed: None,
+            ident_steps: 0,
             identification_scale_db: 0.0,
             held: None,
         })
@@ -1681,10 +1739,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 // 6. Between-pulse measured enforcement: scale the
                 //    NEXT pulse; V/I monitors inert on Path A per the table.
                 let caps = self.firer.path().capabilities();
-                let peaks = vec![MeasuredPeak {
-                    channel: self.control_channel_name.clone(),
-                    peak_eu: peak_g,
-                }];
+                let peaks = self.measured_peaks(peak_g);
                 let bp = self.cfg.drive_limit.between_pulse(&caps, &peaks);
                 if bp.scale_factor < 1.0 {
                     self.next_pulse_scale = bp.scale_factor;
@@ -1843,6 +1898,28 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         for text in self.firer.take_warnings() {
             self.log.push(EventKind::DriverWarning { pulse, text });
         }
+    }
+
+    /// The last pulse's peak on every input row, for the between-pulse monitors:
+    /// the control row's as it was judged, and each other row's largest sample.
+    /// A path that hears only its control row gives that one alone.
+    fn measured_peaks(&mut self, control_peak_g: f64) -> Vec<MeasuredPeak> {
+        let mut peaks = vec![MeasuredPeak {
+            channel: self.control_channel_name.clone(),
+            peak_eu: control_peak_g,
+        }];
+        if let Some(shot) = self.firer.take_rows() {
+            for (index, row) in shot.channels.iter().zip(&shot.rows) {
+                let channel = format!("ch{index}");
+                if channel != self.control_channel_name {
+                    peaks.push(MeasuredPeak {
+                        channel,
+                        peak_eu: row.iter().fold(0.0f64, |m, v| m.max(v.abs())),
+                    });
+                }
+            }
+        }
+        peaks
     }
 
     /// Latch a protection trip: record it, EMERGENCY-stop the fire path, close
@@ -2072,6 +2149,12 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         }
     }
 
+    /// How many short plays looked for the identification's level, each a play of its
+    /// own ahead of the identification.
+    pub fn identification_steps(&self) -> usize {
+        self.ident_steps
+    }
+
     /// The live status snapshot the UI polls (the status surface).
     pub fn status(&self) -> Status {
         Status {
@@ -2254,6 +2337,7 @@ mod tests {
         fired_db: Vec<f64>,
         /// Frames of drive handed to each fire, in order.
         fired_lens: Vec<usize>,
+        fired_peaks: Vec<f64>,
         /// The device rate this firer reports after arm.
         actual_fs_hz: f64,
         /// `false` = report no rate at all, the posture the service must refuse.
@@ -2275,6 +2359,7 @@ mod tests {
                 estopped: false,
                 fired_db: Vec::new(),
                 fired_lens: Vec::new(),
+                fired_peaks: Vec::new(),
                 // Agrees with `config::DEFAULT_FS_HZ`, so every fixture that is
                 // not about rate adoption behaves as it always did.
                 actual_fs_hz: crate::service::config::DEFAULT_FS_HZ,
@@ -2325,6 +2410,7 @@ mod tests {
             assert!(self.armed, "fire before arm");
             self.fired_db.push(commanded_db);
             self.fired_lens.push(drive_g.len());
+            self.fired_peaks.push(closed::peak(drive_g));
             if !self.observable {
                 return Ok(None);
             }
@@ -2420,6 +2506,54 @@ mod tests {
         c.control = Some(control);
         c.schedule.advance = hertzforge_shock_common::LadderAdvance::OnPass;
         c
+    }
+
+    /// The identification's level comes from the pulse: on an article of 40 g per volt,
+    /// -12 dB of a 20 g pulse is a 5 g peak, 0.126 V, found from far below.
+    #[test]
+    fn the_identification_is_brought_to_its_level_against_the_pulse() {
+        let mut c = closed_cfg(0.6, 0.8);
+        c.control.as_mut().unwrap().sysid_level_db = Some(-12.0);
+        let hi = c.control.as_ref().unwrap().sysid.f_hi_hz;
+        let mut s = svc(c, ScriptedFirer::host(40.0));
+        s.assess_feasibility().unwrap();
+        s.arm().unwrap();
+        assert_eq!(s.identify().unwrap(), RunState::AwaitingReview);
+        let id = s.status().identification.expect("identified");
+        let want = identification_target_rms(20.0, -12.0, hi, 2.0) / 40.0;
+        let off_db = 20.0 * (id.drive_vrms / want).log10();
+        assert!(off_db.abs() < 1.2, "{} V rms for {want}", id.drive_vrms);
+        let steps = &s.firer.fired_peaks;
+        assert!(steps.len() > 2, "the level was walked up to: {steps:?}");
+        assert!(
+            steps[0] < 1e-3,
+            "the first step starts far under: {steps:?}"
+        );
+    }
+
+    /// The drive ceiling is over the level: an article too stiff for it ends the
+    /// identification, with no step over the ceiling.
+    #[test]
+    fn an_identification_the_ceiling_cannot_bring_to_its_level_says_so() {
+        let mut c = closed_cfg(0.05, 0.8);
+        c.control.as_mut().unwrap().sysid_level_db = Some(-12.0);
+        let mut s = svc(c, ScriptedFirer::host(1.0));
+        s.assess_feasibility().unwrap();
+        s.arm().unwrap();
+        let e = s.identify().unwrap_err();
+        assert!(
+            matches!(
+                e,
+                ServiceError::IdentificationLevel {
+                    at_ceiling: true,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(e.to_string().contains("0.05 V pk drive ceiling"), "{e}");
+        let peaks = &s.firer.fired_peaks;
+        assert!(peaks.iter().all(|p| *p <= 0.05 * (1.0 + 1e-9)), "{peaks:?}");
     }
 
     #[test]

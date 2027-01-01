@@ -11,7 +11,7 @@
 use super::setup::MimoSetup;
 use crate::protocol::MethodError;
 use crate::random::view::{End, State};
-use crate::views::Role;
+use crate::views::{ErrorBounds, HeldBy, Role};
 use std::sync::Arc;
 
 /// How a controlled stop was asked for.
@@ -96,6 +96,9 @@ pub struct Prediction {
     pub accel_control: Vec<usize>,
     /// Per drive: the shaker's feasibility against that acceleration.
     pub feasibility: Vec<DriveVerdict>,
+    /// Each limit channel and virtual limit, and whether it will hold the drive down
+    /// ([`crate::limit_review::row`]).
+    pub limits: Vec<serde_json::Value>,
 }
 
 /// One drive's feasibility verdict, as the wire names it (`pass`, `advisory`,
@@ -212,6 +215,9 @@ pub enum QuantitySelector {
     /// The dB error against the reference of the listed controls, per line
     /// (`error_db(all)`, the heatmap's rows).
     ErrorDb(Vec<usize>),
+    /// The same errors with each control's alarm and abort bounds about them, and the limits that
+    /// held the drives down (`control_error`).
+    ControlError(Vec<usize>),
     /// The coherence error of the listed controls, per line: each control's rms
     /// over its partners of the measured squared coherence minus the reference's
     /// (`coh_error(all)`, the heatmap's second mode).
@@ -292,6 +298,13 @@ pub enum Series {
     Rows {
         freqs: Arc<Vec<f64>>,
         rows: Vec<Vec<f64>>,
+    },
+    /// Controls' errors by line, dB: each by its position with the bounds it is judged by, and
+    /// each limit's own error on the lines it held the drives down.
+    Errors {
+        freqs: Arc<Vec<f64>>,
+        controls: Vec<(usize, Vec<f64>, ErrorBounds)>,
+        held: Vec<HeldBy>,
     },
     /// A packed block of the response SDM, with the reference's.
     Packed {

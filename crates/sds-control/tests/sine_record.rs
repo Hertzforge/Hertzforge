@@ -265,8 +265,8 @@ async fn a_sine_run_leaves_a_complete_self_describing_folder() {
     );
     assert_eq!(inputs["complete"], true);
     let frames = inputs["frames"].as_u64().unwrap();
-    // the identification's burst alone is 131 072 frames
-    assert!(frames > 131_072, "{inputs}");
+    // the identification's level steps and its burst alone are 92 160 frames
+    assert!(frames > 92_160, "{inputs}");
     let size = std::fs::metadata(folder.join("streams/inputs/telemetry.f32"))
         .unwrap()
         .len();
@@ -468,4 +468,97 @@ async fn a_writer_stalled_on_every_write_leaves_the_sine_loop_and_the_outcome_un
         !folder.join("end.json").is_file(),
         "the stalled writer kept up, so nothing was shown"
     );
+}
+
+/// Three sweeps up with no end but the schedule's. The screen is told of each way
+/// back, and the record keeps the sweeps alone: no point of it is of the quiet
+/// between two, which would read as the test far under its level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sweeps_that_all_run_up_are_recorded_without_the_way_back() {
+    let schema = Schema::load();
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 600.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = short_config();
+    let test = config["test"].as_object_mut().unwrap();
+    test.remove("end");
+    test.remove("direction");
+    test.insert("path".into(), json!("every_up"));
+    config["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0],
+                                "holds": [{"sweeps": 1}, {"sweeps": 2}]});
+    schema.assert_valid(&config, Some("sineConfig"));
+    let (end, folder) = run_to_end(&mut c, config).await;
+    schema.assert_valid(&end, Some("sineState"));
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    wait_complete(&folder, LONG);
+    let returns = c
+        .of_topic("sine.state")
+        .iter()
+        .filter(|e| e.data()["returning"] == true)
+        .count();
+    assert!(returns > 0, "no state said the sweep was on its way back");
+
+    let setup = read_json(&folder.join("setup.json"));
+    let r = &setup["resolved"];
+    assert_eq!(r["test"]["path"], "every_up");
+    assert_eq!(r["schedule"]["total_sweeps"], 3);
+    assert_eq!(r["schedule"]["holds"][1], json!({"sweeps": 2}));
+
+    // The result's arrays, one after another in the file, by name.
+    let side = read_json(&folder.join("results/channel_levels.json"));
+    let bytes = std::fs::read(folder.join("results/channel_levels.bin")).unwrap();
+    let values: Vec<f64> = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect();
+    let arrays = side["arrays"].as_array().unwrap();
+    let size = |a: &Value| -> usize {
+        a["shape"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap() as usize)
+            .product()
+    };
+    let record: usize = arrays.iter().map(size).sum();
+    let column = |name: &str| -> Vec<f64> {
+        let at: usize = arrays
+            .iter()
+            .take_while(|a| a["name"] != name)
+            .map(size)
+            .sum();
+        let n = size(arrays.iter().find(|a| a["name"] == name).unwrap());
+        values
+            .chunks_exact(record)
+            .flat_map(|r| r[at..at + n].to_vec())
+            .collect()
+    };
+    let (hz, drive, pass) = (column("frequency"), column("drive"), column("pass"));
+    let points: Vec<(f64, f64, f64)> = (0..hz.len())
+        .filter(|&i| hz[i].is_finite())
+        .map(|i| (hz[i], drive[i], pass[i]))
+        .collect();
+    let mut passes: Vec<f64> = points.iter().map(|p| p.2).collect();
+    passes.dedup();
+    assert_eq!(passes, [0.0, 1.0, 2.0]);
+    for w in points.windows(2) {
+        assert!(
+            w[1].2 > w[0].2 || w[1].0 >= w[0].0,
+            "a sweep that came back: {w:?}"
+        );
+    }
+    // The run's own closing ramp, at the band's end, is in the record as always.
+    let last = points.last().unwrap().0;
+    let close = points.iter().position(|p| p.2 == 2.0 && p.0 == last);
+    let swept = &points[..close.unwrap()];
+    let most = swept.iter().map(|p| p.1).fold(0.0, f64::max);
+    assert!(swept.iter().all(|p| p.1 > 0.1 * most), "a quiet point");
 }

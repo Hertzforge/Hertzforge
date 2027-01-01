@@ -153,6 +153,7 @@
       },
       "start_hz": 300,
       "direction": "up",
+      "path": "up_down",
       "sweeps": 3,
       "duration_s": null
     },
@@ -168,7 +169,16 @@
       },
       "full_level": {
         "sweeps": 2
-      }
+      },
+      "holds": [
+        {
+          "sweeps": 1
+        },
+        {
+          "sweeps": 2
+        }
+      ],
+      "total_sweeps": 3
     },
     "tolerances": {
       "alarm_db": [
@@ -476,8 +486,10 @@
       "peak_velocity_ips": 0.06386,
       "peak_disp_pp_in": 0.00006352
     },
+    "total_sweeps": 3,
     "test_s": 5.6,
-    "identification_s": 32,
+    "identification_s": 8,
+    "identification_g_rms": 0.022,
     "call_budget_s": 0.0250244,
     "stop_ramp_db_per_s": 120,
     "safe_stop_s": 1.116,

@@ -64,3 +64,26 @@ export async function saveFile(name: string, data: Blob | string, filter: SaveFi
 	download(name, blob);
 	return 'downloaded';
 }
+
+/**
+ * Print `html`, a page that asks for the print dialog itself (the dialog saves it as a PDF). In the
+ * desktop app it opens in the system's browser, as the app's own view does not print; in a browser
+ * it prints from a frame out of sight.
+ */
+export async function printPage(name: string, html: string): Promise<void> {
+	const app = core();
+	if (app) {
+		await app.invoke('print_page', { name, html }).catch((e: unknown) => {
+			throw new Error(String(e));
+		});
+		return;
+	}
+	const frame = document.createElement('iframe');
+	frame.title = 'Printing';
+	frame.setAttribute('sandbox', 'allow-scripts allow-modals');
+	frame.style.cssText = 'position:fixed;left:-10000px;width:800px;height:1000px;border:0';
+	frame.srcdoc = html;
+	document.querySelectorAll('iframe[title="Printing"][data-page]').forEach((f) => f.remove());
+	frame.dataset.page = name;
+	document.body.append(frame);
+}

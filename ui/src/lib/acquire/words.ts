@@ -316,6 +316,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	not_a_rung: 'Not a Level of the Schedule',
 	feasibility_exceeded: 'Exceeds the Shaker Ratings',
 	override_not_needed: 'No Override Needed',
+	above_spec_unconfirmed: 'Above the Test Spec',
 	arm_refused: 'The Station Refused to Arm',
 	ni_driver_unavailable: 'NI-DAQmx Is Not Installed',
 	no_ni_devices: 'No NI Devices Found',

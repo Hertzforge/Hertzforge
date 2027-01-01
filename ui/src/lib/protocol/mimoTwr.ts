@@ -643,6 +643,7 @@ export interface MimoTwrLogResult {
 export type MimoTwrQuantity =
 	| 'reference'
 	| 'response'
+	| 'control_error'
 	| 'error'
 	| 'envelope'
 	| 'drive'
@@ -661,6 +662,7 @@ export type MimoTwrQuantity =
 export const MIMO_TWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = [
 	'reference',
 	'response',
+	'control_error',
 	'error',
 	'envelope',
 	'drive',

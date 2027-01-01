@@ -38,22 +38,22 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 #: what each golden run's record holds, as the report must say it
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
-               'levels': '-3 dB at 19.0 s, 0 dB at 22.0 s',
+               'levels': '-3 dB at 19.0 s, 0 dB at 23.0 s',
                'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
                     'levels': 'no level change in the run record',
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
-    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
+    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 24.0 s',
              'counts': ('4 sweep passes',), 'outcome': 'completed: Test complete'},
     'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 11.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
-                        'levels': '-6 dB at 13.0 s, 0 dB at 16.0 s',
+                        'levels': '-6 dB at 14.0 s, 0 dB at 17.0 s',
                         'counts': ('2 pulses fired', '2 pulses passed', '2 pulses logged'),
                         'outcome': 'completed: The schedule finished'},
-    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
+    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 22.0 s',
             'counts': ('2 pulses fired', '1 pulse passed'),
             'outcome': 'completed: The schedule finished'},
     'twr': {'clause': 'clause 4.2', 'level': 0.0,
@@ -359,7 +359,7 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 28.0 s: running to held; trip at 29.0 s: drive over its abort' in text
+    assert 'hold at 29.0 s: running to held; trip at 30.0 s: drive over its abort' in text
 
 
 def test_the_pre_run_checks_are_neither_an_interruption_nor_an_operator_action(projects):
@@ -631,9 +631,9 @@ def test_a_run_with_no_full_level_spectrum_judges_nothing(projects):
 
 #: what each golden run's outcome summary must say in its report
 OUTCOME = {
-    'random': 'control estimate: 9 of 9 lines within the alarm limits -3/+3 dB, worst +0.82 dB at 120 Hz',
+    'random': 'control estimate: 9 of 9 lines within the alarm limits -3/+3 dB, worst +0.72 dB at 120 Hz',
     'sine': (('control composite: 12 of 12 points within -1.5/+1.5 dB, worst -0.28 dB at '
-              '312.527 Hz'),
+              '308.221 Hz'),
              "24 points in the controller's settle window, not judged"),
     'mixed': 'floor: 12 of 12 lines within the alarm limits -3/+3 dB, worst +0.81 dB at 128 Hz',
     'classical_shock': ('control channel 1: 1 of 1 pulse within its tolerance, worst '

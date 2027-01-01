@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** How a Random run samples and averages: the rate, the FFT length and the averages of a control loop. */
 	import NumberField from './NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { N_PTS_OPTIONS } from './setup';
 	import type { AcquireState } from './store.svelte';
 
@@ -16,7 +17,7 @@
 <section class="aq-panel" aria-labelledby="acquisition-title" data-testid="acquisition-panel">
 	<div class="aq-head"><h2 id="acquisition-title">Acquisition</h2></div>
 	<div class="aq-fields acq">
-		<NumberField id="acq-fs" label="Sample rate" unit="Hz" bind:value={a.fs_hz} errors={E['acquisition.fs_hz'] ?? []} disabled={acq.locked} testid="acq-fs" />
+		<SampleRateField id="acq-fs" label="Sample rate" unit="Hz" bind:value={a.fs_hz} errors={E['acquisition.fs_hz'] ?? []} disabled={acq.locked} testid="acq-fs" />
 		<div class="sel">
 			<label for="acq-npts" class="lbl">FFT length</label>
 			<select id="acq-npts" class="field num" bind:value={a.n_pts} disabled={acq.locked} aria-invalid={(E['acquisition.n_pts'] ?? []).length > 0}>

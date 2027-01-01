@@ -11,6 +11,7 @@
 	import { clock, db, levelReadout } from '../words';
 	import { identificationWords } from '../sine/sineWords';
 	import { mixedLevelStatus, mixedTripFacts, MIXED_TRIP_WORDS } from './mixedWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		status: MixedState | null;
@@ -22,7 +23,7 @@
 	}
 	let { status, live, partName, floorLate = null, compact = false }: Props = $props();
 
-	const st = $derived(mixedLevelStatus(status, live));
+	const st = $derived(withArming(mixedLevelStatus(status, live), status?.state));
 	const shown = $derived(levelReadout(live?.level_db ?? null, live?.commanded_db ?? status?.level_db ?? null, status?.end));
 	const level = $derived(shown.level);
 	const commanded = $derived(shown.commanded);

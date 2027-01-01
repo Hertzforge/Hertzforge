@@ -23,6 +23,7 @@
 mod pasted_files;
 mod probe;
 mod run_files;
+mod print_page;
 mod save_file;
 #[cfg(target_os = "macos")]
 mod save_panel;
@@ -486,6 +487,7 @@ fn main() {
         pasted_files::pasted_files,
         save_panel::save_with_file_types,
         save_file::save_file,
+        print_page::print_page,
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
@@ -499,6 +501,7 @@ fn main() {
         pasted_files::pasted_files,
         save_panel::save_with_file_types,
         save_file::save_file,
+        print_page::print_page,
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
@@ -510,6 +513,7 @@ fn main() {
         e2e::e2e_log,
         e2e::e2e_quit,
         save_file::save_file,
+        print_page::print_page,
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
@@ -519,6 +523,7 @@ fn main() {
     #[cfg(all(not(target_os = "macos"), not(feature = "e2e")))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         save_file::save_file,
+        print_page::print_page,
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,

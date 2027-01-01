@@ -1,6 +1,6 @@
 {
   "test": "srs",
-  "run_uid": "20261227-005005-11bf89b1",
+  "run_uid": "20270101-020757-cd228816",
   "run_id": "srs-0001",
   "title": "Shock Spec, not issued",
   "operator": "Operator",
@@ -32,16 +32,16 @@
     "record_len": 182
   },
   "build": {
-    "version": "0.1.54",
+    "version": "0.1.58",
     "commit": null,
     "dirty": null
   },
   "armed": {
-    "unix": 1798332605.466113,
+    "unix": 1798769277.783748,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798332605.503861,
+    "unix": 1798769277.815806,
     "utc_offset_s": -25200,
     "station_frame": 0
   },

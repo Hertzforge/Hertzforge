@@ -88,6 +88,7 @@ fn cfg() -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -145,6 +146,9 @@ fn a_sine_run_plays_on_where_no_delay_was_lost() {
         s.proceed_after_review().unwrap();
         assert_eq!(s.state(), RunState::Engaged, "{came_to:?}");
         assert!(s.run_chunk().unwrap(), "{came_to:?}");
-        assert_eq!(seen.lock().unwrap().starts, 2, "{came_to:?}");
+        // The level steps and the burst each end in a pause; the sweep's start is the last.
+        let seen = seen.lock().unwrap();
+        assert!(seen.paused >= 2, "{came_to:?}: {}", seen.paused);
+        assert_eq!(seen.starts, seen.paused + 1, "{came_to:?}");
     }
 }

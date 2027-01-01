@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import PulseRunView from '$lib/acquire/pulse/PulseRunView.svelte';
 import PulseScreen from '$lib/acquire/pulse/PulseScreen.svelte';
 import MixedLevelCard from '$lib/acquire/mixed/MixedLevelCard.svelte';
+import SineRunView from '$lib/acquire/sine/SineRunView.svelte';
 import SineLevelCard from '$lib/acquire/sine/SineLevelCard.svelte';
 import Dock from '$lib/acquire/screen/Dock.svelte';
 import { defaultDock } from '$lib/acquire/screen/layout';
@@ -71,6 +72,27 @@ describe('the Run Record section', () => {
 		expect(full).toContain('Name the run folder.');
 		expect(full).toContain('Kept With the Run');
 	});
+});
+
+it('a Sine run holding for review counts what the identification found, and its review card lists it', () => {
+	const review = {
+		level_db: 0, summary: '1 channel: 1 dead', counts: {}, controls: [1], basis: '',
+		drive: { rms_v: 0.25, peak_v: 0.354, ceiling_v: 5, mark: 'plain', flags: [] },
+		rows: [{ channel: 1, description: 'Head', control: true, limited: false, unit: 'g', snr_db: null, rms: null, peak: null, mark: 'dead', flags: ['No response to the drive. Check the gauge and its cable'] }]
+	};
+	const draw = (found: unknown) => {
+		const run = { state: 'review', phase: 'awaiting_review', end: null, review: found };
+		const sine = { now: run, run, frameOfRun: null, runConfig: null, rows: [], check: null, verbs: { hold: gone, resume: gone, jog: gone, goto: gone }, actions: new Proxy({}, { get: () => gone }), busy: null };
+		const dock = defaultDock(['run', 'review']);
+		const views = { dock, cards: dock.cards.map((c) => c.kind), view: null, pages: [{ id: 'p', name: 'Control' }], page: { id: 'p', name: 'Control', panels: [] }, layout: { rate: 5 }, pageKinds: [], error: null };
+		return render(SineRunView, { props: { sine, views, abortKeys: 'Esc' } as never }).body;
+	};
+	const body = draw(review);
+	expect(tag(body, 'review-found')).not.toBeNull();
+	expect(body).toContain('1 channel: 1 dead. See System ID.');
+	expect(body).toContain('0.354 V peak');
+	expect(body).toContain('No response to the drive.');
+	expect(tag(draw(undefined), 'review-found')).toBeNull();
 });
 
 it('a finding about the setup as a whole is shown over every section', () => {

@@ -418,11 +418,33 @@ async fn a_virtual_limit_is_shown_before_arming_and_recorded_with_where_it_acted
     assert_eq!(shown[0]["source"], "setup");
     assert_eq!(shown[1]["weights_im"], json!([0, 0.5, 0, 0]));
     c.ok("mimo_random.start", json!({})).await;
+    c.ok(
+        "mimo_random.subscribe",
+        json!({"rate_hz": 2, "plots": [{"id": "err", "quantity": "control_error"}]}),
+    )
+    .await;
     let full = wait_mimo(&mut c, "full level", |d| {
         assert_ne!(d["state"], "finished", "{d}");
         d["phase"] == "full_level"
     })
     .await;
+    // The prediction said so beforehand, in the words of every test type's review.
+    let said = &full["prediction"]["limits"];
+    let active = format!(
+        "Limit will be active from {} to {} Hz: it holds the drive down on 6 lines",
+        sds_control::review::words(freqs[100]),
+        sds_control::review::words(freqs[105])
+    );
+    assert_eq!(said[0]["description"], "One", "{said}");
+    assert!(said[0]["channel"].is_null());
+    assert_eq!(said[0]["mark"], "limiting");
+    assert!(
+        said[0]["words"].as_str().unwrap().starts_with(&active),
+        "{active}: {said}"
+    );
+    assert_eq!(said[1]["mark"], "plain", "{said}");
+    let never = said[1]["words"].as_str().unwrap();
+    assert!(never.starts_with("Limit will not be active: "), "{said}");
     // Enough loops at full level for its spectra to have been measured.
     let until = full["loop"].as_u64().unwrap() + 20;
     wait_mimo(&mut c, "loops at full level", |d| {
@@ -430,6 +452,38 @@ async fn a_virtual_limit_is_shown_before_arming_and_recorded_with_where_it_acted
         d["loop"].as_u64().unwrap_or(0) >= until
     })
     .await;
+    // The control error: on the six lines the limit takes the controls' place, its own error near
+    // 0 where control 1 is 1 dB under its reference.
+    let i = c
+        .wait_for("the limit holding", LONG, |e| {
+            e.topic() == "mimo_random.data"
+                && e.data()["plots"][0]["views"][0]["regions"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|r| r["label"] == "One Limit Active"))
+        })
+        .await;
+    let e = &c.events[i];
+    schema.assert_valid(e.data(), Some("mimoData"));
+    let view = &e.data()["plots"][0]["views"][0];
+    let curve = |name: &str, of: &str| -> Vec<f64> {
+        let s = view["series"].as_array().unwrap();
+        let s = s.iter().find(|s| s["name"] == name);
+        let s = s.unwrap_or_else(|| panic!("{name}: {}", view["series"]));
+        let a = e.decoded.as_ref().unwrap();
+        a.array(&s[of]).unwrap().to_f64()
+    };
+    let (x, limit) = (
+        curve("Active limit: One", "x"),
+        curve("Active limit: One", "y"),
+    );
+    let on: Vec<usize> = (0..x.len()).filter(|k| !limit[*k].is_nan()).collect();
+    let wanted = |k: &usize| freqs[held.clone()].iter().any(|f| (f - x[*k]).abs() < 1e-6);
+    assert!(!on.is_empty() && on.iter().all(wanted), "{on:?} {x:?}");
+    let mean = on.iter().map(|k| limit[*k]).sum::<f64>() / on.len() as f64;
+    assert!(mean.abs() < 1.0, "{mean} dB on {on:?}");
+    let first = curve(view["series"][0]["name"].as_str().unwrap(), "y");
+    assert!(on.iter().all(|k| first[*k].is_nan()));
+    assert!(first.iter().any(|y| y.is_finite()));
     c.ok("mimo_random.stop", json!({})).await;
     let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");

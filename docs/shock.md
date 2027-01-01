@@ -18,7 +18,7 @@ A run goes through these steps in order:
 1. **Arm.** The station opens, adopts its sample rate and passes its gate. Nothing is driven. When
    a shaker is given, the pulse is checked against its ratings first; a pulse over them blocks the
    run until the operator arms past it in their own words.
-2. **Identification.** Band-limited random at a stated drive in volts rms, its peak held under the
+2. **Identification.** Band-limited random at a level set against the pulse, its peak held under the
    drive ceiling. The controller estimates how the system answers (its frequency response and
    coherence) on the pulse's own grid, and marks the lines it trusts. A mean coherence under the
    floor, or trusted lines that cover too little of the reference, holds the run before any pulse.
@@ -58,8 +58,8 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 The station, the simulator or the hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
-section names both. The control row can be monitored (Limits); the run measures no other row, so a
-monitor on another row is refused (SRS Shock monitors any enabled input).
+section names both. Any enabled input can be monitored (Limits) after each pulse. Only the control
+row is predicted before one, so a monitor checked before each pulse is refused on any other row.
 
 ## The Pulse
 
@@ -78,6 +78,13 @@ band, its velocity and displacement, the velocity change, the peak-to-peak displ
 far the shoulders reach into the standard's quiet window. Shoulders that leave the quiet window are
 a warning, not an error: the test may run, and longer, lower shoulders bring it inside.
 
+**Scale the Test Spec** runs the pulse higher or lower: by a multiplier on its peak g (2x is +6 dB),
+or by dB. The peak stays as it was entered, so the original is kept in the setup; the run is of the
+scaled pulse, its tolerance band moves with it, and the setup, the run screen and the report say what
+was applied. The levels are from the scaled pulse. The drive limits, the acceleration ceiling and the
+monitors do not scale. A scale over the original is marked and confirmed as a level above 0 dB is;
+one under it is only stated.
+
 ## The Standard
 
 - **Judged by** MIL-STD-810, Method 516 (amplitude within 15% of the peak around the reference,
@@ -93,13 +100,36 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
 
 ## Identification
 
-The drive level in V rms (its peak is held under the drive ceiling), the length, the block length
-of the estimate, the band, the mean coherence it must reach, and the review hold. With the review
-hold on, the run waits after identification with the identified system on the Identification page;
-**Proceed** in the run bar goes on. The pre-run checks there say the volts the largest pulse of the
-schedule needs, against the drive ceiling and the drive abort: over the abort, the run would stop
+The level, the length, the block length of the estimate, the band, the mean coherence it must reach,
+and the review hold.
+
+The level is the largest peak the control channel should reach while the system is identified, in dB
+against the pulse's peak: at -12 dB a 20 g pulse is identified at 5 g peak. The run finds the drive
+for it, from far below and up in one-second steps, so nothing about the system has to be known
+first. The drive ceiling stands over every step: an article the ceiling cannot bring to the level
+stops the run there, with the level it reached. A setup saved when the identification had a drive
+in volts opens at the usual level, -12 dB.
+
+The **System ID** page, a tab of its own under the plots, shows the identification as it plays: the
+response from drive to control and its coherence over the time history and the spectrogram, two by
+two, with the review under them. The window turns to the page as identification starts and as the run
+holds for review, and back to the page it was on as the run waits for its first pulse. A tab picked
+in between stays until the next of those moments.
+
+With the review hold on, the run waits after identification; **Proceed** in the run bar goes on. The
+pre-run checks there say the volts the largest pulse of the schedule needs, against the drive ceiling and the drive abort: over the abort, the run would stop
 before its first pulse. The pulse a new setup opens with is 2 g for 11 ms, which the simulator plays
 at about 4.2 V; 20 g for 11 ms needs 42 V of it, and no drive is over 10 V.
+
+**What the review says.** When the identification is done the run reads every input, not only the
+control, and predicts the test at the highest level the schedule reaches: the drive in V peak
+against its ceiling and abort, and each channel's peak, its signal to noise, and a mark with a word
+and a symbol. The controls and the channels with a limit are listed first, problems on top, then
+every channel. Each channel with a limit says whether the limit will be active: "Limit will be
+active: it holds the drive down, by up to 3.1 dB", or "Limit will not be active: 6.0 dB under it at
+the nearest". A channel that did not answer the drive is marked dead: check its gauge and cable. The
+prediction takes the article to respond in proportion to the drive, and changes nothing in the run.
+The run log keeps it.
 
 The block sets the line spacing, the sample rate over the block length, and the default is 8192
 points: 6.25 Hz at 51.2 kHz. The shoulders that compensate a pulse last several times as long as
@@ -125,9 +155,12 @@ to 0.35 s apart at 8192 points and 0.20 to 0.21 s apart at 2048. For a train or 
 faster than about three pulses a second, choose a shorter block, and read each pulse's start time
 in the run folder.
 
-A pulse near 20 ms is a separate, open fault that the block does not cure. On the simulator a 2 g,
-20 ms half-sine was held before any pulse at 2048 points, and did not converge at 8192 (velocity
-change 16% short) or at 16384 (21% short).
+**A long pulse needs a lower band and longer blocks, together.** Its slow content sits under the
+default 5 Hz edge, and nothing under the edge is corrected. On the simulator a 2 g, 20 ms half-sine
+did not converge from 5 Hz at 8192 points (velocity change 16% short) or at 16384 (21% short:
+closer lines only leave more of them out). From 2 Hz at 32768 points, in both the identification
+and the control band, it passed every level, 7% short. The setup works this out before the run: a
+pulse its band cannot hold is warned of, with the settings that would.
 
 **Not from a stored model.** A Classical Shock test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
@@ -138,7 +171,12 @@ here.
 - **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
   operator steps the level, goes to a level of the table, and fires trains and bursts. The mode is
   fixed for the run.
-- **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
+- **Levels:** from the first level to full level, the last, each with its pulses. A new setup starts
+  with -12, -9, -6, -3 and 0 dB, or the list set as **Default Levels** in Configure. 0 dB is the test
+  spec. A level may go above it, up to +12: it is striped and named "Above Test Spec", and the
+  schedule says what it comes to and asks whether a minus sign is missing. Arm then asks once for a
+  confirmation, which the run's log keeps, and the report says that the run was set to go above its
+  test spec and when it did. The drive ceiling and every abort work as at any other level.
 - **Time between pulses:** a control law call gets its share of it, which must come to at least 10 ms;
   less is refused, since every call would miss.
 - **When a level is done:** on passing pulses (the usual choice: the law keeps correcting until a
@@ -203,9 +241,10 @@ the pulses in a row with a growing error that end the run.
   and the run says so. A drive predicted over the abort is never played: the run aborts first.
 - **Peak acceleration ceiling:** a predicted response peak over it scales the pulse down before it
   fires.
-- **Monitored channels:** the control row with a peak ceiling, predicted before each pulse or
-  measured after it. A predicted peak over the ceiling scales that pulse down to it; a measured one
-  scales the next. A monitor on any other row is refused, since the run measures the control row only.
+- **Monitored channels:** a peak ceiling on any enabled input, measured after each pulse, or on the
+  control row, predicted before each pulse. A predicted peak over the ceiling scales that pulse down
+  to it; a measured one scales the next. Only the control row is predicted, so a monitor checked
+  before each pulse is refused on any other row.
 - **A pulse a limit holds under its level** (the drive ceiling, the peak acceleration ceiling or a
   monitor) is judged at the level it fired, but it never counts as a pass of its level: the
   schedule moves on only on pulses that fired at their level.
@@ -250,12 +289,11 @@ The pages, each drawn from the control service's views:
   drive played.
 - **SRS:** the measured pulse's SRS against the reference's, with the informational band.
 - **Kinematics:** velocity and displacement, measured and reference.
-- **Identification:** the identified system's magnitude, and the coherence with the trusted lines
-  marked; the pulse's spectra.
 - **Pulses:** every pulse fired: where it came from, its level, drive, peak, error, velocity change,
   verdicts, result, SRS bands and the law call that made its drive. Pick pulses here (up to six) to
   lay them over the Pulse and SRS pages.
 - **Law:** the control law's reported values on its last call, and the run in numbers.
+- **System ID:** the identification as it plays, and its review (Identification, above).
 
 Pages can be added, renamed and removed, and a page opens in a window of its own for another
 monitor; every window keeps Stop and Abort, and Cmd or Ctrl and period aborts from any of them.

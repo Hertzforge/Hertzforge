@@ -237,19 +237,43 @@ export function tiling(n: number, cols: number, rows: number, aspect: number): C
 		const score = ((n - last) * off((a * r) / c) + last * off((a * r) / last)) / n + (last < c ? UNEVEN : 0);
 		if (!best || score < best.score - 1e-9) best = { c, r, score };
 	}
-	if (!best) return [];
+	return best ? inColumns(n, best.c, cols, rows) : [];
+}
+
+/** `n` equal tiles, `c` to a row, a last row of fewer and wider ones; empty when there is no room. */
+export function inColumns(n: number, c: number, cols: number, rows: number): Cell[] {
+	const r = Math.ceil(n / c);
+	if (n < 1 || c < 1 || c > cols || r > rows) return [];
 	const out: Cell[] = [];
-	const heights = split(rows, best.r);
-	for (let i = 0; i < best.r; i++) {
-		const inRow = i < best.r - 1 ? best.c : n - (best.r - 1) * best.c;
+	const heights = split(rows, r);
+	for (let i = 0; i < r; i++) {
+		const inRow = i < r - 1 ? c : n - (r - 1) * c;
 		for (const [x, w] of split(cols, inRow)) out.push({ x, y: heights[i][0], w, h: heights[i][1] });
 	}
 	return out;
 }
 
-/** The panels tiled evenly over the page, keeping their reading order. */
+/** Rows a page is stacked to before it takes another column. */
+export const STACK = 3;
+
+/**
+ * `n` equal tiles stacked in rows first: one column up to `STACK` plots, then as few columns as
+ * keep to that many rows. A tall page, where `tiling` asks for fewer columns, stacks further.
+ */
+export function stacked(n: number, cols: number, rows: number, aspect: number): Cell[] {
+	const shape = tiling(n, cols, rows, aspect);
+	const across = shape.filter((t) => t.y === 0).length;
+	const cells = inColumns(n, Math.min(across, Math.ceil(n / STACK)), cols, rows);
+	return cells.length ? cells : shape;
+}
+
+/** The panels tiled evenly over the page, rows first, keeping their reading order. */
 export function arrangeEvenly<T extends Placed>(panels: T[], cols: number, rows: number, aspect: number): T[] {
-	const cells = tiling(panels.length, cols, rows, aspect);
+	return onCells(panels, stacked(panels.length, cols, rows, aspect));
+}
+
+/** The panels on these cells in reading order; as they were when there are not as many cells. */
+export function onCells<T extends Placed>(panels: T[], cells: Cell[]): T[] {
 	if (cells.length !== panels.length) return panels;
 	const order = readingOrder(panels).map((p) => p.id);
 	return panels.map((p) => ({ ...p, at: cells[order.indexOf(p.id)] }));

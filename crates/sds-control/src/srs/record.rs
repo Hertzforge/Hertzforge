@@ -512,6 +512,11 @@ pub fn shot_label(shot: Shot<'_>) -> Map<String, Value> {
             m.insert("pulse".into(), Value::Null);
             m.insert("level_db".into(), num(level_db));
         }
+        Shot::LevelStep => {
+            m.insert("what".into(), Value::from("identification_level"));
+            m.insert("pulse".into(), Value::Null);
+            m.insert("level_db".into(), Value::Null);
+        }
         Shot::Pulse(r) => {
             m.insert("what".into(), Value::from("pulse"));
             m.insert("pulse".into(), Value::from(r.index));
@@ -531,6 +536,8 @@ pub fn shot_label(shot: Shot<'_>) -> Map<String, Value> {
 
 /// A shot of the streams, as [`shot_label`] names it.
 pub enum Shot<'a> {
+    /// A short play that looked for the identification's level, ahead of it.
+    LevelStep,
     Identification {
         level_db: f64,
     },
@@ -915,6 +922,7 @@ mod tests {
                     abort_lo: edge(-6.0),
                 },
                 measured: Some(measured.to_vec()),
+                held: Default::default(),
             }),
             measured: None,
             drive: Vec::new(),

@@ -18,6 +18,8 @@ import { recordProblem } from '../words';
 import { SineStore } from '../sine/sineStore.svelte';
 import { ExplorerStore } from './explorerStore.svelte';
 import { ExplorerViewsState } from './explorerViews.svelte';
+import { EXPLORER_PLOT_TYPES } from './explorerLayout';
+import { pulseSubscription } from '../pulse/pulseScreen';
 import { explorerLevelStatus } from './explorerWords';
 
 const until = async (cond: () => boolean, ms = 8000) => {
@@ -353,7 +355,7 @@ describe('the Explorer store', () => {
 		client.on('explorer.data', (d) => datas.push(d as unknown as ExplorerData));
 		const sub = await client.request<{ plots: unknown[] }>('explorer.subscribe', { rate_hz: 10, plots: [{ id: 'a', quantity: 'survey' }, { id: 'b', quantity: 'spectrum' }, { id: 'c', quantity: 'time' }, { id: 'd', quantity: 'readings' }] });
 		expect(sub.plots).toEqual([
-			{ id: 'a', quantity: 'survey', points: null },
+			{ id: 'a', quantity: 'survey', points: null, motion: 'acceleration' },
 			{ id: 'b', quantity: 'spectrum', channels: 'all' },
 			{ id: 'c', quantity: 'time', points: 1024 },
 			{ id: 'd', quantity: 'readings' }
@@ -371,6 +373,32 @@ describe('the Explorer store', () => {
 		await explorer.abort();
 	}, 15000);
 
+	it('asks for the survey in displacement when its plot is set to it, and is sent it so', async () => {
+		const { explorer, client } = await screen();
+		ready(explorer);
+		expect(await explorer.apply()).toBe(true);
+		const views = new ExplorerViewsState(client, { setupTitle: () => 'x', showing: () => true, storage: null, session: null, events: null, subscribeDelayMs: 0 });
+		const survey = views.page.panels[0];
+		if (survey.kind !== 'plot') throw new Error('the first page opens on the survey');
+		const asked = () => (pulseSubscription(EXPLORER_PLOT_TYPES, views.page.panels.filter((p) => p.kind === 'plot'), 10).plots as Record<string, unknown>[])[0];
+		expect(asked()).not.toHaveProperty('motion');
+		const d = survey.plot.display;
+		views.updatePlot(survey.id, { display: { ...d, y: { ...d.y, unit: 'displacement' } } });
+		expect(asked()).toMatchObject({ quantity: 'survey', motion: 'displacement' });
+		const datas: ExplorerData[] = [];
+		client.on('explorer.data', (x) => datas.push(x as unknown as ExplorerData));
+		await client.request('explorer.subscribe', { rate_hz: 10, plots: [asked()] });
+		expect(await explorer.start()).toBe(true);
+		await explorer.setVpk(0.2);
+		await until(() => datas.some((x) => x.plots[0].views.length > 0 && !!x.control?.tone));
+		const x = datas.filter((q) => q.plots[0].views.length > 0 && !!q.control?.tone).at(-1)!;
+		const v = x.plots[0].views[0];
+		if (v.view !== 'spectrum') throw new Error('a survey is a spectrum view');
+		expect([v.y.label, v.y.unit]).toEqual(['Displacement', 'in pk-pk']);
+		expect(v.series[0].y[0]).toBeCloseTo(x.control!.tone!.displacement_in!, 5);
+		await explorer.abort();
+	}, 15000);
+
 	it("refuses an Explorer plot's key the quantity does not take, and every page the shell offers is accepted", async () => {
 		const { client } = await screen();
 		for (const [plot, param] of [
@@ -378,6 +406,8 @@ describe('the Explorer store', () => {
 			[{ id: 'a', quantity: 'spectrum', points: 512 }, 'plots[0].points'],
 			[{ id: 'a', quantity: 'readings', points: 512 }, 'plots[0].points'],
 			[{ id: 'a', quantity: 'time', points: 10 }, 'plots[0].points'],
+			[{ id: 'a', quantity: 'survey', motion: 'stroke' }, 'plots[0].motion'],
+			[{ id: 'a', quantity: 'time', motion: 'displacement' }, 'plots[0].motion'],
 			[{ id: 'a', quantity: 'phase' }, 'plots[0].quantity']
 		] as const) {
 			const e = await refusal(client.request('explorer.subscribe', { plots: [plot] }));
@@ -433,6 +463,27 @@ describe('the Explorer store', () => {
 		expect(explorer.status?.end?.outcome).toBe('operator_stop');
 		expect(explorer.run?.record?.folder).toBe('~/Hertzforge_Data/fixture_a');
 	}, 30000);
+
+	it("reads a new Explorer run's log on its own: nothing of the last run's is kept", async () => {
+		const { explorer } = await screen();
+		ready(explorer);
+		await running(explorer);
+		expect(await explorer.steer({ vpk: 0.1 })).not.toBeNull();
+		expect(await explorer.stop()).toBe(true);
+		await until(() => explorer.status?.state === 'finished', 15000);
+		await until(() => explorer.log.length > 4);
+		const first = explorer.status!.run_id;
+		// two entries can carry one time: an entry is its number and its time
+		const key = (e: { seq: number; at_unix: number }) => `${e.seq} ${e.at_unix}`;
+		const old = new Set(explorer.log.map(key));
+		expect(await explorer.reset()).toBe(true);
+		await running(explorer);
+		expect(explorer.status!.run_id).not.toBe(first);
+		await until(() => explorer.log.some((e) => !old.has(key(e))));
+		expect(explorer.log.filter((e) => old.has(key(e)))).toEqual([]);
+		expect(explorer.log.map((e) => e.seq)).toEqual(explorer.log.map((_, i) => explorer.log[0].seq + i));
+		await explorer.abort();
+	}, 20000);
 
 	it('opens a finished Explorer run in the Signals workspace, where its time histories go', async () => {
 		expect(workspaceForRun('explorer')).toBe('signals');

@@ -784,6 +784,7 @@ pub fn sine_check_config(case: SineCheckCase, fs_hz: f64) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: Some(LawGuards::default()),
         control_tick_s: Some(SINE_CHECK_TICK_S),
+        schedule: Default::default(),
     }
 }
 

@@ -1413,7 +1413,7 @@ impl MixedConfig {
             return Err(bad("schedule", "a level table of finite dB"));
         }
         if s.table_db.windows(2).any(|w| w[1] < w[0]) {
-            return Err(bad("schedule", "levels that do not fall"));
+            return Err(bad("schedule", "levels that never go down"));
         }
         if !s.start_db.is_finite() || s.dwell_s.iter().any(|d| !(d.is_finite() && *d >= 0.0)) {
             return Err(bad("schedule", "a finite start and dwells of zero or more"));

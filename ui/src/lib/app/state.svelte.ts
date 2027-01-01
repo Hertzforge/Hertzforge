@@ -3772,6 +3772,7 @@ export class AppState {
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),
+			...(config.popout ? {} : { run: () => this.acquire.run }),
 			showing: () => config.popout || (this.workspace === 'acquire' && this.tests.screen === 'random' && this.acquire.tab === 'live'),
 			page: config.page
 		});
@@ -3787,6 +3788,7 @@ export class AppState {
 			this.control,
 			{
 				setupTitle: () => this.shock.status?.title ?? (config.popout ? null : this.shock.setup.title),
+				...(config.popout ? {} : { run: () => this.shock.status }),
 				showing: () => shockPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'shock' && this.shock.step === 'run'),
 				page: shockPopout ? config.page : null
 			},
@@ -3829,6 +3831,7 @@ export class AppState {
 			this.control,
 			{
 				setupTitle: () => this.srs.status?.title ?? (config.popout ? null : this.srs.setup.title),
+				...(config.popout ? {} : { run: () => this.srs.status }),
 				showing: () => srsPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'srs' && this.srs.step === 'run'),
 				page: srsPopout ? config.page : null
 			},
@@ -3837,6 +3840,7 @@ export class AppState {
 		const sinePopout = config.popout && config.popoutTest === 'sine';
 		this.sineViews = new SineViewsState(this.control, {
 			setupTitle: () => this.sine.status?.title ?? (config.popout ? null : this.sine.setup.title),
+			...(config.popout ? {} : { run: () => this.sine.status }),
 			showing: () => sinePopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'sine' && this.sine.step === 'run'),
 			page: sinePopout ? config.page : null
 		});

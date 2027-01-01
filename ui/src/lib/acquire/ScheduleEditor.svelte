@@ -7,7 +7,10 @@
 	 * cells say what holds instead (`holdWords`).
 	 */
 	import Findings from './Findings.svelte';
+	import AboveSpecTag from './AboveSpecTag.svelte';
 	import NumberField from './NumberField.svelte';
+	import { aboveSpec, levelAboveSpec, levelAboveWords } from './aboveSpec';
+	import { defaultLevels, levelsText, replacedByDefault } from './defaultLevels.svelte';
 	import { holdWords, scheduleWords, under } from './setup';
 	import type { ScheduleHost } from './setup';
 
@@ -29,6 +32,16 @@
 			.filter((m) => !own.has(m))
 			.map((message) => ({ level: 'error' as const, message }));
 	}
+
+	/** A level over the test spec: what the service says it comes to, or that it is over it until then. */
+	function aboveFindings(i: number, level_db: number) {
+		if (!aboveSpec(level_db)) return [];
+		const said = acq.fieldWarnings?.[`schedule.levels.${i}.db`] ?? [];
+		return (said.length ? said : [levelAboveWords(level_db)]).map((message) => ({ level: 'warning' as const, message }));
+	}
+
+	const usual = $derived(levelsText(defaultLevels()));
+	const asUsual = $derived(levelsText(s.levels.map((l) => l.db)) === usual);
 
 	function addLevel() {
 		const top = s.levels[last];
@@ -60,9 +73,10 @@
 		</thead>
 		<tbody>
 			{#each s.levels as l, i (l)}
-				{@const lf = levelFindings(i)}
-				<tr>
-					<td class="aq-muted aq-small">{i === last ? 'Full level' : `Level ${i + 1}`}</td>
+				{@const lf = [...levelFindings(i), ...aboveFindings(i, l.db)]}
+				{@const above = levelAboveSpec(l.db, acq.specScaleDb)}
+				<tr class:above data-above={above || undefined}>
+					<td class="aq-muted aq-small"><span class="step">{i === last ? 'Full level' : `Level ${i + 1}`}{#if above}<AboveSpecTag testid="lv-{i}-above" />{/if}</span></td>
 					<td class="num"><NumberField id="lv-{i}-db" label="Level {i + 1}" compact unit="dB" bind:value={l.db} errors={E[`schedule.levels.${i}.db`] ?? []} disabled={locked} /></td>
 					<td class="num">
 						{#if held(i === last)}
@@ -87,6 +101,7 @@
 	</table>
 	<div class="aq-actions add">
 		<button class="btn sm" disabled={locked} onclick={addLevel}>Add Level</button>
+		{#if !asUsual}<button class="btn ghost sm" disabled={locked} title="{usual} dB, as set in Configure" onclick={() => (s.levels = replacedByDefault(s.levels))} data-testid="use-default-levels">Use Default Levels</button>{/if}
 		{#if s.mode === 'manual' && !acq.fixedLadder}<span class="aq-muted aq-small">Dwells apply if the ladder is handed back to automatic during the run.</span>{/if}
 	</div>
 </section>
@@ -98,6 +113,17 @@
 
 	.levels td.num :global(.nf) {
 		min-width: 110px;
+	}
+
+	.step {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 6px;
+	}
+
+	.above td {
+		background: var(--above-stripes);
 	}
 
 	.acts {

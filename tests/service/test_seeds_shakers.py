@@ -225,9 +225,7 @@ def test_a_dwell_seeds_sine_by_time_and_not_by_sweeps():
     spec = SineSweepSpecification([dwell], DOFS[:1], ordinate_dim='acceleration',
                                   ordinate_unit='m/s**2')
     filled = values(seeds.seed(issued(spec), 'Spec', 'sine'))
-    assert filled['schedule.full_level'] == {'seconds': 12.0}
-    assert filled['schedule.per_level'] == {'seconds': 10.0}
-    assert filled['test.end'] == {'seconds': 32.0}
+    assert filled['schedule.holds'] == [{'seconds': 10.0}, {'seconds': 10.0}, {'seconds': 12.0}]
 
 
 def test_a_stretch_of_constant_displacement_seeds_mimo_sine_as_displacement():

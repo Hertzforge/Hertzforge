@@ -20,7 +20,7 @@ use super::setup::{MimoSetup, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::random::view::{End, State};
 use crate::table::Report;
-use crate::views::Role;
+use crate::views::{ErrorBounds, Role};
 use hertzforge_random::RunMode;
 use hertzforge_sdm::HermitianStack;
 use serde_json::{Map, Value};
@@ -319,6 +319,7 @@ impl SimulatedMimoDriver {
             drive_accel: Vec::new(),
             accel_control: Vec::new(),
             feasibility: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -878,6 +879,30 @@ impl MimoRunDriver for SimulatedMimoDriver {
                         .iter()
                         .map(|i| (0..lines).map(|l| self.error_db(*i, l, k)).collect())
                         .collect(),
+                })
+            }
+            QuantitySelector::ControlError(rows) if measured => {
+                let controls = rows
+                    .iter()
+                    .filter(|i| **i < n)
+                    .map(|i| {
+                        let c = self.setup().controls.get(*i);
+                        let (al, ab) =
+                            c.map_or(([3.0, 3.0], [6.0, 6.0]), |c| (c.alarm_db, c.abort_db));
+                        let bounds = ErrorBounds {
+                            alarm_hi: vec![al[1]; lines],
+                            alarm_lo: vec![-al[0]; lines],
+                            abort_hi: vec![ab[1]; lines],
+                            abort_lo: vec![-ab[0]; lines],
+                        };
+                        let error_db = (0..lines).map(|l| self.error_db(*i, l, k)).collect();
+                        (*i, error_db, bounds)
+                    })
+                    .collect();
+                Some(Series::Errors {
+                    freqs,
+                    controls,
+                    held: Vec::new(),
                 })
             }
             QuantitySelector::DrivePsd(d) if *d < nd && measured => {

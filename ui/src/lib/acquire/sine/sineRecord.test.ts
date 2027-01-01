@@ -44,14 +44,13 @@ function short(sine: SineStore) {
 	const t = sine.setup.test;
 	t.band_hz = [50, 800];
 	t.sweep.oct_per_min = 32;
-	t.sweep.sweeps = 2;
 	sine.setup.profile.rows = [
 		{ freq_hz: 20, quantity: 'accel_g', value: 1, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] },
 		{ freq_hz: 2000, quantity: 'accel_g', value: 1, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] }
 	];
 	sine.setup.schedule.levels = [-6, 0];
 	sine.setup.schedule.start_db = -6;
-	sine.setup.schedule.full_level = { by: 'sweeps', n: 1 };
+	sine.setup.schedule.holds = [1, 1].map((sweeps) => ({ sweeps, seconds: 30 }));
 	sine.setup.identification.review = false;
 	sine.setup.record = { operator: 'A. Operator', article: 'Bracket, serial 7', notes: ' first article ', document: 'Test procedure 12', clause: '4.2', streams: true };
 }

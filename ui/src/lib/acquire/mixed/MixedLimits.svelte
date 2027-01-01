@@ -128,7 +128,7 @@
 					<span class="aq-small aq-muted">{shakerSource ? `Loaded from ${shakerSource}` : f.shaker_text.trim() ? 'Pasted' : 'No record yet'}</span>
 				</div>
 				<label for="ml-feas" class="lbl">Shaker record</label>
-				<textarea id="ml-feas" class="field mono" rows="4" bind:value={f.shaker_text} disabled={locked} spellcheck="false" aria-invalid={errs('feasibility.shaker').length > 0} data-testid="mixed-feas-text"></textarea>
+				<textarea id="ml-feas" class="field mono" rows="8" bind:value={f.shaker_text} disabled={locked} spellcheck="false" aria-invalid={errs('feasibility.shaker').length > 0} data-testid="mixed-feas-text"></textarea>
 				<Findings items={errs('feasibility.shaker').map((message) => ({ level: 'error' as const, message }))} />
 				<div class="aq-fields">
 					<NumberField id="ml-arm" label="Armature" unit="lb" bind:value={f.moving_mass_lb.armature} errors={errs('feasibility.moving_mass_lb.armature')} disabled={locked} />

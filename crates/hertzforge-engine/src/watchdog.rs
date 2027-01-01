@@ -203,6 +203,15 @@ impl AbortWatchdog {
         !self.monitored.is_empty()
     }
 
+    /// Name the one tone that has reached the inputs, so every channel's velocity and
+    /// displacement are checked at their true values near the integrators' high-pass corner
+    /// ([`ChannelLimiter::set_tone`]); `None` when the motion is not one known tone.
+    pub fn set_tone(&mut self, hz: Option<f64>) {
+        for m in &mut self.monitored {
+            m.limiter.set_tone(hz);
+        }
+    }
+
     /// Number of monitored channels.
     pub fn monitored_channels(&self) -> usize {
         self.monitored.len()

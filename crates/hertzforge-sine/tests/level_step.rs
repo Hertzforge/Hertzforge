@@ -87,6 +87,7 @@ fn service() -> SineService {
         metadata: Vec::new(),
         law_guards: Some(LawGuards::default()),
         control_tick_s: Some(0.010),
+        schedule: Default::default(),
     };
     let sim = SimConfig::new()
         .sample_rate_hz(FS)

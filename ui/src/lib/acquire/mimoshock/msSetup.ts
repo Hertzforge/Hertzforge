@@ -21,6 +21,7 @@ import type { SrsEngine } from '$lib/protocol/srs';
 import type { MimoShockConfig, MimoShockLawEntry, MimoShockTargetKind, MimoShockVerdictMode } from '$lib/protocol/mimoShock';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
+import { defaultLevels } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -174,7 +175,7 @@ export function defaultMsSetup(): MsDraft {
 		timing: { mode: 'free', window_ms: 2, delays_ms: [] },
 		verdict: 'all',
 		acquisition: { fs_hz: 12800, record_len: null, band_hz: [2, 2500], lead_s: 0.05 },
-		schedule: { mode: 'auto', levels_db: [-12, -9, -6, -3, -1.5, 0], max_pulses_per_level: 3, full_level_pulses: 3 },
+		schedule: { mode: 'auto', levels_db: defaultLevels(), max_pulses_per_level: 3, full_level_pulses: 3 },
 		spacing: { cooling_s: 1, settling_s: 0.5, compute_s: 0.25 },
 		identification: { drive_vrms: 0.05, frames: null, coherence_floor: 0.5, review: true },
 		law: { id: '', params: {} },
@@ -596,12 +597,4 @@ export function localErrors(d: MsDraft): FieldErrors {
 	for (const k of ['abort_db', 'max_velocity_ips', 'max_displacement_in'] as const) needOptional(out, `control.${k}`, c[k]);
 	if (d.record.clause.trim() && !d.record.document.trim()) add(out, 'specification.document', 'Name the document this clause is from.');
 	return out;
-}
-
-/** "Levels in dB" as the operator types them: "-12, -9, -6" into numbers (NaN where not one). */
-export function parseLevels(text: string): number[] {
-	return text
-		.split(/[,\s;]+/)
-		.filter((x) => x.trim() !== '')
-		.map((x) => Number(x));
 }

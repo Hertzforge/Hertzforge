@@ -315,6 +315,40 @@ pub fn predict_limits(h_l: &MatrixStack, g: &HermitianStack, band: (usize, usize
     out
 }
 
+/// How far under a limit a response is predicted, by line: hertz and dB.
+pub type Margins = Vec<(f64, f64)>;
+
+/// How far under its ceiling each limit's response to the drive `g` is predicted on each line of
+/// `band`: hertz and dB, negative over it, NaN where it cannot be predicted. Lines where the limit
+/// has no ceiling or nothing is driven are left out. Changes nothing.
+pub fn limit_margins(
+    h_l: &MatrixStack,
+    g: &HermitianStack,
+    ceilings: &dyn Fn(usize, usize) -> f64,
+    band: (usize, usize),
+    df_hz: f64,
+) -> Vec<Margins> {
+    let nl = h_l.rows();
+    let pred = predict_limits(h_l, g, band);
+    let driven = |line: usize| (0..g.n()).any(|d| g.get(line, d, d).re != 0.0);
+    (0..nl)
+        .map(|i| {
+            (band.0..band.1)
+                .map(|line| (line, ceilings(i, line), pred[line * nl + i]))
+                .filter(|(line, c, _)| c.is_finite() && driven(*line))
+                .map(|(line, c, p)| {
+                    let under_db = if p.is_finite() && p > 0.0 {
+                        10.0 * (c.max(1e-300) / p).log10()
+                    } else {
+                        f64::NAN
+                    };
+                    (line as f64 * df_hz, under_db)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// What [`limit_lines`] did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limited {
@@ -326,6 +360,21 @@ pub struct Limited {
     /// was over: 0 where it was not, infinite where the prediction is not a finite
     /// number.
     pub over: Vec<f64>,
+}
+
+impl Limited {
+    /// The limit furthest over its ceiling on each line, whose ceiling the line was scaled to.
+    pub fn held_by(&self) -> Vec<Option<usize>> {
+        let n = self.over.len() / self.factors.len().max(1);
+        (0..self.factors.len())
+            .map(|line| {
+                let over = &self.over[line * n..(line + 1) * n];
+                (0..n)
+                    .filter(|i| over[*i] > 0.0)
+                    .max_by(|a, b| over[*a].total_cmp(&over[*b]))
+            })
+            .collect()
+    }
 }
 
 /// Scale each line whose predicted limit PSD exceeds its ceiling by
@@ -439,6 +488,22 @@ mod tests {
         let mut g = two_by_two(8, 1.0, 1.0, C64::new(1.1, 0.0));
         let e = check_output(&mut g, 8, 2, (1, 7)).unwrap_err();
         assert_eq!(e.0, OutputFault::NotPositiveSemiDefinite);
+    }
+
+    #[test]
+    fn a_limits_margin_is_its_ceiling_over_what_the_drive_gives_it() {
+        let g = two_by_two(6, 1.0, 1.0, C64::new(0.0, 0.0));
+        let mut h_l = MatrixStack::zeros(6, 1, 2);
+        for l in 0..6 {
+            h_l.set(l, 0, 0, C64::new(2.0, 0.0));
+        }
+        h_l.set(4, 0, 0, C64::new(f64::NAN, 0.0));
+        // 4 predicted, against 2 on line 2, 8 on line 3, none on line 1 and 8 on line 4.
+        let ceiling = |_: usize, line: usize| [0.0, f64::INFINITY, 2.0, 8.0, 8.0, 8.0][line];
+        let m = &limit_margins(&h_l, &g, &ceiling, (1, 5), 2.5)[0];
+        assert_eq!(m.iter().map(|x| x.0).collect::<Vec<_>>(), [5.0, 7.5, 10.0]);
+        assert!((m[0].1 + 3.0103).abs() < 1e-3 && (m[1].1 - 3.0103).abs() < 1e-3);
+        assert!(m[2].1.is_nan());
     }
 
     #[test]

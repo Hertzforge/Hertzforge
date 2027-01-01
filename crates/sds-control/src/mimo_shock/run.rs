@@ -525,7 +525,7 @@ impl Actor {
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &built.provenance.station_label,
