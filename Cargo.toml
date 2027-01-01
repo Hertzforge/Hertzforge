@@ -138,6 +138,12 @@ opt-level = 3
 [profile.dev.package.hertzforge-mimo-mixed]
 opt-level = 3
 
+# The DT9837 station: its rate conversion and its emulator keep up with the clock, and a slow
+# build machine falls a whole input ring behind. Unoptimized, the conversion at 16 384 Hz took 13%
+# of the played time on the ten-core Mac, and 0.6% optimized.
+[profile.dev.package.hertzforge-hal-dt9837]
+opt-level = 3
+
 # The MIMO floor laws: unoptimized, `min_drive`'s seed on the 4 x 4 simulator's 2049 lines took
 # 453 ms against the floor loop's 250 ms budget in a MIMO Mixed Mode run, and the run ended.
 [profile.dev.package.hertzforge-mimo-laws]
