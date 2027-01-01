@@ -72,6 +72,7 @@ pub struct ArmContext {
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
+        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -176,6 +177,8 @@ struct Actor {
     lock: Option<hertzforge_station::lock::LockGuard>,
     /// How long one shot holds the station armed, s, for the log's words.
     shot_s: f64,
+    /// A person confirmed that this run goes above its test spec.
+    above_spec_confirmed: bool,
     started: Option<Instant>,
     ended_at: Option<f64>,
     /// When the last pulse started, as the engine stamped it once the device's
@@ -194,6 +197,8 @@ struct Actor {
     shot_streams: Vec<usize>,
     /// Frames of a pulse's record before its main pulse, as played.
     pre_frames: usize,
+    /// The identification's place among the streams' shots; the pulses follow it.
+    ident_shot: usize,
     /// The control channel and its unit.
     control: (u32, String),
     /// Records written to `pulse_srs` so far.
@@ -218,6 +223,7 @@ pub fn spawn(
             signals: shared.signals.clone(),
             progress: shared.progress.clone(),
             sim_speed: plan.sim_speed,
+            live: data.live.clone(),
         };
         let engine = (plan.engine)(&ctx);
         let mut a = Actor {
@@ -228,6 +234,7 @@ pub fn spawn(
             view: initial,
             lock: None,
             shot_s: 0.0,
+            above_spec_confirmed: false,
             started: None,
             ended_at: None,
             last_start: None,
@@ -240,6 +247,7 @@ pub fn spawn(
             utc_offset_s: None,
             shot_streams: Vec::new(),
             pre_frames: 0,
+            ident_shot: 0,
             control: (0, "g".into()),
             srs_records: 0,
             full_pulses: srec::outcome_pulses(),
@@ -354,8 +362,13 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm { ack, ctx, reply } => {
-                let r = self.arm_cmd(ack, ctx);
+            Cmd::Arm {
+                ack,
+                above_spec_confirmed,
+                ctx,
+                reply,
+            } => {
+                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -455,7 +468,12 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(
+        &mut self,
+        ack: Option<Signed>,
+        above_spec_confirmed: bool,
+        ctx: ArmContext,
+    ) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -467,7 +485,26 @@ impl Actor {
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
         }
+        if above_spec_confirmed {
+            self.confirm_above_spec(&ctx.by);
+        }
         self.arm(ack, ctx)
+    }
+
+    /// The operator confirmed that this run goes above the test spec: logged, and
+    /// asked for once a run.
+    fn confirm_above_spec(&mut self, by: &str) {
+        let Some(above) = self.plan.cfg.test_spec().above() else {
+            return;
+        };
+        if std::mem::replace(&mut self.above_spec_confirmed, true) {
+            return;
+        }
+        self.shared.add_log_data(
+            "note",
+            format!("confirmed by {by}: {}", above.message()),
+            Some(json!({"by": by, "above_spec": above.to_json()})),
+        );
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
@@ -480,16 +517,26 @@ impl Actor {
         }
         self.started = Some(Instant::now());
         self.set(State::Running, "sysid");
+        let cfg = &self.plan.cfg;
+        let at = match (cfg.sysid_drive_vrms, cfg.identification_peak_g()) {
+            (Some(v), _) => format!("{} V rms", num(v)),
+            (None, peak) => format!(
+                "{} dB against the pulse ({} g peak), at most {} V pk,",
+                num(cfg.sysid_level_db),
+                num(super::config::round(peak.unwrap_or(0.0), 3)),
+                num(cfg.drive_vpk_ceiling)
+            ),
+        };
         self.shared.add_log_data(
             "note",
             format!(
-                "started; identification at {} V rms for {} s",
-                num(self.plan.cfg.sysid_drive_vrms),
-                num(self.plan.cfg.sysid_duration_s)
+                "started; identification at {at} for {} s",
+                num(cfg.sysid_duration_s)
             ),
             Some(
-                json!({"action": "start", "drive_vrms": self.plan.cfg.sysid_drive_vrms,
-                        "duration_s": self.plan.cfg.sysid_duration_s, "by": by}),
+                json!({"action": "start", "drive_vrms": cfg.sysid_drive_vrms,
+                        "level_db": cfg.sysid_drive_vrms.is_none().then_some(cfg.sysid_level_db),
+                        "duration_s": cfg.sysid_duration_s, "by": by}),
             ),
         );
         if let Some(r) = self.record.as_ref() {
@@ -531,6 +578,13 @@ impl Actor {
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let by = ctx.by.clone();
         let cfg = self.plan.cfg.clone();
+        if let Some(above) = cfg
+            .test_spec()
+            .above()
+            .filter(|_| !self.above_spec_confirmed)
+        {
+            return Err(above.unconfirmed());
+        }
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
         // already under its free-space floor.
@@ -641,10 +695,18 @@ impl Actor {
         if self.interrupted() {
             return;
         }
-        // The identification is the streams' first shot, whatever came of it.
-        self.label_shot(0, None);
+        // The streams' first shots: the steps to the identification's level, then the
+        // identification, whatever came of it.
+        self.ident_shot = self.engine.identification_steps();
+        for k in 0..self.ident_shot {
+            self.label_shot(k, srec::level_step_label());
+        }
+        if !matches!(&r, Ok(Identified::Held { facts: None, .. })) {
+            self.label_shot(self.ident_shot, srec::shot_label(None, self.pre_frames));
+        }
         self.record_identification();
         if r.is_ok() {
+            self.review_identification();
             self.prerun_checks();
         }
         match r {
@@ -677,6 +739,20 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// The identification's review: into the state, and into the log (so the record) whole.
+    fn review_identification(&mut self) {
+        let Some(review) = self.engine.review() else {
+            return;
+        };
+        let shown = review.to_json();
+        self.shared.add_log_data(
+            "note",
+            format!("identification review: {}", review.summary()),
+            Some(json!({"action": "identification_review", "review": shown})),
+        );
+        self.view.review = Some(Arc::new(shown));
     }
 
     /// The pre-run checks, once the identification is done: into the state beside
@@ -856,6 +932,10 @@ impl Actor {
         self.record_pulses(&fired);
         self.data.add_pulses(fired.rows, fired.figures);
         self.data.set_law(self.engine.law_values());
+        // The law moved the drive: the prediction is the drive in force's.
+        if let Some(p) = self.engine.prediction() {
+            self.view.prediction = Some(p);
+        }
         if let Some(end) = fired.end {
             self.end_engine(end);
             return;
@@ -1176,12 +1256,12 @@ impl Actor {
     }
 
     /// Name the streams' shot `ordinal`: the identification, or a pulse.
-    fn label_shot(&self, ordinal: usize, pulse: Option<&super::view::Row>) {
+    fn label_shot(&self, ordinal: usize, label: Map<String, Value>) {
         let Some(r) = self.record.as_ref() else {
             return;
         };
         for &k in &self.shot_streams {
-            r.label_shot(k, ordinal, srec::shot_label(pulse, self.pre_frames));
+            r.label_shot(k, ordinal, label.clone());
         }
     }
 
@@ -1207,7 +1287,10 @@ impl Actor {
         let frame = self.frame();
         for (row, fig) in fired.rows.iter().zip(&fired.figures) {
             srec::outcome_push(&mut self.full_pulses, row);
-            self.label_shot(row.index as usize + 1, Some(row));
+            self.label_shot(
+                self.ident_shot + 1 + row.index as usize,
+                srec::shot_label(Some(row), self.pre_frames),
+            );
             let kin = self.engine.pulse_kinematics(row.index);
             let results = srec::pulse_results(
                 row,

@@ -9,11 +9,13 @@ pub mod import;
 pub mod law_check;
 pub mod preview;
 pub mod record;
+pub mod review;
 pub mod run;
 pub mod sim;
 pub mod subscribe;
 pub mod view;
 
+use crate::pulse::live::Live;
 use crate::pulse::rails::{Jobs, Shared};
 use crate::pulse::ring::PulseRing;
 use crate::random::run::LogEntry;
@@ -40,6 +42,8 @@ pub struct RunData {
     identification: Mutex<Option<Arc<IdentFigures>>>,
     law: Mutex<Vec<LawReading>>,
     next_due: Mutex<Option<Instant>>,
+    /// The samples the plots show as the station plays.
+    pub live: Arc<Live>,
 }
 
 impl RunData {
@@ -81,6 +85,20 @@ impl RunData {
 
     pub fn identification(&self) -> Option<Arc<IdentFigures>> {
         lock(&self.identification).clone()
+    }
+
+    /// The identification as heard so far, while there is none yet to show.
+    pub fn heard_identification(&self, hold: f64) -> Option<Arc<IdentFigures>> {
+        let e = self.live.estimate()?;
+        Some(Arc::new(IdentFigures {
+            freqs_hz: e.freqs_hz.clone(),
+            gain: e.gain.clone(),
+            floor: None,
+            coherence: e.coherence.clone(),
+            hold,
+            unit: self.live.control_unit().unwrap_or_else(|| "g".into()),
+            limit_frf: Vec::new(),
+        }))
     }
 
     pub fn set_law(&self, values: Vec<LawReading>) {

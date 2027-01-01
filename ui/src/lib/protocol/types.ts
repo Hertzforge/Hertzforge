@@ -800,7 +800,28 @@ export interface ScatterView {
 	lines: { label: string; factors: number[]; dashed: boolean }[];
 }
 
-export type View = SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView | ScatterView;
+/** One channel's spectra over a run's last seconds, sent whole at each frame (`spectrogram`). */
+export interface SpectrogramView {
+	view: 'spectrogram';
+	title: string;
+	x: Axis;
+	/** The band it opens on. */
+	x_home?: [number, number];
+	/** f64 [C + 1]: column c is the lines from `edges[c]` to `edges[c + 1]`, Hz. */
+	edges: Float64Array;
+	/** f64 [R]: the station's time at each row's middle, oldest first, s. */
+	times: Float64Array;
+	/** The time from a row to the next, s; a longer step is a gap in the samples. */
+	row_s: number;
+	/** The time asked for, and the newest sample's, s. */
+	span_s: number;
+	end_s: number;
+	/** f32 [R, C], row-major. */
+	values: Float32Array;
+	value: { label: string; unit: string | null };
+}
+
+export type View = SpectrogramView | SpectrumView | ReadingView | Shape3DView | WaterfallView | MatrixView | HeatmapView | SdmView | TableView | ImageView | BarsView | ScatterView;
 export type ViewKind = View['view'];
 
 // ---------------------------------------------------------------------------------------------
@@ -1527,6 +1548,7 @@ export type RunOutcome = 'completed' | 'operator_stop' | 'aborted' | 'held' | 'f
 export const CONTROL_TOPICS = {
 	session: 'session.changed',
 	station: 'station.changed',
+	arming: 'station.arming',
 	channels: 'channels.changed',
 	state: 'random.state',
 	live: 'random.live',
@@ -1555,6 +1577,7 @@ export type RefusalReason =
 	| 'not_a_rung'
 	| 'feasibility_exceeded'
 	| 'override_not_needed'
+	| 'above_spec_unconfirmed'
 	| 'arm_refused'
 	| 'ni_driver_unavailable'
 	| 'no_ni_devices'
@@ -1636,6 +1659,8 @@ export type ItemReason =
 	| 'levels_not_ascending'
 	| 'dwell_missing'
 	| 'last_dwell_ignored'
+	| 'level_above_spec'
+	| 'scale_above_spec'
 	| 'no_time_at_full_level'
 	// control and limits
 	| 'no_control_channel'
@@ -1966,6 +1991,8 @@ export interface StationSelected {
 	inputs: number;
 	outputs: number;
 	timing_family: string | null;
+	/** The rates to offer for this station, ascending, Hz; absent from an older service. */
+	sample_rates_hz?: number[];
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
 	/** On the DT9837A and LAN-XI only: true on a physical LAN-XI module, an experimental station. */
@@ -1974,6 +2001,15 @@ export interface StationSelected {
 	acknowledged_experimental?: boolean;
 	/** On several LAN-XI modules only: how they keep time. The first of `devices` is the master. */
 	ptp?: PtpChoice & { master: string };
+}
+
+/** `station.arming`: a station waits for its sensors while it arms, and nothing drives. */
+export interface StationArming {
+	/** False: the arm is over. */
+	active: boolean;
+	step: 'checking' | 'settling' | null;
+	/** Since the arm began. */
+	elapsed_s: number;
 }
 
 export interface StationList {
@@ -2128,9 +2164,26 @@ export type Breakpoint = { freq_hz: number; alarm_db?: BandDb; abort_db?: BandDb
 );
 
 export interface RandomProfile {
+	/** The test spec as entered; `scale` never changes these. */
 	breakpoints: Breakpoint[];
 	alarm_db?: BandDb;
 	abort_db?: BandDb;
+	scale?: SpecScale | null;
+}
+
+/** The whole profile scaled: times `value` on g RMS or on the PSD, or `value` dB. */
+export interface SpecScale {
+	by: 'g_rms' | 'psd' | 'db';
+	value: number;
+}
+
+/** The scale as applied: its size in dB, and the test spec before and after it. */
+export interface AppliedScale extends SpecScale {
+	db: number;
+	spec_grms_g: number;
+	grms_g: number;
+	rows: { freq_hz: number; spec_g2_hz: number; g2_hz: number }[];
+	message: string;
 }
 
 export interface Acquisition {
@@ -2245,6 +2298,20 @@ export interface Derived {
 	band_hz: [number, number];
 	grid: Grid;
 	control_channels: number[];
+	/** Present when the test spec is scaled; the other values are then of the scaled profile. */
+	scale?: AppliedScale;
+	/** Present when the run goes above the test spec; it is then confirmed before it arms. */
+	above_spec?: AboveSpec;
+}
+
+/** How far a run goes over the test spec: `db` over it at its highest level, and both in g RMS. */
+export interface AboveSpec {
+	db: number;
+	spec_grms_g: number;
+	grms_g: number;
+	message: string;
+	/** What may have been meant ("Did you mean -3 dB?"), where a minus sign may be missing. */
+	question?: string;
 }
 
 export interface RandomConfigureResult {
@@ -2361,6 +2428,8 @@ export interface RandomState {
 	clock: ClockDomain | null;
 	mode: LadderMode | null;
 	levels_db: number[] | null;
+	/** The scale on the test spec, dB, when it has one: levels are from the scaled spec. */
+	spec_scale_db?: number;
 	/** The commanded level; null when nothing drives. */
 	level_db: number | null;
 	full_level_s: number | null;
@@ -2370,12 +2439,56 @@ export interface RandomState {
 	alarm: boolean;
 	feasibility: FeasibilityVerdict | null;
 	end: RunEnd | null;
+	/** What identification predicts of the test, from the end of identification on. */
+	review?: IdentificationReview;
 	/** The run's record, from arm on: its folder, whether it holds the streams, and the latest problem writing it. */
 	record?: RunRecordRef;
 	/** The stored model, present only when one is loaded. */
 	model?: import('./mimo').RandomModelStatus;
 	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
 	open_holds?: import('./mimo').ModelOpenHold[];
+}
+
+/** How an identification review judges a channel, the worst first (PROTOCOL.md, "Identification Review"). */
+export type ReviewMark = 'dead' | 'abort' | 'alarm' | 'check' | 'limiting' | 'ok' | 'plain';
+
+/** One channel of an identification review. A number is null where it cannot be said. */
+export interface ReviewRow {
+	channel: number;
+	description: string;
+	control: boolean;
+	limited: boolean;
+	unit: string;
+	snr_db: number | null;
+	/** The response predicted at the review's level, over the band. */
+	rms: number | null;
+	/** The highest peak to expect in the time at full level. */
+	peak: number | null;
+	mark: ReviewMark;
+	flags: string[];
+}
+
+/** One limited channel of a review: whether its limit will hold the drive down, in the service's words. */
+export interface LimitRow {
+	/** Null for a virtual limit, which `description` names. */
+	channel: number | null;
+	description: string;
+	mark: 'limiting' | 'check' | 'plain';
+	words: string;
+}
+
+export interface IdentificationReview {
+	/** The level the predictions are for. */
+	level_db: number;
+	summary: string;
+	counts: Record<ReviewMark, number>;
+	/** `peak_v` is there for a test whose drive limit is a peak; `ceiling_v` is then a peak too. */
+	drive: { rms_v: number | null; peak_v?: number | null; ceiling_v: number | null; mark: ReviewMark; flags: string[] } | null;
+	/** The control and limited channels, the worst mark first. */
+	controls: number[];
+	/** Every enabled input, in table order. */
+	rows: ReviewRow[];
+	basis: string;
 }
 
 export interface RunRecordRef {
@@ -2433,7 +2546,7 @@ export interface RandomLive extends RandomLiveHead {
 }
 
 /** What a live plot can show (PROTOCOL.md, "Live Data Subscriptions"). */
-export type LiveQuantity = 'control' | 'drive' | 'response' | 'time' | 'coherence' | 'readings';
+export type LiveQuantity = 'control' | 'control_error' | 'drive' | 'response' | 'time' | 'spectrogram' | 'frf' | 'coherence' | 'readings';
 
 /** Which channels a `response` or `time` plot shows: indexes, or a set the service resolves. */
 export type ChannelSelector = number[] | 'all' | 'control' | 'limited';
@@ -2443,6 +2556,8 @@ export interface SubscribePlot {
 	quantity: LiveQuantity;
 	channels?: ChannelSelector;
 	points?: number;
+	/** `time` (the last loop when absent) and `spectrogram` only: the newest seconds shown. */
+	window_s?: number;
 }
 
 export interface RandomSubscribeResult {

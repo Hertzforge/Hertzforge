@@ -17,7 +17,9 @@ use super::view::{
     StationRef, TimeFigures, Trip, TripFacts,
 };
 use crate::protocol::{ErrorCode, MethodError};
+use crate::pulse::live::{Estimator, Live, Watched};
 use crate::pulse::rails::{Progress, Signals};
+use crate::pulse::sentence;
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::shock::pulse_kinematic_series;
@@ -28,7 +30,7 @@ use hertzforge_shock_common::law_guard::LawFault;
 use hertzforge_shock_common::pulse_store::DEFAULT_SRS_Q;
 use hertzforge_shock_common::{ShockRunMode, TrainSpec};
 use hertzforge_shock_host::service::report::{
-    ConvergenceLimit, IdentificationSummary, PulseOrigin,
+    ConvergenceLimit, DrivePrediction, IdentificationSummary, PulseOrigin,
 };
 use hertzforge_shock_host::{
     BackendPulseFirer, ClassicalLawFactory, ClassicalShockService, PulseRow, RunState, TripKind,
@@ -168,6 +170,11 @@ pub trait ShockEngine: Send {
     fn abort(&mut self, reason: &str);
     fn position(&self) -> Position;
     fn identification(&self) -> Option<IdentFigures>;
+    /// The predicted full-level drive and response for the drive in force, once
+    /// seeded; `None` leaves the state's prediction as the seed made it.
+    fn prediction(&self) -> Option<Prediction> {
+        None
+    }
     fn law_values(&self) -> Vec<LawReading>;
     /// Unusable law calls in a row now.
     fn misses(&self) -> u32;
@@ -176,6 +183,10 @@ pub trait ShockEngine: Send {
     /// Let the station go after an arm the run refused (its record could not be
     /// written): nothing has been driven.
     fn release(&mut self) {}
+    /// How many short plays looked for the identification's level before it.
+    fn identification_steps(&self) -> usize {
+        0
+    }
     /// What the run's record says of the station armed, and its streams' links;
     /// taken once, after an arm.
     fn take_station_facts(&mut self) -> Option<StationFacts> {
@@ -189,6 +200,10 @@ pub trait ShockEngine: Send {
     /// or where the run would have held for it).
     fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
         vec![crate::prerun::none_apply("this run's engine")]
+    }
+    /// What the identification predicts of every input, once it is done.
+    fn review(&self) -> Option<crate::review::Review> {
+        None
     }
     /// Pulse `index`'s kinematics as the pulse store measured them.
     fn pulse_kinematics(&self, _index: u64) -> Option<PulseKinematics> {
@@ -231,6 +246,8 @@ pub struct EngineContext {
     pub progress: Arc<Progress>,
     /// Simulated seconds per wall second on the simulator; 0 runs unpaced.
     pub sim_speed: f64,
+    /// The samples the run's plots show as the station plays.
+    pub live: Arc<Live>,
 }
 
 /// Makes a run's engine.
@@ -704,6 +721,8 @@ pub struct ServiceEngine {
     ctx: EngineContext,
     svc: Option<Service>,
     cfg: Option<Arc<WireShock>>,
+    /// The table the run armed with.
+    table: Option<ChannelTable>,
     reference: Option<Reference>,
     /// The values the law reports, as its manifest declares them.
     law_values: Vec<DiagnosticSpec>,
@@ -724,6 +743,7 @@ impl ServiceEngine {
             ctx,
             svc: None,
             cfg: None,
+            table: None,
             reference: None,
             law_values: Vec::new(),
             unit: "g".into(),
@@ -908,19 +928,6 @@ impl ServiceEngine {
     }
 }
 
-/// A controller's words as a sentence: a capital first, a stop at the end.
-fn sentence(words: &str) -> String {
-    let mut c = words.chars();
-    let mut s = match c.next() {
-        Some(f) => format!("{}{}", f.to_uppercase(), c.as_str()),
-        None => return String::new(),
-    };
-    if !s.ends_with('.') {
-        s.push('.');
-    }
-    s
-}
-
 /// The controller's events since `seen`, as log lines.
 fn forward_log(seen: &mut usize, log: &mut Vec<LogLine>, svc: &Service) {
     use hertzforge_shock_host::service::report::EventKind;
@@ -1063,6 +1070,18 @@ fn ident_facts(s: &IdentificationSummary) -> IdentFacts {
     }
 }
 
+/// A controller prediction on the wire.
+fn prediction_of(p: &DrivePrediction) -> Prediction {
+    Prediction {
+        drive_vpk: p.drive_vpk,
+        drive_vpk_ceiling: p.drive_vpk_ceiling,
+        drive_vpk_abort: p.drive_vpk_abort,
+        response_peak_g: p.response_peak_g,
+        velocity_pk_ips: p.velocity_pk_ips,
+        displacement_pk_pk_in: p.displacement_pk_pk_in,
+    }
+}
+
 /// A fire the operator or the service stopped is not a fault: the run thread
 /// ends the run on its signal.
 fn fired_or_cancelled<T>(
@@ -1087,7 +1106,7 @@ impl ShockEngine for ServiceEngine {
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &plan.data_root,
                     &plan.bind,
                     &built.provenance.station_label,
@@ -1135,6 +1154,7 @@ impl ShockEngine for ServiceEngine {
             drives_tap,
             plan.station_frame.clone(),
         );
+        let backend = Watched::wrap(backend, self.ctx.live.clone());
         self.station_facts = Some(StationFacts {
             source: station::source_of(class),
             station: crate::random::record::station_member(
@@ -1157,6 +1177,7 @@ impl ShockEngine for ServiceEngine {
             .iter()
             .find(|c| c.enabled && c.role == ChannelRole::Control)
             .map_or_else(|| "g".to_owned(), |c| crate::table::unit_name(&c.units));
+        self.table = Some(plan.table.clone());
         let firer =
             BackendPulseFirer::new(backend, plan.table.clone(), class).map_err(arm_refused)?;
         let mut svc = ClassicalShockService::new(cfg, plan.table, firer, None)
@@ -1217,6 +1238,17 @@ impl ShockEngine for ServiceEngine {
             adopted,
             Some((plan.cfg.band_hz.0, plan.cfg.sysid_nfft as usize)),
         );
+        let table = self.table.clone().unwrap_or_default();
+        let mut limited: Vec<u32> = plan.cfg.monitors.iter().map(|m| m.channel).collect();
+        if plan.cfg.peak_accel_g.is_some() {
+            let control = crate::random::record::input_rows(&table)
+                .into_iter()
+                .find(|c| c.role == ChannelRole::Control);
+            limited.extend(control.map(|c| c.index));
+        }
+        self.ctx
+            .live
+            .arm(&table, &limited, adopted, plan.cfg.band_hz);
         let record_len = reference.record_len;
         self.reference = Some(reference);
         self.cfg = Some(plan.cfg.clone());
@@ -1247,9 +1279,28 @@ impl ShockEngine for ServiceEngine {
             .as_deref()
             .ok_or_else(|| fault("the run is not armed"))?
             .review;
-        let state = self.svc()?.identify().map_err(fault);
+        let (how, late) = {
+            let svc = self.svc()?;
+            let how = svc.config().control.as_ref().map(|c| c.sysid.clone());
+            (how, svc.identification_late_max())
+        };
+        let fs_hz = self.svc()?.fs_hz();
+        let heard = how.map(|how| self.ctx.live.identify(Estimator::blocks(how, fs_hz, late)));
+        let state = self.svc()?.identify();
+        drop(heard);
         self.ctx.progress.end();
-        let state = state?;
+        let state = match state {
+            Ok(s) => s,
+            // The station did as asked; the article needs more drive than the ceiling
+            // allows. Nothing was identified and nothing fires.
+            Err(e @ hertzforge_shock_host::ServiceError::IdentificationLevel { .. }) => {
+                return Ok(Identified::Held {
+                    facts: None,
+                    message: sentence(&e.to_string()),
+                })
+            }
+            Err(e) => return Err(fault(e)),
+        };
         let svc = self
             .svc
             .as_ref()
@@ -1297,14 +1348,7 @@ impl ShockEngine for ServiceEngine {
             .status()
             .prediction
             .ok_or_else(|| fault("the law's seed made no prediction"))?;
-        Ok(Seeded::Ready(Prediction {
-            drive_vpk: p.drive_vpk,
-            drive_vpk_ceiling: p.drive_vpk_ceiling,
-            drive_vpk_abort: p.drive_vpk_abort,
-            response_peak_g: p.response_peak_g,
-            velocity_pk_ips: p.velocity_pk_ips,
-            displacement_pk_pk_in: p.displacement_pk_pk_in,
-        }))
+        Ok(Seeded::Ready(prediction_of(&p)))
     }
 
     fn fire(&mut self) -> Result<Fired, MethodError> {
@@ -1442,6 +1486,15 @@ impl ShockEngine for ServiceEngine {
         Some(f)
     }
 
+    fn prediction(&self) -> Option<Prediction> {
+        self.svc
+            .as_ref()?
+            .status()
+            .prediction
+            .as_ref()
+            .map(prediction_of)
+    }
+
     fn law_values(&self) -> Vec<LawReading> {
         let Some(law) = self.svc.as_ref().and_then(|s| s.status().law) else {
             return Vec::new();
@@ -1478,6 +1531,11 @@ impl ShockEngine for ServiceEngine {
 
     fn take_station_facts(&mut self) -> Option<StationFacts> {
         self.station_facts.take()
+    }
+
+    fn review(&self) -> Option<crate::review::Review> {
+        let found = self.svc.as_ref()?.review()?;
+        Some(super::review::review(&found, self.table.as_ref()?))
     }
 
     fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
@@ -1576,6 +1634,10 @@ impl ShockEngine for ServiceEngine {
         Some((freqs, values))
     }
 
+    fn identification_steps(&self) -> usize {
+        self.svc.as_ref().map_or(0, Service::identification_steps)
+    }
+
     fn shot_pre_frames(&self) -> usize {
         self.svc
             .as_ref()
@@ -1612,6 +1674,7 @@ mod prerun_tests {
             signals: Signals::default(),
             progress: Arc::new(Progress::default()),
             sim_speed: 0.0,
+            live: Arc::default(),
         });
         let checks = e.prerun_checks();
         assert_eq!(checks.len(), 1);

@@ -16,7 +16,7 @@
 // 2. Limits: the drive ceiling and abort, which have no default.
 // 3. Profile: rows pasted as text are read by the service; it draws the profile, its velocity and
 //    its displacement, a computation and never a measurement, with the kinematics; a sweep of 50
-//    to 800 Hz at 8 oct/min, three levels of one sweep each, five sweeps in all; the setup checks clean.
+//    to 800 Hz at 8 oct/min, five levels of one sweep each, up and down in turn; the setup checks clean.
 // 4. Control: the Sine laws from the service; a law file imported by its path shows its parameters
 //    from its manifest, its live ones marked; the built-in law is chosen again for the run.
 // 5. Proceed to Run applies; Start identifies; the review hold brings the identified gain and the
@@ -227,12 +227,13 @@ try {
 	await fill(tid(a, 'sine-band-lo'), 50);
 	await fill(tid(a, 'sine-band-hi'), 800);
 	await fill(tid(a, 'sine-rate'), 8);
-	await tid(a, 'sine-end-sweeps').click();
-	await fill(tid(a, 'sine-sweeps'), 5);
 	await section(a, 'schedule');
 	await tid(a, 'sine-mode-auto').click();
-	await fill(tid(a, 'sine-per_level-n'), 1);
-	await fill(tid(a, 'sine-full_level-n'), 1);
+	await tid(a, 'sine-path-up_down').click();
+	const levels = await a.locator('[data-testid^="sine-level-"][data-testid$="-hold"]').count();
+	for (let i = 0; i < levels; i++) await fill(tid(a, `sine-level-${i}-hold`), 1);
+	await until(a, 'the schedule to count the sweeps', async (p) => Number(await text(p, 'sine-total-sweeps')) === levels);
+	check('the schedule alone counts the sweeps, one a level', levels === 5, `${levels} levels`);
 	await until(a, 'the setup checked clean', async (p) => (await attr(p, 'sine-ready', 'data-ready')) === 'true', 30_000);
 	check('the setup checks clean', true, await text(a, 'sine-schedule-time'));
 	await shot(a, 'schedule');
@@ -259,7 +260,7 @@ try {
 	await tid(a, 'act-start').click();
 	await until(a, 'the review hold', async (p) => (await runState(p)) === 'review', 180_000);
 	check('the review hold says what it waits for', await tid(a, 'sine-review').isVisible());
-	check('and brings the identified gain forward', (await pageName(a)) === 'Identification');
+	check('and brings the System ID page forward', (await pageName(a)) === 'System ID');
 	await until(a, 'the identified gain', async (p) => {
 		const t = await text(p, 'sine-page-view');
 		return /Gain/.test(t) && /Coherence/.test(t);

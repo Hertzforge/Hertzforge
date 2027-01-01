@@ -554,6 +554,12 @@ impl Engine {
         self.watchdog.latency_budget()
     }
 
+    /// Name the one tone that has reached the inputs, between tick batches
+    /// ([`AbortWatchdog::set_tone`]).
+    pub fn set_watchdog_tone(&mut self, hz: Option<f64>) {
+        self.watchdog.set_tone(hz);
+    }
+
     /// Frames per tick this engine actually runs (after the config seam).
     pub fn frames_per_tick(&self) -> usize {
         self.cfg.frames_per_tick

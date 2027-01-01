@@ -5,12 +5,13 @@
 	 * the identification's length, the stop ramp, the tracking check, feasibility); and what is left
 	 * to fix, each a click from its section.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db, nothingMissing } from '../words';
 	import { runChannels, SINE_SECTIONS, type SineSection } from './sineSetup';
 	import type { SineStore } from './sineStore.svelte';
-	import { SINE_TEST_WORDS } from './sineWords';
+	import { SINE_TEST_WORDS, testTimeWords } from './sineWords';
 
 	interface Props {
 		sine: SineStore;
@@ -26,16 +27,15 @@
 	const num = (v: number, unit: string, sig = 4) => (Number.isFinite(v) ? `${formatNumber(v, sig)} ${unit}` : '-');
 	const test = $derived.by(() => {
 		const t = d.test;
-		if (t.kind === 'dwell') return `Dwell at ${num(t.dwell.freq_hz, 'Hz')} for ${t.dwell.by === 'seconds' ? num(t.dwell.seconds, 's') : `${num(t.dwell.cycles, 'cycles')}`}`;
+		if (t.kind === 'dwell') return `Dwell at ${num(t.dwell.freq_hz, 'Hz')}`;
 		const band = `${num(t.band_hz[0], 'Hz')} to ${num(t.band_hz[1], 'Hz')}`;
 		if (t.kind === 'step') return `Step, ${band}, ${formatNumber(t.step.steps_per_octave, 3)} steps an octave`;
 		if (t.kind === 'rstd') return SINE_TEST_WORDS.rstd;
 		const s = t.sweep;
 		const rate = s.law === 'log' ? num(s.oct_per_min, 'oct/min', 3) : num(s.hz_per_s, 'Hz/s', 3);
-		const count = `${s.sweeps} ${s.sweeps === 1 ? 'sweep' : 'sweeps'}`;
-		const end = s.end_by === 'sweeps' ? count : s.end_by === 'duration' ? num(s.duration_s, 's') : `${count} or ${num(s.duration_s, 's')}`;
-		return `Sweep, ${band} at ${rate}, ${end}`;
+		return `Sweep, ${band} at ${rate}, ${PATH_WORDS[s.path]}`;
 	});
+	const PATH_WORDS = { up_down: 'up and down', every_up: 'every sweep up', every_down: 'every sweep down' };
 	const rows = $derived(d.profile.rows.length);
 </script>
 
@@ -55,10 +55,13 @@
 		<h3>From the Control Service</h3>
 		<dl data-testid="sine-summary-derived">
 			<div><dt>Rate and tick</dt><dd class="num">{formatNumber(dry.grid.fs_hz, 6)} Hz, {formatNumber(dry.grid.tick_s * 1000, 4)} ms{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
-			<div><dt>Test time</dt><dd class="num">{dry.test_s === null ? 'Not set in advance' : `${formatNumber(dry.test_s, 4)} s`}</dd></div>
+			{#if dry.total_sweeps !== null}<div><dt>Total sweeps</dt><dd class="num">{dry.total_sweeps}</dd></div>{/if}
+			<div><dt>Test time</dt><dd class="num">{testTimeWords(dry.test_s, d.schedule.mode)}</dd></div>
 			<div><dt>Identification</dt><dd class="num">{formatNumber(dry.identification_s, 4)} s</dd></div>
 			<div><dt>Stop ramp</dt><dd class="num">{formatNumber(dry.stop_ramp_db_per_s, 4)} dB/s, {formatNumber(dry.safe_stop_s, 3)} s from the ceiling</dd></div>
 			<div><dt>Peaks</dt><dd class="num">{formatNumber(dry.profile.peak_accel_g, 4)} g, {readOut(dry.profile.peak_velocity_ips, 'in/s')}, {readOut(dry.profile.peak_disp_pp_in, 'in pk-pk')}</dd></div>
+			{#if dry.scale}<div><dt>Test spec</dt><dd data-testid="sine-derived-scale">{dry.scale.message}</dd></div>{/if}
+			{#if dry.above_spec}<div><dt>Highest level</dt><dd><AboveSpecTag testid="sine-derived-above" /></dd></div>{/if}
 			<div><dt>Tracking</dt><dd>{dry.tracking.verdict === 'ok' ? 'The filter follows the sweep' : (dry.tracking.message ?? dry.tracking.verdict)}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>

@@ -113,7 +113,8 @@
       "spacing_s": 0.05
     },
     "identification": {
-      "drive_vrms": 0.05,
+      "level_db": -12,
+      "drive_vrms": null,
       "duration_s": 0.5,
       "nfft": 512,
       "band_hz": [
@@ -152,6 +153,7 @@
           "f_hi_hz": 800.0,
           "min_mean_coherence": 0.8
         },
+        "sysid_level_db": -12.0,
         "band_lo_hz": 4.0,
         "band_hi_hz": 800.0,
         "inverse": {

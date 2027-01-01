@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The MIMO Random run as it happens, on the test screen's frame. Its pages are whole views (the
-	 * matrix grid, the error heatmap, the error spread, the drives and FRF, the geometry) in place of
+	 * matrix grid, the control error, the error heatmap, the error spread, the drives and FRF, the geometry) in place of
 	 * a grid of plots; the dock holds the Run card, the level against the bands, the drives against
 	 * their ceilings and the limits in force. A run that waits for a person is answered on the
 	 * Predict step, which the Run card opens. The window on another monitor shows the same, compact.

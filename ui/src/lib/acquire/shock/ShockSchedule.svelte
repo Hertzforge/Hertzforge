@@ -6,6 +6,8 @@
 	 * SRS shock's setup shows the same section; it has no trains or bursts.
 	 */
 	import { formatNumber } from '$lib/viz/format';
+	import AboveSpecTag from '../AboveSpecTag.svelte';
+	import { aboveSpec, levelAboveSpec, levelAboveWords } from '../aboveSpec';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
 	import type { FieldErrors } from '../setup';
@@ -20,6 +22,8 @@
 		fieldWarnings: FieldErrors;
 		check: { derived: { spacing_s: number; call_budget_s: number } | null } | null;
 		checkedKey: string;
+		/** The scale on the test spec, dB: a level is above the spec with it or by its own sign. */
+		specScaleDb?: number;
 		key: string;
 	}
 
@@ -40,6 +44,13 @@
 	const total = $derived(s.levels.reduce((n, l) => n + (Number.isFinite(l.pulses) ? l.pulses : 0), 0));
 	const tableErrors = $derived(Object.entries(E).filter(([k]) => k === 'schedule.levels' || k === 'schedule.pulses' || /^schedule\.levels\.\d+/.test(k)).flatMap(([, v]) => v));
 
+	/** A level over the test spec: what the service says it comes to, or that it is over it until then. */
+	function aboveFindings(i: number, level_db: number) {
+		if (!aboveSpec(level_db)) return [];
+		const said = W[`schedule.levels.${i}.db`] ?? [];
+		return (said.length ? said : [levelAboveWords(level_db)]).map((message) => ({ level: 'warning' as const, message }));
+	}
+
 	function addLevel() {
 		const last = s.levels.at(-1);
 		const before = s.levels.length > 1 ? s.levels[s.levels.length - 2].db : (last?.db ?? 0) - 3;
@@ -49,7 +60,7 @@
 
 <div class="cols">
 	<section class="aq-panel" aria-labelledby="sc-lad">
-		<div class="aq-head"><h2 id="sc-lad">Levels</h2><span class="aq-sub">From the first level to full level, 0 dB, the last.</span></div>
+		<div class="aq-head"><h2 id="sc-lad">Levels</h2><span class="aq-sub">From the first level to full level, the last. 0 dB is the test spec.</span></div>
 		<div class="aq-seg" role="radiogroup" aria-label="Ladder">
 			<button type="button" role="radio" aria-checked={s.mode === 'auto'} disabled={locked} onclick={() => (s.mode = 'auto')} data-testid="shock-mode-auto">Automatic</button>
 			<button type="button" role="radio" aria-checked={s.mode === 'manual'} disabled={locked} onclick={() => (s.mode = 'manual')} data-testid="shock-mode-manual">Manual</button>
@@ -65,8 +76,10 @@
 			<thead><tr><th>Level</th><th class="r">dB</th><th class="r">Pulses</th><th aria-label="Remove"></th></tr></thead>
 			<tbody>
 				{#each s.levels as l, i (i)}
-					<tr>
-						<td>{i === s.levels.length - 1 ? 'Full level' : `Level ${i + 1}`}</td>
+					{@const above = levelAboveSpec(l.db, shock.specScaleDb)}
+					{@const over = aboveFindings(i, l.db)}
+					<tr class:above data-above={above || undefined}>
+						<td><span class="step">{i === s.levels.length - 1 ? 'Full level' : `Level ${i + 1}`}{#if above}<AboveSpecTag testid="shock-level-{i}-above" />{/if}</span></td>
 						<td class="num"><NumberField id="sc-db-{i}" label="Level {i + 1}, dB" compact step={1} bind:value={l.db} errors={errs(`schedule.levels.${i}.db`)} disabled={locked} testid="shock-level-{i}-db" /></td>
 						<td class="num"><NumberField id="sc-n-{i}" label="Level {i + 1}, pulses" compact integer step={1} min={1} bind:value={l.pulses} errors={errs(`schedule.levels.${i}.pulses`)} disabled={locked} testid="shock-level-{i}-pulses" /></td>
 						<td>
@@ -75,6 +88,7 @@
 							</button>
 						</td>
 					</tr>
+					{#if over.length}<tr class="aq-findrow"><td colspan="4"><Findings items={over} /></td></tr>{/if}
 				{/each}
 			</tbody>
 		</table>
@@ -146,6 +160,17 @@
 
 	.levels {
 		margin-top: var(--sp-3);
+	}
+
+	.step {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 6px;
+	}
+
+	.above td {
+		background: var(--above-stripes);
 	}
 
 	.r {

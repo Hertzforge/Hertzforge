@@ -65,7 +65,7 @@
 				</div>
 				<details>
 					<summary>Shaker Record{s.shaker_text.trim() ? '' : ': None, So Force, Velocity and Stroke Are Not Checked'}</summary>
-					<textarea class="field" rows="4" aria-label="Shaker record of drive {r.index}, as JSON" value={s.shaker_text} oninput={(e) => set(r.index, { shaker_text: e.currentTarget.value })} disabled={locked}></textarea>
+					<textarea class="field" rows="8" aria-label="Shaker record of drive {r.index}, as JSON" value={s.shaker_text} oninput={(e) => set(r.index, { shaker_text: e.currentTarget.value })} disabled={locked}></textarea>
 				</details>
 				<Findings items={rest(r.index)} />
 			</div>

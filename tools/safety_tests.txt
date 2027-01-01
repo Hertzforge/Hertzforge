@@ -545,7 +545,7 @@ hertzforge-random       tests/one_drive_row.rs                 two_drive_rows_ar
 hertzforge-random       tests/station_rate_adoption.rs         an_unusable_reported_rate_is_refused_not_ignored          arm-gate       an unusable station rate is refused
 hertzforge-sine         tests/arm_gate_consulted.rs            sine_arm_refuses_an_unproven_clock_with_the_gates_typed_reason  arm-gate  Sine consults the arm gate
 hertzforge-sine         tests/rate_honesty.rs                  a_backend_that_answers_zero_hz_refuses_arm                arm-gate       a station answering zero hertz is refused
-hertzforge-sine         tests/tracking_lag_gate.rs             arm_refuses_a_configuration_the_check_rejects             arm-gate       Sine refuses a configuration its tracking check rejects
+hertzforge-sine         tests/tracking_lag_gate.rs             arm_suits_the_filter_to_the_sweep_and_refuses_only_what_none_can_follow  arm-gate  Sine refuses a sweep no tracking filter can follow
 hertzforge-sine         tests/review_hold.rs                   a_passing_gate_parks_at_awaiting_review_and_drives_nothing  arm-gate    a Sine run parked for review drives nothing
 hertzforge-shock-host   tests/arm_gate_consulted.rs            shock_arm_refuses_a_device_closes_loop_backend_with_the_gates_typed_reason  arm-gate  shock consults the arm gate
 hertzforge-shock-host   tests/rate_adoption_and_cold_task.rs   a_firer_with_no_actual_rate_refuses_to_arm                arm-gate       a shock firer with no rate is refused
@@ -1219,8 +1219,12 @@ hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_held_under_a_
 hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_cut_at_its_first_level_when_it_is_far_over  envelope  a survey far over a limit is cut
 hertzforge-model-finder  tests/run.rs  an_excess_is_cut_inside_the_frame_length_it_comes_in  envelope  the frame watch cuts before the frame is over
 hertzforge-model-finder  tests/run.rs  the_drives_of_a_burst_fall_before_the_outputs_are_stopped  stop-ramp  the drives fall smoothly at the end of a burst and at a cut
+hertzforge-sine         tests/one_way_sweep.rs                 a_stop_during_a_return_ends_at_zero                       stop-ramp      a stop while a one-direction sweep returns ends at zero
 hertzforge-model-finder  src/inside.rs  a_line_far_over_brings_the_ramp_down_before_the_frame_is_over  envelope  a line far over brings the drives down inside the frame
 hertzforge-model-finder  tests/run.rs  a_stop_in_the_last_frame_length_leaves_no_reading_behind  envelope  a frame the drives came down in is no level, so the next burst is not worked out from it
+hertzforge-random       tests/sysid_review.rs                  a_limit_only_ever_lowers_the_level_and_the_other_lines_stay_on_target envelope       a Random response limit never raises the other lines
+hertzforge-sine         tests/identification_level.rs          a_response_that_stays_out_of_its_band_still_aborts        envelope       a Sine start that never settles still aborts
+sds-control             tests/shock_sim_run.rs                 a_monitor_on_another_row_holds_the_next_pulse             envelope       a shock monitor off the control row holds the next pulse
 hertzforge-model-finder  tests/run.rs  an_aborted_burst_keeps_its_highest_reading_and_a_reading_over_the_limit_its_hold  authority  a reading over the limit before an abort leaves its hold
 sds-control             src/model_finder/run_tests.rs  a_hold_that_could_not_be_written_is_tried_until_it_is  authority  a hold the register could not take is written as soon as it can be
 sds-control             src/model_finder/run_tests.rs  a_shutdown_writes_a_hold_that_waits_or_says_that_it_is_lost  authority  a shutdown tries a hold that waits once more
@@ -1361,6 +1365,7 @@ sds-control             tests/mimo_stored_model.rs           a_stop_ends_a_rise_
 sds-control             tests/random_stored_model.rs           a_hold_is_registered_before_the_ledger_is_written  arm-gate  a hold is in the register while the model's ledger cannot be written yet
 sds-control             tests/mixed_stored_model.rs           the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification  kinematic  a channel's abort limit ends a Mixed Mode check burst as fast as it ends the identification
 sds-control             tests/mimo_stored_model.rs           the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification  kinematic  a channel's abort limit ends a MIMO Random check burst as fast as it ends the identification
+hertzforge-explorer-host tests/explorer_read_surfaces.rs        explorer_a_displacement_limit_trips_at_the_displacement_it_names_at_5_hz kinematic      the Explorer displacement limit is true at 5 Hz
 sds-control             tests/twr_stored_model.rs           an_overload_cuts_a_burst_as_fast_as_the_tests_own_identification  drive-abort  an input overload ends a TWR check burst as fast as it ends the identification
 sds-control             tests/twr_stored_model.rs           a_burst_that_cannot_be_read_is_written_down_and_waits_for_a_person  arm-gate  a TWR check burst that cannot be read is written down and holds for a person
 sds-control             tests/stored_model_restart.rs           two_services_on_one_data_root_keep_and_meet_each_others_holds  arm-gate  two services on one data root keep each other's holds and each is held by the other's
@@ -1379,6 +1384,7 @@ sds-control             tests/series_service.rs              a_release_refused_d
 sds-control             tests/series_service.rs              a_series_another_live_service_has_loaded_is_not_taken_up  authority  two services never carry out one series
 sds-control             tests/series_service.rs              a_stop_reaches_the_run_whatever_holds_the_record  abort-to-zero  a stop of a series reaches its run without waiting for the record
 sds-control             tests/series_service.rs              a_register_in_use_loses_no_hold_and_keeps_no_stop_waiting  abort-to-zero  while another service has the register of holds a stop of a series still ends its held run at once, the hold is not lost, and a release that would answer it is refused with nothing done
+hertzforge-hal-dt9837   tests/multirate.rs                     an_emergency_stop_takes_the_output_to_zero_within_the_cards_own_bound abort-to-zero  an emergency stop through the rate layer keeps the card's bound
 sds-control             tests/series_service.rs              a_check_that_is_not_read_in_its_time_is_ended  arm-gate  a check of a series that is not read in its time has its run ended
 sds-control             tests/series_service.rs              a_recipe_nobody_can_judge_by_refuses_the_signature  arm-gate  a series whose tests nobody could judge cannot be signed
 sds-control             tests/series_service.rs              a_run_that_would_start_higher_than_allowed_never_leaves_its_hold  arm-gate  a run of a series that would start higher than its checks allow is ended before it drives a level
@@ -1387,6 +1393,7 @@ sds-control             tests/series_rules.rs                a_run_its_protectio
 sds-control             tests/series_rules.rs                a_channel_table_that_is_not_the_signed_one_voids_every_signature  arm-gate  no signature of a series stands on another channel table than was signed
 sds-control             tests/model_finder_safety.rs           a_sequence_with_a_model_finder_step_is_refused_before_anything_is_driven  arm-gate  a sequence that names Model Finder is refused as it is loaded and starts nothing
 sds-control             tests/series_service.rs              a_check_ended_in_its_burst_is_not_a_check_that_read_nothing  authority  a check whose burst was ended, by a person or by its time, stops the series and is not played again
+sds-control             tests/agent_seat_fixes.rs              an_agent_cannot_confirm_a_run_above_the_test_spec         authority      only a person confirms a run above its test spec
 sds-control  src/model_finder/ceiling_tests.rs  no_hardware_station_is_armed_without_a_ceiling_a_person_typed  arm-gate  behind the simulator gate, no hardware class arms Model Finder without a ceiling a person typed in this run
 sds-control  src/model_finder/ceiling_tests.rs  a_ceiling_typed_for_another_article_unit_or_setup_does_not_count  arm-gate  a typed ceiling holds for its own article, unit and setup
 sds-control  src/model_finder/ceiling_tests.rs  an_agent_of_any_level_neither_types_nor_lowers_the_ceiling  arm-gate  the typed ceiling is a person's
@@ -1400,6 +1407,9 @@ hertzforge-model-finder  src/engine.rs  lowering_the_typed_ceiling_takes_a_loude
 hertzforge-model-finder  src/engine.rs  a_survey_again_is_held_to_the_typed_ceiling  drive-ceiling  a survey taken again plays no higher than the typed ceiling
 hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_typed_ceiling  arm-gate  the engine drives no hardware without a typed ceiling
 hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises
+hertzforge-sine         tests/identification_level.rs          the_burst_itself_is_held_under_the_ceiling                drive-ceiling  the identification burst is held under the drive ceiling
+hertzforge-sine         tests/identification_level.rs          a_ceiling_too_low_for_the_level_is_said_and_never_passed  drive-ceiling  an identification level past the ceiling is said, never driven
+sds-control             tests/shock_sim_run.rs                 an_identification_the_ceiling_holds_under_its_level_stops_the_run drive-ceiling  a shock identification the ceiling holds low fires nothing
 hertzforge-model-finder  tests/run.rs  a_resolved_resonance_that_moves_with_level_is_still_told  arm-gate  a resonance wide enough for the frame that moves too far in one step still holds the climb
 hertzforge-model-finder  src/verdict.rs  a_resonance_too_narrow_for_the_frame_is_not_said_to_have_moved  arm-gate  the frame that can tell a movement holds the climb for it, and so does a larger one at any width
 hertzforge-model-finder  tests/run.rs  a_narrow_resonance_a_level_read_as_wide_does_not_hold_the_climb  arm-gate  the climb of an article that did not change ends without a hold, whatever width one level read

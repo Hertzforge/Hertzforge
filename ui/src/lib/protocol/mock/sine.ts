@@ -18,10 +18,12 @@
  * the shell has something to draw. Nothing here is the service's profile math or control.
  */
 
-import type { ChannelRow, DataSource, LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
+import type { ChannelRow, DataSource, IdentificationReview, LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry, LawParam } from '../mimo';
 import type {
+	SineAboveSpec,
 	SineAlarm,
+	SineAppliedScale,
 	SineConfig,
 	SineCrossover,
 	SineDerived,
@@ -39,19 +41,27 @@ import type {
 	SineQuantity,
 	SineReportItem,
 	SineRunState,
+	SineRungFor,
+	SineSpecScale,
 	SineState,
+	SineTestProfile,
 	SineSubscribePlot,
 	SineTest,
+	SineTracking,
 	SineTrackingVerdict,
 	SineTrip
 } from '../sine';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 import { checksLogText, mockChecks, withChecks } from './prerun';
+import { controlErrorView, errorOf } from './controlError';
+import { spectrogram, timeWindow, toneLevels, windowOf } from './history';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
 const LIVE_MS = 200;
+/** A one-direction sweep's way back to its start, seconds. */
+const RETURN_S = 2;
 const SYSID_S = 1.5;
 const GATE_S = 0.3;
 const GRID = 256;
@@ -60,8 +70,8 @@ const STOP_DB_PER_S = 120;
 const DWELL_WINDOW_S = 60;
 const FS_DEFAULT = 16384;
 
-const QUANTITIES: SineLiveQuantity[] = ['control', 'drive', 'response', 'phase', 'thd', 'time', 'identification', 'law', 'readings'];
-const WITH_CHANNELS: SineLiveQuantity[] = ['response', 'phase', 'time'];
+const QUANTITIES: SineLiveQuantity[] = ['control', 'control_error', 'drive', 'response', 'phase', 'thd', 'time', 'spectrogram', 'identification', 'law', 'readings'];
+const WITH_CHANNELS: SineLiveQuantity[] = ['response', 'phase', 'time', 'spectrogram'];
 
 function refuse(code: 'refused' | 'bad_request', reason: RefusalReason | 'not_a_sweep' | 'out_of_band' | 'adjust_refused', message: string, detail?: Record<string, unknown>): never {
 	throw new MockError(code, message, reason as RefusalReason, detail);
@@ -192,7 +202,54 @@ interface ProfilePoint {
 	abort: [number, number];
 }
 
-function profileAt(p: SineProfile, f: number): ProfilePoint {
+/** 0.001x to 4x on peak g, and the levels' range in dB. */
+const SCALE_RANGE = { peak_g: [0.001, 4], db: [-60, 12] } as const;
+const scaleInRange = ({ by, value }: SineSpecScale) => value >= SCALE_RANGE[by][0] && value <= SCALE_RANGE[by][1];
+
+/** What a profile's scale multiplies it by, 1 with none; a size the service refuses scales nothing. */
+function scaleOf(p: SineTestProfile): number {
+	const s = p.scale;
+	if (!s || !scaleInRange(s)) return 1;
+	return s.by === 'db' ? 10 ** (s.value / 20) : s.value;
+}
+
+/** The scale on the test spec with the spec before and after it, as the service answers it. */
+function appliedScale(p: SineTestProfile, band: [number, number]): SineAppliedScale | undefined {
+	const k = scaleOf(p);
+	if (!p.scale || k === 1) return undefined;
+	const db = round(20 * Math.log10(k), 3);
+	const [spec_peak_g, peak_g] = [{ ...p, scale: null }, p].map((x) => round(peaksOver(x, band).peak_accel_g, 3));
+	const signed = `${db > 0 ? '+' : ''}${round(db, 2)} dB`;
+	return {
+		...p.scale,
+		db,
+		spec_peak_g,
+		peak_g,
+		rows: p.rows.map((r) => ({ freq_hz: r.freq_hz, quantity: r.quantity, spec_value: r.value, value: r.value * k })),
+		message: `Scaled ${p.scale.by === 'db' ? signed : `${p.scale.value}x on peak g (${signed})`}: ${peak_g} g peak, where the test spec is ${spec_peak_g} g peak.`
+	};
+}
+
+/** How far the run's highest level goes over the test spec, as the service answers it. */
+function aboveSpecOf(p: SineTestProfile, levels: number[], band: [number, number]): SineAboveSpec | undefined {
+	const top = Math.max(...levels);
+	const total = round(top + 20 * Math.log10(scaleOf(p)), 3);
+	if (!(total > 0 || top > 0)) return undefined;
+	// Under the spec as entered, a level over 0 dB is still over the spec as scaled.
+	const [db, spec] = total > 0 ? [total, { ...p, scale: null }] : [top, p];
+	const peak = peaksOver(spec, band).peak_accel_g;
+	const [spec_peak_g, peak_g] = [round(peak, 3), round(peak * 10 ** (db / 20), 3)];
+	const wrong = top > 0 ? top : p.scale?.by === 'db' ? p.scale.value : null;
+	return {
+		db,
+		spec_peak_g,
+		peak_g,
+		message: `This run goes to ${peak_g} g peak, ${round(db, 2)} dB above the test spec${total > 0 ? '' : ' as scaled'} of ${spec_peak_g} g peak.`,
+		...(wrong !== null ? { question: `Did you mean -${wrong} dB?` } : {})
+	};
+}
+
+function profileAt(p: SineTestProfile, f: number): ProfilePoint {
 	const rows = p.rows;
 	const alarm0 = (p.alarm_db ?? [1.5, 1.5]) as [number, number];
 	const abort0 = (p.abort_db ?? [3, 3]) as [number, number];
@@ -206,7 +263,7 @@ function profileAt(p: SineProfile, f: number): ProfilePoint {
 		const x = Math.log(Math.max(f, a.freq_hz) / a.freq_hz) / Math.log(b.freq_hz / a.freq_hz);
 		value = accelOf(a.quantity, Math.exp(Math.log(a.value) + x * (Math.log(b.value) - Math.log(a.value))), f);
 	} else value = accelOf(a.quantity, a.value, f);
-	return { accel_g: value, alarm: (a.alarm_db ?? alarm0) as [number, number], abort: (a.abort_db ?? abort0) as [number, number] };
+	return { accel_g: value * scaleOf(p), alarm: (a.alarm_db ?? alarm0) as [number, number], abort: (a.abort_db ?? abort0) as [number, number] };
 }
 
 function logGrid(lo: number, hi: number, n = GRID): number[] {
@@ -230,7 +287,7 @@ function crossovers(p: SineProfile): SineCrossover[] {
 	return out;
 }
 
-function peaksOver(p: SineProfile, band: [number, number]) {
+function peaksOver(p: SineTestProfile, band: [number, number]) {
 	const lo = band[0];
 	const hi = band[1] > band[0] ? band[1] : band[0];
 	let ga = 0;
@@ -245,10 +302,18 @@ function peaksOver(p: SineProfile, band: [number, number]) {
 	return { peak_accel_g: round(ga, 4), peak_velocity_ips: round(gv, 4), peak_disp_pp_in: round(gd, 5) };
 }
 
+/** The response the identification is played at, g rms: the profile's sine over the band, its rms averaged evenly in log frequency, plus the level. */
+function identificationGrms(c: SineConfig, band: [number, number]): number | null {
+	const grid = logGrid(band[0], band[1] > band[0] ? band[1] : band[0], 4000);
+	const ms = grid.reduce((sum, f) => sum + profileAt(c.profile, f).accel_g ** 2 / 2, 0) / grid.length;
+	const g = Math.sqrt(ms) * 10 ** ((c.identification?.level_db ?? -20) / 20);
+	return Number.isFinite(g) && g > 0 ? Number(g.toPrecision(3)) : null;
+}
+
 const freqAxis = { label: 'Frequency', unit: 'Hz', scale: 'log' as const };
 
 /** The profile at full level as acceleration, velocity and displacement, as the service draws it. */
-function profileViews(p: SineProfile, band: [number, number]): SpectrumView[] {
+function profileViews(p: SineTestProfile, band: [number, number]): SpectrumView[] {
 	const lo = Math.min(band[0], p.rows[0]?.freq_hz ?? band[0]);
 	const hi = Math.max(band[1], p.rows.at(-1)?.freq_hz ?? band[1]);
 	const f = logGrid(Math.max(lo, 0.1), hi, 200);
@@ -341,40 +406,87 @@ function stepFreqs(t: Extract<SineTest, { kind: 'step' }>): number[] {
 
 const dwellSecondsAt = (d: { seconds: number } | { cycles: number } | null | undefined, f: number) => (!d ? Math.max(2, 30 / f) : 'seconds' in d ? d.seconds : d.cycles / f);
 
+/** How long the schedule's level `i` lasts: its own hold, else the one for every level but the last or the last's. */
+function holdAt(c: SineConfig, i: number): SineRungFor {
+	const s = c.schedule ?? {};
+	return s.holds?.[i] ?? (i === levelsOf(c).length - 1 ? s.full_level : s.per_level) ?? { sweeps: 1 };
+}
+
+const levelsOf = (c: SineConfig): number[] => c.schedule?.levels_db ?? [-12, -9, -6, -3, 0];
+
+/** The level schedule ends the run: a sweep or a dwell without an end of its own. */
+const endsWithLevels = (t: SineTest): boolean => (t.kind === 'sweep' && (t.end?.sweeps ?? null) === null && (t.end?.duration_s ?? null) === null) || (t.kind === 'dwell' && !t.end);
+
+/** The holds of the levels the run goes through, from its start level up. */
+function holdsRun(c: SineConfig): SineRungFor[] {
+	const levels = levelsOf(c);
+	const from = Math.max(0, levels.findIndex((l) => Math.abs(l - (c.schedule?.start_db ?? levels[0])) < 1e-9));
+	return levels.map((_, i) => holdAt(c, i)).slice(from);
+}
+
+/** The one-way sweeps of the run; null in manual and where seconds are counted. */
+function totalSweeps(c: SineConfig): number | null {
+	const t = c.test;
+	if (t.kind !== 'sweep') return null;
+	if (t.end?.sweeps) return t.end.sweeps;
+	if (!endsWithLevels(t) || (c.schedule?.mode ?? 'auto') === 'manual') return null;
+	return holdsRun(c).reduce<number | null>((n, h) => (n === null || !('sweeps' in h) ? null : n + h.sweeps), 0);
+}
+
 /** Test time the schedule takes, seconds; null in manual. */
 function testSeconds(c: SineConfig): number | null {
 	if ((c.schedule?.mode ?? 'auto') === 'manual') return null;
 	const t = c.test;
+	const one = t.kind === 'sweep' ? sweepSeconds(t) : 0;
+	if (endsWithLevels(t)) return round(holdsRun(c).reduce((n, h) => n + ('sweeps' in h ? h.sweeps * one : h.seconds), 0), 1);
 	if (t.kind === 'sweep') {
-		const one = sweepSeconds(t);
-		const bySweeps = t.end.sweeps ? t.end.sweeps * one : null;
-		const byTime = t.end.duration_s ?? null;
+		const bySweeps = t.end?.sweeps ? t.end.sweeps * one : null;
+		const byTime = t.end?.duration_s ?? null;
 		return round(bySweeps !== null && byTime !== null ? Math.min(bySweeps, byTime) : (bySweeps ?? byTime ?? one), 1);
 	}
-	if (t.kind === 'dwell') return round('seconds' in t.end ? t.end.seconds : t.end.cycles / t.freq_hz, 1);
+	if (t.kind === 'dwell') return t.end ? round('seconds' in t.end ? t.end.seconds : t.end.cycles / t.freq_hz, 1) : null;
 	if (t.kind === 'step') return round(stepFreqs(t).reduce((s, f) => s + dwellSecondsAt(t.dwell, f), 0), 1);
 	return null;
 }
 
-/** The sweep against the tracking filter: the frequency's rate of change over the filter's bandwidth squared. */
+const trackingText = (t: SineTracking) => (t.kind === 'fixed' ? `${t.hz} Hz` : `${t.pct}% of the frequency, at most ${t.max_hz} Hz`);
+
+/**
+ * The sweep against the tracking filter: the frequency's rate of change over the filter's bandwidth
+ * squared. A filter the sweep outruns is set as wide as the sweep needs, up to half the frequency.
+ */
 function trackingOf(c: SineConfig): SineTrackingVerdict {
 	const t = c.test;
 	if (t.kind !== 'sweep') return { verdict: 'ok', ratio: 0, at_hz: null, message: null };
-	const tr = c.control?.tracking ?? { kind: 'proportional', pct: 10, max_hz: 100 };
+	const rate = t.rate;
+	const sent: SineTracking = c.control?.tracking ?? { kind: 'proportional', pct: 10, max_hz: 100 };
+	const speed = (f: number) => (rate.law === 'log' ? (rate.oct_per_min / 60) * Math.LN2 * f : rate.hz_per_s);
+	const set: SineTracking = { ...sent };
+	const up = (now: number, need: number) => (need > now ? Number((Math.ceil(need * 100) / 100).toPrecision(6)) : now);
 	let worst = 0;
 	let at = t.band_hz[0];
-	for (const f of logGrid(t.band_hz[0], t.band_hz[1], 64)) {
-		const rate = t.rate.law === 'log' ? (t.rate.oct_per_min / 60) * Math.LN2 * f : t.rate.hz_per_s;
-		const bw = tr.kind === 'fixed' ? tr.hz : Math.min((tr.pct / 100) * f, tr.max_hz);
-		const r = rate / (bw * bw);
+	const grid = logGrid(t.band_hz[0], t.band_hz[1], 64);
+	for (const f of grid) {
+		const need = Math.min(Math.sqrt(speed(f) / 0.25), f / 2);
+		if (set.kind === 'fixed') set.hz = up(set.hz, need);
+		else {
+			set.pct = Math.min(up(set.pct, (100 * need) / f), Math.max(set.pct, 50));
+			set.max_hz = up(set.max_hz, need);
+		}
+	}
+	for (const f of grid) {
+		const bw = Math.min(set.kind === 'fixed' ? set.hz : Math.min((set.pct / 100) * f, set.max_hz), f / 2);
+		const r = speed(f) / (bw * bw);
 		if (r > worst) {
 			worst = r;
 			at = f;
 		}
 	}
 	const ratio = round(worst, 3);
-	if (ratio >= 1) return { verdict: 'refused', ratio, at_hz: round(at, 1), message: `The sweep is too fast for the tracking filter near ${round(at, 1)} Hz: the readout would fall far behind the tone. Slow the sweep or widen the filter.` };
-	if (ratio >= 0.25) return { verdict: 'advisory', ratio, at_hz: round(at, 1), message: `Near ${round(at, 1)} Hz the readout runs measurably low for this sweep rate; a wider filter or a slower sweep keeps it on.` };
+	const set_to = trackingText(set) === trackingText(sent) ? {} : { set_to: set };
+	if (ratio >= 1) return { verdict: 'refused', ratio, at_hz: round(at, 1), message: `The sweep is too fast for any tracking filter near ${round(at, 1)} Hz: the readout would fall far behind the tone. Slow the sweep.`, ...set_to };
+	if (ratio > 0.25) return { verdict: 'advisory', ratio, at_hz: round(at, 1), message: `Near ${round(at, 1)} Hz the readout runs measurably low for this sweep rate; a slower sweep keeps it on.`, ...set_to };
+	if (set_to.set_to) return { verdict: 'set', ratio, at_hz: null, message: `The tracking filter sets itself to ${trackingText(set)} to follow this sweep; the setup's ${trackingText(sent)} is too narrow for it.`, ...set_to };
 	return { verdict: 'ok', ratio, at_hz: null, message: null };
 }
 
@@ -392,12 +504,16 @@ interface Trace {
 	measured: number[];
 	drive: number[];
 	thd: number[];
+	/** The limit channel holding the drive down at each point, 0 where none does, and its error against its limit, dB. */
+	holder: number[];
+	holderDb: number[];
 	amp: Map<number, number[]>;
 	phase: Map<number, number[]>;
 }
 
 interface Run {
 	id: string;
+	aboveSpecConfirmed?: boolean;
 	config: SineConfig;
 	derived: SineDerived;
 	views: SpectrumView[];
@@ -416,6 +532,8 @@ interface Run {
 	freq: number;
 	direction: SineDirection;
 	held: boolean;
+	/** What is left of a one-direction sweep's way back to its start, seconds. */
+	returnS: number;
 	sweepsAtLevel: number;
 	sweepsTotal: number;
 	/** Station time since engage (holds included), test time (holds excluded), time at this level. */
@@ -434,6 +552,8 @@ interface Run {
 	measured: number;
 	target: number;
 	notch: boolean;
+	/** The limit channel holding the drive down and its error against its limit, dB. */
+	holding: { channel: number; db: number } | null;
 	alarm: boolean;
 	alarms: SineAlarm[];
 	/** Control rows whose overload has latched: 95 % of the abort band's top, held to the end. */
@@ -442,6 +562,8 @@ interface Run {
 	capped: number;
 	values: Record<string, number>;
 	identification: SineIdentificationFacts | null;
+	/** What the identification predicts of the test, once it is done. */
+	review?: IdentificationReview;
 	feasibility: SineState['feasibility'];
 	end: SineEnd | null;
 	timer: ReturnType<typeof setInterval> | null;
@@ -533,8 +655,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 
 	function sweepsOf(r: Run): SineState['sweeps'] {
 		if (r.config.test.kind !== 'sweep') return null;
-		const per = r.rung >= r.levels.length - 1 ? r.config.schedule?.full_level : r.config.schedule?.per_level;
-		const of = r.mode === 'auto' && per && 'sweeps' in per ? per.sweeps : null;
+		const per = holdAt(r.config, r.rung);
+		const of = r.mode === 'auto' && 'sweeps' in per ? per.sweeps : null;
 		return { done: r.sweepsAtLevel, of };
 	}
 
@@ -555,11 +677,14 @@ export function createSineMock(host: SineMockHost): SineMock {
 			test: r.config.test.kind,
 			mode: r.mode,
 			levels_db: r.levels,
+			...(r.derived.scale ? { spec_scale_db: r.derived.scale.db } : {}),
+			...(r.derived.tracking.set_to ? { tracking_set: r.derived.tracking.set_to } : {}),
 			level_db: on ? r.commanded : null,
 			rung: on ? r.rung : null,
 			frequency_hz: on ? round(r.freq, 2) : null,
 			direction: on && r.config.test.kind === 'sweep' ? r.direction : null,
 			sweeps: on ? sweepsOf(r) : null,
+			...(on && r.returnS > 0 ? { returning: true as const } : {}),
 			held: r.held,
 			elapsed_s: on ? round(r.testT, 2) : null,
 			at_level_s: on ? round(r.atLevelT, 2) : null,
@@ -570,13 +695,14 @@ export function createSineMock(host: SineMockHost): SineMock {
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, misses: r.misses, capped_ticks: r.capped, live: { ...r.lawLive } },
 			feasibility: r.feasibility,
 			end: r.end,
-			...(r.record ? { record: { ...r.record } } : {})
+			...(r.record ? { record: { ...r.record } } : {}),
+			...(r.review ? { review: r.review } : {})
 		};
 	}
 
 	function stateChanged(force = false) {
 		const s = stateOf(run);
-		const key = JSON.stringify([s.run_id, s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.notch, s.end, s.record]);
+		const key = JSON.stringify([s.run_id, s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.notch, s.end, s.record, s.review]);
 		if (!force && key === lastStateKey) return;
 		lastStateKey = key;
 		host.broadcast('sine.state', s as unknown as Record<string, unknown>);
@@ -594,12 +720,17 @@ export function createSineMock(host: SineMockHost): SineMock {
 		const fs = config.acquisition?.fs_hz ?? FS_DEFAULT;
 		if (config.acquisition?.fs_hz != null && !(fs >= 1000 && fs <= 204800)) errors.push(item('out_of_range', 'The rate is from 1000 to 204800 Hz.', 'config.acquisition.fs_hz'));
 		checkProfile(config.profile, 'config.profile', errors, warnings);
+		const scale = config.profile.scale;
+		if (scale && !scaleInRange(scale)) {
+			const [lo, hi] = SCALE_RANGE[scale.by];
+			errors.push(item('out_of_range', `The scale is ${scale.value}; it runs from ${lo} to ${hi} ${scale.by === 'db' ? 'dB' : 'times'}.`, 'config.profile.scale.value'));
+		}
 		const t = config.test;
 		const band = bandOf(t);
 		if (t.kind === 'dwell') {
 			if (!(t.freq_hz > 0)) errors.push(item('out_of_range', 'The dwell frequency is above 0 Hz.', 'config.test.freq_hz'));
-			const e = t.end as Record<string, unknown>;
-			if (!(isNum(e.seconds) ? e.seconds > 0 : isNum(e.cycles) ? e.cycles > 0 : false)) errors.push(item('out_of_range', 'A dwell lasts some seconds or some cycles, above 0.', 'config.test.end'));
+			const e = t.end as Record<string, unknown> | undefined;
+			if (e && !(isNum(e.seconds) ? e.seconds > 0 : isNum(e.cycles) ? e.cycles > 0 : false)) errors.push(item('out_of_range', 'A dwell lasts some seconds or some cycles, above 0.', 'config.test.end'));
 		} else {
 			if (!(band[0] > 0)) errors.push(item('out_of_range', 'The band starts above 0 Hz.', 'config.test.band_hz[0]'));
 			if (!(band[1] > band[0])) errors.push(item('out_of_range', 'The band ends above where it starts.', 'config.test.band_hz[1]'));
@@ -609,9 +740,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 			const r = t.rate;
 			if (!(r.law === 'log' ? r.oct_per_min > 0 : r.hz_per_s > 0)) errors.push(item('out_of_range', 'The sweep rate is above 0.', 'config.test.rate'));
 			if (t.start_hz != null && !(t.start_hz >= band[0] && t.start_hz <= band[1])) errors.push(item('out_of_range', 'The sweep starts inside its band.', 'config.test.start_hz'));
-			const sw = t.end.sweeps ?? null;
-			const dur = t.end.duration_s ?? null;
-			if (sw === null && dur === null) errors.push(item('out_of_range', 'A sweep ends after some sweeps, some seconds, or both.', 'config.test.end'));
+			const sw = t.end?.sweeps ?? null;
+			const dur = t.end?.duration_s ?? null;
 			if (sw !== null && !(Number.isInteger(sw) && sw >= 1)) errors.push(item('out_of_range', 'The sweeps are a whole number from 1.', 'config.test.end.sweeps'));
 			if (dur !== null && !(dur > 0)) errors.push(item('out_of_range', 'The test time is above 0 s.', 'config.test.end.duration_s'));
 		}
@@ -628,6 +758,16 @@ export function createSineMock(host: SineMockHost): SineMock {
 		const levels = s.levels_db ?? [-12, -9, -6, -3, 0];
 		if (!levels.length) errors.push(item('levels_empty', 'The schedule has no levels.', 'config.schedule.levels_db'));
 		for (let i = 1; i < levels.length; i++) if (!(levels[i] > levels[i - 1])) errors.push(item('levels_not_ascending', 'Levels rise from one to the next.', `config.schedule.levels_db[${i}]`));
+		const readable = !errors.length && levels.length > 0;
+		const scaled = readable ? appliedScale(config.profile, band) : undefined;
+		const above = readable ? aboveSpecOf(config.profile, levels, band) : undefined;
+		if (scaled && scaled.db > 0) warnings.push(item('scale_above_spec', `${scaled.message}${scaled.by === 'db' ? ` Did you mean -${scaled.value} dB?` : ''}`, 'config.profile.scale.value'));
+		if (above)
+			levels.forEach((l, i) => {
+				if (l <= 0) return;
+				const full = peaksOver(config.profile, band).peak_accel_g;
+				warnings.push(item('level_above_spec', `+${l} dB is above the test spec${scaled ? ' as scaled' : ''}: ${round(full * 10 ** (l / 20), 3)} g peak, where the spec is ${round(full, 3)} g peak. Did you mean -${l} dB?`, `config.schedule.levels_db[${i}]`));
+			});
 		const start = s.start_db ?? levels[0];
 		if (levels.length && !levels.some((l) => Math.abs(l - start) < 1e-9)) errors.push(item('start_not_a_level', `${start} dB is not a level of the schedule.`, 'config.schedule.start_db'));
 		for (const k of ['per_level', 'full_level'] as const) {
@@ -636,7 +776,13 @@ export function createSineMock(host: SineMockHost): SineMock {
 			if ('sweeps' in v && t.kind !== 'sweep') errors.push(item('out_of_range', 'A level held for sweeps needs a sweep test; give seconds.', `config.schedule.${k}`));
 			else if (!(isNum(v.sweeps) ? Number.isInteger(v.sweeps) && v.sweeps >= 1 : isNum(v.seconds) && v.seconds > 0)) errors.push(item('out_of_range', 'A level is held for a whole number of sweeps from 1, or some seconds above 0.', `config.schedule.${k}`));
 		}
-		if (t.kind === 'sweep' && (s.mode ?? 'auto') === 'auto' && t.end.sweeps && levels.length) {
+		if (s.holds && s.holds.length !== levels.length) errors.push(item('holds_not_one_per_level', 'Give each level its own sweeps or seconds.', 'config.schedule.holds'));
+		(s.holds ?? []).forEach((h, i) => {
+			const v = h as Record<string, unknown>;
+			if ('sweeps' in v && t.kind !== 'sweep') errors.push(item('out_of_range', 'A level held for sweeps needs a sweep test; give seconds.', `config.schedule.holds[${i}].sweeps`));
+			else if (!(isNum(v.sweeps) ? Number.isInteger(v.sweeps) && v.sweeps >= 1 : isNum(v.seconds) && v.seconds > 0)) errors.push(item('out_of_range', 'A level is held for a whole number of sweeps from 1, or some seconds above 0.', `config.schedule.holds[${i}]`));
+		});
+		if (t.kind === 'sweep' && (s.mode ?? 'auto') === 'auto' && t.end?.sweeps && levels.length) {
 			const per = s.per_level ?? { sweeps: 1 };
 			const full = s.full_level ?? { sweeps: 1 };
 			const from = Math.max(0, levels.findIndex((l) => Math.abs(l - start) < 1e-9));
@@ -687,9 +833,6 @@ export function createSineMock(host: SineMockHost): SineMock {
 		if (!(isNum(lim.drive_vpk_abort) && lim.drive_vpk_abort <= 10)) errors.push(item('out_of_range', 'The drive abort is at most 10 V pk.', 'config.limits.drive_vpk_abort'));
 		else if (lim.drive_vpk_abort < lim.drive_vpk_ceiling) errors.push(item('abort_below_ceiling', 'The drive abort is at least the drive ceiling.', 'config.limits.drive_vpk_abort'));
 		else if (lim.drive_vpk_abort === lim.drive_vpk_ceiling) warnings.push(item('abort_at_ceiling', 'The drive abort equals the drive ceiling: a drive held at the ceiling aborts the run.', 'config.limits.drive_vpk_abort'));
-		// The identification burst is not clamped by the ceiling: its peak is the ceiling at 0 dB.
-		const identDb = config.identification?.level_db ?? -20;
-		if (isNum(lim.drive_vpk_ceiling) && lim.drive_vpk_ceiling > 0 && lim.drive_vpk_ceiling * 10 ** (identDb / 20) > lim.drive_vpk_ceiling * (1 + 1e-9)) errors.push(item('identification_over_ceiling', 'The identification burst peaks over the drive ceiling; lower identification.level_db or raise the ceiling.', 'config.identification.level_db'));
 		const ins = new Set(inputs().map((r) => r.index));
 		(lim.channels ?? []).forEach((ch, i) => {
 			if (ctl.has(ch.channel)) errors.push(item('limit_on_control_channel', `Channel ${ch.channel} is a control row; a limit channel is another input.`, `config.limits.channels[${i}].channel`));
@@ -718,8 +861,10 @@ export function createSineMock(host: SineMockHost): SineMock {
 			band_hz: band,
 			grid: { fs_hz: fs, tick_frames: frames, tick_s: round(tickS, 7), actual: false },
 			profile: { crossovers: crossovers(config.profile), ...peaksOver(config.profile, band) },
+			total_sweeps: totalSweeps(config),
 			test_s: testSeconds(config),
-			identification_s: round((8 * Math.max(16384, 2 ** Math.ceil(Math.log2(fs / (Math.max(band[0], 1) / 200))))) / fs, 1),
+			identification_s: round(Math.min(Math.max(600 / Math.max(band[0], 1), 8), (8 * 2 ** 20) / fs), 1),
+			identification_g_rms: identificationGrms(config, band),
 			call_budget_s: round((c.law_budget ?? 0.25) * tickS, 7),
 			stop_ramp_db_per_s: STOP_DB_PER_S,
 			safe_stop_s: round((db20(ceiling) + 120) / STOP_DB_PER_S, 3),
@@ -729,7 +874,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 				? host.feasibilityExceeds
 					? { verdict: 'exceeded', message: "The profile's displacement exceeds the shaker's stroke." }
 					: { verdict: 'pass', message: "Within the shaker's ratings." }
-				: { verdict: 'not_evaluated', message: 'No shaker was given, so feasibility was not evaluated.' }
+				: { verdict: 'not_evaluated', message: 'No shaker was given, so feasibility was not evaluated.' },
+			...(scaled ? { scale: scaled } : {}),
+			...(above ? { above_spec: above } : {})
 		};
 		return { errors, warnings, derived, views: profileViews(config.profile, band) };
 	}
@@ -745,7 +892,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			amp.set(r.index, nan());
 			phase.set(r.index, nan());
 		}
-		return { x: dwell ? [] : [...grid], measured: nan(), drive: nan(), thd: nan(), amp, phase };
+		return { x: dwell ? [] : [...grid], measured: nan(), drive: nan(), thd: nan(), holder: nan().map(() => 0), holderDb: nan(), amp, phase };
 	}
 
 	function newRun(config: SineConfig, derived: SineDerived, views: SpectrumView[]): Run {
@@ -779,9 +926,10 @@ export function createSineMock(host: SineMockHost): SineMock {
 			rung,
 			commanded: levels[rung],
 			level: levels[rung] - 6,
-			freq: t.kind === 'dwell' ? t.freq_hz : t.kind === 'sweep' ? (t.start_hz ?? band[0]) : band[0],
-			direction: t.kind === 'sweep' ? (t.direction ?? 'up') : 'up',
+			freq: t.kind === 'dwell' ? t.freq_hz : t.kind === 'sweep' ? (t.start_hz ?? band[t.path === 'every_down' ? 1 : 0]) : band[0],
+			direction: t.kind !== 'sweep' ? 'up' : t.path === 'every_up' ? 'up' : t.path === 'every_down' ? 'down' : (t.direction ?? 'up'),
 			held: false,
+			returnS: 0,
 			sweepsAtLevel: 0,
 			sweepsTotal: 0,
 			t: 0,
@@ -798,6 +946,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			measured: 0,
 			target: 0,
 			notch: false,
+			holding: null,
 			alarm: false,
 			alarms: [],
 			overloaded: new Set(),
@@ -857,6 +1006,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 	}
 
 	function arm(r: Run, ack: string | undefined) {
+		const above = r.derived.above_spec;
+		if (above && !r.aboveSpecConfirmed) refuse('refused', 'above_spec_unconfirmed', `${above.message} Confirm it to arm.`, { above_spec: above });
 		if (r.config.feasibility && host.feasibilityExceeds && !ack) {
 			r.feasibility = { verdict: 'exceeded', message: "The profile's displacement exceeds the shaker's stroke." };
 			setPhase(r, 'blocked', 'feasibility_blocked');
@@ -889,7 +1040,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 
 	function start(r: Run) {
 		setPhase(r, 'running', 'sysid');
-		addLog('state', `identification: a noise burst at ${r.config.identification?.level_db ?? -20} dB`);
+		addLog('state', `identification: a noise burst at ${r.config.identification?.level_db ?? -20} dB against the test`);
 		if (r.timer) clearInterval(r.timer);
 		r.timer = setInterval(() => tick(r), TICK_MS);
 	}
@@ -901,6 +1052,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 		const checks = mockChecks('sine', r.config.limits.drive_vpk_ceiling);
 		r.feasibility = withChecks(r.feasibility, checks);
 		addLog('feasibility', checksLogText(checks));
+		r.review = reviewOf(r);
 		if (!r.identification.passed) {
 			end(r, 'held', 'coherence_hold', null);
 			return;
@@ -909,6 +1061,42 @@ export function createSineMock(host: SineMockHost): SineMock {
 			setPhase(r, 'review', 'awaiting_review');
 			addLog('state', 'holding for review');
 		} else engage(r);
+	}
+
+	/** The review of the identification: every channel heard, each limit held where the article is strongest. */
+	function reviewOf(r: Run): IdentificationReview {
+		const level_db = r.levels[r.levels.length - 1];
+		const asked = r.grid.map((f) => profileAt(r.config.profile, f).accel_g * 10 ** (level_db / 20));
+		const peak = round(Math.max(...asked), 4);
+		const vpk = Math.min(Math.max(...asked.map((a, i) => a / plantGain(r.grid[i]))), r.config.limits.drive_vpk_ceiling);
+		const rows: IdentificationReview['rows'] = inputs().map((x) => {
+			const limited = (r.config.limits.channels ?? []).some((l) => l.channel === x.index);
+			const control = x.role === 'control';
+			return {
+				channel: x.index,
+				description: x.description,
+				control,
+				limited,
+				unit: x.units,
+				snr_db: 30,
+				rms: round(peak / Math.SQRT2, 4),
+				peak,
+				mark: limited ? 'limiting' : control ? 'ok' : 'plain',
+				flags: limited ? ['Limit will be active from 310 to 322 Hz: it holds the drive down on 4 lines, by up to 1.2 dB'] : []
+			};
+		});
+		const counts: IdentificationReview['counts'] = { dead: 0, abort: 0, alarm: 0, check: 0, limiting: 0, ok: 0, plain: 0 };
+		for (const x of rows) counts[x.mark] += 1;
+		const channels = `${rows.length} channel${rows.length === 1 ? '' : 's'}`;
+		return {
+			level_db,
+			summary: counts.limiting ? `${channels}: ${counts.limiting} limiting, ${counts.ok + counts.plain} with nothing wrong` : `${channels}, nothing wrong`,
+			counts,
+			drive: { rms_v: round(vpk / Math.SQRT2, 4), peak_v: round(vpk, 4), ceiling_v: r.config.limits.drive_vpk_ceiling, mark: 'plain', flags: [] },
+			controls: [...rows.filter((x) => x.limited), ...rows.filter((x) => x.control && !x.limited)].map((x) => x.channel),
+			rows,
+			basis: 'Predicted from this identification, taking the article to respond in proportion to the drive.'
+		};
 	}
 
 	function engage(r: Run) {
@@ -980,6 +1168,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			measured = drive * plantGain(r.freq);
 		}
 		r.notch = false;
+		r.holding = null;
 		for (const ch of r.config.limits.channels ?? []) {
 			const amp = measured * 3 * mode(r.freq, 550, 4) * 0.35;
 			const bound = profileAt(ch.profile, r.freq).accel_g;
@@ -988,6 +1177,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 				measured *= k;
 				drive *= k;
 				r.notch = true;
+				r.holding = { channel: ch.channel, db: 0.25 * err };
 			}
 		}
 		err = db20(measured / r.target);
@@ -1021,6 +1211,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 			tr.measured.push(r.measured);
 			tr.drive.push(r.drive);
 			tr.thd.push(0.4 + 0.05 * Math.sin(r.t));
+			tr.holder.push(r.holding?.channel ?? 0);
+			tr.holderDb.push(r.holding?.db ?? NaN);
 			for (const [index, list] of tr.amp) list.push(ch(index).amp);
 			for (const [index, list] of tr.phase) list.push(ch(index).phase);
 			while (tr.x.length && (tr.x[0] < r.t - DWELL_WINDOW_S || tr.x.length > 1200)) {
@@ -1028,6 +1220,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 				tr.measured.shift();
 				tr.drive.shift();
 				tr.thd.shift();
+				tr.holder.shift();
+				tr.holderDb.shift();
 				for (const list of tr.amp.values()) list.shift();
 				for (const list of tr.phase.values()) list.shift();
 			}
@@ -1039,22 +1233,27 @@ export function createSineMock(host: SineMockHost): SineMock {
 		tr.measured[i] = r.measured;
 		tr.drive[i] = r.drive;
 		tr.thd[i] = 0.4 + (0.3 * mode(r.freq, 200, 2.5)) / 3;
+		tr.holder[i] = r.holding?.channel ?? 0;
+		tr.holderDb[i] = r.holding?.db ?? NaN;
 		for (const [index, list] of tr.amp) list[i] = ch(index).amp;
 		for (const [index, list] of tr.phase) list[i] = ch(index).phase;
 	}
 
-	/** Move the ladder on in auto, once this level's sweeps or seconds are done. */
-	function ladder(r: Run) {
-		if (r.mode !== 'auto' || r.rung >= r.levels.length - 1) return;
-		const per = r.config.schedule?.per_level ?? { sweeps: 1 };
+	/** Move the ladder on in auto, once this level's sweeps or seconds are done; true when the run ends with it. */
+	function ladder(r: Run): boolean {
+		const last = r.rung >= r.levels.length - 1;
+		if (r.mode !== 'auto' || (last && !endsWithLevels(r.config.test))) return false;
+		const per = holdAt(r.config, r.rung);
 		const done = 'sweeps' in per ? r.sweepsAtLevel >= per.sweeps : r.atLevelT >= per.seconds;
-		if (!done) return;
+		if (!done) return false;
+		if (last) return true;
 		r.rung += 1;
 		r.commanded = r.levels[r.rung];
 		r.sweepsAtLevel = 0;
 		r.atLevelT = 0;
 		addLog('level', `level ${r.commanded} dB`);
 		stateChanged();
+		return false;
 	}
 
 	/** Full level once the level in force reaches the table's last entry, in manual as in auto. */
@@ -1076,17 +1275,18 @@ export function createSineMock(host: SineMockHost): SineMock {
 			else r.freq += sign * t.rate.hz_per_s * dt;
 			if (r.freq >= hi || r.freq <= lo) {
 				r.freq = Math.min(hi, Math.max(lo, r.freq));
-				r.direction = r.direction === 'up' ? 'down' : 'up';
+				if ((t.path ?? 'up_down') === 'up_down') r.direction = r.direction === 'up' ? 'down' : 'up';
+				else r.returnS = RETURN_S;
 				r.sweepsAtLevel += 1;
 				r.sweepsTotal += 1;
-				addLog('note', `sweep ${r.sweepsTotal} done at ${r.commanded} dB; now ${r.direction}`);
+				addLog('note', `sweep ${r.sweepsTotal} done at ${r.commanded} dB; ${r.returnS ? 'back to the start, nothing driven' : `now ${r.direction}`}`);
 				stateChanged(true);
 			}
-			const bySweeps = t.end.sweeps ? r.sweepsTotal >= t.end.sweeps : false;
-			const byTime = t.end.duration_s ? r.testT >= t.end.duration_s : false;
+			const bySweeps = t.end?.sweeps ? r.sweepsTotal >= t.end.sweeps : false;
+			const byTime = t.end?.duration_s ? r.testT >= t.end.duration_s : false;
 			return bySweeps || byTime;
 		}
-		if (t.kind === 'dwell') return 'seconds' in t.end ? r.testT >= t.end.seconds : r.testT * t.freq_hz >= t.end.cycles;
+		if (t.kind === 'dwell') return !t.end ? false : 'seconds' in t.end ? r.testT >= t.end.seconds : r.testT * t.freq_hz >= t.end.cycles;
 		if (t.kind === 'step') {
 			const steps = stepFreqs(t);
 			r.stepT += dt;
@@ -1145,6 +1345,18 @@ export function createSineMock(host: SineMockHost): SineMock {
 			}
 			return;
 		}
+		// a one-direction sweep's way back: nothing driven, and its time is not the test's
+		if (r.returnS > 0) {
+			r.returnS -= dt;
+			r.drive = r.measured = 0;
+			r.notch = false;
+			if (r.returnS <= 0) {
+				r.returnS = 0;
+				r.freq = r.derived.band_hz[r.direction === 'up' ? 0 : 1];
+				stateChanged(true);
+			}
+			return;
+		}
 		// the drive comes onto a new level at 20 dB a second
 		const gap = r.commanded - r.level;
 		r.level += Math.sign(gap) * Math.min(Math.abs(gap), 20 * dt);
@@ -1152,12 +1364,11 @@ export function createSineMock(host: SineMockHost): SineMock {
 		if (!r.held) {
 			r.testT += dt;
 			r.atLevelT += dt;
-			if (advance(r, dt)) {
+			if (advance(r, dt) || ladder(r)) {
 				judge(r);
 				stopRun(r, 'completed');
 				return;
 			}
-			ladder(r);
 		}
 		judge(r);
 		if (run === r && r.state === 'running') record(r);
@@ -1195,6 +1406,21 @@ export function createSineMock(host: SineMockHost): SineMock {
 
 	function controlView(r: Run): SpectrumView {
 		return { view: 'spectrum', title: 'Control', x: xAxis(r), y: { label: 'Amplitude', unit: controlUnit(), scale: 'log' }, series: [{ name: 'Control', role: 'measured', ...reached(r, r.trace.measured) }, ...referenceSeries(r)], link: link(r) };
+	}
+
+	/** The control against its profile in dB, and a limited channel against its limit where it holds. */
+	function errorView(r: Run): SpectrumView {
+		const points = dwellAxis(r) ? r.trace.x : r.grid;
+		const at = points.map((x) => profileAt(r.config.profile, dwellAxis(r) ? r.freq : x));
+		const scale = 10 ** (r.commanded / 20);
+		return controlErrorView({
+			x: xAxis(r),
+			link: link(r),
+			points,
+			controls: [{ name: 'Control', db: points.map((_, i) => errorOf(r.trace.measured[i], at[i].accel_g * scale, 20)) }],
+			held: [...new Set(r.trace.holder.filter(Boolean))].map((channel) => ({ channel, description: host.rows().find((x) => x.index === channel)?.description, db: r.trace.holderDb.map((db, i) => (r.trace.holder[i] === channel ? db : NaN)) })),
+			bounds: [{ at: (i) => [-at[i].alarm[0], at[i].alarm[1], -at[i].abort[0], at[i].abort[1]] }]
+		});
 	}
 
 	function driveView(r: Run): SpectrumView {
@@ -1278,7 +1504,12 @@ export function createSineMock(host: SineMockHost): SineMock {
 		});
 	}
 
-	function timeViews(r: Run, rows: ChannelRow[], points: number): View[] {
+	function timeViews(r: Run, rows: ChannelRow[], points: number, seconds?: number): View[] {
+		if (seconds !== undefined)
+			return rows.map((row) => {
+				const amp = lastFinite(r.trace.amp.get(row.index)) ?? r.measured;
+				return timeWindow({ title: titleOf(row), unit: unitOf(row.index), now: r.t, fs: 8192, name: `Channel ${row.index}` }, seconds, points, (t) => amp * Math.sin(2 * Math.PI * r.freq * t), () => amp);
+			});
 		const n = Math.min(points, 1024);
 		const span = Math.max(3 / r.freq, 0.01);
 		const t = Array.from({ length: n }, (_, i) => (i / (n - 1)) * span);
@@ -1293,6 +1524,8 @@ export function createSineMock(host: SineMockHost): SineMock {
 		switch (pl.quantity) {
 			case 'control':
 				return on ? [controlView(r)] : [];
+			case 'control_error':
+				return on ? [errorView(r)] : [];
 			case 'drive':
 				return on ? [driveView(r)] : [];
 			case 'response':
@@ -1301,7 +1534,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 			case 'thd':
 				return on ? [{ view: 'spectrum', title: 'Distortion', x: xAxis(r), y: { label: 'THD', unit: '%', scale: 'linear' }, series: [{ name: 'THD', role: 'measured', ...reached(r, r.trace.thd) }], link: link(r) }] : [];
 			case 'time':
-				return on ? timeViews(r, resolve(r, pl.channels ?? 'all'), pl.points ?? 1024) : [];
+				return on ? timeViews(r, resolve(r, pl.channels ?? 'all'), pl.points ?? 1024, pl.window_s) : [];
+			case 'spectrogram':
+				return on ? resolve(r, pl.channels ?? 'all').map((x) => spectrogram(r, { title: titleOf(x), unit: unitOf(x.index), now: r.t, fs: 8192 }, pl.window_s ?? 30, [r.config.profile.rows[0].freq_hz, r.config.profile.rows[r.config.profile.rows.length - 1].freq_hz], false, toneLevels(r.freq, lastFinite(r.trace.amp.get(x.index)) ?? r.measured, 0.002))) : [];
 			case 'identification':
 				return r.identification ? identificationViews(r) : [];
 			case 'law':
@@ -1418,14 +1653,14 @@ export function createSineMock(host: SineMockHost): SineMock {
 			const at = `plots[${i}]`;
 			if (!isObject(raw)) bad(at, `${at} is an object.`);
 			const p = raw as Record<string, unknown>;
-			const extra = Object.keys(p).find((k) => !['id', 'quantity', 'channels', 'points'].includes(k));
-			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels and points; not "${extra}".`);
+			const extra = Object.keys(p).find((k) => !['id', 'quantity', 'channels', 'points', 'window_s'].includes(k));
+			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels, points and window_s; not "${extra}".`);
 			if (typeof p.id !== 'string' || p.id.length < 1 || p.id.length > 64) bad(`${at}.id`, 'A plot id is 1 to 64 characters.');
 			if (seen.has(p.id as string)) bad(`${at}.id`, `The plot id "${p.id}" is used twice.`);
 			seen.add(p.id as string);
 			if (!QUANTITIES.includes(p.quantity as SineLiveQuantity)) bad(`${at}.quantity`, `"quantity" is one of ${QUANTITIES.join(', ')}.`);
 			const quantity = p.quantity as SineLiveQuantity;
-			const out: SineSubscribePlot = { id: p.id as string, quantity };
+			const out: SineSubscribePlot = { id: p.id as string, quantity, ...windowOf(quantity, p.window_s, (m) => bad(`${at}.window_s`, m)) };
 			if (WITH_CHANNELS.includes(quantity)) {
 				const ch = p.channels ?? 'all';
 				const ok = ch === 'all' || ch === 'control' || ch === 'limited' || (Array.isArray(ch) && ch.every((x) => Number.isInteger(x) && x >= 0) && new Set(ch).size === ch.length);
@@ -1573,7 +1808,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			},
 			'sine.profile.validate': (params) => {
 				if (!isObject(params.profile)) bad('profile', 'A profile to check.');
-				const profile = params.profile as unknown as SineProfile;
+				const profile = params.profile as unknown as SineTestProfile;
 				if (!Array.isArray(profile.rows)) bad('profile.rows', 'A profile has a list of rows.');
 				const band = Array.isArray(params.band_hz) && params.band_hz.length === 2 ? (params.band_hz as [number, number]) : null;
 				const errors: Item[] = [];
@@ -1602,6 +1837,10 @@ export function createSineMock(host: SineMockHost): SineMock {
 				if (r.state === 'finished') refuse('refused', 'run_finished', 'This run has finished; reset or configure again to run.', { outcome: r.end?.outcome });
 				if (r.state !== 'configured' && r.state !== 'blocked') wrongState(r, 'Arming');
 				notWhileOther();
+				if (params.above_spec_confirmed === true && r.derived.above_spec && !r.aboveSpecConfirmed) {
+					r.aboveSpecConfirmed = true;
+					addLog('note', `confirmed by ${host.clientName(conn)}: ${r.derived.above_spec.message}`);
+				}
 				arm(r, ack as string | undefined);
 				stateChanged();
 				return stateOf(r);

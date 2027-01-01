@@ -123,6 +123,13 @@ pub struct MixedDisplay {
     pub drive: Vec<f32>,
     /// Lines left out of this loop's floor average.
     pub excluded: Vec<bool>,
+    /// The limit channel that held each line of the floor down, by its table index; `None` where
+    /// none did. Empty before the floor plays.
+    #[serde(default)]
+    pub held_by: Vec<Option<u32>>,
+    /// That channel's response against its limit, dB, averaged as the floor is; NaN elsewhere.
+    #[serde(default)]
+    pub held_error_db: Vec<f32>,
     /// Each tone's history, in parts-list order.
     pub tones: Vec<ToneHistory>,
     /// Each band's history, in parts-list order.

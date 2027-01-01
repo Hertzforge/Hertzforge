@@ -166,6 +166,7 @@ export function readDisplay(raw: unknown): PlotDisplay {
 		lanes: oneOf(raw.lanes, ['overlay', 'split'] as const, d.lanes),
 		spacing: oneOf(raw.spacing, ['lines', 'bands'] as const, d.spacing),
 		perOctave: perOctaveOf(raw.perOctave),
+		spectrogramAs: oneOf(raw.spectrogramAs, ['map', 'waterfall', 'surface'] as const, d.spectrogramAs),
 		window_s: window,
 		notes
 	};
@@ -229,6 +230,7 @@ export function saveDisplay(d: PlotDisplay) {
 		lanes: d.lanes,
 		spacing: d.spacing,
 		perOctave: d.perOctave,
+		spectrogramAs: d.spectrogramAs,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

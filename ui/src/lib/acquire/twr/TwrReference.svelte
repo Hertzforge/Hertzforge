@@ -13,6 +13,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import TwrKinematics from './TwrKinematics.svelte';
 	import { DETRENDS } from './twrSetup';
 	import { atWaveform, waveformHome } from './waveformHome';
@@ -76,7 +77,7 @@
 				{:else}
 					<div class="sel spaced">
 						<label for="tr-text" class="lbl">Samples</label>
-						<textarea id="tr-text" class="field mono" rows="6" placeholder={'time_s, accel_g\n0, 0\n0.0001, 0.002\n...'} bind:value={text} disabled={locked} data-testid="twr-ref-text"></textarea>
+						<textarea id="tr-text" class="field mono" rows="8" placeholder={'time_s, accel_g\n0, 0\n0.0001, 0.002\n...'} bind:value={text} disabled={locked} data-testid="twr-ref-text"></textarea>
 						<p class="help">One sample a line: a time and a value, or a value alone with the rate given below.</p>
 					</div>
 				{/if}
@@ -159,7 +160,7 @@
 				{/if}
 				<NumberField id="tr-pre" label="Quiet lead-in" unit="samples" integer step={64} min={0} bind:value={d.pads.pre} errors={errs('pads.pre')} disabled={locked} testid="twr-pad-pre" help="Room for the drive's pre-ring. Usual: 512." />
 				<NumberField id="tr-post" label="Quiet lead-out" unit="samples" integer step={64} min={0} bind:value={d.pads.post} errors={errs('pads.post')} disabled={locked} testid="twr-pad-post" help="Room for the ring-down. Usual: 1024." />
-				<NumberField id="tr-fs" label="Rate asked of the station" unit="Hz" nullable="The reference's rate" fallback={12800} step={100} min={0} bind:value={d.acquisition.fs_hz} errors={[...errs('acquisition.fs_hz')]} warnings={warns('acquisition.fs_hz')} disabled={locked} testid="twr-fs" help="The run reports the rate it ran at." />
+				<SampleRateField id="tr-fs" label="Rate asked of the station" unit="Hz" nullable="The reference's rate" fallback={12800} step={100} min={0} bind:value={d.acquisition.fs_hz} errors={[...errs('acquisition.fs_hz')]} warnings={warns('acquisition.fs_hz')} disabled={locked} testid="twr-fs" help="The run reports the rate it ran at." />
 			</div>
 			<Findings items={[...errs('section'), ...errs('pads')].map((message) => ({ level: 'error' as const, message }))} />
 		</section>

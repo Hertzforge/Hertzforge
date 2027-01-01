@@ -385,6 +385,14 @@ export function canTake(s: SizedRow, edit: RowEdit): boolean {
 	}
 }
 
+/** Whether a row is an output: on one of the station's outputs, or a drive. */
+export const outputRow = (s: SizedRow) => s.direction === 'output' || (s.direction === null && isDrive(s.row));
+
+/** The positions, in table order, of the rows on the table's Inputs or Outputs tab. Every row is on one of the two. */
+export function tabRows(sized: SizedRow[], tab: 'inputs' | 'outputs'): number[] {
+	return sized.flatMap((s, i) => (outputRow(s) === (tab === 'outputs') ? [i] : []));
+}
+
 /** Apply an edit to one row, in place, with what it brings: an output carries no IEPE, a row that changes direction loses its binding, and a row that changes unit loses its stated channel type. */
 export function applyEdit(row: ChannelRow, edit: RowEdit): void {
 	switch (edit.field) {

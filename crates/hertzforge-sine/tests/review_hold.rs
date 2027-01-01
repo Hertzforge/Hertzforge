@@ -101,6 +101,7 @@ fn cfg(coherence_floor: f64, review_hold: bool) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -108,9 +109,9 @@ fn svc(coherence_floor: f64, review_hold: bool) -> SineService {
     svc_with(coherence_floor, review_hold, 1e-4)
 }
 
-/// `noise_level` is what makes the FAILING branch reachable honestly: the sysID
-/// burst runs at -20 dB (drive scale 0.005), so a unit-amplitude noise floor
-/// swamps it and the coherence estimate collapses on its own terms.
+/// `noise_level` is what makes the FAILING branch reachable honestly: the identification's
+/// response is 60 dB under the test, 0.7 mg rms, so a noise floor of 5 mg swamps it and the
+/// coherence estimate collapses on its own terms.
 fn svc_with(coherence_floor: f64, review_hold: bool, noise_level: f64) -> SineService {
     let sim = SimConfig::new()
         .sample_rate_hz(FS)
@@ -195,11 +196,11 @@ fn run_auto_stops_at_the_park_instead_of_releasing_it() {
 /// THE RED-MUTATION TEST. See the module doc for the mutation and the observation.
 #[test]
 fn the_review_verb_cannot_release_a_failed_coherence_gate() {
-    let mut s = to_gate(svc_with(0.9, true, 1.0));
+    let mut s = to_gate(svc_with(0.9, true, 5e-3));
     assert_eq!(
         s.state(),
         RunState::CoherenceHold,
-        "a unit noise floor swamps the -20 dB sysID burst, so the gate genuinely fails"
+        "a 5 mg noise floor swamps the -60 dB sysID burst, so the gate genuinely fails"
     );
     let refusal = s
         .proceed_after_review()

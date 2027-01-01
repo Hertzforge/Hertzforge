@@ -298,6 +298,8 @@
     "feasibility.moving_mass_lb.test_article",
     "feasibility.shaker",
     "operator",
+    "profile.scale.by",
+    "profile.scale.value",
     "record.streams",
     "schedule.levels.*.db",
     "schedule.levels.*.dwell_s",

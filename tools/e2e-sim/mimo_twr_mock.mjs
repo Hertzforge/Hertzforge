@@ -30,7 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { bothTabs, freePort, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -89,16 +89,16 @@ async function section(page, id) {
 /** The channel table through its rows: `nc` controls, then `nd` drives, then `nm` monitors. */
 async function channelTable(page, nc, nd, nm = 0) {
 	await section(page, 'channels');
-	await until(page, 'the channel table', async (p) => (await p.locator('[data-testid^="channel-on-"]').count()) >= nc + nd + nm);
+	await until(page, 'the channel table', async (p) => (await p.locator('[data-testid^="channel-on-"]').count()) > 1);
 	const ctl = [0, ...Array.from({ length: nc - 1 }, (_, k) => k + 2)];
 	const drv = [1, ...Array.from({ length: nd - 1 }, (_, k) => nc + 1 + k)];
 	const mon = Array.from({ length: nm }, (_, k) => nc + nd + k);
-	const states = await page.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked]));
+	const states = await bothTabs(page, (p) => p.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked])));
 	for (const [i, checked] of states) {
 		const on = ctl.includes(i) || drv.includes(i) || mon.includes(i);
-		if (checked !== on) await page.locator(`[data-testid="channel-on-${i}"]`).setChecked(on, { force: true });
+		if (checked !== on) await (await showRow(page, `channel-on-${i}`)).setChecked(on, { force: true });
 	}
-	for (const i of [...ctl, ...drv, ...mon]) if (i > 1) await tid(page, `channel-role-${i}`).selectOption(ctl.includes(i) ? 'control' : drv.includes(i) ? 'drive' : 'monitor');
+	for (const i of [...ctl, ...drv, ...mon]) if (i > 1) await (await showRow(page, `channel-role-${i}`)).selectOption(ctl.includes(i) ? 'control' : drv.includes(i) ? 'drive' : 'monitor');
 	await page.waitForTimeout(300);
 	if (await tid(page, 'table-apply').isEnabled()) await tid(page, 'table-apply').click();
 	await until(page, 'the drives', async (p) => (await p.locator('[data-testid^="mtwr-drive-ceiling-"]').count()) === nd, 20_000);

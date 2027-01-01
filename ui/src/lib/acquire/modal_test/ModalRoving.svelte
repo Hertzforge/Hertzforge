@@ -76,7 +76,7 @@
 				</div>
 				{#if d.roving.how === 'list'}
 					<label class="lbl" for="mt-rov-text">Points</label>
-					<textarea id="mt-rov-text" class="field mono" rows="6" bind:value={d.roving.text} disabled={locked} placeholder={'2\n3\n4 Z+'} data-testid="mt-rov-text"></textarea>
+					<textarea id="mt-rov-text" class="field mono" rows="8" bind:value={d.roving.text} disabled={locked} placeholder={'2\n3\n4 Z+'} data-testid="mt-rov-text"></textarea>
 					<p class="help">A node a line, or separated by spaces or commas; a direction after the node (4 Z+) when one row roves. A column pasted from a sheet reads as it is.</p>
 					{#if parsed}<p class="aq-small" data-testid="mt-rov-count">{parsed.points.length} {parsed.points.length === 1 ? 'point' : 'points'} read.</p>{/if}
 				{:else}

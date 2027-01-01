@@ -559,6 +559,9 @@ pub struct SineStatus {
     /// Whether test progress is held (the operator's hold): the tone stays at
     /// its frequency and level, still under control.
     pub held: bool,
+    /// Whether a one-direction sweep is on its way back to where the next one
+    /// starts: nothing is driven, and the time is not counted.
+    pub returning: bool,
     /// The sweep's direction now; `None` outside a sweep.
     pub direction: Option<SweepDirection>,
     /// The sweep rate now, Hz per second, signed (negative sweeping down); 0

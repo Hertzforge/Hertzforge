@@ -286,6 +286,7 @@ impl SrsEngine for SimulatedEngine {
             .limit_channels
             .iter()
             .map(|l| LimitFigures {
+                channel: l.channel,
                 name: format!("ch{}", l.channel),
                 bands_hz: s.bands_hz.clone(),
                 predicted: target.iter().map(|t| 0.5 * t).collect(),
@@ -332,6 +333,7 @@ impl SrsEngine for SimulatedEngine {
                 edges: preview::envelope_edges(&target, &env),
                 target,
                 measured: Some(measured_srs),
+                held: Default::default(),
             }),
             measured: Some(measured),
             drive,
@@ -427,7 +429,7 @@ impl SrsEngine for SimulatedEngine {
             .collect();
         Some(IdentFigures {
             gain: vec![1.0 / GAIN_V_PER_G; n],
-            floor: c.h_floor_frac / GAIN_V_PER_G,
+            floor: Some(c.h_floor_frac / GAIN_V_PER_G),
             coherence: vec![0.998; n],
             hold: c.min_mean_coherence,
             unit: "g".into(),

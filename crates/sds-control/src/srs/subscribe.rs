@@ -4,7 +4,9 @@
 
 use super::view::{self, IdentFigures, LawReading, PulseFigures, Row, SrsView};
 use crate::codec::Arrays;
+use crate::history;
 use crate::protocol::{num, MethodError};
+use crate::pulse::live::{Inputs, Live};
 use serde_json::{json, Map, Value};
 
 pub use crate::shock::subscribe::{
@@ -13,12 +15,17 @@ pub use crate::shock::subscribe::{
 };
 
 /// The quantities this service offers, in the order the result lists them.
-pub const QUANTITIES: [&str; 11] = [
+pub const QUANTITIES: [&str; 16] = [
     "srs",
+    "control_error",
     "pulse",
     "velocity",
     "displacement",
     "identification",
+    "frf",
+    "coherence",
+    "time",
+    "spectrogram",
     "components",
     "limit_channels",
     "limit_frf",
@@ -31,10 +38,17 @@ pub const QUANTITIES: [&str; 11] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quantity {
     Srs,
+    ControlError,
     Pulse,
     Velocity,
     Displacement,
     Identification,
+    /// The identified gain alone, and its coherence alone.
+    Frf,
+    Coherence,
+    /// The inputs' own samples as the station plays, and their spectra.
+    Time,
+    Spectrogram,
     Components,
     LimitChannels,
     LimitFrf,
@@ -47,10 +61,15 @@ impl Quantity {
     pub fn parse(name: &str) -> Option<Quantity> {
         Some(match name {
             "srs" => Quantity::Srs,
+            "control_error" => Quantity::ControlError,
             "pulse" => Quantity::Pulse,
             "velocity" => Quantity::Velocity,
             "displacement" => Quantity::Displacement,
             "identification" => Quantity::Identification,
+            "frf" => Quantity::Frf,
+            "coherence" => Quantity::Coherence,
+            "time" => Quantity::Time,
+            "spectrogram" => Quantity::Spectrogram,
             "components" => Quantity::Components,
             "limit_channels" => Quantity::LimitChannels,
             "limit_frf" => Quantity::LimitFrf,
@@ -64,10 +83,15 @@ impl Quantity {
     pub fn name(self) -> &'static str {
         match self {
             Quantity::Srs => "srs",
+            Quantity::ControlError => "control_error",
             Quantity::Pulse => "pulse",
             Quantity::Velocity => "velocity",
             Quantity::Displacement => "displacement",
             Quantity::Identification => "identification",
+            Quantity::Frf => "frf",
+            Quantity::Coherence => "coherence",
+            Quantity::Time => "time",
+            Quantity::Spectrogram => "spectrogram",
             Quantity::Components => "components",
             Quantity::LimitChannels => "limit_channels",
             Quantity::LimitFrf => "limit_frf",
@@ -81,8 +105,13 @@ impl Quantity {
     pub fn is_time(self) -> bool {
         matches!(
             self,
-            Quantity::Pulse | Quantity::Velocity | Quantity::Displacement
+            Quantity::Pulse | Quantity::Velocity | Quantity::Displacement | Quantity::Time
         )
+    }
+
+    /// Whether it is drawn from the samples as they come, and not from a pulse.
+    pub fn is_live(self) -> bool {
+        matches!(self, Quantity::Time | Quantity::Spectrogram)
     }
 }
 
@@ -93,6 +122,9 @@ pub struct Plot {
     pub quantity: Quantity,
     /// Set for the time histories only.
     pub points: Option<usize>,
+    /// The inputs shown, and the newest seconds of them: a `time` plot or a `spectrogram`.
+    pub channels: Option<Inputs>,
+    pub window_s: Option<f64>,
 }
 
 /// What one connection asked to be sent, every default filled in.
@@ -103,6 +135,11 @@ pub struct Subscription {
 }
 
 impl Subscription {
+    /// Whether a plot of it moves while the station plays.
+    pub fn is_live(&self) -> bool {
+        self.plots.iter().any(|p| p.quantity.is_live())
+    }
+
     /// The least time between two frames.
     pub fn period(&self) -> std::time::Duration {
         std::time::Duration::from_secs_f64(1.0 / self.rate_hz)
@@ -182,14 +219,17 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
         let o = p
             .as_object()
             .ok_or_else(|| bad(&format!("plots[{i}]"), "each plot is an object"))?;
-        if let Some(k) = o
-            .keys()
-            .find(|k| !matches!(k.as_str(), "id" | "quantity" | "points"))
-        {
+        if let Some(k) = o.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "id" | "quantity" | "points" | "channels" | "window_s"
+            )
+        }) {
             return Err(bad(
                 &at(k),
                 format!(
-                    "a plot has an id, a quantity and, for a time history, points; not \"{k}\""
+                    "a plot has an id, a quantity, points for a time history, and channels and \
+                     window_s for the samples as they come; not \"{k}\""
                 ),
             ));
         }
@@ -221,10 +261,14 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
             )
         })?;
         let points = parse_points(quantity.is_time(), o.get("points"), &at("points"))?;
+        let channels = Inputs::parse(quantity.is_live(), o.get("channels"), &at("channels"))?;
+        let window_s = history::parse_window(quantity.name(), o.get("window_s"), &at("window_s"))?;
         plots.push(Plot {
             id,
             quantity,
             points,
+            channels,
+            window_s,
         });
     }
     Ok(Some(Subscription { rate_hz, plots }))
@@ -252,6 +296,12 @@ pub fn result_json(sub: Option<&Subscription>) -> Value {
             if let Some(n) = p.points {
                 m.insert("points".into(), Value::from(n));
             }
+            if let Some(c) = &p.channels {
+                m.insert("channels".into(), c.to_json());
+            }
+            if let Some(s) = p.window_s {
+                m.insert("window_s".into(), num(s));
+            }
             Value::Object(m)
         })
         .collect();
@@ -269,13 +319,21 @@ pub struct DataContext<'a> {
     pub view: &'a SrsView,
     pub last: Option<&'a PulseFigures>,
     pub identification: Option<&'a IdentFigures>,
+    pub live: &'a Live,
     pub law: &'a [LawReading],
     pub rows: &'a [Row],
 }
 
+fn live_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> (Value, Vec<Value>) {
+    let of = p.channels.as_ref().unwrap_or(&Inputs::All);
+    let spectrogram = p.quantity == Quantity::Spectrogram;
+    ctx.live
+        .views(spectrogram, of, p.window_s, p.points, arrays)
+}
+
 /// The views of one plot. A plot of the latest pulse is empty until a pulse has
-/// fired, `identification` and `limit_frf` until identification has ended, and
-/// `limit_channels` without limit channels.
+/// fired, `identification` until enough of the identification has been heard,
+/// `limit_frf` until it has ended, and `limit_channels` without limit channels.
 pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<Value> {
     let pts = p.points;
     match p.quantity {
@@ -283,6 +341,12 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
             .last
             .and_then(|f| f.srs.as_ref())
             .map_or_else(Vec::new, |s| vec![view::srs_view(s, arrays)]),
+        Quantity::ControlError => ctx
+            .last
+            .and_then(|f| f.srs.as_ref().map(|s| (s, &f.limits)))
+            .map_or_else(Vec::new, |(s, limits)| {
+                vec![view::control_error_view(s, limits, arrays)]
+            }),
         Quantity::Pulse => ctx.last.map_or_else(Vec::new, |f| {
             let mut out = Vec::new();
             if let Some(m) = &f.measured {
@@ -308,6 +372,14 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
         Quantity::Identification => ctx
             .identification
             .map_or_else(Vec::new, |i| view::identification_views(i, arrays)),
+        Quantity::Frf => ctx
+            .identification
+            .map_or_else(Vec::new, |i| vec![view::gain_view(i, arrays)]),
+        Quantity::Coherence => ctx
+            .identification
+            .map_or_else(Vec::new, |i| vec![view::coherence_view(i, arrays)]),
+        // Their channels go beside them (`data_json`).
+        Quantity::Time | Quantity::Spectrogram => live_views(p, ctx, arrays).1,
         Quantity::Components => ctx
             .last
             .and_then(|f| f.components.as_ref())
@@ -331,6 +403,13 @@ pub fn data_json(ctx: &DataContext<'_>, sub: &Subscription, arrays: &mut Arrays)
         .plots
         .iter()
         .map(|p| {
+            if p.quantity.is_live() {
+                let (channels, views) = live_views(p, ctx, arrays);
+                return json!({
+                    "id": p.id, "quantity": p.quantity.name(), "channels": channels,
+                    "views": views,
+                });
+            }
             json!({
                 "id": p.id,
                 "quantity": p.quantity.name(),

@@ -19,8 +19,8 @@
 // 3. Identification in blocks of 8192 points; Limits: the drive ceiling and abort, which have no default.
 // 4. Control: the classical laws from the service; a law file imported by its path shows its
 //    parameters from its manifest; the built-in law is chosen again for the run.
-// 5. Proceed to Run applies; Start identifies; the review hold brings |H| and the coherence
-//    forward; Proceed.
+// 5. Proceed to Run applies; Start identifies; the System ID page comes forward with |H|,
+//    the coherence and the review; Proceed.
 // 6. Pulses fill the table and the Pulse page follows; the level card's words; a page opened in a
 //    window of its own follows the run; two pulses picked in the table lay over the Pulse page;
 //    the run completes.
@@ -249,15 +249,18 @@ try {
 	await tid(a, 'act-start').click();
 	await until(a, 'the review hold', async (p) => (await runState(p)) === 'review', 120_000);
 	check('the review hold says what it waits for', await tid(a, 'shock-review').isVisible());
-	check('and brings the identified system forward', (await pageName(a)) === 'Identification');
+	check('and the System ID page is forward', (await pageName(a)) === 'System ID');
 	await until(a, 'the identified system', async (p) => {
 		const t = await text(p, 'shock-page-view');
 		return /\|H\||Gain/i.test(t) && /Coherence/.test(t);
 	}, 20_000);
 	check('|H| and the coherence are drawn', true);
+	check('with the review of what was identified', await tid(a, 'sysid-review').isVisible(), await text(a, 'review-count'));
 	await neverLive(a, 'review');
 	await shot(a, 'review');
 	await tid(a, 'review-proceed').click();
+	await until(a, 'the run pages again', async (p) => (await pageName(p)) === 'Pulse', 60_000);
+	check('the run pages come back as the pulses start', true);
 	await until(a, 'three pulses', async (p) => (await pulsesFired(p)) >= 3, 120_000);
 	await showPage(a, 'Pulse');
 	const pulsePage = await text(a, 'shock-page-view');

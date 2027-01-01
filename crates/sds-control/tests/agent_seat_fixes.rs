@@ -865,3 +865,18 @@ async fn the_controls_a_virtual_limit_reads_are_a_persons() {
     .await;
     p.ok("seat.take_back", json!({})).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_cannot_confirm_a_run_above_the_test_spec() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual(600.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back", json!([])).await;
+    for arm in ["random.arm", "sine.arm", "shock.arm", "srs.arm"] {
+        let e = a.refused(arm, json!({"above_spec_confirmed": true})).await;
+        assert_eq!(e["reason"], "person_only", "{arm}: {e}");
+        assert_eq!(e["detail"]["param"], "above_spec_confirmed");
+    }
+}

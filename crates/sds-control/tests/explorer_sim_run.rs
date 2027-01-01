@@ -221,6 +221,47 @@ async fn explorer_sim_1_dwells_meet_the_stations_response_and_the_peak_is_a_mode
     drop(r.svc);
 }
 
+/// A 5 Hz dwell, as a shaker's travel is checked: the frame's tone and the survey plot give the
+/// displacement of the station's own response, and so does the motion the limits are checked on.
+#[tokio::test]
+async fn explorer_sim_10_a_5_hz_dwell_reads_its_whole_displacement() {
+    let mut cfg = config(4.0, 240.0);
+    cfg["band_hz"] = json!([5, 2000]);
+    cfg["start_hz"] = json!(5);
+    let mut r = rig(Duration::from_secs(30), None, cfg).await;
+    r.c.ok(
+        "explorer.subscribe",
+        json!({"rate_hz": 10, "plots": [
+            {"id": "s", "quantity": "survey", "motion": "displacement"}]}),
+    )
+    .await;
+    r.c.ok("explorer.start", json!({})).await;
+    r.c.ok("explorer.steer", json!({"vpk": 0.2})).await;
+    listen(&mut r.c, Duration::from_millis(2500)).await;
+    let d = r.c.of_topic("explorer.data").last().unwrap().data().clone();
+    let w = std::f64::consts::TAU * 5.0;
+    let want = 2.0 * 0.2 * station_gain(5.0) * 386.0886 / (w * w);
+    let near = |x: f64, of: f64| (x - of).abs() < 0.02 * of;
+    let tone = &d["control"]["tone"];
+    assert_eq!(tone["hz"], json!(5), "{tone}");
+    let read = tone["displacement_in"].as_f64().unwrap();
+    assert!(
+        near(read, want),
+        "the tone reads {read} in pk-pk, not {want}"
+    );
+    let limits = d["control"]["displacement_mil"].as_f64().unwrap() * 2.0 / 1000.0;
+    assert!(
+        near(limits, want),
+        "the limits' motion reads {limits} in pk-pk, not {want}"
+    );
+    r.c.ok("explorer.steer", json!({"vpk": 0})).await;
+    listen(&mut r.c, Duration::from_millis(600)).await;
+    let d = r.c.of_topic("explorer.data").last().unwrap().data().clone();
+    assert_eq!(d["control"]["tone"], Value::Null, "nothing is driven");
+    r.c.ok("explorer.stop", json!({})).await;
+    drop(r.svc);
+}
+
 #[tokio::test]
 async fn explorer_sim_2_steering_answers_what_the_step_adopted() {
     let mut r = rig(Duration::from_secs(30), None, config(1.0, 240.0)).await;
@@ -408,4 +449,43 @@ async fn explorer_sim_8_a_simulation_run_and_an_explorer_run_exclude_each_other(
     let e = r.c.refused("explorer.start", json!({})).await;
     assert_eq!(e["reason"], "run_active");
     r.c.ok("sim.stop", json!({})).await;
+}
+
+/// A dwell's spectrogram and its time plot over a chosen window both read the tone's own
+/// amplitude at its own frequency, at the 10 kHz end of a survey as at the low end.
+#[tokio::test]
+async fn explorer_sim_11_a_dwell_reads_its_amplitude_in_the_spectrogram_and_over_two_seconds() {
+    let mut r = rig(Duration::from_secs(30), None, config(4.0, 240.0)).await;
+    r.c.ok(
+        "explorer.subscribe",
+        json!({"rate_hz": 10, "plots": [
+            {"id": "g", "quantity": "spectrogram", "channels": "control", "window_s": 10},
+            {"id": "t", "quantity": "time", "points": 2048, "window_s": 2}]}),
+    )
+    .await;
+    r.c.ok("explorer.start", json!({})).await;
+    r.c.ok("explorer.steer", json!({"hz": 200, "vpk": 0.2}))
+        .await;
+    listen(&mut r.c, Duration::from_millis(4000)).await;
+    let data = r.c.of_topic("explorer.data");
+    let e = data.last().unwrap();
+    let want = 0.2 * station_gain(200.0);
+    let g = support::Gram::of(e, "g");
+    let (level, lo, hi) = g.peak(g.times.len() - 1);
+    assert!((lo..=hi).contains(&200.0), "the tone is at {lo} to {hi} Hz");
+    // half a second's lines are 1 Hz apart or closer, so a Hann line between two reads up to
+    // 15 % low
+    assert!(
+        level > 0.84 * want && level < 1.02 * want,
+        "{level} of {want}"
+    );
+    assert_eq!(g.view["value"], json!({"label": "Amplitude", "unit": "g"}));
+    let (t, y) = support::first_series(e, "t");
+    let long = t.last().unwrap() - t[0];
+    assert!((1.98..=2.0).contains(&long), "{long} s of time");
+    assert!(t.len() <= 2048, "{} points", t.len());
+    let top = y.iter().fold(0.0f64, |a, b| a.max(b.abs()));
+    assert!((top - want).abs() < 0.03 * want, "{top} of {want}");
+    r.c.ok("explorer.stop", json!({})).await;
+    drop(r.svc);
 }

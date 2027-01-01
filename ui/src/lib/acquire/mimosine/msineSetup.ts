@@ -27,6 +27,7 @@ import type { MimoSineConfig, MimoSineLawEntry, MimoSinePhasePoint, MimoSineTest
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
 import { newRow, profileDraftOf, profileOf, type SineProfileDraft } from '../sine/sineSetup';
+import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -171,7 +172,7 @@ export function defaultMsineSetup(): MsineDraft {
 			stepped: { on: 'grid', steps_per_octave: 3, spacing: 'log', frequencies_hz: [50, 100, 200], by: 'computed', seconds: 10, cycles: 1000 }
 		},
 		acquisition: { fs_hz: null, tick_ms: 10 },
-		schedule: { mode: 'auto', levels: [-12, -6, 0], start_db: -12, per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 } },
+		schedule: { mode: 'auto', levels: defaultLevels(), start_db: defaultLevels()[0], per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 } },
 		identification: { level_db: -20, resolution_hz: 0.25, frames: null, trust_coherence: 0.5, gate_coherence: 0.5, review: true },
 		law: { id: '', params: {} },
 		control: {
@@ -461,7 +462,7 @@ export function fromMsineConfig(c: MimoSineConfig): MsineDraft {
 		test.stepped = { ...test.stepped, on: 'grid', steps_per_octave: t.steps_per_octave, spacing: t.spacing ?? 'log', ...(t.dwell ? dwellBy(t.dwell) : { by: 'computed' as const }) };
 	}
 	const sch = c.schedule ?? {};
-	const levels = sch.levels_db ?? [-12, -9, -6, -3, 0];
+	const levels = sch.levels_db ?? [...STANDARD_LEVELS];
 	const rung = (r: SineRungFor | undefined) => (!r ? { by: 'sweeps' as const, n: 1 } : 'sweeps' in r ? { by: 'sweeps' as const, n: r.sweeps } : { by: 'seconds' as const, n: r.seconds });
 	const ctl = c.control ?? {};
 	const tr = ctl.tracking;

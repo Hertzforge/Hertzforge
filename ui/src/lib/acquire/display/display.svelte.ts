@@ -12,7 +12,8 @@
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { DataPlot, LiveQuantity, RandomData, RandomSubscribeResult, SubscribePlot } from '$lib/protocol/types';
 import { CONTROL_TOPICS as T } from '$lib/protocol/types';
-import { defaultRandomScreen, RANDOM_CARDS, RANDOM_LEGACY, RANDOM_TYPES } from '../screen/layout';
+import { defaultRandomScreen, RANDOM_CARDS, RANDOM_LEGACY, RANDOM_SYSID, RANDOM_TYPES } from '../screen/layout';
+import { timeAsked } from '../plots/window';
 import { ScreenState, type PlotPanel, type ScreenHooks, type ScreenOptions } from '../screen/screen.svelte';
 
 export type DisplayOptions = ScreenOptions;
@@ -23,8 +24,7 @@ export function subscriptionFor(plots: PlotPanel[]): SubscribePlot[] {
 		const type = RANDOM_TYPES.find((t) => t.id === p.plot.quantity);
 		const out: SubscribePlot = { id: p.id, quantity: p.plot.quantity as LiveQuantity };
 		if (type?.channels) out.channels = Array.isArray(p.plot.channels) ? [...p.plot.channels] : p.plot.channels;
-		if (type?.time) out.points = p.plot.points;
-		return out;
+		return { ...out, ...timeAsked(type, p.plot) };
 	});
 }
 
@@ -33,6 +33,7 @@ export const RANDOM_SCREEN: ScreenHooks = {
 	types: RANDOM_TYPES,
 	cards: RANDOM_CARDS,
 	defaultLayout: defaultRandomScreen,
+	sysid: RANDOM_SYSID,
 	legacy: RANDOM_LEGACY,
 	feed: { method: 'random.subscribe', topic: T.data, params: (plots, rate) => ({ rate_hz: rate, plots: subscriptionFor(plots) }) }
 };
@@ -44,7 +45,7 @@ export class DisplayState extends ScreenState<RandomData, RandomSubscribeResult>
 
 	/** The quantities the service offers (all of them until it has said). */
 	get quantities(): LiveQuantity[] {
-		return this.accepted?.quantities ?? ['control', 'drive', 'response', 'time', 'coherence', 'readings'];
+		return this.accepted?.quantities ?? ['control', 'control_error', 'drive', 'response', 'time', 'spectrogram', 'frf', 'coherence', 'readings'];
 	}
 
 	/** This plot's data in the last frame, or null. */

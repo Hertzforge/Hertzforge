@@ -45,7 +45,7 @@ export const MTWR_PAGE_QUANTITIES: Record<MtwrPageKind, MimoTwrQuantity[]> = {
 
 export const MTWR_TIME_QUANTITIES: readonly MimoTwrQuantity[] = ['reference', 'response', 'error', 'envelope', 'drive', 'limit', 'scope'];
 /** The quantities drawn per channel: a plot may pick one channel. */
-export const MTWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = ['reference', 'response', 'error', 'envelope', 'drive', 'limit', 'frf', 'coherence', 'scope'];
+export const MTWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = ['reference', 'response', 'control_error', 'error', 'envelope', 'drive', 'limit', 'frf', 'coherence', 'scope'];
 
 export const MTWR_PAGES: PulsePageSet<MtwrPageKind, MimoTwrQuantity> = {
 	testType: 'mimo_twr',
@@ -70,6 +70,7 @@ export const MTWR_SCREEN: PulseScreenSpec<MtwrPageKind, MimoTwrQuantity> = {
 	plots: [
 		['envelope', { words: 'Envelope', help: "Each control's measured record over its reference at the level played, with the envelope's alarm and abort bands.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'], allWords: 'every control' }],
 		['response', { words: 'Response', help: "A control's or a monitor's measured record over its reference.", group: 'time', families: ['measured', 'reference'], allWords: 'every control' }],
+		['control_error', { words: 'Control Error', help: "How far each control was from its target on the last play, in dB by third-octave band, about a flat line at 0. The four controls furthest out, or the one picked.", group: 'frequency', families: ['measured', 'reference'], allWords: 'the controls furthest out' }],
 		['reference', { words: 'Reference', help: "A control's or a monitor's reference at the level played.", group: 'time', families: ['reference'], allWords: 'every control' }],
 		['error', { words: 'Error', help: 'The last play\'s response less its reference.', group: 'time', families: ['measured'], allWords: 'every control' }],
 		['error_by_play', { words: 'Convergence', help: "Each control's rms error against the play, with the gate.", group: 'numbers', families: ['measured', 'tolerance'] }],
@@ -98,7 +99,7 @@ export interface MtwrChannels {
 	limits: string[];
 }
 
-/** The kind of channel each per-channel quantity is drawn for. */
+/** The kind of channel each per-channel quantity is drawn for; the control error draws its controls in one view. */
 const CHANNEL_KIND: Record<string, keyof MtwrChannels> = {
 	reference: 'controls',
 	response: 'controls',

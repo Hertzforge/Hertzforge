@@ -145,6 +145,14 @@
      "verdict": "not_evaluated",
      "message": "no shaker record"
     }
+   ],
+   "limits": [
+    {
+     "channel": 5,
+     "description": "Bracket",
+     "mark": "limiting",
+     "words": "Limit will be active from 310 to 320 Hz: it holds the drive down on 2 lines, by up to 6.0 dB"
+    }
    ]
   },
   "excluded": [],

@@ -6,6 +6,7 @@ pub mod backend;
 pub mod config;
 pub mod model;
 pub mod record;
+pub mod review;
 pub mod run;
 pub mod subscribe;
 pub mod view;

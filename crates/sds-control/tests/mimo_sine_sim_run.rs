@@ -173,12 +173,25 @@ async fn mimo_sine_a_limit_channel_notches_the_drive_on_the_base_and_article() {
     for k in 0..4 {
         cfg["channels"]["controls"][k]["profile"] = msine::flat(1.0, 1.5, 12.0);
     }
+    // `error` is what a screen saved before asks for
+    c.ok(
+        "mimo_sine.subscribe",
+        json!({"rate_hz": 10, "plots": [{"id": "e", "quantity": "control_error"},
+                                        {"id": "l", "quantity": "limit"},
+                                        {"id": "old", "quantity": "error", "channels": [2]}]}),
+    )
+    .await;
     let end = msine::run_to_end(&mut c, cfg).await;
     assert!(
         matches!(end["end"]["outcome"].as_str(), Some("completed")),
         "{}",
         end["end"]
     );
+    // The review after identification said which limit would act, and over what band.
+    let said = end["review"]["limits"].clone();
+    let words = |i: usize| said[i]["words"].as_str().unwrap().to_owned();
+    assert!(words(0).starts_with("Limit will be active from "), "{said}");
+    assert_eq!(said[0]["mark"], "limiting");
     let log = c.ok("mimo_sine.log", json!({})).await;
     let notch_in = log["entries"]
         .as_array()
@@ -190,6 +203,61 @@ async fn mimo_sine_a_limit_channel_notches_the_drive_on_the_base_and_article() {
     assert!(
         report["limits"][0]["notched_s"].as_f64().unwrap() > 0.0,
         "{report}"
+    );
+    // The limit channel's error stands in every control's place where it held the drives down, and
+    // is its reading against its bound.
+    let schema = support::schema::Schema::load();
+    let mut held_points = 0;
+    let mut held_hz = (f64::INFINITY, 0.0f64);
+    for (i, e) in c.events.iter().enumerate() {
+        if e.topic() != "mimo_sine.data" || e.data()["plots"][0]["views"][0].is_null() {
+            continue;
+        }
+        schema.assert_valid(e.data(), Some("mimoSineData"));
+        let plots = &e.data()["plots"];
+        let view = &plots[0]["views"][0];
+        assert_eq!(view["title"], "Control Error");
+        let names = |view: &Value| -> Vec<String> {
+            let all = view["series"].as_array().unwrap().iter();
+            all.map(|s| s["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert!(series_y(&c, i, view, "Target").iter().all(|y| *y == 0.0));
+        let old = &plots[2]["views"][0];
+        assert_eq!(plots[2]["quantity"], "control_error");
+        let drawn = names(old);
+        assert!(drawn.contains(&"Control 2".into()) && !drawn.contains(&"Control 1".into()));
+        for name in names(view)
+            .iter()
+            .filter(|n| n.starts_with("Active limit: Channel "))
+        {
+            let held = series_y(&c, i, view, name);
+            for k in 1..=4 {
+                let control = series_y(&c, i, view, &format!("Control {k}"));
+                for (h, y) in held.iter().zip(&control) {
+                    assert!(h.is_nan() || y.is_nan(), "one curve where {name} holds");
+                }
+            }
+            let series = view["series"].as_array().unwrap().iter();
+            let x = &series.clone().find(|s| s["name"] == **name).unwrap()["x"];
+            let x = e.decoded.as_ref().unwrap().array(x).unwrap().to_f64();
+            let at = x.iter().zip(&held).filter(|(_, h)| !h.is_nan());
+            held_hz = at.fold(held_hz, |(a, b), (f, _)| (a.min(*f), b.max(*f)));
+            let on: Vec<f64> = held.into_iter().filter(|h| !h.is_nan()).collect();
+            assert!(on.iter().all(|h| *h > -6.0 && *h < 3.0), "{name}: {on:?}");
+            held_points += on.len();
+            let channel = &name["Active limit: Channel ".len()..][..1];
+            let label = json!(format!("Ch {channel} Limit Active"));
+            let regions = view["regions"].as_array().unwrap();
+            assert!(regions.iter().any(|r| r["label"] == label), "{regions:?}");
+        }
+    }
+    assert!(held_points > 0, "no limit channel held the drives down");
+    // Where it held is where the review said it would.
+    let hz: Vec<f64> = (words(0).split(' ').filter_map(|w| w.parse().ok())).collect();
+    assert!(
+        (held_hz.0 - hz[0]).abs() < 15.0 && (held_hz.1 - hz[1]).abs() < 15.0,
+        "held {held_hz:?} Hz: {said}"
     );
 }
 

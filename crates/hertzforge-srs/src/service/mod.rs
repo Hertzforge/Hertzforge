@@ -64,12 +64,15 @@
 //! ceilings are inert. The capability truth is read from
 //! [`hertzforge_shock_common::PathCapabilities`] - never re-derived here.
 
+pub mod burst;
 pub mod closed;
 mod coherent;
 pub mod config;
+mod ident_level;
 pub mod pacer;
 pub mod plant;
 pub mod report;
+pub mod review;
 
 use crate::control::{SrsInputs, SrsLawFactory, SrsRatioFactory};
 use crate::iterate::{synthesize_to_target, SynthesisEngine};
@@ -137,6 +140,21 @@ pub enum ServiceError {
         /// The drive abort, volts peak.
         abort_vpk: f64,
     },
+    /// The burst's response did not come to the identification's level: the drive is at
+    /// the drive ceiling, or the steps are spent.
+    IdentificationLevel {
+        /// The level asked for, dB against the full-level synthesis.
+        level_db: f64,
+        /// The control response's peak it asks for, g.
+        target_g: f64,
+        /// The peak the last step was judged on, g.
+        reached_g: f64,
+        /// The last drive played, volts peak.
+        drive_vpk: f64,
+        /// That drive was the drive ceiling.
+        at_ceiling: bool,
+        steps: usize,
+    },
 }
 
 impl std::fmt::Display for ServiceError {
@@ -156,6 +174,39 @@ impl std::fmt::Display for ServiceError {
                 "the drive at {level_db:+.1} dB would be {vpk:.3} V pk, over the {abort_vpk:.3} V \
                  pk drive abort"
             ),
+            ServiceError::IdentificationLevel {
+                level_db,
+                target_g,
+                reached_g,
+                drive_vpk,
+                at_ceiling,
+                steps,
+            } => {
+                let g = hertzforge_dsp::level_search::sig3;
+                write!(
+                    f,
+                    "the identification at {level_db} dB against the full-level synthesis needs \
+                     {} g peak at the control; ",
+                    g(*target_g)
+                )?;
+                if *at_ceiling {
+                    write!(
+                        f,
+                        "at the drive ceiling, {} V pk, it read {} g. Check the amplifier and \
+                         the control gauge, lower the identification's level, or raise the drive \
+                         ceiling",
+                        g(*drive_vpk),
+                        g(*reached_g)
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{steps} steps did not settle on it, the last reading {} g. Check the \
+                         control gauge and its cable",
+                        g(*reached_g)
+                    )
+                }
+            }
         }
     }
 }
@@ -330,6 +381,12 @@ pub struct SrsShockService {
     wait_observer: Option<Box<dyn FnMut(f64) + Send>>,
     /// When the last pulse started, on the pacer.
     last_pulse_start_s: Option<f64>,
+    /// The short plays that looked for the identification's level.
+    ident_steps: usize,
+    /// Each input's signal to noise on the last of them, in the order a fire gives them.
+    ident_snr: Vec<Option<f64>>,
+    /// What every input gave in the identification.
+    answers: Vec<review::InputAnswer>,
 }
 
 impl SrsShockService {
@@ -411,6 +468,9 @@ impl SrsShockService {
             last_limit_status: LawLimitStatus::default(),
             last_gains: Vec::new(),
             identification_scale_db: 0.0,
+            ident_steps: 0,
+            ident_snr: Vec::new(),
+            answers: Vec::new(),
             identification: None,
             held: None,
             prediction: None,
@@ -687,6 +747,7 @@ impl SrsShockService {
             if let FirePath::Host(p) = &mut self.path {
                 p.ensure_open().map_err(ServiceError::Plant)?;
             }
+            self.drain_warnings(None);
             // The plant has now CONFIGURED the device and adopted its rate.
             // Everything the service denominates in Hz is re-derived here, BEFORE
             // any synthesis, system ID or arm-time notch reads `self.fs_hz`.
@@ -834,6 +895,17 @@ impl SrsShockService {
                 text: format!("station park (stop) reported: {e}"),
             });
         }
+        self.drain_warnings(None);
+    }
+
+    /// What the device's driver reported since the last look, into the log.
+    fn drain_warnings(&mut self, pulse: Option<u64>) {
+        let FirePath::Host(p) = &mut self.path else {
+            return;
+        };
+        for text in p.take_warnings() {
+            self.log.push(EventKind::DriverWarning { pulse, text });
+        }
     }
 
     /// Emergency-park the fire path. Same best-effort contract as
@@ -844,6 +916,7 @@ impl SrsShockService {
                 text: format!("station park (emergency_stop) reported: {e}"),
             });
         }
+        self.drain_warnings(None);
     }
 
     // --- system ID (Path B only) ------------------------
@@ -884,14 +957,8 @@ impl SrsShockService {
             SysIdExcitation::Shaped => model_wave.iter().map(|&v| v * level).collect(),
             SysIdExcitation::StandardPulse => {
                 // A few-sample broadband rectangle (the classical low-level pulse).
-                let width = ((self.fs_hz / (4.0 * self.cfg.f_hi_hz)).round() as usize).max(1);
+                let (width, pad) = self.standard_pulse(spec.nfft);
                 let mut p = vec![peak * level; width];
-                // Quiet after it for a couple of low-band periods, and for a whole
-                // block at least: a longer block then also gives a sharp mode longer
-                // to ring down before the next pulse.
-                let pad = ((2.0 * self.fs_hz / self.cfg.f_lo_hz).round() as usize)
-                    .max(width)
-                    .max(spec.nfft);
                 p.resize(pad, 0.0);
                 p
             }
@@ -899,7 +966,14 @@ impl SrsShockService {
         // The closed loop: the burst is in volts, its peak held at the cap.
         let closed = self.cfg.control.clone();
         let burst_cap_v = closed.as_ref().map(|c| c.identification_vpk_cap());
-        if let Some(cap) = burst_cap_v {
+        if let Some(c) = closed.as_ref().filter(|c| c.sysid_at_level) {
+            let pk = closed::peak(&burst);
+            burst.iter_mut().for_each(|v| *v /= pk);
+            let Some(v) = self.identification_vpk(c, spec.level_db, &burst, peak * level)? else {
+                return Ok(());
+            };
+            burst.iter_mut().for_each(|u| *u *= v);
+        } else if let Some(cap) = burst_cap_v {
             self.hold_burst_at_cap(&mut burst, cap);
         }
         let burst_vpk = closed::peak(&burst);
@@ -921,67 +995,22 @@ impl SrsShockService {
             drive.extend(std::iter::repeat_n(0.0, ring));
         }
 
-        // The sysID is ONE long fire, not a train, so the cancellation hook inside
-        // `play_block_wise` is the only place an operator Stop can land during it. It is
-        // also the longest single play SRS ever commands - `4 x nfft` frames plus ring-out
+        // The longest single play SRS ever commands - `4 x nfft` frames plus ring-out
         // gaps - which is exactly why it is the fire that needs cancelling.
-        let cancel = Arc::clone(&self.cancel);
-        let fired = match &mut self.path {
-            FirePath::Host(p) => p.fire(&drive, ring, Some(&cancel)),
-            FirePath::Delegated(_) => {
-                return Err(ServiceError::BadState(
-                    "run_sysid on the delegated path (the device owns system ID)".into(),
-                ))
-            }
-        };
-        let responses = match fired {
-            Ok(r) => r,
-            Err(cancelled @ PlantError::Cancelled { .. }) => {
-                // TYPED EARLY-OUT. Nothing was measured, so the drive must NOT be
-                // armed: the run stays in `SysId`, which is the honest state (a
-                // system ID is owed) and is re-runnable. The plant is parked, so
-                // nothing is left reserved-and-running, and the flag is consumed so
-                // the retry is not cancelled before it starts. The one state that
-                // must never be reachable from here is Armed-without-an-FRF.
-                let e = cancelled.to_string();
-                self.park_plant();
-                self.cancel.store(false, Ordering::Relaxed);
-                self.log.push(EventKind::Note {
-                    text: format!(
-                        "SYSTEM ID CANCELLED at a block boundary: {e}. No FRF was measured, so \
-                         the drive was NOT armed; the run stays in SysId and run_sysid() can be \
-                         called again."
-                    ),
-                });
-                return Err(ServiceError::Cancelled(e));
-            }
-            Err(e) => {
-                // A failed sysID fire leaves the task running by the plant's
-                // contract; park it before reporting.
-                self.park_plant();
-                return Err(ServiceError::Plant(e.to_string()));
-            }
-        };
-        if let Some(o) = self.take_input_overload() {
-            // What an overloaded input read is not the response: no gain from it.
-            self.abort(
-                TripKind::InputOverload(o),
-                self.current_level_db(),
-                self.store.len() as u64,
-            );
+        let Some(responses) = self.play_identification(&drive)? else {
             return Ok(());
-        }
+        };
         // The drive during the ring-out is zero; pad so the estimator sees aligned
         // records.
         let mut drive_padded = drive;
         drive_padded.resize(responses.control_g.len(), 0.0);
 
+        let how = self
+            .burst_estimate()
+            .ok_or_else(|| ServiceError::BadState("no sysid config".into()))?;
         let estimate = |s: &Self, response: &[f64]| {
-            if pulsed {
-                s.estimate_pulse_frf(&drive_padded, response, period, spec.nfft)
-            } else {
-                s.estimate_frf(&drive_padded, response, spec.nfft)
-            }
+            let (h, coh, gxx) = how.lines(&drive_padded, response);
+            s.measured_frf(h, coh, &gxx, spec.nfft)
         };
         let mut control_frf = estimate(self, &responses.control_g);
         let band_coh = control_frf.band_coherence;
@@ -1029,6 +1058,24 @@ impl SrsShockService {
                 self.measured_limit_frfs.push((ch.name.clone(), frf));
             }
         }
+        self.answers = self
+            .input_channels()
+            .into_iter()
+            .zip(&self.ident_snr)
+            .enumerate()
+            .filter_map(|(i, ((channel, control), &snr_db))| {
+                let frf = match i.checked_sub(1) {
+                    None => control_frf.clone(),
+                    Some(m) => estimate(self, &responses.monitors.get(m)?.1),
+                };
+                Some(review::InputAnswer {
+                    channel,
+                    control,
+                    snr_db,
+                    frf,
+                })
+            })
+            .collect();
         self.control_frf = Some(control_frf);
         self.log.push(EventKind::SysId {
             channels: identified,
@@ -1149,82 +1196,25 @@ impl SrsShockService {
         self.arm_drive()
     }
 
-    /// Welch H + coherence via [`hertzforge_dsp::frf::h_estimate_hv_with_coherence`],
-    /// digested to a magnitude curve + mean in-band coherence.
-    ///
-    /// SRS stays on Hv = sqrt(Gyy/Gxx) on purpose, not H1 = |Gxy|/Gxx. H1
-    /// removes Hv's high reading under response noise (up to 1 dB, which brings
-    /// the first pulse in low, the safe side). But SRS identifies on short
-    /// blocks (0.16 s), and on sharp modes leakage makes H1 read about 0.6 dB
-    /// low, which brings the first pulse in high. On two Q30 modes at 240 and
-    /// 260 Hz at 51.2 kHz that moves the law check's "close modes" case from
-    /// +2.99 dB to +3.01 dB against its 3 dB limit. Moving SRS to H1 needs
-    /// longer identification blocks first.
-    fn estimate_frf(&self, drive: &[f64], response: &[f64], nfft: usize) -> MeasuredFrf {
-        let (h, coh) =
-            hertzforge_dsp::frf::h_estimate_hv_with_coherence(drive, response, self.fs_hz, nfft);
-        // The drive's power by the estimate's own blocks, for which lines it left out.
-        let (_, gxx) = hertzforge_dsp::spectrum::psd_welch(drive, self.fs_hz, nfft, 0.5);
-        self.measured_frf(h, coh, &gxx, nfft)
+    /// The samples a pulse of the identification lasts, and those to the end of the quiet
+    /// after it: a couple of low-band periods, and a whole block at least. A longer block
+    /// then also gives a sharp mode longer to ring down before the next pulse.
+    fn standard_pulse(&self, nfft: usize) -> (usize, usize) {
+        let width = ((self.fs_hz / (4.0 * self.cfg.f_hi_hz)).round() as usize).max(1);
+        let quiet = (2.0 * self.fs_hz / self.cfg.f_lo_hz).round() as usize;
+        (width, quiet.max(width).max(nfft))
     }
 
-    /// [`Self::estimate_frf`] for a pulse repeated every `period` samples: Hv and the
-    /// coherence averaged over the pulses, each with its whole ring-down and no window.
-    ///
-    /// Welch's windowed blocks are for a drive that is always on. A pulse a few samples
-    /// long meets the window wherever it falls, at the start of the record at the
-    /// window's zero, while its ring-down meets the window's middle: the drive read
-    /// there is next to nothing, the response is not, and the gain came out hundreds of
-    /// times high with a coherence near one. Here each pulse and all it caused are read
-    /// alike. The period is folded onto the block, so the lines are the block's and each
-    /// holds the whole period's transform at its frequency.
-    fn estimate_pulse_frf(
-        &self,
-        drive: &[f64],
-        response: &[f64],
-        period: usize,
-        nfft: usize,
-    ) -> MeasuredFrf {
-        let folded = |x: &[f64]| {
-            let mut buf = vec![(0.0f64, 0.0f64); nfft];
-            for (i, v) in x.iter().enumerate() {
-                buf[i % nfft].0 += v;
-            }
-            hertzforge_dsp::fft::fft_in_place(&mut buf);
-            buf
-        };
-        let nout = nfft / 2 + 1;
-        let (mut gxx, mut gyy) = (vec![0.0f64; nout], vec![0.0f64; nout]);
-        let mut gxy = vec![(0.0f64, 0.0f64); nout];
-        for (x, y) in drive
-            .chunks_exact(period.max(1))
-            .zip(response.chunks_exact(period.max(1)))
-        {
-            let (x, y) = (folded(x), folded(y));
-            for k in 0..nout {
-                let ((xr, xi), (yr, yi)) = (x[k], y[k]);
-                gxx[k] += xr * xr + xi * xi;
-                gyy[k] += yr * yr + yi * yi;
-                // <X conj(Y)>, as the Welch estimate has it.
-                gxy[k].0 += xr * yr + xi * yi;
-                gxy[k].1 += xi * yr - xr * yi;
-            }
-        }
-        let mut h = vec![(0.0f64, 0.0f64); nout];
-        let mut coh = vec![0.0f64; nout];
-        for k in 0..nout {
-            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
-                continue;
-            }
-            let (re, im) = gxy[k];
-            let cross = re.hypot(im);
-            if cross > 0.0 {
-                let mag = (gyy[k] / gxx[k]).sqrt();
-                h[k] = (mag * re / cross, mag * im / cross);
-            }
-            coh[k] = (cross * cross / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
-        }
-        self.measured_frf(h, coh, &gxx, nfft)
+    /// How the identification reads its burst; `None` without one.
+    pub fn burst_estimate(&self) -> Option<burst::BurstEstimate> {
+        let spec = self.cfg.sysid?;
+        let pulsed = matches!(spec.excitation, SysIdExcitation::StandardPulse);
+        Some(burst::BurstEstimate {
+            fs_hz: self.fs_hz,
+            nfft: spec.nfft,
+            period: pulsed.then(|| self.standard_pulse(spec.nfft).1 + self.ring_out_samples),
+            band_hz: (self.cfg.f_lo_hz, self.cfg.f_hi_hz),
+        })
     }
 
     /// An estimate on a block's lines as the run keeps it: with its magnitude and its
@@ -1331,15 +1321,7 @@ impl SrsShockService {
                 // Resolve the limit channels (bounds + FRFs) and plan the
                 // arm-time predictive notch at FULL level (the binding case).
                 self.limit_channels = self.resolve_limit_channels()?;
-                if !self.limit_channels.is_empty() {
-                    let comps = component_waveforms(&engine, self.fs_hz);
-                    let notch = PredictiveNotch {
-                        limit_channels: self.limit_channels.clone(),
-                        headroom_db: self.cfg.limits.as_ref().map_or(0.0, |l| l.headroom_db),
-                    };
-                    let outcome = notch
-                        .plan(&comps, self.fs_hz, &self.band_freqs, self.cfg.q)
-                        .map_err(|e| ServiceError::Config(ConfigError::BadConfig(e.to_string())))?;
+                if let Some(outcome) = self.plan_notch(&engine, &self.limit_channels)? {
                     for (j, &g) in outcome.component_gains.iter().enumerate() {
                         engine.scale_amplitude(j, g);
                     }
@@ -1417,6 +1399,31 @@ impl SrsShockService {
         }
         self.transition(RunState::Armed);
         Ok(())
+    }
+
+    /// The notch `limits` ask of `engine`'s drive at the highest level it can be taken to
+    /// (the binding case); `None` without limits.
+    fn plan_notch(
+        &self,
+        engine: &SynthesisEngine,
+        limits: &[LimitChannel],
+    ) -> Result<Option<crate::limit::NotchOutcome>, ServiceError> {
+        if limits.is_empty() {
+            return Ok(None);
+        }
+        let s = self.notch_scale();
+        let mut comps = component_waveforms(engine, self.fs_hz);
+        if s != 1.0 {
+            comps.iter_mut().flatten().for_each(|v| *v *= s);
+        }
+        let notch = PredictiveNotch {
+            limit_channels: limits.to_vec(),
+            headroom_db: self.cfg.limits.as_ref().map_or(0.0, |l| l.headroom_db),
+        };
+        notch
+            .plan(&comps, self.fs_hz, &self.band_freqs, self.cfg.q)
+            .map(Some)
+            .map_err(|e| ServiceError::Config(ConfigError::BadConfig(e.to_string())))
     }
 
     /// Resolve the config's limit-channel specs into [`LimitChannel`]s: bounds onto
@@ -1630,6 +1637,7 @@ impl SrsShockService {
                 started_at,
                 ..
             } = pace;
+            self.drain_warnings(Some(pulse_seq));
             if matches!(fired, Err(PlantError::Withheld)) {
                 // Nothing started: the station is armed with the record committed
                 // and unplayed. Parking it unreserves the record.

@@ -258,6 +258,13 @@ select.field {
 	background-position: right 9px center;
 }
 
+/* A box of several lines is as tall as its `rows`, and the operator may make it taller. */
+textarea.field {
+	height: auto;
+	padding: 6px var(--sp-2);
+	resize: vertical;
+}
+
 /* Segmented control */
 .aq-seg {
 	display: inline-flex;
@@ -280,7 +287,8 @@ select.field {
 	white-space: nowrap;
 }
 
-.aq-seg button[aria-checked='true'] {
+.aq-seg button[aria-checked='true'],
+.aq-seg button[aria-selected='true'] {
 	color: var(--text-1);
 	font-weight: var(--weight-strong);
 	background: var(--bg-4);

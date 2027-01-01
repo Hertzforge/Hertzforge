@@ -105,6 +105,50 @@ async fn sim_1_an_auto_run_completes_with_every_level_gated() {
     let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
     schema.assert_valid(&end, Some("twrState"));
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    c.ok(
+        "twr.subscribe",
+        json!({"plots": [{"id": "e", "quantity": "control_error"}, {"id": "s", "quantity": "spectra"}, {"id": "m", "quantity": "mask"}]}),
+    )
+    .await;
+    let i = c
+        .wait_for("the last play's error", LONG, |e| e.topic() == "twr.data")
+        .await;
+    let e = &c.events[i];
+    schema.assert_valid(e.data(), Some("twrData"));
+    let dec = e.decoded.as_ref().unwrap();
+    let curve = |plot: usize, name: &str| -> Option<(Vec<f64>, Vec<f64>)> {
+        let view = &e.data()["plots"][plot]["views"][0];
+        let s = view["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)?;
+        let of = |v: &Value| dec.array(v).unwrap().to_f64();
+        Some((of(&s["x"]), of(&s["y"])))
+    };
+    let (f, error) = curve(0, "Control").expect("the control's error");
+    let (target, response) = (
+        curve(1, "Target").unwrap().1,
+        curve(1, "Response").unwrap().1,
+    );
+    let (mf, trusted) = curve(2, "Trusted").unwrap();
+    assert!(curve(0, "Target").unwrap().1.iter().all(|y| *y == 0.0));
+    assert!(
+        curve(0, "Alarm high").is_none(),
+        "a TWR has no bounds by frequency"
+    );
+    assert!(error.iter().filter(|e| !e.is_nan()).count() > 100);
+    for (k, f) in f.iter().enumerate() {
+        let on = mf
+            .iter()
+            .zip(&trusted)
+            .any(|(m, t)| (m - f).abs() < 1e-3 && *t > 0.0);
+        assert_eq!(!error[k].is_nan(), on, "{f} Hz");
+        if on {
+            let db = 20.0 * (response[k] / target[k]).log10();
+            assert!((error[k] - db).abs() < 1e-3, "{f} Hz: {} {db}", error[k]);
+        }
+    }
     let plays = c.ok("twr.plays", json!({})).await;
     let rows = plays["plays"].as_array().unwrap();
     for level in [-12.0, -6.0, 0.0] {

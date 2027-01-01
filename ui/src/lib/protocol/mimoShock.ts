@@ -8,7 +8,7 @@
 import type { ClockDomain, DataSource, ItemReason, LadderMode, LogEntry, ReportItem, RunRecordRef, StationRef, View } from './types';
 import type { LawEntry } from './mimo';
 import type { ShockGrid, ShockPulse, ShockRefusalReason, ShockStandardName, ShockSubscribeResult } from './shock';
-import type { SrsBands, SrsSynthesis, SrsTarget } from './srs';
+import type { SrsBands, SrsSynthesis, SrsTargetCurve } from './srs';
 
 /** Event topics of MIMO Shock. */
 export const MIMO_SHOCK_TOPICS = {
@@ -53,13 +53,13 @@ export interface MimoShockChannels {
 }
 
 export interface MimoShockSrsControl {
-	target: SrsTarget;
+	target: SrsTargetCurve;
 	synthesis?: SrsSynthesis;
 	polarity?: 'positive' | 'negative';
 }
 
 export type MimoShockTarget =
-	| { kind: 'waveform'; standard?: ShockStandardName; pulses: ShockPulse[] }
+	| { kind: 'waveform'; standard?: ShockStandardName; pulses: Omit<ShockPulse, 'scale'>[] }
 	| { kind: 'srs'; bands: SrsBands; tolerance_db?: [number, number]; controls: MimoShockSrsControl[] };
 
 export interface MimoShockTiming {
@@ -404,7 +404,7 @@ export interface MimoShockPulseResult {
 	views: View[];
 }
 
-export type MimoShockQuantity = 'pulse' | 'srs' | 'drives' | 'verdicts' | 'ladder' | 'identification' | 'review' | 'law' | 'readings' | 'pulses';
+export type MimoShockQuantity = 'pulse' | 'srs' | 'control_error' | 'drives' | 'verdicts' | 'ladder' | 'identification' | 'review' | 'law' | 'readings' | 'pulses';
 
 export interface MimoShockSubscribePlot {
 	id: string;

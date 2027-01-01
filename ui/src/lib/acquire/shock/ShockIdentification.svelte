@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * How the system is identified before the first pulse: band-limited random at a stated drive in
-	 * volts, its peak held under the drive ceiling; the band and block length of the estimate; the
+	 * How the system is identified before the first pulse: band-limited random at a level
+	 * against the pulse, its peak held under the drive ceiling; the band and block length of the estimate; the
 	 * coherence it must reach; and whether the run holds for the operator to read it.
 	 */
 	import NumberField from '../NumberField.svelte';
@@ -16,14 +16,19 @@
 	const locked = $derived(shock.locked);
 	const E = $derived(shock.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
-	const NFFT = [512, 1024, 2048, 4096, 8192, 16384];
+	const NFFT = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+	const levelHelp = $derived.by(() => {
+		const g = shock.setup.pulse.amplitude_g * 10 ** (id.level_db / 20);
+		const at = Number.isFinite(g) ? `Here ${Number(g.toPrecision(3))} g at the largest peak. ` : '';
+		return `Against the pulse's peak. ${at}The drive for it is found in steps, never past the drive ceiling. Usual: -12 dB.`;
+	});
 </script>
 
 <section class="aq-panel narrow" aria-labelledby="si-title">
 	<div class="aq-head"><h2 id="si-title">Identification</h2><span class="aq-sub">Before any pulse, at a low random drive.</span></div>
 	<p class="aq-lead aq-small">The control service drives band-limited random at the level below, measures how the system answers, and inverts that answer to build the first drive. Nothing is driven at test level until identification is done.</p>
 	<div class="aq-fields">
-		<NumberField id="si-v" label="Drive" unit="V rms" step={0.01} min={0} bind:value={id.drive_vrms} errors={errs('identification.drive_vrms')} disabled={locked} testid="shock-id-vrms" help="Its peak is held under the drive ceiling. Usual: 0.05 V rms." />
+		<NumberField id="si-l" label="Level" unit="dB" step={1} min={-60} max={0} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="shock-id-level" help={levelHelp} />
 		<NumberField id="si-t" label="Length" unit="s" step={1} min={0} bind:value={id.duration_s} errors={errs('identification.duration_s')} disabled={locked} testid="shock-id-duration" help="Longer is steadier. Usual: 4 s." />
 		<div class="sel">
 			<label for="si-n" class="lbl">Block length</label>

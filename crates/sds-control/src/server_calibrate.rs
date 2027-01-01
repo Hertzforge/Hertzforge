@@ -947,27 +947,15 @@ impl Service {
                 let root = self.opts.data_root.clone();
                 let bind = self.opts.bind.clone();
                 Box::new(move || {
-                    let t0 = Instant::now();
-                    let guard = loop {
-                        match hertzforge_station::lock::acquire(&root, &bind, "calibration") {
-                            Err(hertzforge_station::lock::LockError::Held(h))
-                                if h.pid == std::process::id()
-                                    && t0.elapsed() < Duration::from_secs(3) =>
-                            {
-                                std::thread::sleep(Duration::from_millis(50));
+                    let guard = crate::station::acquire_hardware(&root, &bind, "calibration")
+                        .map_err(|e| match e {
+                            hertzforge_station::lock::LockError::Held(h) => {
+                                format!("another program holds the hardware: {}", h.advice())
                             }
-                            Err(hertzforge_station::lock::LockError::Held(h)) => {
-                                return Err(format!(
-                                    "another program holds the hardware: {}",
-                                    h.advice()
-                                ))
+                            hertzforge_station::lock::LockError::Io(m) => {
+                                format!("the hardware lock: {m}")
                             }
-                            Err(hertzforge_station::lock::LockError::Io(m)) => {
-                                return Err(format!("the hardware lock: {m}"))
-                            }
-                            Ok(g) => break g,
-                        }
-                    };
+                        })?;
                     // Raw: the procedure applies the corrections itself.
                     let built = hertzforge_station::calibration::build_raw(|| {
                         station::build(&plan, &*scanner)
@@ -1243,6 +1231,32 @@ impl Service {
         let mut unusable = refused_hw;
         unusable.extend(refused_sim);
         json!({"records": hardware, "simulated": simulated, "unusable": unusable})
+    }
+
+    /// `calibrate.record`: one record whole, as it was written, with its file's checksum.
+    pub(super) fn calibrate_record(
+        &self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        let id = params
+            .get("record_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let dir = store::dir(&self.opts.data_root);
+        for (dir, simulated) in [(dir.clone(), false), (dir.join(SIMULATED_RECORDS), true)] {
+            if let Some(s) = store::load(&dir).by_id(id) {
+                return Ok(json!({
+                    "record": s.record,
+                    "sha256": s.sha256,
+                    "passed": s.record.passed(),
+                    "simulated": simulated,
+                }));
+            }
+        }
+        Err(refused(
+            "record_unknown",
+            format!("There is no calibration record {id} on this station."),
+        ))
     }
 }
 

@@ -41,6 +41,7 @@ import type { Brought } from '../setupFiles/brought';
 import { breakpointsWire, defaultTable } from '../mimo/mimoSetup';
 import { newSchedule, type ScheduleDraft, type WindowDraft } from '../mixed/mixedSetup';
 import { defaultRecord, followTitle, titleNumber, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
+import { defaultLevelRows } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -246,11 +247,7 @@ export function defaultMmixSetup(): MmixDraft {
 		gates: { coherence_threshold: 0.5, condition_threshold: 1000 },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, dwell_s: 10 },
-				{ db: -6, dwell_s: 10 },
-				{ db: 0, dwell_s: 0 }
-			],
+			levels: defaultLevelRows(10),
 			full_level_s: 120
 		},
 		control: { part_ramp_s: 3, floor_settle_s: 30, level_ramp_s: 3, shutdown_ramp_s: 3, soft_start_db: 9, soft_start_relax_db: 6, crest_factor: 3, cap_up_db: 3.5, cap_down_db: 6 },
@@ -781,6 +778,7 @@ export function mmixItemKey(d: Pick<MmixDraft, 'tones' | 'bands'>, item: MimoMix
 	const field = it.field ?? '';
 	if (field === 'config' || !field) {
 		if (CONFIG_KEYS[it.reason]) return CONFIG_KEYS[it.reason];
+		if (/^(schedule|trust_\w+):/.test(it.message ?? '')) return 'schedule';
 		if (field === 'config') return 'parts';
 		if (it.reason.startsWith('law_')) return 'laws.floor.id';
 		if (it.channel !== undefined && it.channel !== null) return 'channels';

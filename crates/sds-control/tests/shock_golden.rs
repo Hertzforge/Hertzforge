@@ -231,6 +231,7 @@ fn running() -> ShockView {
         clock: Some("shared"),
         mode: ShockRunMode::Auto,
         levels_db: vec![-12.0, -9.0, -6.0, -3.0, 0.0],
+        spec_scale_db: None,
         level_db: Some(-6.0),
         rung: Some(2),
         pulses: Counts {
@@ -262,6 +263,7 @@ fn running() -> ShockView {
         misses: 0,
         feasibility: Some(("pass", "The pulse is within the shaker's ratings.".into())),
         checks: None,
+        review: None,
         end: None,
         fire: None,
         streaming: true,
@@ -328,10 +330,12 @@ fn event_shock_data() -> (Value, Arrays) {
     let ident = identification();
     let law = law_readings();
     let rows = vec![row()];
+    let live = sds_control::pulse::live::Live::default();
     let ctx = DataContext {
         view: &v,
         last: Some(&figures),
         identification: Some(&ident),
+        live: &live,
         law: &law,
         rows: &rows,
     };

@@ -202,6 +202,13 @@ impl AbortMonitor {
         self.stride
     }
 
+    /// Name the one tone that has reached the inputs ([`ChannelLimiter::set_tone`]).
+    pub fn set_tone(&mut self, hz: Option<f64>) {
+        for l in &mut self.limiters {
+            l.set_tone(hz);
+        }
+    }
+
     /// The latched trip, if any has fired.
     pub fn trip(&self) -> Option<AbortTrip> {
         self.trip

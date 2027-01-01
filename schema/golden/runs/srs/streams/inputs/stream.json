@@ -15,7 +15,7 @@
   ],
   "first_station_frame": 0,
   "name": "inputs",
-  "frames": 1497,
+  "frames": 5301,
   "gaps": [],
   "complete": true,
   "fault": null,
@@ -23,16 +23,56 @@
     {
       "first_station_frame": 0,
       "first_frame": 0,
+      "frames": 951,
+      "what": "identification_level",
+      "pulse": null,
+      "level_db": null,
+      "pre_frames": 0,
+      "station_frame": 0
+    },
+    {
+      "first_station_frame": 951,
+      "first_frame": 951,
+      "frames": 951,
+      "what": "identification_level",
+      "pulse": null,
+      "level_db": null,
+      "pre_frames": 0,
+      "station_frame": 951
+    },
+    {
+      "first_station_frame": 1902,
+      "first_frame": 1902,
+      "frames": 951,
+      "what": "identification_level",
+      "pulse": null,
+      "level_db": null,
+      "pre_frames": 0,
+      "station_frame": 1902
+    },
+    {
+      "first_station_frame": 2853,
+      "first_frame": 2853,
+      "frames": 951,
+      "what": "identification_level",
+      "pulse": null,
+      "level_db": null,
+      "pre_frames": 0,
+      "station_frame": 2853
+    },
+    {
+      "first_station_frame": 3804,
+      "first_frame": 3804,
       "frames": 1133,
       "what": "identification",
       "pulse": null,
       "level_db": -20,
       "pre_frames": 0,
-      "station_frame": 0
+      "station_frame": 3804
     },
     {
-      "first_station_frame": 1133,
-      "first_frame": 1133,
+      "first_station_frame": 4937,
+      "first_frame": 4937,
       "frames": 182,
       "what": "pulse",
       "pulse": 0,
@@ -40,11 +80,11 @@
       "level_db": -6.000000000000001,
       "scheduled_db": -6,
       "pre_frames": 0,
-      "station_frame": 1133
+      "station_frame": 4937
     },
     {
-      "first_station_frame": 1315,
-      "first_frame": 1315,
+      "first_station_frame": 5119,
+      "first_frame": 5119,
       "frames": 182,
       "what": "pulse",
       "pulse": 1,
@@ -52,7 +92,7 @@
       "level_db": 0,
       "scheduled_db": 0,
       "pre_frames": 0,
-      "station_frame": 1315
+      "station_frame": 5119
     }
   ]
 }

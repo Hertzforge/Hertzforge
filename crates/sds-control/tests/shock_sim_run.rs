@@ -140,6 +140,146 @@ async fn auto_with_the_default_law_completes_inside_the_standard() {
     assert_eq!(end["pulses"]["passed"], passed, "{end}");
 }
 
+/// The identification is drawn as it plays: its gain and coherence build before it is done, and
+/// the inputs' samples and spectra come with them, to a screen that asks for them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identification_is_drawn_while_it_plays() {
+    let schema = Schema::load();
+    let mut o = real(Duration::from_secs(30));
+    o.sim_speed = 2.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let plots = json!({"rate_hz": 10, "plots": [
+        {"id": "f", "quantity": "frf"}, {"id": "c", "quantity": "coherence"},
+        {"id": "t", "quantity": "time", "channels": "control", "window_s": 2},
+        {"id": "s", "quantity": "spectrogram"}]});
+    schema.assert_valid(&plots, Some("shockSubscribeParams"));
+    let r = c.ok("shock.subscribe", plots).await;
+    schema.assert_valid(&r, Some("shockSubscribeResult"));
+    assert_eq!(r["plots"][2]["window_s"], 2);
+    let mut cfg = config("auto");
+    cfg["identification"] = json!({"duration_s": 6, "nfft": 2048, "review": true});
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    let points = |e: &support::Event, id: &str| {
+        let plots = e.data()["plots"].as_array().unwrap();
+        let drawn = plots.iter().find(|p| p["id"] == id).unwrap();
+        let some = drawn["views"][0]["series"]
+            .as_array()
+            .is_some_and(|s| !s.is_empty());
+        if some {
+            support::first_series(e, id).0.len()
+        } else {
+            0
+        }
+    };
+    let i = c
+        .wait_for("the gain before the end", LONG, |e| {
+            e.topic() == "shock.data" && e.data()["phase"] == "sysid" && points(e, "f") > 100
+        })
+        .await;
+    let e = &c.events[i];
+    assert!(points(e, "c") > 100, "the coherence comes with the gain");
+    assert!(points(e, "t") > 100, "the samples are drawn");
+    assert_eq!(e.data()["plots"][3]["channels"], json!([1]));
+    assert_eq!(e.data()["plots"][3]["views"][0]["view"], "spectrogram");
+    // The last estimate is the identification's own, sent once it has ended.
+    c.wait_for("the gain at the hold", LONG, |e| {
+        e.topic() == "shock.data" && e.data()["state"] == "review" && points(e, "f") > 100
+    })
+    .await;
+    c.ok("shock.abort", json!({})).await;
+    wait_end(&mut c, &id).await;
+}
+
+/// The review after the identification: the drive and the control's peak it predicts are
+/// those the run then has, every limited channel says whether its limit will be active, a
+/// channel with no limit has no line about one, and the run log keeps it whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_review_predicts_the_run_and_says_which_limits_will_be_active() {
+    let schema = Schema::load();
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [
+            row(1, "control"), row(2, "drive"), row(3, "monitor"), row(4, "monitor"),
+            row(5, "monitor")]}),
+    )
+    .await;
+    let mut cfg = config("auto");
+    cfg["identification"]["review"] = json!(true);
+    cfg["limits"]["monitors"] = json!([
+        {"channel": 3, "unit": "g", "peak_ceiling": 9.9, "kind": "between_pulse"},
+        {"channel": 4, "unit": "g", "peak_ceiling": 0.05, "kind": "between_pulse"}
+    ]);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    let i = c
+        .wait_for("the review", LONG, |e| {
+            e.topic() == "shock.state" && e.data()["state"] == "review"
+        })
+        .await;
+    let state = c.events[i].data().clone();
+    schema.assert_valid(&state, Some("shockState"));
+    let review = state["review"].clone();
+    println!("{review:#}");
+    assert_eq!(review["level_db"], 0);
+    let line = |channel: u32| {
+        let r = review["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["channel"] == channel)
+            .unwrap();
+        (
+            r["mark"].as_str().unwrap().to_owned(),
+            r["flags"].to_string(),
+        )
+    };
+    assert!(line(1).1 == "[]", "{review}");
+    assert!(line(3).1.contains("Limit will not be active: "), "{review}");
+    assert_eq!(line(4).0, "limiting", "{review}");
+    assert!(line(4).1.contains("Limit will be active: "), "{review}");
+    assert!(!line(5).1.contains("imit"), "{review}");
+    assert_eq!(
+        review["controls"][0], 4,
+        "the problem comes first: {review}"
+    );
+    c.ok("shock.abort", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["review"], review, "the finished run keeps it");
+
+    // With no limit holding it, the run does what the review said it would.
+    let mut cfg = config("auto");
+    cfg["identification"]["review"] = json!(true);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    let end = {
+        c.wait_for("the second review", LONG, |e| {
+            e.topic() == "shock.state" && e.data()["run_id"] == id && e.data()["state"] == "review"
+        })
+        .await;
+        c.ok("shock.proceed", json!({})).await;
+        wait_end(&mut c, &id).await
+    };
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let rows = rows(&mut c).await;
+    let last = rows.last().unwrap();
+    let r = &end["review"];
+    println!("{r:#} {last:#}");
+    let near = |a: &Value, b: &Value, share: f64| {
+        let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+        assert!((a - b).abs() <= share * b, "{a} against {b}: {r} {last}");
+    };
+    near(&r["drive"]["peak_v"], &last["drive_vpk"], 0.1);
+    near(&r["rows"][0]["peak"], &last["peak_g"], 0.1);
+}
+
 /// MANUAL fire, two steps, a rung, two fires, an early fire refused, Stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn manual_moves_and_an_early_fire_then_the_stop() {
@@ -282,6 +422,28 @@ async fn an_observer_abort_in_the_wait() {
     assert_eq!(rows(&mut obs).await.len(), 1);
 }
 
+/// An article the drive ceiling cannot bring to the identification's level stops the
+/// run there, with the level and what was reached; nothing fires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_identification_the_ceiling_holds_under_its_level_stops_the_run() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["identification"]["level_db"] = json!(0);
+    cfg["limits"]["drive_vpk_ceiling"] = json!(0.05);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "held", "{end}");
+    let said = end["end"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("at 0 dB against the pulse") && said.contains("0.05 V pk drive ceiling"),
+        "{said}"
+    );
+    assert_eq!(end["pulses"]["fired"], 0);
+}
+
 /// A shaker displacement limit under the full-level prediction aborts at the
 /// first full-level pulse, predicted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -324,12 +486,58 @@ async fn a_displacement_limit_under_the_prediction_aborts_predicted() {
     assert_eq!(trip["axis"], "displacement");
     assert_eq!(trip["predicted"], true);
     assert_eq!(trip["at_level_db"], 0);
+    // The state's prediction is the one the trip was judged on: the law moved
+    // the drive between pulses, and the prediction moved with it.
+    let predicted = end["prediction"]["displacement_pk_pk_in"].as_f64().unwrap();
+    assert!(
+        (trip["value"].as_f64().unwrap() / predicted - 1.0).abs() < 0.005,
+        "{trip} against the state's {predicted}"
+    );
     // The arm's acknowledgement is logged before the run folder opens; its data
     // reaches the folder with it.
     let log = record_log(&end).await;
     let ack = logged(&log, "what", "feasibility_exceeded");
     assert_eq!(ack["kind"], "override", "{ack}");
     assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
+}
+
+/// A monitor on a row other than the control row is measured after every pulse,
+/// and holds the next one down to its ceiling.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_on_another_row_holds_the_next_pulse() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev,
+               "channels": [row(1, "control"), row(2, "drive"), row(3, "monitor")]}),
+    )
+    .await;
+    let mut cfg = config("manual");
+    cfg["schedule"]["levels_db"] = json!([0]);
+    cfg["schedule"]["pulses"] = json!([5]);
+    cfg["limits"]["monitors"] =
+        json!([{"channel": 3, "unit": "g", "peak_ceiling": 0.05, "kind": "between_pulse"}]);
+    run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    for _ in 0..2 {
+        c.ok_when_ready("shock.fire", json!({}), LONG).await;
+    }
+    c.wait_for("the second pulse", LONG, |e| {
+        e.topic() == "shock.state" && e.data()["pulses"]["fired"] == 2
+    })
+    .await;
+    let rows = rows(&mut c).await;
+    assert_eq!(rows[0]["limit_scale"], 1, "{}", rows[0]);
+    let held = rows[1]["limit_scale"].as_f64().unwrap();
+    assert!(
+        held < 0.9,
+        "the second pulse was not held down: {}",
+        rows[1]
+    );
+    c.ok("shock.stop", json!({})).await;
 }
 
 /// The controlling socket closed holds firing and safe-stops at the grace;

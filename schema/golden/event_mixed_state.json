@@ -291,7 +291,15 @@
    "gate_coherence": 0.5,
    "lag_frames": 0,
    "trusted_frac": 0.97,
-   "passed": true
+   "passed": true,
+   "limits": [
+    {
+     "channel": 3,
+     "description": "Fixture",
+     "mark": "plain",
+     "words": "Limit will not be active: 4.2 dB under it at the nearest, 440 Hz"
+    }
+   ]
   },
   "law": {
    "floor": {

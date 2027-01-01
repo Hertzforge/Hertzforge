@@ -36,6 +36,7 @@
   "quantities": [
    "pulse",
    "srs",
+   "control_error",
    "drives",
    "verdicts",
    "ladder",

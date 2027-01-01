@@ -7,6 +7,7 @@
 	import Findings from '../Findings.svelte';
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import { under, type ProfileHost } from '../setup';
 	import { db } from '../words';
@@ -66,7 +67,7 @@
 	<section class="aq-panel" aria-labelledby="mf-frame-t">
 		<div class="aq-head"><h2 id="mf-frame-t">Frame</h2><span class="aq-sub">Every reference and response is on these lines.</span></div>
 		<div class="aq-fields">
-			<NumberField id="mf-fs" label="Sample rate" unit="Hz" bind:value={d.estimation.fs_hz} errors={under(E, 'estimation.fs_hz')} warnings={under(W, 'estimation.fs_hz')} disabled={locked} testid="mf-fs" />
+			<SampleRateField id="mf-fs" label="Sample rate" unit="Hz" bind:value={d.estimation.fs_hz} errors={under(E, 'estimation.fs_hz')} warnings={under(W, 'estimation.fs_hz')} disabled={locked} testid="mf-fs" />
 			<NumberField id="mf-npts" label="Frame" unit="samples" integer bind:value={d.estimation.n_pts} errors={under(E, 'estimation.n_pts')} disabled={locked} testid="mf-npts" />
 		</div>
 	</section>

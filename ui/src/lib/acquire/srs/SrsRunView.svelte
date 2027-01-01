@@ -8,6 +8,7 @@
 	 * window on another monitor shows the same, compact.
 	 */
 	import LawLine from '../pulse/LawLine.svelte';
+	import IdentificationReview from '../screen/IdentificationReview.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
@@ -43,11 +44,18 @@
 				return "The pulse's SRS is drawn once one has fired.";
 			case 'pulse':
 				return 'The pulse is drawn once one has fired.';
+			case 'control_error':
 			case 'velocity':
 			case 'displacement':
 				return 'Drawn once a pulse has fired.';
 			case 'identification':
-				return 'The identified gain is drawn once identification is done.';
+			case 'frf':
+			case 'coherence':
+				return 'Drawn as the identification plays, from what has been heard so far.';
+			case 'time':
+				return 'The samples are drawn as identification starts.';
+			case 'spectrogram':
+				return 'The spectrum is drawn as identification starts.';
 			case 'limit_channels':
 				return limits ? "Each limit channel's prediction is drawn once a pulse has fired." : 'This run has no limit channels.';
 			case 'limit_frf':
@@ -70,6 +78,8 @@
 		<SrsLevelCard {status} planned={srs.planned} {compact} />
 	{:else if kind === 'pulses'}
 		<SrsPulseTable pulses={srs.pulses} picked={srs.overlay} ontoggle={(i) => void srs.toggleOverlay(i)} />
+	{:else if kind === 'review'}
+		<IdentificationReview review={status?.review} />
 	{/if}
 {/snippet}
 
@@ -82,6 +92,7 @@
 	feasibility={status?.feasibility ?? null}
 	lower="To lower it: stop this run and, in Setup, lower the target's levels under Target."
 	review="The identified gain and its coherence are drawn; nothing fires until you proceed."
+	found={status?.review ?? null}
 	{cards}
 	{channels}
 	{empty}

@@ -304,6 +304,14 @@ impl MixedService {
         }
     }
 
+    /// How far under its ceiling the floor and the bands leave each limited channel at the
+    /// schedule's last level before any limit acts: its channel, then hertz and dB by line, negative
+    /// over it. Empty before the identification.
+    pub fn limit_margins(&self) -> Vec<(u32, Vec<(f64, f64)>)> {
+        let level_db = self.cfg.schedule.table_db.last().copied().unwrap_or(0.0);
+        (self.rt.as_ref()).map_or_else(Vec::new, |rt| rt.limit_margins(&self.cfg, level_db))
+    }
+
     /// Leave the review hold and engage: build the floor law and one tone law
     /// per tone, seed them, and play the floor alone at the schedule's start
     /// level less the soft start ([`MixedPhase::FloorOnly`]); the floor comes
@@ -1363,6 +1371,7 @@ impl MixedService {
         }
         let floor = self.cfg.floor().expect("validated");
         let around = |d: f64| f32v(&reference, l2 * 10f64.powf(d / 10.0));
+        let (held_by, held_error_db) = rt.limit_holds();
         MixedDisplay {
             grid: LineGrid {
                 f0_hz: 0.0,
@@ -1394,6 +1403,8 @@ impl MixedService {
             abort_hi: around(floor.abort_db.1),
             drive: f32v(&rt.floor_drive, l2),
             excluded: rt.last_excluded.clone(),
+            held_by,
+            held_error_db,
             tones: self.histories.tones.clone(),
             bands: self.histories.bands.clone(),
             identification: self.frf(),

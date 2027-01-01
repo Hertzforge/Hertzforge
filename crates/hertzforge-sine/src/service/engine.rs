@@ -254,6 +254,9 @@ pub struct ControlSnapshot {
     pub notch_ceiling: Option<f64>,
     /// Whether test progress is held (the operator's hold).
     pub held: bool,
+    /// Whether a one-direction sweep is on its way back to its start, with
+    /// nothing driven and nothing counted.
+    pub returning: bool,
     /// The sweep's direction; `None` outside a sweep.
     pub direction: Option<SweepDirection>,
     /// The sweep rate now, Hz per second, signed; 0 outside a sweep or while
@@ -349,6 +352,7 @@ pub(crate) struct ControlSnapshotRef<'a> {
     pub cola_vpk: Option<f64>,
     pub notch_ceiling: Option<f64>,
     pub held: bool,
+    pub returning: bool,
     pub direction: Option<SweepDirection>,
     pub sweep_rate_hz_per_s: f64,
     pub sweep_rate_oct_per_min: Option<f64>,
@@ -401,6 +405,7 @@ impl StatusCell {
             s.cola_vpk = r.cola_vpk;
             s.notch_ceiling = r.notch_ceiling;
             s.held = r.held;
+            s.returning = r.returning;
             s.direction = r.direction;
             s.sweep_rate_hz_per_s = r.sweep_rate_hz_per_s;
             s.sweep_rate_oct_per_min = r.sweep_rate_oct_per_min;
@@ -465,6 +470,27 @@ pub const RAMP_DB_PER_S: f64 = 120.0;
 /// asymptote. -120 dB is below any DAC's LSB at any usable range, so a value
 /// under it is zero on the wire whatever the code says.
 pub const RAMP_FLOOR_SCALE: f64 = 1e-6;
+
+/// The part of the drive a one-direction sweep's ramps start and end at, either
+/// side of its return with nothing driven: -80 dB, under what an output can make
+/// of any drive.
+const RETURN_FLOOR: f64 = 1e-4;
+
+/// Where a one-direction sweep is in its return: from the end of its band back
+/// to where the next sweep starts, with nothing driven on the way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Return {
+    /// The drive ramps to zero at the band's end.
+    Down,
+    /// Nothing is driven, at the start frequency, for this many ticks more: what
+    /// was driven before has been heard, and the filters read the new frequency.
+    Quiet(u32),
+    /// The drive ramps up at the start frequency.
+    Up,
+    /// The tone stands at the start frequency for this many ticks more, until the
+    /// inputs have read the drive.
+    Heard(u32),
+}
 
 /// The per-frame decay factor for [`RAMP_DB_PER_S`] at `fs_hz`.
 pub fn ramp_factor_per_frame(fs_hz: f64) -> f64 {
@@ -737,7 +763,9 @@ pub struct SineProcessStep {
     /// SUPPRESSED so the startup ramp can bring the response onto the band before
     /// the protections arm (the level-settle debounce, as in hertzforge-random). The
     /// scalar-abort is ALSO debounced over `scalar_abort_debounce` ticks after
-    /// the settle window, so a single noisy read does not trip.
+    /// the settle window, so a single noisy read does not trip. The drive-to-response
+    /// delay is in it: nothing the law does is read before that has passed. The engage's own
+    /// window holds that delay twice.
     settle_ticks: u32,
     /// Consecutive out-of-band ticks required to trip the scalar abort.
     scalar_abort_debounce: u32,
@@ -832,6 +860,15 @@ pub struct SineProcessStep {
     /// The drive scale actually applied this tick window (for the notch
     /// sensitivity ratio and the status).
     current_drive_scale: f64,
+    /// A one-direction sweep's return, while one is under way.
+    returning: Option<Return>,
+    /// The part of the drive played, 1 but for a return's ramps and its quiet.
+    return_scale: f64,
+    /// The drive the run was engaged at over the scale of its level: the next
+    /// sweep's first drive where the identification has none.
+    first_drive: f64,
+    /// The run ends when the level schedule does ([`Self::end_with_levels`]).
+    ends_with_levels: bool,
     /// The drive sent and not heard yet, on a station that holds it for long
     /// ([`Self::allow_for_unheard_drive`]).
     unheard: Option<UnheardDrive>,
@@ -1015,7 +1052,8 @@ pub struct StepBuild {
     /// servo-freeze relationship is visible and single-sourced at the call site.
     pub fault_fraction: f64,
     /// Ticks to suppress the protections after engage / a rung change (the
-    /// level-settle debounce). The service sizes this to a few settling times.
+    /// level-settle debounce). The service sizes this to a few settling times and the
+    /// drive-to-response delay; the engine adds that delay once more at engage.
     pub settle_ticks: u32,
     /// Consecutive out-of-band ticks to trip the scalar abort.
     pub scalar_abort_debounce: u32,
@@ -1234,10 +1272,19 @@ impl SineProcessStep {
             bb_pub_buf: Vec::with_capacity(n_control),
             overload_pub_buf: Vec::with_capacity(n_control),
             current_drive_scale: b.start_level_scale,
+            returning: None,
+            return_scale: 1.0,
+            first_drive: b.start_level_scale / 10f64.powf(start_level_db / 20.0),
+            ends_with_levels: false,
             unheard: None,
             fault_streak: 0,
             scalar_abort_streak: 0,
-            settle_remaining: b.settle_ticks,
+            // The start has a delay more than the window re-opened later: the law waits one
+            // before its first correction, which is heard one after that. A level change or
+            // a jump moves the drive with the target and needs no first correction.
+            settle_remaining: b
+                .settle_ticks
+                .saturating_add((lag / b.control_tick_frames.max(1)) as u32),
             last_tick_hz: f64::NAN,
             operator_level_moves: 0,
             operator_level_db: f64::NAN,
@@ -1300,6 +1347,20 @@ impl SineProcessStep {
             stop_requested,
         };
         (step, handles)
+    }
+
+    /// End the run when the level schedule has run through, whatever the mode's
+    /// own target: the schedule is then the one place that says how long the test
+    /// is. In manual the schedule does not run through by itself, so the run goes
+    /// on until it is stopped.
+    pub fn end_with_levels(&mut self) {
+        self.ends_with_levels = true;
+    }
+
+    /// Whether a one-direction sweep is on its way back to where the next starts:
+    /// the drive is at zero or on a ramp, and nothing is controlled or judged.
+    pub fn returning(&self) -> bool {
+        self.returning.is_some()
     }
 
     /// Whether the scheduler's completion target has been met (the service uses
@@ -1610,7 +1671,7 @@ impl SineProcessStep {
             since_frame: self.frames_processed + 1,
             freq_hz: self.freq_hz(),
             level_db: self.ladder.level_db(),
-            drive_scale: self.current_drive_scale,
+            drive_scale: self.played_drive(),
             measured,
             tick: self.tick_count,
             extrapolated: false,
@@ -1798,7 +1859,12 @@ impl SineProcessStep {
         let dt = self.control_tick_frames as f64 / self.fs_hz;
         let rung_scale = 10f64.powf(start_level_db / 20.0);
         let target = self.profile.target_accel_g_pk(f).unwrap_or(0.0).max(1e-12) * rung_scale;
-        let prediction_db = self.feedforward.as_ref().and_then(|ff| ff.ff_db(f));
+        // The first drive alone may come from the nearest trusted frequency; every later tick
+        // is told the prediction where it is, or none.
+        let prediction_db = self
+            .feedforward
+            .as_ref()
+            .and_then(|ff| ff.ff_db(f).or_else(|| ff.nearest(f).map(|(_, db)| db)));
         let timing = self
             .law_guards
             .as_ref()
@@ -1857,6 +1923,7 @@ impl SineProcessStep {
             values: LawRecord::values_of(&self.law_buf),
         });
         self.current_drive_scale = drive;
+        self.first_drive = drive / rung_scale;
         self.note_drive_against_step(drive);
         if let Some(slot) = self.frame_ctx.first_mut() {
             slot.drive_scale = drive;
@@ -2096,6 +2163,18 @@ impl SineProcessStep {
             // doing" has a fast-moving answer, and a stale pre-ramp snapshot
             // would over-state it.
             self.tick_freq_hz = self.freq_hz();
+            let m = self.control_composite();
+            self.push_frame_context(m);
+            self.publish_snapshot(broadband, false, false);
+            self.reset_tick_accumulators();
+            return;
+        }
+
+        // 3a. A one-direction sweep going back to its start: nothing is controlled
+        //     and nothing counted until the next sweep begins.
+        if let Some(r) = self.returning {
+            self.return_tick(r);
+            self.tick_count += 1;
             let m = self.control_composite();
             self.push_frame_context(m);
             self.publish_snapshot(broadband, false, false);
@@ -2667,6 +2746,7 @@ impl SineProcessStep {
             }
         }));
         let (scale, _) = self.drive_heard(f);
+        let scale = scale * self.return_scale;
         let ceiling = {
             let gov = self.notch.as_mut().expect("checked above");
             let _ = gov.observe(scale, &ticks);
@@ -2723,6 +2803,96 @@ impl SineProcessStep {
         None
     }
 
+    /// One control tick of a one-direction sweep's return. The drive itself is
+    /// ramped frame by frame in `process`.
+    fn return_tick(&mut self, at: Return) {
+        self.tick_freq_hz = self.nco.frequency();
+        self.tick_settling = true;
+        let dt = self.control_tick_frames as f64 / self.fs_hz;
+        let heard_ticks = |s: &Self, f: f64| {
+            let settling_s = s.filters.first().map_or(0.0, |t| t.settling_s(f));
+            let lag_s = s.tracking_lag_frames as f64 / s.fs_hz;
+            ((lag_s + STEP_SETTLE_TIME_CONSTANTS * settling_s) / dt.max(1e-9)).ceil() as u32
+        };
+        self.returning = match at {
+            Return::Down if self.return_scale > 0.0 => Some(at),
+            Return::Down => {
+                let f = match &mut self.scheduler {
+                    SchedulerState::Sweep(s) => s.land(),
+                    _ => self.nco.frequency(),
+                };
+                self.retune(f);
+                self.display_jump = true;
+                // The next sweep starts as the run did: at the drive the
+                // identification gives for this frequency and level, under the
+                // ceiling, with nothing carried over from the band's other end.
+                let level_db = self.ladder.level_db();
+                let full = self
+                    .feedforward
+                    .as_ref()
+                    .and_then(|ff| ff.ff_db(f).or_else(|| ff.nearest(f).map(|(_, db)| db)))
+                    .map_or(self.first_drive, |db| 10f64.powf(db / 20.0));
+                self.current_drive_scale =
+                    (full * 10f64.powf(level_db / 20.0)).min(self.drive_guard.vpk_ceiling);
+                self.last_level_db = level_db;
+                if let Some(g) = self.notch.as_mut() {
+                    g.reset();
+                }
+                if let Some(u) = self.unheard.as_mut() {
+                    u.sent.clear();
+                    u.hz = f;
+                }
+                Some(Return::Quiet(heard_ticks(self, f).max(1)))
+            }
+            Return::Quiet(n) if n > 1 => {
+                self.bound_return_by_limits();
+                Some(Return::Quiet(n - 1))
+            }
+            Return::Quiet(_) => {
+                self.return_scale = RETURN_FLOOR;
+                Some(Return::Up)
+            }
+            Return::Up if self.return_scale < 1.0 => {
+                self.bound_return_by_limits();
+                Some(at)
+            }
+            Return::Up => Some(Return::Heard(heard_ticks(self, self.freq_hz()).max(1))),
+            Return::Heard(n) => {
+                self.bound_return_by_limits();
+                self.note_drive_sent(self.freq_hz());
+                (n > 1).then(|| Return::Heard(n - 1))
+            }
+        };
+        if self.returning.is_none() {
+            // The sweep begins as at a start: the settle window open, no count
+            // carried over from the sweep before.
+            self.settle_remaining = self.settle_ticks;
+            self.jump_hold_remaining = 0;
+            self.fault_streak = 0;
+            self.scalar_abort_streak = 0;
+            self.notch_hold_remaining = 0;
+            self.capped_streak_s = 0.0;
+            self.overload_hold_scale = f64::NAN;
+            self.last_profile_target_g = f64::NAN;
+            self.last_tick_hz = f64::NAN;
+        }
+    }
+
+    /// Hold the drive a return ramps up to under what the limit channels allow:
+    /// by the identification until there is a reading, by the reading from there.
+    fn bound_return_by_limits(&mut self) {
+        self.observe_notch(self.freq_hz(), 0.0);
+        if let Some(g) = self.notch.as_mut() {
+            let (drive, _) = g.apply(self.current_drive_scale);
+            self.current_drive_scale = drive;
+        }
+    }
+
+    /// The amplitude the output plays: the drive in force, but for a return.
+    fn played_drive(&self) -> f64 {
+        self.current_drive_scale * self.return_scale
+    }
+
     /// Latch an abort and begin the drive ramp-down (never a cliff).
     fn trip(&mut self, kind: TripKind, f: f64) {
         let record = TripRecord {
@@ -2768,10 +2938,19 @@ impl SineProcessStep {
                 }
                 // Seconds-based rungs also accrue from the sweep's test time.
                 self.ladder.tick(dt);
+                if self.ends_with_levels && self.ladder.done() {
+                    s.finish();
+                }
+                if s.at_end() && !s.done() {
+                    self.returning = Some(Return::Down);
+                }
             }
             SchedulerState::Dwell(d) => {
                 d.tick(dt);
                 self.ladder.tick(dt);
+                if self.ends_with_levels && self.ladder.done() {
+                    d.finish();
+                }
             }
             SchedulerState::StepSine(s) => {
                 s.tick(dt);
@@ -2779,6 +2958,10 @@ impl SineProcessStep {
             }
             SchedulerState::Rstd(r) => {
                 let (_f, ev) = r.tick(dt, rstd_amp, rstd_phase);
+                // The search is at its own level; the dwell takes the schedule's.
+                if matches!(r.state(), crate::scheduler::RstdState::Dwell) {
+                    self.ladder.end_search();
+                }
                 self.ladder.tick(dt);
                 match ev {
                     Some(RstdEvent::SearchDone { .. })
@@ -2869,6 +3052,11 @@ impl SineProcessStep {
                 if let SchedulerState::Sweep(s) = &mut self.scheduler {
                     s.jog(dhz);
                     let f = s.freq_hz();
+                    // On a return the tone moves only with nothing driven.
+                    if self.returning.is_some() {
+                        self.returning = Some(Return::Down);
+                        return;
+                    }
                     self.retune(f);
                     self.display_jump = true;
                     // A commanded frequency MOVE re-opens the settle window, same
@@ -2886,6 +3074,10 @@ impl SineProcessStep {
             Command::GoTo(hz) => {
                 if let SchedulerState::Sweep(s) = &mut self.scheduler {
                     let f = s.go_to(hz);
+                    if self.returning.is_some() {
+                        self.returning = Some(Return::Down);
+                        return;
+                    }
                     self.retune(f);
                     self.display_jump = true;
                     // Same re-open as Jog: an absolute move is the same filter
@@ -2987,11 +3179,11 @@ impl SineProcessStep {
                 .map(|lc| lc.profile.target_accel_g_pk(f_meas).unwrap_or(f64::NAN)),
         );
         let t_s = self.frames_processed as f64 / self.fs_hz;
-        let drive_vpk = self.current_drive_scale;
+        let drive_vpk = self.played_drive();
         let cola_vpk = self
             .cola
             .enabled
-            .then_some(self.cola.amp * self.cola_ramp_scale);
+            .then_some(self.cola.amp * self.cola_ramp_scale * self.return_scale);
         let notch_ceiling = self
             .notch
             .as_ref()
@@ -3024,6 +3216,7 @@ impl SineProcessStep {
             cola_vpk,
             notch_ceiling,
             held,
+            returning: self.returning.is_some(),
             direction,
             sweep_rate_hz_per_s,
             sweep_rate_oct_per_min,
@@ -3054,6 +3247,7 @@ impl SineProcessStep {
             };
             log.write(&DisplayRow {
                 ramp: self.ramping_down,
+                returning: self.returning.is_some(),
                 t_s,
                 freq_hz: f_meas,
                 level_db: self.ladder.level_db(),
@@ -3069,6 +3263,11 @@ impl SineProcessStep {
                 // the window opens on the next tick).
                 settling: self.tick_settling
                     || (self.ladder.level_db() - self.last_level_db).abs() > 1e-9,
+                held_by: self
+                    .notch
+                    .as_ref()
+                    .filter(|_| notch_binding)
+                    .and_then(|g| g.holder()),
                 tracked: &self.tracked,
                 phase_deg: &phase_deg,
                 rms: broadband,
@@ -3095,10 +3294,10 @@ impl SineProcessStep {
     /// remove.
     #[inline]
     fn write_drive_frame(&self, sin: f64, out: &mut Vec<f32>) {
-        out.push((sin * self.current_drive_scale) as f32);
+        out.push((sin * self.played_drive()) as f32);
         if self.out_channels >= 2 {
             let cola = if self.cola.enabled {
-                let a = self.cola.amp * self.cola_ramp_scale;
+                let a = self.cola.amp * self.cola_ramp_scale * self.return_scale;
                 match self.cola.waveform {
                     ColaWaveform::Sine => a * sin,
                     ColaWaveform::Square => a * if sin >= 0.0 { 1.0 } else { -1.0 },
@@ -3240,6 +3439,19 @@ impl ProcessStep for SineProcessStep {
                 self.cola_ramp_scale *= self.ramp_per_frame;
                 if self.cola_ramp_scale < RAMP_FLOOR_SCALE {
                     self.cola_ramp_scale = 0.0;
+                }
+            } else {
+                match self.returning {
+                    Some(Return::Down) => {
+                        self.return_scale *= self.ramp_per_frame;
+                        if self.return_scale < RETURN_FLOOR {
+                            self.return_scale = 0.0;
+                        }
+                    }
+                    Some(Return::Up) if self.ramp_per_frame > 0.0 => {
+                        self.return_scale = (self.return_scale / self.ramp_per_frame).min(1.0);
+                    }
+                    _ => {}
                 }
             }
             // 3. Write the drive frame (ch0 = control drive, ch1 = COLA).

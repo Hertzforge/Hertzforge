@@ -173,7 +173,7 @@ def test_a_subscription_takes_points_where_they_apply(validate):
                 {'id': 'r', 'quantity': 'response', 'channels': [1]}):
         _refused(validate, {'plots': [bad]}, 'twrSubscribeParams')
     result = _text('response_twr_subscribe')['result']
-    assert result['quantities'] == ['target', 'response', 'error', 'drive', 'envelope', 'frf',
+    assert result['quantities'] == ['target', 'response', 'control_error', 'error', 'drive', 'envelope', 'frf',
                                     'coherence', 'mask', 'spectra', 'convergence', 'law',
                                     'scope', 'readings', 'plays']
 

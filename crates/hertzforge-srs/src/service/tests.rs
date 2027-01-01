@@ -26,6 +26,7 @@
 //! channel a user-supplied resonant FRF (so the notch has a real in-band bump to
 //! defend) - exactly how the crate's own `predictive_notch` fixture builds it.
 
+use super::burst;
 use super::config::{FrfSpec, LimitChannelSpec, LimitSet, LimitTarget, SrsTestConfig};
 use super::plant::{FirePath, HalPulsePlant};
 use super::report::{RunState, TripKind};
@@ -560,9 +561,14 @@ pub(super) struct PlantSpy {
     last_fire_saw_cancel: AtomicBool,
     /// Cleared by `ensure_open`/`fire`, set by `stop`/`emergency_stop`.
     parked: AtomicBool,
+    /// What the device's driver has to report, until asked for.
+    warnings: std::sync::Mutex<Vec<String>>,
 }
 
 impl PlantSpy {
+    fn warn(&self, text: &str) {
+        self.warnings.lock().unwrap().push(text.into());
+    }
     fn fires(&self) -> usize {
         self.fires.load(Ordering::Relaxed)
     }
@@ -662,6 +668,9 @@ impl PulsePlant for MockPlant {
         self.spy.parked.store(true, Ordering::Relaxed);
         Ok(())
     }
+    fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.spy.warnings.lock().unwrap())
+    }
     fn emergency_stop(&mut self) -> Result<(), String> {
         self.spy.emergency_stops.fetch_add(1, Ordering::Relaxed);
         self.spy.parked.store(true, Ordering::Relaxed);
@@ -694,6 +703,41 @@ pub(super) fn mock_cfg() -> SrsTestConfig {
     cfg.envelope.abort_db = (60.0, 60.0);
     cfg.compute_pvss = false;
     cfg
+}
+
+/// What the device's driver reports reaches the log: at arm, in the identification and on
+/// the pulse it came with.
+#[test]
+fn what_the_driver_reports_is_in_the_log() {
+    use super::report::EventKind;
+    let spy = Arc::new(PlantSpy::default());
+    let mut cfg = mock_cfg();
+    cfg.review_after_sysid = false;
+    let mut s = mock_service(cfg, MockPlant::new(Arc::clone(&spy), 20_000.0, 20_000.0));
+    s.assess_feasibility().unwrap();
+    spy.warn("rate changed");
+    s.arm().unwrap();
+    spy.warn("underrun");
+    s.run_sysid().unwrap();
+    spy.warn("late sample");
+    assert!(s.fire_pulse().unwrap());
+    let told: Vec<(Option<u64>, String)> = s
+        .log()
+        .events()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::DriverWarning { pulse, text } => Some((*pulse, text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (None, "rate changed".to_owned()),
+            (None, "underrun".to_owned()),
+            (Some(0), "late sample".to_owned())
+        ]
+    );
 }
 
 // ===========================================================================
@@ -1240,7 +1284,8 @@ fn the_seed_and_its_floor_rest_on_the_lines_the_burst_identified() {
                 * (std::f64::consts::TAU * missing as f64 * i as f64 / nfft as f64 + phase).sin();
         }
     }
-    let frf = s.estimate_frf(&drive, &response, nfft);
+    let (h, coh, gxx) = burst::welch_lines(&drive, &response, s.fs_hz, nfft);
+    let frf = s.measured_frf(h, coh, &gxx, nfft);
     assert!(
         frf.mag[missing] > 5.0 && frf.coherence[missing] < 0.5,
         "the case: {} g/V at coherence {}",

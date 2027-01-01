@@ -200,6 +200,67 @@ pub struct ControlMotion {
     pub velocity_ips: Option<f64>,
     pub displacement_mil: Option<f64>,
     pub settling: bool,
+    /// The tone it carries, once one has been read.
+    pub tone: Option<Tone>,
+}
+
+/// The tone the control row carries: its frequency and its peak level, in the row's unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tone {
+    pub hz: f64,
+    pub level: f64,
+}
+
+/// Standard gravity, in/s^2.
+const G_IN_S2: f64 = 386.0886;
+
+/// What a tone's level is shown as. A sine's motion follows from its acceleration and its
+/// frequency alone, so nothing is integrated and no filter's corner bends it at 5 Hz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    /// The control row's own unit.
+    Acceleration,
+    /// in/s, peak.
+    Velocity,
+    /// Inches, peak to peak.
+    Displacement,
+}
+
+impl Motion {
+    pub const NAMES: [&'static str; 3] = ["acceleration", "velocity", "displacement"];
+
+    pub fn parse(name: &str) -> Option<Motion> {
+        Some(match name {
+            "acceleration" => Motion::Acceleration,
+            "velocity" => Motion::Velocity,
+            "displacement" => Motion::Displacement,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        Motion::NAMES[self as usize]
+    }
+
+    /// A level at `hz` in this motion; `None` when it does not follow from `unit`.
+    pub fn of(self, hz: f64, level: f64, unit: &str) -> Option<f64> {
+        let w = std::f64::consts::TAU * hz;
+        match self {
+            Motion::Acceleration => Some(level),
+            _ if unit != "g" || hz <= 0.0 => None,
+            Motion::Velocity => Some(level * G_IN_S2 / w),
+            Motion::Displacement => Some(2.0 * level * G_IN_S2 / (w * w)),
+        }
+    }
+
+    /// The axis' name and unit.
+    fn axis(self, unit: &str) -> (&'static str, &str) {
+        match self {
+            Motion::Acceleration => ("Level", unit),
+            Motion::Velocity => ("Velocity", "in/s"),
+            Motion::Displacement => ("Displacement", "in pk-pk"),
+        }
+    }
 }
 
 /// One moment of an Explorer run, everything the state and the live frames say.
@@ -307,6 +368,7 @@ pub fn configured_view(
             velocity_ips: None,
             displacement_mil: None,
             settling: true,
+            tone: None,
         }),
         peak: None,
         control_unit: control.map_or_else(|| "g".into(), |c| unit_name(&c.units)),
@@ -406,6 +468,18 @@ pub fn state_key(v: Option<&ExplorerView>) -> String {
     }
 }
 
+/// Four significant digits, as every measured figure of a frame.
+fn sig4(x: f64) -> f64 {
+    crate::sine::profile::sig(x, 4)
+}
+
+/// The tone and its motion: velocity in in/s peak, displacement in inches peak to peak.
+fn tone_json(t: Tone, unit: &str) -> Value {
+    let of = |m: Motion| opt_num(m.of(t.hz, t.level, unit).map(sig4));
+    json!({"hz": num(t.hz), "level": num(sig4(t.level)),
+           "velocity_ips": of(Motion::Velocity), "displacement_in": of(Motion::Displacement)})
+}
+
 /// The numbers every live frame carries, `explorer.live` and `explorer.data` alike.
 pub fn live_head(v: &ExplorerView) -> Map<String, Value> {
     let mut m = Map::new();
@@ -443,7 +517,8 @@ pub fn live_head(v: &ExplorerView) -> Map<String, Value> {
         "control".into(),
         v.control.as_ref().map_or(Value::Null, |c| {
             json!({"index": c.index, "velocity_ips": opt_num(c.velocity_ips),
-                   "displacement_mil": opt_num(c.displacement_mil), "settling": c.settling})
+                   "displacement_mil": opt_num(c.displacement_mil), "settling": c.settling,
+                   "tone": c.tone.map(|t| tone_json(t, &v.control_unit))})
         }),
     );
     m.insert("pipeline_frames".into(), json!(v.pipeline_frames));
@@ -468,24 +543,26 @@ pub fn live_head(v: &ExplorerView) -> Map<String, Value> {
 
 /// The **Survey** view: the survey line on `points` (its own, or drawn), opening on the
 /// band (`x_home`) so the part not yet surveyed shows as such (bench, 2026-12-12: a
-/// survey of 10 to 100 Hz opened on 1 to 100 Hz of a 2 kHz band).
+/// survey of 10 to 100 Hz opened on 1 to 100 Hz of a 2 kHz band). `motion` is what its
+/// levels are shown as.
 pub fn survey_view(
     points: &[(f64, f64)],
+    motion: Motion,
     unit: &str,
     band_hz: (f64, f64),
     arrays: &mut Arrays,
 ) -> Value {
+    let (label, shown) = motion.axis(unit);
+    let (x, y) = points
+        .iter()
+        .filter_map(|&(f, l)| Some((f, motion.of(f, l, unit)?)))
+        .unzip();
     let mut view = views::spectrum(
         arrays,
         "Survey",
         &Axis::new("Frequency", Some("Hz"), Scale::Log),
-        &Axis::new("Level", Some(unit), Scale::Log),
-        vec![Series::new(
-            "Survey",
-            Role::Measured,
-            points.iter().map(|p| p.0).collect(),
-            points.iter().map(|p| p.1).collect(),
-        )],
+        &Axis::new(label, Some(shown), Scale::Log),
+        vec![Series::new("Survey", Role::Measured, x, y)],
         Some("frequency"),
     );
     if band_hz.0 > 0.0 && band_hz.1 > band_hz.0 {
@@ -515,7 +592,10 @@ pub fn run_reading(v: &ExplorerView) -> Value {
         .as_ref()
         .and_then(|c| v.channels.iter().find(|ch| ch.index == c.index))
         .and_then(|ch| ch.rms);
-    let motion = v.control.as_ref();
+    let motion = |m: Motion| {
+        let t = v.control.as_ref()?.tone?;
+        m.of(t.hz, t.level, &v.control_unit).map(sig4)
+    };
     reading(
         "Run",
         vec![
@@ -527,12 +607,8 @@ pub fn run_reading(v: &ExplorerView) -> Value {
             Row::number("Ceiling", v.max_drive_vpk, Some("V"), info),
             Row::text("Sweep", &sweep, info),
             n("Control rms", control_rms, &v.control_unit),
-            n("Velocity", motion.and_then(|m| m.velocity_ips), "in/s"),
-            n(
-                "Displacement",
-                motion.and_then(|m| m.displacement_mil),
-                "mil",
-            ),
+            n("Velocity", motion(Motion::Velocity), "in/s"),
+            n("Displacement", motion(Motion::Displacement), "in pk-pk"),
             n("Peak", v.peak.map(|p| p.0), "Hz"),
             n("Pipeline", v.pipeline_frames.map(|p| p as f64), "frames"),
         ],
@@ -566,7 +642,13 @@ fn reading(title: &str, rows: Vec<Row>) -> Value {
 pub fn live_json(v: &ExplorerView, drawn: &[(f64, f64)], arrays: &mut Arrays) -> Value {
     let mut m = live_head(v);
     let views = vec![
-        survey_view(drawn, &v.control_unit, v.band_hz, arrays),
+        survey_view(
+            drawn,
+            Motion::Acceleration,
+            &v.control_unit,
+            v.band_hz,
+            arrays,
+        ),
         run_reading(v),
     ];
     m.insert("views".into(), Value::Array(views));
@@ -598,18 +680,15 @@ pub fn channel_view(
     )
 }
 
-/// The **Time** view: the control row's samples from `first_frame`, x station time.
+/// The **Time** view: the control row's samples, `(input frame, value)`, x station time.
 pub fn time_view(
     index: u32,
     unit: &str,
     fs_hz: f64,
-    first_frame: u64,
-    samples: &[f64],
+    samples: &[(u64, f64)],
     arrays: &mut Arrays,
 ) -> Value {
-    let x: Vec<f64> = (0..samples.len())
-        .map(|i| (first_frame + i as u64) as f64 / fs_hz)
-        .collect();
+    let (x, y) = samples.iter().map(|&(f, a)| (f as f64 / fs_hz, a)).unzip();
     views::spectrum(
         arrays,
         "Time",
@@ -619,7 +698,7 @@ pub fn time_view(
             &format!("Channel {index}"),
             Role::Measured,
             x,
-            samples.to_vec(),
+            y,
         )],
         None,
     )

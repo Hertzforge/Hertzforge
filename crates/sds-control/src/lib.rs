@@ -54,15 +54,18 @@
 pub mod agent_client;
 pub mod agent_seat;
 pub mod approvals;
+pub mod arming;
 pub mod calibrate;
 pub mod codec;
 pub mod confirm_recipes;
 pub mod explorer;
+pub mod history;
 pub mod interface;
 pub mod judgment;
 #[cfg(target_os = "macos")]
 mod keep_awake;
 pub mod laws;
+pub mod limit_review;
 pub mod mimo;
 pub mod mimo_mixed;
 pub mod mimo_shock;
@@ -81,6 +84,7 @@ pub mod pulse;
 pub mod random;
 pub mod record;
 pub mod recorder;
+pub mod review;
 pub mod seat;
 pub mod seat_acl;
 pub mod seat_admin;
@@ -107,6 +111,7 @@ pub mod table_keep;
 #[cfg(test)]
 #[path = "../tests/support/temp_folder.rs"]
 mod temp_folder;
+pub mod time_keep;
 pub mod twr;
 pub mod views;
 

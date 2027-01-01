@@ -45,7 +45,7 @@ import { wireLeaves } from './wireLeaves';
 import { afterLayout, showTop, TestFrom } from './testFrom.svelte';
 import { canonical, configDifferences, MODULE_TITLES, type SetupModule, type TestSetupObject } from './setupFile';
 import { SetupFiles, type AnalysisClient } from './setupFiles.svelte';
-import { hostFor, sweepsNeed } from './setupHosts';
+import { hostFor, suitSine, sweepsNeed } from './setupHosts';
 import type { ReferenceShelf } from '../referenceShelf';
 import { knownOrigin, originFor, SetupOriginState } from './setupOrigin.svelte';
 
@@ -1291,6 +1291,14 @@ describe('what a seed panel says in words', () => {
 		expect(v.lost).toEqual([]);
 		expect(v.unsaid.join('\n')).toMatch(/direction: up now, taken out/);
 		expect(v.unsaid.join('\n')).not.toMatch(/control law log/);
+	});
+
+	it('gives a Sine draft the levels of the seed, over an end the draft was saved with', () => {
+		const holds = [{ sweeps: 1 }, { sweeps: 4 }];
+		expect(suitSine({ test: { kind: 'sweep', end: { duration_s: 900 } }, schedule: { per_level: { sweeps: 1 }, holds } })).toEqual({ test: { kind: 'sweep' }, schedule: { per_level: { sweeps: 1 }, holds } });
+		// a seed that states no sweeps leaves a draft's saved end, and a dwell's seconds are not a sweep's
+		expect(suitSine({ test: { kind: 'sweep', end: { duration_s: 900 } }, schedule: {} })).toEqual({ test: { kind: 'sweep', end: { duration_s: 900 } }, schedule: {} });
+		expect(suitSine({ test: { kind: 'sweep' }, schedule: { holds: [{ seconds: 30 }] } })).toEqual({ test: { kind: 'sweep' }, schedule: {} });
 	});
 
 	it('says a level held for sweeps wants seconds where the seed is of a dwell', () => {

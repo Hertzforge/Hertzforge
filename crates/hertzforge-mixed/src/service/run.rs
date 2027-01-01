@@ -197,6 +197,8 @@ pub(crate) struct Runtime {
     /// Lines of the random part the limit channels held down on the last
     /// synthesis.
     pub(crate) notched: Vec<bool>,
+    /// Which of `limits` held each of those lines.
+    pub(crate) notched_by: Vec<Option<usize>>,
     /// Whether the random part's rms ceiling scaled the last hop synthesized.
     pub(crate) rms_held: bool,
     /// Each floor law call since the service last drained them.
@@ -216,6 +218,10 @@ pub(crate) struct LimitCtl {
     buf: VecDeque<f64>,
     sum: Vec<f64>,
     frames: usize,
+    /// Its frames not yet averaged for the display, and that average: over the frames the
+    /// floor's own estimate takes, on the lines a limit held and no tone covered.
+    shown: VecDeque<Vec<f64>>,
+    est: FloorEstimator,
 }
 
 /// The line grid's frame length for `cfg` at `fs`.
@@ -382,6 +388,7 @@ impl Runtime {
                     .any(|l| l.channel_index == ch.index);
             step.overload.push((ch.index, at, steers));
         }
+        let depth = (cfg.control_dof / dof_per_frame()).ceil() as usize;
         let mut limits = Vec::new();
         for lp in &cfg.limits.limit_profiles {
             let slot = *slot_of.get(&lp.channel_index).ok_or_else(|| {
@@ -405,6 +412,8 @@ impl Runtime {
                 buf: VecDeque::new(),
                 sum: vec![0.0; lines],
                 frames: 0,
+                shown: VecDeque::new(),
+                est: FloorEstimator::new(lines, depth.max(cfg.blocks_per_window)),
             });
         }
         let controls = cfg.control.channels.iter();
@@ -416,7 +425,6 @@ impl Runtime {
             step.records.monitors.push(Vec::new());
         }
         let n_ctrl = cfg.control.channels.len();
-        let depth = (cfg.control_dof / dof_per_frame()).ceil() as usize;
         Ok(Runtime {
             backend,
             engine: None,
@@ -482,6 +490,7 @@ impl Runtime {
             tap: Vec::new(),
             limits,
             notched: vec![false; lines],
+            notched_by: vec![None; lines],
             rms_held: false,
             floor_log: Vec::new(),
             capture: None,
@@ -1059,12 +1068,17 @@ impl Runtime {
                 #[allow(clippy::needless_range_loop)]
                 for k in 0..self.lines {
                     let mut ceil = f64::INFINITY;
-                    for l in &self.limits {
+                    let mut by = None;
+                    for (i, l) in self.limits.iter().enumerate() {
                         if l.h_mag2[k] > 1e-12 && l.ceiling[k].is_finite() {
-                            ceil = ceil.min(l.ceiling[k] / l.h_mag2[k] / (lev * lev));
+                            let own = l.ceiling[k] / l.h_mag2[k] / (lev * lev);
+                            if own < ceil {
+                                (ceil, by) = (own, Some(i));
+                            }
                         }
                     }
                     self.notched[k] = psd[k] > ceil;
+                    self.notched_by[k] = by.filter(|_| self.notched[k]);
                     if self.notched[k] {
                         psd[k] = ceil;
                     }
@@ -1135,6 +1149,7 @@ impl Runtime {
                     *s += p;
                 }
                 l.frames += 1;
+                l.shown.push_back(lp.clone());
                 l.buf.drain(..self.hop);
             }
         }
@@ -1211,6 +1226,18 @@ impl Runtime {
                     }
                 }
                 self.est.add_frame(&norm, &mask);
+                // A limit lowers the floor and the bands together, never a tone. On a line held
+                // at its limit the response is the limit's whatever the level, so the average
+                // takes the frames as they were read, and only where the line was held.
+                let mut free: Vec<bool> = self.notched.iter().map(|n| !n).collect();
+                for &(lo, hi) in &tones {
+                    crate::floor::mark_span(self.df, lo, hi, &mut free);
+                }
+                for l in self.limits.iter_mut() {
+                    if let Some(p) = l.shown.pop_front() {
+                        l.est.add_frame(&p, &free);
+                    }
+                }
                 self.last_excluded.copy_from_slice(&mask);
                 if let Some(c) = self.compared.as_mut() {
                     c.leave_out(&mask);
@@ -1235,6 +1262,10 @@ impl Runtime {
                 }
                 self.frames_since_loop += 1;
                 self.frames_total += 1;
+            } else {
+                for l in self.limits.iter_mut() {
+                    l.shown.pop_front();
+                }
             }
             // Next frame: drop a hop.
             for c in 0..n_ctrl {
@@ -1476,6 +1507,66 @@ impl Runtime {
             }
         }
         trip
+    }
+
+    /// The limit channel that held each line of the floor down on the last synthesis, and its
+    /// response against its limit, dB; NaN where none did and on a
+    /// line a tone covers.
+    pub(crate) fn limit_holds(&self) -> (Vec<Option<u32>>, Vec<f32>) {
+        let held = |k: usize| {
+            let l = &self.limits[self.notched_by[k]?];
+            let m = l.est.line(k)?;
+            (m > 0.0).then(|| (l.channel_index, (10.0 * (m / l.ceiling[k]).log10()) as f32))
+        };
+        (0..self.lines)
+            .map(|k| held(k).map_or((None, f32::NAN), |(c, e)| (Some(c), e)))
+            .unzip()
+    }
+
+    /// See [`super::MixedService::limit_margins`]. A band that moves is taken over all it covers.
+    pub(crate) fn limit_margins(
+        &self,
+        cfg: &MixedConfig,
+        level_db: f64,
+    ) -> Vec<(u32, Vec<(f64, f64)>)> {
+        let h = &self.ident.h_mag2;
+        if h.len() < self.lines {
+            return Vec::new();
+        }
+        let level = 10f64.powf(level_db / 10.0);
+        // A line with no identified gain has an unknown drive, not none.
+        let mut drive: Vec<f64> = (self.target.iter().zip(h))
+            .map(|(t, h)| match *h > 0.0 {
+                true => t / h,
+                false if *t > 0.0 => f64::NAN,
+                false => 0.0,
+            })
+            .collect();
+        let mut w = vec![0.0; self.lines];
+        for (p, m) in cfg.parts.iter().zip(cfg.motions().unwrap_or_default()) {
+            if let (PartBody::Narrowband(b), Some(m), true) = (&p.body, m, p.enabled) {
+                let (lo, hi) = (b.width.edges_at(m.lo_hz).0, b.width.edges_at(m.hi_hz).1);
+                band_weights(0.0, self.df, lo, hi, &mut w);
+                add_band_drive(&w, b.level_g2_hz, 1.0, h, &mut drive);
+            }
+        }
+        (self.limits.iter())
+            .map(|l| {
+                let of_line = |k: usize| {
+                    (l.ceiling[k].is_finite() && drive[k] != 0.0).then(|| {
+                        let response = l.h_mag2[k] * drive[k] * level;
+                        let under_db = if l.h_mag2[k] > 1e-12 && response > 0.0 {
+                            10.0 * (l.ceiling[k].max(1e-300) / response).log10()
+                        } else {
+                            f64::NAN
+                        };
+                        (k as f64 * self.df, under_db)
+                    })
+                };
+                let (lo, hi) = self.band;
+                (l.channel_index, (lo..hi).filter_map(of_line).collect())
+            })
+            .collect()
     }
 
     fn measured_store(&mut self, m: Vec<f64>) {

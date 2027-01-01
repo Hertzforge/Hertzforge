@@ -38,7 +38,7 @@ impl Axis {
         }
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("label".into(), Value::from(self.label.as_str()));
         m.insert(
@@ -324,6 +324,262 @@ pub fn spectrum(
     Value::Object(m)
 }
 
+/// The alarm and abort bounds of an error, in dB about 0 on each of its points, the low ones
+/// below it; empty for a bound the test does not have.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ErrorBounds {
+    pub alarm_hi: Vec<f64>,
+    pub alarm_lo: Vec<f64>,
+    pub abort_hi: Vec<f64>,
+    pub abort_lo: Vec<f64>,
+}
+
+/// The limits that held the drive down, point by point.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LimitHolds {
+    /// The limited channel that held each point; `None` where no limit did.
+    pub channel: Vec<Option<u32>>,
+    /// That channel's response against its limit, dB; NaN where no limit held the point.
+    pub error_db: Vec<f64>,
+}
+
+impl LimitHolds {
+    /// Each channel that held a point somewhere, by index, with its error on the points it held.
+    /// `describe` gives a channel's description.
+    pub fn by_channel(&self, describe: impl Fn(u32) -> String) -> Vec<HeldBy> {
+        let mut channels: Vec<u32> = self.channel.iter().flatten().copied().collect();
+        channels.sort_unstable();
+        channels.dedup();
+        channels
+            .into_iter()
+            .map(|channel| HeldBy {
+                channel: Some(channel),
+                description: describe(channel),
+                error_db: self
+                    .channel
+                    .iter()
+                    .zip(&self.error_db)
+                    .map(|(c, e)| if *c == Some(channel) { *e } else { f64::NAN })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// How many controls a **Control Error** view of every control draws at once, where each could not
+/// be read among them all.
+pub const WORST_CONTROLS: usize = 4;
+
+/// Which of the curves `error_db` a view draws: every one up to [`WORST_CONTROLS`], and past that
+/// the ones with the largest rms over the points no limit in `held` took, in their own order.
+pub fn furthest_out(error_db: &[&[f64]], held: &[HeldBy]) -> Vec<usize> {
+    let free = |k: usize| held.iter().all(|h| h.error_db[k].is_nan());
+    let rms: Vec<f64> = (error_db.iter())
+        .map(|y| {
+            let on = || (0..y.len()).filter(|k| y[*k].is_finite() && free(*k));
+            (on().map(|k| y[k] * y[k]).sum::<f64>() / on().count().max(1) as f64).sqrt()
+        })
+        .collect();
+    let mut shown: Vec<usize> = (0..rms.len()).collect();
+    shown.sort_by(|a, b| rms[*b].total_cmp(&rms[*a]));
+    shown.truncate(WORST_CONTROLS);
+    shown.sort_unstable();
+    shown
+}
+
+/// Bounds for a view of several controls ([`ControlError::bounds`]): one set for all where each
+/// has the same, otherwise each under the suffix it came with.
+pub fn shared_bounds(mut each: Vec<(String, ErrorBounds)>) -> Vec<(String, ErrorBounds)> {
+    let same = |a: &[f64], b: &[f64]| {
+        a.len() == b.len()
+            && (a.iter().zip(b)).all(|(a, b)| (a - b).abs() < 1e-6 || (a.is_nan() && b.is_nan()))
+    };
+    let shared = each.iter().all(|(_, b)| {
+        let a = &each[0].1;
+        same(&a.alarm_hi, &b.alarm_hi)
+            && same(&a.alarm_lo, &b.alarm_lo)
+            && same(&a.abort_hi, &b.abort_hi)
+            && same(&a.abort_lo, &b.abort_lo)
+    });
+    if shared {
+        each.truncate(1);
+        each.iter_mut().for_each(|(suffix, _)| suffix.clear());
+    }
+    each
+}
+
+/// A limited channel that held the drive down on some points: there it is the control point, and
+/// its error is its response against its limit.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HeldBy {
+    /// None for a limit on a combination of the controls, which its description names.
+    pub channel: Option<u32>,
+    pub description: String,
+    /// dB on the points it held, NaN on the rest.
+    pub error_db: Vec<f64>,
+}
+
+impl HeldBy {
+    /// The channel after `word`, or what the limit is called where it is not on one channel.
+    fn called(&self, word: &str) -> String {
+        match self.channel {
+            Some(c) => format!("{word} {c}"),
+            None => self.description.trim().to_owned(),
+        }
+    }
+}
+
+/// What a **Control Error** view is drawn from ([`control_error`]).
+pub struct ControlError<'a> {
+    pub x: Axis,
+    /// The x axis's link group.
+    pub link: &'static str,
+    pub points: &'a [f64],
+    /// The points are spectral lines, drawn flat across their bins.
+    pub binned: bool,
+    /// Each control's name and its error, dB.
+    pub controls: Vec<(String, Vec<f64>)>,
+    /// What is controlled at one frequency rather than on the points (a tone, a narrowband), as
+    /// short bars: name, frequency and error, dB.
+    pub parts: Vec<(String, f64, f64)>,
+    pub held: Vec<HeldBy>,
+    /// The bounds the controls are judged by and what follows their names: one set with nothing
+    /// after it when every control shares it, a set a control where they differ, none where the
+    /// test has none.
+    pub bounds: Vec<(String, ErrorBounds)>,
+}
+
+/// The gap in frequency, as a fraction, within which points a limit holds are one stretch.
+const STRETCH: f64 = 0.06;
+/// The same on a linear axis, as a fraction of its whole span.
+const STRETCH_LINEAR: f64 = 0.02;
+
+/// Half the width of the bar that marks a tone's or a narrowband's error, as a fraction of its
+/// frequency.
+const PART_HALF: f64 = 0.02;
+
+/// Where each channel of `held` held the drive down, as the named regions of an error view:
+/// neighboring points are one stretch, and so are points a small gap apart.
+fn held_stretches(points: &[f64], x: Scale, held: &[HeldBy]) -> Vec<Value> {
+    let n = points.len();
+    let edges = bin_edges(points);
+    let span = |i: usize| match edges.get(i..i + 2) {
+        Some(e) => (e[0], e[1]),
+        None => (points[i], points[i]),
+    };
+    let whole = points
+        .last()
+        .zip(points.first())
+        .map_or(0.0, |(b, a)| b - a);
+    let mut out = Vec::new();
+    for h in held {
+        // the stretches so far: where each begins and ends, and its last point
+        let mut spans: Vec<(f64, f64, usize)> = Vec::new();
+        for i in (0..n.min(h.error_db.len())).filter(|i| !h.error_db[*i].is_nan()) {
+            let (lo, hi) = span(i);
+            let gap = |end: f64| match x {
+                Scale::Log => end * STRETCH,
+                Scale::Linear => whole * STRETCH_LINEAR,
+            };
+            match spans.last_mut() {
+                Some(s) if i == s.2 + 1 || lo - s.1 <= gap(s.1) => (s.1, s.2) = (hi, i),
+                _ => spans.push((lo, hi, i)),
+            }
+        }
+        out.extend(spans.iter().map(|(x0, x1, _)| {
+            serde_json::json!({"x0": x0, "x1": x1, "kind": "segment", "status": "info",
+                               "label": format!("{} Limit Active", h.called("Ch"))})
+        }));
+    }
+    out
+}
+
+/// The **Control Error** view (schema/PROTOCOL.md, "Control Error"): how far each control is
+/// from its target in dB, against the alarm and abort bounds about a flat line at 0. Where a
+/// limit held the drive down the control was not asked to reach its target, so the limited
+/// channel's error against its limit stands in its place, and the stretch is named.
+pub fn control_error(arrays: &mut Arrays, e: ControlError<'_>) -> Value {
+    let n = e.points.len();
+    let curve = |name: &str, role: Role, y: Vec<f64>| {
+        let s = Series::new(name, role, e.points.to_vec(), y);
+        let mut s = if e.binned { s.stepped() } else { s };
+        s.density = false;
+        s
+    };
+    let mut series = Vec::with_capacity(e.controls.len() + e.held.len() + 5);
+    for (name, mut y) in e.controls {
+        for h in &e.held {
+            for (y, at_limit) in y.iter_mut().zip(&h.error_db) {
+                if !at_limit.is_nan() {
+                    *y = f64::NAN;
+                }
+            }
+        }
+        series.push(curve(&name, Role::Measured, y));
+    }
+    for (name, f, error_db) in e.parts {
+        let mut s = Series::new(&name, Role::Other, vec![f], vec![error_db]);
+        s.edges = Some(vec![f * (1.0 - PART_HALF), f * (1.0 + PART_HALF)]);
+        s.density = false;
+        series.push(s);
+    }
+    let stretches = held_stretches(e.points, e.x.scale, &e.held);
+    for h in e.held {
+        if h.error_db.iter().all(|y| y.is_nan()) {
+            continue;
+        }
+        let what = h.description.trim();
+        let called = h.called("Channel");
+        let name = if what.is_empty() || h.channel.is_none() {
+            format!("Active limit: {called}")
+        } else {
+            format!("Active limit: {called}, {what}")
+        };
+        series.push(curve(&name, Role::Limit, h.error_db));
+    }
+    series.push(curve("Target", Role::Reference, vec![0.0; n]));
+    for (of, b) in e.bounds {
+        let named = |name: &str| format!("{name}{of}");
+        for (name, role, y) in [
+            ("Alarm high", Role::Tolerance, b.alarm_hi),
+            ("Alarm low", Role::Tolerance, b.alarm_lo),
+            (ABORT_HIGH, Role::Abort, b.abort_hi),
+            (ABORT_LOW, Role::Abort, b.abort_lo),
+        ] {
+            if !y.is_empty() {
+                series.push(curve(&named(name), role, y));
+            }
+        }
+    }
+    let mut view = spectrum(
+        arrays,
+        "Control Error",
+        &e.x,
+        &Axis::new("Error", Some("dB"), Scale::Linear),
+        series,
+        Some(e.link),
+    );
+    if let (false, Value::Object(m)) = (stretches.is_empty(), &mut view) {
+        match m.get_mut("regions") {
+            Some(Value::Array(r)) => r.extend(stretches),
+            _ => {
+                m.insert("regions".into(), Value::Array(stretches));
+            }
+        }
+    }
+    view
+}
+
+/// `x` against `of` in dB, `per` a decade: 10 for a density, 20 for an amplitude. NaN where either
+/// is not a positive number.
+pub fn error_of(x: f64, of: f64, per: f64) -> f64 {
+    if x > 0.0 && of > 0.0 {
+        per * (x / of).log10()
+    } else {
+        f64::NAN
+    }
+}
+
 /// A view's band grids: the width a plot opens on, and each width offered with its band edges.
 type BandGrids = (u32, Vec<(u32, Vec<f64>)>);
 
@@ -438,6 +694,123 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Where a limit holds the drive the limited channel stands in the control's place, judged
+    /// against its limit, and the stretch is named; everywhere else the control is judged.
+    #[test]
+    fn an_active_limit_takes_the_controls_place_in_the_error() {
+        let nan = f64::NAN;
+        let points: Vec<f64> = (0..8).map(|i| 100.0 + 10.0 * f64::from(i)).collect();
+        let control = || {
+            vec![(
+                "Control".to_owned(),
+                vec![0.5, 7.0, 0.1, -9.0, -12.0, -9.0, 0.2, 0.3],
+            )]
+        };
+        let plot = |held: Vec<HeldBy>| ControlError {
+            x: Axis::new("Frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &points,
+            binned: true,
+            controls: control(),
+            parts: Vec::new(),
+            held,
+            bounds: vec![(
+                String::new(),
+                ErrorBounds {
+                    alarm_hi: vec![3.0; 8],
+                    alarm_lo: vec![-3.0; 8],
+                    abort_hi: vec![6.0; 8],
+                    abort_lo: vec![-6.0; 8],
+                },
+            )],
+        };
+        let mut arrays = Arrays::new();
+        let held = vec![HeldBy {
+            channel: Some(3),
+            description: "Fixture".into(),
+            error_db: vec![nan, nan, nan, 0.4, -0.2, 0.1, nan, nan],
+        }];
+        let view = control_error(&mut arrays, plot(held));
+        let names: Vec<&str> = view["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Control",
+                "Active limit: Channel 3, Fixture",
+                "Target",
+                "Alarm high",
+                "Alarm low",
+                "Abort high",
+                "Abort low"
+            ]
+        );
+        // the control's -9 to -12 dB under its target is not out: the limit held it there
+        assert_eq!(
+            regions_of(&view),
+            [
+                (105.0, 115.0, "over".to_owned()),
+                (125.0, 155.0, "segment".to_owned())
+            ]
+        );
+        assert_eq!(view["regions"][1]["label"], "Ch 3 Limit Active");
+        // with no limit active the same control is out below its abort line
+        let free = control_error(&mut arrays, plot(vec![]));
+        assert_eq!(
+            regions_of(&free),
+            [
+                (105.0, 115.0, "over".to_owned()),
+                (125.0, 155.0, "under".to_owned())
+            ]
+        );
+    }
+
+    /// Points farther apart than a small gap are still one stretch when they are neighbors, as
+    /// the natural frequencies of a shock response spectrum are; free points between two held
+    /// ones far apart part them. With no bounds the view has none.
+    #[test]
+    fn neighboring_points_a_limit_holds_are_one_stretch() {
+        let nan = f64::NAN;
+        let points = [100.0, 125.0, 160.0, 200.0, 250.0, 315.0];
+        let mut arrays = Arrays::new();
+        let view = control_error(
+            &mut arrays,
+            ControlError {
+                x: Axis::new("Natural frequency", Some("Hz"), Scale::Log),
+                link: "frequency",
+                points: &points,
+                binned: false,
+                controls: vec![("Control".into(), vec![0.0; 6])],
+                parts: Vec::new(),
+                held: vec![HeldBy {
+                    channel: Some(2),
+                    description: String::new(),
+                    error_db: vec![0.1, 0.2, 0.1, nan, nan, -0.3],
+                }],
+                bounds: vec![],
+            },
+        );
+        assert_eq!(
+            regions_of(&view),
+            [
+                (87.5, 180.0, "segment".to_owned()),
+                (282.5, 347.5, "segment".to_owned())
+            ]
+        );
+        let roles: Vec<&str> = view["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["measured", "limit", "reference"]);
+        assert!(view["series"][0].get("shape").is_none(), "points, not bins");
     }
 
     fn judged(series: Vec<Series>) -> Vec<(f64, f64, String)> {

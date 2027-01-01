@@ -2,12 +2,12 @@
 	/**
 	 * The operator's screen for Sine, on the test screen's frame: Setup in sections with its summary
 	 * beside every one, then Run with its pages of plots and the control dock. The header carries
-	 * the tone's frequency and the sweep beside the run's state and level. The review hold after
-	 * identification brings the page with the identified gain forward, once per hold.
+	 * the tone's frequency and the sweep beside the run's state and level.
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
+	import AboveSpecDialog from '../AboveSpecDialog.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import RunRecord from '../record/RunRecord.svelte';
@@ -37,49 +37,25 @@
 	const freq = $derived(sine.frameOfRun?.frequency_hz ?? now?.frequency_hz ?? null);
 	const sweep = $derived(sweepWords(now));
 
-	// The burst brings the identification forward as it starts, so its gain and coherence are
-	// read while they build (Kevin, 2026-12-12), once per run.
+	// The run comes forward as it starts identifying and as it holds for review, once each; the page
+	// turns with it (`screen/sysid.ts`).
 	let watched: string | null = null;
 	$effect(() => {
 		const s = sine.status;
-		if (s?.phase !== 'sysid' || !s.run_id || watched === s.run_id) return;
-		watched = s.run_id;
-		untrack(() => {
-			sine.step = 'run';
-			views.bringForward('identification');
-		});
+		const at = s?.phase === 'sysid' ? 'sysid' : s?.state === 'review' ? 'review' : null;
+		if (!at || !s?.run_id || watched === `${at}:${s.run_id}`) return;
+		watched = `${at}:${s.run_id}`;
+		untrack(() => (sine.step = 'run'));
 	});
 
 	// New Run clears the run: its plots go with it, not left on screen as if they were the next
-	// run's (HMI review, 2026-12-12). The next run's first frame draws them again.
+	// run's. The next run's first frame draws them again.
 	$effect(() => {
 		const id = sine.status?.run_id ?? null;
 		if (id !== null) return;
 		untrack(() => {
 			if (views.data) views.data = null;
 		});
-	});
-
-	// The review hold brings the identified system forward, once per hold.
-	let reviewed: string | null = null;
-	$effect(() => {
-		const s = sine.status;
-		if (s?.state !== 'review' || !s.run_id || reviewed === s.run_id) return;
-		reviewed = s.run_id;
-		untrack(() => {
-			sine.step = 'run';
-			views.bringForward('identification');
-		});
-	});
-
-	// The tone engages: the test comes forward in place of the identification, once per run, unless the
-	// operator has gone to another page.
-	let begun: string | null = null;
-	$effect(() => {
-		const s = sine.status;
-		if ((s?.phase !== 'engaged' && s?.phase !== 'full_level') || !s.run_id || begun === s.run_id) return;
-		begun = s.run_id;
-		untrack(() => views.moveOn('identification', 'control'));
 	});
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -150,6 +126,8 @@
 	proceedTitle="Apply the setup and show the run: start identification from there."
 	{abortKeys}
 />
+
+<AboveSpecDialog acq={sine} />
 
 <OverrideDialog
 	acq={sine.acq}

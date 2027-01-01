@@ -246,9 +246,14 @@ pub struct SrsControl {
     /// Drive abort, volts peak: a commanded drive over it is refused and the
     /// run aborts. Above the ceiling.
     pub drive_vpk_abort: f64,
-    /// The identification burst's peak, volts, at most this. `None`:
-    /// [`DEFAULT_SYSID_VPK_FRACTION`] of the drive ceiling.
+    /// The identification burst's peak, volts, at most this. `None`: the drive ceiling
+    /// with [`Self::sysid_at_level`], else [`DEFAULT_SYSID_VPK_FRACTION`] of it.
     pub sysid_max_vpk: Option<f64>,
+    /// The identification's level is of the control response: short plays find the drive
+    /// that brings the burst's response peak to it. Off, the synthesis in g is written as
+    /// volts and held at the cap, whatever the article answers.
+    #[serde(default)]
+    pub sysid_at_level: bool,
     /// Mean in-band coherence of the identification under which the run is
     /// held before any pulse.
     pub min_mean_coherence: f64,
@@ -272,6 +277,7 @@ impl SrsControl {
             drive_vpk_ceiling,
             drive_vpk_abort,
             sysid_max_vpk: None,
+            sysid_at_level: false,
             min_mean_coherence: DEFAULT_SYSID_MIN_MEAN_COHERENCE,
             rate_model: RateModel::conservative_default(),
             guards: LawGuards::default(),
@@ -281,8 +287,11 @@ impl SrsControl {
 
     /// The identification burst's peak cap in force, volts.
     pub fn identification_vpk_cap(&self) -> f64 {
-        self.sysid_max_vpk
-            .unwrap_or(DEFAULT_SYSID_VPK_FRACTION * self.drive_vpk_ceiling)
+        self.sysid_max_vpk.unwrap_or(if self.sysid_at_level {
+            self.drive_vpk_ceiling
+        } else {
+            DEFAULT_SYSID_VPK_FRACTION * self.drive_vpk_ceiling
+        })
     }
 
     /// The time between pulse starts, seconds: the largest of the floors that

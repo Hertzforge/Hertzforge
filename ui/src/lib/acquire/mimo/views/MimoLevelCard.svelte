@@ -12,6 +12,7 @@
 	import type { RowBand } from '$lib/viz/scales';
 	import { clock } from '../../words';
 	import { mimoLevelStatus, sizeClass, sizeDb } from './words';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		status: MimoStatus | null;
@@ -20,7 +21,7 @@
 	}
 	let { status, bands = [], compact = false }: Props = $props();
 
-	const st = $derived(mimoLevelStatus(status));
+	const st = $derived(withArming(mimoLevelStatus(status), status?.state));
 	const driving = $derived(status?.phase === 'engaged' || status?.phase === 'full_level' || status?.phase === 'ramping_down');
 	const errors = $derived(status?.control_error_db ?? []);
 	const counts = $derived.by(() => {

@@ -778,6 +778,43 @@ fn acceptance_f_auto_first_seconds_capture_per_level() {
     let _ = std::fs::remove_dir_all(&data_root);
 }
 
+/// A level's time record that cannot start is told, once for each level, and the run goes on.
+#[test]
+fn an_auto_capture_that_cannot_start_is_told_and_the_run_goes_on() {
+    let mut cfg = RandomTestConfig::siso(demo_profile(), 1);
+    cfg.schedule = LevelSchedule::auto_default();
+    cfg.schedule.dwell_s = vec![2.0];
+    cfg.full_level_duration_s = 3.0;
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.alarm_db = (6.0, 6.0);
+    cfg.abort_db = (18.0, 18.0);
+    cfg.shaker = Some(generous_shaker());
+    cfg.moving_mass = light_mass();
+    cfg.capture = CaptureRules {
+        trigger: CaptureTrigger::AutoFirstSeconds { n_s: 1.5 },
+        level_settle_s: 0.2,
+        periodic_save_s: None,
+    };
+    // A file where the data folder should be: no capture can be written.
+    let blocked = std::env::temp_dir().join(format!("hertzforge-r4-file-{}", std::process::id()));
+    std::fs::write(&blocked, b"").expect("the file in the way");
+    let mut svc = build_service(cfg, siso_table(500.0), demo_plant(), Some(blocked.clone()))
+        .expect("service builds");
+    assert_eq!(svc.run_auto(3, 400).expect("auto run"), RunState::Stopped);
+    let report = svc.report_data();
+    let told = report.event_log.events().iter().filter(|e| {
+        matches!(&e.kind, hertzforge_random::service::report::EventKind::Note { text }
+            if text.contains("could not start") && text.contains("goes on without it"))
+    });
+    let told = told.count();
+    assert!(
+        (1..=report.level_history.len()).contains(&told),
+        "{told} notes for {} level entries",
+        report.level_history.len()
+    );
+    let _ = std::fs::remove_file(&blocked);
+}
+
 // ===========================================================================
 // (g) Feasibility hard-block + override path
 // ===========================================================================

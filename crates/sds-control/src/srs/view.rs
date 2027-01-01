@@ -12,7 +12,7 @@ use super::preview::{self, Edges};
 use crate::codec::Arrays;
 use crate::protocol::{num, opt_num};
 use crate::shock::view::{drive_view, time_axis, time_series};
-use crate::views::{self, Axis, Role, Row as ReadingRow, Scale, Series, Status};
+use crate::views::{self, Axis, LimitHolds, Role, Row as ReadingRow, Scale, Series, Status};
 use hertzforge_shock_common::ShockRunMode;
 use serde_json::{json, Map, Value};
 
@@ -317,6 +317,8 @@ pub struct SrsView {
     pub clock: Option<&'static str>,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The scale on the test spec, dB, where it has one.
+    pub spec_scale_db: Option<f64>,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub pulses: Counts,
@@ -332,6 +334,8 @@ pub struct SrsView {
     pub feasibility: Option<(&'static str, String)>,
     /// The pre-run checks, once the identification is done.
     pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
+    /// The identification's review ([`crate::review::Review`]), once it is done.
+    pub review: Option<std::sync::Arc<Value>>,
     pub end: Option<End>,
     /// The fire in flight: frames delivered of expected.
     pub fire: Option<(u64, u64)>,
@@ -420,6 +424,12 @@ pub fn state_json(v: Option<&SrsView>) -> Value {
         ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
     });
+    if let (Some(db), Value::Object(m)) = (v.spec_scale_db, &mut out) {
+        m.insert("spec_scale_db".into(), rn(db, 3));
+    }
+    if let (Some(r), Value::Object(m)) = (&v.review, &mut out) {
+        m.insert("review".into(), (**r).clone());
+    }
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert("record".into(), record_json(r));
     }
@@ -470,6 +480,7 @@ pub fn configured_view(
         clock: None,
         mode: cfg.mode,
         levels_db: cfg.levels_db.clone(),
+        spec_scale_db: derived.scale.as_ref().map(|s| s.db),
         level_db: None,
         rung: None,
         pulses: Counts::default(),
@@ -484,6 +495,7 @@ pub fn configured_view(
         misses: 0,
         feasibility: None,
         checks: None,
+        review: None,
         end: None,
         fire: None,
         streaming: false,
@@ -503,6 +515,53 @@ pub struct SrsFigures {
     pub target: Vec<f64>,
     pub edges: Edges,
     pub measured: Option<Vec<f64>>,
+    /// The bands a limit channel's notch cut, and that channel's predicted SRS against the level
+    /// it is held to.
+    pub held: LimitHolds,
+}
+
+/// The **Control Error** view ([`views::control_error`]): the measured SRS against the target at
+/// each natural frequency, and where a limit channel holds a band down, that channel's predicted
+/// SRS against its limit.
+pub fn control_error_view(f: &SrsFigures, limits: &[LimitFigures], arrays: &mut Arrays) -> Value {
+    let of_target = |y: &[f64]| -> Vec<f64> {
+        y.iter()
+            .zip(&f.target)
+            .map(|(y, t)| views::error_of(*y, *t, 20.0))
+            .collect()
+    };
+    let describe = |index: u32| {
+        let of = |l: &&LimitFigures| l.channel == index;
+        limits
+            .iter()
+            .find(of)
+            .map_or_else(String::new, |l| l.name.clone())
+    };
+    views::control_error(
+        arrays,
+        views::ControlError {
+            x: Axis::new("Natural frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &f.bands_hz,
+            binned: false,
+            controls: f
+                .measured
+                .iter()
+                .map(|m| ("Control".to_owned(), of_target(m)))
+                .collect(),
+            parts: Vec::new(),
+            held: f.held.by_channel(describe),
+            bounds: vec![(
+                String::new(),
+                views::ErrorBounds {
+                    alarm_hi: of_target(&f.edges.alarm_hi),
+                    alarm_lo: of_target(&f.edges.alarm_lo),
+                    abort_hi: of_target(&f.edges.abort_hi),
+                    abort_lo: of_target(&f.edges.abort_lo),
+                },
+            )],
+        },
+    )
 }
 
 /// The SRS view.
@@ -612,6 +671,8 @@ pub fn component_views(f: &ComponentFigures, arrays: &mut Arrays) -> Vec<Value> 
 /// One limit channel's prediction for a pulse's drive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitFigures {
+    /// Its channel-table index.
+    pub channel: u32,
     pub name: String,
     pub bands_hz: Vec<f64>,
     pub predicted: Vec<f64>,
@@ -691,8 +752,9 @@ pub struct IdentFigures {
     pub freqs_hz: Vec<f64>,
     /// `abs(H)`, control unit per volt.
     pub gain: Vec<f64>,
-    /// The floor the seed divides by at the least, control unit per volt.
-    pub floor: f64,
+    /// The floor the seed divides by at the least, control unit per volt; `None` while the
+    /// identification plays.
+    pub floor: Option<f64>,
     pub coherence: Vec<f64>,
     /// The mean coherence under which the run is held.
     pub hold: f64,
@@ -701,35 +763,43 @@ pub struct IdentFigures {
     pub limit_frf: Vec<FrfFigures>,
 }
 
-/// The identification views: the gain with its floor, and the coherence with the
-/// hold.
-pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value> {
-    let freq = Axis::new("Frequency", Some("Hz"), Scale::Log);
-    let ends = match (f.freqs_hz.first(), f.freqs_hz.last()) {
-        (Some(a), Some(b)) => vec![*a, *b],
-        _ => Vec::new(),
-    };
-    let gain_unit = format!("{}/V", f.unit);
-    let gain = views::spectrum(
+fn across(f: &IdentFigures, y: f64) -> (Vec<f64>, Vec<f64>) {
+    match (f.freqs_hz.first(), f.freqs_hz.last()) {
+        (Some(a), Some(b)) => (vec![*a, *b], vec![y; 2]),
+        _ => Default::default(),
+    }
+}
+
+/// The identified gain with its floor.
+pub fn gain_view(f: &IdentFigures, arrays: &mut Arrays) -> Value {
+    let unit = format!("{}/V", f.unit);
+    let mut series = vec![Series::new(
+        "Gain",
+        Role::Measured,
+        f.freqs_hz.clone(),
+        f.gain.clone(),
+    )];
+    if let Some(floor) = f.floor {
+        let (x, y) = across(f, floor);
+        series.push(Series::new("Floor", Role::Tolerance, x, y));
+    }
+    views::spectrum(
         arrays,
         "Identification Gain",
-        &freq,
-        &Axis::new("Gain", Some(&gain_unit), Scale::Log),
-        vec![
-            Series::new("Gain", Role::Measured, f.freqs_hz.clone(), f.gain.clone()),
-            Series::new(
-                "Floor",
-                Role::Tolerance,
-                ends.clone(),
-                vec![f.floor; ends.len()],
-            ),
-        ],
+        &Axis::new("Frequency", Some("Hz"), Scale::Log),
+        &Axis::new("Gain", Some(&unit), Scale::Log),
+        series,
         Some("frequency"),
-    );
-    let coherence = views::spectrum(
+    )
+}
+
+/// The identification's coherence with the hold.
+pub fn coherence_view(f: &IdentFigures, arrays: &mut Arrays) -> Value {
+    let (x, y) = across(f, f.hold);
+    views::spectrum(
         arrays,
         "Coherence",
-        &freq,
+        &Axis::new("Frequency", Some("Hz"), Scale::Log),
         &Axis::new("Coherence", None, Scale::Linear),
         vec![
             Series::new(
@@ -738,16 +808,16 @@ pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value>
                 f.freqs_hz.clone(),
                 f.coherence.clone(),
             ),
-            Series::new(
-                "Hold",
-                Role::Tolerance,
-                ends.clone(),
-                vec![f.hold; ends.len()],
-            ),
+            Series::new("Hold", Role::Tolerance, x, y),
         ],
         Some("frequency"),
-    );
-    vec![gain, coherence]
+    )
+}
+
+/// The identification views: the gain with its floor, and the coherence with the
+/// hold.
+pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value> {
+    vec![gain_view(f, arrays), coherence_view(f, arrays)]
 }
 
 /// The run's numbers, as a reading.
@@ -952,6 +1022,7 @@ mod tests {
         let mut a = Arrays::new();
         let v = limit_views(
             &[LimitFigures {
+                channel: 3,
                 name: "Fixture".into(),
                 bands_hz: vec![100.0, 200.0, 400.0],
                 predicted: vec![1.0, 2.0, 3.0],

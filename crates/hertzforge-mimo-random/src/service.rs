@@ -190,6 +190,15 @@ struct LoopState {
     response_full: Option<HermitianStack>,
     /// Per control and line, the dB error at full level, line-major.
     error_lines: Vec<f64>,
+    /// The limit the drive in force was held to on each line: a limit channel's place, then
+    /// past them a virtual limit's.
+    held_by: Vec<Option<usize>>,
+    /// On each line held while the last judged loop played, that limit and its measured level
+    /// over its ceiling, dB.
+    limit_holds: Vec<Option<(usize, f64)>>,
+    /// How far under each limit the prediction's drive leaves it before any limit acts, by line
+    /// ([`guards::limit_margins`]).
+    limit_margins: Vec<guards::Margins>,
     /// Per control, the in-band rms error, dB.
     error_db: Vec<f64>,
     /// Per control, the worst in-band line error, dB.
@@ -573,6 +582,9 @@ impl MimoRandomService {
             law_drive: HermitianStack::zeros(lines, n_u),
             response_full: None,
             error_lines: Vec::new(),
+            held_by: Vec::new(),
+            limit_holds: Vec::new(),
+            limit_margins: Vec::new(),
             error_db: Vec::new(),
             worst_db: Vec::new(),
             div_streak: vec![0; n_r],
@@ -1634,6 +1646,34 @@ impl MimoRandomService {
         self.virtual_limit_aborts(est, p)
     }
 
+    /// Each line the drive in force was held on: the limit that held it, and `est` of it over its
+    /// ceiling, dB (`to_full` takes a power to full level). For a display only.
+    fn limit_holds(&self, est: &Estimate, to_full: f64) -> Vec<Option<(usize, f64)>> {
+        let nr = self.n_c + self.n_l;
+        let of_virtual = self
+            .virtual_rows
+            .as_ref()
+            .filter(|_| self.ls.held_by.iter().flatten().any(|i| *i >= self.n_l))
+            .and_then(|rows| pool::congruence(rows, &est.g_cc, self.band).ok());
+        (self.ls.held_by.iter().enumerate())
+            .map(|(line, by)| {
+                let i = (*by)?;
+                let (m, ceiling) = match i.checked_sub(self.n_l) {
+                    None => (
+                        est.auto[line * nr + self.n_c + i],
+                        self.cfg.limits[i].ceiling(line),
+                    ),
+                    Some(v) => (
+                        of_virtual.as_ref()?.get(line, v, v).re,
+                        self.cfg.virtual_limits[v].ceiling(line),
+                    ),
+                };
+                let over_db = 10.0 * (m * to_full / ceiling).log10();
+                over_db.is_finite().then_some((i, over_db))
+            })
+            .collect()
+    }
+
     /// The virtual limits, from the same estimate's control spectral matrix
     /// (`w G_cc w^H`), judged as the limit channels are. Runs after every other check
     /// of the segment. `p` is the level as a power factor.
@@ -2626,6 +2666,7 @@ impl MimoRandomService {
             .collect();
         let mut played = requested;
         let cf = guards::apply_ceilings(&mut played, self.band, self.df_hz, &ceilings);
+        self.ls.limit_margins = self.limit_margins_of(&played);
         let limited = self.apply_limits(&mut played);
         let (drive_accel_rms, accel_control, accel_psd) = self.drive_accelerations(&played);
         let feasibility = if accel_psd.is_empty() {
@@ -2659,6 +2700,7 @@ impl MimoRandomService {
             peak_change_db: 0.0,
             virtual_limits: self.virtual_limits_acted(&limited),
         };
+        self.ls.held_by = limited.held_by();
         self.ls.law_drive = drive_u;
         self.ls.drive_full = played;
         self.ls.diagnostics = out.diagnostics;
@@ -3071,6 +3113,35 @@ impl MimoRandomService {
         guards::limit_lines(g, h_l, &ceiling, self.band)
     }
 
+    /// What the drive `g` leaves under each limit, in [`Self::apply_limits`]'s order.
+    fn limit_margins_of(&self, g: &HermitianStack) -> Vec<guards::Margins> {
+        let c = &self.cfg;
+        let ceiling = |i: usize, line: usize| match c.limits.get(i) {
+            Some(l) => l.ceiling(line),
+            None => c.virtual_limits[i - self.n_l].ceiling(line),
+        };
+        (self.frf_l.as_ref()).map_or_else(Vec::new, |h_l| {
+            guards::limit_margins(h_l, g, &ceiling, self.band, self.df_hz)
+        })
+    }
+
+    /// Each limit of the setup with how far under it the predicted drive leaves it at full level
+    /// before any limit acts, dB by line (negative: over it, so it will hold the drive down): a
+    /// limit channel's index or a virtual limit's label. Empty before the prediction.
+    pub fn limit_margins(&self) -> Vec<(Option<u32>, String, guards::Margins)> {
+        let c = &self.cfg;
+        (self.ls.limit_margins.iter().enumerate())
+            .map(|(i, m)| match c.limits.get(i) {
+                Some(l) => (Some(l.channel_index), String::new(), m.clone()),
+                None => (
+                    None,
+                    c.virtual_limits[i - self.n_l].label.clone(),
+                    m.clone(),
+                ),
+            })
+            .collect()
+    }
+
     /// Which virtual limits a limiting acted for, and where.
     fn virtual_limits_acted(&self, l: &guards::Limited) -> Vec<VirtualLimitActed> {
         let n = self.n_l + self.cfg.virtual_limits.len();
@@ -3149,6 +3220,7 @@ impl MimoRandomService {
             *h = ((*h << 1) | u32::from(*f != 1.0)) & window;
         }
         self.ls.caps = Some(caps);
+        self.ls.held_by = limited.held_by();
         self.ls.law_drive = drive_u;
         self.ls.drive_full = g;
         self.ls.diagnostics = out.diagnostics;
@@ -3473,6 +3545,7 @@ impl MimoRandomService {
         self.ls.error_db = err;
         self.ls.worst_db = worst;
         self.ls.error_lines = lines;
+        self.ls.limit_holds = self.limit_holds(&est, to_full);
         self.ls.response_full = Some(resp.clone());
         if moved {
             // Not judged and not steering the law while the level moves.
@@ -3736,6 +3809,7 @@ impl MimoRandomService {
             live_response: &self.live.response,
             noise: &self.live.noise,
             error_lines: &self.ls.error_lines,
+            limit_holds: &self.ls.limit_holds,
             drive_full: &self.ls.drive_full,
             frf: self.frf_law.as_ref().or(self.live.frf.as_ref()),
             coherence: if self.coherence.is_empty() {
@@ -4215,6 +4289,35 @@ mod tests {
                 "{words}"
             );
         }
+    }
+
+    #[test]
+    fn the_limit_furthest_over_holds_a_line_and_its_measured_level_is_read_against_it() {
+        let mut svc = limited();
+        // the channel's prediction is 2 over on line 50, the combination's 4 over on 51 and both
+        // on 52
+        let mut h = MatrixStack::zeros(svc.lines, 2, 4);
+        for (line, limit, over) in [(50, 0, 2.0), (51, 1, 4.0), (52, 0, 2.0), (52, 1, 4.0)] {
+            h.set(line, limit, 0, C64::new(f64::sqrt(over), 0.0));
+        }
+        svc.frf_l = Some(h);
+        let mut g = HermitianStack::zeros(svc.lines, 4);
+        for line in svc.band.0..svc.band.1 {
+            g.set(line, 0, 0, C64::new(1.0, 0.0));
+        }
+        svc.ls.held_by = svc.apply_limits(&mut g).held_by();
+        // 6 dB down: the channel at half its ceiling at full level, the combination at its own
+        let mut est = Estimate::zeros(svc.lines, 4, 5, 4);
+        for line in 50..53 {
+            est.auto[line * 5 + 4] = 0.125;
+            est.g_cc.set(line, 1, 1, C64::new(0.25, 0.0));
+        }
+        let holds = svc.limit_holds(&est, 4.0);
+        let db = |line: usize| holds[line].map(|(i, db)| (i, (db * 100.0).round() / 100.0));
+        assert_eq!(db(49), None);
+        assert_eq!(db(50), Some((0, -3.01)));
+        assert_eq!(db(51), Some((1, 0.0)));
+        assert_eq!(db(52), Some((1, 0.0)));
     }
 
     #[test]

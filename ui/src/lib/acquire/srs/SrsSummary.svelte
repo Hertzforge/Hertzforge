@@ -5,6 +5,7 @@
 	 * grid, the time between pulses, the synthesized pulse's kinematics, feasibility); and what is
 	 * left to fix, each a click from its section.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber, counted } from '$lib/viz/format';
 	import { db, nothingMissing } from '../words';
@@ -54,6 +55,8 @@
 			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
+		{#if dry.scale}<p class="aq-small" data-testid="srs-summary-scale">{dry.scale.message}</p>{/if}
+		{#if dry.above_spec}<p><AboveSpecTag testid="srs-summary-above" /></p>{/if}
 	{:else if srs.checking}
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}

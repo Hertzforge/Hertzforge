@@ -198,6 +198,59 @@ pub fn reference_at(setup: &MimoSineSetup, f_hz: f64, out: &mut [C64]) {
     }
 }
 
+/// How far under each limit channel's bound the identification's inverse drive for the full-level
+/// reference leaves it, at each frequency of the identification's grid the test drives: hertz and
+/// dB, negative over it (the notch will hold the drive down there), NaN where the identification
+/// is not trusted. Limit channels in setup order.
+pub fn limit_margins(setup: &MimoSineSetup, ident: &LawIdentification) -> Vec<Vec<(f64, f64)>> {
+    let (n, m, p) = (setup.controls.len(), setup.drives.len(), setup.limits.len());
+    let (lo, hi) = setup.test.band_hz();
+    let level = setup.schedule.ladder.table_db.last().copied();
+    let level = 10f64.powf(level.unwrap_or(0.0) / 20.0);
+    // A dwell between two lines is read at its own frequency, as the core reads it.
+    let grid = &ident.frequency_hz;
+    let mut at: Vec<f64> = (grid.iter().copied())
+        .filter(|f| (lo..=hi).contains(f))
+        .collect();
+    for end in [lo, hi] {
+        if !at.contains(&end) && grid.len() > 1 {
+            at.push(end);
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    let (mut h, mut t) = (vec![ZERO; n * m], vec![ZERO; p * m]);
+    let (mut r, mut d, mut y) = (vec![ZERO; n], vec![ZERO; m], vec![ZERO; p]);
+    let mut out = vec![Vec::new(); p];
+    for f in at {
+        let k = grid
+            .partition_point(|&x| x < f)
+            .clamp(1, grid.len().max(2) - 1);
+        let trusted = |k: usize| ident.trusted.get(k).copied().unwrap_or(false);
+        interp_stack(grid, ident.response.data(), n * m, f, &mut h);
+        interp_stack(grid, ident.limit_response.data(), p * m, f, &mut t);
+        reference_at(setup, f, &mut r);
+        let z = reg_pinv(&h, n, m, FIRST_DRIVE_EPS).ok();
+        let known = z.filter(|_| trusted(k) && (grid[k] == f || trusted(k - 1)));
+        if let Some((z, _)) = &known {
+            guards::mat_vec(z, m, n, &r, &mut d);
+            guards::mat_vec(&t, p, m, &d, &mut y);
+        }
+        for ((out, l), y) in out.iter_mut().zip(&setup.limits).zip(&y) {
+            let Some(bound) = l.profile.target_accel_g_pk(f) else {
+                continue;
+            };
+            let over = level * y.norm();
+            let under_db = if known.is_some() && over > 0.0 {
+                20.0 * (bound / over).log10()
+            } else {
+                f64::NAN
+            };
+            out.push((f, under_db));
+        }
+    }
+    out
+}
+
 /// Everything the core is built with besides the setup.
 pub struct CoreParts {
     pub slots: Slots,

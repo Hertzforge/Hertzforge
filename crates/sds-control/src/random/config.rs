@@ -27,6 +27,8 @@ pub const N_PTS_RANGE: (u64, u64) = (16, 65_536);
 pub const N_AVG_RANGE: (u64, u64) = (1, 64);
 /// Accepted level range, dB relative to the reference.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
+/// Largest accepted scale of a test spec: 4 times on g RMS, about [`LEVEL_DB_RANGE`]'s top.
+pub(crate) const SCALE_G_RANGE: (f64, f64) = (0.001, 4.0);
 /// Longest accepted full-level hold, s.
 pub const MAX_FULL_LEVEL_S: f64 = 24.0 * 3600.0;
 
@@ -38,6 +40,52 @@ pub struct WireRow {
     pub slope_db_oct: Option<f64>,
     pub alarm_db: Option<(f64, f64)>,
     pub abort_db: Option<(f64, f64)>,
+}
+
+/// What a scale's value is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleBy {
+    /// Times the g RMS: 2 is +6 dB.
+    Grms,
+    /// Times the PSD: 2 is +3 dB.
+    Psd,
+    Db,
+}
+
+/// The whole test spec scaled up or down, its shape and its rows as sent kept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub by: ScaleBy,
+    pub value: f64,
+}
+
+impl Scale {
+    /// What it multiplies the PSD by; `None` for a size that is not accepted.
+    fn psd_factor(self) -> Option<f64> {
+        let (lo, hi, _) = self.accepted();
+        (lo..=hi).contains(&self.value).then_some(match self.by {
+            ScaleBy::Grms => self.value * self.value,
+            ScaleBy::Psd => self.value,
+            ScaleBy::Db => 10f64.powf(self.value / 10.0),
+        })
+    }
+
+    fn accepted(self) -> (f64, f64, &'static str) {
+        let (lo, hi) = SCALE_G_RANGE;
+        match self.by {
+            ScaleBy::Grms => (lo, hi, "times"),
+            ScaleBy::Psd => (lo * lo, hi * hi, "times"),
+            ScaleBy::Db => (LEVEL_DB_RANGE.0, LEVEL_DB_RANGE.1, "dB"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self.by {
+            ScaleBy::Grms => "g_rms",
+            ScaleBy::Psd => "psd",
+            ScaleBy::Db => "db",
+        }
+    }
 }
 
 /// One limit profile as sent.
@@ -126,7 +174,9 @@ impl Default for Control {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireConfig {
     pub title: String,
+    /// The profile as sent; [`WireConfig::breakpoints`] is it scaled.
     pub rows: Vec<WireRow>,
+    pub scale: Option<Scale>,
     pub alarm_db: (f64, f64),
     pub abort_db: (f64, f64),
     pub fs_hz: f64,
@@ -196,18 +246,114 @@ pub struct Derived {
     pub band_hz: (f64, f64),
     pub grid: Grid,
     pub control_channels: Vec<u32>,
+    pub scale: Option<AppliedScale>,
+    pub above_spec: Option<AboveSpec>,
+}
+
+/// The scale on the test spec, with the spec before and after it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppliedScale {
+    pub scale: Scale,
+    pub db: f64,
+    pub spec_grms_g: f64,
+    pub grms_g: f64,
+    /// Each breakpoint: its frequency, and its PSD before and after.
+    pub rows: Vec<(f64, f64, f64)>,
+}
+
+impl AppliedScale {
+    pub fn message(&self) -> String {
+        let db = signed_db(self.db);
+        let how = match self.scale.by {
+            ScaleBy::Grms => format!("{}x on g RMS ({db})", self.scale.value),
+            ScaleBy::Psd => format!("{}x on PSD ({db})", self.scale.value),
+            ScaleBy::Db => db,
+        };
+        format!(
+            "Scaled {how}: {} g RMS, where the test spec is {} g RMS.",
+            round(self.grms_g, 3),
+            round(self.spec_grms_g, 3)
+        )
+    }
+
+    pub fn to_json(&self) -> Value {
+        let rows: Vec<Value> = self
+            .rows
+            .iter()
+            .map(|(f, before, after)| {
+                json!({"freq_hz": num(*f), "spec_g2_hz": before, "g2_hz": after})
+            })
+            .collect();
+        json!({"by": self.scale.name(), "value": num(self.scale.value),
+               "db": num(round(self.db, 3)), "spec_grms_g": num(round(self.spec_grms_g, 3)),
+               "grms_g": num(round(self.grms_g, 3)), "rows": rows, "message": self.message()})
+    }
+}
+
+/// `+6.02 dB`: a level with its sign, to the hundredth.
+pub(crate) fn signed_db(db: f64) -> String {
+    let db = round(db, 2);
+    format!("{}{db} dB", if db > 0.0 { "+" } else { "" })
+}
+
+/// How far a run goes over the test spec, by a level above 0 dB or by the spec's scale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AboveSpec {
+    /// The run's highest level, dB from the test spec.
+    pub db: f64,
+    /// The test spec, and what the highest level asks for, g RMS.
+    pub spec_grms_g: f64,
+    pub grms_g: f64,
+    /// A level above 0 dB over a spec scaled down: over the scaled spec, not the original.
+    pub as_scaled: bool,
+    /// The dB that may have lost its minus sign.
+    pub unsigned_db: Option<f64>,
+}
+
+impl AboveSpec {
+    /// What the operator confirms, and what the run's record says was confirmed.
+    pub fn message(&self) -> String {
+        format!(
+            "This run goes to {} g RMS, {} dB above the test spec{} of {} g RMS.",
+            round(self.grms_g, 3),
+            round(self.db, 2),
+            if self.as_scaled { " as scaled" } else { "" },
+            round(self.spec_grms_g, 3)
+        )
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut out = json!({"db": num(round(self.db, 3)),
+               "spec_grms_g": num(round(self.spec_grms_g, 3)),
+               "grms_g": num(round(self.grms_g, 3)), "message": self.message()});
+        if let Some(db) = self.unsigned_db {
+            out["question"] = json!(did_you_mean(db));
+        }
+        out
+    }
+}
+
+pub(crate) fn did_you_mean(db: f64) -> String {
+    format!("Did you mean -{db} dB?")
 }
 
 impl Derived {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "grms_g": num(round(self.grms_g, 3)),
             "velocity_rms_ips": num(round(self.velocity_rms_ips, 3)),
             "displacement_rms_mil": num(round(self.displacement_rms_mil, 2)),
             "band_hz": [num(self.band_hz.0), num(self.band_hz.1)],
             "grid": self.grid.to_json(),
             "control_channels": self.control_channels,
-        })
+        });
+        if let Some(s) = &self.scale {
+            out["scale"] = s.to_json();
+        }
+        if let Some(a) = &self.above_spec {
+            out["above_spec"] = a.to_json();
+        }
+        out
     }
 }
 
@@ -396,6 +542,27 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
     }
     let alarm_db = profile.band("alarm_db")?.unwrap_or((3.0, 3.0));
     let abort_db = profile.band("abort_db")?.unwrap_or((6.0, 6.0));
+    let scale = match profile.get("scale") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let o = profile.obj("scale")?;
+            let by = match o.opt_str("by")? {
+                Some("g_rms") => ScaleBy::Grms,
+                Some("psd") => ScaleBy::Psd,
+                Some("db") => ScaleBy::Db,
+                _ => {
+                    return Err(MethodError::bad_params(
+                        "config.profile.scale.by",
+                        "\"config.profile.scale.by\" is \"g_rms\", \"psd\" or \"db\"",
+                    ))
+                }
+            };
+            Some(Scale {
+                by,
+                value: o.f64("value")?,
+            })
+        }
+    };
 
     let acq = c.obj("acquisition")?;
     let fs_hz = acq.f64("fs_hz")?;
@@ -617,6 +784,7 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
     Ok(WireConfig {
         title,
         rows,
+        scale,
         alarm_db,
         abort_db,
         fs_hz,
@@ -642,14 +810,20 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
 // ---------------------------------------------------------------------------------
 
 impl WireConfig {
-    /// The breakpoint table, each row carrying its own bands or the profile's.
+    /// The breakpoint table the run is held to: the profile as sent, scaled, each row
+    /// carrying its own bands or the profile's.
     pub fn breakpoints(&self) -> BreakpointTable {
+        let factor = self.scale.and_then(Scale::psd_factor).unwrap_or(1.0);
+        self.breakpoints_times(factor)
+    }
+
+    fn breakpoints_times(&self, factor: f64) -> BreakpointTable {
         let mut bt = BreakpointTable::new(self.title.clone());
         for r in &self.rows {
             bt.rows.push(BreakpointRow {
                 freq_hz: r.freq_hz,
                 level: match (r.psd_g2_hz, r.slope_db_oct) {
-                    (Some(p), _) => LevelSpec::Psd(p),
+                    (Some(p), _) => LevelSpec::Psd(p * factor),
                     (None, Some(s)) => LevelSpec::SlopeDbPerOct(s),
                     (None, None) => LevelSpec::Psd(0.0),
                 },
@@ -686,7 +860,93 @@ impl WireConfig {
     /// Check against `table`. Returns the report and, when it has no errors, the
     /// derived values.
     pub fn check(&self, table: &ChannelTable) -> (Report, Option<Derived>) {
-        self.check_with(table, true)
+        let (mut r, derived) = self.check_with(table, true);
+        self.warn_above_spec(&mut r);
+        (r, derived)
+    }
+
+    /// The scale on the test spec, or `None` where it is run as sent.
+    pub fn applied_scale(&self) -> Option<AppliedScale> {
+        let scale = self.scale?;
+        let factor = scale.psd_factor().filter(|f| *f != 1.0)?;
+        let (before, after) = (self.breakpoints_times(1.0), self.breakpoints_times(factor));
+        Some(AppliedScale {
+            scale,
+            db: 10.0 * factor.log10(),
+            spec_grms_g: before.grms_of_table().ok()?,
+            grms_g: after.grms_of_table().ok()?,
+            rows: before
+                .resolve()
+                .ok()?
+                .iter()
+                .zip(&after.resolve().ok()?)
+                .map(|(b, a)| (b.freq_hz, b.level_g2_hz, a.level_g2_hz))
+                .collect(),
+        })
+    }
+
+    /// How far the run goes over the test spec as sent, by a level above 0 dB, by its
+    /// scale or by both; `None` where it does not.
+    pub fn above_spec(&self) -> Option<AboveSpec> {
+        let top = self.levels.iter().map(|l| l.0).reduce(f64::max)?;
+        let scale = self.applied_scale();
+        // Rounded, so that a level that undoes the scale to the last digit is at the spec.
+        let total = round(top + scale.as_ref().map_or(0.0, |s| s.db), 3);
+        let as_scaled = total <= 0.0;
+        if as_scaled && top <= 0.0 {
+            return None;
+        }
+        let (db, factor) = if as_scaled {
+            (top, 10f64.powf(scale.as_ref()?.db / 10.0))
+        } else {
+            (total, 1.0)
+        };
+        let spec_grms_g = self.breakpoints_times(factor).grms_of_table().ok()?;
+        Some(AboveSpec {
+            db,
+            spec_grms_g,
+            grms_g: spec_grms_g * 10f64.powf(db / 20.0),
+            as_scaled,
+            unsigned_db: Some(top).filter(|t| *t > 0.0).or_else(|| {
+                scale
+                    .map(|s| s.scale)
+                    .filter(|s| s.by == ScaleBy::Db)
+                    .map(|s| s.value)
+            }),
+        })
+    }
+
+    /// Name a scale and each level above the test spec with what it asks for: a minus sign
+    /// left out is the usual way to get one.
+    fn warn_above_spec(&self, r: &mut Report) {
+        let scale = self.applied_scale();
+        if let Some(s) = scale.as_ref().filter(|s| s.db > 0.0) {
+            let mut message = s.message();
+            if s.scale.by == ScaleBy::Db {
+                message = format!("{message} {}", did_you_mean(s.scale.value));
+            }
+            r.warnings.push(Item::field(
+                "scale_above_spec",
+                "profile.scale.value",
+                message,
+            ));
+        }
+        let Ok(spec_grms_g) = self.breakpoints().grms_of_table() else {
+            return;
+        };
+        for (i, &(db, _)) in self.levels.iter().enumerate().filter(|(_, l)| l.0 > 0.0) {
+            r.warnings.push(Item::field(
+                "level_above_spec",
+                format!("schedule.levels.{i}.db"),
+                format!(
+                    "+{db} dB is above the test spec{}: {} g RMS, where the spec is {} g RMS. {}",
+                    if scale.is_some() { " as scaled" } else { "" },
+                    round(spec_grms_g * 10f64.powf(db / 20.0), 3),
+                    round(spec_grms_g, 3),
+                    did_you_mean(db)
+                ),
+            ));
+        }
     }
 
     /// [`Self::check`] for Mixed Mode's floor, whose limits may name a control row.
@@ -723,6 +983,8 @@ impl WireConfig {
             band_hz: band,
             grid,
             control_channels: Self::control_channels(table),
+            scale: self.applied_scale(),
+            above_spec: self.above_spec(),
         };
         (r, Some(derived))
     }
@@ -744,7 +1006,18 @@ impl WireConfig {
                 ));
             }
         }
-        let report = self.breakpoints().validate_report();
+        if let Some(s) = self.scale {
+            let (lo, hi, unit) = s.accepted();
+            range(
+                r,
+                "profile.scale.value",
+                Some(s.value),
+                |_| s.psd_factor().is_some(),
+                &format!("it runs from {lo} to {hi} {unit}"),
+            );
+        }
+        // As sent, so that a problem is told with the numbers that were typed.
+        let report = self.breakpoints_times(1.0).validate_report();
         for e in report.errors {
             let message = e.to_string();
             r.errors.push(match e {
@@ -1887,6 +2160,125 @@ mod tests {
             .errors
             .iter()
             .any(|i| i.at == crate::table::At::Field("control.pretest.level_db".into())));
+    }
+
+    /// The golden configuration with its profile scaled and its last level at `top_db`.
+    fn scaled(by: &str, value: f64, top_db: f64) -> Value {
+        let mut v = golden_config();
+        v["profile"]["scale"] = json!({"by": by, "value": value});
+        let levels = v["schedule"]["levels"].as_array_mut().unwrap();
+        levels.last_mut().unwrap()["db"] = json!(top_db);
+        v
+    }
+
+    #[test]
+    fn a_scale_is_on_g_rms_on_psd_or_in_db_and_keeps_the_rows_as_sent() {
+        let table = table_with_monitor();
+        let plain = parse(&golden_config()).unwrap();
+        let spec = plain.check(&table).1.unwrap();
+        assert_eq!((&spec.scale, &spec.above_spec), (&None, &None));
+        for (by, value, g_times, db) in [
+            ("g_rms", 2.0, 2.0, 6.0206),
+            ("psd", 2.0, 2f64.sqrt(), 3.0103),
+            ("db", 6.0, 10f64.powf(0.3), 6.0),
+            ("g_rms", 0.5, 0.5, -6.0206),
+        ] {
+            let c = parse(&scaled(by, value, 0.0)).unwrap();
+            let (r, d) = c.check(&table);
+            assert_eq!(r.errors, [], "{by}");
+            let d = d.unwrap();
+            assert!((d.grms_g / spec.grms_g - g_times).abs() < 1e-9, "{by}");
+            assert!((d.velocity_rms_ips / spec.velocity_rms_ips - g_times).abs() < 1e-9);
+            assert_eq!(c.rows, plain.rows, "{by}: the rows as sent are kept");
+            let s = d.scale.unwrap();
+            assert!((s.db - db).abs() < 1e-3, "{by}: {}", s.db);
+            assert!((s.spec_grms_g - spec.grms_g).abs() < 1e-12);
+            // Every breakpoint moves by the same, a slope row's too.
+            for (_, before, after) in &s.rows {
+                assert!((after / before - g_times * g_times).abs() < 1e-9, "{by}");
+            }
+            // Over the original: warned and confirmed. Under it: only stated.
+            let warned: Vec<_> = r
+                .warnings
+                .iter()
+                .filter(|w| w.reason == "scale_above_spec")
+                .collect();
+            assert_eq!(warned.len(), usize::from(db > 0.0), "{by} {value}");
+            assert_eq!(d.above_spec.is_some(), db > 0.0, "{by} {value}");
+            if db > 0.0 {
+                assert_eq!(
+                    warned[0].message.contains("Did you mean -6 dB?"),
+                    by == "db"
+                );
+            }
+        }
+        let same = parse(&scaled("psd", 1.0, 0.0)).unwrap();
+        assert_eq!(same.check(&table).1.unwrap().scale, None);
+    }
+
+    #[test]
+    fn the_test_spec_as_sent_is_what_a_run_goes_above() {
+        let table = table_with_monitor();
+        let above = |by: &str, value: f64, top_db: f64| {
+            let c = parse(&scaled(by, value, top_db)).unwrap();
+            c.check(&table).1.expect("no errors").above_spec
+        };
+        let spec = parse(&golden_config()).unwrap().breakpoints();
+        let spec = spec.grms_of_table().unwrap();
+        // A schedule that stops short of a scale's rise stays under the original.
+        assert_eq!(above("db", 6.0, -6.0), None);
+        assert_eq!(above("db", -6.0, 0.0), None);
+        let a = above("db", 6.0, -2.0).unwrap();
+        assert!((a.db - 4.0).abs() < 1e-9 && (a.spec_grms_g - spec).abs() < 1e-9);
+        assert!((a.grms_g - spec * 10f64.powf(0.2)).abs() < 1e-9);
+        assert_eq!(a.unsigned_db, Some(6.0));
+        assert_eq!(above("g_rms", 2.0, 0.0).unwrap().unsigned_db, None);
+        let a = above("g_rms", 2.0, 3.0).unwrap();
+        assert!((a.db - 9.021).abs() < 1e-9 && !a.as_scaled);
+        assert_eq!(a.unsigned_db, Some(3.0));
+        // Under the original, yet above 0 dB: a minus sign left out is still asked about.
+        let a = above("db", -6.0, 3.0).unwrap();
+        assert!(a.as_scaled && a.db == 3.0, "{a:?}");
+        assert!((a.spec_grms_g - spec * 10f64.powf(-0.3)).abs() < 1e-9);
+        assert!(a.message().contains("above the test spec as scaled of"));
+    }
+
+    #[test]
+    fn a_scale_that_is_not_one_is_refused() {
+        let table = table_with_monitor();
+        for (by, value) in [
+            ("g_rms", 0.0),
+            ("g_rms", -2.0),
+            ("g_rms", 4.1),
+            ("psd", 17.0),
+            ("psd", 0.0),
+            ("db", 12.5),
+            ("db", -61.0),
+        ] {
+            let c = parse(&scaled(by, value, 0.0)).unwrap();
+            let (r, d) = c.check(&table);
+            assert!(d.is_none(), "{by} {value}");
+            let e = field_item(&r.errors, "profile.scale.value").expect("named");
+            assert_eq!(e.reason, "out_of_range");
+        }
+        // The largest of each is the same scale.
+        assert!(parse(&scaled("psd", 16.0, 0.0))
+            .unwrap()
+            .check(&table)
+            .1
+            .is_some());
+        for (member, bad) in [
+            ("by", json!("level")),
+            ("value", json!("2")),
+            ("value", json!(null)),
+        ] {
+            let mut v = scaled("db", 1.0, 0.0);
+            v["profile"]["scale"][member] = bad;
+            assert!(parse(&v).is_err(), "{member}");
+        }
+        let mut none = golden_config();
+        none["profile"]["scale"] = Value::Null;
+        assert_eq!(parse(&none).unwrap().scale, None);
     }
 
     fn field_item<'a>(items: &'a [Item], field: &str) -> Option<&'a Item> {

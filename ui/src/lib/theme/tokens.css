@@ -91,6 +91,20 @@
 	--status-fail-fill: #f0b44c;
 	--status-fail-text: #1a1204;
 
+	/* The marks of an identification review. Four hues of four lightnesses, each beside a symbol and a
+	   word: the stop fill darkest, then limiting, then ok, then alarm. */
+	--review-ok: #6fd99a;
+	--review-alarm: #ffe08a;
+	--review-alarm-weak: rgba(255, 224, 138, 0.1);
+	--review-limiting: #4f9ddb;
+	--review-stop: #b3202c;
+	--review-stop-text: #ffffff;
+	--review-stop-weak: rgba(214, 58, 70, 0.16);
+	/* A level above the test spec: stripes no other state has, beside its words. */
+	--above-1: #d6a5ff;
+	--above-stripe: rgba(214, 165, 255, 0.26);
+	--above-stripes: repeating-linear-gradient(-45deg, var(--above-stripe) 0 5px, transparent 5px 10px);
+
 	/* The mark beside the app's version: a green check for the version published, an amber up
 	   arrow when a newer one is (the shape says which, the color is the second cue) */
 	--version-current: #5fd38a;
@@ -160,6 +174,16 @@
 		--status-fail: var(--amber-1);
 		--status-fail-fill: #c57d14;
 		--status-fail-text: #ffffff;
+		--review-ok: #2a8f4f;
+		--review-alarm: #946b00;
+		--review-alarm-weak: rgba(224, 170, 0, 0.16);
+		--review-limiting: #1f6fb2;
+		--review-stop: #8f1420;
+		--review-stop-text: #ffffff;
+		--review-stop-weak: rgba(190, 30, 45, 0.1);
+		--above-1: #6b2fb3;
+		--above-stripe: rgba(107, 47, 179, 0.2);
+		--above-stripes: repeating-linear-gradient(-45deg, var(--above-stripe) 0 5px, transparent 5px 10px);
 		--version-current: #1a7f37;
 		--version-newer: var(--amber-2);
 		--series-measured: #1f6fb2;
@@ -221,6 +245,16 @@
 	--status-fail: var(--amber-1);
 	--status-fail-fill: #c57d14;
 	--status-fail-text: #ffffff;
+	--review-ok: #2a8f4f;
+	--review-alarm: #946b00;
+	--review-alarm-weak: rgba(224, 170, 0, 0.16);
+	--review-limiting: #1f6fb2;
+	--review-stop: #8f1420;
+	--review-stop-text: #ffffff;
+	--review-stop-weak: rgba(190, 30, 45, 0.1);
+	--above-1: #6b2fb3;
+	--above-stripe: rgba(107, 47, 179, 0.2);
+	--above-stripes: repeating-linear-gradient(-45deg, var(--above-stripe) 0 5px, transparent 5px 10px);
 	--version-current: #1a7f37;
 	--version-newer: var(--amber-2);
 	--series-measured: #1f6fb2;

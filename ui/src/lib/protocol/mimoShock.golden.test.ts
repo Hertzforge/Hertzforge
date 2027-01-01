@@ -37,7 +37,7 @@ const readBin = (name: string) => new Uint8Array(readFileSync(golden(name)));
 const ALL = readdirSync(DIR).filter((f) => /mimo_shock/.test(f));
 const TEXT = ALL.filter((f) => f.endsWith('.json') && !f.endsWith('.expected.json')).sort();
 const BIN = ALL.filter((f) => f.endsWith('.bin')).sort();
-const QUANTITIES: MimoShockQuantity[] = ['pulse', 'srs', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses'];
+const QUANTITIES: MimoShockQuantity[] = ['pulse', 'srs', 'control_error', 'drives', 'verdicts', 'ladder', 'identification', 'review', 'law', 'readings', 'pulses'];
 
 type Expected = { dtype: Dtype; shape: number[]; values: number[] };
 const isExpected = (v: unknown): v is Expected => typeof v === 'object' && v !== null && 'dtype' in v && 'values' in v;

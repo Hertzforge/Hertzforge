@@ -18,9 +18,10 @@ pub use crate::shock::subscribe::{
 use serde_json::{json, Map, Value};
 
 /// The quantities this service offers, in the order the result lists them.
-pub const QUANTITIES: [&str; 14] = [
+pub const QUANTITIES: [&str; 15] = [
     "target",
     "response",
+    "control_error",
     "error",
     "drive",
     "envelope",
@@ -47,6 +48,7 @@ pub enum Quantity {
     Coherence,
     Mask,
     Spectra,
+    ControlError,
     Convergence,
     Law,
     Scope,
@@ -66,6 +68,7 @@ impl Quantity {
             "coherence" => Quantity::Coherence,
             "mask" => Quantity::Mask,
             "spectra" => Quantity::Spectra,
+            "control_error" => Quantity::ControlError,
             "convergence" => Quantity::Convergence,
             "law" => Quantity::Law,
             "scope" => Quantity::Scope,
@@ -86,6 +89,7 @@ impl Quantity {
             Quantity::Coherence => "coherence",
             Quantity::Mask => "mask",
             Quantity::Spectra => "spectra",
+            Quantity::ControlError => "control_error",
             Quantity::Convergence => "convergence",
             Quantity::Law => "law",
             Quantity::Scope => "scope",
@@ -377,6 +381,9 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
             .map_or_else(Vec::new, |f| vec![view::mask_view(f, arrays)]),
         Quantity::Spectra => last()
             .and_then(|f| view::spectra_view(f, units, arrays))
+            .map_or_else(Vec::new, |v| vec![v]),
+        Quantity::ControlError => last()
+            .and_then(|f| view::control_error_view(f, ctx.mask, arrays))
             .map_or_else(Vec::new, |v| vec![v]),
         Quantity::Convergence => {
             if ctx.rows.is_empty() {

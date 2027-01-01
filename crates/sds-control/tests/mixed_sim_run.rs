@@ -133,6 +133,15 @@ async fn sine_on_random_runs_floor_first_to_completed() {
     let addr = serve(paced(Duration::from_secs(30), 8.0)).await;
     let mut c = Client::connect(addr).await;
     controller(&mut c).await;
+    // A second screen, on plots of its own.
+    let mut o = Client::connect(addr).await;
+    o.ok(
+        "mixed.subscribe",
+        json!({"plots": [
+            {"id": "g", "quantity": "spectrogram", "channels": "control", "window_s": 10},
+            {"id": "t", "quantity": "time", "channels": "control", "window_s": 2}]}),
+    )
+    .await;
     run_to_engaged(
         &mut c,
         config(vec![floor(), tone("t1", 160.0, 0.5)], auto(20.0)),
@@ -192,6 +201,28 @@ async fn sine_on_random_runs_floor_first_to_completed() {
         worst <= 1.5,
         "the settled tone within 1.5 dB: worst {worst}"
     );
+    // The other screen's spectrogram stands highest at the tone, and its time plot covers the
+    // seconds asked for.
+    wait_state(&mut o, "finished").await;
+    let data = o.of_topic("mixed.data");
+    let e = data
+        .iter()
+        .rev()
+        .find(|e| e.data()["phase"] == "full_level")
+        .expect("a frame at full level");
+    let g = support::Gram::of(e, "g");
+    let (_, lo, hi) = g.peak(g.times.len() - 1);
+    assert!(
+        (lo - 2.0..=hi + 2.0).contains(&160.0),
+        "the tone is at {lo} to {hi} Hz"
+    );
+    // the tone's 0.5 g peak over the floor's few hundredths of a g squared
+    let ms = g.mean_square(g.times.len() - 1, 150.0, 170.0);
+    assert!((0.09..0.18).contains(&ms), "{ms} g squared around the tone");
+    assert_eq!(g.view["value"]["label"], "PSD");
+    let (t, _) = support::first_series(e, "t");
+    let long = t.last().unwrap() - t[0];
+    assert!((1.98..=2.0).contains(&long), "{long} s of time");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1197,4 +1228,119 @@ async fn a_run_that_ends_before_full_level_says_so() {
         }
     }
     assert!(read > 0, "the tone was read while it played");
+}
+
+/// A limit channel that holds part of the floor down: the control error plot shows that channel at
+/// its limit in the floor's place, the floor about 0 dB on the rest, and each tone and narrowband
+/// by its own error at its frequency.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_control_error_follows_an_active_limit_on_the_floor() {
+    let schema = support::schema::Schema::load();
+    let addr = serve(paced(Duration::from_secs(30), 20.0)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let t = c.ok("channels.get", json!({})).await;
+    let mut rows = t["channels"].as_array().unwrap().clone();
+    rows.push(row(3, "monitor", "Fixture"));
+    c.ok(
+        "channels.set",
+        json!({"revision": t["revision"], "channels": rows}),
+    )
+    .await;
+    c.ok(
+        "mixed.subscribe",
+        json!({"rate_hz": 2, "plots": [{"id": "err", "quantity": "control_error"}]}),
+    )
+    .await;
+    let mut cfg = config(
+        vec![
+            floor(),
+            tone("t1", 160.0, 0.5),
+            band("n1", json!({"kind": "fixed", "freq_hz": 700})),
+        ],
+        auto(30.0),
+    );
+    cfg["limits"]["channels"] = json!([{"channel": 3, "kind": "response",
+        "rows": [{"freq_hz": 300, "ceiling": 0.00025}, {"freq_hz": 400, "ceiling": 0.00025}]}]);
+    run_to_engaged(&mut c, cfg).await;
+    let end = wait_state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    // The identification said so beforehand.
+    let said = &end["identification"]["limits"][0];
+    assert_eq!(
+        (&said["channel"], &said["description"]),
+        (&json!(3), &json!("Fixture"))
+    );
+    assert_eq!(said["mark"], "limiting");
+    let words = said["words"].as_str().unwrap();
+    assert!(
+        words.starts_with("Limit will be active from 300 to 400 Hz: "),
+        "{words}"
+    );
+    schema.assert_valid(&end, Some("mixedState"));
+    let data = c.of_topic("mixed.data");
+    let e = data
+        .iter()
+        .rfind(|e| e.data()["plots"][0]["views"][0]["regions"].is_array())
+        .expect("a frame with a limit active");
+    schema.assert_valid(e.data(), Some("mixedData"));
+    let dec = e.decoded.as_ref().unwrap();
+    let view = &e.data()["plots"][0]["views"][0];
+    let curve = |name: &str| -> (Vec<f64>, Vec<f64>) {
+        let s = view["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("no {name}: {view}"));
+        let of = |k: &str| dec.array(&s[k]).unwrap().to_f64();
+        (of("x"), of("y"))
+    };
+    let (f, held) = curve("Active limit: Channel 3, Fixture");
+    let (_, floor) = curve("Floor");
+    let on: Vec<f64> = held.iter().copied().filter(|e| !e.is_nan()).collect();
+    assert!(on.len() > 150, "{} lines", on.len());
+    let mean = on.iter().sum::<f64>() / on.len() as f64;
+    assert!(
+        mean.abs() < 1.0,
+        "the limit channel at its limit: {mean} dB"
+    );
+    for k in 0..f.len() {
+        assert!(held[k].is_nan() || floor[k].is_nan(), "{} Hz", f[k]);
+        assert!(
+            held[k].is_nan() || (299.0..=401.0).contains(&f[k]),
+            "{} Hz is clear of the limit",
+            f[k]
+        );
+        if (690.0..=710.0).contains(&f[k]) || (f[k] - 160.0).abs() < 1.0 {
+            assert!(
+                floor[k].is_nan(),
+                "{} Hz is a part's, not the floor's",
+                f[k]
+            );
+        }
+    }
+    let clear: Vec<f64> = (0..f.len())
+        .filter(|k| (450.0..650.0).contains(&f[*k]))
+        .map(|k| floor[k])
+        .collect();
+    let mean = clear.iter().sum::<f64>() / clear.len() as f64;
+    assert!(mean.abs() < 1.0, "the floor on target: {mean} dB");
+    for (at, name) in [(160.0, "tone"), (700.0, "narrowband")] {
+        let all = view["series"].as_array().unwrap();
+        let (x, y) = all
+            .iter()
+            .filter(|s| s["role"] == "other")
+            .map(|s| curve(s["name"].as_str().unwrap()))
+            .find(|(x, _)| x == &[at])
+            .unwrap_or_else(|| panic!("no bar for the {name}: {all:?}"));
+        assert!(y[0].abs() < 2.0, "the {name} at {x:?}: {y:?}");
+    }
+    let labels: Vec<&str> = view["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["label"].as_str())
+        .collect();
+    assert!(labels.contains(&"Ch 3 Limit Active"), "{labels:?}");
 }

@@ -8,6 +8,7 @@
 	 */
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { NFFT_CHOICES } from './explorerSetup';
 	import type { ExplorerStore } from './explorerStore.svelte';
 	import { octaveStep } from './explorerWords';
@@ -32,7 +33,7 @@
 			<NumberField id="xs-lo" label="Band from" unit="Hz" step={1} min={0} bind:value={d.band_hz[0]} errors={errs('band_hz')} warnings={warns('band_hz')} disabled={locked} testid="explorer-band-lo" />
 			<NumberField id="xs-hi" label="Band to" unit="Hz" step={10} min={0} bind:value={d.band_hz[1]} disabled={locked} testid="explorer-band-hi" help="Under 0.45 times the rate." />
 			<NumberField id="xs-start" label="Start at" unit="Hz" step={1} min={0} bind:value={d.start_hz} errors={errs('start_hz')} disabled={locked} testid="explorer-start" help="Inside the band. The tone starts here at 0 V." />
-			<NumberField id="xs-fs" label="Rate asked of the station" unit="Hz" nullable="Usual (8192 Hz)" fallback={12800} step={100} min={1000} max={204800} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="explorer-fs" help="A station may program another rate; the run adopts it and says so." />
+			<SampleRateField id="xs-fs" label="Rate asked of the station" unit="Hz" nullable="Usual (8192 Hz)" fallback={12800} step={100} min={1000} max={204800} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="explorer-fs" help="A station may program another rate; the run adopts it and says so." />
 		</div>
 	</section>
 

@@ -99,6 +99,7 @@ fn the_notch_holds_a_limit_channel_at_its_limit_not_at_its_abort_edge() {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     };
     let sim = SimConfig::new()
         .sample_rate_hz(FS)

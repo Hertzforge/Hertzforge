@@ -7,7 +7,7 @@
 use super::config::{round, sig, LawFacts};
 use crate::codec::Arrays;
 use crate::protocol::{num, opt_num};
-use crate::views::{self, Axis, Role, Scale, Series};
+use crate::views::{self, Axis, ErrorBounds, HeldBy, Role, Scale, Series};
 use hertzforge_mimo_mixed::budget::BudgetForecast;
 use hertzforge_mimo_mixed::predict::MimoMixedPrediction;
 use hertzforge_mimo_mixed::service::{MimoMixedPhase, MimoMixedStatus, FORECAST_STEP_S};
@@ -132,6 +132,11 @@ pub struct Spectra {
     pub abort: Vec<(Vec<f64>, Vec<f64>)>,
     /// Per drive: the floor's drive autospectrum.
     pub drive: Vec<Vec<f64>>,
+    /// Per control: the residual over the floor law's reference, dB (NaN on a line with no clean
+    /// estimate), and the bounds about it.
+    pub error: Vec<(Vec<f64>, ErrorBounds)>,
+    /// The limit channels holding the floor's drive down.
+    pub held: Vec<HeldBy>,
 }
 
 /// One tone's histories per control.
@@ -661,6 +666,75 @@ pub fn control_view(v: &MimoMixedView, sp: &Spectra, pick: &[usize], arrays: &mu
         &Axis::new("PSD", Some(&unit), Scale::Log),
         series,
         Some("frequency"),
+    )
+}
+
+/// The **Control Error** view: each picked control's floor against its reference, dB, the limit
+/// channel holding the floor down in its place, and each tone and band that is in as a bar at its
+/// frequency, on the picked control where it is furthest out.
+pub fn control_error_view(
+    v: &MimoMixedView,
+    sp: &Spectra,
+    parts: Option<&[String]>,
+    pick: &[usize],
+    arrays: &mut Arrays,
+) -> Value {
+    let points = v.grid.band_hz();
+    let channel = |i: usize| v.controls.get(i).copied().unwrap_or(0);
+    let furthest = |db: &[f64]| {
+        let on = pick.iter().filter_map(|i| Some((*i, *db.get(*i)?)));
+        on.filter(|(_, db)| db.is_finite())
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+    };
+    let mut bars = Vec::new();
+    let mut bar = |id: &str, hz: f64, db: &[f64]| {
+        if parts.is_some_and(|p| !p.iter().any(|p| p == id)) {
+            return;
+        }
+        if let Some((i, db)) = furthest(db) {
+            let name = v.parts.iter().find(|p| p.id == id);
+            let name = name.map_or(id, |p| p.name.as_str());
+            bars.push((format!("{name}, Control {}", channel(i)), hz, db));
+        }
+    };
+    // a limit lowers the floor and the bands folded into it, nothing else
+    let held_at = |f: f64| {
+        let k = ((f - points.first().unwrap_or(&0.0)) / v.grid.df_hz).round();
+        k >= 0.0
+            && (sp.held.iter()).any(|h| h.error_db.get(k as usize).is_some_and(|e| !e.is_nan()))
+    };
+    if let Some(s) = &v.status {
+        for t in s.tones.iter().filter(|t| t.part_level > 0.0) {
+            bar(&t.id, t.frequency_hz, &t.error_db);
+        }
+        for b in s.bands.iter().filter(|b| b.part_level >= 1.0) {
+            if !(b.folded && held_at(b.center_hz)) {
+                bar(&b.id, b.center_hz, &b.error_db);
+            }
+        }
+    }
+    let picked = || {
+        pick.iter()
+            .filter_map(|i| Some((channel(*i), sp.error.get(*i)?)))
+    };
+    views::control_error(
+        arrays,
+        views::ControlError {
+            x: Axis::new("Frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &points,
+            binned: true,
+            controls: picked()
+                .map(|(c, (e, _))| (format!("Control {c}"), e.clone()))
+                .collect(),
+            parts: bars,
+            held: sp.held.clone(),
+            bounds: views::shared_bounds(
+                picked()
+                    .map(|(c, (_, b))| (format!(" {c}"), b.clone()))
+                    .collect(),
+            ),
+        },
     )
 }
 

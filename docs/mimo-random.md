@@ -30,8 +30,8 @@ A run goes through these steps in order:
 3. **Gates.** The multiple coherence and the condition number are checked against their limits.
    A failed gate holds the run.
 4. **Prediction.** The control law is run once against the identification, and the page shows
-   what it would ask of each drive and leave on each control. Nothing drives at test level until
-   the operator engages.
+   what it would ask of each drive and leave on each control, and whether each limit will be active,
+   where and by how much. Nothing drives at test level until the operator engages.
 5. **Control.** The level schedule runs: the ladder of levels, each held for its dwell, then full
    level for its time. Every loop the controller estimates the response, hands the law what it
    needs, checks the drive the law returns, applies its own caps and limits, and plays the next
@@ -71,6 +71,11 @@ row gets a role:
 | Control | A response the reference is written on | Unit, sensitivity, and its alarm and abort bands in dB below and above the reference (by default 3 dB and 6 dB each way) |
 | Limit | A monitored response the controller holds under its own ceiling | The PSD ceiling at full level, and the margin above it that aborts (by default 3 dB) |
 | Monitor | A response that is recorded and shown only | Unit and sensitivity |
+
+Inputs and drives are on two tabs, **Inputs** and **Outputs**, here as in the channel table of
+every test type: each shows its number of rows, the columns that apply, and, in words, any errors
+or warnings on its rows, so one on the tab not shown is seen. It is one table: every channel keeps
+its number, and a row given the other direction moves to the other tab.
 
 A limit channel is a monitor row with a limit entered. A limit can also be put on a combination of
 the controls: see [Virtual limits](#virtual-limits). Control names must be distinct, since the
@@ -598,6 +603,17 @@ A grid of small plots for a window of up to eight controls:
   and Page Down from the keyboard). **Pin** keeps a chosen control first in the window while the
   rest scroll (P from the keyboard).
 - **Click a cell** to open it full size with the single-output plot's tools.
+
+### Control Error
+
+How far the controls are from their references in dB, on one pair of axes: the reference flat at 0,
+with the alarm and abort lines about it. **Control** picks one control; left alone, the page draws
+the four controls furthest out.
+
+Where a limit holds the drives down, every control is under its reference on purpose. There the
+limited channel takes the controls' place: its curve, **Active limit**, is its own spectrum over its
+limit, and the stretch is shaded and named, as in **Ch 12 Limit Active**. A limited motion is named by
+its label. The matrix grid still shows each control under its reference.
 
 ### The Error Spread
 

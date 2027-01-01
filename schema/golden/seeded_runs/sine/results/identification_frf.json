@@ -16,8 +16,8 @@
     ]
   },
   "convention": "file",
-  "description": "identification: drive to control response, the response taken 0 frames later (the lag the identification measured)",
-  "lag_frames": 0,
+  "description": "identification: drive to control response, the response taken 1 frames later (the lag the identification measured)",
+  "lag_frames": 1,
   "arrays": [
     {
       "name": "values",

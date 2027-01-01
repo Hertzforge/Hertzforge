@@ -204,10 +204,11 @@ export function answerWords(a: { hz?: number; vpk?: number; clamped?: { hz?: boo
 	return `Answered ${out.join('; ')}`;
 }
 
-/** The control row's motion in a line, or null when the service sends none. */
-export function motionWords(c: ExplorerLiveHead['control']): string | null {
-	if (!c || c.velocity_ips === null || c.displacement_mil === null) return null;
-	return `${readOut(c.velocity_ips, 'in/s', 3)}, ${readOut(c.displacement_mil, 'mil', 3)}${c.settling ? ' (settling)' : ''}`;
+/** The tone's velocity and displacement on the control channel, or null while there is none. */
+export function motionWords(c: ExplorerLiveHead['control']): { velocity: string; displacement: string } | null {
+	const t = c?.tone;
+	if (!t || t.velocity_ips === null || t.displacement_in === null) return null;
+	return { velocity: `${readOut(t.velocity_ips, 'in/s', 3)} peak`, displacement: readOut(t.displacement_in, 'in pk-pk', 3) };
 }
 
 /** A refusal's state fact in Explorer's words. */

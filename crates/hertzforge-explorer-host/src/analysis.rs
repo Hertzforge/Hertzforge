@@ -290,19 +290,23 @@ const MAX_WINDOW_SECONDS: f64 = 2.0;
 /// [`MAX_WINDOW_SECONDS`] measures over whatever whole cycles the window can hold.
 const MIN_MEASURE_CYCLES: f64 = 3.0;
 
-/// A tone whose drive has been GENERATED but whose response has not reached the input yet.
+/// One step of the commanded frequency, placed at the input frame its response reaches.
 ///
 /// The Explorer's drive is written ahead of the clock by the output lookahead contract, so
-/// a retune commanded now is still `arrive_in` input frames away from being what the
-/// acquisition is measuring. See [`ProfileTracer::observe_pipelined`].
+/// what is commanded now is what the acquisition measures a pipeline later: tens of
+/// milliseconds on a chassis, over a second on a USB module that holds the drive itself.
+/// See [`ProfileTracer::observe_pipelined`].
 #[derive(Debug, Clone, Copy)]
-struct PendingTone {
+struct Knot {
+    /// The tracer's input frame at which the tone is at `hz`.
+    at: u64,
     /// The commanded frequency.
     hz: f64,
-    /// Input frames still to be consumed before this tone's response arrives.
-    arrive_in: usize,
-    /// Transient guard applied AFTER arrival, in input frames.
-    settle: usize,
+    /// Whether the tone TRAVELED here from the knot before (a sweep), at a steady rate in
+    /// octaves. A retune holds the old tone right up to `at`.
+    traveled: bool,
+    /// A retune's transient guard, in input frames, until it has arrived.
+    settle: Option<usize>,
 }
 
 /// A per-channel resonance-profile tracer: amplitude-vs-frequency points accumulated as
@@ -326,13 +330,12 @@ pub struct ProfileTracer {
     window: VecDeque<f64>,
     /// The window's length in samples, re-derived whenever the tone moves.
     window_cap: usize,
-    /// The tone the [`Self::window`] samples actually BELONG to - the one whose response
-    /// is arriving at the input now, which is not the commanded frequency while a retune
-    /// is still in the output pipeline. NaN before anything has arrived.
-    current_hz: f64,
-    /// Commanded retunes whose response has not reached the input yet, oldest first.
-    /// Bounded by (pipeline / analysis-pass length), a handful of entries.
-    pending: VecDeque<PendingTone>,
+    /// Input frames taken so far, the clock [`Knot::at`] is on.
+    frame: u64,
+    /// The commanded frequency as it reaches the input, oldest first: what the window's
+    /// samples were measured at, and what is still in the pipeline. Bounded by the longest
+    /// window and the pipeline, one or two knots an analysis pass.
+    track: VecDeque<Knot>,
 }
 
 impl ProfileTracer {
@@ -349,8 +352,8 @@ impl ProfileTracer {
             guard_remaining: 0,
             window: VecDeque::new(),
             window_cap: 1,
-            current_hz: f64::NAN,
-            pending: VecDeque::new(),
+            frame: 0,
+            track: VecDeque::new(),
         };
         t.window_cap = t.window_capacity(f64::NAN);
         t
@@ -390,7 +393,7 @@ impl ProfileTracer {
     /// # The rule, stated once
     ///
     /// 1. **A retune is queued at its ARRIVAL, not at its command.** The commanded tone
-    ///    goes into a pending list `pipeline_frames` of input ahead; until the input
+    ///    goes into the track `pipeline_frames` of input ahead; until the input
     ///    reaches that boundary the samples still belong to the tone before it, and they
     ///    are measured as such.
     /// 2. **FINALIZE ON DEPARTURE.** The outgoing tone keeps taking samples right up to
@@ -414,12 +417,12 @@ impl ProfileTracer {
     /// measurement is. A tone that moves while NOT sweeping was RETUNED - by an operator
     /// click, or by the slew walking toward a new target - and that is rule 1's case.
     ///
-    /// **KNOWN, and NOT fixed here:** a SWEPT survey is still recorded against the
-    /// COMMANDED frequency, so its curve is shifted by the pipeline in frequency (about
-    /// 0.12 octaves at 0.5 oct/s against the chassis's 240 ms). Same root cause, different
-    /// correction - the swept case needs the frequency the tone HAD `pipeline_frames` ago,
-    /// which is a history this type does not keep. Left alone deliberately rather than
-    /// half-corrected.
+    /// 6. **A swept point is labeled with the frequency its samples were measured at**: the
+    ///    commanded frequency's history, a pipeline back, at the middle of the window the
+    ///    level was taken over. Labeled at the frequency commanded now, a sweep at
+    ///    30 oct/min behind a 1.1 s pipeline draws every resonance half an octave from
+    ///    where it is, up in a sweep up and down in a sweep down, and a displacement worked
+    ///    out from the level is wrong by the square of that.
     ///
     /// Returns whether a point was recorded this call.
     ///
@@ -470,27 +473,24 @@ impl ProfileTracer {
         let moved = !(delta.is_finite() && delta <= f64::EPSILON);
         let live = inst_freq_hz.is_finite() && inst_freq_hz > 0.0;
         if moved {
-            self.last_run_hz = inst_freq_hz;
-            if live && sweeping {
+            let from_hz = std::mem::replace(&mut self.last_run_hz, inst_freq_hz);
+            // This pass's generated frames reach the input between `pipeline_frames` from
+            // the START of its samples and `pipeline_frames` past their END.
+            let near = self.frame + pipeline_frames as u64;
+            if live && sweeping && from_hz > 0.0 {
                 // A swept tone's motion is not a retune: it moves every pass by
-                // construction and there is no transient to skip. Anything the operator
-                // left pending by clicking and then sweeping is superseded by the sweep.
-                self.pending.clear();
-                self.current_hz = inst_freq_hz;
-                self.window_cap = self.window_capacity(inst_freq_hz);
+                // construction and there is no transient to skip. It left the frequency it
+                // had at the start of the pass and was at this one at the end of it.
+                self.lay(near, from_hz, true, None);
+                self.lay(near + samples.len() as u64, inst_freq_hz, true, None);
             } else if live {
-                self.pending.push_back(PendingTone {
-                    hz: inst_freq_hz,
-                    // The retune landed SOMEWHERE inside the drive this pass generated, so
-                    // the true arrival is between `pipeline_frames` and
-                    // `pipeline_frames + samples.len()` from here. Anchoring at the near
-                    // end keeps the OUTGOING tone's window clean (rule 2 never reaches
-                    // past it), and the settle guard - which is at least one acquisition
-                    // block, i.e. at least half a pass - absorbs the ambiguity on the
-                    // incoming side.
-                    arrive_in: pipeline_frames,
-                    settle: self.guard_samples(inst_freq_hz),
-                });
+                // The retune landed SOMEWHERE inside the drive this pass generated.
+                // Anchoring at the near end keeps the OUTGOING tone's window clean (rule 2
+                // never reaches past it), and the settle guard - which is at least one
+                // acquisition block, i.e. at least half a pass - absorbs the ambiguity on
+                // the incoming side.
+                let settle = self.guard_samples(inst_freq_hz);
+                self.lay(near, inst_freq_hz, false, Some(settle));
             }
         }
         if !live {
@@ -499,8 +499,8 @@ impl ProfileTracer {
             // the first window after the tone comes back. Anything still in the pipeline
             // was drive that is no longer being played.
             self.window.clear();
-            self.pending.clear();
-            self.current_hz = f64::NAN;
+            self.track.clear();
+            self.frame += samples.len() as u64;
             self.guard_remaining = 0;
             return false;
         }
@@ -508,52 +508,76 @@ impl ProfileTracer {
         let mut recorded = false;
         let mut rest = samples;
         loop {
-            let boundary = self
-                .pending
-                .front()
-                .map(|p| p.arrive_in)
-                .unwrap_or(usize::MAX);
-            if boundary > rest.len() {
+            let end = self.frame + rest.len() as u64;
+            let Some(next) = self
+                .track
+                .iter()
+                .position(|k| k.settle.is_some() && k.at <= end)
+            else {
                 recorded |= self.absorb(rest);
-                let consumed = rest.len();
-                for q in self.pending.iter_mut() {
-                    q.arrive_in -= consumed;
-                }
                 break;
-            }
-            // THE DEPARTURE. The outgoing tone owns `boundary` more frames - samples that
-            // arrived after the operator clicked away and are still its response - and
-            // this absorb is its finalisation: `absorb` ends by writing the point from
-            // whatever window it leaves behind, so the last thing recorded for a tone is
-            // the freshest CLEAN window it ever had. An extra `record_current()` here
-            // would be exactly that call again; it was written, MEASURED to be redundant
-            // by deleting it (no test moved), and removed rather than left as
+            };
+            // THE DEPARTURE. The outgoing tone owns the frames up to the boundary -
+            // samples that arrived after the operator clicked away and are still its
+            // response - and this absorb is its finalization: `absorb` ends by writing the
+            // point from whatever window it leaves behind, so the last thing recorded for a
+            // tone is the freshest CLEAN window it ever had. An extra `record_current()`
+            // here would be exactly that call again; it was written, MEASURED to be
+            // redundant by deleting it (no test moved), and removed rather than left as
             // a line a reader would take for load-bearing.
+            let boundary = (self.track[next].at - self.frame) as usize;
             recorded |= self.absorb(&rest[..boundary]);
-            let arrived = self
-                .pending
-                .pop_front()
-                .expect("the boundary was read off the front");
-            for q in self.pending.iter_mut() {
-                q.arrive_in -= boundary;
-            }
-            self.current_hz = arrived.hz;
             self.window.clear();
-            self.window_cap = self.window_capacity(arrived.hz);
-            self.guard_remaining = arrived.settle;
+            self.guard_remaining = self.track[next].settle.take().unwrap_or(0);
             rest = &rest[boundary..];
         }
+        // What no window can reach back to any more.
+        let longest = (MAX_WINDOW_SECONDS * self.fs_hz).max(1.0) as u64;
+        while self
+            .track
+            .get(1)
+            .is_some_and(|k| k.at + longest <= self.frame)
+        {
+            self.track.pop_front();
+        }
         recorded
+    }
+
+    /// Lay the next knot of the commanded frequency's track. The queue's depth moves by a
+    /// block between passes, so a knot never goes before the one already laid.
+    fn lay(&mut self, at: u64, hz: f64, traveled: bool, settle: Option<usize>) {
+        let at = self.track.back().map_or(at, |k| at.max(k.at));
+        self.track.push_back(Knot {
+            at,
+            hz,
+            traveled,
+            settle,
+        });
+    }
+
+    /// The frequency the tone had in the samples at input frame `frame`; `None` where they
+    /// answer drive from before the first tone.
+    fn hz_at(&self, frame: f64) -> Option<f64> {
+        let i = self.track.partition_point(|k| k.at as f64 <= frame);
+        let from = self.track.get(i.checked_sub(1)?)?;
+        Some(match self.track.get(i) {
+            Some(to) if to.traveled => {
+                let part = (frame - from.at as f64) / (to.at - from.at) as f64;
+                from.hz * (to.hz / from.hz).powf(part)
+            }
+            _ => from.hz,
+        })
     }
 
     /// Take `chunk` into the current tone's window, spending the settle guard first, and
     /// record the level if the window now qualifies.
     fn absorb(&mut self, chunk: &[f64]) -> bool {
-        if !(self.current_hz.is_finite() && self.current_hz > 0.0) {
+        self.frame += chunk.len() as u64;
+        let Some(hz) = self.hz_at(self.frame as f64) else {
             // Nothing has ARRIVED yet: these samples are the response to drive from before
             // this run's first commanded tone, and they belong to no survey frequency.
             return false;
-        }
+        };
         if chunk.is_empty() {
             // Not a no-op: a pass that drained nothing still refreshes the point from the
             // window already held, which is what keeps a dwell's value live between
@@ -562,6 +586,7 @@ impl ProfileTracer {
         }
         let skipped = self.guard_remaining.min(chunk.len());
         self.guard_remaining -= skipped;
+        self.window_cap = self.window_capacity(hz);
         self.window.extend(chunk[skipped..].iter().copied());
         while self.window.len() > self.window_cap {
             self.window.pop_front();
@@ -575,11 +600,18 @@ impl ProfileTracer {
     /// Write the current tone's level from the window as it stands, overwriting the point
     /// already held for that frequency. Returns whether a point was recorded.
     fn record_current(&mut self) -> bool {
-        if !(self.current_hz.is_finite() && self.current_hz > 0.0) || self.guard_remaining > 0 {
+        if self.guard_remaining > 0 {
             return false;
         }
-        let f = self.current_hz;
-        let Some(amp) = self.window_amplitude(f) else {
+        // The level is one number for the whole window, so its frequency is the one the
+        // tone had at the middle of the part it was taken over.
+        let end = self.frame as f64;
+        let middle = |n: usize| self.hz_at(end - n as f64 / 2.0);
+        let Some((amp, taken)) = middle(self.window.len()).and_then(|f| self.window_amplitude(f))
+        else {
+            return false;
+        };
+        let Some(f) = middle(taken) else {
             return false;
         };
         match self.trace.points.last_mut() {
@@ -621,15 +653,15 @@ impl ProfileTracer {
     }
 
     /// The tone amplitude implied by the current window: mean-removed RMS over a WHOLE
-    /// number of cycles, times `sqrt(2)`. `None` while the window holds too little to
-    /// measure.
+    /// number of cycles, times `sqrt(2)`, and the samples it was taken over, the window's
+    /// freshest. `None` while the window holds too little to measure.
     ///
     /// Whole cycles because the RMS of a fractional cycle carries a ripple that depends on
     /// where the window happened to start - at 20 Hz in a 100 ms window that is two cycles
     /// and several percent, which would read as a wobble in the survey curve that no plant
     /// produced. The mean is removed because a DC offset on the control accelerometer is
     /// not part of the response at the tone.
-    fn window_amplitude(&self, freq_hz: f64) -> Option<f64> {
+    fn window_amplitude(&self, freq_hz: f64) -> Option<(f64, usize)> {
         let n = self.window.len();
         if n == 0 {
             return None;
@@ -654,11 +686,11 @@ impl ProfileTracer {
         };
         // The mean square under a HANN taper, its weighted mean removed. Exact for whole
         // cycles, like a plain mean square; and where the window is NOT whole cycles of the
-        // signal it holds, the part cycle hardly counts. That is a sweep: the window is
-        // whole cycles of the COMMANDED frequency while its samples are the response to drive
-        // a pipeline earlier, about 3 % lower at 30 oct/min behind the chassis's 1 063
-        // frames, and a plain mean square over three cycles read +-2.2 % on the NI loopback.
-        // Tapered: within 0.1 %.
+        // signal it holds, the part cycle hardly counts. That is a sweep: the tone moves
+        // inside the window, so no length is whole cycles of all of it. A plain mean square
+        // over a length a few percent off three cycles read +-2.2 % on the NI loopback.
+        // Tapered: within 0.1 %, and the middle of the window, whose frequency the level is
+        // recorded at, counts for the most.
         let start = n - m;
         let w = |i: usize| {
             0.5 - 0.5 * (std::f64::consts::TAU * ((i - start) as f64 + 0.5) / m as f64).cos()
@@ -679,7 +711,7 @@ impl ProfileTracer {
             sq += w(i) * d * d;
         }
         let amp = (sq / sw).sqrt() * std::f64::consts::SQRT_2;
-        amp.is_finite().then_some(amp)
+        amp.is_finite().then_some((amp, m))
     }
 
     /// The accumulated profile trace (borrowed).
@@ -717,6 +749,10 @@ impl ProfileTracer {
 /// startup transient as real motion.
 pub struct DerivedTracer {
     integ: ChannelIntegrator,
+    /// The rate and the high-pass corner.
+    grid: (f64, f64),
+    /// The filter's inverse at the tone playing, for velocity and displacement.
+    correction: (f64, f64),
     settle_remaining: u64,
     settle_frames: u64,
     frames_seen: u64,
@@ -736,12 +772,22 @@ impl DerivedTracer {
         let settle_frames = (settle_hp_constants * tc_frames).round().max(0.0) as u64;
         Self {
             integ: ChannelIntegrator::new(fs_hz, hp_hz),
+            grid: (fs_hz, hp_hz),
+            correction: (1.0, 1.0),
             settle_remaining: settle_frames,
             settle_frames,
             frames_seen: 0,
             last_vel_ips: 0.0,
             last_disp_mil: 0.0,
         }
+    }
+
+    /// Name the one tone that has reached the input, so its velocity and displacement read
+    /// true near the high-pass corner ([`hertzforge_engine::tone_correction`]).
+    pub fn set_tone(&mut self, hz: Option<f64>) {
+        self.correction = hz.map_or((1.0, 1.0), |f| {
+            hertzforge_engine::tone_correction(self.grid.0, self.grid.1, f)
+        });
     }
 
     /// Push one acceleration sample (g). Returns `(velocity_ips, displacement_mil)`.
@@ -751,6 +797,7 @@ impl DerivedTracer {
             self.settle_remaining -= 1;
         }
         let (vel, disp) = self.integ.push(accel_g);
+        let (vel, disp) = (vel * self.correction.0, disp * self.correction.1);
         self.last_vel_ips = vel;
         self.last_disp_mil = disp;
         (vel, disp)
@@ -1175,8 +1222,8 @@ mod tests {
     /// **THE PIPELINE RULE.** A retune is measured from when its tone REACHES THE INPUT,
     /// not from when it was commanded.
     ///
-    /// RED-MUTATION: replace `arrive_in: pipeline_frames` with
-    /// `arrive_in: 0` in `observe_pipelined` (which is exactly what aligning to the
+    /// RED-MUTATION: lay a retune at `self.frame` in place of `near` in
+    /// `observe_pipelined` (which is exactly what aligning to the
     /// COMMAND means) and every stop past the first records the amplitude of the stop
     /// BEFORE it - the operator's defect, reproduced in eleven lines.
     #[test]
@@ -1207,8 +1254,8 @@ mod tests {
     /// record for ANY stop but the last. Every stop having a point is the claim.
     ///
     /// RED-MUTATION: apply the OBVIOUS half-fix - keep the guard anchored
-    /// to the command and just make it longer (`arrive_in: 0`, `settle: pipeline_frames +
-    /// guard_samples(..)`) - and this walk records ONE point, at the last stop. That is
+    /// to the command and just make it longer (laid at `self.frame`, a settle of
+    /// `pipeline_frames + guard_samples(..)`) - and this walk records ONE point, at the last stop. That is
     /// what the pipeline term costs without the departure half, and it is why the fix is
     /// two halves rather than a bigger number in the guard.
     #[test]
@@ -1339,11 +1386,10 @@ mod tests {
     }
 
     /// FOUND ON THE NI LOOPBACK: a slow sweep's survey points at the
-    /// low end. The window holds whole cycles of the COMMANDED frequency, but its samples
-    /// are the response to drive a pipeline earlier, about 3 % lower in a 30 oct/min sweep
-    /// behind the chassis's 1 063 frames; a plain RMS over a part cycle more or less than
-    /// that ripples by about 1/(2 pi N), and three cycles read +-2.2 % on the bench (+-2.3 %
-    /// here). Weighted by a Hann taper the part cycle hardly counts: within 0.2 %.
+    /// low end. The tone moves inside the window, so the window is a part cycle more or less
+    /// than whole; a plain RMS over that ripples by about 1/(2 pi N), and three cycles a few
+    /// percent out read +-2.2 % on the bench. Weighted by a Hann taper the part cycle hardly
+    /// counts: within 0.2 %.
     #[test]
     fn a_slow_sweeps_low_end_points_read_the_level_behind_the_pipeline() {
         let fs = 12_800.0;
@@ -1389,6 +1435,98 @@ mod tests {
             "a swept point at {:.1} Hz read {:+.2} %",
             worst.0,
             worst.1 * 100.0
+        );
+    }
+
+    /// A sweep from `from_hz` at `oct_per_min`, `pipe` input frames ahead of a plant whose
+    /// level IS its frequency (1.0 per 100 Hz): every point's level says what frequency its
+    /// samples were measured at. The points recorded, in order.
+    fn labeled_sweep(fs: f64, pipe: usize, from_hz: f64, oct_per_min: f64) -> Vec<ProfilePoint> {
+        let pass = 512usize;
+        let dwell = pipe + 8 * pass;
+        let n = dwell + (6.0 * fs) as usize + pipe;
+        // The command: a dwell, then the sweep, from the start of a pass on.
+        let began = dwell.div_ceil(pass) * pass;
+        let hz = |k: usize| {
+            from_hz * 2f64.powf(oct_per_min / 60.0 * k.saturating_sub(began) as f64 / fs)
+        };
+        let mut phase = 0.0f64;
+        let drive: Vec<f64> = (0..n)
+            .map(|k| {
+                phase += TAU * hz(k) / fs;
+                hz(k) / 100.0 * phase.sin()
+            })
+            .collect();
+        let mut tracer = ProfileTracer::new(1, fs).with_block_frames(pass / 2);
+        let mut points = Vec::new();
+        for b in 0..n / pass {
+            let (first, end) = (b * pass, (b + 1) * pass);
+            let input: Vec<f64> = (first..end)
+                .map(|k| k.checked_sub(pipe).map_or(0.0, |k| drive[k]))
+                .collect();
+            tracer.observe_pipelined(&input, hz(end), pipe, end > began);
+            points.extend(tracer.take_points());
+        }
+        points
+    }
+
+    /// A SWEPT POINT CARRIES THE FREQUENCY ITS SAMPLES WERE MEASURED AT, behind the 1.1 s a
+    /// USB module holds the drive for and behind a few milliseconds, at a slow sweep and
+    /// fast ones, up and down.
+    ///
+    /// RED-MUTATION: label with the commanded frequency (`let f = self.last_run_hz` in
+    /// `record_current`): 1.1 s at 30 oct/min reads 46 % off, and the few milliseconds
+    /// still 2 % (the window's own middle).
+    #[test]
+    fn a_swept_point_is_labeled_with_the_frequency_its_samples_were_measured_at() {
+        let fs = 16_383.495;
+        for (delay_s, pipe) in [(1.1, 18_022usize), (0.004, 66)] {
+            for rate in [4.0, 30.0, 60.0] {
+                for (from_hz, way) in [(100.0, 1.0), (3_000.0, -1.0)] {
+                    let case = format!("{delay_s} s behind, {} oct/min", way * rate);
+                    let points = labeled_sweep(fs, pipe, from_hz, way * rate);
+                    let swept: Vec<_> = points
+                        .iter()
+                        .filter(|p| (p.freq_hz / from_hz).log2().abs() > 0.05)
+                        .collect();
+                    assert!(swept.len() > 50, "{case}: {} points", swept.len());
+                    for p in &swept {
+                        let measured_at = p.amplitude * 100.0;
+                        assert!(
+                            (p.freq_hz / measured_at - 1.0).abs() < 2e-3,
+                            "{case}: a point at {:.2} Hz was measured at {measured_at:.2} Hz",
+                            p.freq_hz
+                        );
+                    }
+                    // In the order the tone passed, the sweep's own way.
+                    assert!(
+                        swept
+                            .windows(2)
+                            .all(|w| (w[1].freq_hz - w[0].freq_hz) * way > 0.0),
+                        "{case}: the points go back on themselves"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The history kept is the pipeline's and one window's, however long the sweep.
+    #[test]
+    fn the_commanded_frequencys_history_stays_bounded() {
+        let (fs, pass, pipe) = (16_383.495, 512usize, 18_022usize);
+        let mut tracer = ProfileTracer::new(1, fs).with_block_frames(pass / 2);
+        let quiet = vec![0.0; pass];
+        let mut hz = 20.0;
+        for _ in 0..5_000 {
+            hz *= 1.0005;
+            tracer.observe_pipelined(&quiet, hz, pipe, true);
+            tracer.take_points();
+        }
+        let passes = (pipe + (MAX_WINDOW_SECONDS * fs) as usize) / pass;
+        assert!(
+            tracer.track.len() <= 2 * passes + 4,
+            "{} knots for {passes} passes",
+            tracer.track.len()
         );
     }
 }

@@ -22,7 +22,9 @@
 	import PageTabs from '../screen/PageTabs.svelte';
 	import type { PlotPanel, ScreenState } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
-	import type { FeasibilityVerdict, RunRecordRef } from '$lib/protocol/types';
+	import ReviewMark from '../screen/ReviewMark.svelte';
+	import { worstMark } from '../screen/identification';
+	import type { FeasibilityVerdict, IdentificationReview, RunRecordRef } from '$lib/protocol/types';
 	import { clock, db, OUTCOME_WORDS, outcomeTone } from '../words';
 
 	interface Props {
@@ -38,6 +40,8 @@
 		verbs?: Snippet;
 		/** What the review hold waits for, while the run holds for review; null otherwise. */
 		review?: string | null;
+		/** What the identification found, for a type whose service reviews it: counted at the hold. */
+		found?: IdentificationReview | null;
 		/** The run state's feasibility: the review hold lists its pre-run checks. */
 		feasibility?: FeasibilityVerdict | null;
 		/** Where a drive over its limit is brought down in this test's setup, in words. */
@@ -70,7 +74,7 @@
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { host, screen, view, prefix, attrs = {}, verbs, review = null, feasibility = null, lower, notes, banner, over = null, cards, bodies, channels = [], empty = () => '', live = false, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
+	let { host, screen, view, prefix, attrs = {}, verbs, review = null, found = null, feasibility = null, lower, notes, banner, over = null, cards, bodies, channels = [], empty = () => '', live = false, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
 
 	const run = $derived(host.run);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
@@ -106,6 +110,7 @@
 					<div class="what">
 						<p class="head"><strong>Holding for Review</strong></p>
 						<p class="msg">{review}</p>
+						{#if found}<p class="msg found" data-testid="review-found"><ReviewMark mark={worstMark(found)} word={false} />{found.summary}. See System ID.</p>{/if}
 						{#if !compact && !proceed.enabled && proceed.reason && proceed.reason !== review}<p class="msg" data-testid="proceed-why">{proceed.reason}</p>{/if}
 						<PreRunChecks {feasibility} {lower} />
 					</div>
@@ -189,6 +194,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-3);
+	}
+
+	/* What the identification found: its mark, then the count in words. */
+	.found {
+		display: flex;
+		align-items: flex-start;
+		gap: 4px;
+		color: var(--text-1);
 	}
 
 	/* A hold or an end: one line, its mark, its words and its button. */

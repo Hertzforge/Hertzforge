@@ -33,6 +33,9 @@
 	import { draftProblem } from './calibrateStore.svelte';
 	import type { CalibrateMode } from '$lib/protocol/calibrate';
 	import SensorCalibrate from './SensorCalibrate.svelte';
+	import CalibrationGraphs from './CalibrationGraphs.svelte';
+	import { recordCsv, recordPage, type CalibrationRecordAnswer } from './calibrateResults';
+	import { printPage, saveFile } from '$lib/viz/saveFile';
 
 	interface Props {
 		app: AppState;
@@ -70,6 +73,28 @@
 	/** The meter as its identity names it: maker and model. */
 	const meterName = (identity: string) => identity.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(' ') || identity;
 	const MODES: CalibrateMode[] = ['calibrate', 'verify', 'quick_check'];
+
+	const shown = $derived(cal.shown);
+	const shownRows = $derived(pointRows(shown?.record.points, shown?.record.kind === 'calibration' ? 'calibrate' : 'verify'));
+	/** What became of the last print or save, where it needs saying. */
+	let said = $state('');
+	async function deliver(what: 'print' | 'page' | 'csv', a: CalibrationRecordAnswer) {
+		said = '';
+		const name = a.record.record_id;
+		try {
+			if (what === 'print') await printPage(name, recordPage(a, true));
+			else if (what === 'page') await saveFile(`${name}.html`, recordPage(a), { name: 'Web page', extensions: ['html'] }, 'Save the Record');
+			else await saveFile(`${name}.csv`, recordCsv(a), { name: 'Comma-separated values', extensions: ['csv'] }, 'Save the Values');
+		} catch (e) {
+			said = `The record was not ${what === 'print' ? 'printed' : 'saved'}: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+	/** The newest run's record opens by itself once it is written. */
+	const written = $derived(ended ? (run?.record?.record_id ?? null) : null);
+	$effect(() => {
+		const id = written;
+		if (id) untrack(() => void cal.show(id));
+	});
 
 	let heading = $state<HTMLElement | null>(null);
 	let ticked = $state<boolean[]>([]);
@@ -236,6 +261,7 @@
 				<section class="aq-panel" aria-labelledby="cal-points-title" data-testid="calibrate-points">
 					<div class="aq-head"><h2 id="cal-points-title">Points</h2><span class="aq-sub" data-testid="calibrate-tally">{tallyWords(count)}</span></div>
 					<p class="aq-small aq-muted" data-testid="calibrate-points-words">{POINTS_WORDS[run.mode]}</p>
+					<CalibrationGraphs points={run.points} />
 					<div class="aq-scroll">
 						<table class="aq-table">
 							<thead><tr><th>Channel</th><th>Quantity</th><th class="num">Nominal</th><th class="num">Tolerance</th><th class="num">As Found</th><th>Result</th><th class="num">As Left</th><th>Result</th></tr></thead>
@@ -254,14 +280,28 @@
 			{/if}
 		{/if}
 
+		{#if shown}
+			<section class="aq-panel" aria-labelledby="cal-shown-title" data-testid="calibrate-shown">
+				<div class="aq-head"><h2 id="cal-shown-title">Results of {shown.record.record_id}</h2><span class="aq-sub">{shown.passed ? 'Passed' : 'Did not pass'}, {shown.record.date}, {tallyWords(tally(shownRows))}</span></div>
+				<div class="aq-actions">
+					<button class="btn sm" data-testid="calibrate-print" onclick={() => deliver('print', shown)}>Print or Save as PDF</button>
+					<button class="btn sm" data-testid="calibrate-save-page" onclick={() => deliver('page', shown)}>Save as Web Page</button>
+					<button class="btn sm" data-testid="calibrate-save-csv" onclick={() => deliver('csv', shown)}>Save as CSV</button>
+					<button class="btn ghost sm" onclick={() => cal.show(null)}>Close Results</button>
+				</div>
+				{#if said}<p class="refusal" role="alert">{said}</p>{/if}
+				<CalibrationGraphs points={shown.record.points} />
+			</section>
+		{/if}
+
 		<section class="aq-panel" aria-labelledby="cal-records-title" data-testid="calibrate-records">
 			<div class="aq-head"><h2 id="cal-records-title">Records</h2><span class="aq-sub">The station's calibration and verification records, newest first.</span></div>
 			{#if cal.records && cal.records.records.length}
 				<table class="aq-table">
-					<thead><tr><th>Record</th><th>Kind</th><th>Date</th><th>Due</th><th>Result</th><th>Operator</th></tr></thead>
+					<thead><tr><th>Record</th><th>Kind</th><th>Date</th><th>Due</th><th>Result</th><th>Operator</th><th><span class="visually-hidden">Results</span></th></tr></thead>
 					<tbody>
 						{#each cal.records.records as r (r.record_id)}
-							<tr><td>{r.record_id}</td><td>{r.kind === 'calibration' ? 'Calibration' : 'Verification'}</td><td>{r.date}</td><td>{r.due_on ?? '-'}</td><td><span aria-hidden="true">{r.passed ? VERDICT_WORDS.pass.mark : VERDICT_WORDS.fail.mark}</span> {r.passed ? 'Passed' : 'Did not pass'}</td><td>{r.operator}</td></tr>
+							<tr><td>{r.record_id}</td><td>{r.kind === 'calibration' ? 'Calibration' : 'Verification'}</td><td>{r.date}</td><td>{r.due_on ?? '-'}</td><td><span aria-hidden="true">{r.passed ? VERDICT_WORDS.pass.mark : VERDICT_WORDS.fail.mark}</span> {r.passed ? 'Passed' : 'Did not pass'}</td><td>{r.operator}</td><td><button class="btn sm" data-testid="calibrate-show" aria-expanded={shown?.record.record_id === r.record_id} disabled={cal.busy !== null} onclick={() => cal.show(shown?.record.record_id === r.record_id ? null : r.record_id)}>{shown?.record.record_id === r.record_id ? 'Close Results' : 'Show Results'}</button></td></tr>
 						{/each}
 					</tbody>
 				</table>

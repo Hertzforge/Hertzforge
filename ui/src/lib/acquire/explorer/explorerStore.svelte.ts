@@ -469,6 +469,8 @@ export class ExplorerStore {
 
 	/** The run's log from the start, after a new run or a reconnection. */
 	async loadLog(runId: string | null): Promise<void> {
+		// each run numbers its entries from 0: the last run's would keep the new one's out
+		if (runId !== this.logRun) this.log = [];
 		this.logRun = runId;
 		if (!runId) {
 			this.log = [];

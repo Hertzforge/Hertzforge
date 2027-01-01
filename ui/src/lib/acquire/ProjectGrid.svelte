@@ -4,13 +4,15 @@
 	 * flags, lists for the choices, a block copied to and pasted from a spreadsheet, and the fill
 	 * handle. Each edit is the analysis service's own operation on the project's table, so the
 	 * table here is the one Analysis shows. Apply sends it to the control service, which judges it
-	 * as it judges any table; its findings are listed under the grid after every edit.
+	 * as it judges any table; its findings are listed under the grid after every edit. The channels
+	 * that drive are on a tab of their own.
 	 */
 	import { inSi } from '$lib/app/state.svelte';
 	import type { OpResult, ProjectChannelTable, TableEdit, TableView, ValidationReport } from '$lib/protocol/types';
 	import TablePane from '$lib/viz/TablePane.svelte';
 	import type { AcquireState } from './store.svelte';
-	import { COLUMN_SETS, shownColumns, type ColumnSet } from './projectGrid';
+	import ChannelTabs, { type ChannelTab } from './ChannelTabs.svelte';
+	import { COLUMN_SETS, rowTabs, shownColumns, shownRows, type ColumnSet } from './projectGrid';
 
 	interface Props {
 		acq: AcquireState;
@@ -30,7 +32,12 @@
 	let checking: ReturnType<typeof setTimeout> | null = null;
 
 	const words = (err: unknown) => (err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err));
-	const view = $derived(whole ? shownColumns(whole, columns) : null);
+	let tab = $state<ChannelTab>('inputs');
+	const tabs = $derived(whole ? rowTabs(whole) : []);
+	/** The table's rows on the tab, by their place in the whole table. */
+	const at = $derived(tabs.flatMap((t, i) => (t === tab ? [i] : [])));
+	const view = $derived(whole ? shownColumns(shownRows(whole, at), columns) : null);
+	const side = (of: ChannelTab) => ({ rows: tabs.filter((t) => t === of).length, errors: 0, warnings: 0 });
 	const applyWhy = $derived(
 		!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to apply a table.' : acq.locked ? 'The table is locked while a run is live.' : report?.errors.length ? 'The control service refuses this table; see below.' : null
 	);
@@ -79,7 +86,7 @@
 	async function onedit(row: number, column: string, value: string): Promise<string | null> {
 		const edit = whole?.edit as TableEdit;
 		try {
-			took(await run(edit.op, { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) }));
+			took(await run(edit.op, { ...edit.params, row: edit.rows ? edit.rows[at[row]] : at[row] + 1, column, value: inSi(edit, column, value) }));
 			edited();
 			return null;
 		} catch (err) {
@@ -155,7 +162,8 @@
 	{#if problem}<p class="said bad" data-testid="project-grid-problem">{problem}</p>{/if}
 	{#if note}<p class="said">{note}</p>{/if}
 	{#if view}
-		<div class="pane">
+		<ChannelTabs {tab} sides={{ inputs: side('inputs'), outputs: side('outputs') }} controls="project-grid-rows" id="project-grid-tab" onchange={(next) => (tab = next)} />
+		<div class="pane" id="project-grid-rows" role="tabpanel" aria-labelledby="project-grid-tab-{tab}">
 			<TablePane {view} showTitle={false} {onedit} {onremove} />
 		</div>
 	{/if}

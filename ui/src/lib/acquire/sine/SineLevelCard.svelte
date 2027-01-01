@@ -11,7 +11,10 @@
 	import type { SineConfig, SineLiveHead, SineState } from '$lib/protocol/sine';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock, db, levelReadout } from '../words';
-	import { errorWords, hz, identificationWords, onLevel, progressOf, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
+	import { errorWords, hz, identificationWords, onLevel, progressOf, sineLevelStatus, sineTripFacts, sweepWords, trackingWords, SINE_TRIP_WORDS } from './sineWords';
+	import AboveSpecTag from '../AboveSpecTag.svelte';
+	import { levelAboveSpec } from '../aboveSpec';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		/** The state with the live frame laid over it. */
@@ -25,10 +28,9 @@
 	}
 	let { status, live, config = null, compact = false, identifyS = null }: Props = $props();
 
-	const st = $derived(sineLevelStatus(status, live, config));
+	const st = $derived(withArming(sineLevelStatus(status, live, config), status?.state));
 
-	// The burst runs for minutes on a wide band (164 s for 10 Hz to 10 kHz at 50 kHz) and the
-	// screen said only "Identifying" all that while (HMI review, 2026-12-12): count it here, by
+	// The identification can run for minutes on a wide band, so its seconds are counted here, by
 	// this window's clock from the moment the phase was seen.
 	const identifying = $derived((status?.phase ?? live?.phase) === 'sysid');
 	let idSince = $state<number | null>(null);
@@ -47,11 +49,11 @@
 		if (!identifying || idSince === null) return null;
 		const gone = Math.max(0, Math.round((now - idSince) / 1000));
 		const total = identifyS && identifyS > 0 ? Math.round(identifyS) : null;
-		return total ? `${gone} s of about ${total} s` : `${gone} s so far`;
+		return total ? `${gone} s so far; the burst lasts about ${total} s` : `${gone} s so far`;
 	});
 	const freq = $derived(live?.frequency_hz ?? status?.frequency_hz ?? null);
 	// once the last sweep is done the direction is that of a sweep that will not run
-	const swept = $derived(status?.state === 'finished' || (status?.sweeps?.of != null && status.sweeps.done >= status.sweeps.of));
+	const swept = $derived(status?.state === 'finished' || status?.returning || (status?.sweeps?.of != null && status.sweeps.done >= status.sweeps.of));
 	const dir = $derived(swept ? null : (live?.direction ?? status?.direction ?? null));
 	const sweep = $derived(sweepWords(status));
 	const unit = $derived(live?.channels.find((c) => c.role === 'control')?.unit ?? 'g');
@@ -60,6 +62,8 @@
 	const shown = $derived(levelReadout(live?.level_db ?? null, live?.commanded_db ?? status?.level_db ?? null, status?.end));
 	const level = $derived(shown.level);
 	const commanded = $derived(shown.commanded);
+	const scale = $derived(status?.spec_scale_db ?? 0);
+	const above = $derived(!shown.ended && commanded !== null && levelAboveSpec(Number(commanded.toFixed(1)), scale));
 	const trip = $derived(status?.end?.trip ?? null);
 	const idWords = $derived(identificationWords(status?.identification ?? null));
 	const law = $derived(status?.law ?? null);
@@ -120,7 +124,10 @@
 			<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">{live?.drive_vpk === null || live?.drive_vpk === undefined ? '-' : `${formatNumber(live.drive_vpk, 4)} V pk`}{#if live?.cola_vpk !== null && live?.cola_vpk !== undefined}<span class="sub">, reference {formatNumber(live.cola_vpk, 3)} V pk</span>{/if}</dd></div>
 		{/if}
 	</dl>
-	{#if err && !shown.ended}<p class="line err {errTone}" data-testid="sine-error-words">{err}</p>{/if}
+	{#if above}<p class="line"><AboveSpecTag testid="sine-level-above" /></p>{/if}
+	{#if scale}<p class="aq-muted aq-small" data-testid="sine-level-scale">Test spec scaled {scale > 0 ? '+' : ''}{Number(scale.toFixed(2))} dB</p>{/if}
+	{#if status?.tracking_set && !compact}<p class="aq-muted aq-small" data-testid="sine-level-tracking">Tracking filter set itself to {trackingWords(status.tracking_set)} to follow the sweep</p>{/if}
+	{#if err && !shown.ended && !status?.returning}<p class="line err {errTone}" data-testid="sine-error-words">{err}</p>{/if}
 
 	{#if progress !== null}
 		<div class="progress" data-testid="sine-progress" data-progress={progress.toFixed(3)}>

@@ -59,6 +59,11 @@ describe('a MIMO TWR plot on every channel', () => {
 		expect(3 * 24).toBeGreaterThan(MAX_SUBSCRIBED);
 	});
 
+	it('asks for the control error once: the service draws its controls in one view', () => {
+		const sent = mtwrSubscription([panel('pl-1', 'control_error'), panel('pl-2', 'control_error', [3])], 2, chans);
+		expect(sent.plots).toEqual([{ id: 'pl-1', quantity: 'control_error' }, { id: 'pl-2', quantity: 'control_error', channel: '3' }]);
+	});
+
 	it("draws each channel's views in one panel, each titled with its channel", () => {
 		const screen = new MtwrViewsState(control, opts, () => 'r1');
 		const v = (title: string) => ({ view: 'spectrum', title }) as unknown as View;

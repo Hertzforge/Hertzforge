@@ -13,6 +13,7 @@
 	import LawPanel from '../law/LawPanel.svelte';
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import Section from '$lib/shell/pane/Section.svelte';
 	import { defaultMixedSetup } from './mixedSetup';
 	import type { MixedStore } from './mixedStore.svelte';
@@ -173,7 +174,7 @@
 			<div class="aq-group">
 				<h3>The Floor's Loop</h3>
 				<div class="aq-fields">
-					<NumberField id="mc-fs" label="Rate asked of the station" unit="Hz" step={1024} min={1} value={d.acquisition.fs_hz} onchange={(v) => (d.acquisition.fs_hz = v ?? NaN)} errors={errs('acquisition.fs_hz')} disabled={locked} testid="mixed-fs" />
+					<SampleRateField id="mc-fs" label="Rate asked of the station" unit="Hz" step={1024} min={1} value={d.acquisition.fs_hz} onchange={(v) => (d.acquisition.fs_hz = v ?? NaN)} errors={errs('acquisition.fs_hz')} disabled={locked} testid="mixed-fs" />
 					<div class="sel">
 						<label for="mc-npts" class="lbl">Lines from an FFT of</label>
 						<select id="mc-npts" class="field" value={d.acquisition.n_pts} disabled={locked} onchange={(e) => (d.acquisition.n_pts = Number(e.currentTarget.value))} aria-invalid={errs('acquisition.n_pts').length > 0} data-testid="mixed-npts">

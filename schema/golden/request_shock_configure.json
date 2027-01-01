@@ -60,7 +60,7 @@
     "compute_s": 0.25
    },
    "identification": {
-    "drive_vrms": 0.05,
+    "level_db": -12,
     "duration_s": 4,
     "nfft": 8192,
     "band_hz": [

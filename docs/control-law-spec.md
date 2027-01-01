@@ -461,7 +461,7 @@ adopted; a built-in law may run at a 2 ms tick, a law file at no less than 8 ms.
 budget of `law_budget` (default 0.25) of the tick, 2.5 ms at 10 ms; a law file's host deadline is
 the same number, checked on each of the host's 1 ms epoch ticks, so a late call is stopped one or
 two epoch ticks past its budget, inside its control tick. The law is not called while the drive
-ramps down. A number parameter the manifest lists as `live` can be changed by the operator during a
+ramps down, nor while a one-direction Sine sweep goes back to its start. A number parameter the manifest lists as `live` can be changed by the operator during a
 run (`adjust`): the controller checks the key and the value's declared range first, and the value
 applies from the next tick.
 

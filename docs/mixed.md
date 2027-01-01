@@ -28,7 +28,8 @@ A run goes through these steps in order:
    feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
    before anything plays at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
+   screen, and says for each limited channel whether its limit will be active at the last level, where
+   and by how much. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
    harmonic of a fixed tone, and each sum, difference and third-order product (`2a - b`) of two
    fixed tones that play together, that lands on one of the floor's controlled lines outside the
    exclusion spans. Distortion there sits on the floor's lines, and where it is over the floor's
@@ -298,6 +299,12 @@ The pages, each drawn from the control service's views:
   taken out, each against the reference (the floor and each narrowband where it is now) with its
   alarm and abort lines, drawn as computed, flat across each line's bin. The lines left out of the
   floor's average are shaded and named for their part.
+  **Control Error**, in **+ Plot** beside **Control**, draws the floor's distance from its reference
+  in dB, flat at 0 with its alarm and abort lines about it, and each tone and narrowband as a short bar
+  at its frequency, at its own error; a part is judged by its own alarm and abort, in its row, not by
+  the floor's lines. Where a limit channel holds the floor or a narrowband down, the limit channel's
+  own distance from its limit is drawn in their place, dash-dot-dot, and the stretch is shaded and
+  labeled **Ch 3 Limit Active**. The Control and Residual plots still show them under the reference.
 - **Parts:** the parts table, and each part's frequency over the last minute.
 - **Tones:** each tone's tracked amplitude against its target and the alarm and abort lines it is
   judged on (widened, for a tone judged against widened tolerances).
@@ -307,7 +314,8 @@ The pages, each drawn from the control service's views:
 - **Identification:** the identified gain with where the tones may trust it, and the coherence.
 - **Law:** the floor law's and each tone law's values on their last calls, and the run in numbers.
 
-**Response** and **Time History** plots can be added from **+ Plot**. A per-part plot shows every
+**Response**, **Time History** and **Spectrogram** plots can be added from **+ Plot**; the last two
+show the control channels, and are described in `docs/explorer.md`. A per-part plot shows every
 part of its kind, or the parts chosen in its options. Pages can be added, renamed and removed, and a
 page opens in a window of its own for another monitor; every window keeps Stop and Abort.
 

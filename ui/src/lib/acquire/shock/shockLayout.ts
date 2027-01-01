@@ -6,14 +6,16 @@
  *
  * The pages until the operator changes them: Pulse (the reference at the level fired with its
  * tolerance band, the measured pulse and the drive played), SRS, Kinematics (velocity and
- * displacement), Identification (|H|, phase and coherence, and the pulse's spectra), Pulses (the
- * pulse table and the run's numbers) and Law (the law's reported values).
+ * displacement), Pulses (the pulse table and the run's numbers), Law (the law's reported values)
+ * and, apart from them, System ID (`SHOCK_SYSID`). A kept layout's Identification page stays where
+ * the operator changed it.
  */
 
 import type { ShockQuantity } from '$lib/protocol/shock';
 import type { PlotType } from '../plots/types';
 import type { PulsePageSet } from '../pulse/pulseLayout';
-import { pulsePlotTypes, type PulseScreenSpec } from '../pulse/pulseScreen';
+import { historyWindow, SPECTROGRAM_WINDOW } from '../plots/window';
+import { pulsePlotTypes, pulseSysid, type PulseScreenSpec } from '../pulse/pulseScreen';
 
 export { MAX_OVERLAY, pulseViewOf, toggleOverlay, withOverlay } from '../pulse/pulseLayout';
 
@@ -46,7 +48,7 @@ export const PAGE_QUANTITIES: Record<ShockPageKind, ShockQuantity[]> = {
 };
 
 /** The quantities drawn as time histories: the only plots that take a point count. */
-export const TIME_QUANTITIES: readonly ShockQuantity[] = ['pulse', 'velocity', 'displacement'];
+export const TIME_QUANTITIES: readonly ShockQuantity[] = ['pulse', 'velocity', 'displacement', 'time'];
 
 /** Classical shock's pages, as the shared run view reads them. */
 export const SHOCK_PAGES: PulsePageSet<ShockPageKind, ShockQuantity> = {
@@ -57,7 +59,11 @@ export const SHOCK_PAGES: PulsePageSet<ShockPageKind, ShockQuantity> = {
 	timeQuantities: TIME_QUANTITIES,
 	rates: SHOCK_RATES,
 	defaultRate: SHOCK_DEFAULT_RATE,
-	maxPages: MAX_SHOCK_PAGES
+	maxPages: MAX_SHOCK_PAGES,
+	defaults: ['pulse', 'srs', 'kinematics', 'pulses', 'law'],
+	channelQuantities: ['time', 'spectrogram'],
+	// System ID draws it, with the samples it is read from
+	former: [{ name: 'Identification', quantities: ['identification'], now: [] }]
 };
 
 /** Classical shock's screen: its plot types, cards and first pages; the pulse table on the Pulses page. */
@@ -70,11 +76,18 @@ export const SHOCK_SCREEN: PulseScreenSpec<ShockPageKind, ShockQuantity> = {
 		['srs', { words: 'SRS', help: "The measured pulse's shock response spectrum against the reference's, with the informational band.", group: 'frequency', families: ['measured', 'reference', 'tolerance'] }],
 		['spectrum', { words: 'Spectra', help: "The reference's and the measured pulse's spectra in the correction band.", group: 'frequency', families: ['measured', 'reference'] }],
 		['identification', { words: 'Identification', help: "The identified system's magnitude and phase, and the coherence with the trusted lines marked.", group: 'frequency', families: ['measured', 'reference', 'tolerance'] }],
+		['frf', { words: 'Frequency Response', help: 'The identified gain from the drive to the control, as the identification plays and after it.', group: 'frequency', families: ['measured'] }],
+		['coherence', { words: 'Coherence', help: "The identification's coherence, with the trusted lines marked and the floor.", group: 'frequency', families: ['measured', 'tolerance'] }],
+		['time', { words: 'Time History', help: "Each input's newest samples, as the station plays.", group: 'time', window: historyWindow(), families: ['measured'] }],
+		['spectrogram', { words: 'Spectrogram', help: "Each input's spectrum over the last seconds, as a scrolling map, a waterfall or a 3D surface.", group: 'frequency', spectrogram: true, window: SPECTROGRAM_WINDOW }],
 		['law', { words: 'Law Values', help: "The control law's reported values on its last call.", group: 'numbers' }],
 		['readings', { words: 'Readings', help: 'The run in numbers.', group: 'numbers' }]
 	],
-	cards: ['run', 'level', 'pulses'],
+	cards: ['run', 'level', 'pulses', 'review'],
 	pageCards: { pulses: ['pulses'] }
 };
 
 export const SHOCK_PLOT_TYPES: PlotType[] = pulsePlotTypes(SHOCK_SCREEN);
+
+/** The System ID page: the identification as it plays, and the review of what it found. */
+export const SHOCK_SYSID = pulseSysid(SHOCK_PLOT_TYPES);

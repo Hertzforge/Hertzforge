@@ -4,10 +4,12 @@
  * catalog's `shock_classical` world (PROTOCOL.md, "Control Laws").
  */
 import type {
+	ChannelSelector,
 	ClockDomain,
 	DataSource,
 	FeasibilityInputs,
 	FeasibilityVerdict,
+	IdentificationReview,
 	ItemReason,
 	LadderMode,
 	LogEntry,
@@ -65,6 +67,32 @@ export interface ShockPulse {
 	fall_frac?: number | null;
 	/** Default rectangular shoulders, 4 times the duration, symmetric. */
 	compensation?: ShockCompensation;
+	/** The pulse run higher or lower than `amplitude_g`, which stays as entered. */
+	scale?: ShockSpecScale | null;
+}
+
+/** The whole spec scaled: times `value` on its peak g, or `value` dB. */
+export interface ShockSpecScale {
+	by: 'peak_g' | 'db';
+	value: number;
+}
+
+/** The scale as applied: its size in dB, and the spec's peak before and after it. */
+export interface ShockAppliedScale extends ShockSpecScale {
+	db: number;
+	spec_peak_g: number;
+	peak_g: number;
+	message: string;
+}
+
+/** How far a run goes over the test spec: `db` over it at its highest level, and both peaks. */
+export interface ShockAboveSpec {
+	db: number;
+	spec_peak_g: number;
+	peak_g: number;
+	message: string;
+	/** What may have been meant ("Did you mean -3 dB?"), where a minus sign may be missing. */
+	question?: string;
 }
 
 export type ShockStandardName = 'mil_std_810_516' | 'iec_60068_2_27';
@@ -103,7 +131,10 @@ export interface ShockSpacing {
 }
 
 export interface ShockIdentification {
-	drive_vrms?: number;
+	/** The response's largest peak against the pulse's, dB. Default -12. */
+	level_db?: number;
+	/** A drive played whatever the pulse; `level_db` wins over it. */
+	drive_vrms?: number | null;
 	duration_s?: number;
 	nfft?: number;
 	band_hz?: [number, number];
@@ -182,6 +213,7 @@ export interface ShockConfigureParams {
 export type ShockItemReason =
 	| ItemReason
 	| 'pulses_length_mismatch'
+	| 'pulse_outside_band'
 	| 'record_too_long'
 	| 'spacing_below_floor'
 	| 'monitor_not_measured'
@@ -222,6 +254,10 @@ export interface ShockDerived {
 	/** One law call's time budget, seconds. */
 	call_budget_s: number;
 	feasibility: FeasibilityVerdict;
+	/** Present when the spec is scaled; the other values are then of the scaled pulse. */
+	scale?: ShockAppliedScale;
+	/** Present when the run goes above the test spec; it is then confirmed before it arms. */
+	above_spec?: ShockAboveSpec;
 }
 
 export interface ShockConfigureResult {
@@ -262,6 +298,8 @@ export interface ShockPreviewResult {
 export interface ShockArmParams {
 	/** The operator's acknowledgement to arm past a feasibility exceedance; logged verbatim. */
 	override_ack?: string;
+	/** A person confirmed that the run goes above its test spec. */
+	above_spec_confirmed?: boolean;
 }
 
 export type ShockLevelParams = { delta_db: number } | { rung: number };
@@ -419,6 +457,8 @@ export interface ShockState {
 	clock: ClockDomain | null;
 	mode: LadderMode | null;
 	levels_db: number[] | null;
+	/** The scale on the test spec, dB, which every level runs from; null without one. */
+	spec_scale_db?: number | null;
 	/** The commanded level; null when nothing is scheduled. */
 	level_db: number | null;
 	rung: number | null;
@@ -433,6 +473,8 @@ export interface ShockState {
 	law: ShockLawRef | null;
 	feasibility: FeasibilityVerdict | null;
 	end: ShockEnd | null;
+	/** What the identification predicts of every input, once it is done. */
+	review?: IdentificationReview;
 	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
 	record?: RunRecordRef;
 }
@@ -476,6 +518,10 @@ export type ShockQuantity =
 	| 'srs'
 	| 'spectrum'
 	| 'identification'
+	| 'frf'
+	| 'coherence'
+	| 'time'
+	| 'spectrogram'
 	| 'law'
 	| 'readings'
 	| 'pulses';
@@ -484,6 +530,9 @@ export interface ShockSubscribePlot {
 	id: string;
 	quantity: ShockQuantity;
 	points?: number;
+	/** `time` and `spectrogram` only: the inputs shown, and the newest seconds of them. */
+	channels?: ChannelSelector;
+	window_s?: number;
 }
 
 export type ShockSubscribeParams = { rate_hz?: number; plots: ShockSubscribePlot[] } | { default: true };
@@ -521,6 +570,8 @@ export interface ShockPulseEvent {
 export interface ShockDataPlot {
 	id: string;
 	quantity: ShockQuantity;
+	/** The inputs a `time` plot or a `spectrogram` shows, one view to each. */
+	channels?: number[];
 	views: View[];
 }
 

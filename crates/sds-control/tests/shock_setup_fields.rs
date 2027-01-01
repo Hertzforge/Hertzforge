@@ -239,10 +239,10 @@ fn every_wire_field_reaches_the_controllers_configuration() {
             json!(0.4),
         ),
         (
-            "identification.drive_vrms",
-            json!(0.07),
-            |k| json!(c(k).sysid.drive_rms),
-            json!(0.07),
+            "identification.level_db",
+            json!(-18),
+            |k| json!(c(k).sysid_level_db),
+            json!(-18.0),
         ),
         (
             "identification.duration_s",
@@ -469,6 +469,55 @@ fn meta(k: &ClassicalTestConfig, key: &str) -> Option<String> {
         .map(|m| m.value.clone())
 }
 
+/// A 20 ms pulse identified from 5 Hz in 8192-sample blocks fails every pulse (the
+/// simulator measures a velocity change of 0.84): the setup says so first, and the
+/// settings it names clear it. The usual 11 ms pulse has nothing to say.
+#[test]
+fn a_pulse_the_band_cannot_hold_is_said_before_the_run() {
+    let codes = |c: &Value| {
+        let t = table();
+        let (r, d) = config::parse(c).unwrap().check(&CheckContext {
+            table: &t,
+            law: &law,
+            timeout_s: 30.0,
+        });
+        assert!(d.is_some(), "{:?}", r.errors);
+        r.warnings
+    };
+    let mut c = golden_config();
+    assert!(codes(&c).iter().all(|w| w.reason != "pulse_outside_band"));
+    c["pulse"]["duration_ms"] = json!(20);
+    c["control"]["band_hz"] = json!([5, 5000]);
+    let said = codes(&c);
+    let w = said
+        .iter()
+        .find(|w| w.reason == "pulse_outside_band")
+        .expect("warned");
+    assert!(
+        w.message.contains("Identify and control from 2 Hz"),
+        "{}",
+        w.message
+    );
+    c["identification"]["nfft"] = json!(32768);
+    c["identification"]["band_hz"] = json!([2, 5000]);
+    c["control"]["band_hz"] = json!([2, 5000]);
+    assert!(codes(&c).iter().all(|w| w.reason != "pulse_outside_band"));
+}
+
+/// A setup saved while the identification had a drive of its own opens and plays that
+/// drive; one that names neither is played against the pulse.
+#[test]
+fn a_saved_identification_drive_is_kept_and_a_new_one_is_against_the_pulse() {
+    let mut c = golden_config();
+    c["identification"] = json!({"drive_vrms": 0.07});
+    let w = config::parse(&c).unwrap();
+    assert_eq!(w.control().sysid.drive_rms, 0.07);
+    assert_eq!(w.control().sysid_level_db, None);
+    c["identification"] = json!({});
+    let w = config::parse(&c).unwrap();
+    assert_eq!(w.control().sysid_level_db, Some(-12.0));
+}
+
 /// One way to record: a configuration that still asks for the module's own
 /// capture is refused at the field, and the controller's capture never starts,
 /// whatever the configuration. Red if `capture` were taken again, or if the
@@ -667,10 +716,10 @@ fn each_content_error_is_refused_by_name_at_its_field() {
             "spacing.cooling_s",
         ),
         (
-            "identification.drive_vrms",
-            json!(0.6),
+            "identification.level_db",
+            json!(3),
             "out_of_range",
-            "identification.drive_vrms",
+            "identification.level_db",
         ),
         (
             "identification.nfft",
@@ -781,10 +830,10 @@ fn each_content_error_is_refused_by_name_at_its_field() {
             "limits.monitors[0].channel",
         ),
         (
-            // The judge measures the control row only: a monitor elsewhere would
-            // never be checked.
+            // Only the control row is predicted before a pulse: a predictive monitor
+            // elsewhere would never be checked.
             "limits.monitors",
-            json!([{"channel": 2, "unit": "A", "peak_ceiling": 40, "kind": "between_pulse"}]),
+            json!([{"channel": 2, "unit": "A", "peak_ceiling": 40, "kind": "predictive"}]),
             "monitor_not_measured",
             "limits.monitors[0].channel",
         ),

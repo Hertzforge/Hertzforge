@@ -75,7 +75,7 @@ pub use block::{
 };
 pub use capture::{BlockMeta, CaptureError, CaptureSink, VecCaptureSink};
 pub use health::{HealthBudget, HealthStatus, SchedulingHealth};
-pub use limits::{ChannelIntegrator, ChannelLimiter};
+pub use limits::{tone_correction, ChannelIntegrator, ChannelLimiter};
 pub use output::{DeliveryOutcome, OutputDelivery, UnderrunAbort};
 pub use scheduler::{
     Engine, EngineConfig, EngineConfigError, EngineHealth, ProcessStep, RunReport, SilentDrive,

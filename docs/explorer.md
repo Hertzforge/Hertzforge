@@ -55,8 +55,9 @@ run's: they are checked on every input sample, and a row past one aborts the run
   rate asked. If the station programs a lower rate, the band is narrowed under 0.45 times that rate
   at start, and the run's log says so.
 - **Start at:** where the tone stands at start, inside the band.
-- **Rate asked of the station:** the usual is 8192 Hz. A station may program a nearby rate; the run
-  adopts it, derives every number from it and shows both.
+- **Rate asked of the station:** chosen from the rates the selected station is offered at; the usual
+  is 8192 Hz. A rate that a saved setup holds and the list does not is kept, marked "as set up". A
+  station may program a nearby rate; the run adopts it, derives every number from it and shows both.
 - **Drive ceiling:** volts peak at the drive output. There is no default: give the value for your
   amplifier's input. It is at most 10 V and at most the drive row's range. Every level is clamped to
   it, and a generated sample over it aborts the run.
@@ -90,10 +91,32 @@ other unit is refused.
   takes the drive to 0.1% of the drive ceiling, and each further step goes on from there; a step
   down from there takes it back to 0 V.
 
-**A limit on a rising level is passed by the slew times the queue.** When the input first shows a
-limit passed, the drive already written ahead of it (the pipeline, about 83 ms at 12,800 Hz on the
-NI station) is still on its way. At 6 dB/s that is about 0.5 dB past the limit; at 30 dB/s, about
-2.5 dB. Raise the level slowly near a limit, or set the limit lower by that much.
+**A limit on a rising level is passed by a little before the abort takes effect.** The drive goes on
+rising from the moment the response passes the limit until the output stops. An abort does not wait
+for the drive already written ahead: the station discards it. So the time is much shorter than the
+pipeline. On an NI station at 12,800 Hz, where the pipeline is 1,063 frames (83 ms), the output ran on
+for 473 to 513 frames (37 to 40 ms). At 6 dB/s that is about 0.2 dB past the limit; at 30 dB/s, about
+1.2 dB. A DT9837A holds up to about 1.1 s of drive, and an abort mutes its output instead of playing
+that out: the output is at 0 V within 8 ms of the abort at 12,800 Hz and within 3 ms at 51,200 Hz.
+Reading the input and deciding come before that. Raise the level slowly near a limit, or set the limit
+lower by that much.
+
+**At high frequencies the output is a little lower than the level asked.** The drive in volts is what
+the service writes. Between the samples and the connector the station's own output lowers the top of
+the band, and the service does not correct for it:
+
+| Output | 1 kHz | 2 kHz | 5 kHz |
+|---|---|---|---|
+| DT9837A, at any rate (its 10 kHz output filter) | none | 0.1% low | 3% low |
+| NI 9263 at 25,600 Hz | 0.3% low | 1.0% low | 6% low |
+| NI 9263 at 12,800 Hz | 1.0% low | 4% low | 23% low |
+| NI 9263 at 8,533 Hz | 2.2% low | 9% low | above the band |
+
+The NI 9263 holds each sample until the next, so the loss depends on the tone's frequency over the
+sample rate: a higher rate makes it smaller. The DT9837A's converter smooths between samples and has no
+such loss. Its own filter is what remains: the output of one card measured 0.15% low at 2 kHz, 3.6% at
+5 kHz and 31% at 10 kHz. The response on the survey line is measured at the input, so it is right for
+the drive that reached the shaker; only the drive's own reading is high by these amounts.
 
 ## The Frequency
 
@@ -108,11 +131,14 @@ NI station) is still on its way. At 6 dB/s that is about 0.5 dB past the limit; 
 ## Running the Test
 
 **Start** answers once the tone runs at 0 V. The level card says "Quiet: the tone is at 0 V".
+With IEPE sensors the station first checks their cables and lets the sensors settle, which can take
+half a minute. The level card says which of the two it is doing and for how long, and nothing drives.
 
 The **steering panel**, beside the run's pages, steers the tone:
 
-- **Frequency:** steps down and up by the fine and coarse steps, and **Go to** a frequency.
-- **Level:** steps down and up in dB, **Set** a level in volts peak, and **To 0 V**.
+- **Frequency:** a left arrow steps it down and a right arrow up; one arrow is the fine step and a
+  double arrow the coarse one, with the size of the step over each. **Go to** goes to a frequency.
+- **Level:** down and up arrows step it in dB the same way, one for fine and two for coarse. **Set** a level in volts peak, and **To 0 V**.
 - **Sweep:** **Down** or **Up** at the rate given, from where the tone stands toward that edge of the
   band. At the edge the tone parks and holds; a sweep never turns by itself. **Hold** ends the sweep
   and the tone holds where it is.
@@ -133,8 +159,8 @@ The **level card** says what the tone is doing: "Quiet: the tone is at 0 V", "Ri
 "Holding 251.3 Hz at 0.200 V pk", "Sweeping up at 4 oct/min", "Parked at the top of the band,
 2000 Hz", "Stopping: the drive is ramping down". Under it are the frequency and its target, the
 frequency measured on the control channel, the drive against its target and the ceiling, the control
-channel's rms, its velocity and displacement (peak over the last analysis pass, marked while the
-integrators settle), the station time, and the survey's highest point.
+channel's rms, the tone's displacement (inches peak to peak) and velocity (in/s peak) on the control
+channel, the station time, and the survey's highest point.
 
 The **measured frequency** is a cross-check of the tone the service commands, read from the control
 channel over half a second: the time between its first and last rising zero crossings, each placed
@@ -159,6 +185,14 @@ it cannot show a station running at another rate; a meter on the drive can.
   reads there is not the response. The end names the channel, the reading and the range's 98 %.
 - **Motion limit:** a slower reading of the control row's derived velocity and displacement, once
   they have settled, past the row's limit ends the run with the controlled stop.
+- **At low frequency the velocity and displacement limits act at the values set.** Both read a motion
+  integrated from the acceleration through a 5 Hz high-pass, which alone would read half the
+  displacement at 5 Hz and 80% of it at 10 Hz. Explorer knows the tone that has reached the inputs
+  and corrects for the filter at its frequency, so a 5 Hz dwell stops at the displacement entered:
+  peak, in mil, half the peak to peak the screen shows. What is not at the tone is corrected by the
+  same factor, so low-frequency motion beside a tone under about 5 Hz reads high, never low.
+  For about a cycle after a jump down the limits can read high: up to 17% in displacement for a jump
+  to 5 Hz, and more for one to 10 or 20 Hz, where the displacement is smaller.
 - **Faults:** an underrun, a stalled input, a lost device, a scheduling fault or a failure of the
   service's own loop end the run at once. A stall of the service's loop shows on the run view, with
   Abort open.
@@ -183,18 +217,47 @@ resonance is found: sweep or step across a band and look for the peak.
   jump, removes every older point inside it, so a second pass over a band shows the second pass.
 - Points are joined by straight lines in log frequency; a jump leaves a straight line across the span
   it skipped.
-- A swept point is recorded against the frequency the tone had a pipeline earlier. At 30 oct/min that
-  is about 0.04 octave, which matters only where the response changes fast with frequency.
+- A swept point is recorded at the frequency the tone had when its samples were measured, not at the
+  one being sent out, so the delay between output and input does not move a resonance. On a station
+  that holds a second of drive, such as a DT9837A, the newest point therefore trails the line at the
+  tone's frequency: at 30 oct/min and 1.1 s, by about half an octave. When a sweep parks, the last
+  points arrive after the same delay.
+- A sharp resonance still peaks a little late in a fast sweep, in the direction of the sweep, because
+  the structure needs time to respond. Sweep it both ways, or slowly, to place it.
 
 **Why a finer FFT gives a finer line.** Two points closer together than half the display's line
 spacing (the rate over the FFT size) count as one visit. At 12,800 Hz an FFT of 4096 gives 3.125 Hz
 lines and keeps points at least 1.56 Hz apart; 16384 keeps them 0.39 Hz apart, for a sharp resonance.
 A larger FFT also makes each display spectrum take longer to fill.
 
+**In displacement or velocity.** **Show** under the survey plot (or **Units** in the plot's options)
+draws it as displacement, in inches peak to peak, or velocity, in in/s peak, in place of
+acceleration. Each point is worked out from the tone's level and its frequency, as a sine's is, so
+nothing is filtered and a 5 Hz dwell reads its whole travel. The highest point named under the plot is
+then the highest displacement or velocity. It needs the control channel in g. The run's record keeps
+the survey in the channel's own unit.
+
 The other pages: **Spectra** (every acquired channel's latest display spectrum), **Time** (the
 control channel's most recent samples, on the station's clock) and **Readings** (the run in numbers).
 Pages can be added, renamed and opened in a window of their own for another monitor; that window
 shows the run and keeps Stop and Abort, and the steering stays on the main screen.
+
+**How much time a plot shows.** **Show Last** in a time history's options is the seconds it shows,
+from a few milliseconds to a minute, or any time typed after **Other**. A long window is drawn as
+the highest and lowest sample of each short interval, so no peak is lost at any sample rate.
+
+**Spectrogram.** The **Spectrogram** plot shows each input's spectrum over the last 10 seconds to 10
+minutes, the newest at the bottom or in front. **Draw As** in its options draws it as a **Scrolling
+Map**, its color the level; a **Waterfall**, one trace a spectrum; or in **3D**, a surface that a
+drag turns, a drag with Shift moves and the wheel zooms, with **Reset View** to go back. Pointing at
+any of them reads the frequency, the time and the level there. **Channels** set to **Chosen** shows
+the inputs picked, each in a pane of its own. The same plot is in Random, Sine and Mixed Mode.
+
+**Placing plots.** **+ Plot** adds one to the page: under the plots there, up to three in a column, then
+in a second column. Drag a plot by its title to move it, and by its lower right corner to resize it.
+**Arrange Evenly** makes them equal again, and the page's menu stacks them in one column or sets them
+side by side. **Drag and Resize Steps** there is how finely a dragged plot lines up: in sixths,
+twelfths or twenty-fourths of the page.
 
 ## What the Run Records
 

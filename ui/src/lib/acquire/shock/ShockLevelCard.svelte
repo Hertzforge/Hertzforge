@@ -6,12 +6,15 @@
 	 * once the run ends, how and why. Every number is the service's; shape and word carry each state,
 	 * color only follows.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
+	import { levelAboveSpec } from '../aboveSpec';
 	import { readOut } from '../entryUnits.svelte';
 	import type { ShockState } from '$lib/protocol/shock';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
 	import { lastPulseWords, nextPulseWords, pulseNumber, pulseWords, shockLevelStatus, shockTripFacts, SHOCK_TRIP_WORDS, verdictWord } from './shockWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		status: ShockState | null;
@@ -21,7 +24,9 @@
 	}
 	let { status, planned, compact = false }: Props = $props();
 
-	const st = $derived(shockLevelStatus(status));
+	const st = $derived(withArming(shockLevelStatus(status), status?.state));
+	const now = $derived(status?.level_db ?? null);
+	const scale = $derived(status?.spec_scale_db ?? 0);
 	const continuing = $derived(status?.state === 'running');
 	const coming = $derived(status ? pulseWords(status, planned) : null);
 	const next = $derived(status ? nextPulseWords(status) : null);
@@ -59,6 +64,8 @@
 		{#if status?.mode}<span class="mode">{status.mode === 'auto' ? 'Automatic' : 'Manual'}</span>{/if}
 	</div>
 
+	{#if now !== null && levelAboveSpec(Number(now.toFixed(3)), scale)}<p class="over" data-testid="shock-level-above">{db(now)} <AboveSpecTag /></p>{/if}
+	{#if scale}<p class="next" data-testid="shock-level-scale">Test spec scaled {scale > 0 ? '+' : ''}{Number(scale.toFixed(2))} dB</p>{/if}
 	{#if coming}<p class="coming" data-testid="shock-pulse-words">{coming}</p>{/if}
 	{#if next}<p class="next" data-testid="shock-next-pulse">{next}</p>{/if}
 
@@ -142,6 +149,15 @@
 
 	.words {
 		flex: 1;
+	}
+
+	.over {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
 	}
 
 	.mode {

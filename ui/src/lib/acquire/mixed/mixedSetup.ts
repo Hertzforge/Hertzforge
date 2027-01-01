@@ -29,6 +29,7 @@ import type { SineDirection, SineDwellFor } from '$lib/protocol/sine';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultControl, defaultRecord, followTitle, newBreakpoint, shakerRecord, type BreakpointDraft, type ControlDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { newRow, profileDraftOf, profileOf, type SineProfileDraft } from '../sine/sineSetup';
+import { defaultLevelRows } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -227,11 +228,7 @@ export function defaultMixedSetup(): MixedDraft {
 		acquisition: { fs_hz: 8192, n_pts: 16384, n_avg: 4, tick_ms: 10 },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, dwell_s: 30 },
-				{ db: -6, dwell_s: 30 },
-				{ db: 0, dwell_s: 0 }
-			],
+			levels: defaultLevelRows(30),
 			full_level_s: 300
 		},
 		control: { ...defaultControl(), part_ramp_s: 3, floor_settle_s: 30, trust_coherence: 0.5, trust_h_floor_frac: 0.05, tracking_hz: 0.5 },

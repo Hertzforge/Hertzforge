@@ -927,6 +927,10 @@ impl HinvConfig {
     }
 }
 
+/// The most of the level servo's downward trim a level change carries, as a drive scale
+/// (-6 dB). A larger one is no error of the identified gain: the reading is not the drive's.
+const CARRIED_TRIM_MIN: f64 = 0.5;
+
 /// SISO H-inverse random control law. The one law shipped now.
 ///
 /// # Structure (the demo trim, hardened)
@@ -941,8 +945,10 @@ impl HinvConfig {
 ///   holds the in-band RMS on target - velocity-form dB PI, rate-clamped, with the
 ///   fault-hold on a dead measurement and an absolute drive ceiling. It owns the
 ///   overall level; the level command is surfaced in [`LoopOutputs::level_cmd_db`].
-///   The servo integrates the REALIZED in-band RMS the caller measured (the
-///   post-notch RMS, so it cannot wind up against a notch).
+///   It judges the lines the shape loop steers against those lines' own target,
+///   and leaves out the ones a limit holds down and the untrusted ones: a limit
+///   only ever lowers the overall RMS, and the other lines are never raised over
+///   their target to make up for it.
 /// - **Shape** ([`Self::iterate`]): the mean-preserving per-bin trim, EXCLUDING
 ///   notched bins and untrusted bins from the
 ///   renormalization set, with every step clamped to `max_correction_db_per_iter`
@@ -1134,7 +1140,7 @@ impl HinvLaw {
     /// (the servo has no public re-target, so a fresh servo seeded to the new rung is
     /// the additive way to move the target without a DSP-crate signature change), then
     /// applies `feedforward_scale` so the drive starts AT the rung and the servo only
-    /// trims residual plant-estimate error. The per-bin shape (the H-inverse
+    /// trims residual plant-estimate error. A trim downward is carried to the new rung. The per-bin shape (the H-inverse
     /// feedforward) is preserved - only the overall level target moves.
     fn retarget_servo(&mut self, target_rms: f64, feedforward_scale: f64) {
         if target_rms <= 0.0 || target_rms.is_nan() {
@@ -1146,7 +1152,13 @@ impl HinvLaw {
             .with_drive_ceiling(self.cfg.servo_drive_ceiling)
             .with_fault_fraction(self.cfg.servo_fault_fraction);
         if feedforward_scale > 0.0 {
-            servo.set_feedforward_scale(feedforward_scale);
+            // What the servo took off the drive at the old level stays off: the article
+            // answers louder than its identification said, and starting again from the
+            // identification would put the response over the new level by that much at every
+            // step. What it added does not carry. A drive held at its ceiling or by a
+            // response limit winds the servo up, and that must not reach the next level.
+            let trim = self.servo.drive_scale() / self.level_scale;
+            servo.set_feedforward_scale(feedforward_scale * trim.clamp(CARRIED_TRIM_MIN, 1.0));
             self.level_scale = feedforward_scale;
         }
         self.servo = servo;
@@ -1490,10 +1502,7 @@ impl ControlLaw for HinvLaw {
         let untrusted = self.untrusted_mask(inputs);
 
         // Realized in-band RMS over the TRUSTED bins from the (post-notch)
-        // measured PSD. Notched bins stay in the RMS because their
-        // post-notch drive is real and realized; only UNTRUSTED bins are dropped.
-        // If every in-band bin is untrusted (a globally dead measurement), fall back
-        // to the whole-band RMS so the servo's own fault-hold can latch.
+        // measured PSD, for the diagnostics: notched bins are in it.
         let inband_rms_g = self.trusted_inband_rms(inputs, &untrusted);
         let inband_err_db = self.inband_err_db(inputs);
 
@@ -1501,7 +1510,9 @@ impl ControlLaw for HinvLaw {
         // Use a unit dt so the rate clamp acts per-loop, matching hertzforge-demo's
         // per-window clamp.
         let dt = 1.0;
-        self.servo.update(inband_rms_g, dt);
+        if let Some(reading) = self.level_reading(inputs, &untrusted) {
+            self.servo.update(reading, dt);
+        }
         let servo_faulted = self.servo.faulted();
 
         // A trusted line handed a new gain is seeded again from it.
@@ -1541,11 +1552,37 @@ impl ControlLaw for HinvLaw {
 }
 
 impl HinvLaw {
-    /// The realized in-band RMS (g) over the TRUSTED bins of the measured PSD
-    /// (untrusted measurements do not drive the level servo). Notched
+    /// What the level servo is given: its target times the RMS ratio of the measurement
+    /// to the scheduled target over the lines this loop steers, the trusted ones no limit
+    /// holds down. The power a limit takes off is missing from both sides, so it does not
+    /// come back on the other lines. A dead measurement still reads zero, and the
+    /// servo's fault-hold latches.
+    ///
+    /// `None` when a limit holds every trusted line: nothing says where the level should
+    /// go, and it stays. With no trusted line at all it is the whole band's RMS, for the
+    /// fault-hold.
+    fn level_reading(&self, inputs: &LoopInputs, untrusted: &[bool]) -> Option<f64> {
+        let (lo, hi) = self.band;
+        let hi = hi.min(inputs.measured_psd.len());
+        let steered = |k: &usize| !untrusted[*k] && !inputs.is_notched(*k);
+        let count = (lo..hi).filter(steered).count();
+        if count == hi.saturating_sub(lo) || (lo..hi).all(|k| untrusted[k]) {
+            return Some(Self::inband_rms(
+                inputs.measured_psd,
+                self.band,
+                inputs.df_hz,
+            ));
+        }
+        let (measured, target) = (lo..hi).filter(steered).fold((0.0, 0.0), |(m, t), k| {
+            (m + inputs.measured_psd[k], t + self.target[k])
+        });
+        let target = target * self.level_scale * self.level_scale;
+        (target > 0.0).then(|| self.target_inband_rms * (measured / target).max(0.0).sqrt())
+    }
+
+    /// The realized in-band RMS (g) over the TRUSTED bins of the measured PSD. Notched
     /// bins stay in the sum (their post-notch drive is realized). If every in-band
-    /// bin is untrusted, fall back to the whole-band RMS so the servo's own
-    /// dead-measurement fault-hold can latch instead of silently reading zero.
+    /// bin is untrusted, the whole-band RMS.
     fn trusted_inband_rms(&self, inputs: &LoopInputs, untrusted: &[bool]) -> f64 {
         let (lo, hi) = self.band;
         let hi = hi.min(inputs.measured_psd.len());

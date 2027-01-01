@@ -259,6 +259,8 @@ DATA_CH2 = [0.051, 0.062, 0.0705, 0.048]
 DATA_LIMIT_LINES = [106.25, 112.5]
 DATA_LIMIT_EDGES = [103.125, 109.375, 115.625]
 DATA_LIMIT = [0.06, 0.06]
+#: The identified response to the drive, g/V
+DATA_FRF = [13.7, 12.6, 11.5, 11.8]
 #: The last loop's samples of channel 1 at 8192 Hz (every value exact in binary)
 DATA_TIME_X = [0.0, 0.0001220703125, 0.000244140625, 0.0003662109375]
 DATA_TIME_Y = [0.5, -1.25, 2.0, -0.75]
@@ -301,6 +303,10 @@ def _random_data_build() -> tuple[dict, dict]:
             'x': {'label': 'Time', 'unit': 's', 'scale': 'linear'},
             'y': {'label': 'Amplitude', 'unit': 'g', 'scale': 'linear'},
             'series': [_series(arrays, 'Channel 1', 'measured', DATA_TIME_X, DATA_TIME_Y)]}
+    frf = {'view': 'spectrum', 'title': 'Drive to control', 'x': freq,
+           'y': {'label': 'Magnitude', 'unit': 'g/V', 'scale': 'log'},
+           'series': [_series(arrays, 'Control', 'measured', LIVE_LINES, DATA_FRF)],
+           'link': 'frequency'}
     message = {
         'type': 'event', 'topic': 'random.data', 'seq': 319,
         'data': {
@@ -322,6 +328,7 @@ def _random_data_build() -> tuple[dict, dict]:
                 {'id': 'ctl', 'quantity': 'control', 'channels': None, 'views': [control]},
                 {'id': 'lim', 'quantity': 'response', 'channels': [1, 2], 'views': [ch1, ch2]},
                 {'id': 't1', 'quantity': 'time', 'channels': [1], 'views': [time]},
+                {'id': 'frf', 'quantity': 'frf', 'channels': None, 'views': [frf]},
             ],
         },
     }
@@ -391,6 +398,30 @@ CONFIGURED_STATE = {
     'remaining_at_level_s': None, 'alarm': False, 'feasibility': None, 'end': None,
 }
 
+#: The identification's review of four channels, as the Rust golden test builds it
+REVIEW = {
+    'level_db': 0,
+    'summary': '4 channels: 1 dead, 1 predicted to alarm, 1 limiting, 1 with nothing wrong',
+    'counts': {'dead': 1, 'abort': 0, 'alarm': 1, 'check': 0, 'limiting': 1, 'ok': 0, 'plain': 1},
+    'drive': {'rms_v': 0.4123, 'ceiling_v': 2.5, 'mark': 'plain', 'flags': []},
+    'controls': [1, 2],
+    'rows': [
+        {'channel': 1, 'description': 'Control', 'control': True, 'limited': False, 'unit': 'g',
+         'snr_db': 31.3, 'rms': 6.021, 'peak': 31.2, 'mark': 'alarm',
+         'flags': ['3 of 317 lines predicted outside the alarm band, worst +3.4 dB at 512 Hz']},
+        {'channel': 2, 'description': 'Fixture corner', 'control': False, 'limited': True,
+         'unit': 'g', 'snr_db': 28, 'rms': 7.35, 'peak': 38.1, 'mark': 'limiting',
+         'flags': ['Limit will be active from 480 to 524 Hz: it holds the drive down on 12 lines, by up to 2.1 dB']},
+        {'channel': 3, 'description': 'Lid', 'control': False, 'limited': False, 'unit': 'g',
+         'snr_db': None, 'rms': None, 'peak': None, 'mark': 'dead',
+         'flags': ['No response to the drive. Check the gauge and its cable']},
+        {'channel': 4, 'description': 'Base', 'control': False, 'limited': False, 'unit': 'g',
+         'snr_db': 30.5, 'rms': 5.9, 'peak': 30.6, 'mark': 'plain', 'flags': []},
+    ],
+    'basis': 'Predicted from this identification, taking the article to respond in proportion to '
+             'the drive.',
+}
+
 ABORTED_STATE = {
     'run_id': 'r-0007', 'state': 'finished', 'phase': 'aborted',
     'title': 'Qualification Random', 'source': 'HARDWARE',
@@ -412,6 +443,7 @@ ABORTED_STATE = {
             'at_s': 131.2, 'level_db': 0,
             'trip': {'kind': 'envelope', 'abort_lines': 14, 'worst_db': 7.2,
                      'at_level_db': 0, 'at_loop': 212}},
+    'review': REVIEW,
     'record': {'folder': '/home/operator/Hertzforge_Data/20261101-142233_random_r-0007',
                'streams': 'on', 'problem': None},
 }
@@ -448,8 +480,8 @@ TEXT_GOLDENS = {
     'response_random_subscribe': {
         'type': 'response', 'id': 21,
         'result': {'default': False, 'rate_hz': 5, 'plots': SUBSCRIBE_PLOTS,
-                   'quantities': ['control', 'drive', 'response', 'time', 'coherence',
-                                  'readings']},
+                   'quantities': ['control', 'control_error', 'drive', 'response', 'time', 'spectrogram',
+                                  'frf', 'coherence', 'readings']},
     },
     'request_random_configure': {
         'type': 'request', 'id': 21, 'method': 'random.configure',
@@ -519,7 +551,9 @@ TEXT_GOLDENS = {
             ],
             'selected': {'kind': 'ni', 'devices': ['cDAQ1Mod1', 'cDAQ1Mod2'],
                          'class': 'ni_real', 'source': 'HARDWARE', 'inputs': 4, 'outputs': 4,
-                         'timing_family': 'cDAQ1'},
+                         'timing_family': 'cDAQ1',
+                         'sample_rates_hz': [2048, 2560, 3200, 51200 / 12, 5120, 6400, 51200 / 6,
+                                             10240, 12800, 51200 / 3, 25600, 51200]},
         },
     },
     'response_channels_get': {
@@ -548,6 +582,10 @@ TEXT_GOLDENS = {
                  'controller': {'name': 'Shell on bench-pc', 'present': False},
                  'orphan_s': 21.5},
     },
+    'event_station_arming': {
+        'type': 'event', 'topic': 'station.arming', 'seq': 8,
+        'data': {'active': True, 'step': 'settling', 'elapsed_s': 12.5},
+    },
     'event_random_log': {
         'type': 'event', 'topic': 'random.log', 'seq': 413,
         'data': {'run_id': 'r-0007', 'entries': [
@@ -561,6 +599,17 @@ TEXT_GOLDENS = {
                   'message': 'Another client controls this service (Shell on bench-pc). Close '
                              'that client, or wait for it to release control.',
                   'detail': {'holder': 'Shell on bench-pc'}},
+    },
+    'response_error_above_spec_unconfirmed': {
+        'type': 'response', 'id': 22,
+        'error': {'code': 'refused', 'reason': 'above_spec_unconfirmed',
+                  'message': 'This run goes to 8.56 g RMS, 3 dB above the test spec of 6.06 g '
+                             'RMS. Confirm it to arm.',
+                  'detail': {'above_spec': {
+                      'db': 3, 'spec_grms_g': 6.06, 'grms_g': 8.56,
+                      'message': 'This run goes to 8.56 g RMS, 3 dB above the test spec of 6.06 '
+                                 'g RMS.',
+                      'question': 'Did you mean -3 dB?'}}},
     },
     'response_error_table_invalid': {
         'type': 'response', 'id': 9,
@@ -845,7 +894,10 @@ MIMO_RUNNING = _mimo_state(
                 'has_achievable': False, 'unreachable_db': [0, 0], 'drive_accel': [1.25, 1.1],
                 'accel_control': [0, 1],
                 'feasibility': [{'verdict': 'pass', 'message': ''},
-                                {'verdict': 'not_evaluated', 'message': 'no shaker record'}]},
+                                {'verdict': 'not_evaluated', 'message': 'no shaker record'}],
+                'limits': [{'channel': 5, 'description': 'Bracket', 'mark': 'limiting',
+                            'words': 'Limit will be active from 310 to 320 Hz: it holds the drive '
+                                     'down on 2 lines, by up to 6.0 dB'}]},
     record={'folder': '/data/runs/20261113-140000_mimo_random_m-0003', 'streams': 'on',
             'problem': None})
 
@@ -1669,7 +1721,7 @@ def _mimo_data_build() -> tuple[dict, dict]:
     coh = {'view': 'spectrum', 'title': 'Coherence: Control X, Control Y', 'x': freq,
            'y': {'label': 'Coherence', 'unit': None, 'scale': 'linear'}, 'series': series,
            'link': 'frequency'}
-    heat = {'view': 'heatmap', 'title': 'Control Error',
+    heat = {'view': 'heatmap', 'title': 'Error Heatmap',
             'rows': {'label': 'Control', 'ticks': ['Control X', 'Control Y']},
             'x': freq, 'x_values': push('f64', [4], coh_lines),
             'values': push('f32', [2, 4], MIMO_DATA_HEAT),
@@ -1736,7 +1788,7 @@ SHOCK_CONFIG = {
     'schedule': {'mode': 'auto', 'levels_db': [-12, -9, -6, -3, 0], 'pulses': [1, 1, 1, 1, 3],
                  'start_db': -12, 'advance': 'on_pass', 'max_pulses_per_level': 5},
     'spacing': {'cooling_s': 1, 'settling_s': 0.5, 'compute_s': 0.25},
-    'identification': {'drive_vrms': 0.05, 'duration_s': 4, 'nfft': 8192, 'band_hz': [5, 5000],
+    'identification': {'level_db': -12, 'duration_s': 4, 'nfft': 8192, 'band_hz': [5, 5000],
                        'min_mean_coherence': 0.8, 'review': True},
     'control': {'law': {'id': 'fd_correct', 'params': {'beta': 0.5}},
                 'band_hz': [5, 5000], 'coherence_floor': 0.9, 'tikhonov_floor': 0.05,
@@ -1955,7 +2007,7 @@ SHOCK_SUBSCRIBE_PLOTS = [
     {'id': 'table', 'quantity': 'pulses'},
 ]
 SHOCK_QUANTITIES = ['pulse', 'velocity', 'displacement', 'srs', 'spectrum', 'identification',
-                    'law', 'readings', 'pulses']
+                    'frf', 'coherence', 'time', 'spectrogram', 'law', 'readings', 'pulses']
 
 
 def _shock_pulse_build() -> tuple[dict, dict]:
@@ -2358,8 +2410,9 @@ SRS_SUBSCRIBE_PLOTS = [
     {'id': 'run', 'quantity': 'readings'},
     {'id': 'table', 'quantity': 'pulses'},
 ]
-SRS_QUANTITIES = ['srs', 'pulse', 'velocity', 'displacement', 'identification', 'components',
-                  'limit_channels', 'limit_frf', 'law', 'readings', 'pulses']
+SRS_QUANTITIES = ['srs', 'control_error', 'pulse', 'velocity', 'displacement', 'identification', 'frf',
+                  'coherence', 'time', 'spectrogram', 'components', 'limit_channels',
+                  'limit_frf', 'law', 'readings', 'pulses']
 
 
 def _srs_pulse_build() -> tuple[dict, dict]:
@@ -2568,10 +2621,10 @@ SINE_CONFIG = {
                          {'freq_hz': 2000, 'quantity': 'accel_g', 'value': 1}],
                 'alarm_db': [1.5, 1.5], 'abort_db': [3, 3]},
     'test': {'kind': 'sweep', 'band_hz': [20, 2000], 'rate': {'law': 'log', 'oct_per_min': 2},
-             'start_hz': 20, 'direction': 'up', 'end': {'sweeps': 4, 'duration_s': None}},
+             'start_hz': 20, 'direction': 'up', 'path': 'up_down'},
     'acquisition': {'fs_hz': None, 'tick_ms': 10},
     'schedule': {'mode': 'auto', 'levels_db': [-12, -6, 0], 'start_db': -12,
-                 'per_level': {'sweeps': 1}, 'full_level': {'sweeps': 2}},
+                 'holds': [{'sweeps': 1}, {'sweeps': 1}, {'sweeps': 2}]},
     'identification': {'level_db': -20, 'gate_coherence': 0.5, 'trust_coherence': 0.5,
                        'trust_h_floor_frac': 0.05, 'review': True},
     'control': {'composite': 'weighted_avg', 'weights': [{'channel': 1, 'weight': 1}],
@@ -2612,7 +2665,8 @@ SINE_DERIVED = {
     'grid': {'fs_hz': 16384, 'tick_frames': 164, 'tick_s': 0.0100098, 'actual': False},
     'profile': {'crossovers': [{'freq_hz': 44.9, 'from': 'disp_pp_in', 'to': 'accel_g'}],
                 'peak_accel_g': 1.004, 'peak_velocity_ips': 1.371, 'peak_disp_pp_in': 0.0097},
-    'test_s': 797.3, 'identification_s': 128, 'call_budget_s': 0.0025024,
+    'total_sweeps': 4, 'test_s': 797.3, 'identification_s': 30, 'identification_g_rms': 0.0662,
+    'call_budget_s': 0.0025024,
     'stop_ramp_db_per_s': 120, 'safe_stop_s': 0.95,
     'tracking': {'verdict': 'ok', 'ratio': 0.00722, 'at_hz': None, 'message': None},
     'law': SINE_LAW_FACTS,
@@ -2640,6 +2694,25 @@ def _sine_state(**over) -> dict:
     return s
 
 
+#: The identification's review of a control and a limited channel, as the Rust golden test builds it
+SINE_REVIEW = {
+    'level_db': 0,
+    'summary': '2 channels: 1 limiting, 1 with nothing wrong',
+    'counts': {'dead': 0, 'abort': 0, 'alarm': 0, 'check': 0, 'limiting': 1, 'ok': 1, 'plain': 0},
+    'drive': {'rms_v': 0.25, 'ceiling_v': 5, 'mark': 'plain', 'flags': [], 'peak_v': 0.3536},
+    'controls': [3, 1],
+    'rows': [
+        {'channel': 1, 'description': 'Control', 'control': True, 'limited': False, 'unit': 'g',
+         'snr_db': 42.3, 'rms': 0.7071, 'peak': 1, 'mark': 'ok', 'flags': []},
+        {'channel': 3, 'description': 'Fixture', 'control': False, 'limited': True, 'unit': 'g',
+         'snr_db': 38.5, 'rms': 1.061, 'peak': 1.5, 'mark': 'limiting',
+         'flags': ['Limit will be active from 310 to 354 Hz: it holds the drive down on 12 lines, '
+                   'by up to 2.1 dB']},
+    ],
+    'basis': 'Predicted from this identification, taking the article to respond in proportion to '
+             'the drive.',
+}
+
 SINE_RUNNING = _sine_state(
     run_id='sine-0003', state='running', phase='engaged', grid=SINE_GRID_ACTUAL, clock='shared',
     level_db=-6, rung=1, frequency_hz=970.25, direction='down',
@@ -2650,7 +2723,8 @@ SINE_RUNNING = _sine_state(
          'misses': 0, 'capped_ticks': 2, 'live': {'blend_w': 0.5}},
     feasibility={**SINE_FEASIBILITY, 'checks': None},
     record={'folder': '/home/operator/Hertzforge_Data/20261101-142233_sine_sine-0003',
-            'streams': 'on', 'problem': None})
+            'streams': 'on', 'problem': None},
+    review=SINE_REVIEW)
 
 #: The golden run's live numbers: a down sweep at -6 dB, three enabled inputs.
 SINE_CHANNELS = [
@@ -2763,8 +2837,8 @@ SINE_SUBSCRIBE_PLOTS = [
     {'id': 'law', 'quantity': 'law'},
     {'id': 'run', 'quantity': 'readings'},
 ]
-SINE_QUANTITIES = ['control', 'drive', 'response', 'phase', 'thd', 'time', 'identification',
-                   'law', 'readings']
+SINE_QUANTITIES = ['control', 'control_error', 'drive', 'response', 'phase', 'thd', 'time',
+                   'spectrogram', 'identification', 'law', 'readings']
 
 
 def _sine_channel_view(a: _Arr, index: int, name: str, y_axis: dict, x: list, y: list,
@@ -3303,8 +3377,8 @@ MIXED_SUBSCRIBE_PLOTS = [
     {'id': 'run', 'quantity': 'readings'},
 ]
 
-MIXED_QUANTITIES = ['control', 'residual', 'drive', 'response', 'time', 'coherence',
-                    'identification', 'amplitude', 'frequency', 'level', 'law', 'readings']
+MIXED_QUANTITIES = ['control', 'control_error', 'residual', 'drive', 'response', 'time',
+                    'spectrogram', 'coherence', 'identification', 'amplitude', 'frequency', 'level', 'law', 'readings']
 
 MIXED_TEXT_GOLDENS = {
     'request_mixed_configure': {
@@ -4039,7 +4113,13 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                    'gate_coherence': 0.5,
                                                    'lag_frames': 0,
                                                    'trusted_frac': 0.97,
-                                                   'passed': True},
+                                                   'passed': True,
+                                                   'limits': [
+                                                       {'channel': 3, 'description': 'Fixture',
+                                                        'mark': 'plain',
+                                                        'words': 'Limit will not be active: 4.2 '
+                                                                 'dB under it at the nearest, '
+                                                                 '440 Hz'}]},
                                 'law': {'floor': {'id': 'hinv',
                                                   'name': 'H-inverse',
                                                   'version': '0.1.3',
@@ -5378,8 +5458,8 @@ TWR_SUBSCRIBE_PLOTS = [
     {'id': 'plays', 'quantity': 'plays'},
 ]
 TWR_POINTS_QUANTITIES = {'target', 'response', 'error', 'drive', 'envelope', 'scope'}
-TWR_QUANTITIES = ['target', 'response', 'error', 'drive', 'envelope', 'frf', 'coherence',
-                  'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays']
+TWR_QUANTITIES = ['target', 'response', 'control_error', 'error', 'drive', 'envelope', 'frf',
+                  'coherence', 'mask', 'spectra', 'convergence', 'law', 'scope', 'readings', 'plays']
 
 
 def _twr_subscribed() -> list:
@@ -5721,7 +5801,11 @@ EXPLORER_HEAD = {
                  {'index': 3, 'description': 'Fixture', 'role': 'monitor', 'rms': 0.0706,
                   'unit': 'g'}],
     'control': {'index': 1, 'velocity_ips': 0.04916, 'displacement_mil': 0.0313,
-                'settling': False},
+                'settling': False,
+                # the last tone read, 25 Hz: its displacement is written without an exponent,
+                # which Python and Rust spell differently
+                'tone': {'hz': 25, 'level': 0.1999, 'velocity_ips': 0.4913,
+                         'displacement_in': 0.006256}},
     'pipeline_frames': 1063, 'peak': {'hz': 250, 'level': 0.1999}, 'blocks_dropped': 0,
     'pass_ms': {'last': 1.9, 'worst': 3.4},
 }
@@ -5744,8 +5828,8 @@ EXPLORER_RUN_READING = {'view': 'reading', 'title': 'Run', 'rows': [
     {'label': 'Ceiling', 'value': 0.5, 'unit': 'V', 'status': 'info'},
     {'label': 'Sweep', 'value': 'none', 'unit': None, 'status': 'info'},
     {'label': 'Control rms', 'value': 0.1413, 'unit': 'g', 'status': 'info'},
-    {'label': 'Velocity', 'value': 0.04916, 'unit': 'in/s', 'status': 'info'},
-    {'label': 'Displacement', 'value': 0.0313, 'unit': 'mil', 'status': 'info'},
+    {'label': 'Velocity', 'value': 0.4913, 'unit': 'in/s', 'status': 'info'},
+    {'label': 'Displacement', 'value': 0.006256, 'unit': 'in pk-pk', 'status': 'info'},
     {'label': 'Peak', 'value': 250, 'unit': 'Hz', 'status': 'info'},
     {'label': 'Pipeline', 'value': 1063, 'unit': 'frames', 'status': 'info'},
 ]}
@@ -5774,12 +5858,12 @@ EXPLORER_SUBSCRIBE_PLOTS = [
     {'id': 'run', 'quantity': 'readings'},
 ]
 EXPLORER_SUBSCRIBED = [
-    {'id': 'srv', 'quantity': 'survey', 'points': None},
+    {'id': 'srv', 'quantity': 'survey', 'points': None, 'motion': 'acceleration'},
     {'id': 'spec', 'quantity': 'spectrum', 'channels': 'all'},
     {'id': 't', 'quantity': 'time', 'points': 1024},
     {'id': 'run', 'quantity': 'readings'},
 ]
-EXPLORER_QUANTITIES = ['survey', 'spectrum', 'time', 'readings']
+EXPLORER_QUANTITIES = ['survey', 'spectrum', 'spectrogram', 'time', 'readings']
 
 
 def _explorer_channel_view(a: _Arr, index: int, name: str, mags: list) -> dict:
@@ -6501,8 +6585,8 @@ MSHOCK_SUBSCRIBE_PLOTS = [
     {'id': 'law', 'quantity': 'law'},
     {'id': 'run', 'quantity': 'readings'},
 ]
-MSHOCK_QUANTITIES = ['pulse', 'srs', 'drives', 'verdicts', 'ladder', 'identification', 'review',
-                     'law', 'readings', 'pulses']
+MSHOCK_QUANTITIES = ['pulse', 'srs', 'control_error', 'drives', 'verdicts', 'ladder',
+                     'identification', 'review', 'law', 'readings', 'pulses']
 
 
 def _mshock_pulse_build() -> tuple[dict, dict]:
@@ -6688,6 +6772,9 @@ MSINE_REVIEW = {
                     'flagged': True},
                    {'freq_hz': 230, 'bandwidth_hz': 9.2, 'time_constants': 8.5,
                     'flagged': False}],
+    'limits': [{'channel': 5, 'description': 'Bracket', 'mark': 'limiting',
+                'words': 'Limit will be active from 230 to 240 Hz: it holds the drive down on 2 '
+                         'lines, by up to 3.5 dB'}],
     'acknowledged': None,
 }
 
@@ -6763,7 +6850,7 @@ MSINE_REVIEW_STATE = _msine_state(
 MSINE_SUBSCRIBE_PLOTS = [
     {'id': 'ctl', 'quantity': 'control', 'channels': [1, 2]},
     {'id': 'ph', 'quantity': 'phase', 'channels': [1]},
-    {'id': 'err', 'quantity': 'error'},
+    {'id': 'err', 'quantity': 'control_error', 'channels': 'all'},
     {'id': 'lim', 'quantity': 'limit', 'channels': 'all'},
     {'id': 'drv', 'quantity': 'drive'},
     {'id': 'dph', 'quantity': 'drive_phase'},
@@ -6772,7 +6859,7 @@ MSINE_SUBSCRIBE_PLOTS = [
     {'id': 'id', 'quantity': 'identification'},
     {'id': 'law', 'quantity': 'law'},
 ]
-MSINE_QUANTITIES = ['control', 'phase', 'error', 'limit', 'drive', 'drive_phase', 'readings',
+MSINE_QUANTITIES = ['control', 'control_error', 'phase', 'limit', 'drive', 'drive_phase', 'readings',
                     'time', 'identification', 'law']
 
 # The running run's figures: three points of the sweep grid, the third not
@@ -6954,10 +7041,11 @@ def _msine_error_view(a):
     for k, c in enumerate(MSINE_CONTROLS):
         series.append(a.series(f'Control {c}', 'measured', _MSINE_REACHED,
                                _msine_ctl_points(k)['err']))
+    series.append(a.series('Target', 'reference', _MSINE_REACHED, [0.0] * len(_MSINE_REACHED)))
     # Every control shares its bands: drawn once.
     series += [a.series(n, r, _MSINE_REACHED, [db] * len(_MSINE_REACHED))
                for n, r, db in _MSINE_BANDS]
-    return _spectrum('Error', _MSINE_LOG_X, _axis('Error', 'dB', 'linear'), series, 'frequency')
+    return _spectrum('Control Error', _MSINE_LOG_X, _axis('Error', 'dB', 'linear'), series, 'frequency')
 
 
 def _msine_ident_views(a):
@@ -6983,7 +7071,8 @@ def _msine_data_build() -> tuple[dict, dict]:
          'views': _msine_pass_views(a, lambda t: t in ('Control 1', 'Control 2'))},
         {'id': 'ph', 'quantity': 'phase', 'channels': [1],
          'views': _msine_pass_views(a, lambda t: t == 'Phase 1')},
-        {'id': 'err', 'quantity': 'error', 'channels': None, 'views': [_msine_error_view(a)]},
+        {'id': 'err', 'quantity': 'control_error', 'channels': MSINE_CONTROLS,
+         'views': [_msine_error_view(a)]},
         {'id': 'lim', 'quantity': 'limit', 'channels': MSINE_LIMITS,
          'views': _msine_pass_views(a, lambda t: t.startswith('Limit '))},
         {'id': 'drv', 'quantity': 'drive', 'channels': None,
@@ -8287,8 +8376,8 @@ MTWR_CONFIG = {
     'band_hz': [10.0, 2000.0],
 }
 
-MTWR_QUANTITIES = ['reference', 'response', 'error', 'envelope', 'drive', 'limit', 'frf',
-                   'coherence', 'condition', 'prediction', 'error_by_play', 'law', 'scope',
+MTWR_QUANTITIES = ['reference', 'response', 'control_error', 'error', 'envelope', 'drive',
+                   'limit', 'frf', 'coherence', 'condition', 'prediction', 'error_by_play', 'law', 'scope',
                    'readings', 'plays']
 
 MTWR_SUBSCRIBE_PLOTS = [

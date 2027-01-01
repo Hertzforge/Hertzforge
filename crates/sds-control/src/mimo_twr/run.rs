@@ -1110,7 +1110,7 @@ impl Actor {
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &built.provenance.station_label,
@@ -1801,6 +1801,7 @@ impl Actor {
                         f.drive = drawn;
                     }
                     f.last = kept;
+                    f.last_errors = Default::default();
                 });
                 if let Some(rec) = record {
                     self.data.add_record(p.play_index.saturating_sub(1), rec);
@@ -2447,6 +2448,8 @@ fn figures_of(
             .map(|(k, r)| (r.index.to_string(), k))
             .collect(),
         last: None,
+        section: [rec_.section_start, rec_.section_len],
+        last_errors: Default::default(),
     }
 }
 
