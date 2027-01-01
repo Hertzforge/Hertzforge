@@ -112,6 +112,7 @@
           "properties": {
             "backend": {"type": "string"},
             "devices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/device"}},
+            "rate_hz": {"type": "number", "exclusiveMinimum": 0},
             "driver": {"type": "string"}
           }
         },
@@ -158,6 +159,8 @@
               "range_v": {"type": "number", "exclusiveMinimum": 0},
               "coupling": {"$ref": "#/$defs/coupling"},
               "correction": {"$ref": "#/$defs/correction"},
+              "rate_hz": {"type": "number", "exclusiveMinimum": 0},
+              "gain_per_hz": {"type": "number"},
               "replaces": {"$ref": "#/$defs/correction"}
             }
           }
@@ -207,6 +210,7 @@
           }
         },
         "input_impedance_ohm": {"type": "number", "exclusiveMinimum": 0},
+        "gain_per_hz": {"type": "number"},
         "output_current_a": {"type": "number", "exclusiveMinimum": 0}
       }
     }

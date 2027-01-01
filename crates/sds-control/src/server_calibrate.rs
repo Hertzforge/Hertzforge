@@ -34,6 +34,15 @@ use std::time::{Duration, Instant};
 /// The rate a hardware station is calibrated at: a whole number of 1 kHz periods
 /// in every one-second window.
 pub const HARDWARE_RATE_HZ: f64 = 51_200.0;
+/// The rate a DT9837A is calibrated at. Its clock is a 48 MHz reference through a PLL, and
+/// this rate is 24 MHz / 512, so it comes out whole; a one-second window holds whole 1 kHz
+/// periods.
+pub const DT9837_RATE_HZ: f64 = 46_875.0;
+/// The rates a DT9837A calibration takes: from the slowest its output runs at to the
+/// module's fastest.
+const DT9837_RATES_HZ: (f64, f64) = (10_000.0, 52_734.0);
+/// How far that module's programmed rate may be from the one asked, as a fraction.
+const DT9837_RATE_TOLERANCE: f64 = 1.0e-3;
 /// An output's range when its specification gives none, volts.
 const DEFAULT_OUTPUT_RANGE_V: f64 = 10.0;
 /// An input's range when neither the device nor its specification gives one.
@@ -67,6 +76,8 @@ struct Asked {
     operator: String,
     ambient_c: Option<f64>,
     warm_up_min: Option<f64>,
+    /// The sample rate, Hz; a DT9837A station only.
+    rate_hz: Option<f64>,
 }
 
 fn mode_param(params: &Map<String, Value>) -> Result<Mode, MethodError> {
@@ -90,6 +101,7 @@ fn asked(params: &Map<String, Value>) -> Result<Asked, MethodError> {
             "operator",
             "ambient_c",
             "warm_up_min",
+            "rate_hz",
         ]
         .contains(&k.as_str())
         {
@@ -113,6 +125,7 @@ fn asked(params: &Map<String, Value>) -> Result<Asked, MethodError> {
             .to_owned(),
         ambient_c: protocol::param_f64(params, "ambient_c")?,
         warm_up_min: protocol::param_f64(params, "warm_up_min")?,
+        rate_hz: protocol::param_f64(params, "rate_hz")?,
     })
 }
 
@@ -155,6 +168,8 @@ fn largest_range(specs: &[Spec], product: &str, role: Role) -> Option<f64> {
 pub(super) struct Shape {
     pub(super) outputs: Vec<PlanChannel>,
     pub(super) inputs: Vec<PlanChannel>,
+    /// The inputs again on their smaller ranges, which a calibration covers too.
+    pub(super) smaller_ranges: Vec<PlanChannel>,
     pub(super) devices: Vec<Device>,
     pub(super) backend: &'static str,
     pub(super) fs: f64,
@@ -162,6 +177,17 @@ pub(super) struct Shape {
     pub(super) device_ids: Vec<String>,
     pub(super) output_names: Vec<String>,
     pub(super) input_names: Vec<String>,
+    /// Set on a DT9837A station.
+    pub(super) dt9837: Option<Dt9837Station>,
+}
+
+/// What a DT9837A station needs beyond its channels.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Dt9837Station {
+    /// The operator's acknowledgment of an experimental station.
+    acknowledged: bool,
+    /// The emulator, whose records are kept apart from a real card's.
+    emulated: bool,
 }
 
 fn trailing(id: &str) -> &str {
@@ -184,6 +210,7 @@ fn sim_shape(errors: &Errors) -> Shape {
     let outputs: Vec<PlanChannel> = bench::outputs(errors).into_iter().map(out).collect();
     let inputs: Vec<PlanChannel> = bench::inputs(errors).into_iter().map(inp).collect();
     Shape {
+        smaller_ranges: Vec::new(),
         output_names: outputs
             .iter()
             .map(|c| format!("{}/{}", c.channel.device_id, c.channel.channel))
@@ -209,6 +236,7 @@ fn sim_shape(errors: &Errors) -> Shape {
         backend: "sim",
         fs: bench::RATE_HZ,
         device_ids: Vec::new(),
+        dt9837: None,
     }
 }
 
@@ -219,12 +247,14 @@ pub(super) fn hardware_shape(
     let mut s = Shape {
         outputs: Vec::new(),
         inputs: Vec::new(),
+        smaller_ranges: Vec::new(),
         devices: Vec::new(),
         backend: "ni",
         fs: HARDWARE_RATE_HZ,
         device_ids: Vec::new(),
         output_names: Vec::new(),
         input_names: Vec::new(),
+        dt9837: None,
     };
     for d in devices {
         if d.inputs.is_empty() && d.outputs.is_empty() {
@@ -277,6 +307,39 @@ pub(super) fn hardware_shape(
              calibrated output.",
         ));
     }
+    Ok(s)
+}
+
+/// The DT9837A's shape: the same channels, at a rate its clock gives.
+fn dt9837_shape(
+    device: &DiscoveredDevice,
+    specs: &[Spec],
+    acknowledged: bool,
+    rate_hz: Option<f64>,
+) -> Result<Shape, MethodError> {
+    let mut s = hardware_shape(std::slice::from_ref(device), specs)?;
+    s.backend = "dt9837";
+    s.fs = rate_hz.unwrap_or(DT9837_RATE_HZ);
+    for i in &s.inputs {
+        let mut ranges: Vec<f64> = specs
+            .iter()
+            .filter(|f| f.model == i.product && f.role == Role::Input)
+            .flat_map(|f| &f.lines)
+            .filter(|l| l.function == Function::DcVoltage && l.range_v < i.range_v)
+            .map(|l| l.range_v)
+            .collect();
+        ranges.sort_by(|a, b| b.total_cmp(a));
+        ranges.dedup();
+        s.smaller_ranges
+            .extend(ranges.into_iter().map(|range_v| PlanChannel {
+                range_v,
+                ..i.clone()
+            }));
+    }
+    s.dt9837 = Some(Dt9837Station {
+        acknowledged,
+        emulated: device.simulated,
+    });
     Ok(s)
 }
 
@@ -401,13 +464,7 @@ impl Service {
                     )
                 })?;
                 let driver = info.driver.clone();
-                if ![
-                    sds_instruments::meter::SCPI_DRIVER,
-                    sds_instruments::meter::SIM_DRIVER,
-                    sds_instruments::meter::MANUAL_DRIVER,
-                ]
-                .contains(&driver.as_str())
-                {
+                if !is_meter(&driver) {
                     return Err(refused(
                         "not_a_meter",
                         format!("The instrument \"{name}\" is a {driver}, not a reference meter."),
@@ -483,6 +540,23 @@ impl Service {
             .into_iter()
             .map(|u| format!("a specification file could not be read: {u}"))
             .collect();
+        if let Some(r) = a.rate_hz {
+            if !matches!(selection, Selection::Dt9837 { .. }) {
+                return Err(MethodError::bad_params(
+                    "rate_hz",
+                    "Only the DT9837A station takes a sample rate for its calibration.",
+                ));
+            }
+            if !(DT9837_RATES_HZ.0..=DT9837_RATES_HZ.1).contains(&r) {
+                return Err(MethodError::bad_params(
+                    "rate_hz",
+                    format!(
+                        "The sample rate is from {} to {} Hz.",
+                        DT9837_RATES_HZ.0, DT9837_RATES_HZ.1
+                    ),
+                ));
+            }
+        }
         let (shape, bench) = match &selection {
             Selection::Sim => {
                 let b = self
@@ -499,16 +573,20 @@ impl Service {
                     .collect();
                 (hardware_shape(&selected, &specs)?, None)
             }
-            // Station calibration plans from the NI station's shape and specification
-            // files; the DT9837A has neither yet, so it is refused by name rather than
-            // planned as if it were NI.
-            Selection::Dt9837 { .. } => {
-                return Err(refused(
-                    "plan_refused",
-                    "station calibration does not support the DT9837A station yet",
-                ));
+            Selection::Dt9837 {
+                device,
+                acknowledged,
+            } => {
+                let d = devices.iter().find(|d| &d.id == device).ok_or_else(|| {
+                    refused(
+                        "devices_absent",
+                        format!("The selected DT9837A {device} is not in the last scan."),
+                    )
+                })?;
+                (dt9837_shape(d, &specs, *acknowledged, a.rate_hz)?, None)
             }
-            // The same: neither has been tried on it.
+            // Station calibration has not been tried on this station, so it is refused by
+            // name rather than planned as if it were NI.
             Selection::Lanxi { .. } => {
                 return Err(refused(
                     "plan_refused",
@@ -562,8 +640,8 @@ impl Service {
         // station's policy applies them: the as-found condition.
         let in_force = match &selection {
             // Refused when the shape was planned, above.
-            Selection::Sim | Selection::Dt9837 { .. } | Selection::Lanxi { .. } => Vec::new(),
-            Selection::Ni { .. } => {
+            Selection::Sim | Selection::Lanxi { .. } => Vec::new(),
+            Selection::Ni { .. } | Selection::Dt9837 { .. } => {
                 let root = self.opts.data_root.clone();
                 let policy = hertzforge_station::calibration::StationPolicy::read(&root)
                     .map_err(|e| refused("calibration_policy", e))?;
@@ -590,6 +668,8 @@ impl Service {
                                 gain: c.gain,
                                 offset_v: c.offset_v,
                             },
+                            rate_hz: c.rate_hz,
+                            gain_per_hz: c.gain_per_hz,
                             replaces: None,
                         })
                         .collect()
@@ -601,12 +681,93 @@ impl Service {
         let input = PlanInput {
             mode: a.mode,
             outputs: shape.outputs.clone(),
-            inputs: shape.inputs.clone(),
+            inputs: shape
+                .inputs
+                .iter()
+                .chain(&shape.smaller_ranges)
+                .cloned()
+                .collect(),
             specs,
             meter_spec: meter_spec.clone(),
             source,
+            rate_hz: Some(shape.fs),
         };
         Ok((input, shape, bench, m, notes, in_force, meter_spec))
+    }
+
+    /// `calibrate.choices`: the reference meters and the source outputs a calibration can
+    /// name, from a scan. Nothing is opened.
+    pub(super) async fn calibrate_choices(&self) -> Result<Value, MethodError> {
+        let (selection, devices) = {
+            let inner = self.inner.lock().await;
+            (
+                inner.stations.selected().clone(),
+                inner.stations.devices().to_vec(),
+            )
+        };
+        let specs = spec::built_in();
+        let shape = match &selection {
+            Selection::Sim => Some(sim_shape(&Errors::default())),
+            Selection::Ni { devices: chosen } => {
+                let selected: Vec<DiscoveredDevice> = devices
+                    .iter()
+                    .filter(|d| chosen.contains(&d.id))
+                    .cloned()
+                    .collect();
+                hardware_shape(&selected, &specs).ok()
+            }
+            Selection::Dt9837 { device, .. } => devices
+                .iter()
+                .find(|d| &d.id == device)
+                .and_then(|d| hardware_shape(std::slice::from_ref(d), &specs).ok()),
+            Selection::Lanxi { .. } => None,
+        };
+        let outputs: Vec<String> = shape
+            .iter()
+            .flat_map(|s| &s.outputs)
+            .map(|o| format!("{}/{}", o.channel.device_id, o.channel.channel))
+            .collect();
+        let on_usb = tokio::task::spawn_blocking(sds_instruments::usbtmc::connected)
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        let listed = sds_instruments::list::read(&self.opts.data_root)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let bank = self.bank();
+        let meters: Vec<Value> = bank
+            .iter()
+            .flat_map(|b| b.list())
+            .filter(|i| is_meter(&i.driver))
+            .map(|i| {
+                // Only a meter on USB can be looked for without asking it anything.
+                let address = listed
+                    .iter()
+                    .find(|e| e.name == i.name)
+                    .and_then(|e| e.usb());
+                let connected = match (&address, &on_usb) {
+                    (Some(a), Ok(found)) => Some(found.iter().any(|f| a.is(&f.address))),
+                    _ => None,
+                };
+                json!({"name": i.name, "title": i.title, "connected": connected})
+            })
+            .collect();
+        let not_listed: Vec<Value> = on_usb
+            .iter()
+            .flatten()
+            .filter(|f| {
+                !listed
+                    .iter()
+                    .any(|e| e.usb().is_some_and(|a| a.is(&f.address)))
+            })
+            .map(|f| json!({"title": f.title, "usb": f.address.to_string()}))
+            .collect();
+        Ok(json!({
+            "meters": meters,
+            "not_listed": not_listed,
+            "outputs": outputs,
+            "bench_meter": matches!(selection, Selection::Sim),
+        }))
     }
 
     /// `calibrate.plan`: the steps a calibration would take on this station, without
@@ -671,7 +832,8 @@ impl Service {
             meter_spec.as_ref().map_or("", |s| s.model.as_str()),
         );
         let records = store::dir(&self.opts.data_root);
-        let dir = if bench.is_some() {
+        let simulated = bench.is_some() || shape.dt9837.is_some_and(|d| d.emulated);
+        let dir = if simulated {
             records.join(SIMULATED_RECORDS)
         } else {
             records
@@ -684,6 +846,7 @@ impl Service {
             station: Station {
                 backend: shape.backend.into(),
                 devices: shape.devices.clone(),
+                rate_hz: Some(shape.fs),
                 driver: String::new(),
             },
             reference,
@@ -706,7 +869,12 @@ impl Service {
             shape.inputs.iter().map(|c| c.channel.clone()).collect(),
             flags.clone(),
             log,
-        );
+        )
+        .with_rate_tolerance(if shape.dt9837.is_some() {
+            DT9837_RATE_TOLERANCE
+        } else {
+            0.0
+        });
         let run_id = {
             let mut inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -760,11 +928,20 @@ impl Service {
                 })
             }
             None => {
-                let plan = StationPlan::Ni {
-                    devices: shape.device_ids.clone(),
-                    inputs: shape.input_names.clone(),
-                    outputs: shape.output_names.clone(),
-                    fs_hz: shape.fs,
+                let plan = match shape.dt9837 {
+                    Some(d) => StationPlan::Dt9837 {
+                        device: shape.device_ids.first().cloned().unwrap_or_default(),
+                        inputs: shape.input_names.clone(),
+                        outputs: shape.output_names.clone(),
+                        fs_hz: shape.fs,
+                        acknowledged: d.acknowledged,
+                    },
+                    None => StationPlan::Ni {
+                        devices: shape.device_ids.clone(),
+                        inputs: shape.input_names.clone(),
+                        outputs: shape.output_names.clone(),
+                        fs_hz: shape.fs,
+                    },
                 };
                 let scanner = self.opts.scanner.clone();
                 let root = self.opts.data_root.clone();
@@ -1104,6 +1281,16 @@ pub(super) fn station_json(shape: &Shape) -> Value {
         "inputs": shape.inputs.iter().map(name).collect::<Vec<_>>(),
         "rate_hz": shape.fs,
     })
+}
+
+/// Whether an instrument's driver is a reference meter's.
+fn is_meter(driver: &str) -> bool {
+    [
+        sds_instruments::meter::SCPI_DRIVER,
+        sds_instruments::meter::SIM_DRIVER,
+        sds_instruments::meter::MANUAL_DRIVER,
+    ]
+    .contains(&driver)
 }
 
 /// The shutdown: a live calibration takes its controlled stop, and its abort when

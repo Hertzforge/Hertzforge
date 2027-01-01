@@ -36,7 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, screenshots, waitFor } from './harness.mjs';
+import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -207,6 +207,7 @@ try {
 	const countOff = tid(a, 'recorder-count-off');
 	if (await countOff.isChecked()) await countOff.uncheck();
 	await fill(tid(a, 'recorder-count'), 3);
+	await openPane(a, 'summary');
 	check('the trigger is set: row 1 rising through 0.25 g, 0.5 s before and 1.0 s after, three a time', /^Level, row 1 rising through 0\.25 g, pre-window 0\.5 s, 1 s, 3 a time$/.test(await text(a, 'recorder-summary-trigger')), await text(a, 'recorder-summary-trigger'));
 
 	// ---- Analysis: an FRF pair ---------------------------------------------------------------------

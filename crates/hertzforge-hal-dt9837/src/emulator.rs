@@ -46,12 +46,15 @@ use crate::driver::{
 use crate::error::DtError;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The device-id prefix every emulated module carries. No real device id is
 /// built with it (real ids start `uldaq:`).
 pub const EMULATED_PREFIX: &str = "emulated:";
 
+/// A value written sooner than this after the output scan's stop pulses the pin.
+/// A card pulsed at 57 ms and did not at 103 ms.
+pub const EARLY_ZERO: Duration = Duration::from_millis(100);
 /// Input rate limits, Hz (manual).
 pub const INPUT_MIN_HZ: f64 = 195.3125;
 pub const INPUT_MAX_HZ: f64 = 52_734.0;
@@ -60,10 +63,32 @@ pub const OUTPUT_MIN_HZ: f64 = 10_000.0;
 pub const OUTPUT_MAX_HZ: f64 = 52_734.0;
 /// The output converter's delay, samples (manual: "29 clock pulses").
 pub const DAC_DELAY_FRAMES: usize = 29;
-/// The DT9837A's AC-coupling corner, Hz (manual).
-pub const AC_CORNER_HZ: f64 = 0.1;
+/// The DT9837A's AC-coupling corner, Hz: a 2.8 s time constant, measured on a card (the
+/// manual says 0.1 Hz).
+pub const AC_CORNER_HZ: f64 = 0.0568;
 /// A typical IEPE sensor bias, volts.
-pub const DEFAULT_IEPE_BIAS_V: f64 = 10.0;
+pub const DEFAULT_IEPE_BIAS_V: f64 = 12.0;
+/// A slow sensor is at this fraction of its bias at once (measured at 12.1 V) ...
+pub const IEPE_AT_ONCE: f64 = 0.36;
+/// ... and comes to the rest of it over this time constant, seconds.
+pub const IEPE_RISE_S: f64 = 1.3;
+/// The bias of a sensor that is there at once, volts (measured).
+pub const QUICK_BIAS_V: f64 = 10.8;
+/// Where the IEPE current takes a cable with no sensor on it, volts (measured).
+pub const IEPE_OPEN_V: f64 = 23.8;
+/// Where an AC-coupled input's front end stops, volts: a card's open cable read as a step
+/// this high.
+pub const FRONT_END_V: f64 = 11.7;
+/// What an open cable's input reads as the current goes off, volts, whatever it read before
+/// (1.3 to 1.7 measured), and the time constant it then fades with, seconds.
+pub const FLOATING_V: f64 = -1.43;
+pub const FLOATING_TAU_S: f64 = 23.0;
+/// The pulse measured on a card when an output scan started after another had stopped.
+pub const RESTART_PULSE_V: f64 = -9.9;
+/// How long the converter takes to mute, seconds (measured at 51.2 kHz).
+pub const MUTE_RAMP_S: f64 = 6.0e-3;
+/// How long that pulse lasts, seconds.
+pub const RESTART_PULSE_S: f64 = 80.0e-6;
 /// The module's output FIFO, samples (manual).
 pub const OUTPUT_FIFO_SAMPLES: usize = 8192;
 
@@ -145,12 +170,25 @@ fn not_connected(context: &str) -> DtError {
 /// four inputs' raw volts (before coupling and saturation).
 pub type Plant = Box<dyn FnMut(f64, f64, &mut [f64; 4]) + Send>;
 
+/// What is on an IEPE input's cable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmulatedSensor {
+    /// A sensor that takes seconds to come to [`EmulatorParams::iepe_bias_v`].
+    Fitted,
+    /// A sensor at [`QUICK_BIAS_V`] at once.
+    Quick,
+    /// Nothing.
+    Open,
+    /// The conductor on the shield.
+    Shorted,
+}
+
 /// What the emulated module is and how it behaves.
 #[derive(Debug, Clone)]
 pub struct EmulatorParams {
     /// Simulated seconds per wall second. 0 is a manual clock.
     pub speed: f64,
-    /// Wire the output into input 0. Replaced by any plant set on the probe.
+    /// Wire the output into every input. Replaced by any plant set on the probe.
     pub loopback: bool,
     /// Frames the input scan starts after its start call (a model of the gap
     /// between the two USB start commands). Negative is not allowed.
@@ -161,11 +199,34 @@ pub struct EmulatorParams {
     pub ac_corner_hz: f64,
     /// Samples the driver holds ahead of the pin; `None` is the library's lead.
     pub output_lead_frames: Option<usize>,
+    /// Frames by which what the driver holds falls short of the lead it states: a card played
+    /// 2,000 to 3,100 sooner.
+    pub lead_short_frames: usize,
+    /// Where the output's two-pole filter starts to cut, Hz; `None` is no filter. A card's is
+    /// at 10 kHz.
+    pub output_corner_hz: Option<f64>,
+    /// How long a status call takes to say that the module was unplugged: the library held
+    /// one for 3 s.
+    pub gone_after: Duration,
+    /// Status calls never say that the module was unplugged: the scans run on, at the count
+    /// they had, which is what the library answers.
+    pub gone_unsaid: bool,
+    /// The driver can mute the output.
+    pub mutes: bool,
     /// The product name the module reports (to exercise the refusal of other
     /// variants).
     pub product: String,
     pub serial: String,
     pub firmware: String,
+    /// Frames in one of the library's USB transfers: it takes output and counts
+    /// input that many at a time. 1 is a library without them.
+    pub transfer_frames: usize,
+    /// The pulse a second output scan puts on the pin as it starts, volts, for
+    /// [`RESTART_PULSE_S`]: what a card did under the library.
+    pub restart_pulse_v: f64,
+    /// The pulse a value written within [`EARLY_ZERO`] of an output scan's stop puts on
+    /// the pin, volts, for [`RESTART_PULSE_S`]: what a card did under the library.
+    pub early_zero_pulse_v: f64,
 }
 
 impl Default for EmulatorParams {
@@ -177,9 +238,17 @@ impl Default for EmulatorParams {
             iepe_bias_v: DEFAULT_IEPE_BIAS_V,
             ac_corner_hz: AC_CORNER_HZ,
             output_lead_frames: None,
+            lead_short_frames: 0,
+            output_corner_hz: None,
+            gone_after: Duration::ZERO,
+            gone_unsaid: false,
+            mutes: true,
             product: crate::PRODUCT.to_string(),
             serial: "EMU00001".to_string(),
             firmware: "emulator".to_string(),
+            transfer_frames: 1,
+            restart_pulse_v: RESTART_PULSE_V,
+            early_zero_pulse_v: RESTART_PULSE_V,
         }
     }
 }
@@ -255,6 +324,21 @@ impl EmulatorProbe {
         s.analog_at(t)
     }
 
+    /// Mute the output as a program that has since gone left it.
+    pub fn leave_muted(&self) {
+        let mut s = self.lock();
+        s.muted = Some((s.now() - 1.0, true));
+    }
+
+    /// The level furthest from 0 V the output has been put at outside its scans, volts.
+    pub fn furthest_level_v(&self) -> f64 {
+        let s = self.lock();
+        s.timeline.iter().fold(0.0, |m: f64, e| match e {
+            Event::Level { v, .. } if v.abs() > m.abs() => *v,
+            _ => m,
+        })
+    }
+
     /// Replace the wiring: `plant(t, drive_v, inputs)`.
     pub fn set_plant(&self, plant: Plant) {
         self.lock().plant = Some(plant);
@@ -284,6 +368,11 @@ impl EmulatorProbe {
     /// that watches the output).
     pub fn panic_on_output_status(&self) {
         self.lock().status_panics = true;
+    }
+
+    /// The output status call works again.
+    pub fn mend_output_status(&self) {
+        self.lock().status_panics = false;
     }
 
     /// The next `n` output stops fail and leave the scan running (0 clears).
@@ -346,7 +435,15 @@ impl EmulatorProbe {
         (s.output_starts, s.input_starts)
     }
 
-    /// The current front end of input `channel`.
+    /// Fit, unplug or short the sensor on input `channel`.
+    pub fn set_sensor(&self, channel: u32, sensor: EmulatedSensor) {
+        let mut s = self.lock();
+        s.catch_up();
+        s.change_cable(channel as usize, |f| f.sensor = sensor);
+    }
+
+    /// The front end input `channel` is running on: as on a card, a setting takes hold
+    /// when an input scan starts.
     pub fn input_setup(&self, channel: u32) -> Option<(InputRange, Coupling, bool)> {
         let s = self.lock();
         s.front
@@ -357,12 +454,67 @@ impl EmulatorProbe {
 
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Front {
     range: InputRange,
     coupling: Coupling,
-    /// Simulated time the IEPE current came on.
+    /// Simulated time the IEPE current came on, or a sensor was fitted under it.
     iepe_on_at: Option<f64>,
+    sensor: EmulatedSensor,
+    /// Asked for, and put on the card by the next input scan.
+    asked: Option<InputSetup>,
+    /// When the cable last changed, what the AC coupling passed then, volts, and what the
+    /// cable still had to rise, volts.
+    since: f64,
+    passed_v: f64,
+    rising_v: f64,
+}
+
+impl Front {
+    const IDLE: Front = Front {
+        range: InputRange::Bip10V,
+        coupling: Coupling::Dc,
+        iepe_on_at: None,
+        sensor: EmulatedSensor::Fitted,
+        asked: None,
+        since: 0.0,
+        passed_v: 0.0,
+        rising_v: 0.0,
+    };
+
+    fn fitted(&self) -> bool {
+        matches!(self.sensor, EmulatedSensor::Fitted | EmulatedSensor::Quick)
+    }
+
+    /// Where the current takes the cable at once, volts, and how much further in time.
+    fn powered(&self, bias_v: f64) -> (f64, f64) {
+        match self.sensor {
+            EmulatedSensor::Fitted => (IEPE_AT_ONCE * bias_v, (1.0 - IEPE_AT_ONCE) * bias_v),
+            EmulatedSensor::Quick => (QUICK_BIAS_V, 0.0),
+            EmulatedSensor::Open => (IEPE_OPEN_V, 0.0),
+            EmulatedSensor::Shorted => (0.0, 0.0),
+        }
+    }
+
+    /// The cable's voltage from the current alone at `t`.
+    fn cable_v(&self, t: f64, bias_v: f64) -> f64 {
+        let Some(on) = self.iepe_on_at else {
+            return 0.0;
+        };
+        let (at_once, later) = self.powered(bias_v);
+        at_once + later * (1.0 - (-(t - on).max(0.0) / IEPE_RISE_S).exp())
+    }
+
+    /// What the AC coupling passes of the cable's changes at `t`, its time constant `tau`
+    /// with something on the cable.
+    fn coupled_v(&self, t: f64, tau: f64) -> f64 {
+        let t = (t - self.since).max(0.0);
+        let floats = self.iepe_on_at.is_none() && self.sensor == EmulatedSensor::Open;
+        let tau = if floats { FLOATING_TAU_S } else { tau };
+        let gone = (-t / tau).exp();
+        self.passed_v * gone
+            + self.rising_v * tau / (tau - IEPE_RISE_S) * (gone - (-t / IEPE_RISE_S).exp())
+    }
 }
 
 enum Event {
@@ -415,6 +567,8 @@ struct InScan {
     error: Option<i32>,
     /// High-pass state per analog channel: (previous input, previous output).
     hp: Vec<(f64, f64)>,
+    /// The output filter's state as the inputs see it: volts, and its slope over the corner.
+    lp: (f64, f64),
     /// Samples of frame `frames` already landed.
     partial: usize,
     /// Frame `frames`, computed when part of it landed.
@@ -435,6 +589,12 @@ struct Sim {
     input: Option<InScan>,
     output_starts: usize,
     input_starts: usize,
+    /// An output scan has started since the module was opened.
+    output_ran: bool,
+    /// When the last output scan was stopped.
+    output_stopped: Option<Instant>,
+    /// When the output was last muted or unmuted, and which.
+    muted: Option<(f64, bool)>,
     /// Output stops still to refuse.
     failing_stops: u32,
     /// The output status call panics.
@@ -443,18 +603,13 @@ struct Sim {
 
 impl Sim {
     fn new(params: EmulatorParams) -> Self {
-        let front = Front {
-            range: InputRange::Bip10V,
-            coupling: Coupling::Dc,
-            iepe_on_at: None,
-        };
         Sim {
             params,
             origin: Instant::now(),
             manual_s: 0.0,
             opened: false,
             unplugged: false,
-            front: [front; 4],
+            front: [Front::IDLE; 4],
             plant: None,
             timeline: vec![Event::Level {
                 t: f64::NEG_INFINITY,
@@ -465,6 +620,9 @@ impl Sim {
             input: None,
             output_starts: 0,
             input_starts: 0,
+            output_ran: false,
+            output_stopped: None,
+            muted: None,
             failing_stops: 0,
             status_panics: false,
         }
@@ -472,6 +630,52 @@ impl Sim {
 
     fn now(&self) -> f64 {
         self.origin.elapsed().as_secs_f64() * self.params.speed + self.manual_s
+    }
+
+    fn tau(&self) -> f64 {
+        1.0 / (2.0 * std::f64::consts::PI * self.params.ac_corner_hz.max(1e-6))
+    }
+
+    /// Change what is on input `k`'s cable, and let the coupling see the step it makes. The
+    /// front end stops at [`FRONT_END_V`], so a longer step charges the coupling faster.
+    fn change_cable(&mut self, k: usize, change: impl FnOnce(&mut Front)) {
+        let (now, tau, bias) = (self.now(), self.tau(), self.params.iepe_bias_v);
+        let f = &mut self.front[k];
+        let (before, seen, was_on) = (
+            f.cable_v(now, bias),
+            f.coupled_v(now, tau),
+            f.iepe_on_at.is_some(),
+        );
+        change(f);
+        let (at_once, later) = match f.iepe_on_at.as_mut() {
+            Some(on) => {
+                *on = now;
+                f.powered(bias)
+            }
+            None => (0.0, 0.0),
+        };
+        f.since = now;
+        f.rising_v = later;
+        f.passed_v = if was_on && f.iepe_on_at.is_none() && f.sensor == EmulatedSensor::Open {
+            FLOATING_V
+        } else {
+            (seen + at_once - before).clamp(-FRONT_END_V, FRONT_END_V)
+        };
+    }
+
+    /// Put the settings asked for on the card.
+    fn take_settings(&mut self) {
+        for k in 0..self.front.len() {
+            let Some(setup) = self.front[k].asked.take() else {
+                continue;
+            };
+            self.front[k].range = setup.range;
+            self.front[k].coupling = setup.coupling;
+            if setup.iepe != self.front[k].iepe_on_at.is_some() {
+                let now = self.now();
+                self.change_cable(k, |f| f.iepe_on_at = setup.iepe.then_some(now));
+            }
+        }
     }
 
     fn check(&self, context: &str) -> Result<(), DtError> {
@@ -488,6 +692,23 @@ impl Sim {
 
     /// The pin's analog value at `t`.
     fn analog_at(&self, t: f64) -> f64 {
+        self.played_at(t) * self.open_at(t)
+    }
+
+    /// How much of the output its mute lets through: 1 is all of it.
+    fn open_at(&self, t: f64) -> f64 {
+        let Some((at, on)) = self.muted else {
+            return 1.0;
+        };
+        let gone = ((t - at) / MUTE_RAMP_S).clamp(0.0, 1.0);
+        if on {
+            1.0 - gone
+        } else {
+            gone
+        }
+    }
+
+    fn played_at(&self, t: f64) -> f64 {
         let Some(ev) = self.timeline.iter().rev().find(|e| e.t() <= t) else {
             return 0.0;
         };
@@ -551,10 +772,11 @@ impl Sim {
         }
         let due = ((t - o.t0) * o.rate + 1e-9).floor() as u64 + 1;
         let c = o.ring.len() as u64;
+        let whole = self.params.transfer_frames.max(1) as u64;
         while o.converted < due {
             // The library keeps `lead` samples taken ahead of the converter,
             // copied out of the ring at the moment they are taken.
-            while o.taken < o.converted + o.lead as u64 + 1 {
+            while o.taken < o.converted + o.lead as u64 + 1 || !o.taken.is_multiple_of(whole) {
                 o.in_flight.push_back(o.ring.get((o.taken % c) as usize));
                 o.taken += 1;
             }
@@ -590,24 +812,39 @@ impl Sim {
 
     /// The samples of input frame `i.frames`, in ring column order.
     fn frame_values(&mut self, i: &mut InScan) -> [f64; 5] {
-        let tau = 1.0 / (2.0 * std::f64::consts::PI * self.params.ac_corner_hz.max(1e-6));
+        let tau = self.tau();
         let dt = 1.0 / i.rate;
         let alpha = tau / (tau + dt);
         let mut raw = [0.0f64; 4];
         let mut out = [0.0f64; 5];
         let tf = i.t0 + i.frames as f64 / i.rate;
-        let drive = self.analog_at(tf);
+        let mut drive = self.analog_at(tf);
+        if let Some(hz) = self.params.output_corner_hz {
+            // Two-pole Butterworth, in steps short against its corner.
+            const STEPS: usize = 16;
+            let w = 2.0 * std::f64::consts::PI * hz * dt / STEPS as f64;
+            for _ in 0..STEPS {
+                i.lp.1 += w * (drive - i.lp.0 - std::f64::consts::SQRT_2 * i.lp.1);
+                i.lp.0 += w * i.lp.1;
+            }
+            drive = i.lp.0;
+        }
         match self.plant.as_mut() {
             Some(p) => p(tf, drive, &mut raw),
             None => {
                 if self.params.loopback {
-                    raw[0] = drive;
+                    raw = [drive; 4];
                 }
             }
         }
         for (k, &(ch, range)) in i.spec.channels.iter().enumerate() {
-            let f = self.front[ch as usize];
-            let x = raw[ch as usize];
+            let f = &self.front[ch as usize];
+            // A cable with no sensor on it carries no signal.
+            let x = if f.iepe_on_at.is_some() && !f.fitted() {
+                0.0
+            } else {
+                raw[ch as usize]
+            };
             let mut v = match f.coupling {
                 Coupling::Dc => x,
                 Coupling::Ac => {
@@ -617,12 +854,10 @@ impl Sim {
                     y
                 }
             };
-            if let Some(on) = f.iepe_on_at {
-                v += match f.coupling {
-                    Coupling::Ac => self.params.iepe_bias_v * (-(tf - on).max(0.0) / tau).exp(),
-                    Coupling::Dc => self.params.iepe_bias_v,
-                };
-            }
+            v += match f.coupling {
+                Coupling::Ac => f.coupled_v(tf, tau),
+                Coupling::Dc => f.cable_v(tf, self.params.iepe_bias_v),
+            };
             let rail = range.volts();
             out[k] = v.clamp(-rail, rail);
         }
@@ -679,6 +914,19 @@ impl Sim {
     }
 }
 
+impl Emulator {
+    /// The library waits on the transfers of a module that is no longer there.
+    fn hold_if_gone(&self) {
+        let held = {
+            let s = self.lock();
+            s.unplugged.then_some(s.params.gone_after)
+        };
+        if let Some(t) = held {
+            std::thread::sleep(t);
+        }
+    }
+}
+
 impl DtDriver for Emulator {
     fn list_devices(&mut self) -> Result<Vec<DeviceDescriptor>, DtError> {
         let s = self.lock();
@@ -703,6 +951,17 @@ impl DtDriver for Emulator {
             )));
         }
         s.opened = true;
+        s.output_ran = false;
+        // The library puts its defaults on the card as it opens it.
+        s.catch_up();
+        for f in &mut s.front {
+            f.asked = Some(InputSetup {
+                range: InputRange::Bip10V,
+                coupling: Coupling::Dc,
+                iepe: false,
+            });
+        }
+        s.take_settings();
         Ok(())
     }
 
@@ -719,19 +978,11 @@ impl DtDriver for Emulator {
     fn configure_input(&mut self, channel: u32, setup: InputSetup) -> Result<(), DtError> {
         let mut s = self.lock();
         s.check("configure input")?;
-        s.catch_up();
-        let now = s.now();
         let f = s
             .front
             .get_mut(channel as usize)
             .ok_or_else(|| DtError::config(format!("emulated module has no input {channel}")))?;
-        f.range = setup.range;
-        f.coupling = setup.coupling;
-        f.iepe_on_at = match (setup.iepe, f.iepe_on_at) {
-            (true, Some(t)) => Some(t),
-            (true, None) => Some(now),
-            (false, _) => None,
-        };
+        f.asked = Some(setup);
         Ok(())
     }
 
@@ -740,7 +991,12 @@ impl DtDriver for Emulator {
         rate_hz: f64,
         with_output: bool,
     ) -> Result<(f64, Option<f64>), DtError> {
-        self.lock().check("probe rates")?;
+        {
+            let mut s = self.lock();
+            s.check("probe rates")?;
+            s.catch_up();
+            s.take_settings();
+        }
         let input = rate_for(rate_hz, INPUT_MIN_HZ, INPUT_MAX_HZ, "input")?;
         let output = if with_output {
             Some(rate_for(rate_hz, OUTPUT_MIN_HZ, OUTPUT_MAX_HZ, "output")?)
@@ -769,6 +1025,7 @@ impl DtDriver for Emulator {
             )));
         }
         let rate = rate_for(spec.rate_hz, INPUT_MIN_HZ, INPUT_MAX_HZ, "input")?;
+        s.take_settings();
         let now = s.now();
         let t0 = ((now * rate).ceil() + s.params.io_start_offset_frames as f64) / rate;
         s.input = Some(InScan {
@@ -780,6 +1037,7 @@ impl DtDriver for Emulator {
             running: true,
             error: None,
             hp: vec![(0.0, 0.0); spec.channels.len()],
+            lp: (0.0, 0.0),
             partial: 0,
             pending: None,
         });
@@ -788,16 +1046,24 @@ impl DtDriver for Emulator {
     }
 
     fn input_status(&mut self) -> Result<ScanState, DtError> {
+        self.hold_if_gone();
         let mut s = self.lock();
-        s.check("input status")?;
-        s.catch_up();
+        let unsaid = s.unplugged && s.params.gone_unsaid;
+        if !unsaid {
+            s.check("input status")?;
+            s.catch_up();
+        }
         Ok(match s.input.as_ref() {
-            Some(i) => Sim::status_of(
-                i.running,
-                i.frames * i.spec.columns() as u64 + i.partial as u64,
-                i.ring.len(),
-                i.error,
-            ),
+            Some(i) => {
+                let whole = s.params.transfer_frames.max(1) as u64;
+                let frames = i.frames - i.frames % whole;
+                Sim::status_of(
+                    i.running || unsaid,
+                    frames * i.spec.columns() as u64 + i.partial as u64,
+                    i.ring.len(),
+                    i.error,
+                )
+            }
             None => Sim::status_of(false, 0, 0, None),
         })
     }
@@ -828,8 +1094,17 @@ impl DtDriver for Emulator {
         let lead = s
             .params
             .output_lead_frames
-            .unwrap_or_else(|| uldaq_output_lead_frames(rate));
-        let now = s.now();
+            .unwrap_or_else(|| uldaq_output_lead_frames(rate))
+            .saturating_sub(s.params.lead_short_frames);
+        let mut now = s.now();
+        if s.output_ran {
+            let v = s.analog_at(now);
+            let pulse = s.params.restart_pulse_v;
+            s.timeline.push(Event::Level { t: now, v: pulse });
+            now += RESTART_PULSE_S;
+            s.timeline.push(Event::Level { t: now, v });
+        }
+        s.output_ran = true;
         let t0 = (now * rate).ceil() / rate;
         let before = s.analog_at(t0);
         let first = s.dac.len();
@@ -866,15 +1141,19 @@ impl DtDriver for Emulator {
     }
 
     fn output_status(&mut self) -> Result<ScanState, DtError> {
+        self.hold_if_gone();
         let mut s = self.lock();
         if s.status_panics {
             drop(s);
             panic!("emulated fault in the output status call");
         }
-        s.check("output status")?;
-        s.catch_up();
+        let unsaid = s.unplugged && s.params.gone_unsaid;
+        if !unsaid {
+            s.check("output status")?;
+            s.catch_up();
+        }
         Ok(match s.output.as_ref() {
-            Some(o) => Sim::status_of(o.running, o.taken, o.ring.len(), o.error),
+            Some(o) => Sim::status_of(o.running || unsaid, o.taken, o.ring.len(), o.error),
             None => Sim::status_of(false, 0, 0, None),
         })
     }
@@ -894,6 +1173,9 @@ impl DtDriver for Emulator {
             });
         }
         let t = s.now();
+        if s.output.as_ref().is_some_and(|o| o.running) {
+            s.output_stopped = Some(Instant::now());
+        }
         s.end_output(t, None);
         Ok(())
     }
@@ -907,7 +1189,12 @@ impl DtDriver for Emulator {
                 "emulated module: a single output value while the output scan runs",
             ));
         }
-        let t = s.now();
+        let mut t = s.now();
+        if s.output_stopped.is_some_and(|w| w.elapsed() < EARLY_ZERO) {
+            let v = s.params.early_zero_pulse_v;
+            s.timeline.push(Event::Level { t, v });
+            t += RESTART_PULSE_S;
+        }
         s.timeline.push(Event::Level {
             t,
             v: volts.clamp(-10.0, 10.0),
@@ -920,6 +1207,31 @@ impl DtDriver for Emulator {
             .params
             .output_lead_frames
             .unwrap_or_else(|| uldaq_output_lead_frames(rate_hz))
+    }
+
+    fn mute_output(&mut self, on: bool) -> Result<bool, DtError> {
+        let mut s = self.lock();
+        s.check("mute")?;
+        if !s.params.mutes {
+            return Ok(false);
+        }
+        s.catch_up();
+        if s.muted.is_some_and(|(_, was)| was) != on {
+            s.muted = Some((s.now(), on));
+        }
+        Ok(true)
+    }
+
+    fn zero_after_stop(&self) -> Duration {
+        crate::driver::ZERO_AFTER_STOP
+    }
+
+    fn keeps_output(&self) -> bool {
+        true
+    }
+
+    fn counts_by_itself(&self) -> bool {
+        self.lock().params.speed > 0.0
     }
 
     /// The emulator models the `uldaq` binding and its start order.
@@ -1056,7 +1368,7 @@ mod tests {
         e.stop_output_scan().unwrap();
         p.advance(100.0 / rate);
         assert_eq!(p.pin_v(), 0.5, "a stopped scan holds");
-        e.write_output_value(0.0).unwrap();
+        e.zero_stopped_output().unwrap();
         assert_eq!(p.pin_v(), 0.0);
         e.write_output_value(0.25).unwrap();
         p.unplug();
@@ -1071,35 +1383,67 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn an_iepe_input_starts_at_its_bias_decays_through_the_coupling_and_saturates() {
-        let (mut e, p) = opened(2);
-        e.configure_input(
-            1,
-            InputSetup {
-                range: InputRange::Bip1V,
+    /// What input 1 reads with its IEPE current on for 1 s, then for 2 s after it went off.
+    fn power_cycled(sensor: EmulatedSensor) -> (Vec<f64>, Vec<f64>) {
+        let mut e = Emulator::new(EmulatorParams {
+            speed: 0.0,
+            iepe_bias_v: 12.08,
+            ..EmulatorParams::default()
+        });
+        let p = e.probe();
+        let id = e.list_devices().unwrap()[0].id.clone();
+        e.open(&id).unwrap();
+        p.set_sensor(1, sensor);
+        let mut run = |iepe: bool, seconds: f64| {
+            let setup = InputSetup {
+                range: InputRange::Bip10V,
                 coupling: Coupling::Ac,
-                iepe: true,
-            },
-        )
-        .unwrap();
-        let spec = InputScanSpec {
-            channels: vec![(1, InputRange::Bip1V)],
-            with_readback: false,
-            rate_hz: 1000.0,
-            block_frames: 0,
+                iepe,
+            };
+            e.configure_input(1, setup).unwrap();
+            assert_ne!(
+                p.input_setup(1).unwrap().2,
+                iepe,
+                "set before a scan started"
+            );
+            let spec = InputScanSpec {
+                channels: vec![(1, InputRange::Bip10V)],
+                with_readback: false,
+                rate_hz: 1000.0,
+                block_frames: 0,
+            };
+            let ring = ScanBuffer::zeros(10_000);
+            e.start_input_scan(&spec, &ring).unwrap();
+            assert_eq!(p.input_setup(1).unwrap().2, iepe);
+            p.advance(seconds);
+            e.stop_input_scan().unwrap();
+            (0..(seconds * 1000.0) as usize - 5)
+                .map(|n| ring.get(n))
+                .collect::<Vec<f64>>()
         };
-        let ring = ScanBuffer::zeros(100_000);
-        let rate = e.start_input_scan(&spec, &ring).unwrap();
-        p.advance(30.0);
-        // Saturated at the 1 V rail at first ...
-        assert_eq!(ring.get(0), 1.0);
-        // ... off the rail once the 10 V bias has decayed below 1 V
-        // (tau = 1.59 s: about 3.7 s) ...
-        let at = |s: f64| ring.get((s * rate) as usize);
-        assert!(at(5.0) < 1.0 && at(5.0) > 0.0, "{}", at(5.0));
-        // ... and near zero after many time constants.
-        assert!(at(29.0).abs() < 1e-6, "{}", at(29.0));
+        (run(true, 1.0), run(false, 2.0))
+    }
+
+    #[test]
+    fn iepe_inputs_come_on_and_go_off_as_a_card_was_measured_to() {
+        // Off a card: at power on, 0.5 s and 1 s later, as the power goes off, and the
+        // fraction of that left 1 s after.
+        for (sensor, on, off, left) in [
+            (EmulatedSensor::Fitted, [4.33, 5.96, 6.53], -1.81, 0.713),
+            (EmulatedSensor::Quick, [10.0, 8.77, 7.13], -3.71, 0.652),
+            (EmulatedSensor::Open, [10.0, 9.52, 8.02], -1.43, 0.957),
+            (EmulatedSensor::Shorted, [0.0, 0.0, 0.0], 0.0, 1.0),
+        ] {
+            let (y, z) = power_cycled(sensor);
+            for (n, want) in [(0, on[0]), (500, on[1]), (990, on[2])] {
+                assert!((y[n] - want).abs() < 0.5, "{sensor:?} on {n} ms: {}", y[n]);
+            }
+            assert!((z[0] - off).abs() < 0.5, "{sensor:?} off: {}", z[0]);
+            if off != 0.0 {
+                let got = z[1000] / z[0];
+                assert!((got - left).abs() < 0.06, "{sensor:?} left: {got}");
+            }
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@
 	import type { ScreenState } from '../screen/screen.svelte';
 	import FinderArticle from './FinderArticle.svelte';
 	import FinderChannels from './FinderChannels.svelte';
+	import FinderHere from './FinderHere.svelte';
 	import FinderLevels from './FinderLevels.svelte';
 	import FinderRun from './FinderRun.svelte';
 	import FinderSummary from './FinderSummary.svelte';
@@ -47,13 +48,17 @@
 {/snippet}
 
 {#snippet files()}
-	<SetupFileBar {app} module="model_finder" />
+	<!-- above every section, not in the summary: that folds itself in a narrow window, and this must be read -->
+	<div class="side">
+		<FinderHere {finder} onconfigure={() => tests.toConfigure()} />
+		<SetupFileBar {app} module="model_finder" />
+	</div>
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}
 	<!-- One column beside the section: the frame's grid has a single cell for the summary. -->
 	<div class="side">
-		<FinderSummary {finder} onopen={open} onconfigure={() => tests.toConfigure()} />
+		<FinderSummary {finder} onopen={open} />
 	</div>
 {/snippet}
 

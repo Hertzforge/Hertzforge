@@ -2,7 +2,7 @@
 	/**
 	 * The station picker, in Configure: the simulator, NI-DAQmx devices from the service's scan, a
 	 * DT9837A, or a LAN-XI module. Driver-simulated NI devices and the two emulators are named as such
-	 * and give SIM data; only physical devices give LIVE data. A physical DT9837A or LAN-XI module is
+	 * and give SIM data; only physical devices give LIVE data. A physical LAN-XI module is
 	 * an experimental station, and is labeled so. A module is on a network, so no scan finds it: it is
 	 * added by its address, and until one is, nothing here names LAN-XI but the form that adds it. Several
 	 * modules are kept in step by PTP, and how is asked only once more than one is chosen. The choice is a draft until Configure's Use This Station; the service checks
@@ -122,11 +122,11 @@
 		<button class="kind" role="radio" aria-checked={draft.kind === 'dt9837'} data-testid="station-dt9837" disabled={disabled || !dt.available} onclick={() => acq.chooseStation('dt9837')}>
 			<span class="radio" aria-hidden="true"></span>
 			<span class="body">
-				<span class="name">DT9837A <span class="tag experimental" data-testid="dt9837-experimental">Experimental</span> {#if sel?.kind === 'dt9837'}<span class="inuse">In use</span>{/if}</span>
+				<span class="name">DT9837A {#if sel?.kind === 'dt9837'}<span class="inuse">In use</span>{/if}</span>
 				{#if !dt.available}
 					<span class="desc unavailable" data-testid="dt9837-unavailable">{dt.unavailable?.message ?? 'Not available.'}</span>
 				{:else}
-					<span class="desc">{dt.devices.length} {dt.devices.length === 1 ? 'device' : 'devices'} in the last scan{dtScanned ? `, at ${dtScanned}` : ''}. Inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.</span>
+					<span class="desc">{dt.devices.length} {dt.devices.length === 1 ? 'device' : 'devices'} in the last scan{dtScanned ? `, at ${dtScanned}` : ''}. Four inputs with sensor power and one output, on USB.</span>
 				{/if}
 			</span>
 		</button>
@@ -258,7 +258,7 @@
 									{#if d.simulated}
 										<span class="tag simulated" title="The emulator: no physical device is behind this name.">Emulator</span>
 									{:else}
-										<span class="tag physical">Physical</span> <span class="tag experimental">Experimental</span>
+										<span class="tag physical">Physical</span>
 									{/if}
 								</td>
 							</tr>

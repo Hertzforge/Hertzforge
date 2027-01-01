@@ -134,6 +134,9 @@ named, so a station set to refuse never quietly stops refusing.
 - A commanded zero is written as zero, so a stopped or idle output is never driven by its
   correction.
 - Each input's reading is corrected in volts through its row's sensitivity.
+- A correction keeps the sample rate it was measured at (`rate_hz`). Where the device's gain is not
+  the same at every rate, its specification file states the change (`gain_per_hz`), the correction
+  keeps that too, and the run is corrected by the gain at its own rate.
 - Overload marks come from what the converter saw, so a correction cannot hide an overload.
 - A record that sets a correction beyond the bounds above is not applied, and the station is
   refused.
@@ -203,12 +206,17 @@ The steps, in order:
 4. **Each group of inputs** on one node with a calibrated output and the meter. A group is as many
    inputs as the output's rated current feeds at the top level, from the inputs' impedance. DC is
    measured at ±80 %, ±40 % and 0 of the input range. An input that takes no DC is measured with a
-   1 kHz sine instead, for gain only, and its lower TUR is stated.
+   1 kHz sine instead, for gain only, and its lower TUR is stated. An input with more than one range
+   (a DT9837A's ±10 V and ±1 V) is taken on each in turn, on the same connection; every level not
+   meant for an input leaves it on its largest range.
 5. **A review** after each output and each group (`calibrate` only). A gain and offset is proposed
    where an as-found error passes a quarter of its tolerance. The operator accepts or declines it,
    and every as-found point is measured again as left, an output's 1 kHz points with its DC ones, so
    a correction fitted to DC is shown to hold at 1 kHz too. A fit outside the correction bounds is
    refused, so a broken channel fails and is not corrected.
+
+The meter's readings count once they stand together within its accuracy, so a point just after a
+change from DC to AC waits for the meter to settle. A meter that does not settle fails the step.
 
 The session commands and reads raw volts and applies corrections itself. The as-found is what the
 station does with the corrections in force, and a new correction is fitted to the raw values.
@@ -234,6 +242,11 @@ corrections are a person's alone: the seat refuses them to an agent, and so does
   `manual_meter`). Its entry's `reference` gives its own calibration dates and names its
   specification file, which the station keeps in `calibration/specs/` beside any device
   specifications of its own. A meter the operator reads waits on each value entered.
+- **On a DT9837A** the run is at 46 875 Hz, a rate its clock gives whole, and its output and its
+  inputs each have their own specification, from the maker's typical figures. A physical card
+  is driven on macOS and Windows, where its emergency stop has been timed; on another system opening
+  it is refused. Records made on its emulator go to `calibration/simulated/`. Accelerometer calibration is
+  not available on it.
 - **On the simulator** the run is on the simulated calibration bench: two outputs and four inputs
   with known errors, a node the connection steps wire, and a simulated meter on the node. Its
   records go to `calibration/simulated/`, so a simulated record never stands for the hardware's.

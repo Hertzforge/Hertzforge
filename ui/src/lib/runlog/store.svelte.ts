@@ -5,15 +5,15 @@
  * each box by its kind and judges the entry, so this only keeps what is on screen.
  */
 
+import { panes } from '$lib/shell/pane/panes.svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { FormSpec, RunEvent, RunLogView, RunRecordRow } from './types';
 
 const INITIALS_KEY = 'hertzforge.runlog.initials';
 const SHOWN_KEY = 'hertzforge.runlog.shown';
-const WIDTH_KEY = 'hertzforge.runlog.width';
 
 /** What the proposed entries say when this connection's project holds no run record. */
-export const NO_RUNS = "This window's project holds no run record. Open the project that holds the run here (Whole Window shows the workspace), then Refresh.";
+export const NO_RUNS = "This window's project holds no run record. Open the project that holds the run here (where the Run Log fills the window, Fill the Window in its menu brings the project back), then Refresh.";
 
 /** How long typing rests before a live form is read again, in ms. */
 const PREVIEW_REST_MS = 120;
@@ -65,8 +65,6 @@ export class RunLogState {
 	windowed = $state(false);
 	/** Closes that window. */
 	closeWindow: (() => void) | null = null;
-	/** The window's width beside a workspace, in CSS pixels. */
-	width = $state(Number(stored(WIDTH_KEY)) || 560);
 	log = $state.raw<RunLogView | null>(null);
 	/** The form open; null shows the level row. */
 	form = $state<Typing | null>(null);
@@ -104,18 +102,16 @@ export class RunLogState {
 
 	constructor(private readonly analysis: ServiceClient) {}
 
+	/** The top bar's Run Log: the pane is brought out, opened where it stands folded, or taken away. */
 	toggle(): void {
-		// the log comes back beside the workspace, and the next hides it
+		// the log comes back beside the workspace, and the next takes it away
 		if (this.windowed) return this.closeWindow?.();
+		if (this.shown && panes.folded('runlog')) return panes.set('runlog', false);
 		this.shown = !this.shown;
+		if (this.shown) panes.set('runlog', false);
 		if (!this.shown) this.alone = false;
 		store(SHOWN_KEY, this.shown ? '1' : '0');
 		if (this.shown) void this.sync();
-	}
-
-	resize(width: number): void {
-		this.width = Math.round(Math.min(Math.max(width, 380), 1400));
-		store(WIDTH_KEY, String(this.width));
 	}
 
 	setInitials(value: string): void {

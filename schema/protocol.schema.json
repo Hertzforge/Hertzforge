@@ -3066,14 +3066,26 @@
     },
     "calibrateSetupParams": {
       "type": "object", "required": ["mode"], "additionalProperties": false,
-      "description": "A station calibration's setup (docs/calibration-record.md, The Procedure). mode: calibrate (as found, corrections on acceptance, as left; a calibration record), verify (as found only; a verification record) or quick_check (at most 1 V, no acknowledgment, no record). meter names the reference meter, an instrument of the station's list; on the simulator it may be left out for the bench's own. source names the output (device/channel) that feeds the inputs; the first output when left out. operator is required for a calibration and a verification.",
+      "description": "A station calibration's setup (docs/calibration-record.md, The Procedure). mode: calibrate (as found, corrections on acceptance, as left; a calibration record), verify (as found only; a verification record) or quick_check (at most 1 V, no acknowledgment, no record). meter names the reference meter, an instrument of the station's list; on the simulator it may be left out for the bench's own. source names the output (device/channel) that feeds the inputs; the first output when left out. operator is required for a calibration and a verification. rate_hz is the sample rate, a DT9837A station only (10000 to 52734; 46875 when left out).",
       "properties": {
         "mode": {"enum": ["calibrate", "verify", "quick_check"]},
         "meter": {"type": ["string", "null"]},
         "source": {"type": ["string", "null"]},
         "operator": {"type": ["string", "null"]},
         "ambient_c": {"type": ["number", "null"]},
-        "warm_up_min": {"type": ["number", "null"]}
+        "warm_up_min": {"type": ["number", "null"]}, "rate_hz": {"type": ["number", "null"], "minimum": 10000, "maximum": 52734}
+      }
+    },
+    "calibrateChoicesResult": {
+      "type": "object",
+      "required": ["meters", "not_listed", "outputs", "bench_meter"],
+      "additionalProperties": false,
+      "description": "What a calibration can name, from a scan that opens nothing. meters: the reference meters of the station's instrument list, by name, with whether each was found on USB (null for a meter that is not on USB, or when USB could not be read). not_listed: instruments found on USB that the list does not have. outputs: the selected station's outputs, device/channel. bench_meter: the simulator's own meter answers when none is named.",
+      "properties": {
+        "meters": {"type": "array", "items": {"type": "object", "required": ["name", "title", "connected"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1}, "title": {"type": ["string", "null"]}, "connected": {"type": ["boolean", "null"]}}}},
+        "not_listed": {"type": "array", "items": {"type": "object", "required": ["title", "usb"], "additionalProperties": false, "properties": {"title": {"type": "string"}, "usb": {"type": "string"}}}},
+        "outputs": {"type": "array", "items": {"type": "string"}},
+        "bench_meter": {"type": "boolean"}
       }
     },
     "calibratePlanParams": {"$ref": "#/$defs/calibrateSetupParams"},
@@ -3093,7 +3105,7 @@
     "calibrateStation": {
       "type": "object", "required": ["kind", "devices", "outputs", "inputs", "rate_hz"], "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["sim", "ni"]},
+        "kind": {"enum": ["sim", "ni", "dt9837"]},
         "devices": {"type": "array"},
         "outputs": {"type": "array"},
         "inputs": {"type": "array"},
@@ -4328,7 +4340,7 @@
       "type": "object",
       "required": ["id", "product", "serial", "simulated", "parent", "slot", "timing_family", "inputs", "outputs", "experimental"],
       "additionalProperties": false,
-      "description": "A DT9837A the scan found. simulated is the emulator; a physical card is experimental.",
+      "description": "A DT9837A the scan found. simulated is the emulator.",
       "properties": {
         "id": {"type": "string", "minLength": 1},
         "product": {"type": "string"},
@@ -4339,11 +4351,8 @@
         "timing_family": {"type": ["string", "null"]},
         "inputs": {"type": "array", "items": {"$ref": "#/$defs/discoveredChannel"}},
         "outputs": {"type": "array", "items": {"$ref": "#/$defs/discoveredChannel"}},
-        "experimental": {"type": "boolean"}
-      },
-      "if": {"properties": {"simulated": {"const": true}}},
-      "then": {"properties": {"experimental": {"const": false}}},
-      "else": {"properties": {"experimental": {"const": true}}}
+        "experimental": {"const": false}
+      }
     },
     "simStation": {
       "type": "object", "required": ["kind", "title", "available", "class", "inputs", "outputs", "clock", "models"],
@@ -4441,11 +4450,11 @@
     "dt9837Station": {
       "type": "object", "required": ["kind", "title", "experimental", "available", "unavailable", "scanned_unix", "devices"],
       "additionalProperties": false,
-      "description": "The DT9837A station. Experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench. Selecting a physical card takes acknowledge_experimental.",
+      "description": "The DT9837A station.",
       "properties": {
         "kind": {"const": "dt9837"},
         "title": {"type": "string"},
-        "experimental": {"const": true},
+        "experimental": {"const": false},
         "available": {"type": "boolean"},
         "unavailable": {
           "type": ["object", "null"], "required": ["reason", "message"], "additionalProperties": false,

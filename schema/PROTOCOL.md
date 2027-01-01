@@ -357,6 +357,15 @@ never less than three report intervals) with no report naming it, and says the s
 silent. A slow answer, such as a show of a model with millions of nodes, is waited for however
 long it takes; a service that has stopped is found within the timeout.
 
+A page that reloads names itself with `project.claim` `{"session": ...}` and gets the project it had,
+or null for none. Work still running on that project is finished first: until then the claim is not
+answered, and the service sends event topic `project.waiting`, `{"title", "doing", "unsaved"}`, every
+`working_s`: the project's name, what runs on it (blank where that has no name) and whether it holds
+work that is not saved. A `project.new`, `project.open` or `project.recover` sent before the claim is
+answered, which would take the place of that work, is `refused` with `reason` `bringing_back` and does
+nothing. The same claim with `"without": true` ends the wait: the page begins with an empty project,
+and the recovery copy of the other is offered by `project.recovery`.
+
 The control service sends no such report, and its `hello` carries no `working_s`. The shell gives
 a request to it its timeout as a whole: 10 s, and a minute for the requests that arm the station,
 whose settle of the IEPE inputs may take 45 s before it refuses. Whether its connection is alive
@@ -2740,7 +2749,7 @@ plain words: it never names a protocol method.
 | `lanxi_hardware_off` | `refused` | The module is a physical one, and this build of the service runs on the emulator alone | `device` |
 | `device_not_chosen` | `refused` | The DT9837A scan found more than one device and the selection named none | `found` |
 | `unsupported_product` | `refused` | The selected device is not a DT9837A (another variant) | `device`, `product` |
-| `experimental_not_acknowledged` | `refused` | A physical DT9837A was selected without `acknowledge_experimental` | `device` |
+| `experimental_not_acknowledged` | `refused` | A physical LAN-XI module was selected without `acknowledge_experimental` | `device` |
 | `scan_failed` | `refused` | The driver refused the scan | |
 | `devices_absent` | `refused` | Selected devices are not in the latest scan | `missing`, `found` |
 | `mixed_simulated_and_real` | `refused` | The selection mixes driver-simulated and physical devices | `simulated`, `real` |
@@ -3634,7 +3643,7 @@ operator's action or the controller's event.
 |---|---|---|
 | `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837, lanxi],"selected"}` |
 | `station.addresses` | `{"kind":"lanxi","addresses":[address...]}` | the `station.list` result |
-| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` or `{"kind":"lanxi","devices":[address...],"acknowledge_experimental","ptp"}` | `{"selected"}` |
+| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id]}` or `{"kind":"lanxi","devices":[address...],"acknowledge_experimental","ptp"}` | `{"selected"}` |
 
 The station is the one hardware and simulation setup every module runs on: no module's
 configuration names a station or a simulator model, and each takes the selection when it
@@ -3650,12 +3659,12 @@ by name instead.
  "devices":[{"id":"cDAQ1Mod1","product":"NI 9234","serial":"01A2B3C4","simulated":false,
              "parent":"cDAQ1","slot":1,"timing_family":"cDAQ1",
              "inputs":[{"id":"ai0","label":"ai0"}],"outputs":[]}]}
-{"kind":"dt9837","title":"DT9837A","experimental":true,"available":true,"unavailable":null,
+{"kind":"dt9837","title":"DT9837A","experimental":false,"available":true,"unavailable":null,
  "scanned_unix":1793577600,
  "devices":[{"id":"DT9837A-1","product":"DT9837A","serial":"1D2E3F4A","simulated":false,
              "parent":null,"slot":null,"timing_family":null,
              "inputs":[{"id":"DT9837A-1/ai0","label":"ai0"}, ...],
-             "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":true}]}
+             "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":false}]}
 {"kind":"lanxi","title":"LAN-XI","experimental":true,"available":true,"unavailable":null,
  "scanned_unix":1793577600,"addresses":["192.168.1.20","192.168.1.21"],
  "devices":[{"id":"192.168.1.20","product":"3050-B-040","serial":"100123","simulated":false,
@@ -3671,11 +3680,10 @@ by name instead.
 - `available` false on `ni` comes with `unavailable: {"reason","message"}`, using the station
   reasons above (`ni_driver_unavailable`, `no_ni_devices`, `scan_failed`); on `dt9837`,
   `dt9837_driver_unavailable`, `no_dt9837_devices` or `scan_failed`.
-- The DT9837A station is experimental: inputs are supported for recording and modal
-  acquisition; output and closed-loop runs stay refused until it is verified on the bench (a
-  drive run on it is refused `arm_refused` when it arms). Its entry carries
-  `experimental: true`, and each device says whether it is experimental: a physical card is, the
-  emulator is not. The emulator (`simulated: true`) is listed only when the service runs with
+- On a DT9837A a run that drives, open or closed loop, arms on macOS and Windows at 10 to
+  51.2 kHz, where its emergency stop has been timed and its output and inputs have been shown to
+  share one clock; elsewhere the drive is refused `arm_refused` when it arms. `experimental` is
+  false on it. The emulator (`simulated: true`) is listed only when the service runs with
   `HERTZFORGE_DT9837_EMULATOR=1`. A device's channels are its four inputs and its output, bound
   in the channel table as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
 - A LAN-XI module is on a network, so it is not found by a scan: the operator gives its address,
@@ -3696,7 +3704,7 @@ by name instead.
   physical module has had its output measured, so `outputs` is empty whatever the module has, a drive
   row finds no channel to bind, and a run that drives is refused. The emulator lists its outputs,
   `<address>/ao1` and up, and one emulated module or several can be driven. The station is
-  experimental, as the DT9837A station is, and has been run against its emulator only. The emulator (`simulated: true`) is a module played on this
+  experimental, and has been run against its emulator only. The emulator (`simulated: true`) is a module played on this
   computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it, and with a
   number up to 4 it starts that many, which can be selected together.
 - Several LAN-XI modules sample as one by PTP, the precision time protocol. The first of `devices`
@@ -3775,7 +3783,7 @@ driver and tasks, no physical signal), `ni_real` (physical NI devices), `dt9837_
 DT9837A emulator), `dt9837_real` (a physical DT9837A), `lanxi_emulated` (the LAN-XI emulator) or
 `lanxi_real` (a physical LAN-XI module). `source` follows from it: `HARDWARE` for `ni_real`,
 `dt9837_real` and `lanxi_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
-simulator. On `dt9837` and `lanxi`, `selected` also carries `experimental` (the device is a physical one)
+simulator. On `dt9837` and `lanxi`, `selected` also carries `experimental` (the device is a physical LAN-XI module)
 and `acknowledged_experimental` (the operator acknowledged it when selecting).
 
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
@@ -3783,10 +3791,10 @@ kind, `ni` or `lanxi` with no devices, `dt9837` without exactly one, or a `ptp` 
 `run_active`, `ni_driver_unavailable`, `no_ni_devices`, `scan_failed`, `devices_absent`,
 `mixed_simulated_and_real`, `mixed_timing_families`, `hardware_busy`, and `simulate_only` for
 `ni`, `dt9837` or `lanxi` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
-`no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
-is selected only with `acknowledge_experimental: true`, which a client sends after the operator
-has confirmed it. On `lanxi` also `lanxi_no_answer`, `lanxi_hardware_off` for a physical module on a
-service not built to run on one, and `experimental_not_acknowledged`, the same way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
+`no_dt9837_devices` and `unsupported_product`. On `lanxi` also `lanxi_no_answer`,
+`lanxi_hardware_off` for a physical module on a service not built to run on one, and
+`experimental_not_acknowledged`: a physical module is selected only with
+`acknowledge_experimental: true`, which a client sends after the operator has confirmed it; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
 (a type that works alone, or no sample rate in common) are refused `arm_refused`, an emulated one
 with a physical one `mixed_simulated_and_real`, and the addresses are added to the list held. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
@@ -9631,14 +9639,15 @@ station at 12 800 Hz:
   and the input group delay are the figures the station states: the simulator's 4 frames (or the
   lookahead a simulated station states) with no group delay, or an NI station's two blocks and its
   input path's documented group delay, 38.4 + 3.2e-6 times the rate in samples, rounded up (39
-  frames at 12 800 Hz). A DT9837A has two blocks of lookahead and states no group delay. The run
-  state carries the armed station's own.
+  frames at 12 800 Hz). A DT9837A's lookahead is what its driver takes ahead of the output
+  plus two blocks or 0.1 s, whichever is longer, and it states no group delay. The run state
+  carries the armed station's own.
 - `band_hz`: the band as it stands at the requested rate; a station that programs another rate
   may narrow it at start.
 - `pipeline_frames` and `pipeline_s`: how many input frames still carry the tone from before a
   change at the moment the change is made: the drive the start writes ahead into the station's
-  output and into the service's own queue (two lookaheads), plus the station's input group delay
-  where it states one. The survey line and the measured frequency wait it out after every change.
+  output and into the service's own queue (another lookahead; 25 ms on a DT9837A or a LAN-XI
+  station, which hold more themselves), plus the station's input group delay where it states one. The survey line and the measured frequency wait it out after every change.
   The run state carries the armed station's own figure.
 - `rise_s` and `stop_s`: how long a rise from 0 V and the stop take at the drive slew: 40 dB at
   `slew.drive_db_per_s`, then the step to 0 V (or, rising, the step from 0 V to 1% of the level
@@ -11366,6 +11375,7 @@ holds the seat, stopped by any connection.
 
 | Method | Seat class | What it does |
 |---|---|---|
+| `calibrate.choices` | read | The reference meters and the outputs a calibration can name, from a scan. Nothing is opened. |
 | `calibrate.plan` | plan | The steps a calibration would take, without opening the station. |
 | `calibrate.configure` | prepare | A run, configured. Nothing is opened. |
 | `calibrate.start` | run | The run's thread starts and waits on its first step. |
@@ -11384,7 +11394,8 @@ holds the seat, stopped by any connection.
 `calibrate.plan` and `calibrate.configure` take `mode` (`calibrate`, `verify` or
 `quick_check`), `meter` (the reference meter: an instrument of the station's list whose driver
 is a meter's), `source` (the output that feeds the inputs, `device/channel`; the first output by
-default), `operator` (required for `calibrate` and `verify`), `ambient_c` and `warm_up_min`.
+default), `operator` (required for `calibrate` and `verify`), `ambient_c`, `warm_up_min` and,
+on a DT9837A only, `rate_hz` (10000 to 52734; 46875 by default).
 On the simulator the meter may be left out: the simulated calibration bench has its own.
 
 A run walks its plan. Whenever it waits on a person, every output is at 0 V and the station is

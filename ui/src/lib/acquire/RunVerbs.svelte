@@ -11,6 +11,7 @@
 	import Icon from '$lib/shell/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import type { ActionId, RunBarHost } from './actions';
+	import { endsSeen } from './screen/endsSeen.svelte';
 	import SetupOriginNote from './setupFiles/SetupOriginNote.svelte';
 	import RestoredTable from './RestoredTable.svelte';
 	import { acquireTable } from './store.svelte';
@@ -169,7 +170,7 @@
 
 	{#if layout === 'bar'}{@render why()}{/if}
 
-	<div class="ends">
+	<div class="ends" data-ends use:endsSeen.watch>
 		{#if shown('stop')}
 			<button class="btn stop" data-testid="act-stop" aria-disabled={!a.stop.enabled} class:off={!a.stop.enabled} onclick={() => run_('stop', () => acq.stop())} {...tip('stop')}>
 				<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -333,7 +334,7 @@
 		}
 	}
 
-	@media (max-width: 900px) {
+	@container workspace (max-width: 816px) {
 		.ends {
 			width: 100%;
 			margin-left: 0;

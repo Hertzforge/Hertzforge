@@ -29,8 +29,7 @@
 	const sectionOf = (it: { field?: string | null; channel?: number | null; row?: number; reason: string }) => msineSectionOf(msineItemKey(it as never, d));
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="msine-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="msine-summary">
 	<dl>
 		<div><dt>Title</dt><dd>{msineTitleOf(d)}</dd></div>
 		<div><dt>Channels</dt><dd>{d.controls.length} {d.controls.length === 1 ? 'control' : 'controls'}, {d.drives.length} {d.drives.length === 1 ? 'drive' : 'drives'}{d.limits.channels.length ? `, ${d.limits.channels.length} limit` : ''}</dd></div>
@@ -92,20 +91,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

@@ -38,6 +38,8 @@ pub(crate) trait Probe: Send + Sync {
     /// What the pin plays for a drive frame of `volts` (the converter's
     /// quantisation, if it has one).
     fn played(&self, volts: f32) -> f64;
+    /// Break the call the output is watched by, or mend it.
+    fn break_output_status(&self, broken: bool);
     /// Refuse the next `n` output stops.
     fn fail_output_stops(&self, n: u32);
 }
@@ -48,6 +50,8 @@ pub(crate) trait Rig {
     const DEV: &'static str;
     /// Frames from the pin to the readback column.
     const READBACK_DELAY: i64;
+    /// The driver keeps one output scan playing zeros between runs.
+    const KEPT: bool;
     /// A backend on a fresh device; `speed` 0 is a clock moved by hand.
     fn make(speed: f64, cfg: DtConfig, rate: f64, block: usize) -> (Dt9837Backend, Box<dyn Probe>);
     /// A backend whose only module is a DT9837B, planned onto it.
@@ -85,6 +89,13 @@ impl Probe for EmulatorProbe {
     fn played(&self, volts: f32) -> f64 {
         f64::from(volts)
     }
+    fn break_output_status(&self, broken: bool) {
+        if broken {
+            self.panic_on_output_status()
+        } else {
+            self.mend_output_status()
+        }
+    }
     fn fail_output_stops(&self, n: u32) {
         EmulatorProbe::fail_output_stops(self, n)
     }
@@ -121,6 +132,9 @@ impl Probe for FakeProbe {
     fn played(&self, volts: f32) -> f64 {
         crate::openlayers::fake::played(f64::from(volts))
     }
+    fn break_output_status(&self, _broken: bool) {
+        unreachable!("only a kept output needs it")
+    }
     fn fail_output_stops(&self, n: u32) {
         FakeProbe::fail_output_stops(self, n)
     }
@@ -131,6 +145,7 @@ pub(crate) struct Emu;
 impl Rig for Emu {
     const DEV: &'static str = "emulated:DT9837A-0";
     const READBACK_DELAY: i64 = DAC_DELAY_FRAMES as i64;
+    const KEPT: bool = true;
     fn make(speed: f64, cfg: DtConfig, rate: f64, block: usize) -> (Dt9837Backend, Box<dyn Probe>) {
         let emu = Emulator::new(EmulatorParams {
             speed,
@@ -159,6 +174,7 @@ pub(crate) struct Ol;
 impl Rig for Ol {
     const DEV: &'static str = "openlayers:DT9837A(00)";
     const READBACK_DELAY: i64 = FAKE_READBACK_DELAY as i64;
+    const KEPT: bool = false;
     fn make(speed: f64, cfg: DtConfig, rate: f64, block: usize) -> (Dt9837Backend, Box<dyn Probe>) {
         let fake = Fake::new(FakeParams {
             speed,
@@ -252,7 +268,10 @@ pub(crate) fn stop_tapers_the_drive_to_zero_over_250_ms<R: Rig>() {
     }
     assert!(dac[at + taper.len()..].iter().all(|v| *v == 0.0));
     assert_eq!(p.pin_v(), 0.0);
+    assert_eq!(p.output_running(), R::KEPT);
+    b.close().unwrap();
     assert!(!p.output_running());
+    assert_eq!(p.pin_v(), 0.0);
 }
 
 pub(crate) fn abort_tapers_the_drive_to_zero_within_25_ms<R: Rig>() {
@@ -275,7 +294,11 @@ pub(crate) fn abort_tapers_the_drive_to_zero_within_25_ms<R: Rig>() {
     let zero_by = at + (0.025 * rate).ceil() as usize;
     assert!(dac[zero_by..].iter().all(|v| *v == 0.0));
     assert_eq!(p.pin_v(), 0.0);
-    assert!(!p.output_running() && !p.input_running());
+    assert!(!p.input_running());
+    assert_eq!(p.output_running(), R::KEPT);
+    b.close().unwrap();
+    assert!(!p.output_running());
+    assert_eq!(p.pin_v(), 0.0);
 }
 
 /// An abort does not play out the queued drive: it replaces what the
@@ -324,6 +347,13 @@ pub(crate) fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried<R
     let rate = b.caps().sample_rate_hz;
     pump(&mut b, 0.3, 1.0);
     p.fail_output_stops(u32::MAX);
+    if R::KEPT {
+        // A played-out stop leaves this scan running, and so does a stalled writer;
+        // an output nothing can watch is stopped.
+        p.break_output_status(true);
+        std::thread::sleep(Duration::from_millis(400));
+        p.break_output_status(false);
+    }
     b.stop().unwrap();
     assert!(p.output_running(), "setup: the stop did not fail");
     assert!(b.poll_status().faulted);
@@ -347,6 +377,12 @@ pub(crate) fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried<R
     }
     assert!(!p.output_running(), "the stop was not retried");
     assert_eq!(p.pin_v(), 0.0);
+    if R::KEPT {
+        let e = b.arm().unwrap_err().to_string();
+        assert!(e.contains("open it again"), "{e}");
+        b.close().unwrap();
+        b.open().unwrap();
+    }
     b.arm().unwrap();
 }
 
@@ -354,7 +390,19 @@ pub(crate) fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_w
     let (mut b, p) = running::<R>();
     pump(&mut b, 0.2, 0.75);
     std::thread::sleep(Duration::from_millis(400));
-    assert!(!p.output_running(), "the output was not stopped");
+    let t0 = Instant::now();
+    while p.output_running() != R::KEPT {
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "neither stopped nor left at zero"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // 0 V follows once a value may be written without a pulse.
+    let t0 = Instant::now();
+    while p.pin_v() != 0.0 && t0.elapsed() < crate::driver::ZERO_AFTER_STOP {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(p.pin_v(), 0.0);
     let mut buf = vec![0.0f32; BLOCK];
     let e = b.read_input(&mut buf).unwrap_err();
@@ -487,7 +535,19 @@ pub(crate) fn the_output_to_input_offset_is_measured_at_each_start_and_kept_stea
     let mut offsets = Vec::new();
     for _ in 0..2 {
         b.arm().unwrap();
-        b.start().unwrap();
+        // The clock moves until the run's first frame plays.
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    p.advance(0.002);
+                    std::thread::sleep(Duration::from_micros(500));
+                }
+            });
+            let started = b.start();
+            done.store(true, std::sync::atomic::Ordering::Release);
+            started.unwrap();
+        });
         let mut phase = 0.0f64;
         let mut buf = vec![0.0f32; BLOCK];
         let until = Instant::now() + Duration::from_secs(60);
@@ -524,12 +584,11 @@ pub(crate) fn the_output_to_input_offset_is_measured_at_each_start_and_kept_stea
             stop.store(true, std::sync::atomic::Ordering::Release);
         });
     }
-    let lead = b.output_lead_frames() as i64;
     let la = b.caps().output_buffer.unwrap().min_lookahead_frames as i64;
-    let past = offsets[0] - lead - la;
+    let past = offsets[0] - la;
     assert!(
         (R::READBACK_DELAY - 3..=R::READBACK_DELAY + 2).contains(&past),
-        "{offsets:?}, lead {lead}, lookahead {la}, expected about {} past them",
+        "{offsets:?}, lookahead {la}, expected about {} past them",
         R::READBACK_DELAY
     );
     assert!((offsets[0] - offsets[1]).abs() <= 1, "{offsets:?}");

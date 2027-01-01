@@ -24,8 +24,7 @@
 	const levels = $derived(d.schedule.levels_db.filter(Number.isFinite));
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="ms-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="ms-summary">
 	<dl>
 		<div><dt>Channels</dt><dd>{d.controls.length} {d.controls.length === 1 ? 'control' : 'controls'}, {d.drives.length} {d.drives.length === 1 ? 'drive' : 'drives'}{d.limits.length ? `, ${d.limits.length} ${d.limits.length === 1 ? 'limit' : 'limits'}` : ''}</dd></div>
 		<div><dt>Targets</dt><dd>{d.kind === 'waveform' ? 'A classical pulse at every control' : 'An SRS at every control'}</dd></div>
@@ -64,20 +63,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

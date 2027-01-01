@@ -11,18 +11,23 @@
 	import UseStationName from '$lib/shell/UseStationName.svelte';
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		MODE_WORDS,
+		POINTS_WORDS,
 		STATE_WORDS,
 		VERDICT_WORDS,
 		acknowledged,
 		channelName,
 		endWords,
+		meterLabel,
+		meterNote,
 		pointRows,
 		progressWords,
 		proposalWords,
+		reviewWords,
 		tally,
+		tallyWords,
 		waitingTitle
 	} from './calibrateWords';
 	import { draftProblem } from './calibrateStore.svelte';
@@ -55,7 +60,7 @@
 	const run = $derived(cal.run);
 	const waiting = $derived(run?.waiting ?? null);
 	const ended = $derived(run !== null && ['finished', 'stopped', 'aborted', 'failed'].includes(run.state));
-	const rows = $derived(pointRows(run?.points));
+	const rows = $derived(pointRows(run?.points, run?.mode));
 	const count = $derived(tally(rows));
 	const problem = $derived(draftProblem(cal.draft));
 	const whyNot = $derived(!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to calibrate the station.' : acq.locked ? 'A test run is live.' : null);
@@ -74,6 +79,11 @@
 
 	onMount(() => {
 		if (tests.takeFocus()) heading?.focus();
+	});
+
+	/** The meters and outputs are looked for when the setup is shown. */
+	$effect(() => {
+		if (acq.connected && run === null) untrack(() => void cal.scan());
 	});
 
 	/** A new acknowledgment starts unticked. */
@@ -133,15 +143,23 @@
 				</div>
 				<p class="aq-small aq-muted" data-testid="calibrate-mode-summary">{MODE_WORDS[cal.draft.mode].summary}</p>
 				<div class="fields">
-					<label class="fld"><span class="lbl">Reference Meter</span><input class="field" data-testid="calibrate-meter" bind:value={cal.draft.meter} placeholder="An instrument of the station; blank on the simulator" /></label>
+					<label class="fld"><span class="lbl">Reference Meter</span><select class="field" data-testid="calibrate-meter" bind:value={cal.draft.meter}>
+							<option value="">{cal.choices?.bench_meter ? "The simulator's own meter" : 'Choose a meter'}</option>
+							{#each cal.choices?.meters ?? [] as m (m.name)}<option value={m.name}>{meterLabel(m)}</option>{/each}
+						</select></label>
 					<label class="fld"><span class="lbl">Operator</span><input class="field" data-testid="calibrate-operator" bind:value={cal.draft.operator} /><UseStationName value={cal.draft.operator} onuse={(name) => (cal.draft.operator = name)} /></label>
-					<label class="fld"><span class="lbl">Source Output</span><input class="field" data-testid="calibrate-source" bind:value={cal.draft.source} placeholder="device/channel; the first output if blank" /></label>
+					<label class="fld"><span class="lbl">Source Output</span><select class="field" data-testid="calibrate-source" bind:value={cal.draft.source}>
+							<option value="">{cal.choices?.outputs.length ? `First output (${cal.choices.outputs[0]})` : 'First output'}</option>
+							{#each cal.choices?.outputs.slice(1) ?? [] as o (o)}<option value={o}>{o}</option>{/each}
+						</select></label>
 					<label class="fld"><span class="lbl">Ambient, °C</span><input class="field" inputmode="decimal" data-testid="calibrate-ambient" bind:value={cal.draft.ambient_c} /></label>
 					<label class="fld"><span class="lbl">Warm-Up, min</span><input class="field" inputmode="decimal" data-testid="calibrate-warmup" bind:value={cal.draft.warm_up_min} /></label>
 				</div>
+				{#if meterNote(cal.choices)}<p class="aq-small" data-testid="calibrate-meter-note">{meterNote(cal.choices)}</p>{/if}
 				<div class="aq-actions">
 					{#if problem}<span class="aq-small aq-muted" data-testid="calibrate-problem">{problem}</span>{:else if whyNot}<span class="aq-small aq-muted">{whyNot}</span>{/if}
 					{#if canClaim && !acq.locked}<button class="btn sm" data-testid="calibrate-claim" disabled={acq.busy === 'Take Control'} onclick={() => acq.claim()}>Take Control</button>{/if}
+					<button class="btn ghost sm" data-testid="calibrate-scan" disabled={!acq.connected || cal.busy !== null} onclick={() => cal.scan()}>Scan Again</button>
 					<button class="btn ghost sm" data-testid="calibrate-plan" disabled={!!problem || !acq.connected || cal.busy !== null} onclick={() => cal.showPlan()}>Show the Plan</button>
 					<button class="btn primary sm" data-testid="calibrate-begin" disabled={!!problem || !!whyNot || cal.busy !== null} onclick={() => cal.begin()}>Begin</button>
 				</div>
@@ -198,13 +216,15 @@
 							<button class="btn primary sm" data-testid="calibrate-limits" disabled={cal.busy !== null} onclick={() => limits(waiting.product)}>Enter the Limits</button>
 						</div>
 					{:else if waiting?.kind === 'review'}
+						{@const review = reviewWords(waiting.proposals, run.points)}
+						<p data-testid="calibrate-review">{review.text}</p>
 						<ul class="proposals" data-testid="calibrate-proposals">
 							{#each waiting.proposals as p, i (i)}<li><strong>{channelName(p.channel)}</strong>: {proposalWords(p)}</li>{/each}
 						</ul>
-						<p class="aq-small aq-muted">A person accepts or declines. Declined corrections leave the as-found results standing.</p>
+						{#if review.choice}<p class="aq-small aq-muted">A person accepts or declines. Declined corrections leave the as-found results standing.</p>{/if}
 						<div class="aq-actions">
-							<button class="btn sm" data-testid="calibrate-decline" disabled={cal.busy !== null} onclick={() => cal.review(false)}>Decline</button>
-							<button class="btn primary sm" data-testid="calibrate-accept" disabled={cal.busy !== null} onclick={() => cal.review(true)}>Accept</button>
+							{#if review.choice}<button class="btn sm" data-testid="calibrate-decline" disabled={cal.busy !== null} onclick={() => cal.review(false)}>Decline</button>{/if}
+							<button class="btn primary sm" data-testid="calibrate-accept" disabled={cal.busy !== null} onclick={() => cal.review(true)}>{review.choice ? 'Accept' : 'Continue'}</button>
 						</div>
 					{:else}
 						<p class="aq-small">The run is measuring.</p>
@@ -214,7 +234,8 @@
 
 			{#if rows.length}
 				<section class="aq-panel" aria-labelledby="cal-points-title" data-testid="calibrate-points">
-					<div class="aq-head"><h2 id="cal-points-title">Points</h2><span class="aq-sub" data-testid="calibrate-tally">{count.pass} pass, {count.fail} fail{count.other ? `, ${count.other} indications` : ''}</span></div>
+					<div class="aq-head"><h2 id="cal-points-title">Points</h2><span class="aq-sub" data-testid="calibrate-tally">{tallyWords(count)}</span></div>
+					<p class="aq-small aq-muted" data-testid="calibrate-points-words">{POINTS_WORDS[run.mode]}</p>
 					<div class="aq-scroll">
 						<table class="aq-table">
 							<thead><tr><th>Channel</th><th>Quantity</th><th class="num">Nominal</th><th class="num">Tolerance</th><th class="num">As Found</th><th>Result</th><th class="num">As Left</th><th>Result</th></tr></thead>

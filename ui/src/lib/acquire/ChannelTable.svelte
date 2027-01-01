@@ -10,6 +10,7 @@
 	 * is shown and nothing is sent until the operator chooses. The File menu saves the table, and
 	 * opens one in place of the draft.
 	 */
+	import SideScroll from './SideScroll.svelte';
 	import type { ChannelRole } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, step, within, type RowSelection } from '$lib/tables/selection';
@@ -21,6 +22,7 @@
 	import ProjectGrid from './ProjectGrid.svelte';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import NumberField from './NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { AcquireState } from './store.svelte';
 	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, type RowCell, type RowEdit, type RowFinding } from './table';
 
@@ -229,8 +231,7 @@
 	</datalist>
 
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Channel table" onkeydown={onTableKey}>
+	<SideScroll label="Channel table" onkeydown={onTableKey}>
 		<table class="aq-table" data-testid="channel-table">
 			<thead>
 				<tr>
@@ -337,9 +338,7 @@
 										<span class="num">{nErr}</span><span class="visually-hidden">errors</span>
 									</span>
 								{/if}
-								<button class="aq-icon-btn" aria-expanded={!!open[i]} aria-label="More for channel {row.index}: number, polarity, control group, abort limits" data-testid="channel-more-{i}" onclick={() => (open[i] = !open[i])}>
-									<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" style:transform={open[i] ? 'rotate(90deg)' : ''}><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-								</button>
+								<RowArrow open={!!open[i]} row={row.index} holds="number, polarity, control group, abort limits" onclick={() => (open[i] = !open[i])} testid="channel-more-{i}" />
 								{#if !s.virtual && (s.status !== 'present' || !onHardware)}
 									<button class="aq-icon-btn" aria-label="Remove channel {row.index}" data-testid="channel-remove-{i}" disabled={locked} onclick={() => remove(i)}>
 										<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -377,7 +376,7 @@
 				{/each}
 			</tbody>
 		</table>
-	</div>
+	</SideScroll>
 	{#if sized.length}
 		<p class="aq-muted aq-small foot num" data-testid="channel-count">
 			{rowsWord(onCount)} on of {sized.length}{#if missingCount}; {rowsWord(missingCount)} on hardware the station does not have{/if}

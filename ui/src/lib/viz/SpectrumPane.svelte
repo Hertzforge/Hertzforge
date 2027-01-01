@@ -2116,7 +2116,7 @@
 			</li>
 		{/each}
 		{#if named && (listAll || listed.length < apartEntries.length)}
-			<li>{listAll ? '' : `${listed.length} of ${apartEntries.length} curves listed.`} <button class="btn ghost sm" data-testid="spectrum-legend-all" onclick={() => (listAll = !listAll)}>{listAll ? 'List fewer' : 'List all'}</button></li>
+			<li>{listAll ? '' : `${listed.length} of ${apartEntries.length} curves listed.`} <button class="btn ghost sm" aria-expanded={listAll} data-testid="spectrum-legend-all" onclick={() => (listAll = !listAll)}>{listAll ? 'List Fewer' : 'List All'}</button></li>
 		{/if}
 	</ul>
 	{/if}

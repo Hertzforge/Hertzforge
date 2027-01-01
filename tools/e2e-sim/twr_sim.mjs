@@ -40,7 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, screenshots, waitFor } from './harness.mjs';
+import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -236,6 +236,7 @@ try {
 	await fill(tid(a, 'twr-drive-ceiling'), 1);
 	await section(a, 'identification');
 	await until(a, 'the setup checked clean', async (p) => (await attr(p, 'twr-ready', 'data-ready')) === 'true', 30_000);
+	await openPane(a, 'summary');
 	check('the setup checks clean', true, await text(a, 'twr-summary-derived'));
 	await shot(a, 'identification');
 

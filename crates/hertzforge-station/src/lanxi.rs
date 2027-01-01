@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 pub use hertzforge_hal_lanxi::emulator as lanxi_emulator;
 /// The drive a run on the station writes ahead, frames, for a block size.
 pub use hertzforge_hal_lanxi::lookahead_frames as lanxi_lookahead_frames;
+pub use hertzforge_hal_lanxi::reserve_frames as lanxi_reserve_frames;
 /// A module that answered.
 pub use hertzforge_hal_lanxi::LanXiModule as LanxiModule;
 /// How several modules keep time, and the switch between them.

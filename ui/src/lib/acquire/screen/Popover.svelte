@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
 	 * A small window anchored to the button that opened it: a menu, or a panel of options. It stays
-	 * on screen, closes on Escape, Tab out of a menu or a click outside, and gives the keyboard back
+	 * on screen and off a run's Stop and Abort (`place.ts`), closes on Escape, Tab out of a menu or a click outside, and gives the keyboard back
 	 * to its button. Arrow keys move between menu items.
 	 */
 	import { onMount, tick, type Snippet } from 'svelte';
+	import { keptClear, placed as placeOf } from './place';
 	import './screen.css';
 
 	interface Props {
@@ -27,22 +28,18 @@
 	let top = $state(0);
 	let placed = $state(false);
 
-	const GAP = 4;
-	const EDGE = 8;
-
 	function place() {
 		if (!el || !anchor) return;
 		const r = anchor.getBoundingClientRect();
 		const w = el.offsetWidth;
 		const h = el.offsetHeight;
-		const vw = window.innerWidth;
-		const vh = window.innerHeight;
-		let y = up ? r.top - h - GAP : r.bottom + GAP;
-		if (!up && y + h > vh - EDGE && r.top - h - GAP >= EDGE) y = r.top - h - GAP;
-		if (up && y < EDGE && r.bottom + GAP + h <= vh - EDGE) y = r.bottom + GAP;
-		let x = align === 'end' ? r.right - w : r.left;
-		left = Math.round(Math.max(EDGE, Math.min(vw - w - EDGE, x)));
-		top = Math.round(Math.max(EDGE, Math.min(vh - h - EDGE, y)));
+		const to = placeOf(r, w, h, { width: window.innerWidth, height: window.innerHeight }, keptClear(), align === 'end', up);
+		// Where the engine holds fixed boxes in the workspace (a size container, in an older WebKit) and
+		// not in the window, its corner is taken off: what is placed is where the box is seen.
+		const box = el.getBoundingClientRect();
+		const at = getComputedStyle(el);
+		left = Math.round(to.left - (box.left - (parseFloat(at.left) || 0)));
+		top = Math.round(to.top - (box.top - (parseFloat(at.top) || 0)));
 		placed = true;
 	}
 

@@ -8,7 +8,7 @@
 	 * The choice is a draft until Use This Station, which sends the station and, on the simulator,
 	 * its models in one `station.select`. The service refuses a change while a run is live, and the
 	 * view says so; it can still be read then. Leaving with a draft not in use asks first. A
-	 * physical DT9837A or LAN-XI module is an experimental station: the first time one is used in this window the
+	 * physical LAN-XI module is an experimental station: the first time one is used in this window the
 	 * view asks the operator to confirm it, and the selection carries the acknowledgment.
 	 */
 	import { counted } from '$lib/viz/format';
@@ -69,8 +69,7 @@
 		if (sel.kind === 'sim') return `Simulator, ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')} on one shared clock.`;
 		const names = sel.devices.join(', ');
 		if (sel.kind === 'dt9837') {
-			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
-			return `DT9837A (${what}): ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}.`;
+			return `DT9837A${sel.class === 'dt9837_real' ? '' : ' (emulator)'}: ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}.`;
 		}
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
@@ -118,7 +117,7 @@
 
 	{#if acq.experimentalAsk}
 		<div class="leave" role="alertdialog" aria-labelledby="experimental-words" data-testid="experimental-confirm">
-			<span id="experimental-words">{draft.kind === 'lanxi' ? 'This station is experimental: it has been tried on its emulator only, never on a module. It reads inputs, and a run that drives is refused.' : 'This station is experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.'}</span>
+			<span id="experimental-words">This station is experimental: it has been tried on its emulator only, never on a module. It reads inputs, and a run that drives is refused.</span>
 			<button class="btn ghost sm" data-testid="experimental-cancel" onclick={() => acq.cancelExperimental()}>Cancel</button>
 			<button class="btn primary sm" data-testid="experimental-confirm-use" disabled={acq.busy !== null} onclick={confirmExperimental}>Use the Experimental Station</button>
 		</div>

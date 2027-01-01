@@ -139,7 +139,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	@media (max-width: 1100px) {
+	@container workspace (max-width: 1016px) {
 		.stops {
 			columns: 1;
 		}

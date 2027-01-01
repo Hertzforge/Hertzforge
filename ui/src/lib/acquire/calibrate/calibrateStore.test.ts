@@ -98,4 +98,27 @@ describe('the Calibrate store', () => {
 		await t.sync();
 		expect(t.syncError).not.toBeNull();
 	});
+
+	it('takes the only meter found, and drops a kept choice that is no longer there', async () => {
+		const found = { meters: [{ name: 'dmm', title: 'Bench Meter', connected: true }], not_listed: [], outputs: ['A/ao0', 'A/ao1'], bench_meter: false };
+		const s = new CalibrateStore(fake({ 'calibrate.choices': found }).client, { local: null });
+		s.draft = { ...defaultDraft(), meter: 'BENCH', source: 'B/ao0' };
+		expect(await s.scan()).toBe(true);
+		expect(s.draft.meter).toBe('dmm');
+		expect(s.draft.source).toBe('');
+		s.draft.source = 'A/ao1';
+		await s.scan();
+		expect(s.draft.source).toBe('A/ao1');
+	});
+
+	it('leaves the choice open between two meters, and to the bench on the simulator', async () => {
+		const m = (name: string) => ({ name, title: null, connected: null });
+		const two = { meters: [m('a'), m('b')], not_listed: [], outputs: [], bench_meter: false };
+		const s = new CalibrateStore(fake({ 'calibrate.choices': two }).client, { local: null });
+		await s.scan();
+		expect(s.draft.meter).toBe('');
+		const sim = new CalibrateStore(fake({ 'calibrate.choices': { ...two, meters: [m('a')], bench_meter: true } }).client, { local: null });
+		await sim.scan();
+		expect(sim.draft.meter).toBe('');
+	});
 });

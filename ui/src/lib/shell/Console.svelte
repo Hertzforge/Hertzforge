@@ -1,16 +1,24 @@
 <script lang="ts">
 	/**
-	 * The console along the bottom edge of the views: a tab that opens and
-	 * closes it, and the session as Python inside, read-only, selectable and copyable. A tab, not
-	 * a menu, so the console shows that it exists; read-only by decision, because the journal's
-	 * value is copying out.
+	 * The console along the bottom edge of the views: the session as Python, every act as the line
+	 * that replays it, read-only, selectable and copyable. Folded, its bar still shows that it
+	 * exists; read-only by decision, because the journal's value is copying out.
 	 */
+	import { untrack } from 'svelte';
 	import type { ConsoleState } from '$lib/app/state.svelte';
+	import Pane from './pane/Pane.svelte';
+	import { panes } from './pane/panes.svelte';
 
 	interface Props {
 		console: ConsoleState;
 	}
 	let { console: c }: Props = $props();
+
+	// the journal is asked for only while it is on show
+	const shown = $derived(!panes.folded('console'));
+	$effect(() => {
+		if (shown) void untrack(() => c.sync());
+	});
 
 	let copied = $state(false);
 	async function copy() {
@@ -24,62 +32,23 @@
 	}
 </script>
 
-<div class="console" class:open={c.shown} data-testid="console">
-	<div class="tabbar">
-		<button class="tab" data-testid="console-tab" aria-expanded={c.shown} onclick={() => c.toggle()} title="The session as Python: every act as the line that replays it, to copy into a script">
-			Console{#if c.shown && c.lines.length}<span class="count num">{c.lines.length}</span>{/if}
-		</button>
-		{#if c.shown}
-			<button class="btn ghost sm" data-testid="console-copy" onclick={copy} disabled={!c.lines.length}>{copied ? 'Copied' : 'Copy'}</button>
-		{/if}
-	</div>
-	{#if c.shown}
-		<pre class="scrollback" data-testid="console-text">{#if c.error}{c.error}{:else}{c.text}{/if}</pre>
-	{/if}
-</div>
+<Pane id="console" testid="console" fixed>
+	{#snippet tools()}
+		<span class="count num" title="Lines">{c.lines.length}</span>
+		<button class="btn ghost sm" data-testid="console-copy" onclick={copy} disabled={!c.lines.length}>{copied ? 'Copied' : 'Copy'}</button>
+	{/snippet}
+	<pre class="scrollback" data-testid="console-text">{#if c.error}{c.error}{:else}{c.text}{/if}</pre>
+</Pane>
 
 <style>
-	.console {
-		flex: 0 0 auto;
-		display: flex;
-		flex-direction: column;
-		border-top: 1px solid var(--line-1);
-		background: var(--bg-1);
-	}
-
-	.tabbar {
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-		padding: 0 var(--sp-3);
-	}
-
-	.tab {
-		padding: 3px 10px;
-		font-size: var(--text-xs);
-		color: var(--text-3);
-		background: none;
-		border: 0;
-		border-bottom: 2px solid transparent;
-		cursor: pointer;
-	}
-
 	.count {
-		margin-left: 6px;
 		color: var(--text-3);
-	}
-
-	.tab:hover,
-	.open .tab {
-		color: var(--text-1);
-	}
-
-	.open .tab {
-		border-bottom-color: var(--accent, var(--text-1));
+		font-size: var(--text-xs);
 	}
 
 	.scrollback {
-		height: 180px;
+		flex: 1;
+		min-height: 0;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-3);
 		overflow: auto;

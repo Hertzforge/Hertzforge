@@ -26,8 +26,7 @@
 	const dofName = (r: { node?: number | null; direction?: string | null }) => `${r.node ?? '-'}${r.direction ?? ''}`;
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="mt-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="mt-summary">
 	<dl>
 		<div><dt>Mode</dt><dd data-testid="mt-summary-mode">{d.mode === 'impact' ? `Impact, ${d.impact.accept === 'auto' ? 'automatic' : 'manual'} accept` : `Shaker, ${SOURCE_WORDS[d.shaker.source]}, ${d.shaker.drives.length} ${d.shaker.drives.length === 1 ? 'shaker' : 'shakers'}`}</dd></div>
 		<div><dt>DOFs</dt><dd data-testid="mt-summary-dofs">{ch.references.length ? `References ${ch.references.map(dofName).join(', ')}` : 'No reference'}; {ch.responses.length ? `responses ${ch.responses.map(dofName).join(', ')}` : 'no response'}</dd></div>
@@ -77,20 +76,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(sections.map((s) => ({ label: s.label, warnings: modal.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

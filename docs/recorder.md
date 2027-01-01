@@ -38,8 +38,8 @@ holds, what the control service worked out from it, and what is still missing.
 ## Channels
 
 The station is set for every test type in the Configure view, opened from **Configure** at the
-upper right of Acquire & Control. The Recorder runs on the simulator, the NI hardware, and two
-experimental stations: a DT9837A, and LAN-XI modules, which a release refuses to use
+upper right of Acquire & Control. The Recorder runs on the simulator, the NI hardware, a DT9837A, and an
+experimental station: LAN-XI modules, which a release refuses to use
 ([lanxi.md](lanxi.md)).
 
 - **Recorded rows.** Every enabled input row (control, monitor or reference) is recorded, in table

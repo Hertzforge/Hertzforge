@@ -137,6 +137,8 @@ pub enum StopReason {
 /// Outcome of running the loop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunReport {
+    /// The longest time from one tick's start to the next's, waits for input left out.
+    pub longest_period: Duration,
     pub reason: StopReason,
     pub ticks: u64,
     pub frames_in: u64,
@@ -213,7 +215,8 @@ pub struct EngineConfig {
     pub watchdog_hp_hz: f64,
     /// Sustained-breach debounce for the watchdog (1 = spike-sensitive).
     pub watchdog_sustain: u32,
-    /// Allowed period-jitter fraction for scheduling health.
+    /// Allowed period-jitter fraction for scheduling health. A station that holds the drive
+    /// in a buffer of its own is allowed more: see [`held_jitter_frac`].
     pub jitter_frac: f64,
     /// Per-tick COMPUTE budget for the processing step. `None` = the tick period
     /// (`frames_per_tick / sample_rate`), which is the correct HARDWARE
@@ -406,6 +409,28 @@ pub struct Engine {
     prefill_drive: Option<Vec<f32>>,
 }
 
+/// How late a tick may be on a station that holds the drive, in seconds.
+const HELD_LATE_S: f64 = 0.1;
+/// The share of what such a station holds that a late tick may use up.
+const HELD_LATE_SHARE: f64 = 0.25;
+
+/// The period jitter allowed on a station that holds the drive itself, as a fraction of a tick.
+///
+/// A late tick is a fault because the drive that answers it may not be there in time. A
+/// station that plays from a buffer of its own is still playing what it holds, so there a
+/// tick may be [`HELD_LATE_S`] late, and never by more than [`HELD_LATE_SHARE`] of what is
+/// held. 0 on any other station, which keeps the configured limit.
+fn held_jitter_frac(backend: &dyn Backend, block: usize) -> f64 {
+    if backend.held_ahead(block) == 0 || block == 0 {
+        return 0.0;
+    }
+    let caps = backend.caps();
+    let held = caps
+        .output_buffer
+        .map_or(0, |b| b.min_lookahead_frames as usize);
+    (HELD_LATE_SHARE * held as f64).min(HELD_LATE_S * caps.sample_rate_hz) / block as f64
+}
+
 impl Engine {
     /// Build the engine from the channel table and the backend's advertised caps. The
     /// watchdog frame layout, the output contract, and the health budget are all derived
@@ -458,7 +483,8 @@ impl Engine {
         let mut budget = HealthBudget::from_rate(
             caps.sample_rate_hz,
             cfg.frames_per_tick as u32,
-            cfg.jitter_frac,
+            cfg.jitter_frac
+                .max(held_jitter_frac(backend, cfg.frames_per_tick)),
         );
         // An explicit compute budget overrides the tick-period default. See the
         // field's doc for why a deterministic harness needs one.
@@ -794,6 +820,7 @@ impl Engine {
 
         RunReport {
             reason,
+            longest_period: self.health.longest_period(),
             ticks,
             frames_in,
             frames_captured,
@@ -1156,5 +1183,43 @@ impl Engine {
             )));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_backend::MockBackend;
+    use hertzforge_channel_table::{Channel, ChannelRole};
+
+    /// Whether a tick `ms` after the one before it is a fault, on a station that holds `holds`
+    /// frames of the drive beyond the 4 the engine keeps. Ticks of 40 frames at 1 kHz.
+    fn faults(holds: usize, ms: u64) -> bool {
+        let mut table = ChannelTable::new();
+        let mut c = Channel::new(1);
+        c.role = ChannelRole::Control;
+        table.channels.push(c);
+        let backend = MockBackend::new(1)
+            .with_rate(1000.0)
+            .with_lookahead(4 + holds)
+            .with_reserve(4);
+        let mut cfg = EngineConfig::new(1, 1);
+        cfg.frames_per_tick = 40;
+        let mut health = Engine::new(cfg, &table, &backend).health;
+        let t0 = Instant::now();
+        assert_eq!(health.evaluate(t0, Duration::ZERO), HealthStatus::Ok);
+        health.evaluate(t0 + Duration::from_millis(ms), Duration::ZERO)
+            == HealthStatus::PeriodJitter
+    }
+
+    /// A tick may be late by half of itself on a station that needs its drive at once, by a
+    /// tenth of a second on one that holds more than half a second of it, and by a quarter of
+    /// what is held on one between. The times are given, so a busy machine cannot change them.
+    #[test]
+    fn a_tick_may_be_late_by_what_the_station_holds_and_no_later() {
+        for (holds, latest) in [(0, 60), (600, 140), (120, 71)] {
+            assert!(!faults(holds, latest - 1), "holds {holds}");
+            assert!(faults(holds, latest + 1), "holds {holds}");
+        }
     }
 }

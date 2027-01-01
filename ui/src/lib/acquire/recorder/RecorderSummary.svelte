@@ -34,8 +34,7 @@
 	});
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="recorder-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="recorder-summary">
 	<dl>
 		<div><dt>Rate asked</dt><dd>{num(d.acquisition.fs_hz, 'Hz', 6)}</dd></div>
 		<div><dt>Trigger</dt><dd data-testid="recorder-summary-trigger">{trigger}</dd></div>
@@ -70,20 +69,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(RECORDER_SECTIONS.map((s) => ({ label: s.label, warnings: recorder.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

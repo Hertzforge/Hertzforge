@@ -13,6 +13,10 @@ hertzforge-channel-table = { path = "../hertzforge-channel-table" }
 # permissive, already in deny.toml's allow list and already used by the NI backend.
 libloading = "0.8"
 
+# The class of the threads that keep a run going (`control_thread.rs`), as the NI backend's.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [dev-dependencies]
 # TEST-ONLY: the closed-loop smoke over the emulator runs the real engine.
 hertzforge-engine = { path = "../hertzforge-engine" }
@@ -24,3 +28,11 @@ hertzforge-dsp = { path = "../hertzforge-dsp" }
 [[example]]
 name = "dt9837_selftest"
 path = "examples/dt9837_selftest.rs"
+
+[[example]]
+name = "dt9837_loopback"
+path = "examples/dt9837_loopback.rs"
+
+[[example]]
+name = "dt9837_drill"
+path = "examples/dt9837_drill.rs"

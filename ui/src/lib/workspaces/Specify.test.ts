@@ -383,11 +383,6 @@ describe('the Specify workspace on the page', () => {
 		expect(text(part(drawn((app) => (app.specify.opId = null)), 'operation-picker'))).toContain('Reading what is offered');
 	});
 
-	it('says what the service said of the files brought in', async () => {
-		const html = (await page(null, false, null, (app) => (app.project.importNotes = ['Flight: origin not stated'])))();
-		expect(text(part(html, 'import-notes').split('</div>')[0])).toContain('Flight: origin not stated');
-	});
-
 	it('opens a stage on the operation needed next, listed before the others', async () => {
 		const html = (await page())();
 		expect(text(part(html, 'form-title').split('</h3>')[0])).toMatch(/Screen Data$/);
@@ -1021,11 +1016,6 @@ describe('what waits for a press on the page', () => {
 		const drawn = html();
 		expect(drawn.split('data-testid="specify-apply"')[1].split('>')[0]).toContain('aria-disabled="true"');
 		expect(text(drawn)).toContain('Reading the stages: the sources this form opens with may change.');
-	});
-	it('shows the question an import asks, which the tree of another workspace would show', async () => {
-		const { app, html } = await opened();
-		app.project.question = { file: 'flight1.unv', ask: { param: 'replaces', title: 'A newer version of a file in this project', question: 'Flight came from it.', label: '', value: 1, answer: 'Import', choices: [{ value: 1, label: 'Replace Flight' }, { value: 2, label: 'Bring It In Beside' }] } };
-		expect(text(html())).toContain('Bring It In Beside');
 	});
 	it('gives each finding of a limit, a sweep, a check and a drift its severity in words, its words and what clears it', async () => {
 		// as the service titles them (core/specify_findings.py)

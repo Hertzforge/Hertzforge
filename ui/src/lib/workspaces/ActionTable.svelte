@@ -173,14 +173,14 @@
 
 	{#if p.units}
 		<div class="phead">
-			<button class="btn ghost icon sm" data-testid="units-back" aria-label="Back to the table" title="Back to the table" onclick={() => (p.units = null)}><Icon name="chevron" size={13} /></button>
+			<button class="btn ghost sm" data-testid="units-back" title="Back to the Table" onclick={() => (p.units = null)}>Back</button>
 			<h2>Units of {p.units.name}</h2>
 		</div>
 		<div class="pane"><UnitsEditor project={p} tables={p.units} /></div>
 	{:else if a.formOpen && a.op}
 		<section class="pane form" aria-labelledby="op-title">
 			<div class="phead">
-				<button class="btn ghost icon sm" data-testid="form-back" aria-label="Back to the table" title="Back to the table" onclick={() => a.closeForm()}><Icon name="chevron" size={13} /></button>
+				<button class="btn ghost sm" data-testid="form-back" title="Back to the Table" onclick={() => a.closeForm()}>Back</button>
 				<h2 id="op-title">{a.formTitle}</h2>
 				<button class="btn ghost sm" onclick={() => a.resetParams()} title="Reset every field to its default">Defaults</button>
 			</div>

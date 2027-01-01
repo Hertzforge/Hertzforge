@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** What is said of the files brought in, opened or saved, until it is put away or another project is opened. */
 	import type { ProjectState } from '$lib/app/state.svelte';
+	import Dismiss from '$lib/shell/Dismiss.svelte';
 	import { foldedNotes } from './importNotes';
 
 	let { project }: { project: ProjectState } = $props();
@@ -26,7 +27,7 @@
 				</ul>
 			</details>
 		{/if}
-		<button class="btn ghost sm" type="button" data-testid="import-notes-close" onclick={() => (project.importNotes = [])}>Put Away</button>
+		<div class="end"><Dismiss testid="import-notes-close" onclick={() => (project.importNotes = [])} /></div>
 	</div>
 {/if}
 
@@ -40,6 +41,10 @@
 		border-left: 2px solid var(--line-3);
 		border-radius: var(--radius-sm);
 		overflow-wrap: anywhere;
+	}
+	.end {
+		display: flex;
+		justify-content: flex-end;
 	}
 	ul {
 		margin: 4px 0;

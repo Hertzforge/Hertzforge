@@ -1,12 +1,13 @@
 <script lang="ts">
 	/**
 	 * The control dock: the screen's cards (the run's verbs, its level, its numbers, its log), on
-	 * the right by default, at the bottom, or folded to a thin rail. Drag its edge to size it. Each
+	 * the right by default, at the bottom, or folded to a thin strip. Drag its edge to size it. Each
 	 * card folds to its title; drag a card by its title to reorder (its menu moves it a place from
 	 * the keyboard), hide it, or place it on the page as a panel. The dock's menu shows and hides
 	 * the cards and moves the dock.
 	 */
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
+	import Arrow from '$lib/shell/pane/Arrow.svelte';
 	import { cardWords, DOCK_SIZE, MAX_PANELS } from './layout';
 	import MenuItem from './MenuItem.svelte';
 	import Popover from './Popover.svelte';
@@ -32,6 +33,8 @@
 	// ---- the edge ---------------------------------------------------------------------------
 	let draft = $state<number | null>(null);
 	const size = $derived(draft ?? dock.size);
+	/** What it is drawn at, which is less than its size where the page beside it is at its least. */
+	const drawn = () => (dock.side === 'bottom' ? el?.offsetHeight : el?.offsetWidth) || dock.size;
 
 	function edgeDown(e: PointerEvent) {
 		if (e.button !== 0) return;
@@ -39,7 +42,7 @@
 		const el = e.currentTarget as HTMLElement;
 		el.setPointerCapture(e.pointerId);
 		const from = dock.side === 'bottom' ? e.clientY : e.clientX;
-		const start = dock.size;
+		const start = drawn();
 		const move = (ev: PointerEvent) => {
 			const by = from - (dock.side === 'bottom' ? ev.clientY : ev.clientX);
 			draft = Math.min(bounds.max, Math.max(bounds.min, start + by));
@@ -61,7 +64,7 @@
 		const by = grow[e.key];
 		if (by === undefined) return;
 		e.preventDefault();
-		screen.setDockSize(dock.size + (e.shiftKey ? by * 4 : by));
+		screen.setDockSize(drawn() + (e.shiftKey ? by * 4 : by));
 	}
 
 	// ---- reordering -------------------------------------------------------------------------
@@ -149,9 +152,18 @@
 		panels?.cardToPage(kind);
 	}
 
+	let el = $state<HTMLElement | null>(null);
+	/** Fold or open the dock, and put the focus on the button that undoes that. */
+	function fold(on: boolean) {
+		screen.setDockSide(on ? 'collapsed' : dock.restore);
+		focusNext(on ? 'dock-open' : 'dock-fold');
+	}
+	const focusNext = (testid: string) => void tick().then(() => el?.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus());
+
 	function openFromRail(kind: CardKind) {
 		screen.setDockSide(dock.restore);
 		screen.setCardOpen(kind, true);
+		focusNext(`dock-fold-${kind}`);
 	}
 
 	const before = $derived(dock.side === 'bottom' ? 'Left' : 'Up');
@@ -159,16 +171,16 @@
 </script>
 
 {#if side === 'collapsed'}
-	<aside class="rail" aria-label="Controls" data-testid="dock" data-side="collapsed">
-		<button class="btn ghost icon sm" data-testid="dock-open" aria-label="Open the controls" title="Open the controls" onclick={() => screen.setDockSide(dock.restore)}>
-			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+	<aside class="rail" bind:this={el} aria-label="Controls" data-testid="dock" data-side="collapsed">
+		<button class="btn ghost icon sm" data-testid="dock-open" aria-expanded="false" aria-label="Open Controls" title="Open Controls" onclick={() => fold(false)}>
+			<Arrow to="left" />
 		</button>
 		{#each shown as c (c.kind)}
-			<button class="railcard" data-testid="rail-{c.kind}" title="Open {cardWords(c.kind)}" onclick={() => openFromRail(c.kind)}>{cardWords(c.kind)}</button>
+			<button class="railcard" data-testid="rail-{c.kind}" aria-expanded="false" title="Open {cardWords(c.kind)}" onclick={() => openFromRail(c.kind)}>{cardWords(c.kind)}</button>
 		{/each}
 	</aside>
 {:else}
-	<aside class="dock {side}" style:--size="{size}px" aria-label="Controls" data-testid="dock" data-side={side}>
+	<aside class="dock {side}" bind:this={el} style:--size="{size}px" aria-label="Controls" data-testid="dock" data-side={side}>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a window splitter: focusable, and the arrow keys size it) -->
 		<div
 			class="edge"
@@ -188,10 +200,8 @@
 			<button class="btn ghost icon sm" bind:this={dockBtn} data-testid="dock-menu" aria-haspopup="menu" aria-expanded={dockMenu} aria-label="Controls menu" title="Cards and where the controls sit" onclick={() => (dockMenu = !dockMenu)}>
 				<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11" cy="7" r="1.3" /></g></svg>
 			</button>
-			<button class="btn ghost icon sm" data-testid="dock-fold" aria-label="Fold the controls to a rail" title="Fold to a rail" onclick={() => screen.setDockSide('collapsed')}>
-				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-					{#if side === 'bottom'}<path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />{:else}<path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />{/if}
-				</svg>
+			<button class="btn ghost icon sm" data-testid="dock-fold" aria-expanded="true" aria-label="Fold Controls" title="Fold Controls" onclick={() => fold(true)}>
+				<Arrow to={side === 'bottom' ? 'down' : 'right'} />
 			</button>
 		</div>
 		<div class="cards" bind:this={cardsEl} class:sorting={reorder?.active}>
@@ -199,8 +209,8 @@
 				<section class="card" class:open={c.open} class:moving={reorder?.active && reorder.kind === c.kind} class:insert={reorder?.active && reorder.index === i} data-testid="dock-card-{c.kind}" data-card={c.kind} aria-label={cardWords(c.kind)}>
 					<!-- svelte-ignore a11y_no_static_element_interactions (the title is a pointer handle; the card's menu moves it from the keyboard) -->
 					<header onpointerdown={(e) => grab(e, c.kind)}>
-						<button class="fold" aria-expanded={c.open} data-testid="dock-fold-{c.kind}" title={c.open ? 'Fold' : 'Unfold'} onclick={() => screen.setCardOpen(c.kind, !c.open)}>
-							<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d={c.open ? 'M2.5 4.5L6 8l3.5-3.5' : 'M4.5 2.5L8 6l-3.5 3.5'} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+						<button class="fold" aria-expanded={c.open} data-testid="dock-fold-{c.kind}" title="{c.open ? 'Fold' : 'Open'} {cardWords(c.kind)}" onclick={() => screen.setCardOpen(c.kind, !c.open)}>
+							<Arrow to={c.open ? 'down' : 'right'} size={10} />
 							<h3>{cardWords(c.kind)}</h3>
 						</button>
 						<button class="btn ghost icon sm more" bind:this={moreBtns[c.kind]} aria-haspopup="menu" aria-expanded={cardMenu === c.kind} aria-label="{cardWords(c.kind)} menu" data-testid="dock-card-menu-{c.kind}" onclick={() => (cardMenu = cardMenu === c.kind ? null : c.kind)}>
@@ -235,7 +245,7 @@
 		<div class="ws-mh">Controls</div>
 		<MenuItem kind="radio" label="On the Right" checked={dock.side === 'right'} testid="dock-right" onclick={() => ((dockMenu = false), screen.setDockSide('right'))} />
 		<MenuItem kind="radio" label="At the Bottom" checked={dock.side === 'bottom'} testid="dock-bottom" onclick={() => ((dockMenu = false), screen.setDockSide('bottom'))} />
-		<MenuItem label="Fold to a Rail" testid="dock-collapse" onclick={() => ((dockMenu = false), screen.setDockSide('collapsed'))} />
+		<MenuItem label="Fold Controls" testid="dock-collapse" onclick={() => ((dockMenu = false), fold(true))} />
 	</Popover>
 {/if}
 
@@ -263,11 +273,13 @@
 
 	.dock.right {
 		width: var(--size);
+		max-width: 100%;
 		padding-left: 6px;
 	}
 
 	.dock.bottom {
 		height: var(--size);
+		max-height: 100%;
 		padding-top: 6px;
 	}
 

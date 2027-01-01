@@ -224,6 +224,7 @@ fn stack_shape(stack: &CalibrationStack) -> Shape {
         .collect();
     let name = |c: &PlanChannel| format!("{}/{}", c.channel.device_id, c.channel.channel);
     Shape {
+        smaller_ranges: Vec::new(),
         output_names: vec![name(&output)],
         input_names: inputs.iter().map(name).collect(),
         outputs: vec![output],
@@ -243,6 +244,7 @@ fn stack_shape(stack: &CalibrationStack) -> Shape {
         backend: "sim",
         fs: SIM_RATE_HZ,
         device_ids: Vec::new(),
+        dt9837: None,
     }
 }
 
@@ -294,6 +296,7 @@ fn narrowed(s: Shape, reference: usize, test: usize, output: usize) -> Shape {
         .cloned()
         .collect();
     Shape {
+        smaller_ranges: Vec::new(),
         outputs: vec![s.outputs[output].clone()],
         inputs: vec![s.inputs[reference].clone(), s.inputs[test].clone()],
         input_names: vec![
@@ -305,6 +308,7 @@ fn narrowed(s: Shape, reference: usize, test: usize, output: usize) -> Shape {
         backend: s.backend,
         fs: s.fs,
         device_ids,
+        dt9837: s.dt9837,
     }
 }
 

@@ -651,6 +651,66 @@ fn the_compute_budget_is_configurable_and_enforced() {
     );
 }
 
+/// A sink that holds the loop up once, between two ticks.
+struct LateOnce {
+    dwell: Duration,
+    blocks: u32,
+}
+
+impl CaptureSink for LateOnce {
+    fn write_block(&mut self, _raw: &[f32], _meta: BlockMeta) -> Result<(), CaptureError> {
+        self.blocks += 1;
+        if self.blocks == 2 {
+            std::thread::sleep(self.dwell);
+        }
+        Ok(())
+    }
+    fn finalize(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+}
+
+fn run_one_tick_late(holds: usize, dwell_ms: u64) -> StopReason {
+    const BLOCK: usize = 40;
+    let table = table_1ch(None);
+    let script: Vec<_> = (1..=4)
+        .map(|i| MockBackend::const_block(&[1.0], BLOCK, i * BLOCK as u64, 0))
+        .collect();
+    let mut backend = MockBackend::new(1)
+        .with_rate(1000.0)
+        .with_script(script)
+        .with_lookahead(4 + holds)
+        .with_reserve(4);
+    backend.open().unwrap();
+    backend.arm().unwrap();
+    backend.start().unwrap();
+    let mut engine = Engine::new(cfg(BLOCK), &table, &backend);
+    let mut proc = SilentDrive { out_channels: 1 };
+    let mut sink = LateOnce {
+        dwell: Duration::from_millis(dwell_ms),
+        blocks: 0,
+    };
+    engine.run(&mut backend, &mut proc, &mut sink, 100).reason
+}
+
+/// A tick later than the station allows ends the run, on a station that needs its drive at
+/// once and on one that is still playing what it holds. How late each allows, to the
+/// millisecond, is tested without the clock beside `held_jitter_frac`.
+#[test]
+fn a_tick_later_than_the_station_allows_ends_the_run() {
+    let faulted = |r: StopReason| matches!(r, StopReason::SchedulingFault(_));
+    // Ticks of 40 ms, one of them later than the half tick any station allows.
+    assert!(faulted(run_one_tick_late(0, 90)));
+    assert!(
+        faulted(run_one_tick_late(600, 200)),
+        "past a tenth of a second"
+    );
+    assert!(
+        faulted(run_one_tick_late(120, 90)),
+        "past a quarter of what it holds"
+    );
+}
+
 /// It must be IMPOSSIBLE to configure a run whose blanking window never ends. The
 /// field is private and the only setter refuses past the cap.
 ///

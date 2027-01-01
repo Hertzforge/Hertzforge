@@ -122,6 +122,7 @@ describe('the shell with the agent seat off', () => {
 			expect(acquire(feedOf(NO_SETTING(session)))).toBe(off);
 			expect(off).not.toContain('data-agent');
 			expect(off).not.toContain('agent-pane');
+			expect(off).not.toContain('data-pane="agent"');
 			expect(off.trim()).toMatch(/^<p class="waiting[^"]*" role="status" data-testid="acquire-waiting">Waiting for the control service<\/p>$/);
 		});
 	}
@@ -134,7 +135,7 @@ describe('the shell with the agent seat off', () => {
 		// The pane comes beside the screen, after it: the screen itself is the same markup, in the
 		// same place, so the seat going on or off does not mount it anew.
 		expect(pane.startsWith(acquire(feedOf(OFF(AGENT_HOLDS))))).toBe(true);
-		expect(pane).toMatch(/<\/p>\s*<aside class="pane agent-pane/);
+		expect(pane).toMatch(/<\/p>\s*<aside class="pane right[^>]*data-pane="agent"/);
 		expect(pane).toContain('data-agent="activity"');
 		expect(pane).toContain('data-agent="approval"');
 		expect(configure(AGENT_HOLDS)).toContain('data-agent="access"');

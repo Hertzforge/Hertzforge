@@ -29,8 +29,7 @@
 	const repeats = $derived(d.ladder.repeats.kind === 'once' ? 'once' : d.ladder.repeats.kind === 'count' ? `${d.ladder.repeats.count} times` : `for ${clock(d.ladder.repeats.duration_s)}`);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="mtwr-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="mtwr-summary">
 	<!-- First: under the numbers it was below the window. -->
 	{#if mt.startNeeds.length}<div class="waits"><MtwrStartWaits waits={mt.startNeeds} /></div>{/if}
 	<dl>
@@ -71,20 +70,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

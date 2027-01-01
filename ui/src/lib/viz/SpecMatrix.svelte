@@ -13,6 +13,8 @@
 	import {
 		bandAverage, bandOf, cellValues, COHERENCE_RANGE, columnsFrom, curvesFit, frequencyTicks, largeView, levelScales, levelText, levelTicks, matrixLayout, ONE_CURVE, PHASE_COHERENCE, PHASE_RANGE, place, quantityAt, shortName, step, stepOf, STEPS, wrapped, type SpecMatrix, columnsSaid } from './specMatrix';
 	import { formatTick } from './format';
+	import Icon from '$lib/shell/Icon.svelte';
+	import { escapeRestores } from '$lib/shell/enlarge';
 	import SpectrumPane from './SpectrumPane.svelte';
 
 	interface Props {
@@ -105,9 +107,9 @@
 		{@const [low, high] = [Math.min(open.r, open.c), Math.max(open.r, open.c)]}
 		{@const views = pair ? [largeView(matrix, low, high), largeView(matrix, high, low)] : [largeView(matrix, open.r, open.c)]}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="large" data-testid="matrix-large" onkeydown={(e) => e.key === 'Escape' && close()}>
+		<div class="large" data-testid="matrix-large" use:escapeRestores={{ on: true, restore: close }}>
 			<!-- svelte-ignore a11y_autofocus -->
-			<button class="btn sm" autofocus data-testid="matrix-back" onclick={close}>Back to the matrix</button>
+			<button class="btn ghost icon sm" autofocus data-testid="matrix-back" aria-label="Restore the Matrix" title="Restore (Esc)" onclick={close}><Icon name="restore" size={13} /></button>
 			<!-- a pair's phase is read only where its coherence is high, so the two are drawn one over the other -->
 			{#each views as view, i (i)}
 				<div class="pane" class:half={pair}><SpectrumPane {view} legend="off" styles={view.series.map(() => ONE_CURVE)} yFixed={pair ? (i ? PHASE_RANGE : COHERENCE_RANGE) : null} minHeight={pair ? 220 : 300} /></div>

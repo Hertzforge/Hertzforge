@@ -1012,8 +1012,8 @@ mod tests {
         assert!(a.starts_with("20261113-173005-"), "{a}");
     }
 
-    /// A physical DT9837A's run says it ran on an experimental station, with the
-    /// operator's acknowledgment; the emulator's run and an NI run carry neither.
+    /// A run on an experimental station says so, with the operator's acknowledgment;
+    /// a DT9837A's run, card or emulator, carries neither.
     ///
     /// RED-MUTATION: drop the `is_experimental` block in `station_member` and the
     /// first assertion reds.
@@ -1028,7 +1028,7 @@ mod tests {
             d.outputs = vec![DiscoveredChannel::new(format!("{id}/ao0"), "AO 0")];
             d
         };
-        let member = |d: DiscoveredDevice| {
+        let member = |d: DiscoveredDevice, class: Option<StationClass>| {
             let sel = hertzforge_station::Dt9837Selection {
                 device: Some(d.id.clone()),
                 acknowledge_experimental: true,
@@ -1036,20 +1036,26 @@ mod tests {
             };
             let built = hertzforge_station::dt9837_station_from_scan(vec![d.clone()], &sel, 256)
                 .expect("builds");
+            let mut provenance = built.provenance.clone();
+            if class.is_some() {
+                provenance.experimental_acknowledged = Some(true);
+            }
             station_member(
-                built.station,
-                &built.provenance,
+                class.unwrap_or(built.station),
+                &provenance,
                 &[d],
                 &built.backend.caps(),
             )
         };
-        let card = member(dt("DT0", false));
+        let module = member(dt("DT0", false), Some(StationClass::LanxiReal));
+        assert_eq!(module["experimental"], true, "{module}");
+        assert_eq!(module["acknowledged_experimental"], true, "{module}");
+        let card = member(dt("DT0", false), None);
         assert_eq!(card["class"], "dt9837_real");
-        assert_eq!(card["experimental"], true, "{card}");
-        assert_eq!(card["acknowledged_experimental"], true, "{card}");
+        assert!(card.get("experimental").is_none(), "{card}");
         assert_eq!(card["backend"], "hertzforge-hal-dt9837");
         assert_eq!(card["devices"][0]["model"], "DT9837A");
-        let emu = member(dt("emu0", true));
+        let emu = member(dt("emu0", true), None);
         assert_eq!(emu["class"], "dt9837_emulated");
         assert!(emu.get("experimental").is_none(), "{emu}");
         assert!(emu.get("acknowledged_experimental").is_none(), "{emu}");

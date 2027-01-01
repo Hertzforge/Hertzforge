@@ -13,8 +13,7 @@
 	import { isMac } from '$lib/platform';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { HAND_CHOOSERS } from '$lib/app/stepByHand';
-	import ImportNotes from '$lib/project/ImportNotes.svelte';
-	import ImportQuestion from '$lib/project/ImportQuestion.svelte';
+	import Pane from '$lib/shell/pane/Pane.svelte';
 	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer, type SheetLine } from '$lib/app/specifyStages';
 	import { clockSaid, emptySaid, momentSaid, plainly, newestFirst, timeSaid, timesSaid } from '$lib/app/specifyForm';
 	import { MODULE_TITLES } from '$lib/acquire/setupFiles/setupFile';
@@ -720,11 +719,9 @@
 {/snippet}
 
 <div class="specify" data-testid="specify">
-	<aside class="col" aria-label="The environment">
-		<header class="colhead">
-			<h2 class="eyebrow">Environment</h2>
-			{#if s.environment}<span class="meta" data-testid="environment-count">{count(s.events.length, 'event')} · {count(sources, 'source')}</span>{/if}
-		</header>
+	<Pane id="environment" label="The environment" fixed>
+	<div class="col">
+			{#if s.environment}<span class="meta stands" data-testid="environment-count">{count(s.events.length, 'event')} · {count(sources, 'source')}</span>{/if}
 		{#if s.environment}
 			<div class="lifename">
 				<select class="field" aria-label="Environment" data-testid="environment-picker" title={s.environment.name} use:clipped={{ shown: s.environment.name, on: (is) => (environmentCut = is) }} value={s.environment.name} onchange={(e) => pickEnvironment(e.currentTarget)}>
@@ -738,8 +735,6 @@
 			{#if s.environment.rests_on}{@const on = s.environment.rests_on}<p class="muted lifetitle" data-testid="environment-rests">Rests on the environment {on.environment}, the component {on.component} and the map {on.map}</p>{/if}
 		{/if}
 		<div class="scroll events">
-			<ImportQuestion project={app.project} />
-			<ImportNotes project={app.project} />
 			{#if !app.project.summary}
 				<p class="muted">Waiting for the analysis service.</p>
 			{:else if !s.environment}
@@ -776,19 +771,18 @@
 				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment', 'name')}>Create Environment</button>
 			{/if}
 		</footer>
-	</aside>
+	</div>
+	</Pane>
 
-	<aside class="col derivation" aria-label="The derivation">
-		<header class="colhead">
-			<h2 class="eyebrow">Derivation</h2>
+	<Pane id="derivation" label="The derivation" fixed>
+	<div class="col derivation">
 			{#if s.records.length > 1}
 				<select class="field sm records" aria-label="Derivation" data-testid="record-picker" title={recordShown} use:clipped={{ shown: recordShown, on: (is) => (recordCut = is) }} value={s.record?.name} onchange={(e) => s.pickRecord(e.currentTarget.value)}>
 					{#each s.records as record (record.name)}<option value={record.name}>{record.name === s.record?.name ? recordShown : `${record.name}, ${s.recordSaid(record.name) ?? 'open'}`}</option>{/each}
 				</select>
 			{:else if s.event}
-				<span class="meta" data-testid="record-shown">{s.record ? recordShown : `${s.event.name}, not started`}</span>
+				<span class="meta stands" data-testid="record-shown">{s.record ? recordShown : `${s.event.name}, not started`}</span>
 			{/if}
-		</header>
 		{#if recordCut && s.records.length > 1}<p class="meta recordwhole" data-testid="record-whole">{recordShown}</p>{/if}
 		{#if !low}{@render stagesOf()}{/if}
 		<div class="scroll" bind:this={form}>
@@ -973,7 +967,8 @@
 				{#if s.canSuggest}<button class="btn ghost" data-testid="specify-suggest" disabled={s.reading} aria-disabled={s.suggesting} title="Work out the values the data suggests, to use or not" onclick={(e) => { if (s.suggesting) return; if (!s.running) begin(e); void s.suggest(); }}>{s.suggesting ? 'Suggesting' : 'Suggest'}</button>{/if}
 			</footer>
 		{/if}
-	</aside>
+	</div>
+	</Pane>
 
 	<main class="reading" aria-label="The reading" tabindex="-1" bind:this={reading}>
 		<p class="said" aria-live="polite" data-testid="said">{said}</p>
@@ -1253,28 +1248,18 @@
 
 <style>
 	.specify {
-		display: grid;
-		/* the form takes more of a wide window: at 1920 it is half as wide again as at 1100 */
-		grid-template-columns: clamp(232px, 19vw, 316px) clamp(288px, 26vw, 480px) minmax(0, 1fr);
+		display: flex;
 		height: 100%;
 		min-height: 0;
 	}
 
 	.col {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		background: var(--bg-1);
-		border-right: 1px solid var(--line-1);
 		font-size: var(--text-sm);
-	}
-	.colhead {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--sp-2);
-		padding: var(--sp-3) var(--sp-4) var(--sp-2);
 	}
 	.meta {
 		color: var(--text-3);
@@ -1285,9 +1270,14 @@
 		margin: 0;
 		padding: 0 var(--sp-4) var(--sp-2);
 	}
+	/* what the pane is about now, under its name */
+	.stands {
+		padding: 0 var(--sp-4) var(--sp-2);
+	}
 	.records {
 		width: auto;
 		min-width: 0;
+		margin: 0 var(--sp-4) var(--sp-2);
 	}
 	.understood {
 		flex: 0 1 auto;
@@ -1991,15 +1981,9 @@
 		.colfoot {
 			padding-block: 6px;
 		}
-		.colhead {
-			padding-block: var(--sp-2) 4px;
-		}
 	}
 
-	@media (max-width: 1240px) {
-		.specify {
-			grid-template-columns: 232px 300px minmax(0, 1fr);
-		}
+	@container workspace (max-width: 1156px) {
 		/* Preview, Apply and Suggest on one line */
 		.keys {
 			display: none;

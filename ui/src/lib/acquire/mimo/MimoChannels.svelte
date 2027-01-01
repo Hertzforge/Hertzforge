@@ -9,8 +9,10 @@
 	 * unit changed here is changed in the table, which the setup applies with it, and the File menu
 	 * saves and opens it. The wiring to the hardware is the channel table's, beside it.
 	 */
+	import SideScroll from '../SideScroll.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { ChannelRow } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, within, type RowSelection } from '$lib/tables/selection';
@@ -180,8 +182,7 @@
 	<input type="file" accept=".json,application/json" class="visually-hidden" bind:this={fileInput} onchange={onShakerFile} tabindex="-1" aria-hidden="true" />
 
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
+	<SideScroll label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
 		<table class="aq-table roles" data-testid="mimo-channel-table">
 			<thead>
 				<tr>
@@ -245,9 +246,7 @@
 								<div class="inline">
 									<NumberField id="mc-{r.index}-ceil" label="Ceiling" compact unit="V rms" bind:value={sd.ceiling_vrms} errors={at(`drive.${r.index}.ceiling_vrms`)} disabled={locked} testid="mimo-drive-{r.index}-ceiling" />
 									<NumberField id="mc-{r.index}-peak" label="Peak" compact unit="V pk" bind:value={sd.peak_v} errors={at(`drive.${r.index}.peak_v`)} disabled={locked} testid="mimo-drive-{r.index}-peak" />
-									<button class="btn sm ghost more" aria-expanded={!!open[r.index]} onclick={() => (open[r.index] = !open[r.index])} data-testid="mimo-drive-{r.index}-more">
-										{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}
-									</button>
+									<RowArrow open={!!open[r.index]} row={r.index} holds="abort and shaker" onclick={() => (open[r.index] = !open[r.index])} testid="mimo-drive-{r.index}-more">{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}</RowArrow>
 								</div>
 							{:else if role === 'control' && d.controls[key]}
 								{@const c = d.controls[key]}
@@ -300,7 +299,7 @@
 				{/each}
 			</tbody>
 		</table>
-	</div>
+	</SideScroll>
 	<datalist id="mimo-units">{#each UNIT_CHOICES as u (u)}<option value={u}></option>{/each}</datalist>
 
 	<div class="aq-group mass">
@@ -424,10 +423,6 @@
 		color: var(--text-2);
 	}
 
-	.more {
-		color: var(--text-2);
-	}
-
 	.detail {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(180px, 220px)) minmax(0, 1fr);
@@ -451,7 +446,7 @@
 		max-width: 260px;
 	}
 
-	@media (max-width: 1100px) {
+	@container workspace (max-width: 1016px) {
 		.detail {
 			grid-template-columns: minmax(0, 1fr);
 		}

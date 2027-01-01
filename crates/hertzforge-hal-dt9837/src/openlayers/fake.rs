@@ -7,24 +7,24 @@
 //!   done.
 //! - `OL_WRP_NONE`: a running subsystem whose ready queue is empty when a
 //!   sample is due stops (the A/D's overrun, the D/A's underrun).
-//! - The D/A pulls buffers into its 8192-sample FIFO as fast as there is room
+//! - The D/A pulls buffers into its 4096-sample FIFO as fast as there is room
 //!   and plays the FIFO at its clock: that FIFO and the queued buffers are the
 //!   binding's lead.
-//! - `olDaStop` stops the A/D at once (its part-filled buffer goes to done)
-//!   and lets the D/A play out its FIFO; `olDaAbort` drops the FIFO.
+//! - `olDaStop` stops the A/D at once (its part-filled buffer goes to done).
+//!   The D/A too says it has stopped, and plays out its FIFO all the same;
+//!   configured before that is over, its next start dies. `olDaAbort` drops
+//!   the FIFO. Stopping what does not run is an error.
 //! - The simultaneous-start list: members must be configured and prestarted;
 //!   `olDaStart` on a member is refused and logged.
-//! - Single-value output only in single-value data flow, configured, stopped.
 //! - Removal: every call answers `OLBADDEVHANDLE`, both subsystems stop and the
 //!   pin goes to 0 V.
-//! - The pin holds its last value when the D/A stops (the real card's level
-//!   after a stop is not documented; holding is the pessimistic guess).
+//! - The pin holds its last value when the D/A stops, as the card does.
 //!
 //! The fake's own code conversion is written separately from the binding's,
 //! so a conversion error is not mirrored.
 
 use super::*;
-use crate::emulator::{pll_rate, OUTPUT_FIFO_SAMPLES};
+use crate::emulator::pll_rate;
 use std::collections::{HashMap, VecDeque};
 
 const AD: usize = 0;
@@ -35,6 +35,8 @@ const H_DA: usize = 11;
 /// Ticks between the pin and its readback on channel 7.
 pub(crate) const FAKE_READBACK_DELAY: usize = 5;
 const RES: u32 = 24;
+/// Samples the D/A takes ahead of its clock, as a DT9837A was seen to.
+const FIFO: usize = 4096;
 const OLNOTSUPPORTED: Ecode = 36;
 const OLALREADYRUNNING: Ecode = 22;
 const OLNOTCONFIGURED: Ecode = 26;
@@ -63,7 +65,7 @@ pub(crate) struct FakeParams {
 impl Default for FakeParams {
     fn default() -> Self {
         FakeParams {
-            boards: vec![("DT9837A(00)".into(), "DT9837A".into())],
+            boards: vec![("DT9837A(00)".into(), "DT9837-A".into())],
             width: 4,
             speed: 0.0,
             constants_mismatch: false,
@@ -82,7 +84,8 @@ struct Sub {
     wrap: u32,
     configured: bool,
     running: bool,
-    stopping: bool,
+    /// Configured while its FIFO still played: the next start dies.
+    spoiled: bool,
     ready: VecDeque<usize>,
     done: VecDeque<usize>,
     pos: usize,
@@ -120,6 +123,7 @@ struct St {
     dac: Vec<f64>,
     input: InputFn,
     hold_done: bool,
+    hold_input: bool,
     /// D/A stops and aborts still to refuse.
     failing_stops: u32,
 }
@@ -179,7 +183,7 @@ impl St {
         if !da.running {
             return;
         }
-        while !da.stopping && da.fifo.len() < OUTPUT_FIFO_SAMPLES {
+        while da.fifo.len() < FIFO {
             let Some(b) = da.ready.front().copied() else {
                 break;
             };
@@ -211,22 +215,20 @@ impl St {
         // The D/A first, so the readback sees this tick's pin.
         self.pull_fifo();
         let da = &mut self.subs[DA];
-        if da.running {
-            match da.fifo.pop_front() {
-                None => {
-                    da.running = false;
-                    if !std::mem::take(&mut da.stopping) {
-                        self.calls.push("D/A ran dry".into());
-                    }
-                }
-                Some(code) => {
-                    self.pin = to_volts(code);
-                    self.dac.push(self.pin);
-                    if da.stopping && da.fifo.is_empty() {
-                        da.running = false;
-                        da.stopping = false;
-                    }
-                }
+        if da.running && std::mem::take(&mut da.spoiled) {
+            da.running = false;
+            da.fifo.clear();
+            self.calls.push("D/A died".into());
+        }
+        match da.fifo.pop_front() {
+            None if da.running => {
+                da.running = false;
+                self.calls.push("D/A ran dry".into());
+            }
+            None => {}
+            Some(code) => {
+                self.pin = to_volts(code);
+                self.dac.push(self.pin);
             }
         }
         self.pins.push_back(self.pin);
@@ -299,7 +301,6 @@ impl St {
             return Err(OLNOREADYBUFFERS);
         }
         sub.running = true;
-        sub.stopping = false;
         sub.pos = 0;
         sub.fifo.clear();
         self.pull_fifo();
@@ -336,6 +337,7 @@ impl Fake {
             dac: Vec::new(),
             input: Box::new(|_, _| 0.0),
             hold_done: false,
+            hold_input: false,
             failing_stops: 0,
         })))
     }
@@ -431,6 +433,11 @@ impl FakeProbe {
         self.st().hold_done = on;
     }
 
+    /// The host is not given the input's finished buffers, which keep filling.
+    pub fn hold_input(&self, on: bool) {
+        self.st().hold_input = on;
+    }
+
     /// Refuse the next `n` D/A stops and aborts.
     pub fn fail_output_stops(&self, n: u32) {
         self.st().failing_stops = n;
@@ -474,10 +481,6 @@ impl FakeProbe {
             .copied()
             .zip(s.subs[AD].gains.iter().copied())
             .collect()
-    }
-
-    pub fn da_flow(&self) -> u32 {
-        self.st().subs[DA].flow
     }
 
     pub fn wrap_modes(&self) -> (u32, u32) {
@@ -651,7 +654,10 @@ impl OlApi for Fake {
     fn config(&self, ss: Hdass) -> Result<(), Ecode> {
         self.with_sub(ss, |s, i| {
             s.idle(i)?;
+            // A clock moved by hand does not play the FIFO while the binding waits.
+            let by_itself = s.p.speed > 0.0;
             let x = &mut s.subs[i];
+            x.spoiled = by_itself && !x.fifo.is_empty();
             if x.list.is_empty() && x.flow == OL_DF_CONTINUOUS {
                 return Err(OLNOTCONFIGURED);
             }
@@ -687,19 +693,15 @@ impl OlApi for Fake {
             }
             let x = &mut s.subs[i];
             if !x.running {
-                return Ok(());
+                return Err(OLNOTRUNNING);
             }
-            if i == AD {
-                x.running = false;
-                if x.pos > 0 {
-                    let b = x.ready.pop_front().expect("in process");
-                    let pos = x.pos;
-                    x.pos = 0;
-                    x.done.push_back(b);
-                    s.bufs.get_mut(&b).expect("buffer").valid = pos;
-                }
-            } else {
-                x.stopping = true;
+            x.running = false;
+            if i == AD && x.pos > 0 {
+                let b = x.ready.pop_front().expect("in process");
+                let pos = x.pos;
+                x.pos = 0;
+                x.done.push_back(b);
+                s.bufs.get_mut(&b).expect("buffer").valid = pos;
             }
             Ok(())
         })
@@ -713,7 +715,6 @@ impl OlApi for Fake {
             }
             let x = &mut s.subs[i];
             x.running = false;
-            x.stopping = false;
             x.pos = 0;
             x.fifo.clear();
             Ok(())
@@ -765,7 +766,7 @@ impl OlApi for Fake {
 
     fn get_buffer(&self, ss: Hdass) -> Result<Option<Hbuf>, Ecode> {
         self.with_sub(ss, |s, i| {
-            if s.hold_done {
+            if s.hold_done && i == DA {
                 return Ok(None);
             }
             Ok(s.subs[i].done.pop_front().map(Hbuf))
@@ -777,25 +778,11 @@ impl OlApi for Fake {
             let x = &s.subs[i];
             Ok(match queue {
                 OL_QUE_READY => x.ready.len() as u32,
-                OL_QUE_DONE if s.hold_done => 0,
+                OL_QUE_DONE if s.hold_done && i == DA => 0,
+                OL_QUE_DONE if s.hold_input && i == AD => 0,
                 OL_QUE_DONE => x.done.len() as u32,
                 _ => return Err(OLNOTSUPPORTED),
             })
-        })
-    }
-
-    fn put_single_value(&self, ss: Hdass, code: i32, chan: u32, gain: f64) -> Result<(), Ecode> {
-        self.with_sub(ss, |s, i| {
-            let x = &s.subs[i];
-            if i != DA || x.flow != OL_DF_SINGLEVALUE || !x.configured || x.running {
-                return Err(OLNOTCONFIGURED);
-            }
-            if chan != 0 || gain != 1.0 {
-                return Err(OLNOTSUPPORTED);
-            }
-            s.pin = to_volts(code as u32);
-            s.calls.push(format!("olDaPutSingleValue(DA, {code:#x})"));
-            Ok(())
         })
     }
 

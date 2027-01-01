@@ -39,8 +39,7 @@
 	const rows = $derived(d.profile.rows.length);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="sine-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="sine-summary">
 	<dl>
 		<div><dt>Profile</dt><dd>{d.profile.label.trim() || 'Unnamed'}, {rows} {rows === 1 ? 'row' : 'rows'}</dd></div>
 		<div><dt>Test</dt><dd>{test}</dd></div>
@@ -79,20 +78,9 @@
 			<p class="aq-small" class:ok={!warned}>{nothingMissing(SINE_SECTIONS.map((s) => ({ label: s.label, warnings: sine.counts[s.id].warnings })))}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

@@ -308,19 +308,20 @@ try {
 	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'model_finder' && atHome === 'random' && across === 'mimo_random' && back === 'twr', `End ${atEnd}, Home ${atHome}, right of TWR ${across}, back ${back}`);
 	await shot(a, '00-test-type-chooser');
 
-	// The workspace rail minimizes, giving the workspace the width, and stays so across a reload.
-	const railWidth = (p) => p.evaluate(() => document.querySelector('.rail')?.getBoundingClientRect().width ?? 0);
+	// The package menu folds to its icons, giving the workspace the width, and stays so across a reload.
+	const railWidth = (p) => p.evaluate(() => document.querySelector('[data-testid="package-menu"]')?.getBoundingClientRect().width ?? 0);
 	const wideBefore = await a.evaluate(() => document.querySelector('.workspace')?.getBoundingClientRect().width ?? 0);
 	const railBefore = await railWidth(a);
-	await tid(a, 'rail-toggle').click();
+	await tid(a, 'pane-fold-menu').click();
 	const railGone = await railWidth(a);
 	const wideAfter = await a.evaluate(() => document.querySelector('.workspace')?.getBoundingClientRect().width ?? 0);
 	await a.reload();
 	await chooser(a, 'the chooser after a reload');
-	const keptGone = (await railWidth(a)) === 0 && (await tid(a, 'rail-toggle').getAttribute('aria-expanded')) === 'false';
-	check('the rail minimizes, the workspace takes its width, and it stays minimized across a reload', railBefore > 0 && railGone === 0 && wideAfter > wideBefore && keptGone, `rail ${railBefore} to ${railGone} px, workspace ${wideBefore} to ${wideAfter} px, after reload ${keptGone ? 'still minimized' : 'shown'}`);
-	await tid(a, 'rail-toggle').click();
-	check('the rail comes back', (await railWidth(a)) === railBefore);
+	const kept = (await railWidth(a)) === railGone && (await tid(a, 'pane-open-menu').getAttribute('aria-expanded')) === 'false';
+	const icons = await a.locator('[data-testid="package-menu"] [data-testid^="rail-"]').evaluateAll((all) => all.length && all.every((b) => b.getBoundingClientRect().width >= 24 && b.getAttribute('aria-label')));
+	check('the menu folds to its icons, each still there and named, the workspace takes the width, and it stays folded across a reload', railGone > 0 && railGone <= 48 && wideAfter - wideBefore === railBefore - railGone && kept && icons, `menu ${railBefore} to ${railGone} px, workspace ${wideBefore} to ${wideAfter} px, after reload ${kept ? 'still folded' : 'open'}`);
+	await tid(a, 'pane-open-menu').click();
+	check('the menu opens again', (await railWidth(a)) === railBefore);
 	await tid(a, 'test-type-random').click();
 	await until(a, 'the shell to connect', async (p) => (await roleOf(p)) === 'observer');
 	check('a new screen starts as an observer', (await roleOf(a)) === 'observer');
@@ -563,11 +564,11 @@ try {
 	await choosePage(a, 'Control');
 	check('the page removed; the run carries on', (await stateOf(a)) === 'running' && (await serviceCall(servicePort, 'random.state')).run_id === runId);
 
-	// The rail minimized during the run gives the plots the screen.
-	await tid(a, 'rail-toggle').click();
+	// The menu folded during the run gives the plots the screen.
+	await tid(a, 'pane-fold-menu').click();
 	await a.waitForTimeout(800);
-	await shot(a, '05e-rail-minimized-during-run');
-	await tid(a, 'rail-toggle').click();
+	await shot(a, '05e-menu-folded-during-run');
+	await tid(a, 'pane-open-menu').click();
 
 	// The manual ladder: step the level.
 	check('Manual ladder: the level steps are offered while driving', (await tid(a, 'level-up').getAttribute('aria-disabled')) === 'false');

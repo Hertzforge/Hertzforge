@@ -83,6 +83,7 @@ pub struct SchedulingHealth {
     faults: u64,
     ticks: u64,
     worst_compute: Duration,
+    longest_period: Duration,
 }
 
 impl SchedulingHealth {
@@ -94,6 +95,7 @@ impl SchedulingHealth {
             faults: 0,
             ticks: 0,
             worst_compute: Duration::ZERO,
+            longest_period: Duration::ZERO,
         }
     }
 
@@ -111,6 +113,11 @@ impl SchedulingHealth {
 
     pub fn worst_compute(&self) -> Duration {
         self.worst_compute
+    }
+
+    /// The longest time from one tick's start to the next's, declared waits left out.
+    pub fn longest_period(&self) -> Duration {
+        self.longest_period
     }
 
     /// Mark the start of a tick's processing.
@@ -158,6 +165,7 @@ impl SchedulingHealth {
 
         let jitter = if let Some(prev) = self.last_start {
             let period = tick_start.saturating_duration_since(prev);
+            self.longest_period = self.longest_period.max(period);
             let allowed = self
                 .budget
                 .tick_period

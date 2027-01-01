@@ -298,6 +298,7 @@ export function recordProblem(record: { problem: string | null } | null | undefi
 
 const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	format_leaves_out: 'Not All Would Be Saved',
+	bringing_back: 'The Project Is Being Brought Back',
 	file_changed: 'The File Changed',
 	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',
@@ -588,7 +589,7 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
 		case 'dt9837_emulated':
 			return { text: 'DT9837A emulator', sim: true };
 		case 'dt9837_real':
-			return { text: 'DT9837A hardware, experimental', sim: false };
+			return { text: 'DT9837A hardware', sim: false };
 		case 'lanxi_emulated':
 			return { text: 'LAN-XI emulator', sim: true };
 		case 'lanxi_real':

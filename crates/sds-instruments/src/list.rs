@@ -128,6 +128,14 @@ pub struct Entry {
     pub members: Map<String, Value>,
 }
 
+impl Entry {
+    /// The entry's USB address, for an instrument on USB.
+    pub fn usb(&self) -> Option<crate::usbtmc::UsbAddress> {
+        let usb = self.members.get("transport")?.get("usb")?.as_str()?;
+        crate::usbtmc::UsbAddress::parse(usb).ok()
+    }
+}
+
 /// The list's path under `data_root`.
 pub fn path(data_root: &Path) -> PathBuf {
     data_root.join(FILE)

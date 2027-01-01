@@ -8,6 +8,7 @@
 	 */
 	import { counted } from '$lib/viz/format';
 	import Icon from '$lib/shell/Icon.svelte';
+	import { escapeRestores } from '$lib/shell/enlarge';
 	import type { MimoPageSpec } from '$lib/acquire/display/mimoLayout';
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
@@ -88,6 +89,17 @@
 
 	function close() {
 		views.patch(page.id, { open: null });
+	}
+
+	/** The way back takes the focus as a cell fills the page, and the grid has it again after. */
+	function keep(node: HTMLElement) {
+		node.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true });
+		return {
+			destroy() {
+				const now = document.activeElement;
+				if (!now || now === document.body || node.contains(now)) box?.querySelector<HTMLElement>('canvas')?.focus({ preventScroll: true });
+			}
+		};
 	}
 
 	// The cells' width, so the service decimates to what is drawn.
@@ -178,16 +190,19 @@
 
 	<div class="body" bind:this={box}>
 		{#if labels.length}
+			<!-- under a cell that fills the page the grid takes no key -->
+			<div class="under" inert={!!s.open}>
 			<MatrixGrid labels={names} pinned={pinnedFlags} {sdm} {spectra} off={s.off} spacing={s.spacing} perOctave={s.perOctave} {unit} bind:selected onopen={open} onpin={(k) => pin(names[k])} onscroll={scroll} />
+			</div>
 		{:else}
 			<div class="waiting">The grid fills once the run has named its controls.</div>
 		{/if}
 
 		{#if s.open}
-			<div class="full" bind:this={full} role="dialog" aria-label={openTitle} data-testid="grid-open">
+			<div class="full" bind:this={full} role="region" aria-label={openTitle} data-testid="grid-open" use:keep use:escapeRestores={{ on: true, restore: close }}>
 				<div class="fullhead">
 					<h3>{openTitle}</h3>
-					<button class="btn ghost icon sm" data-testid="grid-close" onclick={close} aria-label="Close" title="Close (Esc)"><Icon name="close" size={14} /></button>
+					<button class="btn ghost icon sm" data-testid="grid-close" onclick={close} aria-label="Restore the Grid" title="Restore (Esc)" data-first><Icon name="restore" size={13} /></button>
 				</div>
 				<div class="fullplot">
 					{#if openView}
@@ -200,8 +215,6 @@
 		{/if}
 	</div>
 </div>
-
-<svelte:window onkeydown={(e) => s.open && e.key === 'Escape' && close()} />
 
 <style>
 	.gridpage {
@@ -269,6 +282,10 @@
 		position: relative;
 		flex: 1;
 		min-height: 360px;
+	}
+
+	.under {
+		display: contents;
 	}
 
 	.full {
