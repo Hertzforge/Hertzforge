@@ -337,13 +337,16 @@ impl<B: Backend> Backend for Multirate<B> {
     }
 
     fn arm(&mut self) -> Result<(), HalError> {
+        // A run that goes on from window to window arms at each one and is refused
+        // while the module plays: the filters begin again only where it does.
+        self.inner.arm()?;
         if let Some(d) = self.down.as_mut() {
             d.begin();
         }
         if let Some(u) = self.up.as_mut() {
             u.begin();
         }
-        self.inner.arm()
+        Ok(())
     }
 
     fn start(&mut self) -> Result<(), HalError> {
@@ -566,5 +569,141 @@ mod tests {
                 "{f:?}"
             );
         }
+    }
+
+    /// A module that reads a tone and keeps what it is given to play, and refuses an arm
+    /// while it runs, as the module's layer does.
+    struct Tone {
+        running: bool,
+        at: usize,
+        played: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
+    }
+
+    impl Backend for Tone {
+        fn caps(&self) -> Caps {
+            Caps {
+                loop_owner: hertzforge_hal::LoopOwner::HostClosesLoop,
+                native_modes: vec![],
+                clock: hertzforge_hal::ClockDomain::Unknown,
+                max_input_channels: 1,
+                max_output_channels: 1,
+                abort_latency_bound: None,
+                output_buffer: None,
+                sample_rate_hz: 51_200.0,
+                delegated_response_observable: false,
+                clock_groups: vec![],
+            }
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            _: &ChannelTable,
+            _: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            Err(HalError::NotConnected)
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            if self.running {
+                return Err(HalError::Config("running".into()));
+            }
+            Ok(())
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            self.running = true;
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            self.running = false;
+            Ok(())
+        }
+        fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+            for v in out.iter_mut() {
+                *v = (0.02 * self.at as f64).sin() as f32;
+                self.at += 1;
+            }
+            Ok(InputRead::Frames(out.len()))
+        }
+        fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+            self.played.lock().unwrap().extend_from_slice(drive);
+            Ok(drive.len())
+        }
+        fn input_overloads(&mut self) -> Vec<bool> {
+            vec![false]
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            BackendStatus::default()
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+    }
+
+    /// What is read and what is played over eight windows, arming before each where `arms`.
+    fn windows(arms: bool) -> (Vec<f32>, Vec<f32>) {
+        let played = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let acq = AcquisitionConfig::new(10_240.0, 64);
+        let mut b = Multirate::built(&acq, true, |_| Tone {
+            running: false,
+            at: 0,
+            played: played.clone(),
+        });
+        assert_eq!(b.multiple(), 5);
+        b.arm().unwrap();
+        b.start().unwrap();
+        let mut read = Vec::new();
+        for w in 0..8 {
+            if arms && w > 0 {
+                assert!(b.arm().is_err(), "the module runs: it refuses");
+            }
+            let drive: Vec<f32> = (0..64)
+                .map(|k| (0.1 * (w * 64 + k) as f64).sin() as f32)
+                .collect();
+            assert_eq!(b.write_drive(&drive).unwrap(), 64);
+            let mut x = vec![0.0; 64];
+            assert!(matches!(
+                b.read_input(&mut x).unwrap(),
+                InputRead::Frames(64)
+            ));
+            read.extend_from_slice(&x);
+        }
+        let played = played.lock().unwrap().clone();
+        (read, played)
+    }
+
+    /// A run that arms at every window and is refused plays and reads on without a break.
+    /// Mutation: begin the filters before the module has answered the arm.
+    #[test]
+    fn an_arm_the_running_module_refuses_leaves_the_drive_and_the_record_whole() {
+        let (read, played) = windows(true);
+        let (whole, drive) = windows(false);
+        assert_eq!(read, whole, "the record");
+        assert_eq!(played, drive, "the drive");
+    }
+
+    /// A module armed again after a stop does begin from rest.
+    #[test]
+    fn an_arm_after_a_stop_begins_the_filters_again() {
+        let played = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let acq = AcquisitionConfig::new(10_240.0, 64);
+        let mut b = Multirate::built(&acq, true, |_| Tone {
+            running: false,
+            at: 0,
+            played: played.clone(),
+        });
+        let mut starts = Vec::new();
+        for _ in 0..2 {
+            b.arm().unwrap();
+            b.start().unwrap();
+            played.lock().unwrap().clear();
+            b.write_drive(&[0.5; 64]).unwrap();
+            starts.push(played.lock().unwrap().clone());
+            b.stop().unwrap();
+        }
+        assert_eq!(starts[0], starts[1]);
     }
 }
