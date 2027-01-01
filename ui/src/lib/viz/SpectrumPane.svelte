@@ -286,7 +286,7 @@
 			const plain = o?.color ?? (o?.offRamp ? undefined : look.color);
 			const color = o?.alpha !== undefined ? translucent(plain ?? cssVar(colorVar), o.alpha) : plain;
 			// a curve at one frequency (a tone that dwells) has no length to draw: its marker is all of it
-			const markerShape: MarkerShape | null = o?.marker ?? (atOneX(s) ? 'circle' : null);
+			const markerShape: MarkerShape | null = o?.marker ?? s.marker ?? (atOneX(s) ? 'circle' : null);
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
 			const halo = o?.halo === true;

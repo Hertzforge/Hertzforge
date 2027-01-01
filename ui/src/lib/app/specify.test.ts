@@ -589,6 +589,82 @@ describe('from one form or derivation to another', () => {
 	});
 });
 
+describe('a component in the Specify workspace', () => {
+	const history = (name: string) => ({ name, kind: 'time_history', records: 3, groups: [] });
+	const matrix = (name: string) => ({ ...psd(name), records: 9 });
+	const RECORDS = { name: 'records', label: 'Field records', type: 'string', multiline: true, default: '' };
+	const form = (id: string, ...params: unknown[]) => ({ id: `project.${id}`, title: id, params });
+	const became = (...rows: string[][]) => STAGES.map((view) => ((view as { columns: string[] }).columns[1] === 'Of' ? table(['Object', 'Of', 'Class', 'Step'], ...rows) : view));
+
+	it('offers the matrices of the field to hold a map against, with no time history and no run of the lab', async () => {
+		const forms = ['make_component_map', 'check_component_map'].map((id) => form(id, RECORDS));
+		const { app, s } = await make(project(life, history('Flight 1'), history('Flight 2'), matrix('Field CPSDs'), matrix('Lab CPSDs'), psd('Model'), record('Record')), undefined, became(['Field CPSDs', 'Flight 1', 'field', '1'], ['Lab CPSDs', 'Flight 2', 'lab', '1']));
+		app.catalog = { operations: [...ops, ...forms] } as never;
+		for (const each of forms) {
+			s.openOp(each.id);
+			expect(s.choices.records).toMatchObject({ heading: 'Field matrices of the event', options: [{ value: 'Field CPSDs' }] });
+		}
+	});
+
+	it('puts the bands a preview suggests in the form of a map, one route a band, to be changed there', async () => {
+		const MAP = form('make_component_map', { name: 'bands', label: 'Route of each band', type: 'string', multiline: true, default: '' });
+		const { app, s } = await make(project(life, matrix('Field CPSDs'), record('Record')));
+		app.catalog = { operations: [...ops, MAP] } as never;
+		s.openOp(MAP.id);
+		expect(s.bandsShown).toBe('');
+		expect(s.notes.bands).toMatchObject({ text: expect.stringMatching(/^Preview with this blank/) });
+		// two routes as good as each other in one band: the first is the one suggested
+		s.result = { title: 'Make Map, preview', views: [table(['Band', 'Route', 'Why', 'As Typed'], ['Up to 60 Hz', 'A rigid-body map', 'It is stiff there', '0-60: rigid'], ['60 to 400 Hz', 'A modal map', 'It has shapes', '60-400: modal'], ['60 to 400 Hz', 'A measured map', 'As good', '60-400: measured'])] };
+		expect(s.bandsShown).toBe('0-60: rigid\n60-400: modal');
+		s.takeBands();
+		expect(s.values.bands).toBe('0-60: rigid\n60-400: modal');
+		expect(s.notes.bands).toMatchObject({ lead: 'Suggested.' });
+		s.values.bands = '0-60: rigid';
+		expect(s.notes.bands).toBeUndefined();
+	});
+
+	it('offers no time history where records are asked for by their numbers', async () => {
+		const DAMAGE = form('damage_test', { ...RECORDS, label: 'Their record numbers, a line each' });
+		const { app, s } = await make(project(life, history('Flight 1'), record('Record')));
+		app.catalog = { operations: [...ops, DAMAGE] } as never;
+		s.openOp(DAMAGE.id);
+		expect(s.choices.records).toBeUndefined();
+	});
+
+	it('maps a time history of any number of records, and no spectrum without its cross terms', async () => {
+		const APPLY = form('map_to_component', enumOf('source', 'objects:psd|time_history', { label: 'Field matrix or time history, at the gauges' }), { name: 'more', label: 'And these', type: 'string', default: '' });
+		const { app, s } = await make(project(life, history('Flight 1'), matrix('Flight 2'), { ...psd('Model'), records: 3 }, record('Record')));
+		app.catalog = { operations: [...ops, APPLY] } as never;
+		s.openOp(APPLY.id);
+		expect(s.readable.map((each) => each.object)).toEqual(['Flight 1', 'Flight 2']);
+		expect(s.readsHistories).toBe(true);
+	});
+
+	it('says what stood of a source of the event, and lists no other object', async () => {
+		const STOOD = form('state_stood', enumOf('source', 'objects:psd'));
+		const { app, s } = await make(project(...FULL, record('Record')));
+		app.catalog = { operations: [...ops, STOOD] } as never;
+		s.openOp(STOOD.id);
+		expect(s.formParams[0].options?.map((o) => o.value)).toEqual(['Flight 1', 'Flight 2', 'Model']);
+	});
+
+	it('stays on what is said of the component at Sources, and goes to Combine once its records are mapped', async () => {
+		const DECLARE = form('declare_component', { name: 'name', label: 'Name', type: 'string', default: '' });
+		const MAPPED = form('derive_for_component', ENVIRONMENT);
+		const stages = STAGES.map((view, i) => (i ? view : table(['Stage', 'State', 'Summary', 'Operations', 'Waiting'], ['Sources', 'Done', '', 'project.add_environment_source, project.declare_component, project.derive_for_component', ''], ['Combine', 'Not started', '', `${DERIVE}, project.derive_single_axis`, ''])));
+		const before = [...FULL, record('Record')];
+		const { app, s } = await make(project(...before), (sent) => ({ views: [], project: project(...before, sent.op === MAPPED.id ? { ...life, name: 'Life at Box' } : { name: 'Box', kind: 'component', groups: [] }) }), stages);
+		app.catalog = { operations: [...ops, DECLARE, MAPPED] } as never;
+		s.pickStage(0);
+		s.openOp(DECLARE.id, { name: 'Box' });
+		await s.run();
+		expect([s.runError, s.opId]).toEqual([null, DECLARE.id]);
+		s.openOp(MAPPED.id);
+		await s.run();
+		expect([s.runError, s.environment?.name, s.stages[s.stage].name]).toEqual([null, 'Life at Box', 'Combine']);
+	});
+});
+
 describe('the Specify workspace', () => {
 	it('sends a derivation only the values a person changed, on the sources measured', async () => {
 		// `test_environment_ops.py` runs these params and reads who chose each off the record
@@ -1268,6 +1344,16 @@ describe('the operation a stage opens on', () => {
 		expect(grouped(ids.slice(0, 3), '').map((g) => g.heading)).toEqual(['Also here']);
 	});
 
+	it('has what is done for a component under its own heading, in a short list too', () => {
+		const ids = (...names: string[]) => names.map((id) => plain(`project.${id}`));
+		const steps = ids('declare_component', 'state_stood', 'declare_region', 'make_component_map', 'compare_component_routes', 'check_component_map', 'derive_for_component');
+		expect(grouped([...ids('add_environment_source'), ...steps, ...ids('import_files')], 'project.add_environment_source').map((g) => [g.heading, g.operations.length])).toEqual([['Usual here', 1], ['A component of the system', 7], ['Also here', 1]]);
+		const later = ids('map_to_component', 'map_tones', 'take_axis', 'correct_mass_loading', 'response_limits', 'derive_single_axis', 'compare_component_test');
+		expect(grouped(later, '')).toEqual([{ heading: 'A component of the system', operations: later }]);
+		const margins = grouped(ids('add_margin', 'add_expansion_allowance', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'), '');
+		expect(margins[0]).toMatchObject({ heading: 'Margin', operations: [{ id: 'project.add_margin' }, { id: 'project.add_expansion_allowance' }] });
+	});
+
 	it('has a place for what changes the derivation, for swept sine and for the time on test', () => {
 		const of = (...names: string[]) => grouped([...names, 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'].map((id) => plain(`project.${id}`)), '').slice(0, -1).map((g) => [g.heading, g.operations.map((op) => op.id.slice(8))]);
 		expect(of('bring_up_to_date', 'remove_derivation_step', 'undo_last_step', 'withdraw_acceptance')).toEqual([['Accept and issue', ['withdraw_acceptance']], ['Change the derivation', ['bring_up_to_date', 'remove_derivation_step', 'undo_last_step']]]);
@@ -1354,6 +1440,8 @@ describe('what the source a curve is of is', () => {
 		expect(s.markOf({ name: 'Model, 1Z+' })).toEqual({ class: 'model', simulated: true });
 		expect(s.markOf({ name: '1Z+' }, ['Flight 1', 'Flight 2'], 'Flight 2')).toEqual({ class: 'lab', simulated: false });
 		expect(s.markOf({ name: '1Z+' }, ['Flight 1'])).toEqual({ class: 'field', simulated: false });
+		Object.assign(s.event!.sources.find((each) => each.object === 'Model')!, { reached_short: 'reached by a rigid-body map', tag: 'mapped' });
+		expect(s.markOf({ name: 'Model, 1Z+' })).toEqual({ class: 'model', simulated: true, reached: 'reached by a rigid-body map', tag: 'mapped' });
 		// a limit made from a source, whose name begins with it, is no source
 		expect(s.markOf({ name: 'Model Limit' }, ['Flight 1', 'Flight 2'], 'Model Limit over 5 records')).toBeNull();
 	});

@@ -36,6 +36,13 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.remove_environment_source` (level 1)
 - `project.answer_changed_source` (a person's alone)
 - `project.new_environment` (level 1)
+- `project.declare_component` (level 1)
+- `project.state_stood` (a person's alone)
+- `project.declare_region` (level 1)
+- `project.make_component_map` (level 1)
+- `project.compare_component_routes` (level 0)
+- `project.check_component_map` (level 1)
+- `project.derive_for_component` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
 ## Stage 2, Screen (`screen`)
@@ -62,6 +69,10 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.octave_bands` (level 1; for random, random_and_tones)
 - `project.find_tones` (level 1; for random, random_and_tones)
 - `project.expand_field` (level 1; for random, random_and_tones)
+- `project.map_to_component` (level 1)
+- `project.map_tones` (level 1; for random, random_and_tones, sine)
+- `project.take_axis` (level 1)
+- `project.correct_mass_loading` (level 1; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 4, Combine (`combine`)
@@ -77,6 +88,8 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.derive_reference_matrix` (level 1; for random, random_and_tones)
 - `project.derive_limit_rebuild` (level 1; for random, random_and_tones)
 - `project.reference_from_levels` (level 1; for random, random_and_tones)
+- `project.response_limits` (level 1; for random, random_and_tones)
+- `project.derive_single_axis` (level 1)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 5, Shape (`shape`)
@@ -111,6 +124,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.damage_test` (level 1; for random, random_and_tones)
 - `project.compress_test` (level 1; for random, random_and_tones)
 - `project.damage_test_margin` (level 1; for random, random_and_tones)
+- `project.add_expansion_allowance` (level 1)
 - `project.add_derivation_step` (level 1)
 
 ## Stage 7, Check and issue (`check_issue`)
@@ -152,6 +166,9 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.accept_derivation_finding` (a person's alone)
 - `project.confirm_brought_in` (a person's alone)
 - `project.withdraw_acceptance` (a person's alone)
+- `project.sheet_assumptions` (level 1)
+- `project.add_assumption` (level 1)
+- `project.take_back_assumption` (level 1)
 - `project.issue_derivation` (a person's alone)
 - `project.open_findings` (level 1)
 - `project.check_feasibility` (level 1)
@@ -170,6 +187,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.issue_to_twr` (level 1; for shock, replication)
 - `project.choose_gauges_and_controls` (level 0; for random, random_and_tones)
 - `project.preview_lab_test` (level 0; for random, random_and_tones)
+- `project.compare_component_test` (level 1; for random, random_and_tones)
 - `project.write_reference_folder` (level 2; for random, random_and_tones)
 - `project.add_derivation_step` (level 1)
 
@@ -179,7 +197,16 @@ Give `derivation` on every operation that has it: without it an agent is refused
 
 Accept a Finding. Record in a derivation that a named person accepts a finding or a condition, by its name and in their own words. Several are each recorded, with the one name and reason. The finding stands, and no longer holds the issue; the report prints it with their name.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `finding`, `by`, `text`.
+
+### `project.add_assumption`
+
+Add Assumption or Known Difference. Add a line of your own to the list the specification sheet is signed with, beside those the findings say themselves. The sheet marks it as added, with who added it. It settles no finding and holds no issue.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
+- `text` (string; required): Line, one sentence.
+- `kind` (one of `assumption`, `known_difference`; default `"assumption"`): It is.
+- `by` (string; default `""`; needed when a person adds it): Added by.
 
 ### `project.add_breakpoint`
 
@@ -233,6 +260,21 @@ Add Source. Name an object as a source of an event. Whether it is simulated or m
 - `origin` (one of `''`, `measured`, `simulated`; default `""`): Origin, where the source does not say.
 - `data_unit` (string; default `""`; needed when the source states no unit): Unit of its values. Units: a unit, such as g or g^2/Hz; "not stated" if nobody knows it.
 
+### `project.add_expansion_allowance`
+
+Add Expansion Allowance. An allowance in dB for the error of the map a component's records came through, for every band or by band, with its basis, as a level of its own between the profile and the margin. The form shows what was measured of that error by band: the check against a lab test, the gauges left out in turn, the share of the field the map carries, and how much it raises an error at the gauges. No amount is suggested. A matrix keeps its coherence and phase, a time history is raised in amplitude, and its shock response with it, and tones keep their phases.
+
+- `specification` (the name of an object: `specification` or `time_history` or `sine_sweep_specification`; required): Specification, mapped time history or tones.
+- `tones` (the name of an object: `sine_sweep_specification`; default `""`): Its sines, for a floor with tones (blank: its own).
+- `allowance` (string; default `""`; needed when the allowance is added): Allowance in dB: one number, or a band in Hz to a line ("20-100: 3"). Units: bands are in Hz and amounts in dB.
+- `basis` (string; default `""`; needed when the allowance is added): Basis of the allowance.
+- `keep` (boolean; default `false`): Keep.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
 ### `project.add_margin`
 
 Add Margin. Decibels added to a specification for the test's purpose, as a step of its own with its reason. A margin under zero needs a person's acceptance.
@@ -268,7 +310,7 @@ Add Test to Series. Add a test of the last revision issued of a specification to
 
 Changed Source. Say what is right of a source that changed since it was added: use it as it is now, and do again the steps that used the other, or keep what was recorded. To bring in a file that was sent again, import it, delete the old object in the project tree and give the new one its name.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `source`, `use`, `by`, `text`.
 
 ### `project.apply_finding_action`
 
@@ -301,7 +343,7 @@ Attach Article Model. Name the article model a derivation is tailored to, by its
 
 Bring Up to Date. Run every step that rests on something changed since, and every step after it, again until none is out of date, each with its own recorded values, who chose each kept. A changed source is taken as it is now. If one step cannot be run, nothing is changed. A preview says how many steps it runs, and which.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `keep`.
 
 ### `project.build_series_envelope`
 
@@ -309,6 +351,17 @@ Build Series Envelope. The highest reference any revision of a series may have a
 
 - `series` (the name of an object: `test_series`; required): Test series.
 - `policy` (the name of an object: `tailoring_policy`; default `""`): Tailoring policy.
+
+### `project.check_component_map`
+
+Check Map Against the Lab Test. Apply a map to a lab test's own matrix and compare what it gives with what the lab measured at the component, by band and by check point: the error in level, in coherence and in phase, with the worst point named. It says what the check rests on, how the lab's level compares with the field's, and for a rigid band how well the gauges fit a rigid body and, by mode shapes, how far the interface leaves it. The map holds the check. A map that misses is still usable, and says so wherever it is used.
+
+- `map` (the name of an object: `component_map`; required): Map to the component.
+- `against` (the name of an object: `psd` or `specification`; required): Lab test's matrix, at the gauges and at the component.
+- `fitted_on` (the name of an object: `psd` or `specification`; default `""`): Run the map was fitted on (blank: as the map says itself).
+- `records` (string; default `""`): Field records of the event, to compare its level with (one to a line).
+- `shapes` (the name of an object: `shape_set`; default `""`): Mode shapes for the rigid body's reach (blank: the map's own).
+- `allowed_db` (number; default `3.0`): Error a check point may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
 
 ### `project.check_feasibility`
 
@@ -380,6 +433,40 @@ It only shows what it would make until `keep` is true.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
+### `project.compare_component_routes`
+
+Compare Routes. Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is, each set of mode shapes named, a lab test's or a model's FRFs and the lab's own gauges, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.
+
+- `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
+- `component` (the name of an object: `component`; required): Component.
+- `region` (the name of an object: `region`; required): Region of the gauges.
+- `geometry` (the name of an object: `geometry`; default `""`; needed when a band is rigid): Geometry the gauges are on.
+- `give` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
+- `shapes` (string; default `""`): Mode shapes to try, a set to a line (blank: none).
+- `rule` (one of `nearest`, `factor`; default `"nearest"`): Which modes a modal band takes.
+- `nearest` (integer; default `0`): Modes, nearest first (0: as Make Map to Component suggests).
+- `factor` (number; default `0.0`): Factor (0: as Make Map to Component suggests).
+- `frfs` (the name of an object: `frf` or `article_model`; default `""`; needed when a band is measured or predicted): FRFs, a lab test's from its drives or a model's, to the gauges and the component.
+- `lab` (the name of an object: `psd` or `specification`; default `""`; needed when a band is by the lab's gauges): Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it).
+- `bands` (string; default `""`): Bands to compare over (blank: an octave at a time). Units: bands are in Hz.
+- `allowed_db` (number; default `3.0`): Difference two routes may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
+
+### `project.compare_component_test`
+
+Compare Component Test with Field. What a component's test would do at its own response points, before it is run: each specification goes through FRFs of the component on its test fixture, from the motion of the base or from the shakers, and the response is set beside the field level mapped to the point, by band. For single-axis tests run one after another it takes the largest of them and the damage of all of them. It is a prediction, open loop, and as good as the FRFs: measured ones hold for the level they were measured at, and a model's are a model's. It changes nothing.
+
+- `specification` (the name of an object: `specification` or `psd`; required): Specification of the component's test.
+- `more` (string; default `""`): With, one to a line (the tests along the other axes, run one after another).
+- `frfs` (the name of an object: `frf`; required): FRFs of the component on its fixture, from its base or the shakers.
+- `field` (the name of an object: `psd` or `specification`; required): Field level at its response points (Response Limits, or a mapped record).
+- `points` (string; default `""`): Response points (DOFs, one to a line; blank: every one both have).
+- `exponent` (number; required): Fatigue exponent, on the rms.
+- `test_seconds` (number; default `0.0`): Time on each test (0: its own). Units: a bare number is in s, whatever the project displays.
+- `service_seconds` (number; default `0.0`): Time in service (0: what the environment records). Units: a bare number is in s, whatever the project displays.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
 ### `project.compare_revisions`
 
 Compare Revisions. Two issued revisions of a specification on one axis, the difference between them in decibels band by band, and the change of the overall level, of the time on test, of the number of shocks or sweeps and of the controls. Nothing is changed.
@@ -428,7 +515,19 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Confirm Import. Confirm what an object an agent imported says a person did: a signature, an acceptance, an approval, an issued revision or the checks of a model. It holds nothing until then. Who confirms, when and the hash of the content are kept.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `object`, `by`, `whole_file`.
+
+### `project.correct_mass_loading`
+
+Correct Mass Loading. A record measured with nothing in the component's place, as a model says the mount would move with the component on it: each line divided by the squared magnitude of one plus the ratio of the component's apparent weight to the structure's (NASA-HDBK-7005, equation 6.20). It is of one record's own spectrum along one axis, before any limit is taken, and the result is marked a model's prediction. The record stays as it was beside it.
+
+- `source` (the name of an object: `psd`; required): Spectrum of one record, along one axis.
+- `component` (the name of an object: `component`; required): Component that was not there.
+- `item` (the name of an object: `frf`; required): Apparent weight of the component at its mount (force per acceleration, or the reverse).
+- `structure` (the name of an object: `frf`; required): Apparent weight of the structure at the mount, with nothing on it.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
 ### `project.create_specification`
 
@@ -493,6 +592,41 @@ Margin on a Damage Test. One margin added to a synthesized or compressed test, f
 
 It only shows what it would make until `keep` is true.
 
+### `project.declare_component`
+
+Declare Component. Say what a specification is for, a component or a whole subsystem: the points it is mounted at, the point its motions are referred to, the points its own response is read at, and its mass where that is known. What is left out is said to be missing.
+
+- `name` (string; default `"Component"`): Name.
+- `title` (string; default `""`): Title.
+- `geometry` (the name of an object: `geometry`; default `""`): Geometry the nodes are of.
+- `interface_points` (string; required): Interface points, one to a line. Units: a line each, "Bolt 1: 101" for a node of the geometry or "Bolt 1: 0, -73, 38.1 mm" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `reference_point` (string; default `""`): Reference point (x, y, z; blank: the center of the interface points). Units: bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `response_points` (string; default `""`): Response points, one to a line (blank: none). Units: a line each, "Bolt 1: 101" for a node of the geometry or "Bolt 1: 0, -73, 38.1 mm" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, "0, -73, 38.1 mm".
+- `mass` (number; may be left out): Mass (blank: not known). Units: a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, "100 kg".
+- `notes` (string; default `""`): Notes.
+
+### `project.declare_region`
+
+Declare Region. Name a set of channels on the system, such as the gauges on the box or on the mounting face, so that a reference is derived from those alone. A channel is named as the matrix names it, and the same region is read from any source.
+
+- `name` (string; default `"Region"`): Name.
+- `source` (the name of an object: `psd` or `srs` or `time_history` or `sine_level` or `sine_level_set` or `specification` or `shock_specification` or `transient_specification` or `sine_sweep_specification`; default `""`): Pick channels from (blank: type them).
+- `channels` (string; required): Channels, one to a line.
+- `notes` (string; default `""`): Notes.
+
+### `project.derive_for_component`
+
+Derive for a Component. A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A shock, a sine or a replication is mapped as a time history, random as a matrix, and random with tones as both. A record with nothing the map can read is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.
+
+- `environment` (the name of an object: `environment`; required): Environment of the system (or a component's, to bring it up to date).
+- `map` (the name of an object: `component_map`; default `""`; needed when the environment is a system's): Map to the component (blank: a component's environment keeps its own).
+- `name` (string; default `""`): Name (blank: the component and the environment).
+- `keep` (boolean; default `false`): Make it (else show it).
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
 ### `project.derive_limit_rebuild`
 
 Rebuild Matrix at a Limit (This Project's Own Proposal). This project's own proposal, not standard practice: a statistical limit of the measured levels, with the averaged coherence and phase put back. It claims nothing of how coherence and phase spread between records. Where the limit states a coverage, the coverage stated holds at each control and each linear combination of them, one at a time, and is not a statement about whole flights. The published method is Derive Reference Matrix. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
@@ -522,7 +656,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.derive_reference_matrix`
 
-Derive Reference Matrix. A reference matrix for several shakers from measured cross-spectral matrices, by the outline of MIL-STD-810H Method 527.2 Annex E. The records' matrices are averaged with their weights, the levels compressed in time and given a margin, and held to 3 dB above the highest measured. A pair whose coherence cannot be told from noise is set to zero, and a matrix that is not positive definite is repaired; each is reported. The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Going past the cap needs a person's acceptance with a reason, recorded in the derivation first. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
+Derive Reference Matrix. A reference matrix for several shakers from measured cross-spectral matrices, by the outline of MIL-STD-810H Method 527.2 Annex E. The records' matrices are averaged with their weights, the levels compressed in time and given a margin, and held to 3 dB above the highest measured. A pair whose coherence cannot be told from noise is set to zero, and a matrix that is not positive definite is repaired; each is reported. The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low, taken alone, is reported, and nothing is added for it. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or more events differed in level by 3 or 6 dB, because the average also lowers coherence, and 1 to 4 dB low for 4 to 20 events of equal level. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) it did not under-test where the base motion was met. A laboratory's drive estimate can still leave parts of the structure short under any rule. It is not held above the highest measured level unless a hold is entered, and held it can be under the damage-equivalent level. A hold takes away what the sum is chosen for and can leave places short: in simulation, held at 3 dB, 5 to 17 percent of missions had a part of the structure over 1 dB short, and a mean error near zero can hide it. Its excess grows with the number of events of similar level: in simulation about 1 to 1.5 dB in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at twenty. The result states the excess at each control for the records at hand, which is a difference in level at the controls and not the excess in stress in the structure. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The annex's 3 dB cap is not applied to it. To hold it, enter how many dB above the highest measured level it may stand: blank is not held, 3 is the annex's own figure for its average, and the sheet says the figure and who entered it. The coherence rules act on it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Going past the annex's cap on its average needs a person's acceptance with a reason, recorded in the derivation first. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.
 
 - `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
 - `more` (string; default `""`): With (blank: the first alone).
@@ -540,12 +674,29 @@ Derive Reference Matrix. A reference matrix for several shakers from measured cr
 - `test_seconds` (number; required; needed when the annex's method is used: there is no default, and 0 is refused): Time on test. Units: a bare number is in s, whatever the project displays.
 - `margin_db` (number; required): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `lift_cap` (boolean; default `false`): Go past the 3 dB cap, as accepted.
+- `hold_db` (number; may be left out): Hold at this many dB above the highest measured level (blank: not held; the annex's own cap: 3). Units: a bare number is in dB; or type it, "3 dB".
 - `coherence_confidence` (number; default `0.95`): Coherence kept above noise at (0: keep all).
 - `coherence_floor` (number; default `0.0`): Coherence kept above (the annex: 0.2).
 - `cross_bands` (string; default `""`): Cross terms only in (Hz: "20-100, 200-500"; blank: all).
 - `repair` (one of `reduced`, `nearest`; default `"reduced"`): Repair.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.derive_single_axis`
+
+Derive Single-Axis Specifications. From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum, and one time history of each shock or replication, which their stages take the same way. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.
+
+- `environment` (the name of an object: `environment`; required): Environment of the component (or of one axis, to bring it up to date).
+- `axes` (string; default `""`): Axes of the interface's reference frame ("X, Y, Z"; blank: all three, or the one of the environment).
+- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis from a matrix.
+- `cross_axis` (one of `limited`, `free`; default `"limited"`): Motion along the other axes in the test.
+- `history_way` (one of `reference_point`, `point`, `every_point`; default `"every_point"`): Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform).
+- `point` (string; default `""`): Interface point, by its name (for one interface point).
+- `keep` (boolean; default `false`): Make them (else show them).
+
+It only shows what it would make until `keep` is true.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
@@ -582,12 +733,13 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 ### `project.derive_table_reference`
 
-Reference in Table Coordinates. The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.
+Reference in Table Coordinates. The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low, taken alone, is reported, and nothing is added for it. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or more events differed in level by 3 or 6 dB, because the average also lowers coherence, and 1 to 4 dB low for 4 to 20 events of equal level. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) it did not under-test where the base motion was met. A laboratory's drive estimate can still leave parts of the structure short under any rule. It is not held above the highest measured level unless a hold is entered, and held it can be under the damage-equivalent level. A hold takes away what the sum is chosen for and can leave places short: in simulation, held at 3 dB, 5 to 17 percent of missions had a part of the structure over 1 dB short, and a mean error near zero can hide it. Its excess grows with the number of events of similar level: in simulation about 1 to 1.5 dB in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at twenty. The result states the excess at each control for the records at hand, which is a difference in level at the controls and not the excess in stress in the structure. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The annex's 3 dB cap is not applied to it. To hold it, enter how many dB above the highest measured level it may stand: blank is not held, 3 is the annex's own figure for its average, and the sheet says the figure and who entered it. The coherence rules act on it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not. A component's own interface motions, as a map gives them, are taken as they are, rotations with them: leave the geometry and the reference point blank.
 
 - `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
 - `more` (string; default `""`): With (blank: the first alone).
 - `combine_events` (string; default `""`): Combine these events of the environment (one to a line; blank: only the matrices named). Suggested by `project.suggest_events`.
-- `geometry` (the name of an object: `geometry`; required): Geometry of the sensors.
+- `region` (the name of an object: `region`; default `""`): Region to read (blank: every channel).
+- `geometry` (the name of an object: `geometry`; default `""`; needed when the source is of sensors): Geometry of the sensors (blank: the source is a component's own interface motions).
 - `reference_point` (string; default `""`): Reference point (x, y, z; blank: the centroid of the control points, which the preview gives). Units: bare coordinates are in the project's display unit of length, in unless `units.system` has set another, or are the geometry's own numbers where its units are not defined; or type the unit, "0, -73, 38.1 mm".
 - `states` (one of `3dof`, `6dof`; required): Motions.
 - `state_x` (one of `''`, `specified`, `limited`, `free`; default `""`): X.
@@ -614,6 +766,7 @@ Reference in Table Coordinates. The motions of a reference point fitted to the s
 - `test_seconds` (number; default `0.0`): Time on test. Units: a bare number is in s, whatever the project displays.
 - `margin_db` (number; default `0.0`): Margin. Units: a bare number is in dB; or type it, "3 dB".
 - `lift_cap` (boolean; default `false`): Go past the 3 dB cap, as accepted.
+- `hold_db` (number; may be left out): Hold at this many dB above the highest measured level (blank: not held; the annex's own cap: 3). Units: a bare number is in dB; or type it, "3 dB".
 - `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
 - `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
 - `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
@@ -720,6 +873,7 @@ Map Field to Control Points. A field matrix taken from its gauges to the lab's c
 
 - `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
 - `more` (string; default `""`): And these, mapped alike (one to a line).
+- `region` (the name of an object: `region`; default `""`): Region to read (blank: every channel).
 - `shapes` (the name of an object: `shape_set`; required): Mode shapes.
 - `controls` (string; required): Control points (nodes "12, 45", or DOFs "12X+, 45Z+"). Suggested by `project.suggest_controls`.
 - `count` (integer; default `4`): Points for Suggest to choose.
@@ -822,9 +976,9 @@ Import Files. Import several files at once, each path on a line of its own or a 
 
 ### `project.issue_derivation`
 
-Issue Revision. Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose is approved by the person who issues it.
+Issue Revision. Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose, here or in a derivation this one rests on, is approved by the person who issues it, and recorded where it was chosen.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `specification`, `name`, `revises`, `with_open`, `unchanged`, `by`, `earlier`, `approve_agent`.
 
 ### `project.issue_to_classical_shock`
 
@@ -954,7 +1108,7 @@ Lift Tones. Take the tones off each record's spectrum, each by its class: the on
 - `follow` (boolean; default `false`): Follow each tone through its record. Suggested by `project.suggest_tone_follow`.
 - `tracked` (one of `highest`, `record`; default `"highest"`): Level of a followed tone.
 - `classes` (string; default `""`; needed when the tests of a tone found do not agree): Classes ("142.3: sine; 310: narrowband"). Units: a bare frequency is in Hz; or type the unit, "0.31 kHz: narrowband". A class is one of sine, narrowband, not a tone and separate sines. Suggested by `project.suggest_tone_classes`.
-- `dof` (string; default `""`): Written at DOF (blank: the source's).
+- `dof` (string; default `""`): Written at DOF, or several ("1Z+, 2Z+"; blank: the source's).
 - `level_at` (one of `own`, `one`; default `"own"`): Level at each control.
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -1014,6 +1168,60 @@ Sine Limit. One amplitude against frequency over several tables, tracked levels 
 - `band_high` (number; default `0.0`): Limit to (0: the band every source covers). Units: a bare number is in Hz, whatever the project displays.
 - `dof` (string; default `""`; needed when the source is of more than one channel): Written at DOF (blank: the source's).
 - `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.make_component_map`
+
+Make Map to Component. How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the FRFs of a lab test from its drives, or its matrix alone (measured), or of a model (predicted), what a lab test measured at the component, at the level of each field record (lab), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type "suggested" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. Name field matrices to see how much of their motion a band by FRFs carries. It is a prediction either way.
+
+- `name` (string; default `""`): Name (blank: the component and the region).
+- `component` (the name of an object: `component`; required): Component.
+- `region` (the name of an object: `region`; required): Region of the gauges.
+- `geometry` (the name of an object: `geometry`; default `""`; needed when a band is rigid): Geometry the gauges are on.
+- `give` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
+- `bands` (string; default `""`; needed when the map is made): Route of each band, one to a line (blank: show them, and "suggested": use what is suggested). Units: a line each, "20-60: rigid", "20-60: direct", "60-500: modal", "60-2000: measured", "60-2000: predicted", "60-2000: lab", "500-2000: nearest", "500-2000: zone" or "60-2000: stated 0.01 g^2/Hz"; a route alone is every line, and "suggested" alone every line no other band takes. A stated band takes a level with its unit, or a factor on a gauge's density, "stated 2 x 12Z+", and "and" before a level for the rotations, "0.5 (rad/s^2)^2/Hz".
+- `first_mode` (number; may be left out): First elastic mode (blank: not known). Units: a bare number is in Hz, whatever the project displays.
+- `shapes` (the name of an object: `shape_set`; default `""`; needed when a band is modal): Mode shapes, a model's or a test's (read for the first mode too).
+- `shapes_of` (one of `''`, `model`, `test`; default `""`): The shapes are.
+- `rule` (one of `nearest`, `factor`; default `"nearest"`): Which modes a modal band takes.
+- `nearest` (integer; default `0`; needed when the modes of a band are the nearest to it): Modes, nearest first.
+- `factor` (number; default `0.0`; needed when the modes of a band are those within a factor of it): Factor.
+- `regularize` (number; default `0.0`): Tikhonov weight for an unresolved modal band (0: refuse it).
+- `check` (the name of an object: `psd` or `specification`; default `""`): Matrix of the event to check a modal band with (blank: not checked).
+- `allowed_db` (number; default `0.0`; needed when a matrix to check a modal band with is named): Error a modal band may have in that check. Units: a bare number is in dB; or type it, "3 dB".
+- `frfs` (the name of an object: `frf` or `article_model`; default `""`; needed when a band is measured or predicted): FRFs, a lab test's from its drives or a model's, to the gauges and the component.
+- `lab` (the name of an object: `psd` or `specification`; default `""`; needed when a band is by the lab's gauges): Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it).
+- `inverse` (one of `''`, `truncated`, `tikhonov`; default `""`): How a band by FRFs holds a weak direction.
+- `truncation` (number; default `0.01`): Drop a direction under this share of the line's largest.
+- `weight` (number; default `0.0001`): Tikhonov weight of a band by FRFs, a share of the line's largest squared.
+- `records` (string; default `""`): Field matrices to hold the lab test and a band by FRFs against (one to a line).
+- `basis` (string; default `""`; needed when a band is stated): Basis of each stated level, one to a line.
+- `keep` (boolean; default `false`): Make it (else show it).
+
+It only shows what it would make until `keep` is true.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.map_to_component`
+
+Map to Component. Measured matrices, or time histories, taken from the gauges to the component by a map made before, one for each named. A history goes through the bands that give a waveform (direct, rigid, modal, measured, predicted) up to the first that gives a level alone, with no delay added and not across a gap, and says where it stops. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.
+
+- `source` (the name of an object: `psd` or `specification` or `time_history`; required): Field matrix or time history, at the gauges.
+- `more` (string; default `""`): And these, mapped alike (one to a line).
+- `map` (the name of an object: `component_map`; required): Map to the component.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.map_tones`
+
+Map Tones to Component. The tones of an event at the gauges, each amplitude and phase taken to the component by a map made before, at the tone's frequency or along its range where it drifts. A map by FRFs is noisy at one line, so it is averaged over a width about the tone, and the spread over that width is shown. A tone in a band that gives a level alone is left out and said. The largest amplitude in any direction is shown beside those of the three axes, with a finding where it is over all of them by more than 1 dB, this project's own choice. The result is a sine specification, for Add Tones to Floor or the Sine stages.
+
+- `source` (the name of an object: `sine_sweep_specification`; required): Tones at the gauges.
+- `map` (the name of an object: `component_map`; required): Map to the component.
+- `width_percent` (number; default `2.0`): Width a map by FRFs is averaged over about each tone (% of its frequency; this project's own choice).
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
@@ -1082,7 +1290,7 @@ Create Environment. An empty service life, to hold the events an article sees, t
 
 Sign Tailoring Policy. What a tailoring may change, class by class: not at all, with a person, or without one inside the bounds stated. Each class is not allowed until you choose otherwise. It is signed by name. No bound has a published source, so none is filled in. Bands are typed one a line: "250-400; 12; 0.5; 102Z+; owner; basis" for a notch, its limit channel blank where none enforces it; "20-2000; 0, 0.9; -90, 90" for cross terms; "100-500; 3; 6" for the levels.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `by`, `two_people`, `feasibility`, `notches`, `reference`, `reshape`, `controls`, `response_share`, `drive_share`, `notch_bands`, `cross_bands`, `match_gauges`, `change_bands`, `deepest_db`, `widest_octaves`, `most`, `never`, `basis`, `name`.
 
 ### `project.new_test_series`
 
@@ -1305,7 +1513,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Remove Step. Take a step out of a derivation that is not issued. What it made leaves the project, what rests on it is stale, and the record keeps the step and who removed it.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `step`, `by`.
 
 ### `project.remove_environment_event`
 
@@ -1384,11 +1592,34 @@ Replication Reference. One field record as the waveform a replication test follo
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
+### `project.response_limits`
+
+Response Limits. A ceiling at a point whose response a test must not pass, or a level a point is only watched against, from the records at that point by the limit statistics a reference has. For a component they are the system's records as its map took them there, and say so. No test module reads these levels: a ceiling is not held in the test, and is reported after the run, as a watched level is. Name this object as the profile of a limit channel in the report's test requirement.
+
+- `source` (the name of an object: `psd`; default `""`; needed when no events are combined): Cross-spectral matrix.
+- `more` (string; default `""`): With (blank: the first alone).
+- `combine_events` (string; default `""`): Combine these events of the environment (one to a line; blank: only the matrices named). Suggested by `project.suggest_events`.
+- `limited` (string; default `""`; needed when no point is watched): Points with a ceiling (DOFs, one to a line).
+- `watched` (string; default `""`; needed when no point has a ceiling): Points only watched (DOFs, one to a line).
+- `quantity` (one of `acceleration`, `velocity`, `displacement`, `force`; default `"acceleration"`): Quantity.
+- `adders` (string; default `""`): Uncertainty, one per matrix [dB] (blank: the event's). Units: a bare number is in dB; or type it, "3 dB, 2 dB".
+- `low` (number; default `0.0`): From (0: the lowest stated at Screen, else the first line). Units: a bare number is in Hz, whatever the project displays.
+- `high` (number; default `0.0`): To (0: the last line). Units: a bare number is in Hz, whatever the project displays.
+- `statistic` (one of `tolerance`, `distribution_free`, `mean_k`, `envelope`; default `"tolerance"`): Limit.
+- `coverage` (number; default `0.95`): Coverage. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
+- `confidence` (number; default `0.5`): Confidence. Units: a share of one, 0.95, or a percentage, "95 %" or 95.
+- `k` (number; default `2.0`): k.
+- `sigma_db` (number; default `0.0`; needed when a tolerance limit rests on one record): Std. dev. stated (0: from the records). Units: a bare number is in dB; or type it, "3 dB".
+- `count_repeats` (boolean; default `false`): Count parts of one record as repeats.
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
 ### `project.same_channels`
 
 Same Channels. Say which channels of a source are the project's under another spelling, such as VIB Z for Vib_Z. The source, and what was made from it, take the project's names, and the record says who confirmed it.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `environment`, `event`, `source`, `pairs`, `by`.
 
 ### `project.scale_specification`
 
@@ -1482,7 +1713,7 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Update Model Checks. Take a longer check ledger for an article model, and list the derivations that rest on another check. What was measured does not change.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `article_model`, `path`.
 
 ### `project.set_number_of_shocks`
 
@@ -1558,6 +1789,7 @@ Shape Profile. A profile over a limit in at most the breakpoints allowed, over t
 - `over_db` (number; default `1.5`): List where over by. Units: a bare number is in dB; or type it, "3 dB".
 - `damage_b` (number; may be left out): Added damage read at exponent b.
 - `damage_q` (number; may be left out): Added damage read at Q.
+- `resonances` (string; default `""`): Resonances of the component on its mount, in Hz (blank: not known).
 - `dof` (string; default `""`; needed when the records are of more than one channel): Written at DOF (blank: the source's).
 - `keep` (boolean; default `false`): Keep.
 - `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
@@ -1596,11 +1828,17 @@ Shape Sine Profile. A sine profile over a limit and nowhere under it: constant d
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
 
+### `project.sheet_assumptions`
+
+Assumptions and Known Differences. The lines the specification sheet is signed with under this heading: those the findings say, with how many records each is of, and those a person or an agent added.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
+
 ### `project.sign_test_series`
 
 Sign Test Series. A person signs a series twice: before the article is measured, on the tests, the terms and the policy tailoring is held to, and again on the exact tailored setups. Each signature names by hash what it covers, so a revision made after it is not covered.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `series`, `phase`, `by`, `policy`, `said`.
 
 ### `project.specification_areas`
 
@@ -1620,6 +1858,12 @@ Start Derivation. Start the record of how a specification is derived for an even
 - `revises` (the name of an object: `derivation_record`; default `""`): Next revision of.
 - `steps_kept` (string; default `"all"`): Steps kept. Units: steps by number, "1-4, 6"; "all" or "none".
 - `by` (string; default `""`): Started by.
+
+### `project.state_stood`
+
+Say What Stood in the Component's Place. Say what was mounted in the component's place when a source of an event was measured: the component itself, another unit of the same design, a mass simulator, or nothing. A source it is not stated of is shown as not stated.
+
+**A person's alone. Never call it.** In a person's own script it takes `component`, `environment`, `event`, `source`, `stood`, `stand_in_mass`.
 
 ### `project.suggest_reduction`
 
@@ -1790,6 +2034,30 @@ Tailor to Article. Attach an article model to a derivation, notch its specificat
 - `name` (string; default `""`): Name.
 - `by` (string; default `""`): Started by.
 
+### `project.take_axis`
+
+Take One Axis. One axis of a component's interface from one matrix of its motion, from a mapped time history or from mapped tones. Of a matrix it is the spectrum of the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. Of a history or tones it is the motion itself, of the reference point, of one interface point or of every one as a record of its own. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.
+
+- `source` (the name of an object: `psd` or `specification` or `time_history` or `sine_sweep_specification`; required): Matrix, time history or tones of the interface.
+- `component` (the name of an object: `component`; required): Component.
+- `axis` (one of `X`, `Y`, `Z`; required): Axis.
+- `way` (one of `reference_point`, `envelope`, `average`, `zone`, `response`; default `"envelope"`): Way of taking the axis from a matrix.
+- `cross_axis` (one of `limited`, `free`; default `"limited"`): Motion along the other axes in the test.
+- `history_way` (one of `reference_point`, `point`, `every_point`; default `"every_point"`): Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform).
+- `point` (string; default `""`): Interface point, by its name (for one interface point).
+- `map` (the name of an object: `component_map`; default `""`): Map it came through (blank: none).
+- `derivation` (the name of an object: `derivation_record`; default `""`): Step of.
+
+It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.take_back_assumption`
+
+Take Back Assumption or Known Difference. Take a line that was added off the list of a derivation that is not issued. The record keeps both acts. What the findings say themselves stays on the list.
+
+- `derivation` (the name of an object: `derivation_record`; required): Derivation.
+- `line` (string; required): Line, by its number or its words.
+- `by` (string; default `""`; needed when a person takes it back): Taken back by.
+
 ### `project.test_series`
 
 Test Series. The tests of a series in order, what nobody has said of each yet, and what changed since it was added.
@@ -1818,13 +2086,13 @@ It previews: `"preview": true` beside `params` shows the result and changes noth
 
 Undo Last Step. Take back the last step of a derivation: the project is as it was before it, and the record keeps that it was undone, and by whom.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `by`.
 
 ### `project.withdraw_acceptance`
 
 Withdraw Acceptance. Take back an acceptance in a derivation that is not issued. The finding is open again once nobody accepts it, and the record keeps both acts.
 
-**A person's alone. Never call it.**
+**A person's alone. Never call it.** In a person's own script it takes `derivation`, `finding`, `by`, `text`, `accepted_by`.
 
 ### `project.workmanship_floor`
 

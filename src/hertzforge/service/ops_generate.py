@@ -776,7 +776,12 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
 PLANT = Param('frf', 'FRF', 'enum', options_from='objects:frf')
 TARGET = Param('specification', 'Specification', 'enum', options_from='objects:specification')
 INVERSE = Param('method', 'Inverse', 'enum', default='truncated', options=(
-    Option('truncated', 'Truncated SVD'), Option('tikhonov', 'Tikhonov')))
+    Option('truncated', 'Truncated SVD', help=(
+        'The tolerance is one over the largest condition number kept: 0.01 keeps 100. For a '
+        'reference of zero cross terms with as many drives as controls, a cap near 100 in place of '
+        '1,000 lowered stress error by 7 to 8 dB in simulation, and with twice as many controls as '
+        'drives by under 1 dB. That is not general advice to truncate at 100.')),
+    Option('tikhonov', 'Tikhonov')))
 TOLERANCE = Param('tolerance', 'Tolerance', 'number', default=0.01, min=0.0001, max=0.5,
                   step=0.005,
                   shown_with=('method', 'truncated'))

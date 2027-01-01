@@ -50,6 +50,7 @@ from hertzforge.core.screening import (
 )
 from hertzforge.core.specify_findings import SpecifyFinding, suggest
 from hertzforge.core.time_mask import TimeMask
+from hertzforge.service.ops_specify_screen import screen_record
 
 RATE = 2048.0
 FRAMES = Averaging(1024, overlap=0.5, window='hann')
@@ -132,15 +133,16 @@ def test_a_clean_record_has_no_findings():
 
 def test_clean_records_are_flagged_no_oftener_than_the_defaults_say():
     # 200 clean channels. The steady level test is made at 5 % for the 40
-    # pieces here and the spike review at 1 %; the scatter of a count of
-    # 200 at 5 % is 3.1, so 20 is over three of them past 10
+    # pieces here and the spike review at 1 % for the ten of a record; the
+    # scatter of a count of 200 at 5 % is 3.1, so 20 is over three of them
+    # past 10, and more than two of 20 records at 1 % is one time in 900
     found = []
     for seed in range(20):
         found += screen(synthetic(channels=10, seed=100 + seed),
                         averaging=FRAMES).findings
     assert set(kinds(found)) <= {'unsteady', 'spike'}
     assert kinds(found).count('unsteady') <= 20
-    assert kinds(found).count('spike') <= 8
+    assert kinds(found).count('spike') <= 2
 
 
 def test_every_injected_fault_is_found_where_it_was_put():
@@ -484,6 +486,49 @@ def test_the_spike_limit_rises_with_the_records_length():
     assert found[0].details['expected_beyond_sigmas'] == pytest.approx(
         6.334e-5 * n, rel=1e-3)
     assert check_spikes(history).findings == []
+
+
+def test_clean_records_screened_together_seldom_have_a_spike_and_a_real_one_is_found():
+    # three simulated Gaussian records of 18 channels, 24 s at 2560 Hz, as one screening. Measured
+    # over 1000 sets: 3 have a spike with the chance shared by the 54 channels, and one set in
+    # four has with it given to each. Of the 30 here, 2 is four times what 1 % would give
+    channels, rate, n = 18, 2560.0, 61440
+    t = np.arange(n) / rate
+
+    def record(rng):
+        return TimeHistory(t, rng.standard_normal((channels, n)), ordinate_dim='acceleration',
+                           response_dof=[f'{k + 1}Z+' for k in range(channels)])
+
+    flagged = 0
+    for seed in range(30):
+        rng = np.random.default_rng(seed)
+        flagged += any(check_spikes(record(rng), tests=3 * channels).findings for _ in range(3))
+    assert flagged <= 2
+
+    # one sample with 8 rms added: 352 of 360 found over 20 records, and 359 before the chance
+    # was shared; 82 of the 90 here is three standard deviations under that
+    found = 0
+    for seed in range(5):
+        rng = np.random.default_rng(1000 + seed)
+        spiked, at = record(rng), rng.integers(0, n, channels)
+        spiked.ordinate[np.arange(channels), at] += 8.0
+        mask = check_spikes(spiked, tests=3 * channels).mask
+        found += sum(not mask.valid_of(k)[at[k]] for k in range(channels))
+    assert found >= 82
+
+
+def test_a_screen_holds_a_spike_to_the_limit_of_all_it_is_screened_with():
+    # 6.5 deviations is over the limit of the record alone, 5.3, and under that of 5000 channels
+    history = synthetic(seed=4, faults={0: Faults(spikes=((10000, 6.5), (30000, 15.0)))})
+    alone = next(f for f in screen(history).findings if f.kind == 'spike')
+    assert alone.details['spikes'] == 2
+    held = next(f for f in screen(history, tests=5000).findings if f.kind == 'spike')
+    assert held.details['spikes'] == 1
+    assert 6.5 < held.limit < 7.0
+    # and the samples a screen keeps of it, to mask, are those and no more
+    _screened, kept = screen_record(history, 'flight', 'random', tests=5000)
+    assert [each['runs'] for each in kept['findings'] if each['kind'] == 'spike'] \
+        == [[[30000, 30001]]]
 
 
 def test_a_spike_is_held_to_the_level_around_it():

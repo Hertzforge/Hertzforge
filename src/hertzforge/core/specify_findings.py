@@ -122,6 +122,8 @@ ACTIONS: dict[str, str] = {
     'accept_approximate': 'Keep the nearest independent drives\' cross terms.',
     'change_levels': 'Change the levels.',
     'give_class': 'Give the tone its class.',
+    'hold_response': 'Carry a ceiling on the response at a point of the component.',
+    'fewer_controls': 'Control at fewer points.',
     'change_setup': 'Change the setup the drives act through.',
     'hold_cap': 'Hold the levels at the cap.',
     'accept_unchecked': 'Accept, by name, that nothing checks it.',
@@ -141,6 +143,13 @@ ACTIONS: dict[str, str] = {
     'stop_model': 'Stop using the model there.',
     'map_first': 'Map each measured matrix to the control points, then derive the '
                  'reference there.',
+    'map_to_component_first': 'Map each measured matrix to the component, then derive the '
+                              'reference from the mapped ones.',
+    # a map to a component (`core.component_map`)
+    'map_by_another_route': 'Make the map again with another route in that band.',
+    'check_with_another_run': 'Check the map with a run it was neither made from nor chosen by.',
+    'allow_for_error': 'Add an allowance for the error of the map, as a level of its own.',
+    'state_stood': 'State what stood in the component\'s place for each data set, then map again.',
 }
 
 #: the parameter of the step to do again that an action is about, where it is one alone
@@ -191,9 +200,20 @@ SEVERITIES: dict[str, str] = {
 TITLE_OF = {('levels_out_of_reach', 'minimum_drive'):
             'Levels no drives can give, by the minimum drive'}
 
+#: what Screen Data finds of the quality of a record. The best estimate the record supports is
+#: derived from it all the same, and the finding is a caution the specification's sheet states
+#: (`core.screen_cautions`). Not among them: a record nobody could read or screen, and a check
+#: that was not made, which are of what is not known of a record
+OF_THE_DATA = frozenset((
+    'gap', 'missing', 'gaps_filled', 'flat', 'empty', 'dead', 'level_outlier', 'clipped',
+    'near_range', 'beyond_range', 'spike', 'offset', 'trend', 'kurtosis', 'unsteady',
+    'noise_floor', 'few_averages', 'losses_follow_level', 'skew', 'drift',
+    'skew_not_determined', 'drift_not_determined'))
+
 #: the kinds whose severity does not follow from who can settle them. A
 #: station that cannot run a specification does not make it wrong
 SEVERITY_OF: dict[str, str] = {
+    **dict.fromkeys(OF_THE_DATA, 'look'),
     'pseudo_velocity': 'note', 'timing_open': 'note',
     # a check before issue against one station (`core.specify_check`)
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
@@ -201,8 +221,35 @@ SEVERITY_OF: dict[str, str] = {
     'level_conditioned': 'look',
     'waveform_outside_band': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
+    # points taken as one rigid part that do not move as one: the sheet says by how much
+    'rigid_fit': 'look',
+    # a damage-weighted sum as it is made where no hold was entered
+    'sum_not_held': 'note',
     # several shakers: what a reference rests on, said and not asked
     'rests_on_mapping': 'note', 'averages_inherited': 'note',
+    # a map to a component: what its use rests on, which stops nothing
+    'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
+    'rigid_band_past': 'look', 'rigid_band_not_judged': 'note',
+    'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
+    'rests_on_level_alone': 'note', 'routes_disagree': 'look',
+    'band_with_no_route': 'look', 'band_cut_to_data': 'note',
+    'rests_on_frf_map': 'note', 'frf_map_stretched': 'look',
+    'lab_gauges_stand_in': 'look', 'lab_gauges_one_matrix': 'note', 'lab_gauges_difference': 'look',
+    'response_only_map': 'look', 'field_outside_map': 'look', 'field_share': 'note', 'field_share_not_judged': 'note',
+    'expansion_not_allowed_for': 'look',
+    # what the map and the data were taken with, and over what band and at what level
+    'component_differs': 'look', 'component_loads_mount': 'look', 'map_level_differs': 'look',
+    'outside_lab_band': 'look', 'map_not_at_component': 'look',
+    # a map applied to a waveform
+    'history_stops_below_band': 'look', 'history_starts_above_band': 'look',
+    'map_level_not_the_shocks': 'look', 'map_on_pyroshock': 'look',
+    'lines_outside_mapped_band': 'note', 'tone_off_the_axes': 'look', 'tone_not_mapped': 'look',
+    # one axis of an interface: descriptions, and never a test
+    'axis_way': 'note', 'rotations_left_out': 'note', 'axes_run_apart': 'note',
+    'axes_not_together': 'note',
+    'interface_not_rigid': 'note', 'axis_tests_not_predicted': 'note', 'cross_axis_of_test': 'note',
+    'component_test_apart': 'look', 'mass_loading_corrected': 'note', 'shape_fills_notch': 'look',
+    'coherence_from_map': 'look',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -219,6 +266,7 @@ SEVERITY_OF: dict[str, str] = {
     'sine_notched': 'note', 'sweeps_not_stated': 'look', 'sine_tolerance_not_stated': 'look',
     'sweep_past_its_end': 'look', 'sweep_under_noise': 'look', 'several_sweeps': 'look',
     'curve_short_of_band': 'look', 'curve_with_hole': 'look', 'channels_as_one': 'look',
+    'points_as_records': 'note',
     'notch_not_judged': 'look', 'masked_not_read': 'look', 'mostly_masked': 'look',
     'sweep_not_followed': 'look', 'sweep_reach': 'note', 'sweep_too_fast': 'look', 'frequency_not_held': 'look',
     # a record cut to its shock, as a triggered one is
@@ -235,12 +283,12 @@ OF_EVERY_RECORD = frozenset((
     'tolerance_interval_wanted', 'few_records', 'coherence_disagrees', 'tone_phase_assumed',
     'tone_level_shared', 'tones_undecided', 'tones_assumed', 'fewer_units', 'average_low_in_damage', 'sum_high_in_damage',
     'levels_out_of_reach', 'low_level_unusable', 'cross_terms_repaired', 'pair_zeroed',
-    'cap_held', 'cap_lifted', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
+    'cap_held', 'cap_lifted', 'sum_not_held', 'sum_held', 'rigid_fit', 'rigid_fit_unchecked', 'gauge_unchecked',
     'motions_poorly_resolved', 'motions_unresolved', 'limits_refused_by_controller',
     'limit_in_side_file', 'transformation_reader', 'model_band_failed', 'model_band_in_part',
     'model_band_unchecked', 'fit_poorly_conditioned', 'gain_not_judged',
     'limit_band_cut', 'written_elsewhere', 'under_shock_floor', 'extreme_response_over_service', 'test_over_caps', 'damage_under_target',
-    'level_below_service', 'channels_as_one', 'outside_policy'))
+    'level_below_service', 'channels_as_one', 'points_as_records', 'outside_policy'))
 
 #: every kind of finding: its title, its default action, the others
 #: allowed, and whether no default settles it. A check may narrow these
@@ -413,6 +461,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'curve_with_hole': ('Source with a band missing inside it', 'review',
                         ('limit_beside_hole', 'keep'), True),
     'channels_as_one': ('Different channels taken as one limit', 'review', ('keep',), True),
+    'points_as_records': ('Points of one record counted as records', 'keep', ('add_records',), False),
     'notch_not_judged': ('Response not judged over all of the profile', 'review', ('keep',), True),
     # any step that reads a time history Screen Data left with samples masked
     'masked_not_read': ('Masked samples left out', 'review', ('keep',), True),
@@ -429,6 +478,10 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'cap_lifted': ('Above the 3 dB cap, accepted', 'accept_excess', ('hold_cap',), False),
     'average_low_in_damage': ('Average low in damage', 'keep', ('change_levels',), False),
     'sum_high_in_damage': ('Sum high in damage', 'keep', ('change_levels',), False),
+    # a damage-weighted sum against the highest measured level; `details['sheet']` of each is its
+    # sentence for a specification's sheet
+    'sum_not_held': ('Sum not held above the highest measured', 'keep', ('change_levels',), False),
+    'sum_held': ('Sum held above the highest measured', 'keep', ('change_levels',), False),
     'coherence_disagrees': ('Records disagree on coherence', 'keep', ('add_records',), False),
     'tone_level_shared': ('Tone at one level at every control', 'keep', ('change_levels',),
                           False),
@@ -462,9 +515,85 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'gain_not_judged': ('Gauge errors not judged at a target', 'keep', ('add_gauges',), False),
     # recorded by an earlier version beside the finding of the band the model stops at
     'derived_before_mapping': ('Reference derived before its mapping', 'map_first',
-                               ('accept_by_name',), False),
-    'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
+                               ('map_to_component_first', 'accept_by_name'), False),
+    'rests_on_mapping': ('Rests on a mapping', 'keep', ('add_gauges',), False),
     'averages_inherited': ('Averages inherited through a mapping', 'keep', (), False),
+    # a map to a component; `details['sheet']` of each is its sentence for a specification's
+    # assumptions and known differences
+    'map_check_failed': ('Map misses the lab test', 'keep',
+                         ('map_by_another_route', 'add_gauges'), False),
+    'map_checked_on_own_data': ('Map checked on its own data', 'keep',
+                                ('check_with_another_run',), False),
+    'map_chosen_on_check': ('Map chosen on its check', 'keep', ('check_with_another_run',), False),
+    'routes_disagree': ('Two routes disagree', 'keep', ('map_by_another_route',), False),
+    'rigid_band_past': ('Rigid body used past the band suggested', 'keep',
+                        ('map_by_another_route',), False),
+    'rigid_band_not_judged': ('Rigid body used with no elastic mode known', 'keep',
+                              ('map_by_another_route', 'check_with_another_run'), False),
+    'rigid_reach_past_studied': ('Rigid body reaches past what was studied', 'keep',
+                                 ('add_gauges',), False),
+    'rests_on_level_alone': ('Rests on the level of gauges elsewhere', 'keep',
+                             ('add_gauges', 'map_by_another_route'), False),
+    'band_with_no_route': ('Band with no route', 'keep', ('map_by_another_route',), False),
+    'band_cut_to_data': ('Band cut to what the data holds', 'keep', ('map_by_another_route',), False),
+    'modal_band_not_checked': ('Modal band did not pass a check', 'keep',
+                               ('add_gauges', 'map_by_another_route'), False),
+    'rests_on_frf_map': ('Rests on a map through FRFs', 'keep',
+                         ('check_with_another_run', 'map_by_another_route'), False),
+    'frf_map_stretched': ('Map through FRFs is stretched', 'keep',
+                          ('add_gauges', 'map_by_another_route'), False),
+    'lab_gauges_stand_in': ('Lab gauges stand in for the field', 'keep',
+                            ('map_by_another_route',), False),
+    'lab_gauges_one_matrix': ('Scatter is of the level alone', 'keep', (), False),
+    'lab_gauges_difference': ('Field record and lab test at the shared gauges', 'keep',
+                              ('map_by_another_route',), False),
+    'response_only_map': ('Map estimated from responses alone', 'keep',
+                          ('check_with_another_run', 'map_by_another_route'), False),
+    'field_outside_map': ('Field motion the map does not carry', 'keep',
+                          ('add_gauges', 'map_by_another_route'), False),
+    'field_share': ('Share of the field the map carries', 'keep', (), False),
+    'field_share_not_judged': ('Share of the field is not judged', 'keep', ('add_gauges',), False),
+    # the error of a map beside the allowance made for it (`core.expansion_allowance`)
+    'expansion_not_allowed_for': ('Expansion error not allowed for', 'keep',
+                                  ('allow_for_error', 'map_by_another_route'), False),
+    # what stood in the component's place (`core.component_configuration`), and what a lab test
+    # covered of a map's use
+    'component_differs': ('Component differs between the map and the data', 'keep',
+                          ('state_stood', 'map_by_another_route'), False),
+    'component_loads_mount': ('Component loads its mount', 'keep', ('state_stood',), False),
+    'map_level_differs': ('Map made at another level than the data', 'keep',
+                          ('check_with_another_run', 'map_by_another_route'), False),
+    'outside_lab_band': ('Outside the band the lab test covered', 'keep',
+                         ('map_by_another_route', 'check_with_another_run'), False),
+    'map_not_at_component': ('Map not checked at the component', 'keep',
+                             ('check_with_another_run',), False),
+    # a map applied to a time history (`core.map_history`), with its `details['sheet']`
+    'history_stops_below_band': ('Mapped history stops below the band asked', 'keep',
+                                 ('map_by_another_route',), False),
+    'history_starts_above_band': ('Mapped history starts above a band that is a level', 'keep',
+                                  ('map_by_another_route',), False),
+    'map_level_not_the_shocks': ('Map made at another level than the shock', 'keep',
+                                 ('map_by_another_route',), False),
+    'map_on_pyroshock': ('Pyroshock taken through a map', 'keep', ('add_gauges',), False),
+    'lines_outside_mapped_band': ('Lines outside the mapped band', 'keep', (), False),
+    'tone_off_the_axes': ('Tone strongest off the test axes', 'keep', (), False),
+    'tone_not_mapped': ('Tone not taken to the component', 'keep', ('map_by_another_route',), False),
+    # one axis of a component's interface (`core.single_axis`), each with its `details['sheet']`:
+    # what is left out is described, and no amount of it is said to be small
+    'axis_way': ('Axis taken one way', 'keep', (), False),
+    'rotations_left_out': ('Rotations left out of a single axis', 'keep', (), False),
+    'axes_run_apart': ('Axes run one at a time', 'keep', (), False),
+    'axes_not_together': ('Motion of the axes together left out', 'keep', (), False),
+    'interface_not_rigid': ('Motion no fixture gives', 'keep', (), False),
+    'axis_tests_not_predicted': ('Response to the tests not computed', 'keep', (), False),
+    'cross_axis_of_test': ('Motion along the other axes', 'keep', (), False),
+    # a component's test through the component on its fixture, beside the field at its points
+    'component_test_apart': ('Component test misses or exceeds the field at a response point', 'keep',
+                             ('change_levels',), False),
+    'mass_loading_corrected': ('Corrected for a load by a model', 'keep', (), False),
+    'shape_fills_notch': ('Shape fills a notch the component makes', 'keep', ('hold_response',), False),
+    'coherence_from_map': ('Coherence set by the map, not the data', 'keep',
+                           ('fewer_controls', 'drop_cross_terms'), False),
     # a spectrum in octave bands, and a level carried past the data
     'end_bands_left_out': ('End bands left out', 'keep', (), False),
     'end_bands_not_known': ('End bands not checked', 'keep', (), False),

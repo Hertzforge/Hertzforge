@@ -28,7 +28,9 @@ from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord, resting, void_acceptances
 from hertzforge.core.environment import (
     Environment,
+    by_a_map,
     content_hash,
+    how_mapped,
     issued_object,
     nothing_changes,
 )
@@ -230,6 +232,10 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if isinstance(obj, Environment):
             entry['events'] = _events_of(obj, project)
             entry['title'] = obj.title
+            if obj.rests_on is not None:
+                entry['rests_on'] = {'environment': obj.rests_on['environment'],
+                                     'component': obj.rests_on['component']['name'],
+                                     'map': obj.rests_on['map']['name']}
         if isinstance(obj, DerivationRecord):
             entry['derives'] = {
                 'environment': obj.aliases.get(obj.environment, obj.environment),
@@ -324,9 +330,20 @@ def _changed(life: Environment, event: str, project: Any) -> dict[str, Any]:
     return {} if change is None else {'change': {key: change[key] for key in ('before', 'words')}}
 
 
+def _reached(source: Mapping[str, Any], project: Any) -> dict[str, str]:
+    """Which routes of a map a source came by, `reached` with the band of each and `reached_short`
+    without, and its `tag` where that is not its class; nothing for one that was not mapped."""
+    from hertzforge.core.component_map import reached_short
+
+    held = project.get(source['object'])
+    how = (source.get('mapped') or {}).get('reached') or ('' if held is None else how_mapped(held))
+    return {'reached': how, 'reached_short': reached_short(how),
+            **({'tag': 'mapped'} if by_a_map(how) else {})} if how else {}
+
+
 def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
     """An environment's events as the Specify workspace lists them: what each is, what it will
-    issue and has issued, and its sources by class, label and unit."""
+    issue and has issued, and its sources by class, label, unit and the route of a mapped one."""
     return [{'name': event['name'], 'kind': event['kind'], 'duration_s': event['duration_s'],
              'occurrences': event['occurrences'], 'location': event['location'],
              'form': life.form(event, project), 'total_s': plan['total_s'], 'needs': plan['needs'],
@@ -334,7 +351,8 @@ def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
                         for name, revision in plan['issued']],
              'sources': [{'object': source['object'], 'class': source['class'],
                           'label': source['label'],
-                          **({'unit': source['unit']} if source.get('unit') else {})}
+                          **({'unit': source['unit']} if source.get('unit') else {}),
+                          **_reached(source, project)}
                          for source in event['sources']],
              **_changed(life, event['name'], project)}
             for event, plan in zip(life.events, life.plan(), strict=True)]

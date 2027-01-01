@@ -37,6 +37,8 @@ from .core.band_cover import MEAN_SQUARE as _FIELD_BAND_RULE
 from .core.calibration import CalibrationCheck
 from .core.canonical import text as file_text
 from .core.channel_table import ChannelTable
+from .core.component import Component, Region
+from .core.component_map import ComponentMap
 from .core.data import (
     SIM,
     DataArray,
@@ -118,7 +120,8 @@ TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spect
               _CoherenceBase, ShapeSet, ElementShapeSet, ElementStress, StressComparison,
               MatchedModes, Predictions,
               RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
-              ArticleModel, TailoringPolicy, TestSeries, Report)
+              ArticleModel, TailoringPolicy, TestSeries, Component, Region,
+              ComponentMap, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -188,7 +191,7 @@ def _size_of(obj: Any) -> str:
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
     elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord, ArticleModel,
-                          TailoringPolicy, TestSeries)):
+                          TailoringPolicy, TestSeries, Component, Region, ComponentMap)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -446,6 +449,9 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('article_model', 'article_models', ArticleModel),
     ('tailoring_policy', 'tailoring_policies', TailoringPolicy),
     ('test_series', 'all_test_series', TestSeries),
+    ('component', 'components', Component),
+    ('region', 'regions', Region),
+    ('component_map', 'component_maps', ComponentMap),
     ('report', 'reports', Report),
 )
 
@@ -549,6 +555,12 @@ class Selection:
         tailoring_policies: list[TailoringPolicy]
         test_series: TestSeries
         all_test_series: list[TestSeries]
+        component: Component
+        components: list[Component]
+        region: Region
+        regions: list[Region]
+        component_map: ComponentMap
+        component_maps: list[ComponentMap]
         report: Report
         reports: list[Report]
 
@@ -767,6 +779,12 @@ class Project(dict):
         tailoring_policies: list[TailoringPolicy]
         test_series: TestSeries
         all_test_series: list[TestSeries]
+        component: Component
+        components: list[Component]
+        region: Region
+        regions: list[Region]
+        component_map: ComponentMap
+        component_maps: list[ComponentMap]
         report: Report
         reports: list[Report]
 
@@ -13659,10 +13677,46 @@ class Project(dict):
         """
         return self.add(name, Environment(title, notes))
 
+    def new_component(self, name: str = 'Component', **said: Any) -> str:
+        """Add what a specification is written for (`core.component.Component`).
+
+        Parameters
+        ----------
+        name : str, default 'Component'
+            What to call it in the project.
+        **said
+            As `Component` takes them.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Component(**said))
+
+    def new_region(self, name: str, channels: Iterable[str], notes: str = '') -> str:
+        """Add a named set of channels on the system (`core.component.Region`).
+
+        Parameters
+        ----------
+        name : str
+            What to call it in the project.
+        channels : iterable of str
+            The channels, each as a matrix names it.
+        notes : str, optional
+            Free text.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Region(channels, notes))
+
     def edit_event(self, environment: Any, event: str, **change: Any) -> str:
         """Change an event of an environment (`Environment.edit_event`), with
-        every derivation of that environment following a new name
-        (`DerivationRecord.rename_event`).
+        every derivation of that environment, every component that names
+        the event and every environment that rests on it following a new name (`DerivationRecord.rename_event`).
 
         Parameters
         ----------
@@ -13684,6 +13738,10 @@ class Project(dict):
             if isinstance(record, DerivationRecord) \
                     and record.aliases.get(record.environment, record.environment) == name:
                 record.rename_event(event, called)
+            elif isinstance(record, Component):
+                record.rename_event(name, event, called)
+            elif isinstance(record, Environment):
+                record.event_renamed_below(name, event, called)
         return called
 
     def add_source(self, environment: Any, event: str, source: Any, source_class: str,
@@ -13722,7 +13780,8 @@ class Project(dict):
         _name, held = self._of_kind(environment, Environment, 'an environment')
         source = self.name_of(source)
         if isinstance(self[source], (Environment, DerivationRecord, ArticleModel,
-                                     TailoringPolicy, TestSeries)):
+                                     TailoringPolicy, TestSeries, Component, Region,
+                                     ComponentMap)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
                         self._all_behind(source), by, unit, origin,
@@ -14017,8 +14076,10 @@ class Project(dict):
             (`core.derivation.ends_of_chain`). With several, one is named.
         approve_agent : bool, default False
             Whether `by` approves every value an agent chose, in the record
-            and of the event and its sources; without it, an issue that
-            rests on one is refused.
+            and of the event and its sources, and in each derivation the
+            specification rests on, where it is recorded too
+            (`core.derivation_inputs.agent_waiting`); without it, an issue
+            that rests on one is refused.
         earlier : bool, default False
             Whether a specification that others were made after is issued by
             choice, which the record then says (`issued['earlier']`);
@@ -14050,9 +14111,16 @@ class Project(dict):
             The revision issued. The record keeps every finding that was open
             or accepted (`issued['findings']`, `core.derivation.findings_at_issue`).
         """
+        from .core import assumptions, system_data
         from .core.brought_in import refuse_waiting
-        from .core.derivation import findings_at_issue, next_revision, open_findings, products
-        from .core.derivation_inputs import chain_of
+        from .core.derivation import (
+            findings_at_issue,
+            next_revision,
+            open_findings,
+            products,
+            standing_at_issue,
+        )
+        from .core.derivation_inputs import agent_waiting, chain_of
         from .core.tailored import tailoring_of
 
         name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
@@ -14132,6 +14200,13 @@ class Project(dict):
         if waiting and not approve_agent:
             raise ValueError('an agent chose ' + ', '.join(
                 f'{value} of {of}' for of, value in waiting) + ', and no person has approved it')
+        below = agent_waiting(self, record, specification)
+        if below and not approve_agent:
+            raise ValueError('an agent chose ' + ', '.join(
+                [f'{param} in step {k + 1} of {each.derivation}' for each in below
+                 for k, param in each.steps]
+                + [f'{value} of {of}, which {each.derivation} is of' for each in below
+                   for of, value in each.values]) + ', and no person has approved it')
         revision = next_revision(None if entry is None else entry['revisions'][-1]['revision'])
         if not record.frozen:
             # `record.issue` may still refuse; the service then puts the project back as it was
@@ -14142,13 +14217,16 @@ class Project(dict):
                 tones = self._tones_issued(record, specification)
             if name_with_revision and (called or entry is not None):
                 specification = self._named_for(specification, f'{family} Revision {revision}')
+        standing = standing_at_issue(self, record, held, event, specification)
         kept = {'findings': findings_at_issue(self, record, held, event, specification,
-                                              by if approve_agent else ''),
+                                              by if approve_agent else '', standing),
+                'assumptions': assumptions.at_issue(self, record, specification, standing),
+                'system_data': system_data.at_issue(self, record, specification),
                 'earlier': {'made_after': [
                     {'name': later, 'step': k, 'sha256': content_hash(self[later])}
                     for later, k in after]} if after else None,
                 'tailoring': tailoring_of(self, record, specification),
-                'chain': chain_of(self, record, specification), 'at_station': at_station}
+                'at_station': at_station}
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
             trial = copy.deepcopy(record)
@@ -14156,7 +14234,11 @@ class Project(dict):
             trial.issue(by, specification, now, **kept)
             record.approve(by)
             held.approve(record.event, by)
-        revision = record.issue(by, specification, now, revision, held.event(record.event), **kept)
+            for each in below:
+                each.approve(by)
+        # what is open in the derivations it rests on, once those choices are approved
+        revision = record.issue(by, specification, now, revision, held.event(record.event), **kept,
+                                chain=chain_of(self, record, specification))
         held.list_issued(record, name, entry, tones, family)
         self.unlink(specification)
         with contextlib.suppress(ValueError):       # a group that will not take it
@@ -14548,30 +14630,66 @@ class Project(dict):
         An object whose source is gone, or whose provenance records no
         state to compare, is not reported.
         """
-        out = {}
         # one source's digest for all that was computed from it
         values: dict[tuple[str, str], str | None] = {}
-        for name, record in self.provenance.items():
-            if name not in self or record.get('source') not in self:
+        said = {name: self._stale_reason(name, values) for name in self.provenance}
+        return {name: reason for name, reason in said.items() if reason}
+
+    def _stale_reason(self, name: str, values: dict[tuple[str, str], str | None]) -> str:
+        """The reason `stale` gives for one object, '' for one it does not report; `values` keeps
+        the digests of sources already read."""
+        record = self.provenance.get(name) or {}
+        if name not in self or record.get('source') not in self:
+            return ''
+        now = self._analysis_state(record['source'], record['verb'],
+                                   record.get('params'))
+        was = record.get('state')
+        if was is None or now is None:
+            return ''
+        if _state_tuple(now) != _state_tuple(was):
+            return _state_story(was, now)
+        if record.get('source_print') is not None:
+            key = (record['source'], record['verb'])
+            if key not in values:
+                values[key] = self._source_values(*key)
+            if values[key] not in (None, record['source_print']):
+                return "its source's values have changed"
+        elif record.get('others_print') is not None:
+            others = self._others_values(record['source'], record['verb'],
+                                         record.get('params') or {})
+            if others not in (None, record['others_print']):
+                return "the values of one of its sources have changed"
+        return ''
+
+    def stale_behind(self, names: Iterable[Any]) -> dict[str, str]:
+        """`stale` of these objects and of what each was computed from, back to
+        the first record, and of nothing else in the project.
+
+        Parameters
+        ----------
+        names : iterable of str
+            The objects.
+
+        Returns
+        -------
+        dict
+            {name: reason} for each of them, and each object behind one, that is
+            out of date.
+        """
+        values: dict[tuple[str, str], str | None] = {}
+        out: dict[str, str] = {}
+        waiting, seen = [str(each) for each in names], set()
+        while waiting:
+            name = waiting.pop(0)
+            if name in seen:
                 continue
-            now = self._analysis_state(record['source'], record['verb'],
-                                       record.get('params'))
-            was = record.get('state')
-            if was is None or now is None:
-                continue
-            if _state_tuple(now) != _state_tuple(was):
-                out[name] = _state_story(was, now)
-            elif record.get('source_print') is not None:
-                key = (record['source'], record['verb'])
-                if key not in values:
-                    values[key] = self._source_values(*key)
-                if values[key] not in (None, record['source_print']):
-                    out[name] = "its source's values have changed"
-            elif record.get('others_print') is not None:
-                others = self._others_values(record['source'], record['verb'],
-                                             record.get('params') or {})
-                if others not in (None, record['others_print']):
-                    out[name] = "the values of one of its sources have changed"
+            seen.add(name)
+            reason = self._stale_reason(name, values)
+            if reason:
+                out[name] = reason
+            source = (self.provenance.get(name) or {}).get('source')
+            if source:
+                waiting.append(source)
         return out
 
     def refresh_refusal(self, name: Any) -> str:
@@ -15816,7 +15934,7 @@ _JOURNALED_VERBS = (
     'transform_responses', 'follow_averaging',
     'convert_to_specification', 'convert_to_psd',
     'author_specification', 'scale_levels', 'derive_specification',
-    'new_environment', 'edit_event', 'add_source', 'take_changed_source',
+    'new_environment', 'new_component', 'new_region', 'edit_event', 'add_source', 'take_changed_source',
     'start_derivation', 'append_step', 'issue_derivation',
     'transform', 'expand', 'project_onto_basis', 'set_projection', 'expand_modes',
     'match_modes',

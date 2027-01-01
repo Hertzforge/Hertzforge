@@ -102,9 +102,9 @@ It holds for every h, so one factor on an event's whole matrix keeps that
 event's damage at every point, with its coherence and phase as they were.
 That time factor on a whole matrix is as described in Aimé et al. (2024).
 
-Before the caps and the coherence rules, and for a fatigue exponent of 2 or
-more, it never gives less narrowband damage at any one linear response than
-running each event with its own matrix in the same setup. It does not make up
+Where it is not held, no coherence rule has changed it and the fatigue
+exponent is 2 or more, it never gives less narrowband damage at any one linear
+response than running each event with its own matrix in the same setup. It does not make up
 for a mounting that differs from the field's. This holds when the exponent
 used is the material's own. In a test shorter than service, a larger exponent
 than the material's gives less damage than the events it replaces: one event
@@ -127,7 +127,7 @@ density in event e, the level that does the events' damage is exactly
 
 Both this method and the annex's put on every channel's row of `levels` how
 far each of the two is over it as delivered, its margin included and below
-zero where a cap holds it under. For a combination
+zero where the annex's cap, or a hold on the sum, leaves it under. For a combination
 h of controls the same rule asks for (sum (T_e / T) (h^H S_e h)^(b/2))^(2/b),
 which is not h^H S h for any one matrix S unless b is 2 or the events'
 matrices are proportional. So no single matrix gives equality for every
@@ -141,21 +141,27 @@ averages weighted by damage potential, and the autospectra are adjusted
 until the test matches the total. That method aims at equal damage on
 resonators, where the sum here is simpler and errs high.
 
-What holds the annex method here: the 3 dB cap over the highest measured
-level, because a sum of events can pass every record, and the
-zeroing of a coherence too low to trust with the repair after it, because
-the sum's coherence is an estimate as the average's is, its averages
-counted with the factors in place of the weights. An event's own factor is
-held to the time-compression cap besides, 4 on the density
-(`fatigue.CAP`), and is refused past it, with no reason accepted. Where the
-3 dB cap, a zeroed pair or a repair acts, what is said above of damage does
-not hold. The notes then say that the result can be under the
-damage-equivalent level, and for each control held what was asked for, what
-is delivered and how far that is from it.
+The annex's 3 dB cap is a rule of its own procedure and does not hold this
+sum, which can pass every record: too high a test is the safer error, since
+one too low can end in a failure in the field. How far each channel stands
+above its highest measured level is on its row of `levels` and in a note. A
+caller may hold it with `hold_db`, a number of decibels above the highest
+measured level, over the band and at each line as the annex's cap is; there
+is no default, and a hold takes away what the sum is chosen for. The
+coherence rules of the annex method act here too: a coherence too low to
+trust is zeroed, with the repair after it, because the sum's coherence is an
+estimate as the average's is, its averages counted with the factors in place
+of the weights. An event's own factor is held to the time-compression cap
+besides, 4 on the density (`fatigue.CAP`), and is refused past it, with no
+reason accepted. Where a hold, a zeroed pair or a repair acts, what is said
+above of damage does not hold. The notes then say that the result can be
+under the damage-equivalent level, and for each control held what was asked
+for, what is delivered and how far that is from it.
 
 Both this method and the annex's put on every channel's row of `levels`
 how far the damage-weighted sum is over the annex method's level with the
-same settings, each held to its cap, over the band and at the worst line.
+same settings, over the band and at the worst line: the annex's held to its
+cap, and the sum as it is made, held only where a hold was given.
 
 **The method 'limit_rebuild'** (`derive_limit_rebuild`) is this project's
 own proposal and not standard practice. The levels are a statistical limit
@@ -267,7 +273,7 @@ coherence is from the distribution in the second.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -298,7 +304,8 @@ if TYPE_CHECKING:                                    # pragma: no cover
 ANNEX_EXPONENT = 7.0
 
 #: how far above the highest measured level a compressed and margined
-#: level may stand, in decibels: the annex's guidance
+#: level may stand, in decibels: the annex's guidance, for its own procedure.
+#: The damage-weighted sum is held at no figure but one its caller gives
 CAP_DB = 3.0
 
 #: the coherence under which the annex suggests asking for one near zero;
@@ -366,7 +373,8 @@ SHORTFALL_LINE_ERRORS = 3.0
 
 #: over the band, how far the damage-weighted sum may stand over the
 #: damage-equivalent level at a control before it is a finding, in decibels.
-#: This project's own size: it equals the annex's own cap on raising a level
+#: This project's own size: it equals the annex's own cap on raising a level,
+#: and does not follow a hold given for the sum
 EXCESS_LOOK_DB = CAP_DB
 
 #: how far apart the coherences of one event's records may stand at a line,
@@ -390,31 +398,99 @@ STANDING = {
 #: method beside it, said wherever the sum is used
 _NOT_THE_ANNEX = ('The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 '
                   'Annex E. ')
-_EXCESS = ('Its excess grows with the number of events of similar level, and the result states the '
-           'excess at each control for the records at hand')
+#: the over-test the sum was found to give, by the number of events
+OVER_TEST = ('grows with the number of events of similar level: in simulation about 1 to 1.5 dB '
+             'in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at '
+             'twenty')
+_EXCESS = (f'Its excess {OVER_TEST}. The result states the excess at each control for the records at '
+           'hand, which is a '
+           'difference in level at the controls and not the excess in stress in the structure')
+#: where the simulated figures said of the ways to combine records are from
+STUDY = ('this project\'s simulated study (two families of 24 simulated structures, missions of 2 to 20 '
+         'events, simulated only, not yet published)')
+#: what the study found of the sum, and of the sum held at 3 dB, the one figure it was held at there
+_IN_SIMULATION = (f'In {STUDY} it did not under-test where the base motion was met. A laboratory\'s drive '
+                  'estimate can still leave parts of the structure short under any rule. ')
+_CAP_TAKES = ('A hold takes away what the sum is chosen for and can leave places short: in simulation, held '
+              'at 3 dB, 5 to 17 percent of missions had a part of the structure over 1 dB short, and a '
+              'mean error near zero can hide it. ')
+#: from how many events the study found the average low, whether they differ in level or not
+AVERAGE_EVENTS = 4
+#: what it found of the time average where the events differ in level, and where they do not
+AVERAGE_DIFFERENT = (f'In {STUDY} the average read 2.7 to 4.9 dB low in stress where four or more events '
+                     'differed in level by 3 or 6 dB, because the average also lowers coherence')
+AVERAGE_ALIKE = (f'In {STUDY} the average still read 1 to 4 dB low in stress for 4 to 20 events of equal '
+                 'level, because the average also lowers coherence')
+#: what the excess at the controls was found to tell of the stress
+EXCESS_IS = ('a difference in level at the controls and not the excess in stress in the structure, and in '
+             'simulation it tended to read higher than that excess (over 1 dB high in 16 to 42 percent of '
+             'missions)')
 #: what the sum is proven to do, and against what: one linear response, the same structure,
 #: mounting and drives for every event and for the test
-_NEVER_LESS = ('Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it '
-               'never gives less narrowband damage at any one linear response than running each '
+_NEVER_LESS = ('Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or '
+               'more, it never gives less narrowband damage at any one linear response than running each '
                'event with its own matrix in the same setup. It does not make up for a mounting that '
                "differs from the field's. This holds when the exponent used is the material's own. In a "
                "test shorter than service, a larger exponent than the material's gives less damage "
                'than the events it replaces. ')
 DAMAGE_WEIGHTED = (
-    _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. Held at a cap the sum can '
-    'be under the damage-equivalent level. ' + _EXCESS)
+    _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _IN_SIMULATION
+    + 'It is not held above the highest measured level unless a hold is entered, and held it can be '
+      'under the damage-equivalent level. ' + _CAP_TAKES + _EXCESS)
 
 
-def _summed_said(capped: bool, changed: bool) -> str:
-    """What is said of a damage-weighted sum made: held at the cap or not, and
-    with cross terms zeroed or repaired or not."""
-    if not (capped or changed):
-        return _NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _EXCESS
+def checked_hold(hold_db: float | None) -> float | None:
+    """The hold of a damage-weighted sum, None for none: a finite number of
+    decibels, zero for the highest measured level itself."""
+    if hold_db is None:
+        return None
+    held = float(hold_db)
+    if not (np.isfinite(held) and held >= 0.0):
+        raise ValueError('the hold is zero or more decibels above the highest measured level, or not '
+                         f'given for a sum that is not held; it is not {held:g}')
+    return held
+
+
+def hold_of(settings: Mapping[str, Any]) -> float | None:
+    """What a damage-weighted sum was held at, in decibels above the highest
+    measured level, by its `ReferenceMatrix.settings` or by the parameters of
+    the step that made it; None where it was not held.
+
+    Settings with no `hold_db` are of a sum made when every one was held at
+    `CAP_DB` unless a person had accepted going past it."""
+    if 'hold_db' in settings:
+        return checked_hold(settings['hold_db'])
+    return None if settings.get('accept_above_cap') or settings.get('lift_cap') else CAP_DB
+
+
+def hold_recorded(params: Mapping[str, Any]) -> dict[str, Any]:
+    """What a step of a damage-weighted sum recorded before the hold was a
+    figure did, in the parameters there are now: held at `CAP_DB`, or not
+    held where it was let past that. Empty for any other step."""
+    if (params.get('combine_by') != 'damage_weighted' or params.get('method', 'annex') != 'annex'
+            or 'hold_db' in params):
+        return {}
+    return {'hold_db': hold_of(params), 'lift_cap': False}
+
+
+def hold_takes(hold_db: float) -> str:
+    """What a hold at this figure can cost, and that 3 dB is the one figure
+    it was simulated at."""
+    return _CAP_TAKES + ('' if hold_db == CAP_DB else
+                         f'That was simulated at {CAP_DB:g} dB only, and not at {hold_db:g} dB. ')
+
+
+def _summed_said(hold_db: float | None, changed: bool) -> str:
+    """What is said of a damage-weighted sum made: held at a figure that
+    lowered it, or not, and with cross terms zeroed or repaired or not."""
+    if hold_db is None and not changed:
+        return (_NOT_THE_ANNEX + _NEVER_LESS + 'Each event is taken by its average. ' + _IN_SIMULATION
+                + _EXCESS)
     said = _NOT_THE_ANNEX
-    if capped:
-        said += (f'This one is held at the {CAP_DB:g} dB cap, and can be under the '
-                 'damage-equivalent level: each control held says what was asked for and what is '
-                 'delivered. ')
+    if hold_db is not None:
+        said += (f'This one is held at {hold_db:g} dB above the highest measured level, and can be under '
+                 'the damage-equivalent level: each control held says what was asked for and what is '
+                 'delivered. ' + hold_takes(hold_db))
     if changed:
         said += ('Cross terms of this one were set to zero or repaired, and where several controls '
                  'act together it can be under the damage-equivalent level. ')
@@ -504,6 +580,7 @@ class RecordCheck:
     reading: Realizability
     event: str = ''
     event_weight: float | None = None
+    known_event: str = ''
 
     @property
     def smallest_eigenvalue(self) -> np.ndarray:
@@ -1189,7 +1266,7 @@ def combine(records: Sequence[RecordMatrix], band: tuple[float, float] | None = 
             raise ValueError(f'{name} is not Hermitian at {hertz(at)}: a cross term is not the '
                              'conjugate of its mirror')
         checks.append(RecordCheck(name, r.averages, r.weight, reading, r.event,
-                                  r.event_weight))
+                                  r.event_weight, r.known_event))
         if reading.failing.any():
             spans = ', '.join(hertz(a, b) for a, b in reading.bands())
             notes.append(f'{name} is not realizable at '
@@ -1344,20 +1421,37 @@ def _checked_service(service_seconds: float, test_seconds: float, margin_db: flo
         raise ValueError(f'the margin is zero or more decibels, not {margin_db:g}')
 
 
-def _capped(c: Combined, i: int, base: np.ndarray, asked: float, reason: str
+def _capped(c: Combined, i: int, base: np.ndarray, asked: float, cap_db: float | None
             ) -> tuple[np.ndarray, bool, int]:
-    """Channel `i`'s density `base` times `asked`, held to `CAP_DB` above
-    the highest measured in both readings unless there is a `reason`; whether
-    the band's rms was held; and the lines held or over."""
-    cap = 10.0 ** (CAP_DB / 10.0)
+    """Channel `i`'s density `base` times `asked`, held to `cap_db` above
+    the highest measured in both readings, or not held for None; whether
+    the band's rms was held; and the lines held."""
+    if cap_db is None:
+        return asked * base, False, 0
+    cap = 10.0 ** (cap_db / 10.0)
     mean = _mean_square(c.frequencies, base[:, None])[0]
     most = _mean_square(c.frequencies, c.diagonals)[:, i].max()
     highest = c.diagonals[:, :, i].max(axis=0)
-    factor = asked if reason else min(asked, cap * most / mean)
+    factor = min(asked, cap * most / mean)
     level = factor * base
     over = level > cap * highest * (1 + 1e-12)
-    return (level if reason else np.minimum(level, cap * highest),
+    return (np.minimum(level, cap * highest),
             bool(factor < asked * (1 - 1e-12)), int(over.sum()))
+
+
+def _over_highest(c: Combined, i: int, level: np.ndarray) -> dict[str, float]:
+    """How far channel `i`'s density stands above its highest measured, in
+    decibels, below zero where it is under: its rms over the band against the
+    highest of the records, and the line where it is most."""
+    highest = c.diagonals[:, :, i].max(axis=0)
+    band = _mean_square(c.frequencies, np.column_stack([level, c.diagonals[:, :, i].T]))
+    lines = np.full(level.size, -np.inf)
+    there = (highest > 0) & (level > 0)
+    lines[there] = 10.0 * np.log10(level[there] / highest[there])
+    worst = int(np.argmax(lines))
+    return {'over_highest_db': float(10.0 * np.log10(band[0] / band[1:].max())),
+            'worst_line_over_highest_db': float(lines[worst]),
+            'worst_line_over_highest_hz': float(c.frequencies[worst])}
 
 
 def _farthest(lines: np.ndarray) -> int:
@@ -1508,6 +1602,11 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
                 level = np.minimum(level, cap * highest[:, i])
             out[:, i] = level
             reached = float(_mean_square(c.frequencies, level[:, None])[0])
+            summed = damage_factors(
+                shares, exponent=m, service_seconds=service_seconds,
+                test_seconds=test_seconds)[1] @ within @ c.diagonals[:, :, i]
+            margin = db_ratio(margin_db, what='a margin')
+            held = _capped(c, i, summed, margin, None if reason else CAP_DB)[0]
             rows.append({
                 'channel': c.channels[i], 'exponent': checked_b(m),
                 'average_rms': float(np.sqrt(mean[i])),
@@ -1521,11 +1620,11 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
                 'held_by_overall_cap': bool(factor < asked * (1 - 1e-12)),
                 'lines_held_by_cap': 0 if reason else int(over.sum()),
                 **_damage_shortfall(c, i, m),
-                **_compared(c, i, _capped(c, i, damage_factors(
-                    shares, exponent=m, service_seconds=service_seconds,
-                    test_seconds=test_seconds)[1] @ within @ c.diagonals[:, :, i],
-                    db_ratio(margin_db, what='a margin'), reason)[0], level, exponent=m,
-                    service_seconds=service_seconds, test_seconds=test_seconds)})
+                **_compared(c, i, margin * summed, level, exponent=m,
+                            service_seconds=service_seconds, test_seconds=test_seconds),
+                # the sum held as this level is, which tells whether the sum itself is any higher
+                'sum_held_alike_over_annex_db': float(10 * np.log10(
+                    _mean_square(c.frequencies, held[:, None])[0] / reached))})
             if reason and (over.any() or factor * mean[i] > cap * most[i] * (1 + 1e-12)):
                 notes.append(f'{c.channels[i]} stands more than {CAP_DB:g} dB above its '
                              f'highest measured level, accepted: {reason}')
@@ -1583,6 +1682,11 @@ def _damage_shortfall(c: Combined, i: int, exponent: float,
             'worst_line_hz': float(c.frequencies[worst])}
 
 
+def events_of(records: Sequence[RecordMatrix | RecordCheck]) -> int:
+    """How many events the records are of, one that names none being its own."""
+    return len({r.event or r.known_event or k for k, r in enumerate(records)})
+
+
 def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float,
                    event: str = '', only: np.ndarray | None = None) -> list[dict[str, Any]]:
     """A finding for each channel whose average is under the exponent-power
@@ -1592,6 +1696,7 @@ def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float
     fewest = min(r.averages for k, r in enumerate(c.checks) if only is None or only[k])
     at_a_line = max(SHORTFALL_LOOK_DB,
                     float(10.0 * np.log10(1.0 + SHORTFALL_LINE_ERRORS / np.sqrt(fewest))))
+    several = not event and events_of(c.checks) >= AVERAGE_EVENTS
     how = (f'{event}\'s records are averaged by weight before its exposure is applied' if event
            else 'the outline averages the records\' power by time and then applies the time ratio')
     for row in rows:
@@ -1611,7 +1716,7 @@ def _low_in_damage(c: Combined, rows: Sequence[dict[str, Any]], margin_db: float
                       f'{row["exponent"]:g} the level is {overall:.2f} dB low over the band and '
                       f'{worst:.2f} dB at the worst line, {hertz(row["worst_line_hz"])}, because '
                       f'the records differ in level. Nothing was added for it; the margin asked '
-                      f'for is {margin_db:g} dB',
+                      f'for is {margin_db:g} dB' + (f'. {AVERAGE_DIFFERENT}' if several else ''),
             'default_action': 'keep', 'actions': ['keep', 'change_levels'],
             'person_only': False})
     return out
@@ -1631,7 +1736,7 @@ def _low_within_events(c: Combined, exponent: float, margin_db: float) -> list[d
 def excess_in_damage(row: dict[str, Any]) -> float:
     """How far, in decibels over the band, the damage-weighted sum of a row of
     `levels` stands over the damage-equivalent level as it is delivered, after
-    any cap, less the margin asked for: under it where a cap took more than
+    any hold, less the margin asked for: under it where a hold took more than
     the sum is over."""
     return float(row['damage_weighted_over_equivalent_db'] - row['margin_db'])
 
@@ -1652,20 +1757,34 @@ def _high_in_damage(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                   f'over the damage-equivalent level of {row["channel"]} over the band, less '
                   f'the margin asked for. A look is asked for above {EXCESS_LOOK_DB:g} dB, a size of '
                   'this project\'s own that equals the annex\'s cap on raising a level. The '
-                  'excess grows with the number of events of similar level',
+                  'excess grows with the number of events of similar level. It is ' + EXCESS_IS,
         'default_action': 'keep', 'actions': ['keep', 'change_levels'], 'person_only': False}
         for row in rows
         if excess(row) > EXCESS_LOOK_DB * (1 + 1e-9)]
 
 
+def above_highest(row: Mapping[str, Any]) -> str:
+    """How far a channel of a damage-weighted sum stands above its highest
+    measured level, in words, from its row of `levels`."""
+    band, line = row['over_highest_db'], row['worst_line_over_highest_db']
+    return (f'{abs(band):.2f} dB {"below" if band < 0 else "above"} its highest measured level over the '
+            f'band, and {abs(line):.2f} dB {"below" if line < 0 else "above"} it at its worst line, '
+            f'{hertz(row["worst_line_over_highest_hz"])}')
+
+
 def damage_weighted_levels(*, exponent: float, service_seconds: float, test_seconds: float,
-                           margin_db: float, accept_above_cap: str = '') -> LevelRule:
+                           margin_db: float, hold_db: float | None = None,
+                           accept_above_cap: str = '') -> LevelRule:
     """The level rule of `derive_damage_weighted`, for the records combined by
     `damage_weighted_sum`. The rows have the annex method's names, and its
     changes are over the time-weighted average as there, so that the two
     read side by side."""
     _checked_service(service_seconds, test_seconds, margin_db)
     reason = str(accept_above_cap).strip()
+    hold = checked_hold(hold_db)
+    if reason and hold is not None:
+        raise ValueError('a sum that is held is not let past the cap: give the hold or the reason, '
+                         'not both')
 
     def rule(c: Combined):
         weights = np.array([r.weight for r in c.checks])
@@ -1678,9 +1797,10 @@ def damage_weighted_levels(*, exponent: float, service_seconds: float, test_seco
             return float(_mean_square(c.frequencies, level[:, None])[0])
 
         for i, name in enumerate(c.channels):
-            level, held, lines = _capped(c, i, base[:, i], margin, reason)
+            level, held, lines = _capped(c, i, base[:, i], margin, hold)
             annexed = _capped(c, i, time_mean[:, i], margin * exaggeration(
-                service_seconds / test_seconds, exponent), reason)[0]
+                service_seconds / test_seconds, exponent), None if reason else CAP_DB)[0]
+            above = _over_highest(c, i, level)
             mean, total, reached = band(time_mean[:, i]), band(base[:, i]), band(level)
             asked_db = float(10 * np.log10(total / mean)) + margin_db
             got_db = float(10 * np.log10(reached / mean))
@@ -1692,19 +1812,22 @@ def damage_weighted_levels(*, exponent: float, service_seconds: float, test_seco
                     _mean_square(c.frequencies, c.diagonals)[:, i].max())),
                 'compression_db': asked_db - margin_db, 'margin_db': float(margin_db),
                 'overall_change_db': got_db, 'rms': float(np.sqrt(reached)),
-                'held_by_overall_cap': held, 'lines_held_by_cap': 0 if reason else lines,
+                'held_by_overall_cap': held, 'lines_held_by_cap': lines, **above,
                 **_compared(c, i, level, annexed, exponent=exponent,
                             service_seconds=service_seconds, test_seconds=test_seconds)})
             excess = rows[-1]['damage_weighted_over_equivalent_db']
-            if reason and lines:
-                notes.append(f'{name} stands more than {CAP_DB:g} dB above its highest measured '
-                             f'level, accepted: {reason}')
+            if reason:
+                if above['worst_line_over_highest_db'] > CAP_DB * (1 + 1e-12):
+                    notes.append(f'{name} stands more than {CAP_DB:g} dB above its highest measured '
+                                 f'level, accepted: {reason}')
             elif held or lines:
-                notes.append(f'{name} was held to {CAP_DB:g} dB above its highest measured level: '
+                notes.append(f'{name} was held to {hold:g} dB above its highest measured level: '
                              f'{asked_db:.2f} dB over the records\' time-weighted average was '
                              f'asked for over the band, and {got_db:.2f} dB is delivered, '
                              f'{abs(excess):.2f} dB {"under" if excess < 0 else "over"} the '
                              'damage-equivalent level')
+            elif hold is None:
+                notes.append(f'{name} stands {above_highest(rows[-1])}, and is not held')
         count = len(_by_event(c.checks)[0])
         if count < len(c.checks):
             notes.append('the records of one event are averaged, and where that average reads low '
@@ -1713,13 +1836,14 @@ def damage_weighted_levels(*, exponent: float, service_seconds: float, test_seco
             most = 10 * (1 - 2 / exponent) * np.log10(count)
             notes.append(f'{count_of(count, "event")} of like damage would put the sum {most:.2f} '
                          f'dB over the '
-                         'damage-equivalent level before the caps, the most this many can')
+                         'damage-equivalent level' + ('' if hold is None else ' before the hold')
+                         + ', the most this many can')
         if margin_db > CAP_DB:
             notes.append(f'the margin is above {CAP_DB:g} dB')
         return out, rows, {
             'exponent': float(exponent), 'service_seconds': float(service_seconds),
             'test_seconds': float(test_seconds), 'margin_db': float(margin_db),
-            'accept_above_cap': reason or None}, notes
+            'hold_db': hold, 'accept_above_cap': reason or None}, notes
 
     return rule
 
@@ -1789,9 +1913,9 @@ def rebuild(c: Combined, method: str, rule: LevelRule, *,
                          f'{agreeing(int(singular.sum()), "are")} not positive '
                          'definite')
     if summed:
-        notes.insert(0, _summed_said(any(
-            row['held_by_overall_cap'] or row['lines_held_by_cap'] for row in rows),
-            bool(zeroed or first or second)))
+        held = any(row['held_by_overall_cap'] or row['lines_held_by_cap'] for row in rows)
+        notes.insert(0, _summed_said(settings['hold_db'] if held else None,
+                                     bool(zeroed or first or second)))
     findings = (_low_in_damage(c, rows, settings['margin_db']) if method == 'annex'
                 else [*_low_within_events(c, settings['exponent'], settings['margin_db']),
                       *_high_in_damage(rows)] if summed else [])
@@ -1840,7 +1964,9 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
     time ratio. That equals a record-by-record Miner sum only when the
     records have the same level, and reads low in damage otherwise. The
     shortfall is on each channel's row of `levels`, and is a finding from
-    `SHORTFALL_LOOK_DB`.
+    `SHORTFALL_LOOK_DB`. It is that of each control taken alone: the average
+    also lowers coherence, and in simulation it read low in stress for events
+    of equal level too (`AVERAGE_ALIKE`).
 
     Parameters
     ----------
@@ -1922,7 +2048,7 @@ def combined_for(method: str, records: Sequence[RecordMatrix],
 
 def derive_damage_weighted(records: Sequence[RecordMatrix], *, exponent: float,
                            service_seconds: float, test_seconds: float, margin_db: float,
-                           accept_above_cap: str = '',
+                           hold_db: float | None = None, accept_above_cap: str = '',
                            band: tuple[float, float] | None = None,
                            coherence_confidence: float | None = COHERENCE_CONFIDENCE,
                            coherence_floor: float = 0.0,
@@ -1933,18 +2059,21 @@ def derive_damage_weighted(records: Sequence[RecordMatrix], *, exponent: float,
 
     It is not the procedure of MIL-STD-810H Method 527.2 Annex E. S_e is the
     weighted average of an event's records, so the answer does not depend on
-    how many were taken. Before the caps and the coherence rules, and for a
-    fatigue exponent of 2 or more, it never gives less narrowband damage at
-    any one linear response than running each event with its own matrix in
-    the same setup. It does not make up for a mounting that differs from the
-    field's. This holds when the exponent used is the material's own. In a
-    test shorter than service, a larger exponent than the material's gives
-    less damage than the events it replaces. Held at a cap it can give less.
-    Its excess grows with the number of events of similar level, N^(1 - 2/b) in density for N events alike, and each channel's row
-    of `levels` states it for the records at hand; over `EXCESS_LOOK_DB` it
-    is a finding. The
+    how many were taken. Where it is not held, no coherence rule has changed
+    it and the fatigue exponent is 2 or more, it never gives less narrowband
+    damage at any one linear response than running each event with its own
+    matrix in the same setup. It does not make up for a mounting that differs
+    from the field's. This holds when the exponent used is the material's
+    own. In a test shorter than service, a larger exponent than the
+    material's gives less damage than the events it replaces. It is not held
+    above the highest measured level unless `hold_db` says so, and held it
+    can give less. A laboratory's drive estimate can leave parts of the structure short
+    under any rule. Its excess grows with the number of events of similar
+    level, N^(1 - 2/b) in density for N events alike, and each channel's row
+    of `levels` states it for the records at hand, as a difference in level
+    at that control and not in stress; over `EXCESS_LOOK_DB` it is a finding. The
     module's text derives the factor from Miner's rule and says why the sum
-    is positive semi-definite and which caps hold it. The published
+    is positive semi-definite. The published
     alternative, as described in Proner and Mucchi (2026), adjusts the
     autospectra until the damage is equal, where this sum is simpler and errs
     high; it is not implemented here.
@@ -1962,13 +2091,20 @@ def derive_damage_weighted(records: Sequence[RecordMatrix], *, exponent: float,
     margin_db : float
         The margin for variation between units, in decibels, on the whole
         matrix.
-    accept_above_cap, band, coherence_confidence, coherence_floor, cross_bands, repair, ticker
-        As for `derive_annex`. The reason lifts the 3 dB cap and not the
-        cap on an event's time compression.
+    hold_db : float, optional
+        Hold each channel at this many decibels above its highest measured
+        level, over the band and at each line; zero or more, and not held
+        when omitted. The annex's own cap is `CAP_DB`.
+    accept_above_cap : str, optional
+        The reason a sum was let past the annex's cap, for one made when
+        every sum was held at it. The sum is not held, as with no hold, and
+        the notes say the reason. Not with `hold_db`.
+    band, coherence_confidence, coherence_floor, cross_bands, repair, ticker
+        As for `derive_annex`.
     """
     rule = damage_weighted_levels(
         exponent=exponent, service_seconds=service_seconds, test_seconds=test_seconds,
-        margin_db=margin_db, accept_above_cap=accept_above_cap)
+        margin_db=margin_db, hold_db=hold_db, accept_above_cap=accept_above_cap)
     c = damage_weighted_sum(records, exponent=exponent, service_seconds=service_seconds,
                             test_seconds=test_seconds, band=band, ticker=ticker)
     return rebuild(c, 'damage_weighted', rule, coherence_confidence=coherence_confidence,

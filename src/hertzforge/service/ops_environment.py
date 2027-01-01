@@ -34,6 +34,7 @@ from hertzforge.core.derivation import (
     ends_of_chain,
     event_of,
     is_raised,
+    made_from,
     named_content,
     open_findings,
     origin_since,
@@ -45,6 +46,7 @@ from hertzforge.core.derivation import (
     void_acceptances,
     what_stands,
 )
+from hertzforge.core.derivation_inputs import agent_waiting
 from hertzforge.core.environment import (
     CHANGED,
     CLASSES,
@@ -53,7 +55,10 @@ from hertzforge.core.environment import (
     MISSING,
     ORIGINS,
     Environment,
+    by_a_map,
     content_hash,
+    how_mapped,
+    mapped_is,
     nothing_changes,
 )
 from hertzforge.core.event_lineage import current_matrices
@@ -66,6 +71,7 @@ from . import acting, display_units, kept_values, op_progress, replay_words, typ
 from . import views as v
 from .by_rules import _BY_RULES, _FOUND
 from .descriptors import REQUIRED, Operation, Option, Param, Resolved
+from .mapped_waveforms import of_a_mapped
 from .parsing import parse_id_runs
 from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .redo import MadeAgain, asks_first, step_done_again
@@ -75,7 +81,7 @@ from .whole_steps import all_whole
 
 #: the kinds of object that hold a person's acts, which an import may bring
 BROUGHT = ('test_series', 'tailoring_policy', 'environment', 'derivation_record', 'article_model',
-           'report')
+           'component', 'component_map', 'report')
 
 ENVIRONMENT = Param('environment', 'Environment', 'enum', options_from='objects:environment')
 DERIVATION = Param('derivation', 'Derivation', 'enum', options_from='objects:derivation_record')
@@ -165,12 +171,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
 def who_chose(params: Resolved, name: str) -> str:
     """Who chose a param of the operation running: 'person', 'agent' or 'default', as its step
     says or will say. In a replay it is as the step was recorded."""
+    return choice_of(params, name)['by']
+
+
+def choice_of(params: Resolved, name: str) -> dict[str, Any]:
+    """The same, with the name of who chose it where there is one (`core.canonical.choice`)."""
     replayed = being_replayed()
     if replayed is not None:
         held = replayed.record.steps[replayed.step]['chosen']
     else:
         held = {**chosen_by([name], params.given), **_BY_RULES.get()[1]}
-    return held.get(name, choice('default'))['by']
+    return held.get(name, choice('default'))
 
 
 class Step:
@@ -267,9 +278,13 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
                 step.quality.append(entry := {'record': of})
             entry.setdefault('findings', []).append(SpecifyFinding.of(
                 'rests_on_mapping', record_name=of,
-                effect='It was expanded through mode shapes, so it and what is made from it are '
-                       'a model\'s prediction, and no check of the shapes at points left out is '
-                       'held with it.').as_dict())
+                effect=f'It was {(how := _how_behind(project, name, of))}, so it and what is made from '
+                       f'it are {mapped_is(how)}, and ' + (
+                           f'no better than the check of that mapping: {check}.'
+                           if (check := _check_behind(project, name, of)) else
+                           'no check of that mapping against a measurement is held with it.')).as_dict())
+    for of, found in of_a_mapped(project, params, [each['name'] for each in read], step.produced):
+        step.quality.append({'record': of, 'findings': [found.as_dict()]})
     # said only where there is one, so a step without reads as it did in the journal
     said = {key: plain(value) for key, value in (('quality', step.quality),
                                                  ('presets', step.presets)) if value}
@@ -316,6 +331,41 @@ def _opened_with(project: Any, name: str, op_id: str, params: Resolved) -> froze
     if sorted(named) != sorted(_measured(project, name, source.kinds, op_id)):
         return frozenset()
     return frozenset(('source', 'more'))
+
+
+def _behind(project: Any, derivation: str, name: str) -> list[str]:
+    """An object and what the steps of a derivation made it from, of those the project has."""
+    behind = [name]
+    for step in reversed(project[derivation].steps):
+        for k, made in enumerate(step['produced']):
+            if made['name'] in behind:
+                behind += [each for each in made_from(step, k) if each not in behind]
+    return [each for each in behind if each in project]
+
+
+def _how_behind(project: Any, derivation: str, name: str) -> str:
+    """How an object that rests on a mapping was mapped, or what the steps made it from: a limit's
+    own comment says its statistic."""
+    return how_mapped(project[name]) or how_mapped(*(
+        project[each] for each in _behind(project, derivation, name))) or 'expanded through mode shapes'
+
+
+def _check_behind(project: Any, derivation: str, name: str) -> str:
+    """How the check of the mapping came out that an object, or what the steps made it from, rests on,
+    each result once however many records have it; '' where none was made."""
+    from hertzforge.core.component_map import NOT_CHECKED
+
+    from .ops_specify_mimo import _check_of  # it reads this module
+
+    said = _check_of(project[name]) or '; '.join(
+        each for one in _behind(project, derivation, name) if (each := _check_of(project[one])))
+    out: dict[str, None] = {}
+    for each in filter(None, said.split('; ')):
+        head, _colon, rest = each.partition(': ')
+        words = rest if head in project else each            # a mark names the record its check is of
+        if words != NOT_CHECKED:
+            out[words] = None
+    return '; '.join(out)
 
 
 def _made_of(project: Any, step: Step) -> list[Any]:
@@ -412,6 +462,13 @@ def unit_words(unit: str) -> str:
     return f'unit {said or unit}'
 
 
+def _tag(project: Any, source: Mapping[str, Any]) -> str:
+    """A source's class, or `mapped` for one a map to a component gave."""
+    held = project.get(source['object'])
+    how = (source.get('mapped') or {}).get('reached') or ('' if held is None else how_mapped(held))
+    return 'mapped' if by_a_map(how) else source['class']
+
+
 def _events(project: Any, name: str) -> dict[str, Any]:
     life = project[name]
     states = life.source_states(project)
@@ -422,7 +479,7 @@ def _events(project: Any, name: str) -> dict[str, Any]:
                  if states[event['name'], source['object']] in (CHANGED, MISSING)]
         rows.append([event['name'], KIND_LABELS[event['kind']], f'{event["duration_s"]:g}',
                      f'{event["occurrences"]}', f'{plan["total_s"]:g}', event['location'],
-                     ', '.join(f'{s["object"]} ({s["class"]}, {label_words(s["label"])}'
+                     ', '.join(f'{s["object"]} ({_tag(project, s)}, {label_words(s["label"])}'
                                + (f', {unit_words(s["unit"])}' if s.get('unit') else '') + ')'
                                for s in event['sources']),
                      '; '.join(moved)])
@@ -653,8 +710,16 @@ def opens_of(derivation: str, record: DerivationRecord, found: OpenFinding, kind
     """The forms of other stages that a finding's advice names, for a screen to open as links: a
     label, the operation, its stage and what the form starts with. A profile its limit is too
     uneven for names Octave Bands, on the first spectrum the limit was taken over, a check that was
-    not made names Check Feasibility, on the specification, and a record nobody screened names what
-    screens one for the `kind` of event."""
+    not made names Check Feasibility, on the specification, a record nobody screened names what
+    screens one for the `kind` of event, and what a component's records were mapped from names
+    Derive for a Component, on its environment, or Derive Single-Axis Specifications on that of one
+    axis."""
+    if found.kind == 'mapped_since':
+        op, stage = ('project.derive_single_axis', 'combine') if 'Single-Axis' in found.action else (
+            'project.derive_for_component', 'sources')
+        return [{'label': _op_title(op), 'operation': op, 'stage': stage,
+                 'params': {'environment': record.aliases.get(record.environment,
+                                                              record.environment)}}]
     if found.kind == 'no_check':
         return [{'label': _op_title('project.check_feasibility'),
                  'operation': 'project.check_feasibility', 'stage': 'check_issue',
@@ -1000,9 +1065,19 @@ def other_name(by: str, at_station: str) -> list[dict]:
                   f'{at_station}. Both names are kept', None, 'warn')] if at_station else []
 
 
+def _chosen_words(record: DerivationRecord, steps: Iterable[tuple[int, str]],
+                  values: Iterable[tuple[str, str]] = ()) -> list[str]:
+    """What an agent chose in a derivation's steps and of an event and its sources, each in words."""
+    return [f'{param if param == WHOLE_STEP else param_label(record.steps[k]["operation"], param)}'
+            f' in step {k + 1}' for k, param in steps] + [
+        f'{re.sub("_(s|db)$", "", value).replace("_", " ")} of {of}' for of, value in values]
+
+
 def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.issue_derivation`: freeze the record as the next revision and list the specification
     under its environment. A person's act: an agent is refused here as well as by its level."""
+    from hertzforge.project import _ISSUED_KINDS
+
     from .ops_specify_check import in_force  # it reads this module
 
     agent = acting.agent()
@@ -1012,12 +1087,14 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     name, by = params['derivation'], params['by'].strip()
     record = project[name]
     life = project.get(record.environment)
-    waiting = [f'{param if param == WHOLE_STEP else param_label(record.steps[k]["operation"], param)}'
-               f' in step {k + 1}' for k, param in record.unapproved()]
-    if isinstance(life, Environment) and any(each['name'] == record.event
-                                             for each in life.events):
-        waiting += [f'{re.sub("_(s|db)$", "", value).replace("_", " ")} of {of}'
-                    for of, value in life.unapproved(record.event)]
+    waiting = _chosen_words(record, record.unapproved(), life.unapproved(record.event) if isinstance(
+        life, Environment) and any(each['name'] == record.event for each in life.events) else ())
+    ends = ends_of_chain(project, record, _ISSUED_KINDS)
+    for each in agent_waiting(project, record, params['specification'] or (
+            ends[0].name if len(ends) == 1 else None)):
+        waiting += [f'{said} of {each.derivation}' for said in _chosen_words(each.record, each.steps)]
+        waiting += [f'{said}, which {each.derivation} is of'
+                    for said in _chosen_words(each.record, (), each.values)]
     if waiting and not params['approve_agent']:
         raise refused('an agent chose ' + ', '.join(waiting)
             + '; look at each, and approve them to issue')
@@ -1325,6 +1402,15 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                 Offered('project.set_source_origin'),
                 Offered('project.remove_environment_source'), Offered(ANSWER_CHANGED),
                 Offered('project.new_environment'),
+                # what a specification is for, and the channels read (`ops_specify_component`)
+                Offered('project.declare_component'), Offered('project.state_stood'),
+                Offered('project.declare_region'),
+                # how the component is reached from the gauges (`ops_specify_map`)
+                Offered('project.make_component_map'),
+                Offered('project.compare_component_routes'),
+                Offered('project.check_component_map'),
+                # the component's own environment (`ops_specify_derive_component`)
+                Offered('project.derive_for_component'),
                 Offered('project.create_specification', _DENSITY)),
     'screen': (_BY_HAND,),
     'reduce': (_BY_HAND,),
@@ -1382,6 +1468,8 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.accept_derivation_finding'),
                     Offered('project.confirm_brought_in'),
                     Offered('project.withdraw_acceptance'),
+                    Offered('project.sheet_assumptions'),
+                    Offered('project.add_assumption'), Offered('project.take_back_assumption'),
                     Offered('project.issue_derivation'), _BY_HAND,
                     # check and issue (service.ops_specify_issue)
                     Offered('project.open_findings'), Offered('project.check_feasibility'),
@@ -1452,13 +1540,29 @@ for _stage, _ops in {
 # several shakers (ops_specify_mimo): a matrix is of the sources, not of the kind of event
 STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENSITY),
                                 Offered('project.derive_limit_rebuild', _DENSITY),
-                                Offered('project.reference_from_levels', _DENSITY))
+                                Offered('project.reference_from_levels', _DENSITY),
+                                # beside the reference: a ceiling at a point, or a level to watch
+                                Offered('project.response_limits', _DENSITY),
+                                # from the component's records, a test for each of its axes
+                                Offered('project.derive_single_axis'))
 STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
 # a field matrix is mapped to the control points before a reference is derived from it
-STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),)
+STAGE_OPERATIONS['reduce'] += (Offered('project.expand_field', _DENSITY),
+                               # a matrix, or the time histories of a shock, a sine or a replication
+                               Offered('project.map_to_component'),
+                               # the tones lifted at the gauges (`ops_specify_map_tones`)
+                               Offered('project.map_tones', ('random', 'random_and_tones', 'sine')),
+                               Offered('project.take_axis'),
+                               # a record taken with nothing in the component's place
+                               Offered('project.correct_mass_loading', _DENSITY))
 STAGE_OPERATIONS['check_issue'] += (Offered('project.choose_gauges_and_controls', _DENSITY),
                                     Offered('project.preview_lab_test', _DENSITY),
+                                    # the component on its own fixture (`ops_specify_component_test`)
+                                    Offered('project.compare_component_test', _DENSITY),
                                     Offered('project.write_reference_folder', _DENSITY))
+
+# the allowance for the error of the map a component's records came through, of any kind of event
+STAGE_OPERATIONS['margin_duration'] += (Offered('project.add_expansion_allowance'),)
 
 # Add Step stays last wherever it is offered
 for _stage, _offers in STAGE_OPERATIONS.items():
@@ -1586,16 +1690,21 @@ def _choices(record: DerivationRecord, kind: str) -> list[list[str]]:
     """Every value of a record's steps and who chose it, a row each. The word is in capitals as
     the workspace shows it: an agent's choice a person approved is `APPROVED`. The param's own
     name, and `Value` as the param holds it, are for a form that is opened on what a step was run
-    with; `Shown` is the value for a person."""
+    with; `Shown` is the value for a person. A damage-weighted sum of before its hold was a figure
+    has a row for the 3 dB it was held at, so that a form opened on it holds it there too."""
+    from hertzforge.core.reference_matrix import hold_recorded
+
     rows = []
     for k, step in enumerate(record.steps):
-        params = _params_of(step['operation'])
-        for name, chosen in step['chosen'].items():
+        params, now = _params_of(step['operation']), hold_recorded(step['params'])
+        values = {**now, **step['params']}
+        for name, chosen in {**step['chosen'], **{
+                each: choice('default') for each in now if each not in step['params']}}.items():
             asked = params.get(name)
-            if asked is not None and asked.unasked(kind, step['params'][name]):
+            if asked is not None and asked.unasked(kind, values[name]):
                 continue
             approved = chosen.get('approved_by')
-            value = step['params'][name]
+            value = values[name]
             rows.append([str(k + 1), param_label(step['operation'], name),
                          value if isinstance(value, str) else json.dumps(value),
                          'APPROVED' if approved else chosen['by'].upper(),
@@ -1627,12 +1736,14 @@ def _when(at: str) -> str:
 
 
 def _history(record: DerivationRecord) -> list[list[str]]:
-    """A row for each step or acceptance that stood in a record and does not any more."""
+    """A row for each step, acceptance or line added to the sheet that stood in a record and does
+    not any more."""
     rows = []
     for each in record.history:
-        if 'step' not in each and 'acceptance' not in each:
+        if not {'step', 'acceptance', 'line'} & set(each):
             continue                                    # a step put back, which stands again
         what = (each['acceptance']['finding'] if 'acceptance' in each
+                else each['line']['text'] if 'line' in each
                 else _op_title(each['step']['operation']))
         rows.append([str(each.get('number', '')), UNDONE[each['what']], what,
                      each['by'].get('name') or (STATION if each['by']['by'] == 'person' else ''),
@@ -2000,7 +2111,8 @@ OPERATIONS = all_whole((
         summary='Freeze a derivation as the next revision and list its specification under '
                 'the service life. The specification is the one the derivation ends in unless '
                 'one is named, and one that others were made after is issued only by choice. '
-                'What an agent chose is approved by the person who issues it.',
+                'What an agent chose, here or in a derivation this one rests on, is approved by the '
+                'person who issues it, and recorded where it was chosen.',
         params=(DERIVATION, SPECIFICATION,
                 Param('name', 'Name, before its revision (blank: the specification\'s own)', 'string', default=''),
                 Param('revises', 'Revises, an issued specification of the event', 'string',

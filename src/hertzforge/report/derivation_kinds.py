@@ -290,6 +290,34 @@ def events_said(held: Mapping[str, Any]) -> str:
     return said + (f'; {lasting_whole(sum(known))} in all' if len(known) == len(events) > 1 else '')
 
 
+#: the dimension of the rms a step that made response limits kept, by the name it kept it under
+_RMS = {'rms_m_per_s2': 'acceleration', 'rms_m_per_s': 'velocity', 'rms_m': 'displacement',
+        'rms_n': 'force'}
+
+
+def response_limits_said(entries: Entries, made: Mapping[int, Sequence[str]]) -> str:
+    """The limits a derivation made beside its specification, for the row of the one page: the points
+    with a ceiling and those only watched, each with its rms, what the levels are and the object that
+    has them; '' where there are none. `made` is what each step made. A point a later step named again
+    is as that one holds it."""
+    points: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    for each in entries:
+        for dof, of in (each.get('response_limits') or {}).items():
+            points[dof] = each['step'], of
+    if not points:
+        return ''
+    said = []
+    for how, words in (('Ceiling', 'Ceiling'), ('Watched', 'Watched, with no ceiling,')):
+        at = [f'{dof}' + ''.join(f' {shown.held(of[key], dimension)} rms' for key, dimension in _RMS.items()
+                                 if key in of)
+              for dof, (_step, of) in points.items() if of['held'] == how]
+        said += [f'{words} at {", ".join(at)}'] if at else []
+    names = dict.fromkeys(name for step, _of in points.values() for name in made.get(step, ()))
+    rules = dict.fromkeys(str(of['limit']) for _step, of in points.values())
+    return '; '.join([*said, f'{", ".join(map(exactly, names))}, {" or ".join(rules)}',
+                      'no test module holds a ceiling, and it is reported after the run'])
+
+
 def margin_delivered(entries: Entries) -> str:
     """What became of the margin asked for on a reference of several channels, '' where no step
     says or where every channel has it."""
@@ -351,7 +379,52 @@ def kind_facts(held: Mapping[str, Any], spec: Any, tones: Any = None) -> list[tu
         out.append(('Can be run', can_be_run(entries)))
         if real['words'] != out[-1][1]:         # a check's own words say it of the matrix too
             out.append(('Realizable', str(real['words'])))
+    elif not isinstance(spec, TransientSpecification) and (
+            any(step['operation'] == CHECKS[0] for steps in held['stages'].values() for step in steps)
+            or (held.get('lists') or {}).get('system')):
+        # a waveform has its station check; one nobody checked is said of a component's alone
+        out.append(('Can be run', _run_on_station(held)))
+    if over := _over_limit(entries):
+        out.append(('Over its limit', over))
     return out
+
+
+def _run_on_station(held: Mapping[str, Any]) -> str:
+    """Whether the station can run a specification of one axis, from the last Check Feasibility:
+    each quantity over its limit with both numbers, else what the check said."""
+    over = {}
+    step = max((each['step'] for steps in held['stages'].values() for each in steps
+                if each['operation'] == CHECKS[0]), default=None)
+    dims = {f'peak_{quantity}': (name, dimension) for name, quantity, dimension in _STATION_LIMITS}
+    for entry in held['quality']:
+        for each in entry.get('findings') or () if entry.get('step') == step else ():
+            if each.get('kind') in dims and None not in (each.get('measured'), each.get('limit')):
+                over.setdefault(each['kind'], []).append(each)
+    if not over:
+        return can_be_run(held['quality'])
+    said = []
+    for kind, found in over.items():
+        name, dimension = dims[kind]
+        worst = max(found, key=lambda each: each['measured'] / each['limit'])
+        said.append(f'{"rms" if worst.get("measure") == "rms" else "peak"} {name} '
+                    f'{shown.held(worst["measured"], dimension)} against '
+                    f'{shown.held(worst["limit"], dimension)}')
+    return f'**No**: {"; ".join(said)} (step {step}, {labels.title_of(CHECKS[0])})'
+
+
+def _over_limit(entries: Entries) -> str:
+    """Where a profile stands higher over its limit than was wanted, the most and where; '' where
+    no step found that."""
+    over = [(entry.get('step'), each) for entry in entries for each in entry.get('findings') or ()
+            if each.get('kind') == 'profile_overshoot']
+    # one of a shape that a later one stands in place of is not said
+    last_shape = max((entry.get('step') or 0 for entry in entries
+                      if entry.get('area_added_db') is not None), default=0)
+    found = next((each for step, each in reversed(over) if (step or 0) >= last_shape), None)
+    if found is None or found.get('measured') is None or not found.get('bands'):
+        return ''
+    return (f'{found["measured"]:.2f} dB at {hertz(found["bands"][0][0])} at most, by the profile, '
+            f'before any margin; {found["limit"]:.3g} dB was wanted')
 
 
 def can_be_run(entries: Entries) -> str:

@@ -861,6 +861,7 @@ LABELS = {
     'fall_frac': ('Fall, share of the pulse', ''), 'fs_hz': ('Sample rate', 'Hz'),
     'n_pts': ('Frame', 'points'), 'exclusion_hz': ('Kept clear about a tone', 'Hz'),
     'column': ('Reference column', ''), 'mode': ('Timing between the controls', ''),
+    'composite': ('Control channels combine by', ''),
     'phase': ('Phase', 'degrees'), 'phase_specified': ('Phase is specified', ''),
     'drive': ('Drive file', ''), 'title': ('Title', ''),
     'document': ('Specification document', ''),
@@ -1029,6 +1030,9 @@ def value_said(key: str, value: Any) -> list[str]:
         return [f'{value["id"].capitalize()}, its options as the module sets them']
     if key in ('title', 'column', 'document'):
         return [str(value)]
+    if key == 'composite':
+        # the words of the test's own setup
+        return [{'weighted_avg': 'Weighted average', 'min': 'Lowest channel', 'max': 'Highest channel'}[value]]
     if key in ('breakpoints', 'rows'):
         return [_row_said(row) for row in value]
     if key == 'parts':
@@ -1240,6 +1244,27 @@ def _random(obj: Any, channel: str | None, sets, protective, findings) -> list[s
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
     return [*profile['notes'], *_unheld(profile, findings)]
+
+
+def _control_of_axis(project: Any, name: str, sets) -> list[str]:
+    """The control that goes with the way an axis of a component was taken: how the control channels
+    combine, where they do; in words, with what a person still has to see to."""
+    from ..core.component_configuration import COMPOSITES, ways_of
+    from ..core.single_axis import WAYS
+
+    ways = ways_of(project, name)
+    if not ways:
+        return []
+    said = '; '.join(dict.fromkeys(WAYS[each].control for each in ways))
+    modes = {COMPOSITES.get(each) for each in ways}
+    if len(modes) > 1:
+        return [(f'its records were taken along the axis in ways that go with different controls ({said}): '
+                 'choose how the control channels combine')]
+    (mode,) = modes
+    if mode is None:
+        return [f'its axis goes with {said}: name that channel alone as the control']
+    _put(sets, 'control.composite', mode)
+    return [f'its axis goes with {said}: name those channels as the controls, each of one weight']
 
 
 def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str]:
@@ -1927,7 +1952,8 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
         elif module.startswith('mimo') or module == 'playback':
             _every_control(channel)
         if module == 'random':
-            notes = _random(obj, channel, sets, protective, findings)
+            notes = [*_random(obj, channel, sets, protective, findings),
+                     *_control_of_axis(project, name, sets)]
         elif module == 'sine':
             notes = _sine(obj, channel, sets, protective, findings)
         elif module == 'srs':

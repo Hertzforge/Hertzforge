@@ -8,6 +8,7 @@ import contextlib
 from collections.abc import Mapping
 from typing import Any
 
+from hertzforge.core.canonical import choice
 from hertzforge.core.derivation import (
     NUMBER_OF_SHOCKS,
     SET_DURATION,
@@ -21,7 +22,7 @@ from hertzforge.core.mission import FREE, MARGINS
 from hertzforge.core.ranges import digits, lasting
 from hertzforge.core.stroke import amount
 from hertzforge.core.tolerance_stated import BANDS, BandStated, bands_stated
-from hertzforge.core.wording import count_of, unmarked
+from hertzforge.core.wording import count_of, unmarked, when_said
 
 from . import acting, display_units
 from . import views as v
@@ -218,6 +219,93 @@ def withdraw(project: Any, params: dict[str, Any]) -> list[dict]:
               'warn' if others else 'info')])]
 
 
+def _who_adds(params: dict[str, Any]) -> Any:
+    """Who adds a line or takes one back: an agent is named as itself, whatever it sends."""
+    agent = acting.agent()
+    return params['by'] if agent is None else choice('agent', agent)
+
+
+def _added_now(name: str, record: DerivationRecord) -> dict:
+    """The lines added to the sheet's list in a derivation, by their numbers."""
+    return v.table(f'Added to the Sheet in {name}', ('Line', 'What It Says', 'Kind', 'Added by', 'At'), [
+        [str(k + 1), each['text'],
+         'Known difference' if each['known_difference'] else 'Assumption',
+         f'{"Agent " if each["by"]["by"] == "agent" else ""}{each["by"].get("name", "")}',
+         when_said(each['at'])] for k, each in enumerate(record.sheet_lines)])
+
+
+def list_assumptions(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.sheet_assumptions`: the lines the sheet of a derivation lists under Assumptions and
+    Known Differences, as an issue now would keep them, or as its issue kept them. `Records` counts
+    the records a finding's line is of. `Number` is that of a line added here, by which it is taken
+    back; it is empty for one a finding says, which stays, and one of a derivation this rests on."""
+    from hertzforge.core import assumptions
+    from hertzforge.core.derivation import ends_of_chain, standing_at_issue
+    from hertzforge.project import _ISSUED_KINDS
+
+    name = params['derivation']
+    record: DerivationRecord = project[name]
+    if record.issued is not None:
+        held = record.issued.get('assumptions') or ()
+    else:
+        life = project.get(record.aliases.get(record.environment, record.environment))
+        event = next((each for each in getattr(life, 'events', ())
+                      if each['name'] == record.event), None)
+        ends = [each.name for each in ends_of_chain(project, record, _ISSUED_KINDS)]
+        # of several an issue could take, or none yet, the lines of them all
+        of: Any = ends[0] if len(ends) == 1 else None
+        held = assumptions.at_issue(project, record, of,
+                                    standing_at_issue(project, record, life, event, of))
+    own = {' '.join(each['text'].split()): str(k + 1) for k, each in enumerate(record.sheet_lines)}
+    lines = sorted(assumptions.once(held),
+                   key=lambda each: (bool(each['added']), not each['known_difference']))
+    rows = [[each['sheet'], 'Known difference' if each['known_difference'] else 'Assumption',
+             '; '.join(dict.fromkeys(
+                 ('Agent ' if by['by'] == 'agent' else '') + (by.get('name') or 'not named')
+                 for by in (one['by'] for one in each['added']))) or 'Hertzforge',
+             '; '.join(when_said(one['at']) for one in each['added']),
+             str(len(each['records'])) if each['records'] else '',
+             own.get(each['sheet'], '') if each['added'] else ''] for each in lines]
+    return [v.table(f'Assumptions and Known Differences of {name}',
+                    ('What It Says', 'Kind', 'Said by', 'At', 'Records', 'Number'), rows)]
+
+
+def _open_for_lines(project: Any, name: str) -> DerivationRecord:
+    record: DerivationRecord = project[name]
+    if record.frozen:
+        raise refused(f'{name} was issued as revision {record.revision}, with the list its sheet '
+                      'was signed with; change the list in the next revision')
+    return record
+
+
+def add_assumption(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.add_assumption`: a line somebody adds to the sheet's Assumptions and Known
+    Differences. It settles no finding and holds no issue."""
+    name = params['derivation']
+    record = _open_for_lines(project, name)
+    _edited(project, name, 'add_sheet_line', params['text'], _who_adds(params),
+            known_difference=params['kind'] == 'known_difference')
+    return [_added_now(name, record)]
+
+
+def take_back_assumption(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.take_back_assumption`: a line that was added taken off the list again. An agent
+    takes back only what an agent added."""
+    name = params['derivation']
+    record = _open_for_lines(project, name)
+    agent = acting.agent()
+    if agent is not None:
+        with core_refusals():
+            held = record.sheet_lines[record._line_at(params['line'])]
+        if held['by']['by'] != 'agent':
+            raise refused(f'a person added that line to the sheet, and an agent takes back only '
+                          f'what an agent added; agent "{agent}" may not. Tell the person: which '
+                          'line you would take back and why, and that they do it with Take Back '
+                          'Assumption or Known Difference', 'person_only')
+    said = _edited(project, name, 'take_back_sheet_line', params['line'], _who_adds(params))
+    return [v.reading(name, [v.row('Taken back', said, None, 'info')]), _added_now(name, record)]
+
+
 SPECIFICATION = Param('specification', 'Specification', 'enum',
                       options_from='objects:specification|sine_sweep_specification')
 SHOCK = Param('specification', 'Specification', 'enum',
@@ -254,6 +342,34 @@ OPERATIONS = all_whole((
                 Param('text', 'Why', 'string', default=''),
                 Param('accepted_by', 'Accepted by', 'string', default='')),
         outputs=('reading',), run=withdraw, edits=True),
+    Operation(
+        id='project.sheet_assumptions', title='Assumptions and Known Differences',
+        workspace='specify',
+        summary='The lines the specification sheet is signed with under this heading: those the '
+                'findings say, with how many records each is of, and those a person or an agent '
+                'added.',
+        params=(DERIVATION,), outputs=('table',), run=list_assumptions),
+    Operation(
+        id='project.add_assumption', title='Add Assumption or Known Difference',
+        workspace='specify',
+        summary='Add a line of your own to the list the specification sheet is signed with, beside '
+                'those the findings say themselves. The sheet marks it as added, with who added it. '
+                'It settles no finding and holds no issue.',
+        params=(DERIVATION, Param('text', 'Line, one sentence', 'string'),
+                Param('kind', 'It is', 'enum', default='assumption', options=(
+                    Option('assumption', 'An assumption'),
+                    Option('known_difference', 'A known difference'))),
+                Param('by', 'Added by', 'string', default='', required_when='a person adds it')),
+        outputs=('table',), run=add_assumption, edits=True),
+    Operation(
+        id='project.take_back_assumption', title='Take Back Assumption or Known Difference',
+        workspace='specify',
+        summary='Take a line that was added off the list of a derivation that is not issued. The '
+                'record keeps both acts. What the findings say themselves stays on the list.',
+        params=(DERIVATION, Param('line', 'Line, by its number or its words', 'string'),
+                Param('by', 'Taken back by', 'string', default='',
+                      required_when='a person takes it back')),
+        outputs=('reading', 'table'), run=take_back_assumption, edits=True),
 ))
 
 

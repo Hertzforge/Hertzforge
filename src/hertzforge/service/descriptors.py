@@ -158,6 +158,8 @@ class Param:
     #: another name a request may send it under: a screen that settles a finding sends who and why
     #: by one pair of names, whichever operation settles it
     also: str = ''
+    #: what to do with an object that is not one of the choices, as a sentence: the end of the refusal
+    not_taken: str = ''
     #: a text that names a file or folder on the service's machine, or several: an agent may name
     #: them only inside the data folder (`agent_paths`). Every such param says so, and no other is
     #: held to it for its name. It changes nothing a client is sent
@@ -339,6 +341,7 @@ class Param:
 
                 reads, why = VERB_WHEN.get(self.verb, ((), ''))
                 why = f'. {why}' if why else ''
+            why += f'. {self.not_taken}' if self.not_taken else ''
             if not allowed:
                 raise bad_request(f'{what} is {value!r}, which is not one of the choices: '
                                   'the project has nothing it takes' + (

@@ -1,6 +1,6 @@
 ---
 name: hertzforge-specify
-description: Derive a vibration or shock test specification from measured data on the Hertzforge analysis service as an agent client. Work through the seven stages inside a derivation record, read its findings and suggestions, judge it with recipes, and hand it to a person who approves and issues it. Use when a person asks for a random, shock, tonal or several-shaker specification from field, lab or model data, or asks where a derivation stands.
+description: Derive a vibration or shock test specification from measured data on the Hertzforge analysis service as an agent client. Work through the seven stages inside a derivation record, read its findings and suggestions, judge it with recipes, and hand it to a person who approves and issues it. Use when a person asks for a random, shock, tonal or several-shaker specification from field, lab or model data, or one for a component from records of the system it is on, or asks where a derivation stands.
 license: MIT
 compatibility: A Hertzforge station with its agent seat turned on. The analysis service is reached on its own agent listener (the control listener's port plus one) with the MCP adapter (`--service analysis`) or the hertzforge Python client.
 ---
@@ -12,7 +12,7 @@ level a test runs at. A derivation is the record of how it was made from measure
 step, every value, and who chose it. You do the steps. A person decides and issues.
 
 - Every operation, its stage, level and params: [references/specify-operations.md](references/specify-operations.md).
-- Worked calls for random, shock and several shakers: [references/sequences.md](references/sequences.md).
+- Worked calls for random, shock, swept sine, a component along one axis and several shakers: [references/sequences.md](references/sequences.md).
 - The requests each level opens: [references/analysis-methods.md](references/analysis-methods.md).
 - The recipes that judge: [references/recipes.md](references/recipes.md), those named `specify.*`.
 
@@ -94,6 +94,52 @@ which stages you left out and why.
   kept, and you cannot undo it.
 - Data from a simulation is marked simulated, and so is everything made from it. Say so.
 
+### For a Component, from Records of the System It Is On
+
+Use this when the test is of a component and the field records are from gauges elsewhere on the system. A
+map takes each record from the gauges to the component, and the stages then work on what it gives. In order:
+
+1. Reduce the field records to matrices in a derivation of the system's own event: `project.reduce_data` with
+   `"spectrum":"matrix"`. A map needs the cross spectra.
+2. `project.declare_component`: its interface points, response points and mass, as the person gives them.
+   `project.declare_region`: the gauges to read.
+3. `project.make_component_map`, first with no `bands`: it lists each route, whether it can run and why not, the
+   band it holds over, and a split it suggests. Then give a route for each band, or `suggested`, and `keep`.
+4. `project.check_component_map` with the matrix of a lab test that gauged both places. Give `fitted_on` where the
+   map is made from a run of that test, and check with another run. `project.compare_component_routes` sets the
+   routes side by side.
+5. `project.derive_for_component`: an environment of the component's own, with every field record mapped.
+6. For one axis at a time, `project.derive_single_axis`, then the Random stages on each axis. For a table of
+   several shakers, `project.derive_table_reference`, and `project.response_limits` at the response points.
+7. `project.add_expansion_allowance` for the error the check found, with its basis: the amount is the person's to
+   give. With FRFs of the component on its fixture, `project.compare_component_test` sets the test's response
+   beside the field's.
+
+| Route | Typed as | What it needs |
+|---|---|---|
+| Rigid body | `20-60: rigid` | gauges at three places not in a line, and a geometry; good to a share of the first elastic mode |
+| Modal | `60-400: modal` | mode shapes of a model or a test at the gauges and the component, and more gauges than modes |
+| Measured map | `400-1000: measured` | a lab test's FRFs from its forces to both places, or its matrix at both |
+| Model's FRFs | `400-1000: predicted` | the same FRFs, of a model |
+| Lab's gauges | `400-1000: lab` | a lab test's matrix at the component and the gauges |
+| Direct, nearest gauge, zone's level | `direct`, `nearest`, `zone` | a gauge at the component; or any gauges, with an error nobody knows |
+
+- Give the best estimate the data supports, and say what it rests on. What is found about the map is a look or
+  a note: it does not stop the work, and the specification sheet lists each as an assumption or a known difference.
+  Read them to the person all the same. *Part not rigid*, for a table, is a look too. A finding of the stages
+  after it can still hold the issue, such as *Level over the caps*.
+- Never say what stood in the component's place in a flight or a lab test (`project.state_stood`): it is a
+  person's to state, and the service refuses you. Where a finding says it is not stated, ask.
+- You may not state a level in a map. If no route reaches a band, ask the person for one and its basis.
+- `project.add_assumption` puts a line of yours on the sheet, marked as an agent's. A line a person added is
+  theirs to take back.
+- Two scripts do the whole job on simulated records: `examples/specify_component/derive_one_axis.py` and
+  `examples/specify_component/derive_six_motions.py`. The second ends the six motions below the first elastic mode of
+  the structure, since a table moves the feet as one and they do not above it. Do the same, and tell the person what covers the
+  rest: one axis at a time, or several shakers controlled at the feet.
+- For the text of the sheet or the report, call `report.generate` with `template` `specify_sheet` or `specify` and
+  `specification`. It gives the report's name; `report.render` gives its page.
+
 ## 3. Read Where It Stands
 
 Call `project.derivation_status` with `{"derivation":"<name>"}` after each stage. It only reads.
@@ -102,13 +148,15 @@ Call `project.derivation_status` with `{"derivation":"<name>"}` after each stage
   `Inputs changed since issue`: tell the person what `issued.inputs_changed` lists) and the operations
   offered there.
 - `findings`: what is wrong or worth knowing. `severity` `blocks` holds the issue; any other is to
-  be read and told. `effect` says what it does to the result. `clears` says what settles it.
+  be read and told. What Screen Data finds of the data, such as a spike or a level that is not steady, is a
+  `look`: it stops nothing, and the sheet states it, accepted or not. Whether a spike is real is still the
+  person's to say. `effect` says what it does to the result. `clears` says what settles it.
   `can_be_accepted` true means a person may accept it by name instead. Where it is false,
   `why_not_accepted` says why nobody can: a stale step, say, is cleared only by doing it again.
 - `suggestions`: for a form's `param`, a `value` and the `reason` for it. They come from plain rules
   over the data, not from a model. A null value has a reason that says what is needed first. A
   suggestion you use is still your choice: give its reason to the person.
-- `to_approve`: each value you chose that no person has approved.
+- `to_approve`: each value you chose that no person has approved, here and in each `derivation` this one rests on.
 - `for_a_person`: what a person has to do. Never do these.
 
 For each finding that blocks: do what `clears` says if it is an operation you may run and needs no

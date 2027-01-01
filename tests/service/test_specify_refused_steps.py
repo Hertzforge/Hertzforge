@@ -19,9 +19,13 @@ from .specify_requests import request, state, words
 READINGS = {'suggest_reduction', 'derivation_stages', 'open_findings', 'replay_derivation',
             'write_reference_folder', 'issue_derivation', 'accept_derivation_finding',
             'answer_changed_source', 'withdraw_acceptance', 'remove_derivation_step',
-            'undo_last_step'}
+            'undo_last_step', 'add_assumption', 'take_back_assumption',
+            'sheet_assumptions'}
 #: runs other operations, and says of one that is refused that it stopped there
 RUNS_OTHERS = {'run_all_stages'}
+#: runs another operation on every record of an environment, each a step of a derivation it starts
+#: or finds and so is not given: what it makes is of use whole, so one step refused refuses it all
+RECORDS_IN_ITS_OWN = {'derive_for_component', 'derive_single_axis'}
 
 #: change the project and record no step
 CHANGES = {op for op in REQUESTS if 'derivation' not in asked(op)[1]} | READINGS
@@ -56,7 +60,8 @@ def test_a_step_refused_when_it_is_recorded_leaves_the_project_as_it_was(
 
     monkeypatch.setattr(Project, 'append_step', refuses)
     answer = request(project, op, **params)
-    assert bool(recorded) == ('derivation' in params and op not in READINGS)
+    assert bool(recorded) == ('derivation' in params and op not in READINGS
+                              or op in RECORDS_IN_ITS_OWN)
     if recorded:
         assert (answer.kind, 'takes no more' in answer.said) == ('refused', True), answer.said
     else:

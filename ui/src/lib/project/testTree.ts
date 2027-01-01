@@ -68,7 +68,7 @@ export type TreeRow = SectionRow | TestRow | ObjectRow | AlsoRow | LeftRow | Not
 
 const SECTIONS = [
 	{ title: 'Specifications', kinds: ['specification', 'shock_specification', 'transient_specification', 'sine_sweep_specification', 'environment', 'derivation_record', 'tailoring_policy'] },
-	{ title: 'Geometry and Models', kinds: ['geometry', 'photos', 'shape_set', 'element_shape_set', 'element_stress', 'stress_comparison', 'matched_modes', 'predictions', 'article_model'] },
+	{ title: 'Geometry and Models', kinds: ['geometry', 'photos', 'shape_set', 'element_shape_set', 'element_stress', 'stress_comparison', 'matched_modes', 'predictions', 'article_model', 'component', 'region', 'component_map'] },
 	{ title: 'Reports', kinds: ['report', 'run_log_extract'] },
 	{ title: 'Setups and Channel Tables', kinds: ['test_setup', 'channel_table', 'test_series', 'test_requirement'] },
 	{ title: 'Data', kinds: ['time_history', 'time_comparison', 'spectrum', 'psd', 'srs', 'sine_level', 'sine_level_set', 'sine_target', 'frf', 'coherence', 'multiple_coherence'] }

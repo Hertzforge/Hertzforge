@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -45,6 +45,9 @@ tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
 and only a file holding one of them is stamped 10. Schema 11 adds the element
 stress (`element_stress/`, below) and the comparison of two
 (`stress_comparison/`, below), and only a file holding one of them is stamped 11.
+Schema 12 adds the component (`component/`, below), the region (`region/`) and the
+map to a component (`component_map/`), and only a file holding one of them is
+stamped 12.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -74,7 +77,7 @@ its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
 `predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
 `article_model/`, `tailoring_policy/`, `test_series/`, `element_shapes/`, `element_stress/`,
-`stress_comparison/` or
+`stress_comparison/`, `component/`, `region/`, `component_map/` or
 `scan/`. The loader recognizes the file by
 the group it finds.
 
@@ -851,6 +854,7 @@ typed in, and nothing is armed by opening it.
                   dsets (each one UTF-8 string):
                     events           JSON, a list (below)
                     specifications   JSON, a list (below)
+                    rests_on         JSON, in a component's environment alone (below)
                     notes            plain text
 
 A service life: the events an article sees and what was issued from
@@ -878,6 +882,30 @@ record by name in the project and by hash. `record_sha256` is the
 record's own `sha256` when it was issued, so a record changed and hashed
 again no longer agrees with its environment.
 
+A component's environment, made from a system's and a map, says so in
+`rests_on`: `{"environment", "component": {"name", "sha256"}, "map":
+{"name", "sha256"}}`. Each of its events then has `original`, `{"event",
+"sha256"}`, the system's event by name and by the hash of its kind,
+duration, occurrences and location, and each source that came through the
+map has `mapped`, `{"record", "sha256", "matrix", "map", "reached",
+"taken"}`: the system's source it is of and the content that had, the
+matrix or time history the map read, the map, the route that reached each band, and the
+`weight`, `uncertainty_db` and `unit` the system's event gave the record
+when it was taken. All three are absent from any other environment.
+
+An environment of one axis of a component's interface rests on the
+component's environment in the same way, and its `rests_on` also has
+`axis`: `{"axis", "way", "cross_axis", "chosen"}`. `axis` is `X`, `Y` or
+`Z`; `way` is `reference_point`, `envelope`, `average` or `zone`;
+`cross_axis` is `limited` or `free`; and `chosen` says who chose the last
+two. Where the component's environment has a time history or tones, `axis`
+also has `history_way`, the way those are taken (`reference_point`, `point`
+or `every_point`), and `point`, the interface point named for `point` and
+empty for the others, with who chose each in `chosen`. Both are absent
+where there are only spectra. The `original` and `mapped` of its events and sources name the
+component's event and sources, and `mapped` also has `of`, the system's
+source that record was mapped from, where there is one.
+
 An object's SHA-256, here and in `derivation/`, is that of everything
 saving it writes, in a fixed order, its name left out: the digest a test
 setup's `origin` keeps.
@@ -896,7 +924,24 @@ the environment held it when issued), `revision` (null until issued),
 `supersedes`, `specification`, `issued`, `created`, `software`, `steps`
 and `acceptances`. `issued` has `by` and `at`, who issued it and when, and
 `at_station`, the name the person at the station gave, only where that is
-another than `by`. `supersedes` is `{"specification", "revision",
+another than `by`. It has `assumptions` only where a finding has a sentence for
+the specification sheet: a list, each with `sheet` (the sentence),
+`known_difference`, `kind`, `severity`, `finding`, `steps`, `derivation` (the
+one it is of, "" for this record), `records` and `accepted` (null, or `by`,
+`at` and `text`), and `added` (`by` and `at`) for a line somebody added. Those
+lines are in the record as `sheet_lines`, only where there are any, each
+`{"text", "known_difference", "by", "at"}` with `carried_from` for one of an
+earlier revision; one taken back is in `history` as its `line`. `issued` has
+`system_data` only for a specification that rests on a map to a component: a
+list, each with `derivation` ("" for this record), the system's `environment`
+and `event`, the `component`, `records` (each field record with `name`,
+`sha256`, `label`, what `stood` in the component's place and `through`, the
+objects made of it on the way, with their hashes), `maps` (each with
+its `gauges`, `channels`, `routes`, what it was `made_from`, `modes`, `checks`,
+`basis`, `not_checked` and `shares`, in Hz and dB) and `allowances`, and, for a test along
+one axis, `axis` (which it is, each way it was `taken`, `cross_axis`, the
+environments `beside` it, what is `known` from simulation and what its response
+was `compared` with). `supersedes` is `{"specification", "revision",
 "sha256"}` of the record a revision was started from, and, where that
 record was not as issued, also `intact` (false), `found` (its hash as it
 was) and `revised_by`. Each step is `{"stage", "operation",
@@ -1060,6 +1105,89 @@ nothing is asked for), `revisions` (the hashes it was built from) and
 power law. `chosen` is every change made to the series, oldest first, each
 `operation`, `test` ('' for the series), `at` and `chosen`, `{name: who chose
 it}` as a derivation's step says it.
+
+## `component/`, `region/`
+
+    component/  dsets: held  UTF-8 string, JSON
+    region/     dsets: held  UTF-8 string, JSON
+
+A component, `{"format": "hertzforge-component/1", "title", "notes",
+"interface", "reference", "responses", "mass_kg", "stood"}`, is what a
+specification is written for. `interface` holds the points it is mounted at and
+`responses` those its own response is read at, each with a `label` and either
+`geometry` and `node`, or `xyz` in meters. `reference` is the point its motions are referred
+to, `[x, y, z]`, or null where nobody typed one: it is then the center of the
+interface points. `mass_kg` is null where the mass is not known. `stood` says
+what stood in its place when each data set was taken: `environment`, `event` and
+`source` name the data set, `sha256` is the content the environment held it by
+('' where that was not at hand), `stood` is `component`, `same_design`,
+`mass_simulator` or `nothing`, and `chosen` is who said so (`by`, `name`,
+`approved_by`, `at`). An entry of a mass simulator can hold `mass_kg`, its mass
+in kilograms, where that is known. A data set with no entry is not stated, and no reader
+fills it in.
+
+A region, `{"format": "hertzforge-region/1", "channels", "notes"}`, is a named
+set of channels, each as a matrix names it ("12X+").
+
+A member this version does not know is refused by its name in either. `brought`
+is as in `test_series/`.
+
+## `component_map/`
+
+    component_map/  dsets: held      UTF-8 string, JSON
+                           matrix_0  float64 or complex128, one for each band that has one
+                           matrix_1  ...
+                           lines_0, directions_0, at_gauges_0
+                                     what a band with a matrix to a line holds beside it
+
+How a component's motions are reached from the gauges of a region:
+`{"format": "hertzforge-component-map/1", "notes", "made_from", "kind",
+"reference_point", "inputs", "targets", "left_out", "elastic", "bands",
+"checks", "chosen", "made_with"}`. `made_from` names each object read, with `as`
+(`component`, `region`, `geometry`, `shapes`, `check` for the matrix a modal
+band was checked with, `frfs`, `lab` for a lab test's matrix, or `record` for a field matrix its split was suggested by), `name` and `sha256`. `inputs` are the channels read, in
+the order of a matrix's columns, and `targets` what is given, in the order of
+its rows: where `kind` is `interface`, motions of
+`X`, `Y`, `Z`, `RX`, `RY` and `RZ` about `reference_point` (meters), and where
+it is `points`, channels. `left_out` says why each other target is not given.
+`elastic` is the first elastic mode, `hz` and `source` (`measured`,
+`test` for a test's shapes, `estimate` or `model`), or null where it is not known.
+
+A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
+(`direct`, `rigid`, `modal`, `measured`, `predicted`, `lab`, `nearest`, `zone` or `stated`), `matrix`, the name of its dataset, with
+`matrix_sha256`, the `conditions` measured when it was made, and `chosen`, who
+chose the route (`{"by": "default"}` for a band the package suggested, whose
+`why` says the reason; `why` is empty or absent otherwise). `made_with`, of a map
+and of each check, holds the params it was made with, from which it is made again
+when what it was made from changes; it is absent where nothing says. A matrix is targets by inputs, or lines by targets by inputs,
+in SI: accelerations in, m/s^2 or rad/s^2 out. Its hash is of the text of its
+shape followed by its values, little-endian in row order. In a `zone` band a
+row of an acceleration is not zero at each input whose highest density is the
+target's, and the band has no cross terms. A stated band has no
+matrix: `stated` holds each `level` with its `unit`, or `factor` on the density
+of an input `channel`, and `basis` is why, in the person's words. A `measured` or `predicted` band is by FRFs, a lab test's or a
+model's. Its matrix is one to a line, and `beside` names its other datasets,
+each `{"array", "sha256"}`: `lines`, the frequencies in Hz, and `directions`,
+lines by inputs by forces, the motions its forces can make at the inputs as
+orthonormal columns, zero for one that was dropped. Between two lines the real
+and imaginary parts go along a straight line. Its `conditions` hold what the
+FRFs were `read` from, the `gauges` and `forces`, the `inverse` with its
+`amount`, and the `condition` and `rank` of each octave. With `from` as
+`responses` it was estimated from a run's matrix, no force is named, and there is
+a direction for each gauge. A `lab` band holds a
+lab test's own matrix, lines by targets by targets, (m/s^2)^2/Hz or its like, with
+its `lines` and, in `at_gauges`, the lab test's matrix at the inputs, by which it
+is scaled to a field record. The `conditions` of a modal band say whose shapes it was made with in
+`shapes_from` (`model`, `test`, or empty where nothing says), and how it was
+checked in `left_out_check`. Each of `checks` holds the map against a lab test:
+`{"with", "fitted_on", "allowed_db", "status", "verdict", "rests_on",
+"own_data", "chosen_on_it", "points", "bands", "levels", "rigid", "chosen", "made_with"}`.
+`with` and `fitted_on` (null where it was not said) are a `name` and `sha256`,
+`status` is `passed`, `failed`, `in part` or `not judged`, `points` are the
+targets compared, and a band has its `low`, `high` and `route`, whether it
+`holds`, its `worst_db` at `worst_point`, and the errors of each point.
+A member this version does not know is refused by
+its name. `brought` is as in `test_series/`.
 
 ## Run Folders and Their Conversion
 

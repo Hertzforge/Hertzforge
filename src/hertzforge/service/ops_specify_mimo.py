@@ -7,7 +7,7 @@ module reads the project's objects into it, records each step (`ops_environment.
 what it reports into findings (`core.specify_findings`) in the step's quality, and marks the
 results: simulated when any source is, and a model's prediction where one was used.
 
-A choice that goes past a rule (a level over the 3 dB cap, a motion the sensors resolve poorly, a
+A choice that goes past a rule (a level over the annex's 3 dB cap, a motion the sensors resolve poorly, a
 band checked in part, cross terms that are only approximate) is made by a param, and allowed only
 when a person has accepted it by name in the derivation (`_accepted`)."""
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, NamedTuple
@@ -25,7 +26,10 @@ from hertzforge.core import field_to_lab as ftl
 from hertzforge.core import fingerprint
 from hertzforge.core import reference_matrix as rm
 from hertzforge.core import table_coordinates as tc
+from hertzforge.core.acts import PERSON
 from hertzforge.core.compliance import rms
+from hertzforge.core.component_map import REACHED_WORDS, ComponentMap
+from hertzforge.core.component_reference import coherence
 from hertzforge.core.data import parse_dof
 from hertzforge.core.decibels import db_ratio
 from hertzforge.core.derivation import (
@@ -40,9 +44,13 @@ from hertzforge.core.environment import (
     EXPANDED,
     INHERITED,
     PREDICTED,
+    REACHED,
+    ROUTE_MARKS,
     content_hash,
+    how_mapped,
+    mapped_is,
     marks_of,
-    rests_on_expansion,
+    routes_said,
     stated_label,
 )
 from hertzforge.core.event_lineage import current_matrices, events_of, field_events_of
@@ -75,7 +83,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param, Resolved
 from .made_names import after, of_several
 from .op_progress import hook, ticker
-from .ops_environment import INSIDE, ORIGIN, step_of
+from .ops_environment import INSIDE, ORIGIN, choice_of, step_of
 from .ops_specify import listed_sources, unlisted
 from .ops_specify_random import stated_for_many
 from .parsing import parse_numbers
@@ -159,7 +167,13 @@ SERVICE = Param('service_seconds', 'Time in service (0: what the environment rec
 TEST = Param('test_seconds', 'Time on test', 'number', unit='s', min=0.0, required_when=(
     'the annex\'s method is used: there is no default, and 0 is refused'))
 MARGIN = Param('margin_db', 'Margin', 'number', unit='dB', min=0.0, max=30.0, step=0.5)
-LIFT = Param('lift_cap', 'Go past the 3 dB cap, as accepted', 'boolean', default=False)
+#: the annex's cap, on its time-weighted average alone
+LIFT = Param('lift_cap', 'Go past the 3 dB cap, as accepted', 'boolean', default=False,
+             shown_with=('combine_by', '', 'annex'))
+#: the sum's own, a figure and not a default: a step without it was held at 3 dB (`_hold_rule`)
+HOLD = Param('hold_db', 'Hold at this many dB above the highest measured level (blank: not held; the '
+             'annex\'s own cap: 3)', 'number', default=None, unit='dB', min=0.0, step=0.5,
+             shown_with=('combine_by', 'damage_weighted'))
 #: nothing is preselected: the choice changes the level, and it is only asked where there are events
 #: to combine
 COMBINE_BY = Param('combine_by', 'Records combined by', 'enum', default='', options=(
@@ -285,7 +299,8 @@ def _with_events(project: Any, params: Resolved) -> tuple[Resolved, list[str]]:
             raise refused(f'{event} has no current matrix to combine: reduce its records to '
                           'cross-spectral matrices, and map them to the control points, first')
         for name in held:
-            points.setdefault(tuple(sorted(set(project[name].response_dof))), []).append(name)
+            at = tuple(sorted(set(_in_region(project, params, name)[0].response_dof)))
+            points.setdefault(at, []).append(name)
         names += held
         said.append(f'{event}: {", ".join(held)}')
         said += [f'{name} was named and is left out: {event} went on from it to {", ".join(held)}'
@@ -358,11 +373,35 @@ def _one_each(text: str, count: int, what: str) -> list[float] | None:
     return held or None
 
 
+#: the quantity of a source that is a point's own motions, its rotations with them: g, and g/m
+MOTIONS_OF_A_POINT = 'interface motions'
+
+
+def of_motions(data: Any) -> bool:
+    """Whether a matrix is of the motions of a point, as a map to a component's interface gives them,
+    and not of channels."""
+    dofs = {str(each) for each in getattr(data, 'response_dof', ())}
+    return bool(dofs) and dofs <= {f'{motion}+' for motion in tc.MOTIONS}
+
+
 def _square(data: Any, name: str, quantity: str) -> tuple[list[str], np.ndarray, list[str]]:
     """(DOFs, matrix in `UNITS`, notes) of an object's records of one quantity, lines x n x n as
-    conj(X_a)·X_b, each pair or its mirror there."""
+    conj(X_a)·X_b, each pair or its mirror there. `MOTIONS_OF_A_POINT` reads the translations and the
+    rotations, these in g/m: what a sensor a meter from the point would read."""
     from hertzforge.core.matrix_checks import _completed, spectral_matrix
 
+    if quantity == MOTIONS_OF_A_POINT:
+        channels, matrix, filled = spectral_matrix(data)
+        strange = [dof for dof, held in channels if held != (
+            'angular_acceleration' if _is_rotation(dof) else 'acceleration')]
+        if strange:
+            raise ValueError(f'{name} holds {", ".join(strange)} in another quantity than an '
+                             'acceleration; declare its units')
+        dofs = [dof.removesuffix('+') for dof, _quantity in channels]
+        matrix, notes = _completed(matrix, filled, dofs)
+        # one meter times rad/s² is m/s², so both are divided alike
+        return dofs, matrix / si_factor(UNITS['acceleration']) ** 2, [
+            f'{name}: {note}' for note in notes]
     channels, matrix, filled = spectral_matrix(data, quantity=quantity)
     apart = sorted({dof for dof, held in spectral_matrix(data)[0] if held != quantity}
                    if channels else ())
@@ -376,8 +415,37 @@ def _square(data: Any, name: str, quantity: str) -> tuple[list[str], np.ndarray,
         raise ValueError(f'{name}: {error}') from None
     if apart:
         notes = [*notes, (f'only its {quantity} is read, and not what it holds at '
-                          f'{", ".join(apart)}')]
+                          f'{", ".join(apart)}' + (
+                              '. Reference in Table Coordinates takes a point\'s rotations with '
+                              'its translations' if of_motions(data) else ''))]
     return dofs, matrix / si_factor(UNITS[quantity]) ** 2, [f'{name}: {note}' for note in notes]
+
+
+def _in_region(project: Any, params: Mapping[str, Any], name: str) -> tuple[Any, list[str]]:
+    """(a source as an operation reads it, what is said of that): the object itself where no
+    region is named, as in every step recorded before there was one, else a copy with the region's
+    channels alone (`core.component.Region.narrow`)."""
+    region = params.get('region') or ''
+    if not region:
+        return project[name], []
+    with core_refusals():
+        data, found = project[region].narrow(project[name], name)
+    only = f'{name}: only the channels of the region {region} are read, {first_few(found.kept)}'
+    return data, [only, *([f'{found.said} {region}'] if found.said else ())]
+
+
+def _region_read(params: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The region among what a step reads; nothing where none is named."""
+    return {'region': [params['region']]} if params.get('region') else {}
+
+
+def _said_region(params: Resolved) -> Resolved:
+    """The params without a blank region: a step that reads every channel is recorded as it was
+    before there were regions."""
+    if params.get('region'):
+        return params
+    return Resolved({key: value for key, value in params.items() if key != 'region'},
+                    params.given - {'region'})
 
 
 def _adders(params: Mapping[str, Any], count: int) -> list[float]:
@@ -621,15 +689,17 @@ def _method_of(params: Mapping[str, Any]) -> str:
 
 
 def _room(project: Any, names: Sequence[str], doing: str, copies: tuple[float, float],
-          channels: int = 0) -> None:
+          channels: int = 0, region: str = '') -> None:
     """Refuse, before anything is allocated, what would take more memory than one step may.
     `copies` is how many matrices of the largest source's size are held at the peak: so many
     whatever is read, and so many for each source (measured at 32 channels by 3,200 lines, with 2
-    to 8 sources), to which the 2.5 the project itself holds of each are added. `channels` is the size of what is made, where that may be the larger."""
+    to 8 sources), to which the 2.5 the project itself holds of each are added. `channels` is the size of what is made, where that may be the larger, and `region` the
+    one whose channels alone are read."""
     from hertzforge.core.data import DataArray
     from hertzforge.core.memory import refuse_over
 
-    sizes = [(len(set(data.response_dof)), len(data.abscissa)) for data in
+    sizes = [(len(project[region].select(data).kept if region else set(data.response_dof)),
+              len(data.abscissa)) for data in
              (project[name] for name in names) if isinstance(data, DataArray)]
     if not sizes:
         return
@@ -646,7 +716,7 @@ def _records(project: Any, params: Mapping[str, Any]
              ) -> tuple[list[rm.RecordMatrix], list[str]]:
     """Each matrix named as a `RecordMatrix`, and what was done to read them."""
     names = _sources(project, params)
-    _room(project, names, 'Deriving from', (6.0, 6.7))
+    _room(project, names, 'Deriving from', (6.0, 6.7), region=params.get('region') or '')
     weights = _one_each(params['weights'], len(names), 'weights') or [1.0] * len(names)
     given = _one_each(params['averages'], len(names), 'averages')
     adders = _adders(params, len(names))
@@ -656,13 +726,13 @@ def _records(project: Any, params: Mapping[str, Any]
     full, _found = band_ends.shared(project, names)
     known = _events_known(project, params.get('derivation') or '', names)[0]
     for k, name in enumerate(names):
-        data = project[name]
+        data, narrowed = _in_region(project, params, name)
         dofs, matrix, said = _square(data, name, params['quantity'])
         lines, matrix = _filled(np.asarray(data.abscissa, dtype=float), matrix, full)
-        if len(dofs) < 2:
+        if len(dofs) < 2 and params['quantity'] != MOTIONS_OF_A_POINT:
             raise ValueError(f'{name} holds one channel, and a reference matrix is of several; '
                              'Derive Specification takes one')
-        notes += said
+        notes += [*narrowed, *said]
         if given is not None:
             averages = given[k]
         else:
@@ -674,8 +744,8 @@ def _records(project: Any, params: Mapping[str, Any]
         # every term alike, so the coherence and the phase are as measured
         matrix = matrix * db_ratio(adders[k], what='an uncertainty')
         out.append(rm.RecordMatrix(lines, matrix, tuple(dofs), averages, weights[k],
-                                   UNITS[params['quantity']], name, data.source,
-                                   *events[k], known_event=' and '.join(known[name])))
+                                   UNITS.get(params['quantity'], UNITS['acceleration']), name,
+                                   data.source, *events[k], known_event=' and '.join(known[name])))
     return out, notes
 
 
@@ -855,13 +925,78 @@ def _of_core(found: Mapping[str, Any], record: str, details: Mapping[str, Any] |
         bands=tuple((float(a), float(b)) for a, b in where.get('bands') or ()),
         measured=measured, limit=None if measured is None else limit, measure=measure, unit=unit,
         effect=found['effect'][0].upper() + found['effect'][1:] + '.',
-        details={'where': where, 'size': size, **({'pairs': size['pairs']} if pairs else {}),
-                 **(details or {})}, facts=facts, **said)
+        details={'where': where, 'size': size,
+                 **({'sheet': found['sheet']} if 'sheet' in found else {}),
+                 **({'pairs': size['pairs']} if pairs else {}), **(details or {})}, facts=facts, **said)
 
 
-def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[SpecifyFinding]:
+def _entered_by(params: Resolved) -> str:
+    """Who entered the hold of a damage-weighted sum, as its sentence has it."""
+    chosen = choice_of(params, 'hold_db')
+    if chosen['by'] == 'default':
+        return 'as every such sum was when the step was first made, and entered by nobody'
+    name = str(chosen.get('name') or '').strip()
+    if chosen['by'] == 'agent':
+        return f'entered by the agent {name}'.rstrip()
+    return f'entered by {name or PERSON}'
+
+
+def _sum_against_highest(ref: rm.ReferenceMatrix, record: str, entered: str) -> list[SpecifyFinding]:
+    """How a damage-weighted sum stands against the highest measured level, for the specification's
+    sheet: not held, with how far each channel is over it and what the sum over-tests by; or held at
+    a figure, with who entered that, what it took and what it can cost. A caution, which stops
+    nothing. None for a sum a person let past the cap when every one was held at it, which
+    `cap_lifted` says."""
+    if ref.method != 'damage_weighted' or not ref.levels or ref.settings.get('accept_above_cap'):
+        return []
+    hold, rows = rm.hold_of(ref.settings), ref.levels
+    stands = few_said([f'{row["channel"]} stands {rm.above_highest(row)}' for row in rows], NAMED, '; ')
+    channels = [{'channel': row['channel'], 'over_db': row['over_highest_db'],
+                 'worst_line_db': row['worst_line_over_highest_db'],
+                 'worst_line_hz': row['worst_line_over_highest_hz'],
+                 'asked_db': row['compression_db'] + row['margin_db'],
+                 'delivered_db': row['overall_change_db'], 'lines': row['lines_held_by_cap'],
+                 'overall': row['held_by_overall_cap']} for row in rows]
+    facts = {'channels': [row['channel'] for row in rows], 'hold_db': hold,
+             'over_db': [row['over_highest_db'] for row in rows],
+             'lines_db': [row['worst_line_over_highest_db'] for row in rows]}
+    if hold is None:
+        events = rm.events_of(ref.records)
+        said = f'The damage-weighted sum is not held above the highest measured level: {stands}. ' + (
+            f'It is a sum of {events} events, and is expected to over-test. Its excess '
+            f'{rm.OVER_TEST}.' if events > 1 else
+            'It is of one event, so nothing is added to it by summing.')
+        return [_finding(
+            'sum_not_held', record, channel_name=first_few(facts['channels']), facts=facts,
+            measured=max(facts['over_db']), unit='dB',
+            measure='above the highest measured, over the band', effect=said,
+            details={'channels': channels, 'events': events, 'sheet': said})]
+    held = [row for row in rows if row['held_by_overall_cap'] or row['lines_held_by_cap']]
+    at = f'at {hold:g} dB above the highest measured level, {entered}'
+    if not held:
+        said = f'The damage-weighted sum was to be held {at}. No channel reached that, so nothing was taken off.'
+        return [_finding('sum_held', record, channel_name='', severity='note', facts=facts,
+                         effect=said, details={'channels': channels, 'sheet': said})]
+    short = []
+    for row in held:
+        over = row['damage_weighted_over_equivalent_db']
+        short.append(f'{row["channel"]}: {row["compression_db"] + row["margin_db"]:.2f} dB over the '
+                     f'average is asked for over the band, and {row["overall_change_db"]:.2f} dB is '
+                     f'delivered, {abs(over):.2f} dB {"under" if over < 0 else "over"} the '
+                     'damage-equivalent level')
+    said = (f'The damage-weighted sum is held {at}, over the band and at each line. '
+            f'{few_said(short, NAMED, "; ")}. {rm.hold_takes(hold).strip()}')
+    return [_finding(
+        'sum_held', record, channel_name=first_few([row['channel'] for row in held]), facts=facts,
+        measured=max(row['compression_db'] + row['margin_db'] for row in held), unit='dB',
+        measure='asked for over the average', effect=said, details={'channels': channels, 'sheet': said})]
+
+
+def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '', entered: str = ''
+                  ) -> list[SpecifyFinding]:
     """Every repair, the pairs set to zero, the caps and the core's findings of a reference, `fill`
-    the way its cross terms were filled when only its levels were known. `record` names every
+    the way its cross terms were filled when only its levels were known, `entered` who entered the
+    hold of a damage-weighted sum (`_entered_by`). `record` names every
     record it was made of, so that a finding of the whole is not read as one of its first. What
     one rule did to many channels or pairs is one finding that names them, with each in its
     details."""
@@ -901,30 +1036,27 @@ def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[
                                 'outside_bands': each.outside_bands}
                                for pair, each in zip(pairs, ref.zeroed, strict=True)]}))
     reason = ref.settings.get('accept_above_cap')
-    held = [row for row in ref.levels
-            if row.get('held_by_overall_cap') or row.get('lines_held_by_cap')]
+    out += _sum_against_highest(ref, record, entered)
+    held = [row for row in ref.levels if ref.method == 'annex'
+            and (row['held_by_overall_cap'] or row['lines_held_by_cap'])]
     if held:
         asked = [row['compression_db'] + row['margin_db'] for row in held]
-        of = 'compression' if ref.method == 'annex' else 'sum'
         said = []
         for row, by in zip(held, asked, strict=True):
-            over = row['annex_over_equivalent_db' if ref.method == 'annex'
-                       else 'damage_weighted_over_equivalent_db']
+            over = row['annex_over_equivalent_db']
             said.append(f'{row["channel"]}: {by:.2f} dB over the average is asked for over the '
                         f'band, and {row["overall_change_db"]:.2f} dB is delivered, '
                         f'{abs(over):.2f} dB {"under" if over < 0 else "over"} the '
                         'damage-equivalent level')
         out.append(_finding(
             'cap_held', record, channel_name=first_few([row['channel'] for row in held]),
-            facts={'channels': [row['channel'] for row in held], 'rule': of, 'levels': [
-                [by, row['overall_change_db'],
-                 row['annex_over_equivalent_db' if ref.method == 'annex' else
-                     'damage_weighted_over_equivalent_db']]
+            facts={'channels': [row['channel'] for row in held], 'rule': 'compression', 'levels': [
+                [by, row['overall_change_db'], row['annex_over_equivalent_db']]
                 for row, by in zip(held, asked, strict=True)]},
             measured=max(asked), unit='dB', measure='asked for over the average',
             effect=f'{"Its level is" if len(held) == 1 else "Their levels are"} held to '
                    f'{rm.CAP_DB:g} dB above the highest measured, over the band or at some of its '
-                   f'lines, and so carry less than the {of} and margin asked for. '
+                   'lines, and so carry less than the compression and margin asked for. '
                    f'{few_said(said, NAMED, "; ")}.',
             details={'channels': [{'channel': row['channel'], 'asked_db': by,
                                    'delivered_db': row['overall_change_db'],
@@ -949,13 +1081,26 @@ def _of_reference(ref: rm.ReferenceMatrix, record: str, fill: str = '') -> list[
 
 
 def _not_said(notes: Sequence[str], findings: Sequence[SpecifyFinding]) -> list[str]:
-    """The notes but for those a finding says already: what the cap did to each channel is one
-    finding that lists them, and the core notes it a channel at a time."""
-    if not any(each.kind in ('cap_held', 'cap_lifted') for each in findings):
+    """The notes but for those a finding says already: how each channel stands against its highest
+    measured level is one finding that lists them, and the core notes it a channel at a time."""
+    if not any(each.kind in ('cap_held', 'cap_lifted', 'sum_held', 'sum_not_held') for each in findings):
         return list(notes)
-    by_channel = (f'was held to {rm.CAP_DB:g} dB above its highest measured level',
-                  f'stands more than {rm.CAP_DB:g} dB above its highest measured level')
-    return [note for note in notes if not any(words in note for words in by_channel)]
+    return [note for note in notes if not _BY_CHANNEL.search(note)]
+
+
+#: a note of one channel against its highest measured level; that a limited motion's ceiling is not
+#: held no finding says
+_BY_CHANNEL = re.compile(r'was held to [\d.e+-]+ dB above its highest measured level'
+                         r'|^(?!ceiling: ).*stands .* its highest measured level')
+
+
+def _before_mapping(project: Any, name: str, effect: str) -> SpecifyFinding:
+    """That a reference was derived before its mapping, with Map to Component on offer where the
+    project has a map to use it with."""
+    has = any(isinstance(each, ComponentMap) for each in project.values())
+    actions = tuple(each for each in KINDS['derived_before_mapping'][2]
+                    if has or each != 'map_to_component_first')
+    return _finding('derived_before_mapping', name, actions=actions, effect=effect)
 
 
 def _quality(step: Any, findings: Sequence[SpecifyFinding], notes: Sequence[str], first: str,
@@ -1026,32 +1171,52 @@ def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMa
         _finding('averages_inherited', r.label, measured=r.averages, unit='averages',
                  effect='It takes its count of averages from the field matrix it was predicted '
                         'from, through a mapping. A pair is held to the noise of that many '
-                        'averages, which is the field\'s scatter and not the model\'s error.')
+                        'averages, which is the field\'s scatter and not the mapping\'s error.')
         for r in records if marks_of(project[r.label])['predicted']]
     return counted + [_finding('rests_on_mapping', name,
-                     effect='It was mapped through mode shapes, so the reference is a model\'s '
-                            f'prediction too, and no better than that mapping\'s check: {said}.')
+                     effect=f'It was {(how := _mapping_said(project[name]))}, so the reference, like it, is '
+                            f'{mapped_is(how)}, and no better than that mapping\'s check: '
+                            f'{said}.')
             for name, said in _checks_of(project, names).items()]
 
 
+def _ends(ref: rm.ReferenceMatrix) -> tuple[float, float]:
+    return float(ref.frequencies[0]), float(ref.frequencies[-1])
+
+
+def _mapping_said(obj: Any) -> str:
+    """How an object was mapped: through mode shapes, or by the routes of a map to a component."""
+    how = how_mapped(obj)
+    return how if how.startswith(ROUTE_MARKS) else 'mapped through mode shapes'
+
+
 def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
-    """The row that says a result is a model's prediction, for one that is."""
-    if not marks_of(*(project[name] for name in names))['predicted']:
+    """The row that says a result is a model's prediction, or of mapped records, for one that is."""
+    held = [project[name] for name in names if marks_of(project[name])['predicted']]
+    if not held:
         return []
-    return [v.row('Rests on', 'a model\'s prediction, not a measurement', None, 'warn')]
+    said = list(dict.fromkeys(mapped_is(how_mapped(each)) for each in held))
+    return [v.row('Rests on', 'a model\'s prediction, not a measurement'
+                  if 'a model\'s prediction' in said else
+                  f'{count_of(len(held), "record")} mapped to the component, not measured there',
+                  None, 'warn')]
 
 
 def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False,
-            check: str = '') -> Any:
+            check: str = '', reached: str = '') -> Any:
     """`obj` with the marks its sources' comments give, said on a record each: an inherited
     table's values, or a model's prediction (`core.environment.marks_of`). With the prediction
-    goes how its mapping's check came out: `check`, or what its sources say of theirs."""
+    goes how its mapping's check came out: `check`, or what its sources say of theirs. `reached` is
+    the words of a map to a component (`core.component_map.ComponentMap.reached`)."""
     check = check or '; '.join(f'{name}: {said}' for name, said
                                in _checks_of(project, names).items())
     marks = marks_of(*(project[name] for name in names))
-    mapped = predicted or any(rests_on_expansion(project[name]) for name in names)
-    said = [mark for mark, on in ((f'{PREDICTED}: {EXPANDED}mode shapes' if mapped else PREDICTED,
-                                   predicted or marks['predicted']),
+    # by the routes of a map to a component where `reached` or a source says so
+    how = ', '.join(dict.fromkeys(filter(None, (
+        reached or (f'{EXPANDED}mode shapes' if predicted else ''),
+        how_mapped(*(project[name] for name in names))))))
+    said = [mark for mark, on in ((f'{PREDICTED}: {how}' if how else PREDICTED,
+                                   bool(how) or marks['predicted']),
                                   (INHERITED, marks['inherited'])) if on]
     comment = [str(each) for each in obj.comment]
     for k, mark in enumerate(said):
@@ -1123,7 +1288,9 @@ def _said(findings: Sequence[SpecifyFinding], notes: Sequence[str]) -> list[dict
         out.append(v.table('Findings', ('Finding', 'On', 'What It Does', 'By Default',
                                         'Needs a Person'), [
             [each.title, ', '.join(x for x in (each.record_name, each.channel_name) if x),
-             each.effect, ACTIONS[each.default_action], 'Yes' if each.person_only else 'No']
+             each.effect, ACTIONS[each.default_action],
+             # one that only a person may act on, and that holds nothing up, needs none
+             'Yes' if each.person_only and each.severity == 'blocks' else 'No']
             for each in findings]))
     if notes:
         out.append(v.reading('Notes', v.notes(dict.fromkeys(notes), 'info')))
@@ -1176,10 +1343,26 @@ def _apart(ref: rm.ReferenceMatrix) -> dict[str, Any]:
             'over_the_damage_equivalent_level': over} if held else {}
 
 
+def _alike(ref: rm.ReferenceMatrix) -> dict[str, Any]:
+    """The same of the sum were it held as the annex's level is, which Suggest reads of a step
+    (`_combination_for`): whether the sum itself is any higher, whatever the cap took off the
+    average. Empty for any method but the annex's."""
+    held = {row['channel']: _rounded(row['sum_held_alike_over_annex_db'])
+            for row in ref.levels if 'sum_held_alike_over_annex_db' in row}
+    return {'sum_held_alike_over_annex_db': held} if held else {}
+
+
+def _held_words(ref: rm.ReferenceMatrix) -> str:
+    """What held a level below what was asked for, in words: the annex's cap, or a sum's hold."""
+    if ref.method != 'damage_weighted':
+        return f'the {rm.CAP_DB:g} dB cap'
+    return f'the hold at {rm.hold_of(ref.settings) or 0.0:g} dB above the highest measured level'
+
+
 def _sum_excess(ref: rm.ReferenceMatrix, events: Sequence[Any]) -> dict[str, Any]:
     """What the damage-weighted sum of several events costs, as a step's quality holds it and the
     sheet prints it: the largest excess over the level that does the events' damage of any control,
-    as it is delivered after the cap and less the margin asked for, and with that margin. Empty for any other method, and for one event, which is not summed with another."""
+    as it is delivered, after any hold and less the margin asked for, and with that margin. Empty for any other method, and for one event, which is not summed with another."""
     if ref.method != 'damage_weighted' or len(events) < 2:
         return {}
     over = {row['channel']: rm.excess_in_damage(row) for row in ref.levels
@@ -1200,9 +1383,10 @@ def _sum_excess(ref: rm.ReferenceMatrix, events: Sequence[Any]) -> dict[str, Any
         f'damage at {channel}'
         + (f', the most of {count_of(len(over), "control")}' if len(over) > 1 else '')
         + ', over the band'
-        + (f', after the {rm.CAP_DB:g} dB cap' if capped else '')
+        + (f', after {_held_words(ref)}' if capped else '')
         + (f' and less the {margin:g} dB margin asked for: {abs(whole):.2f} dB '
-           f'{"under" if whole < 0 else "over"} it with that margin' if margin else '')}}
+           f'{"under" if whole < 0 else "over"} it with that margin' if margin else '')
+        + f'. It is {rm.EXCESS_IS}'}}
 
 
 def _excess_rows(held: Mapping[str, Any]) -> list[dict]:
@@ -1319,7 +1503,7 @@ def margin_delivered(ref: rm.ReferenceMatrix, asked: float | None) -> dict[str, 
     """The margin asked for and what each channel was given of it, over the band: over the
     damage-equivalent level where the records say what that is, else over the level with its
     compression and no margin. `least_db` and `least_at` are the least of any channel, `over` what
-    it is over, `held_by_cap` the channels the cap held, and `words` a sentence. Empty for a method
+    it is over, `held_by_cap` the channels the annex's cap or a sum's hold held, and `words` a sentence. Empty for a method
     with no margin."""
     rows = [row for row in ref.levels if 'overall_change_db' in row and 'margin_db' in row]
     if asked is None or not rows:
@@ -1337,7 +1521,7 @@ def margin_delivered(ref: rm.ReferenceMatrix, asked: float | None) -> dict[str, 
     apart = abs(given[least] - asked) > 0.005
     words = f'{asked:g} dB asked' + (
         f', {given[least]:.2f} dB delivered over {over} at {least}, the least of any channel'
-        + (f': the {rm.CAP_DB:g} dB cap held {first_few(held)}' if held else '')
+        + (f': {_held_words(ref)} held {first_few(held)}' if held else '')
         if apart else ' and delivered')
     return {'margin': {'asked_db': float(asked), 'delivered_db': given, 'least_db': given[least],
                        'least_at': least, 'over': over, 'held_by_cap': held, 'words': words}}
@@ -1368,7 +1552,8 @@ def _cross_rules(params: Mapping[str, Any]) -> dict[str, Any]:
 
 def _annex_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
     """The annex method's settings, its compression within the factor of 4 on the density that
-    holds on every path, and its cap lifted only as accepted."""
+    holds on every path, and its cap lifted only as accepted; or those of the damage-weighted sum,
+    which takes the same and a hold of its own (`_hold_rule`)."""
     for key, what in (('exponent', 'a fatigue exponent'), ('test_seconds', 'a time on test')):
         if not params[key] > 0:
             raise Needs(f'the annex\'s method needs {what} above zero; there is no default',
@@ -1382,13 +1567,34 @@ def _annex_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -
         least = params['service_seconds'] / CAP['asd'] ** (params['exponent'] / 2.0)
         raise ValueError(f'the compression raises the density {factor:.3g} times, and no more '
                          f'than {CAP["asd"]:g} is taken; test for at least {lasting(least)}')
-    reason = ''
-    if params['lift_cap']:
-        held = _accepted(project, params, cap_acceptance(names), reason=True)
-        reason = f'{held["text"].strip()} ({held["by"]})'
     return {'exponent': params['exponent'], 'service_seconds': params['service_seconds'],
             'test_seconds': params['test_seconds'], 'margin_db': params['margin_db'],
-            'accept_above_cap': reason}
+            **(_hold_rule(project, params, names) if _method_of(params) == 'damage_weighted' else
+               {'accept_above_cap': _past_the_cap(project, params, names)})}
+
+
+def _past_the_cap(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> str:
+    """Why a level may go past the 3 dB cap, as a person accepted it; '' where it may not."""
+    if not params['lift_cap']:
+        return ''
+    held = _accepted(project, params, cap_acceptance(names), reason=True)
+    return f'{held["text"].strip()} ({held["by"]})'
+
+
+def _hold_rule(project: Any, params: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
+    """What a damage-weighted sum is held at: the figure entered, and nothing where it is blank.
+
+    A step recorded before the hold was a figure has no `hold_db`. A replay fills a param its step
+    does not have with the form's default, which is not what the step did, so the record itself is
+    asked: such a sum was held at the annex's 3 dB, unless a person had accepted going past it, and
+    is made again so."""
+    replayed = being_replayed()
+    recorded = params if replayed is None else replayed.record.steps[replayed.step]['params']
+    if 'hold_db' in recorded:
+        return {'hold_db': params['hold_db']}
+    if recorded.get('lift_cap'):
+        return {'accept_above_cap': _past_the_cap(project, params, names)}
+    return {'hold_db': rm.hold_of(recorded)}
 
 
 def _limit_rule(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -1427,7 +1633,7 @@ def _preset_of(params: Mapping[str, Any], method: str) -> list[tuple[str, str, d
             'repair': 'reduced', 'cap_db': rm.CAP_DB})
     elif method == 'damage_weighted':
         published = ('Damage-Weighted Sum of the Records', TIME_FACTOR, {
-            'combine_by': method, 'cap_db': rm.CAP_DB, 'most_on_the_density': CAP['asd']})
+            'combine_by': method, 'most_on_the_density': CAP['asd']})
     else:
         published = ('Limit rebuild: ' + PROPOSAL, '',
                      {key: params[key] for key in ('statistic', 'coverage', 'confidence')})
@@ -1465,7 +1671,8 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
-                    *_of_reference(ref, ', '.join(names)), *shared, *left,
+                    *coherence(project, names, ref.channels, *_ends(ref)),
+                    *_of_reference(ref, ', '.join(names), entered=_entered_by(params)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
@@ -1488,7 +1695,7 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
         playable = realizable_said(ref)
         margin = margin_delivered(ref, None if method == 'limit_rebuild' else params['margin_db'])
         _quality(step, findings, notes, names[0], records, _adders(params, len(names)),
-                 cross_terms=ref.cross_terms, **_shortfalls(ref), **_apart(ref), **excess,
+                 cross_terms=ref.cross_terms, **_shortfalls(ref), **_apart(ref), **_alike(ref), **excess,
                  **_agreement(ref), **margin, realizable=playable,
                  **({'one_record': names[0]} if len(names) == len(records) == 1 else {}),
                  **({'events_counted': events} if events else {}))
@@ -1546,9 +1753,12 @@ def _combination_for(project: Any, params: Mapping[str, Any]) -> dict[str, Any] 
         apart = next((entry['damage_weighted_sum_over_annex'] for entry in step['quality']
                       if 'damage_weighted_sum_over_annex' in entry), {})
         over_db = apart.get(worst['channel_name'], {}).get('over_the_band_db')
-        if over_db is not None and over_db < _NO_HIGHER_DB:
+        # a step made when every sum was held has the one figure, which is of both held
+        alike = next((entry['sum_held_alike_over_annex_db'] for entry in step['quality']
+                      if 'sum_held_alike_over_annex_db' in entry), {}).get(worst['channel_name'], over_db)
+        if alike is not None and alike < _NO_HIGHER_DB:
             return {'value': 'annex', 'reason': _why_not_summed(
-                worst['measured'], worst['channel_name'], worst['details']['size']['over'])}
+                worst['measured'], worst['channel_name'], worst['details']['size']['over'], over_db)}
         return {'value': 'damage_weighted', 'reason': _why_summed(
             worst['measured'], worst['channel_name'], worst['details']['size']['over'])}
     form = {'more': '', 'quantity': QUANTITY.default, 'weights': '', 'adders': '', 'averages': '',
@@ -1569,28 +1779,37 @@ def _combination_for(project: Any, params: Mapping[str, Any]) -> dict[str, Any] 
                               test_seconds=test, margin_db=0.0, band=_band(given, records))
     low = [each for each in ref.findings if each['kind'] == 'average_low_in_damage']
     if not low:
+        several = rm.events_of(records) >= rm.AVERAGE_EVENTS
         return {'value': 'annex', 'reason': 'The annex\'s time-weighted average is not low in '
-                'damage on these records at this exponent, by more than the size a look is asked '
-                f'for ({rm.SHORTFALL_LOOK_DB:g} dB over the band).'}
+                'damage on these records at this exponent, at each control taken alone, by more than '
+                f'the size a look is asked for ({rm.SHORTFALL_LOOK_DB:g} dB over the band).'
+                + (f' {rm.AVERAGE_ALIKE}.' if several else '')}
     worst = max(low, key=lambda each: each['size']['shortfall_db'])
     row = next(each for each in ref.levels if each['channel'] == worst['where']['channel'])
-    if row['damage_weighted_over_annex_db'] < _NO_HIGHER_DB:
+    if row['sum_held_alike_over_annex_db'] < _NO_HIGHER_DB:
         return {'value': 'annex', 'reason': _why_not_summed(
-            worst['size']['shortfall_db'], row['channel'], worst['size']['over'])}
+            worst['size']['shortfall_db'], row['channel'], worst['size']['over'],
+            row['damage_weighted_over_annex_db'])}
     return {'value': 'damage_weighted', 'reason': _why_summed(
         worst['size']['shortfall_db'], row['channel'], worst['size']['over'])
         + f' On that channel it is {row["damage_weighted_over_annex_db"]:.2f} dB over the annex\'s '
           'level over the band.'}
 
 
-#: under this the damage-weighted sum gives no more than the annex's average, as rounded for a step
+#: under this the damage-weighted sum gives no more than the annex's average, as rounded for a step,
+#: both held to the annex's cap
 _NO_HIGHER_DB = 0.005
 
 
-def _why_not_summed(low_db: float, channel: str, over: str) -> str:
-    return (f'The annex\'s time-weighted average reads {low_db:.2f} dB low in damage at {channel}, '
-            f'over {over}, but the damage-weighted sum is no higher there: it averages the records '
-            'of one event too. Add margin, or derive the loud records on their own.')
+def _why_not_summed(low_db: float, channel: str, over: str, sum_db: float) -> str:
+    low = (f'The annex\'s time-weighted average reads {low_db:.2f} dB low in damage at {channel}, '
+           f'over {over}, but ')
+    if sum_db < _NO_HIGHER_DB:
+        return (low + 'the damage-weighted sum is no higher there: it averages the records '
+                'of one event too. Add margin, or derive the loud records on their own.')
+    return (low + f'held at the annex\'s {rm.CAP_DB:g} dB cap the damage-weighted sum would be no higher '
+            f'there. Not held, as it is made unless you enter a hold, it is {sum_db:.2f} dB higher over the '
+            'band: choose it where too low a test is the worse error.')
 
 
 def _why_summed(low_db: float, channel: str, over: str) -> str:
@@ -2039,6 +2258,10 @@ def reference_from_levels(project: Any, params: dict[str, Any]) -> list[dict]:
 # ---- 2. table coordinates -------------------------------------------------------------------
 
 GEOMETRY = Param('geometry', 'Geometry of the sensors', 'enum', options_from='objects:geometry')
+#: none where the source is the interface's own motions, which name no node
+_IF_SENSORS = replace(GEOMETRY, label='Geometry of the sensors (blank: the source is a component\'s '
+                      'own interface motions)', default='',
+                      required_when='the source is of sensors')
 POINT = Param('reference_point', 'Reference point (x, y, z; blank: the centroid of the control '
               'points, which the preview gives)', 'string', default='', length=True, reads=(
     'bare coordinates are in the project\'s display unit of length, in unless `units.system` has '
@@ -2121,14 +2344,51 @@ def _centroid(geometry: Any, hits: Sequence[Any]) -> str:
         axis=0))
 
 
+def _asked_geometry(params: Mapping[str, Any]) -> None:
+    if not params['geometry']:
+        raise bad_request(f'name the geometry that places the sensors of {params["source"]}',
+                          of_param('geometry'))
+
+
+def _mapped_point(project: Any, params: Resolved) -> Resolved:
+    """The params with the point the source's motions are of, which its map says."""
+    name = params['source']
+    held = next((project[now] for each in project.values()
+                 if type(each).__name__ == 'DerivationRecord'
+                 for step in reversed(each.steps) if step['operation'] == 'project.map_to_component'
+                 and any(each.aliases.get(made['name'], made['name']) == name
+                         for made in step['produced'])
+                 for read in step['reads'] if read.get('param') == 'map'
+                 and (now := each.aliases.get(read['name'], read['name'])) in project), None)
+    point = getattr(held, 'reference_point', None)
+    typed = params['reference_point'].strip()
+    if point is None:
+        if typed:
+            return params
+        raise refused(f'{name} is the motions of a point, and the map that made it is not in the '
+                      'project to say which: type the reference point',
+                      detail=of_param('reference_point'))
+    if typed and not np.allclose(parse_numbers(typed, 'the reference point'), point,
+                                 rtol=0.0, atol=1e-9):
+        raise refused(f'{name} is the motions of the point {", ".join(f"{x:g}" for x in point)} m, '
+                      'which its map was made about. Leave the reference point blank, or make a map '
+                      'about the other point', detail=of_param('reference_point'))
+    said = ', '.join(repr(float(each)) for each in point)
+    return params if typed else Resolved({**params, 'reference_point': said},
+                                         params.given - {'reference_point'})
+
+
 def _with_point(project: Any, params: Resolved) -> tuple[Resolved, bool]:
     """The params with the reference point they stand on when none is typed written out, so that
     the step holds it, as nobody's choice; and whether that was done."""
+    if of_motions(project[params['source']]):
+        return _mapped_point(project, params), False
     if params['reference_point'].strip():
         return params, False
+    _asked_geometry(params)
     from hertzforge.drawing.viz.geometry import dof_arrow_vectors
 
-    geometry, first = project[params['geometry']], project[params['source']]
+    geometry, first = project[params['geometry']], _in_region(project, params, params['source'])[0]
     dofs = list(dict.fromkeys(first.response_dof))
     hits = [hit for hit in dof_arrow_vectors(geometry, dofs) if hit is not None]
     if not hits:
@@ -2173,6 +2433,10 @@ def rigid_said(table: tc.TableReference) -> dict[str, Any]:
     `times_limit`, with its line, gauge and record; the `bands` over the limit; the `limit`, a share
     of the gauges' mean autospectrum; and `words`, which say what it does not show."""
     share = 1.0 - table.rigid_share
+    if isinstance(table.geometry, tc.MotionPoint):
+        return {'rigid': None, 'times_limit': None, 'limit': round(share, 6), 'bands': [], 'words':
+                'Not a check here: the source is the motions a map gave, and no gauge is fitted. '
+                'What is known of the map is in the findings of Map to Component'}
     out: dict[str, Any] = {'rigid': None, 'times_limit': None, 'limit': round(share, 6),
                            'bands': [], 'words':
                            'Cannot be told: no gauge can be checked against the others, since the '
@@ -2203,8 +2467,8 @@ def rigid_said(table: tc.TableReference) -> dict[str, Any]:
         over = few_said([hertz(low, high) for low, high in bands], NAMED)
         out['words'] = (
             f'Over the limit: {size / share:.2g} times {limit}, at {hertz(at)} on {gauge}. '
-            f'Over it from {over}: a table specification cannot represent these points there. '
-            'Specify at the control points, or limit the band')
+            f'Over it from {over}: a table specification cannot represent these points there, since it '
+            'takes them as one rigid part. Specify at the control points, or limit the band')
     out['words'] += '. ' + NOT_WHERE_NO_GAUGE.removesuffix('.')
     return out
 
@@ -2250,11 +2514,30 @@ def _lines_kept(params: Mapping[str, Any], records: Sequence[rm.RecordMatrix]) -
 def build_table(project: Any, params: Mapping[str, Any]
                 ) -> tuple[tc.TableReference, list[rm.RecordMatrix], list[str]]:
     """The reference `project.derive_table_reference` makes, with the records read."""
-    records, notes = _records(project, {**params, 'quantity': 'acceleration'})
+    given = of_motions(project[_sources(project, params)[0]])
+    records, notes = _records(project, {
+        **params, 'quantity': MOTIONS_OF_A_POINT if given else 'acceleration'})
     names = [r.label for r in records]
-    geometry = _geometry(project, params['geometry'], records[0].channels, params['reference_point'])
-    states = tc.motion_states(params['states'], **{
-        m: params[f'state_{m.lower()}'] for m in tc.MOTIONS if params[f'state_{m.lower()}']})
+    asked = {m: params[f'state_{m.lower()}'] for m in tc.MOTIONS if params[f'state_{m.lower()}']}
+    if given:
+        geometry: tc.RigidGeometry = tc.MotionPoint.of(
+            records[0].channels, parse_numbers(params['reference_point'], 'the reference point'),
+            UNITS['acceleration'], 'm')
+        absent = [m for m in tc.MOTIONS if m not in records[0].channels]
+        wrong = [m for m in absent if asked.get(m, 'free') != 'free']
+        if wrong:
+            raise ValueError(f'{names[0]} does not hold {", ".join(wrong)}: leave '
+                             f'{"it" if len(wrong) == 1 else "them"} free, or make a map that gives '
+                             f'{"it" if len(wrong) == 1 else "them"}')
+        asked |= dict.fromkeys(absent, 'free')
+        notes = [*notes, 'the motions are the ones the source holds, and no sensor is fitted: a '
+                 'control accelerometer of the test needs a response transformation of its own'
+                 + (f'. {", ".join(absent)} are not in it, and are free' if absent else '')]
+    else:
+        _asked_geometry({**params, 'source': names[0]})
+        geometry = _geometry(project, params['geometry'], records[0].channels,
+                             params['reference_point'])
+    states = tc.motion_states(params['states'], **asked)
     poor = _motions(params['accept_motions'])
     # each is asked for before the first that is not accepted is refused, so one look settles all
     waits = [motion_acceptance(motion, names) for motion in poor]
@@ -2268,6 +2551,13 @@ def build_table(project: Any, params: Mapping[str, Any]
         levels=_levels_set(params, _lines_kept(params, records)), band=_band(params, records), condition_limit=params['condition_limit'],
         accept_poorly_resolved=poor, **rule, **_cross_rules(params))
     return table, records, notes
+
+
+def _of_what(table: tc.TableReference) -> str:
+    """What the motions of a reference are of, in words."""
+    if isinstance(table.geometry, tc.MotionPoint):
+        return 'a component\'s interface, as its map gave them'
+    return count_of(len(table.geometry.sensors), 'sensor')
 
 
 def _level_from(table: tc.TableReference, motion: str) -> str:
@@ -2294,9 +2584,10 @@ def _overall_of(table: tc.TableReference, motion: str) -> str:
     return f'{said}, which is {digits(level * si_factor(unit))} rad/s² rms'
 
 
-def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
-    """What the fit, the layout and the way the reference is carried leave to settle."""
-    out = _of_reference(table.reference, record)
+def _of_table(table: tc.TableReference, record: str, entered: str) -> list[SpecifyFinding]:
+    """What the fit, the layout and the way the reference is carried leave to settle; `entered` is
+    `_of_reference`'s."""
+    out = _of_reference(table.reference, record, entered=entered)
     for each in table.findings:
         more: dict[str, Any] = {}
         if each['kind'] == 'motions_poorly_resolved' and 'condition' in each['size']:
@@ -2311,11 +2602,33 @@ def _of_table(table: tc.TableReference, record: str) -> list[SpecifyFinding]:
     return out
 
 
+#: a misfit under this many times its limit is the rounding of a rigid-body map's own arithmetic
+_BY_CONSTRUCTION = 1e-4
+
+
+def _no_check_of_a_rigid_map(project: Any, names: Sequence[str], rigid: Mapping[str, Any]
+                             ) -> dict[str, Any]:
+    """`rigid_said`, for sources a rigid-body map reached: such a map gives the motion of a rigid
+    body, so no misfit there says anything of the structure. Where nothing else was fitted it is no
+    check, and where something was, the words say which band they are silent on."""
+    said = [each.partition(f'{REACHED}{REACHED_WORDS["rigid"]} ')[2] for name in names
+            for each in routes_said(how_mapped(project[name]))
+            if each.startswith(f'{REACHED}{REACHED_WORDS["rigid"]}')]
+    if not said or rigid['times_limit'] is None:
+        return dict(rigid)
+    where = f'a rigid-body map made the motion of {" and ".join(dict.fromkeys(said))}'
+    if rigid['times_limit'] >= _BY_CONSTRUCTION:
+        return {**rigid, 'words': f'{rigid["words"]}. It says nothing of the lines where {where}'}
+    return {**rigid, 'rigid': None, 'words':
+            f'Not a check here: {where}, so the points fit a rigid body whatever the structure '
+            'does. ' + NOT_WHERE_NO_GAUGE.removesuffix('.')}
+
+
 def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.derive_table_reference`: the motions of a reference point of a rigid part, from
     the sensors on it, as a reference (`core.table_coordinates.derive_table_reference`)."""
-    params, joined = _with_events(project, _as_first_given(
-        project, params, 'project.derive_table_reference'))
+    params, joined = _with_events(project, _said_region(_as_first_given(
+        project, params, 'project.derive_table_reference')))
     names = _sources(project, params)
     annex, method = params['method'] == 'annex', _method_of(params)
     params, middle = _with_point(project, Resolved({**params, 'source': names[0]}, params.given))
@@ -2325,7 +2638,8 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     told += from_stated
     with step_of(project, 'project.derive_table_reference', params, 'shape',
                  {'source': names[:1], 'more': names[1:],
-                  'geometry': [params['geometry']]}) as step:
+                  **({'geometry': [params['geometry']]} if params['geometry'] else {}),
+                  **_region_read(params)}) as step:
         with core_refusals():
             table, records, notes = build_table(project, params)
             spec = _marked(project, table.reference.to_specification(), names)
@@ -2335,7 +2649,8 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  *_weighing(project, params, names, records)]
         findings = [*band_ends.shared(project, names)[1],
                     *_of_mapped(project, names, records, params['averages']),
-                    *_of_table(table, ', '.join(names)), *shared, *left,
+                    *coherence(project, names, ref.channels, *_ends(ref)),
+                    *_of_table(table, ', '.join(names), _entered_by(params)), *shared, *left,
                     *_stated_for_many(method, params, records),
                     *stated_band.under_it(project, params['derivation'], names[0],
                                           _lines_kept(params, records), len(records)),
@@ -2345,12 +2660,12 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             'limit_rebuild': ' (Proposed)'}[method], params['derivation']), spec, names[0])
         step.produced.append(added)
         step.note = (f'{ref.standing}; motions about {_point_said(params["reference_point"])} of '
-                     f'{count_of(len(table.geometry.sensors), "sensor")}; the response '
-                     f'transformation is '
+                     f'{_of_what(table)}; the response transformation is '
                      'written with the reference folder')
         events = _events_counted(project, params, records, method, ref.frequencies)
         excess = _sum_excess(ref, events)
-        playable, rigid = realizable_said(ref), rigid_said(table)
+        playable = realizable_said(ref)
+        rigid = _no_check_of_a_rigid_map(project, names, rigid_said(table))
         margin = margin_delivered(ref, params['margin_db'] if annex else None)
         entered = ref.settings.get('levels_entered', [])
         _quality(step, findings, notes, names[0], records, _adders(params, len(names)),
@@ -2361,7 +2676,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  cross_terms=ref.cross_terms, condition=float(table.fit.scaled_condition), resolved=list(table.fit.resolved),
                  limited=list(table.ceilings),
                  ceilings={motion: {'rms': rms(ref.frequencies, level) * si_factor(table.units[motion])}
-                           for motion, level in table.ceilings.items()}, **_shortfalls(ref), **_apart(ref), **excess,
+                           for motion, level in table.ceilings.items()}, **_shortfalls(ref), **_apart(ref), **_alike(ref), **excess,
                  **_agreement(ref))
         _presets(step, *_preset_of(params, method),
                  _own(params, 'rigid_share', 'condition_limit'))
@@ -2485,6 +2800,9 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
 
 FIELD = Param('source', 'Field matrix, at the gauges', 'enum',
               options_from='objects:psd|specification')
+#: what is read of every source named; left out of a step where it is blank (`_said_region`)
+REGION = Param('region', 'Region to read (blank: every channel)', 'enum', default='',
+               options_from='objects:region')
 MAPPED_WITH = replace(MORE, label='And these, mapped alike (one to a line)', multiline=True)
 SHAPES = Param('shapes', 'Mode shapes', 'enum', options_from='objects:shape_set')
 CONTROLS = Param('controls', 'Control points (nodes "12, 45", or DOFs "12X+, 45Z+")', 'string',
@@ -2564,9 +2882,11 @@ def _is_rotation(dof: str) -> bool:
     return parse_dof(dof)[1].upper().startswith('R')
 
 
-def _field(project: Any, name: str) -> tuple[np.ndarray, list[str], np.ndarray, list[str]]:
-    """(lines, gauges, matrix, notes) of a field matrix, without 0 Hz."""
-    dofs, matrix, notes = _square(project[name], name, 'acceleration')
+def _field(project: Any, name: str, data: Any = None
+           ) -> tuple[np.ndarray, list[str], np.ndarray, list[str]]:
+    """(lines, gauges, matrix, notes) of a field matrix, without 0 Hz: of the object `name`, or of
+    `data`, what of it is read."""
+    dofs, matrix, notes = _square(project[name] if data is None else data, name, 'acceleration')
     f = np.asarray(project[name].abscissa, dtype=float)
     return f[f > 0], dofs, matrix[f > 0], notes
 
@@ -2726,16 +3046,16 @@ class _Mapped(NamedTuple):
     notes: list[str]
 
 
-def _rigid_missing(shapes: Any, name: str) -> str:
+def _rigid_missing(shapes: Any, name: str, then: str = 'map again') -> str:
     """How to add the rigid-body modes to a shape set that has none, as one fitted to a test has
-    none; '' for a set that has them."""
+    none, and what to do `then`; '' for a set that has them."""
     if (np.asarray(shapes.frequency, dtype=float) < RIGID_BELOW).any():
         return ''
     scaled = f', mass-normalized because {name} has units' if shapes.units_defined else ''
     return (f'. {name} has no rigid-body modes (none under {RIGID_BELOW:g} Hz), and a structure '
             'that was free or softly held in the field moves as a rigid body as well. To add '
             f'them: Generate Rigid Body Modes from its geometry{scaled}, Project onto Basis DOFs '
-            f'to put them at the DOFs of {name}, Merge into One with {name}, and map again')
+            f'to put them at the DOFs of {name}, Merge into One with {name}, and {then}')
 
 
 def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequence[str]
@@ -2745,7 +3065,9 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
     from hertzforge.core.compliance import log_interpolate
 
     shapes_name, zone = params['shapes'], params['zone']
-    f, gauges, matrix, notes = _field(project, name)
+    read_of, narrowed = _in_region(project, params, name)
+    f, gauges, matrix, notes = _field(project, name, read_of)
+    notes = [*narrowed, *notes]
     f, matrix = _filled(f, matrix, band_ends.ends_of(project, name).band)
     shapes = project[shapes_name]
     turning = [dof for dof in targets if _is_rotation(dof)]
@@ -2797,7 +3119,7 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
         spliced.density[keep] * si_factor(UNITS['acceleration']) ** 2, targets,
         f'{name} at the control points through {shapes_name}, to {hertz(spliced.limit)}',
         _label(project, read)), read, predicted=True, check=_check_said(out.check, spliced.limit))
-    averages = _averages_of(project[name], 'acceleration')
+    averages = _averages_of(read_of, 'acceleration')
     if averages is None:
         notes.append(f'{name} does not say how many averages it is worth, so the mapped '
                      'matrix does not either')
@@ -2808,8 +3130,8 @@ def _map_one(project: Any, params: Mapping[str, Any], name: str, targets: Sequen
                      + (', nor for the zone\'s level' if zone else ''))
     findings = _of_check(out, name)
     if _is_reference(project[name]):
-        findings.insert(0, _finding(
-            'derived_before_mapping', name,
+        findings.insert(0, _before_mapping(
+            project, name,
             effect=f'{WHY_FIRST}. The order that works: {MAP_FIRST}.'))
     shown = rm.ReferenceMatrix(f[keep], spliced.density[keep], tuple(targets),
                                tuple('g/m' if _is_rotation(dof) else UNITS['acceleration']
@@ -2839,6 +3161,7 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
     through mode shapes (`_map_one`), used up to where its leave-one-out check supports it, and
     above that the zone's level with no coherence (`splice_zone_level`) or nothing. Every matrix
     named is mapped alike, in one step, or none is."""
+    params = _said_region(params)
     names, zone = _named_once([params['source'], *_lines(params.get('more') or '')]), params['zone']
     shapes_name = params['shapes']
     for name in names:
@@ -2846,10 +3169,10 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
             raise refused(f'the project has no object {name!r} to map')
     with step_of(project, 'project.expand_field', params, 'reduce',
                  {'source': names[:1], 'more': names[1:], 'shapes': [shapes_name],
-                  'zone': [zone] if zone else []}) as step:
+                  'zone': [zone] if zone else [], **_region_read(params)}) as step:
         with core_refusals():
             targets = _dofs(params['controls'])
-            _room(project, names, 'Mapping', (7.0, 2.7), len(targets))
+            _room(project, names, 'Mapping', (7.0, 2.7), len(targets), params.get('region') or '')
             mapped = []
             for name in names:
                 try:
@@ -2864,12 +3187,14 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
             added.append(_added(project, after(each.name, 'at Control Points'), each.made,
                                 each.name))
             step.produced.append(added[-1])
-            step.of[added[-1]] = [each.name, shapes_name, *([zone] if zone else [])]
+            step.of[added[-1]] = [each.name, shapes_name, *([zone] if zone else []),
+                                  *_region_read(params).get('region', ())]
             _quality(step, [*(shared if not k else []), *each.findings],
                      list(dict.fromkeys(each.notes)), each.name, limit=each.limit,
                      left_out_check=_check_said(each.out.check, each.limit),
                      condition_of_the_fit=_conditions(each.out),
-                     gain_to_the_targets=_gains(each.out))
+                     gain_to_the_targets=_gains(each.out),
+                     **({'channels': list(each.out.check.gauges)} if params.get('region') else {}))
         if len(names) == 1:
             step.of.clear()                     # all that was read
         step.models.append(shapes_name)
@@ -3064,7 +3389,8 @@ def suggest_controls(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
             raise refused(f'the project has no object {params[key]!r}')
     given = {'nearest': 0, 'factor': 0.0, 'count': COUNT.default, **params}
     with core_refusals():
-        gauges = _square(project[given['source']], given['source'], 'acceleration')[0]
+        gauges = _square(_in_region(project, given, given['source'])[0], given['source'],
+                         'acceleration')[0]
         shapes, bands = project[given['shapes']], _bands(str(given['bands']), 'the bands')
         nodes, phi = _candidates(shapes, given['shapes'], str(given.get('candidates') or ''),
                                  [str(parse_dof(dof)[0]) for dof in gauges])
@@ -3395,15 +3721,18 @@ _RAISE_HELP = ('Every level change is applied to the whole matrix, with ordinary
 #: what the outline's average leaves out, said where it is taken
 _MINER_HELP = ('The records\' power is averaged by time and the time ratio applied to that, which '
                'equals a record-by-record Miner sum only when the records have the same level. '
-               'How far each channel reads low is reported, and nothing is added for it.')
+               'How far each channel reads low, taken alone, is reported, and nothing is added for it. '
+               f'{rm.AVERAGE_DIFFERENT}, and 1 to 4 dB low for 4 to 20 events of equal level.')
 #: the other way to combine, said beside the outline's
 _SUM_HELP = (rm.COMBINE_READING + ' No way of combining several events is chosen for you. Records '
              'can be combined by their damage-weighted sum instead. Each event\'s records are '
              'averaged first, so the answer does not depend on how many were taken. Each event\'s '
              'whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the '
              'results are summed. ' + rm.DAMAGE_WEIGHTED + '. ' + rm.PUBLISHED_ALTERNATIVE
-             + '. The 3 dB cap and the coherence rules hold it too, and no event\'s density is '
-             'raised more than 4 times. Either way, the result gives for each channel the dB '
+             + '. The annex\'s 3 dB cap is not applied to it. To hold it, enter how many dB above the '
+             'highest measured level it may stand: blank is not held, 3 is the annex\'s own figure for its '
+             'average, and the sheet says the figure and who entered it. The coherence rules act on it too, '
+             'and no event\'s density is raised more than 4 times. Either way, the result gives for each channel the dB '
              'between the two and the dB of each over the level that does the events\' damage. '
              'That level is exact for one control taken alone; no single matrix gives it for '
              'every combination of controls, so the sum is a bound.')
@@ -3415,7 +3744,7 @@ _PHASE_HELP = ('Where the records\' phases differ, the averaged matrix shows les
 _ORDER_HELP = ('Where the control points are not where the gauges were, map each record\'s matrix '
                'to them first (Map Field to Control Points, listed at Reduce), and give '
                'the mapped ones here.')
-_LIFT_HELP = ('Going past the cap needs a person\'s acceptance with a reason, recorded in the '
+_LIFT_HELP = ('Going past the annex\'s cap on its average needs a person\'s acceptance with a reason, recorded in the '
               'derivation first.')
 
 #: said of both ways to a reference over records
@@ -3448,7 +3777,7 @@ OPERATIONS = all_whole((
                 'by the outline of MIL-STD-810H Method 527.2 Annex E. ' + _ANNEX_HELP + ' '
                 + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP + ' ' + _PHASE_HELP + ' ' + _LIFT_HELP + ' '
                 + _ORDER_HELP,
-        params=(*_READ, COMBINE_EVENTS, EVENTS, COMBINE_BY, EXPONENT, SERVICE, TEST, MARGIN, LIFT, *_CROSS_RULES, INSIDE),
+        params=(*_READ, COMBINE_EVENTS, EVENTS, COMBINE_BY, EXPONENT, SERVICE, TEST, MARGIN, LIFT, HOLD, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_reference_matrix,
         previews=True, preview_reads=preview_reads, cheaper=_CHEAPER),
     Operation(
@@ -3493,9 +3822,11 @@ OPERATIONS = all_whole((
                 'resolved are reported; six sensors cannot check themselves. '
                 + NOT_WHERE_NO_GAUGE + ' '
                 + _PHASE_HELP + ' By the annex\'s method: ' + _MINER_HELP + ' ' + _SUM_HELP + ' ' + _RAISE_HELP
-                + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER,
-        params=(FIRST, MORE, COMBINE_EVENTS, GEOMETRY, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
-                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT,
+                + ' ' + _ORDER_HELP + ' ' + SIDE_FILE + ' ' + ONE_READER
+                + ' A component\'s own interface motions, as a map gives them, are taken as they '
+                  'are, rotations with them: leave the geometry and the reference point blank.',
+        params=(FIRST, MORE, COMBINE_EVENTS, REGION, _IF_SENSORS, POINT, PRESET, *STATES, *LEVELS_SET, CEILINGS, ROTATIONS, RIGID,
+                CONDITION, POOR, METHOD, _COMBINE_IF_ANNEX, *_IF_ANNEX, LIFT, HOLD,
                 replace(STATISTIC, shown_with=('method', 'limit_rebuild')), *_LIMIT[1:], WEIGHTS, replace(EVENTS, shown_with=('method', 'annex')), ADDERS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_table_reference,
@@ -3512,7 +3843,7 @@ OPERATIONS = all_whole((
                 + 'needs a look where the gauge error stated would be over the error allowed there, '
                 + 'which the check cannot see. '
                 + MEASURED_ON + ' ' + ' '.join(CHECK_LIMITS),
-        params=(FIELD, MAPPED_WITH, SHAPES, CONTROLS, COUNT, CANDIDATES, BANDS, RULE, NEAREST, FACTOR, ALLOWED, GAUGE_ERROR,
+        params=(FIELD, MAPPED_WITH, REGION, SHAPES, CONTROLS, COUNT, CANDIDATES, BANDS, RULE, NEAREST, FACTOR, ALLOWED, GAUGE_ERROR,
                 REGULARIZE, LEAVE_OUT, IN_PART, ZONE, ZONE_RECORD, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=expand_field, previews=True, preview_reads=preview_reads),
     Operation(

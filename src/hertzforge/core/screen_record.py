@@ -39,6 +39,7 @@ from .ranges import digits, lasting, low_to_high
 from .screening import Repair
 from .specify_findings import (
     ACTIONS,
+    OF_THE_DATA,
     FindingName,
     SpecifyFinding,
     as_one,
@@ -404,11 +405,38 @@ def waiting(screen: Mapping[str, Any]
     return out
 
 
+def in_default(screen: Mapping[str, Any]) -> list[tuple[int, SpecifyFinding, str]]:
+    """The findings of the data whose default is in force and that nobody chose an action for, as
+    `waiting` gives those that wait: samples masked, a channel left out, a band marked. Nothing has
+    to be done about one, and what the default took out is still to be said. One of a channel that
+    another finding leaves out is not among them."""
+    whole, gone, out = left_out(screen), channels_out(screen), []
+    waits = {number for number, *_rest in waiting(screen)}
+    # the step that took a skew out says of its channel that no drift could be told
+    aligned = {each['channel'] for each in screen['findings']
+               if (each['kind'], each['action']) == ('skew', 'align')}
+    for number, held in in_force(screen):
+        finding = finding_of(held)
+        if (number in waits or held['action'] or held.get('settled') or whole
+                or finding.kind not in OF_THE_DATA
+                or finding.kind == 'drift_not_determined' and finding.channel in aligned):
+            continue
+        rejects = held['default_action'] == 'reject_channel'
+        if not rejects and finding.channels and all(each in gone for each in finding.channels):
+            continue
+        out.append((number, finding, as_one(ways_out(finding))))
+    return out
+
+
 def named(finding: SpecifyFinding, where: str) -> str:
     """A finding of the record `where` in words that no other finding has,
     which is how one is accepted by name. The same from a screen of the
     record and from a reduction of it."""
-    here = replace(finding, record=0, record_name=where,
-                   severity=severity_of(finding.kind, finding.person_only))
+    # how much it matters and what a sheet says of it are not what it is: the digest has the severity
+    # one of the data had when acceptances were first given by it
+    here = replace(finding, record=0, record_name=where, severity=(
+        'blocks' if finding.kind in OF_THE_DATA and finding.person_only
+        else severity_of(finding.kind, finding.person_only)),
+        details={key: value for key, value in finding.details.items() if key != 'sheet'})
     mark = digest(rounded(here.as_dict()))[:8]
     return FindingName(f'{here.describe()} ({mark})', here.key, f'{here.former} ({mark})')

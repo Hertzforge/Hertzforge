@@ -179,7 +179,7 @@ label only.
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.8` and the analysis service `2.2`. `1.1` added sequences,
+The control service sends `2.8` and the analysis service `2.3`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -268,6 +268,16 @@ Its `2.2` added `project.set_details` and `project.describe`, the optional param
 `folder` of `project.new`, `details` in a project's summary ("Project Details"), `project.new_test`,
 `project.rename_test`, `project.test_holds`, `project.remove_test`, `project.apply_setup` and `project.add_run`, and
 `tests` and `runs` in the summary ("Tests in a Project").
+Its `2.3` added `project.declare_component`, `project.state_stood`,
+`project.declare_region`, `project.make_component_map`, `project.compare_component_routes`,
+`project.check_component_map`, `project.map_to_component`, `project.map_tones`,
+`project.derive_for_component`, `project.add_expansion_allowance`, `project.compare_component_test`,
+`project.correct_mass_loading`, `project.sheet_assumptions`, `project.add_assumption`,
+`project.take_back_assumption`, `project.response_limits`, `project.derive_single_axis` and
+`project.take_axis`; the param `region` of `project.derive_table_reference` and
+`project.expand_field`; the param `resonances` of `project.shape_profile`; the optional member
+`marker` of a curve of a `spectrum` view; the optional member `issued` of `report.editor`; and the object kinds
+`component`, `region` and `component_map` in a project's summary.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -388,8 +398,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "limit_side":"upper"|"lower"|"none",
-            "unit":"g²/Hz"}],
+            "autoscale":false, "dash":[7,4], "dash_name":"dashed", "marker":"circle"|"square",
+            "limit_side":"upper"|"lower"|"none", "unit":"g²/Hz"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -477,7 +487,9 @@ solid, so the two differ in lightness as well as hue and read apart with any col
 `dash` (optional, lengths on and off in pixels, empty for solid) draws a curve in that pattern
 instead of its role's, and `dash_name` says the pattern in words for the legend. An article model's
 levels in a report are sent this way, one pattern a level, so they are told apart without color, and
-so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report.
+so are a tolerance (`dashed`) and an abort limit (`dotted`) of a derivation's report. `marker`
+(optional) draws that open marker along the curve and says it in the legend beside the pattern, as on
+the plots of a map's check, where the lab test has circles and the map squares.
 
 `limit_side` (optional) says which side of a `tolerance` or `abort` curve is out of limits, which
 is the side the shell shades: above an `upper` limit, below a `lower` one, and neither side of a
@@ -1231,7 +1243,7 @@ verb again. Example projects are downloaded from hertzforge.com and opened like 
 | `project.suggest_cross_terms` | a Reference from Levels form's values | `{"value","suggested","reason"}`: how to fill the cross terms, in `suggested`, and why: `buzz_test` where a low-level run is named, else `minimum_drive` through the FRFs, this project's reading of simulated results and not a tested procedure; null, with what to give as the reason, where neither is named or no drives give the levels, since a matrix is never completed with zero by default; `value` is the same, or the `cross` the form states, which a suggestion never changes; the reason names the fills in the same order every time, which is no ranking: which does best depends on the case; nothing is applied |
 | `project.suggest_combination` | a Derive Reference Matrix or Reference in Table Coordinates form's values | `{"value","suggested","reason"}`: how to combine the records, `annex` or `damage_weighted`, in `suggested`, and why; `value` is the same, or the choice the form states, which stands; where neither the form nor the derivation says enough, `suggested` is null and the reason says what to give; with no exponent in the form, from what the derivation's last reference found; nothing is applied |
 | `project.suggest_events` | a Derive Reference Matrix, Rebuild Matrix at a Limit or Reference in Table Coordinates form's values, `derivation` among them | `{"value","reason","events"}`: the events of the derivation's environment that have a current matrix, one to a line, as the form's `combine_events` takes them; `events` holds for every event `{"event","seconds","matrices","derivations"}`, its time in service, its own current matrices by what they were made from, and the derivations that made them; nothing is applied |
-| `project.derivation_status` | `{"derivation","suggestions"?}`; `suggestions` false leaves out the values the forms would suggest, which can take a while | `{"units","derivation","environment","event","issued","can_be_issued","stages","findings","superseded","facts","undo","to_approve","for_a_person","suggestions"}`: what `project.derivation_stages` and `project.open_findings` show, as data, for a client that reads. `issued` is null while it is open and holds `{"revision","by","inputs_changed"}` after, the last what the service life it rests on says otherwise since, in words. `units` holds `system`, the display system, and `bare_numbers_in`, the unit a bare number of each quantity is read in. `stages` holds `{"stage","state","summary","operations","waiting","opens_on"}`, `findings` `{"id","stage","severity","finding","said","of_this_kind","effect","clears","can_be_accepted","why_not_accepted","steps","offers","opens","field"}`, `of_this_kind`, on the first of several of a kind, how many there are and at which channels of which records, `offers` what answers it in one press, each `{"label","operation","params"}`, to which the client adds `by`, the person who presses, `opens` the forms of other stages its advice names, each `{"label","operation","stage","params"}`, which are opened and not run, `field` the one field of its step that clears it when the step is done again, `{"step","operation","param"}`, the step counted from 1 and `param` the key of the parameter, null where no one field does, `why_not_accepted` in words where nobody can accept it and '' elsewhere, no two of the same words, `id` one finding's alone in the derivation and `steps` every step it is about, counted from 1, `superseded` `{"id","stage","finding","steps","by_step"}`, what a step found that the step `by_step` has since replaced, which is history and holds nothing, `facts` `{"step","record","fact","value","said"}`, what a person has to know of a step: `ends_held` where a level was held past the data, `channels_pooled` how many records of each channel one limit pools, and `order` of a margin and a floor, `margin_first` or `floor_first`, `undo` `{"label","steps"}`, what Undo Last Step takes back in words ("Bring Up to Date (5 steps)", else a step's number and name) and how many steps that is, null where there is nothing it can, which `project.derivation_stages` says in its table Undo, `to_approve` the values an agent chose that nobody has approved, of a step by its number, or with a null `step` of the event or the source `of` names, `for_a_person` what a person does next, by operation, and `suggestions` what each Suggest button of the stages in work would fill in and why. Nothing is changed |
+| `project.derivation_status` | `{"derivation","suggestions"?}`; `suggestions` false leaves out the values the forms would suggest, which can take a while | `{"units","derivation","environment","event","issued","can_be_issued","stages","findings","superseded","facts","undo","to_approve","for_a_person","suggestions"}`: what `project.derivation_stages` and `project.open_findings` show, as data, for a client that reads. `issued` is null while it is open and holds `{"revision","by","inputs_changed"}` after, the last what the service life it rests on says otherwise since, in words. `units` holds `system`, the display system, and `bare_numbers_in`, the unit a bare number of each quantity is read in. `stages` holds `{"stage","state","summary","operations","waiting","opens_on"}`, `findings` `{"id","stage","severity","finding","said","of_this_kind","effect","clears","can_be_accepted","why_not_accepted","steps","offers","opens","field"}`, `of_this_kind`, on the first of several of a kind, how many there are and at which channels of which records, `offers` what answers it in one press, each `{"label","operation","params"}`, to which the client adds `by`, the person who presses, `opens` the forms of other stages its advice names, each `{"label","operation","stage","params"}`, which are opened and not run, `field` the one field of its step that clears it when the step is done again, `{"step","operation","param"}`, the step counted from 1 and `param` the key of the parameter, null where no one field does, `why_not_accepted` in words where nobody can accept it and '' elsewhere, no two of the same words, `id` one finding's alone in the derivation and `steps` every step it is about, counted from 1, `superseded` `{"id","stage","finding","steps","by_step"}`, what a step found that the step `by_step` has since replaced, which is history and holds nothing, `facts` `{"step","record","fact","value","said"}`, what a person has to know of a step: `ends_held` where a level was held past the data, `channels_pooled` how many records of each channel one limit pools, and `order` of a margin and a floor, `margin_first` or `floor_first`, `undo` `{"label","steps"}`, what Undo Last Step takes back in words ("Bring Up to Date (5 steps)", else a step's number and name) and how many steps that is, null where there is nothing it can, which `project.derivation_stages` says in its table Undo, `to_approve` the values an agent chose that nobody has approved, of a step by its number, or with a null `step` of the event or the source `of` names, and with the `derivation` that holds it where that is another this one rests on, which are approved with this one, `for_a_person` what a person does next, by operation, and `suggestions` what each Suggest button of the stages in work would fill in and why. Nothing is changed |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |
@@ -1579,7 +1591,11 @@ changes.
 kind, duration, occurrences and location, what it is specified as (`form`), what it still needs
 before one can be derived, what has been `issued` from it, and its `sources`, each with its class
 (field, lab, model or table), its label, simulated or measured, and, where it is stated, the `unit`
-it was measured on, an article or a vehicle. An event whose revision in force took the place of
+it was measured on, an article or a vehicle. A source a map gave carries `reached`, the route each
+band of it came by in words ("reached by a rigid-body map 20 to 60 Hz"), and `reached_short`, the
+routes with no band, for a plot's legend; where a map to a component gave it, `tag` is "mapped", to
+show in place of its class, which is model. A component's environment carries `rests_on`: the system's
+`environment`, the `component` and the `map` it was derived from, by name. An event whose revision in force took the place of
 another carries `change`, `{"before","words"}`: that other revision's letter, and what changed since
 it in a line. A derivation record's carries
 `derives`: its environment and event, and the revision it was issued as, null while it is open;
@@ -2517,7 +2533,9 @@ stands as issued, what was recorded since, and that the page changes only throug
 `report.editor` gives the report editor's pane for the block at `selected`; the shell draws the
 page itself from `report.views`, and a click on a block there asks `report.editor` at that block.
 `title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `no_issue` why it cannot be
-issued yet and where that is put right, null when it can be asked for; `blocks` how many it has;
+issued yet and where that is put right, null when it can be asked for; `issued`, left out of a report
+of nothing issued, each issued specification it is of, with its `specification`, `revision`, `by` whom
+and `when` it was issued, in words, which the shell says beside Issue: that one issues the report; `blocks` how many it has;
 `insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
 `block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
 either its `text` (a text block; `special` names a skeleton section, check or requirement block,

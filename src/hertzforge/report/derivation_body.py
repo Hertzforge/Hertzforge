@@ -59,6 +59,9 @@ _WORDS = {
     'at_rest': ('Ends at rest', ''), 'bands_judged': ('Bands judged', 'Hz'),
     'durations': ('Durations of the shocks', ''), 'mean': ('On average', ''), 'most': ('At most', ''),
     'overshoot_db': ('Over the limit', 'dB'), 'limit_channels': ('Limit channels', ''),
+    'response_limits': ('Response limits and watched points', ''), 'held': ('Held as', ''),
+    'whose': ('Whose data', ''), 'way': ('Way the axis was taken', ''), 'axis': ('Axis', ''),
+    'control_strategy': ('Control that matches it', ''),
     'annex_e': ('Annex E', ''), 'rms': ('Rms', ''),
     'dropped_level_db': ('Level of the frames left out over that of the others', 'dB'),
     'earlier_db': ('Compressed before by', 'dB'), 'decibels': ('Size', 'dB'),
@@ -76,7 +79,10 @@ _ELSEWHERE = frozenset((
     'level_db', 'source', 'service_duration_unit', 'area_added_db', 'limit_area_read',
     'band_rule', 'damage_added_db', 'damage_b', 'damage_q', 'damage_read_from', 'reads_as', 'steady_tests',
     'model_hash', 'tracked_sweep', 'sweep_reach', 'frequency_tolerance', 'drive_estimate',
-    'sum_excess', 'left_out_check', 'peaks_over_s', 'to_ends', 'takes_agreed_class', 'level_kept'))
+    'sum_excess', 'sum_held_alike_over_annex_db', 'left_out_check', 'peaks_over_s', 'to_ends', 'takes_agreed_class', 'level_kept',
+    'share_of_the_field', 'against_the_lab_test', 'waveform_mapped_hz', 'against_the_mapped_matrix',
+    'mapped_tones', 'tone_width_percent', 'strongest_tones', 'expansion_allowance',
+    'expansion_errors', 'expansion_maps', 'component_test'))
 #: of an event a step counted, what its note does not say
 _OF_EVENT = ('kurtosis', 'kurtosis_from')
 #: the readings of a row that are in the unit the row says
@@ -620,12 +626,15 @@ def _alike(said: Sequence[tuple[Sequence[str], Sequence[str]]]) -> list[str]:
     return out
 
 
-def clauses(text: str) -> list[str]:
+def clauses(text: str, typed: Iterable[str] = ()) -> list[str]:
     """The statements of a text a step wrote, those apart by a semicolon or a full stop outside
     code and brackets, and those that say one thing of several events or channels as one that names
-    them all."""
+    them all. What a person `typed` into it is one statement, as they wrote it."""
     out, start, depth, code = [], 0, 0, False
+    kept = {k for each in typed if (at := text.find(each)) >= 0 for k in range(at, at + len(each))}
     for k, each in enumerate(text):
+        if k in kept:
+            continue
         if each == '`':
             code = not code
         elif not code and each in '([':
@@ -738,6 +747,8 @@ def _set_out(step: str, who: str, texts: Sequence[str]) -> list[list[str]]:
 #: where a finding of no step is listed, of those that are not of a source: the last stage by its
 #: check alone, since what a report is of is issued
 _STAGE_SAID = {'check_issue': 'Check'}
+#: what a step is that no level comes from and whose limits the sheet has a row for
+MADE_LIMITS = 'that made the response limits beside this specification'
 
 
 def open_by_severity(findings: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
@@ -763,7 +774,8 @@ def findings_text(held: Mapping[str, Any], replaced: Mapping[int, str],
     groups: dict[tuple[str, str, str], list[Mapping[str, Any]]] = {}
     for each in held['findings']:
         after = replaced.get(each['step'] or 0)
-        said = f'; of a step {after}, so nothing issued rests on it' \
+        rests = '' if after == MADE_LIMITS else ', so nothing issued rests on it'
+        said = f'; of a step {after}{rests}' \
             if after and each['accepted'] is None and each['in_use'] is None else settled(each)
         if not after and not each.get('at_issue', True) and each['accepted'] is None \
                 and each['in_use'] is None:

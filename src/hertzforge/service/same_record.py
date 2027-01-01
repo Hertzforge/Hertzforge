@@ -35,10 +35,12 @@ from .unused_params import with_notes
 COUNTS = frozenset(f'project.{name}' for name in (
     'combine_sources', 'derive_specification', 'limit_shocks', 'find_tones', 'lift_tones',
     'limit_sines', 'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference',
-    'field_limit'))
+    'field_limit', 'response_limits'))
 #: of those, the ones that read a matrix of every pair of channels where a source has one
 MATRICES = frozenset(f'project.{name}' for name in (
-    'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference'))
+    'derive_reference_matrix', 'derive_limit_rebuild', 'derive_table_reference', 'response_limits',
+    # taken to the component or the control points: the matrix, where a record was reduced to one
+    'expand_field', 'map_to_component'))
 #: the params with one value for each source, in their order
 IN_ORDER = {'weights': ',', 'adders': ',', 'averages': ',', 'events': ';'}
 #: how many samples of a row tell it from another before the whole of it is compared
@@ -133,6 +135,10 @@ def _read(project: Any, op_id: str, params: Mapping[str, Any]) -> tuple[list[str
                 read[name] = chosen_records(text, project[name].num_records)
             except ProtocolError:                       # the operation refuses it, in its own words
                 continue
+    region = project.get(params.get('region') or '')
+    if region is not None:
+        read |= {name: region.records_of(project[name])[0] for name in names
+                 if name not in read and hasattr(project[name], 'response_dof')}
     return names, read
 
 

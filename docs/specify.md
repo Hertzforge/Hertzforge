@@ -119,7 +119,10 @@ step that says so, a model that was replaced by a later one, an environment or a
 gone, a record that is not what was issued, and a value an agent chose, which is approved instead.
 Open Findings says for each whether it can be accepted, and why where it cannot. What a step found
 that was replaced or done again since is **superseded**: it stays in the record and is listed with the
-step that replaced it, and it neither counts as open nor blocks. **Open Findings**
+step that replaced it, and it neither counts as open nor blocks. What Screen Data finds of a record's own
+data (spikes, a level that is not steady, clipping, lost samples) is a caution: it needs a look, it
+does not block, and the specification sheet says it under *Assumptions and Known Differences*, accepted or
+not. **Open Findings**
 lists all of them, stage by stage. Several findings of one kind are one line, with how many there are
 and at which channels; it opens to each. **Accept All** takes them with one name and one reason, and
 each is recorded.
@@ -137,7 +140,11 @@ an answer. Tone classes are taken only where the
 rules decide every tone, and the step says that they did. Where one is undecided it stops at Reduce and
 names the tones. Its preview lists what it would run, and checks the records as Screen will, so it
 names the findings of that stage that will stop it. What a later stage finds is known only when it is
-reached.
+reached. In a component's environment it reads the records as their map took them there. It stops for the
+choice between a test along each axis and a matrix for several shakers, and along one axis it goes on to
+the margin. The findings of the map and of the axis are looks and stay open. A record of time that nobody
+screened stops it, as it does for the system: screen it in the system's derivation before it is mapped.
+Ceilings on a component's response are never taken for the level of the test.
 
 ### Sources
 
@@ -149,6 +156,13 @@ Set up what is known: the service life, its events and the objects each event re
 | Add Event, Edit Event, Remove Event | An event's kind, seconds each time, occurrences and location. One a specification was issued from stays |
 | Add Source, Remove Source | Names an object of the project as field data, lab data, a model or a table, with a weight and an uncertainty in dB, and the unit, an article or a vehicle, it was measured on where you know it. States its origin, measured or simulated, and the unit of its values, where the object does not. Several objects of one kind can be ticked at the foot of the form and added at once: each is a source of its own, with the one class, origin, weight and unit given. Where one is refused, none is added, and the answer names each refused with why |
 | Set Origin | States whether a source that does not say was measured or simulated, after it was added, with who stated it. **State Origin** or **Edit Origin** under the source opens it with the source filled in. No step is to be done again for it |
+| Declare Component | Says what a specification is for, a component or a whole subsystem: the points it is mounted at, the point its motions are referred to, the points its own response is read at, and its mass where that is known. A point is a node of a geometry or typed coordinates. A reference point left blank is the center of the interface points, and a mass left blank is not known; the component says both |
+| Say What Stood in the Component's Place | For one source of an event: the component itself, another unit of the same design, a mass simulator, or nothing, with who stated it. A source nobody stated it of is shown as not stated, and nothing is filled in. Said again of the same source, it takes the place of what was said |
+| Declare Region | Names a set of channels, such as the gauges on the mounting face. Reference in Table Coordinates and Map Field to Control Points take a region, read its channels alone, and name the ones the source does not have |
+| Make Map to Component | Says how a component's motions are reached from the gauges of a region, a route for each band. It shows first what each route can do for these gauges. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Compare Routes | Takes one matrix to the component by every route that can run, and shows by band how far apart their levels are. It makes nothing. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Check Map Against the Lab Test | Applies a map to a lab test's own matrix and compares what it gives with what the lab measured at the component. The map holds the check, and a map that misses can still be used. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Derive for a Component | Makes a component's own environment from the system's and a map, with every record that can be mapped taken there, or brings the one there is up to date. It shows first what can be mapped. See [A Component's Own Environment](#a-components-own-environment) |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
 | Import Files | Several files at once, or a folder of them, each object named for its file. The project keeps its own name. A file brought in before is said, by its checksum, and so is one that holds the same samples as an object of the project |
@@ -255,7 +269,7 @@ and who took it, and the share of the record left valid.
 
 | Default | Value | Basis |
 |---|---|---|
-| Spike | Beyond 4 standard deviations, raised with record length so a clean record has a 1 % chance of being flagged | 4 is published (IES-RP 012.1); the rise is this project's own |
+| Spike | Beyond 4 standard deviations, raised with the record's length and with how many channels and records are screened together, so that clean Gaussian records have at most a 1 % chance of a flag anywhere among them | 4 is published (IES-RP 012.1); the rise is this project's own |
 | Clipping | A peak at 95 % of the range; random data clipped inside 1.5 standard deviations is rejected | Published (IES-RP 012.1) |
 | Clipping with no range stated | A pile of samples in a thin layer at the extreme | This project's own |
 | Noise floor | 10 dB for a density, 6 dB for a shock spectrum | Published (IES-RP 012.1) |
@@ -284,6 +298,11 @@ and who took it, and the share of the record left valid.
 | Positive and negative spectra apart | 6 dB | This project's own |
 | Share missing in a shock, at most | 5 % | This project's own |
 
+What Screen Data finds of the data is a look, from Lost samples to Drift between channels not determined
+below. The issue goes ahead with *Issue with these open* ticked, and the sheet names the record, the channel and
+what was seen. A record that was not screened, a check that could not be made and times that cannot be read still
+block, and so does what a screen finds of a shock where the table says so.
+
 | Finding | What clears it |
 |---|---|
 | Background not to be relied on | State the background or a threshold in Propose Shocks. It does not block |
@@ -296,7 +315,7 @@ and who took it, and the share of the record left valid.
 | Near the noise floor | The band under the floor is marked not valid |
 | Few averages | Overlapped or shorter frames, or the channel that costs the most left out. Where single samples lost here and there are the cause, the finding says how many frames a straight line across them gives back |
 | Gaps filled with a straight line | A look: screen the record afresh and leave the gaps masked, or a person accepts it. It says what the line did to this record |
-| Losses follow the level | A finding to settle, given once, at Reduce: the loud part was lost, so the spectrum reads low. Leave the record out, or a person accepts it by name. It stays on the sheet |
+| Losses follow the level | A look, given once, at Reduce: the loud part was lost, so the spectrum reads low. Leave the record out, or a person accepts it by name. It stays on the sheet |
 | Skew between channels | Says which channel is late. Aligned by a shared signal, or the cross terms dropped |
 | Drift between channels | The skew changes along the record. Aligning takes out the skew alone, so the cross terms are dropped, or a person accepts it |
 | Skew between channels not determined | A look, on the step that made cross terms with it: neither channel is shifted. Name two recordings of one signal, or a shared event; or drop the cross terms; or a person accepts it |
@@ -320,7 +339,7 @@ and who took it, and the share of the record left valid.
 | Part of the waveform outside what TWR corrects | A look, given when TWR is seeded: the waveform has energy TWR cannot correct at its rate, and the finding says what error that leaves against the draft's gate. Make the reference again with the high-pass and the low-pass the finding names |
 | Record ends while still ringing | The channel is left out for that event, or a person keeps it. A longer record settles it |
 
-![Simulated: the Screen stage after Screen Data, with two findings that block the issue and the actions each allows](screenshots/specify-stage-screen.png)
+![Simulated: the Screen stage after Screen Data, with two findings and the actions each allows](screenshots/specify-stage-screen.png)
 
 **Long records.** A record opened from a file is read a piece at a time, so Screen Data and Reduce Data do not
 need room for all of it. Sixteen channels at 51.2 kHz, simulated, took 1.8 GB to screen and 1.4 GB to reduce for
@@ -341,6 +360,9 @@ Turn what the mask leaves into spectra.
 | Track Sine Sweep | The peak acceleration of a measured sine sweep against its frequency, through a tracking filter |
 | Find Tones | Lines that stand over the broadband floor, with what tells a sine from a narrow band of random. A tone whose tests disagree is named, and a followed one is drawn against time. The class of each is picked in a row of its own: sine, narrowband, not a tone or separate sines |
 | Map Field to Control Points | A matrix at the field gauges taken to the lab's control points through mode shapes, before anything is combined. See [Several Shakers](#several-shakers) |
+| Correct Mass Loading | A record taken with nothing in the component's place, as a model says its mount would move with the component on it. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Map to Component | A matrix, or a time history, at the gauges of a region taken to a component by a map made before, before anything is combined. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Map Tones to Component | The tones lifted at the gauges, each amplitude and phase taken to a component by a map, with the spread of the map about each and the largest amplitude in any direction. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 
 **For several shakers.** The modules run frames of a power of two points. Suggest Settings lists the frame
 lengths near the one it suggests, with their lines and whether the modules run them, and Reduce Data says the same of
@@ -392,6 +414,8 @@ Take one limit from several records.
 | Life Damage and Response | The fatigue damage and extreme response of each event and of the whole life |
 | Derive Reference Matrix | A reference for several shakers by a published outline |
 | Rebuild Matrix at a Limit (This Project's Own Proposal) | A statistical limit of the levels with the averaged coherence and phase put back |
+| Derive Single-Axis Specifications | From a component's environment, one environment for each of X, Y and Z with a spectrum of every record along that axis, ready for Combine Sources. It shows first what testing one axis at a time leaves out. See [One Axis at a Time](#one-axis-at-a-time) |
+| Response Limits | A ceiling at a point whose response a test must not pass, or a level it is only watched against, from the records at that point. No test module reads them. See [A Component's Own Environment](#a-components-own-environment) |
 | Reference from Levels | A matrix where only levels are known, with no cross terms, those of independent drives, those of the least drive power that gives the levels, those of the buzz test, or one coherence and phase entered |
 
 A limit is over records of one quantity at one point and direction. **Combine Sources** reads the
@@ -446,13 +470,16 @@ not applied.
 | Lines under the lowest frequency stated | A look: the limit was asked for under the lowest frequency of interest stated at Screen, where few records speak and what they hold may be the recorder's own noise. Take the limit from the frequency stated |
 | Source short of the band, Source with a band missing inside it | A look: Sine Limit reads no source outside its own band. Give a source that covers the band, or a narrower band. A band missing outside the limit's own is no finding: the step keeps it and says so |
 | Different channels taken as one limit | A look: take a limit for each channel, unless they are places on one mounting that is to have one level |
+| Points of one record counted as records | A note: one shock limit is over several points of the same records, which are not independent, so its factor is that of more records than there are. The sheet gives how many records there are and the factor for those alone. Add records, or take a limit for each channel |
 | Floor and tones do not add up | A person looks at the band read and the classes |
 | Rest level not found in the record | State the level it rests at (Level a time history rests at), in the unit displayed or with a unit of its own, or give a record with quiet before or after the pulse |
 | Record ends while the response is still ringing | Nothing to clear: the damage counted is a lower bound. A longer record counts it all |
 | Event held out of the Gaussian test | Specify the event by itself, by replication, or fold it in with a reason and a name |
 | Cross terms repaired, Pair set to zero | Kept as they are. Read how far the coherence moved. The pairs set to zero are one finding, which names the first few and how many there are |
 | Reference levels no several-shaker test holds | A look: lines more than 60 dB under the highest level of their own control are likely the noise of the record. Derive it again over no more than the band the record was excited in, or keep it |
-| Held to the 3 dB cap | Holds. One finding names the controls it holds. **Above the 3 dB cap, accepted** says that a person went past it |
+| Held to the 3 dB cap | Holds, for the annex's average. One finding names the controls it holds. **Above the 3 dB cap, accepted** says that a person went past it |
+| Sum not held above the highest measured | A note, on the sheet: how far each control of a damage-weighted sum stands above its highest measured level, and the over-test to expect of a sum of several events. Nothing to clear. Enter a hold to keep it lower |
+| Sum held above the highest measured | A look, on the sheet: the hold entered, who entered it, what it took off each control and what that can cost. It is a note where no control reached the hold. Leave the hold blank for a sum that is not held |
 | Average low in damage | Nothing blocks. Combine the records by their damage-weighted sum, add margin, or derive the loud records on their own. It needs a look above 0.5 dB over the band, this project's own |
 | Records disagree on coherence | Nothing blocks. The records of one event are more than 0.3 apart in the coherence of a pair of controls, the largest less the smallest, this project's own size. The finding names the pairs, the lines and how many records. The reference has the coherence of their average. Records of few averages differ by scatter alone, so read it beside their averages; add records, or keep it (Hertzforge Journal 2026-027) |
 | Tone at one level at every control | Nothing blocks. A tone was larger at one control than at another, and is written at one level at all of them, so the others see more than the event gave them. The finding says how much more. A person asked for it in Lift Tones, or the tones were lifted at one control and laid on a floor of several, or it is a narrow band, which has one level over the floor it lies on. For sines, lift them at every control with each its own level |
@@ -605,6 +632,7 @@ Say what the test adds to the environment, and how long it runs.
 
 | Operation | What it does |
 |---|---|
+| Add Expansion Allowance | Decibels for the error of the map a component's records came through, with a basis, as a level of its own before the margin. It shows what was measured of that error first. See [An Allowance for the Map's Error](#an-allowance-for-the-maps-error) |
 | Add Margin | Decibels for the test's purpose, with a reason |
 | Scale Specification | Raises or lowers levels |
 | Set Test Duration | How long the test runs: the event's time in service, the time a document asks for each axis, with its clause, or your own. The levels do not change |
@@ -694,8 +722,10 @@ operations, because the hand-over differs by kind.
 | Purpose | Operations |
 |---|---|
 | What is left to do | Open Findings, What It Issues, Accept a Finding, Withdraw Acceptance, Confirm Import |
+| What the sheet is signed with | Add Assumption or Known Difference, Take Back Assumption or Known Difference: a line of your own on the sheet's list, marked as added, with who added it. An agent's is marked as the agent's. It settles nothing and holds nothing. Assumptions and Known Differences lists what the sheet will say as it stands now, and the shell shows it under the findings at Check and issue, with a button to add a line and one to take each back |
 | Going back | Bring Up to Date, Remove Step, Undo Last Step |
 | Whether it can be played | Check Feasibility, Predict Drive, Predict Notch |
+| What a component's test does to it | Compare Component Test with Field. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |
 | The tolerance | Set Tolerance: the alarm and the abort, either way about the level. On a floor with its tones they are set on each tone too, about its amplitude, and the result names both. Nobody chose the ±3 dB and ±6 dB a profile is written with: they are said to be the default until this step or another states them. It is set at any band: where the end levels were held flat past the limit, the result and the sheet say that the tolerance there is about a level with no data behind it |
 | Issue and replay | Issue Revision, Replay Derivation |
 | What a revision changed | Compare Revisions: any two issued revisions on one axis, with the controls only one of them has, the number of shocks or sweeps where it changed, and the difference in decibels by band. **Compare** beside an issued revision opens it, and the answer of Issue Revision has it for the revision before. Sine tones are drawn without the table by band, and waveforms are drawn over time without one |
@@ -819,7 +849,7 @@ operator before the draft takes it.
 
 | Kind | Test | Carried | Not carried, or left open |
 |---|---|---|---|
-| Random spectrum | Random | Breakpoints, tolerance and abort bands | Tones |
+| Random spectrum | Random | Breakpoints, tolerance and abort bands, and for one axis of a component how the control channels combine | Tones |
 | Random spectrum | Mixed Mode | Floor, narrowbands, tones, bands | |
 | Random spectrum with cross terms | MIMO Random | The matrix, tolerance and abort bands of each control | Tones. Narrowbands are refused: use MIMO Mixed Mode |
 | Random spectrum with cross terms | MIMO Mixed Mode | The matrix, narrowbands, tones, bands | Phase between the controls' tones and coherence of the narrowbands, where the specification states none: written as 0 degrees and 0, each as a finding. A phase measured in the records is carried, and a note says which |
@@ -909,7 +939,8 @@ What to expect, on synthetic records:
 
 Issue to Mixed Mode hands over the tones the floor was issued with, found by their hash.
 
-**A tone at several controls.** Name the controls in Written at DOF of Lift Tones, separated by commas. The tone
+**A tone at several controls.** Name the controls in Written at DOF of Lift Tones, separated by commas (in a script,
+`dof='1Z+, 2Z+'`). The tone
 has its own level at each: the level over the records at that control, taken as Level over the records says. A
 control whose records do not have the tone gets the most that tone can be there, which is all the record holds
 at its frequency, and a note says so. To write one level at every control, the level over all the records, choose
@@ -1116,6 +1147,12 @@ apart read 1.24 dB low at an exponent of 7.5. How low each channel reads is in t
 Nothing is added for it. Test of Equal Damage, for one control, sums damage over events, so it and this average
 treat one life differently. The sum below is the choice that counts damage event by event.
 
+That reading is of each control taken alone. The average also lowers coherence, which the structure feels and
+no single control shows. In this project's simulated study (two families of 24 simulated structures, missions
+of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or
+more events differed in level by 3 or 6 dB, and 1 to 4 dB low for 4 to 20 events of equal level, where the
+controls show nothing.
+
 **Events of different level.** Where events differ in level, run them in turn where the controller and the
 schedule allow. In one run, that needs a controller that can change its reference during the run, and whether
 it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single
@@ -1137,7 +1174,7 @@ each one's own current matrices, whichever derivation made them. An event with
 no time is refused. Suggest offers the sum where the average is found low in damage.
 
 - It is not the procedure of Annex E.
-- Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less
+- Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less
   narrowband damage at any one linear response than running each event with its own matrix in the same setup.
   It does not make up for a mounting that differs from the field's. Each event is taken by its average, and an
   exponent under 2 is refused.
@@ -1145,14 +1182,29 @@ no time is refused. Suggest offers the sum where the average is found low in dam
   the material's gives less damage than the events it replaces. With 7.5 used for a material whose exponent is 4,
   one event reads 2.3 dB low where the test is a tenth of the service time, and 4.7 dB low where it is a
   hundredth.
-- Held at the 3 dB cap it can be under the damage-equivalent level, and the result
+- In the simulated study named above it did not under-test where the base motion was met. A laboratory's drive
+  estimate can still leave parts of the structure short under any rule.
+- It is not held above the highest measured level: too low a test can end in a failure in the field, so it is left
+  to over-test. The sheet and the report say how far each control stands above its highest measured level, and what
+  over-test to expect.
+- **Hold at this many dB above the highest measured level** holds it, over the band and at each line. Blank is not
+  held. 3 dB is the annex's own figure for its average, and is not filled in; 0 holds the sum to the highest
+  measured level itself. The sheet and the report say the figure and who entered it.
+- Held it can be under the damage-equivalent level, and the result
   gives what was asked for and what is delivered at each control. A pair set to zero or a repair can do the same.
+  A hold takes away what the sum is chosen for. In simulation, held at 3 dB, 5 to 17 percent of missions had
+  a part of the structure over 1 dB short, and a mean error near zero can hide it. No other figure was simulated.
+- A derivation recorded before the hold was a figure was held at 3 dB, or let past that as accepted. It replays and
+  is brought up to date so.
 - Its excess grows with the number of events of similar level: for N equal events it is N^(1 - 2/b) in density.
+  In simulation the excess in stress was about 1 to 1.5 dB at two events of equal level, 2 to 3 dB at four, 4 to
+  5.5 dB at ten and 5 to 7.5 dB at twenty.
   The result states the excess at each control for the records at hand, the sheet and the report the largest, and above 3 dB over the band it needs a
   look, this project's own size. An example, worked by hand: two events of equal time 6 dB apart, at an
   exponent of 7.5, come out 2.21 dB over the average, where Miner's rule asks for 1.24 dB.
-- The 3 dB cap and the coherence rules hold it as they hold the average; where the cap acts, the level asked for
-  and the level delivered are both reported. No event's density is raised more than 4 times.
+- The excess stated is a difference in level at the controls and not the excess in stress in the structure. In
+  simulation it tended to read higher than that excess, over 1 dB high in 16 to 42 percent of missions.
+- The coherence rules act on it as they act on the average. No event's density is raised more than 4 times.
 
 Whichever is chosen, the step and the report give the dB between the two for each channel, over the band and at
 the worst line, and how far each is over the damage-equivalent level as delivered, its margin included. That level is exact
@@ -1183,7 +1235,11 @@ Published work uses the names "independent drives" and "buzz test" in more than 
 method, so go by the descriptions here and not by the names. A survey of how specifications are derived from data
 is in the Hertzforge Journal, 2026-025.
 
-- **None**: levels only.
+- **None**: levels only. With zero cross terms, a truncated inverse for the drive estimate and as many drives as
+  controls, a cap on the condition number near 100 in place of 1,000 lowered stress error by 7 to 8 dB in
+  simulation, and the levels met changed by under 1 dB. With twice as many controls as drives the gain was
+  under 1 dB. This is not general advice to truncate at 100. In Predict Drive the tolerance is one over that
+  cap: 0.01 is 100.
 - **Independent drives**: reads the FRFs you name, measured or modeled. At each line it finds the uncorrelated
   drives that come nearest the specified levels, and takes the coherence and phase of the response to those
   drives. The standard's method.
@@ -1287,7 +1343,7 @@ can be used.
 
 | Finding | What clears it |
 |---|---|
-| Part not rigid | Limit the band, leave a gauge out, specify at the gauges, or accept the fit. The share asked for is 0.9, this project's own |
+| Part not rigid | A look: the reference is made all the same, and the sheet says that the gauges are taken as one rigid part, by how much they are not and where that is worst. Limit the band, leave a gauge out, specify at the gauges, or issue it as it is. The share asked for is 0.9, this project's own |
 | Rigid fit nothing checks, Gauge nothing checks | Add gauges, or accept it. Six sensors fit six motions exactly, so nothing is left to check them with |
 | Motions poorly resolved, Motions not resolved | Leave them free or add gauges. The condition number allowed is 25, this project's own. A reference point far from the gauges is found too, where it raises their noise in a translation over 16 times, also this project's own: take a nearer point, or spread the gauges |
 | Limited motion held only if asked, Limited motions the controller will refuse | Leave the motion free, add gauges, or accept that the ceiling is held only where the setup asks for it |
@@ -1334,8 +1390,8 @@ the first band where any gauge fails.
 | Gauge errors not judged at a target | Nothing blocks. The control is not the kind of motion the gauges are, a rotation among translations, so how much a gauge's error grows there is not judged. An error there can be large and unseen |
 | Model checked in part | Stops there too, unless a person accepts the band by name |
 | Reference derived before its mapping | A look: map the measured matrices and derive again |
-| Rests on a mapping through a model | A note, kept with every reference made from a mapped matrix |
-| Averages inherited through a mapping | A note. The mapped matrix takes the least count among the field's records. It stands for the field's scatter and not for the model's error |
+| Rests on a mapping | A note, said once for a derivation with its mapped records counted. It names the routes, and calls the result a model's prediction only where a route is by a model's shapes or a model's FRFs |
+| Averages inherited through a mapping | A note. The mapped matrix takes the least count among the field's records. It stands for the field's scatter and not for the mapping's error |
 
 **What the leave-one-out check can and cannot tell.** It was measured on this project's simulated box and
 component, with exact shapes and no noise, over 59 triaxial candidate points, 901 lines from 100 to
@@ -1397,6 +1453,555 @@ a method that matches every control can do it with drives no shaker has. The Tik
 this project's own.
 
 ![Simulated: Derive Reference Matrix at Combine, previewed, with what it gives and the levels of three channels](screenshots/specify-several-shakers.png)
+
+### From System Gauges to a Component
+
+The gauges of a system are seldom on the interface of the component a test is written for. A map to a
+component says how its motions are reached from the gauges that were measured. It is made once, in Sources,
+and applied to every measured matrix, in Reduce, before a reference is derived.
+
+1. Declare Component and Declare Region say what the test is for and which gauges are read.
+2. Make Map to Component shows the routes there are for these gauges: whether each can run, what it
+   reaches, the band it holds over and what is known of its error, and the split of the span it suggests,
+   with the reason for each part. With no band typed it shows only that.
+3. Type `suggested` to use the whole split, or a route for each band, one to a line, and make the map.
+   `rigid` alone is every line.
+4. Map to Component takes each measured matrix, or time history, through the map. Derive for a Component does it for every
+   record of an environment at once: see [A Component's Own Environment](#a-components-own-environment).
+
+Three things a component's test often needs are not of the map, and are where they are for any specification. A
+workmanship or minimum level is Apply Workmanship Floor, in [Shape](#shape), and its order with the margin is in
+[Margin and Duration](#margin-and-duration). Variability from record to record is in the statistic of
+[Combine](#combine), with a stated deviation where the records are too few to give one. Several places on the interface
+as one zone is a way to take an axis, in [One Axis at a Time](#one-axis-at-a-time).
+
+| Route | Typed As | What It Is |
+|---|---|---|
+| Direct | `20-60: direct` | The target is one of the gauges. Its own rows, with nothing to check |
+| Rigid body | `20-60: rigid` | The gauges and the interface are taken to move as one rigid body. All six motions take three gauge locations not in a line; fewer resolve fewer, and the map says which |
+| Modal | `60-500: modal` | The gauges are fitted with the structure's mode shapes, and the fit is read at the component. The shapes are a model's or a test's, and the modes of a band follow the rule chosen |
+| Measured map | `60-2000: measured` | The FRFs of a system-level lab test, from its drives to the gauges and to the component, give the motion at the component that goes with the motion at the gauges, a matrix at each line |
+| Measured map, from responses | `60-2000: measured` | The same, where no drive signal was kept: name the lab test's matrix in place of FRFs, and the map is estimated from what it measured at both |
+| Model's FRFs | `60-2000: predicted` | The same calculation on a model's FRFs, those of an article model among them. It is a model's prediction, and is marked so |
+| Lab's gauges | `60-2000: lab` | What a lab test measured at the component, taken as it is, at the level of each field record |
+| Nearest gauge | `500-2000: nearest` | Each target takes the nearest gauge that senses its direction, as it is. The map names the gauge and how far away it is |
+| Zone's level | `500-2000: zone` | Each target takes the highest level of the region's gauges in its direction, with no coherence between targets. A rotation takes its level from the rigid body fitted to the gauges |
+| Stated | `60-2000: stated 0.01 g^2/Hz` | A level a person chose, or a factor on a gauge's density, `stated 2 x 12Z+` (2 is 3 dB). It has no cross terms, and needs its basis in words |
+
+A stated level is of translations; add one for the rotations with *and*, such as
+`stated 0.01 g^2/Hz and 0.5 (rad/s^2)^2/Hz`. An agent may make a map, and may not state a level in it.
+
+The map gives the interface's motions about the component's reference point, or the component's points that
+are nodes of a geometry. A target that some band does not reach is left out of the whole map, and the map
+says why, so that a matrix is whole at every line.
+
+**The split suggested** is the rigid body as far up as it is suggested, then mode shapes an octave at a time,
+and above them the nearest gauge as it is, or the zone's level where no gauge can stand for a target. Mode shapes
+stop at the last mode, where a fit does not resolve, where they lose a target, and, with a matrix of the event
+to check them with, where leaving a gauge out does not pass. FRFs, where they are named, go on from there by the share of the
+field they carry. No part of the span is left empty. An edge between two routes has three figures and is never past
+what supports the band under it, and the last band ends where the field records named, or the matrix checked with, do. `suggested` on a
+line of its own, beside bands typed, fills only what they leave. A band typed is never changed, and the map
+records which bands were suggested and why. A map split by a check records that check, so it is no longer an
+independent one.
+
+**The nearest gauge and the zone's level** say nothing of how the structure carries the motion from the gauges
+to the component, so their error is not known. The mark says *reached by the nearest gauge* or *reached by the
+zone's level*, and Map to Component adds a note. Neither needs a basis, and an agent may use them.
+
+**How far up the rigid body holds** follows the first elastic mode of the structure. It is suggested up to
+0.50 of that mode where it is from a test's shapes or typed by a person, and 0.31 where it comes from a model
+nobody has checked, or from shapes that do not say whose they are. Both are from studies in simulation of two families of structures, and are this project's own. There, four spread
+triaxial gauges gave the interface within 3 dB on average up to 0.50. Nothing is refused past the band suggested: the
+map and the answer say how far past it is. Where the mode is not known, the map says the band is not judged.
+
+**A modal band** is the matrix Map Field to Control Points uses for the same shapes, gauges, band and modes.
+It needs both ends of its band, since the modes are chosen by them. The map holds the modes fitted, how many
+gauges they were fitted to, the condition of the fit, and how much an error at the gauges is raised at each
+target. Fewer modes than gauges are needed, by at least one point's gauges, so that a point can be left out
+and still be predicted. A band short of that is made all the same, and the map says what it is stretched by.
+Where the gauges give no one answer, the band takes a Tikhonov weight or fewer modes.
+
+Name a matrix of the event to check it with: each point of gauges is left out in turn, and the map holds how
+each band came out. Without one, the map says it was not checked that way. A band that fails is made and
+marked, and not refused. A band that passes was checked at the gauges, which does not bound the error at a
+point that carries none; Check Map Against the Lab Test does that where the lab test has gauges there.
+
+The interface's motions come from the interface points the shapes have, with a rigid body fitted to those
+points. Two such points, or points in a line, give fewer motions, and the map says which.
+
+**Shapes from a test** have to have values at the component's points: gauge those points in the test, or carry
+the shapes to them through a model with Expand to Model DOFs, which needs the length unit declared on both
+geometries. A set with no rigid-body modes gives a poor result on a structure that was free or softly held.
+Generate Rigid Body Modes, Project onto Basis DOFs and Merge into One add them. The mark says whose shapes
+were used, by what the set says of itself; where it does not say, choose it on the form.
+
+**A band by FRFs** takes the FRFs from one set of forces to the gauges and to the component. At each line the
+motion at the component is the FRFs to it times an inverse of the FRFs to the gauges, so whatever forces made
+the field, at those locations, the levels and the cross terms come out right. Motion made by a force somewhere else does
+not. It takes at least as many gauges as forces, FRFs from every force to each point, and gauges that tell
+the forces apart. A band short of that is made where a number can be given, and says what it is stretched by.
+
+- *Whose FRFs.* The mark says *carried through a measured map* or *carried through a model's FRFs*, by what the
+  FRFs say of themselves and not by what was typed. FRFs estimated from the time histories of a run are that
+  run's, and the mark adds *(from simulated data)* where the run was simulated. Where nothing says whose they are, the
+  band is as it was typed.
+- *From responses alone.* With no FRFs named, the map is what goes with the gauges' motion in the lab test's own matrix.
+  Noise on the reference gauges makes it low: by 3.5 dB for one gauge with noise of half its level, and by 0.27 dB in the median for 24 of them on a simulated bar. It
+  holds only for the forces that run applied. FRFs from the drives have neither fault, so name them where they are there.
+- *A direction the gauges hardly see* is dropped, or held down by a Tikhonov weight. Left to the package, a
+  direction under 0.01 of the line's largest is dropped where the same number go at every line. Where that number changes from line to
+  line, each is held down by a weight of 0.0001 of the line's largest squared, since dropping would make the map jump. Both numbers
+  are this project's own. The map holds which was done and why, with the condition and the rank by band.
+- *Lines.* The map holds a matrix at each line of the FRFs. A record on other lines is read between them, the real
+  and the imaginary parts each along a straight line, and never past them: a band next to it goes on from there, unless
+  it is a stated one, and otherwise those lines are left out and named.
+
+**The share of the field a map by FRFs carries** is how much of a field matrix's motion at the gauges its forces
+can make there, by power, an octave at a time. Name field matrices under **Field matrices to hold a band by FRFs
+against** to see it before the map is made; Map to Component and Derive for a Component give it for every record. It is
+judged only where there are more gauges than independent forces, and the answer says where it is not.
+
+| Share | What Is Said | What Is Suggested |
+|---|---|---|
+| 0.9 or more | Most of the motion is carried | The map |
+| 0.6 to 0.9 | The map is incomplete | The map and the nearest gauge are both shown, and neither is preferred. `suggested` takes the nearest gauge or the zone's level |
+| Under 0.6 | The map is incomplete, and such a map was mostly wrong in simulation | The nearest gauge, or the zone's level. The map can still be typed |
+
+Both limits are this project's own, from its simulated study. There, under a share of 0.6 the map was more
+than 3 dB wrong at the interface in about nine bands in ten. At 0.9 or more it beat a gauge used directly by 3 dB or
+more over the whole band, though not in every band. **A high share does not show that the map is right:** a force the
+map does not know makes motion inside its directions too. On a simulated bar a map from six drives carried 0.97 of a field
+forced somewhere else, and was 27 dB off at a line.
+
+**The lab's gauges taken directly** use the matrix a lab test measured at the component as the component's environment.
+For each field record it is multiplied by one number at each line: the power of the record over that of the lab test, each
+summed over the gauges both have. One number for the whole matrix keeps it a motion that can exist, and keeps the part of the component's motion that the
+reference gauges do not explain, which an FRF map drops. The mark says *lab gauges standing in*. What it rests on goes with it:
+
+- It is one unit and one test. Its coherence and phase are the lab test's for every record, and nothing checks it at the component.
+- Every record shares the one lab matrix, so the scatter at the component is only that of the level at the shared
+  gauges, and a limit taken over the records understates it. The lab test is not a field record, and no count includes it.
+- How far each record is from the lab test at the shared gauges is shown an octave at a time: in level, and then in level,
+  coherence and phase with that level taken out. They are said to match within 3 dB, 0.2 in coherence and 30 degrees, where the two
+  were within 6 dB to begin with. These limits are this project's own and decide only what is said. Past one of them, or with one gauge to
+  compare, it is a known difference for the sheet.
+
+It is listed among the routes and never suggested.
+
+Lines in no band of the map are left out, and the answer says which. What a rigid body, mode shapes, FRFs, the lab's gauges or a stated level
+reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
+reference made from it. A small misfit at the gauges does not show that the interface is right.
+
+**Comparing routes.** Where nothing was measured at the component, Compare Routes takes one matrix through every
+route that can run: a gauge that is there, the rigid body, the nearest gauge as it is, each set of mode
+shapes named, FRFs or a lab test's responses, and the lab's gauges. It gives the difference in level between each two by band, as an rms over the lines at each target
+both reach, and names the largest. Two routes that rest on different things, such as a rigid body and a model's
+shapes, and agree within the difference allowed are evidence for both. Two that read the same gauges are not, nor are two that
+come from a lab test, such as a measured map and a test's shapes: the lab tests named are taken to be one, with one unit and one
+mounting. A model's FRFs and the shapes they were computed from are one thing too. Two
+that disagree get a look that names them and the band: at least one is off there, and the comparison does not say
+which. The difference allowed is 3 dB by default, this project's own. It makes no map and changes nothing.
+
+**Checking a map against a lab test.** Where a lab test gauged both the reference points and the component, Check
+Map Against the Lab Test applies the map to that test's own matrix and compares. It opens with a verdict in
+words, and gives the error in level, coherence and phase for each band, an octave at a time, and for each
+check point, with the worst named. Check points are channels of the lab's matrix that are targets of the map
+and are not read by it. For a map of the interface's motions they are the motions of the rigid body fitted to
+the interface points measured. The error allowed is 3 dB by default, this project's own.
+
+What the check rests on is said beside it:
+
+| The Map | What a Good Check Shows |
+|---|---|
+| Rigid, or a model's shapes | The check points are points the map never saw |
+| A test's shapes, fitted to one run and checked on another | Evidence. Name the first under **Run the map was fitted on**; a map made from a run says so itself |
+| Measured, or the lab's gauges, made from one run and checked on another | Noise, conditioning and linearity. With the same force locations in both it does not show that the map holds for forces the lab test never applied |
+| Any of these, or a leave-one-out check, from the run it is checked with | Little: it is a check on the map's own data. Fitting on part of a run and checking on the rest needs its time history, and is not built |
+| A matrix that was used to choose the map's routes | Not independent: it is marked *chosen on this check* |
+
+Where the project holds two runs with the gauges and the component, Make Map to Component suggests making a measured map
+from the one whose motion has the more independent directions, as drives that are not correlated give, and checking it on the
+other: a map learns only the directions its run excites. A map checked on its own run is told of any other run there is.
+
+Name the field records of the event to see the lab test's level against each at the reference gauges. A lab
+test more than 6 dB from the field (this project's own number) is said to be another condition.
+
+For a rigid band the check gives how well the gauges fit a rigid body, and that says nothing of the interface.
+Where the map or the form names mode shapes, it also gives how far the interface leaves the gauges' rigid
+motion by those shapes. Check Rigid Motion reads a time history, so it is run on the record itself.
+
+The map holds each check, so its hash changes, and a step done with it before says so. What a map rests on goes into the
+step of Map to Component, and nothing in this table blocks:
+
+**A time history** goes through the same map, for a shock, a sine or a replication, which need the waveform.
+Name histories in place of matrices, all of one kind in a step:
+
+- *Which bands.* A direct, rigid, modal, measured or predicted band is a ratio of motions, and a waveform goes
+  through it. The nearest gauge, a zone's level, the lab's gauges and a stated level give a level and no
+  waveform, so the mapped history stops at the first of them above the bands it goes through. It is issued
+  up to there, and *Mapped history stops below the band asked* says where, for the sheet too. The band asked is
+  what the record is good to, the sample rate over 2.56. Bands under the first that gives a waveform are left
+  out in the same way, and *Mapped history starts above a band that is a level* names them. It stops at a gap in
+  the map too, and says where the map gives a waveform again.
+- *How.* A map that is one constant matrix over every line, such as `rigid` alone, is applied to each sample
+  and is exact. Any other is applied line by line to each unbroken run. The run's ends are tapered over up to
+  0.05 of it, shortened to stay clear of a marked event and of the largest sample. Bands that meet are blended
+  over a twelfth of an octave, and the motion falls to nothing over a twelfth of an octave inside each end of
+  the mapped band. These numbers are this project's own.
+- *Phase.* A map is a ratio of two responses and no filter that has to be causal. It is applied with its own
+  phase and no delay added, so a mapped sample can rest on samples after it.
+- *Gaps.* No motion is mapped across a gap or a masked stretch, on any gauge the map reads. It stays a gap.
+- *What goes with it.* Its unit, its marked shocks, how it was reached, and the lines it holds.
+
+The answer holds a check of the arithmetic: the spectrum of the mapped history beside the record's own matrix through
+the same map, by octave, in dB. It does not say that the map is right.
+
+A mapped history is read by the operations any history is: Shock Limit, Track Sine Sweep, and Replication
+Reference, whose result is the reference of one shaker, or of several with a control in each column. A spectrum they
+make can have lines outside the band that was mapped, as a shock response at 10 Hz of a history mapped from
+150 Hz. *Lines outside the mapped band* names them on the step, and the level there is not that of the event.
+Two looks are of shocks. *Map made at another level than the shock* is raised for a shock through a band whose map
+is of a model or of a run, since joints slip and close at a shock's level. A direct or rigid band raises none.
+*Pyroshock taken through a map* is raised where Screen Data was told that the record is a pyroshock, or where a
+Shock step reads it with **Pyroshock** set.
+
+**Tones** go through the map by Map Tones to Component. Lift Tones at the gauges first, with every gauge of the
+region named so that each has its own level and phase, and name the sine specification it makes:
+
+- *At its frequency.* The amplitude and the phase at each gauge go through the map there. A tone that drifts is
+  taken along its range, at points no further apart than the width.
+- *Over a width.* A map by FRFs is noisy at a single line, so it is averaged over 2% of the frequency about the
+  tone, half on each side, and never past its lines. The width is on the form and is this project's own. The table shows how far
+  each line in that width is from the value used. A wide spread says that the map changes under the tone, or is
+  noise. A route that is one matrix has no spread.
+- *Off the axes.* A tone moves a point along an ellipse. The table gives its largest amplitude in any direction,
+  and that direction, beside the amplitudes along X, Y and Z. Equal tones in phase on three axes are 4.8 dB
+  over each of them. *Tone strongest off the test axes* is a look over 1 dB, this project's own.
+- *What it rests on.* A phase that was assumed at the gauges, or one level written at all of them, is said, since
+  the result rests on both. Rotations are in the table, and the specification holds accelerations alone.
+
+Add Tones to Floor lays the result on a floor derived at the component, and Sine Limit reads one tone. A sweep that is
+one long record is better mapped as a time history, and tracked at the component.
+
+| Finding | What It Says | What Clears It |
+|---|---|---|
+| Mapped history stops below the band asked | A look: the highest line mapped, and which route is above it | Another route in that band, or use it as it is |
+| Mapped history starts above a band that is a level | A look: the lowest line mapped, and which routes are under it | Another route in that band, or use it as it is |
+| Lines outside the mapped band | A note: the lines of a spectrum of a mapped history that are outside the band it holds | Nothing |
+| Map made at another level than the shock | A look: which bands went through a map of a run or a model | Another route in that band, or use it as it is |
+| Pyroshock taken through a map | A look: near its source a pyroshock is a stress wave, far above the first modes | More gauges, at the component, or use it as it is |
+| Tone strongest off the test axes | A look: the tone, its direction and how far over the largest axis it is | Nothing. Use it as it is, or test on several axes at once |
+| Tone not taken to the component | A look: the tone, or the part of its range, where the route gives a level alone, or where the map has no band. It says which | Another route in that band, or a band there |
+| Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
+| Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
+| Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
+| Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
+| Rigid body used with no elastic mode known | A note: no first elastic mode was given, and no lab test checked the band at the component, so how far up a rigid body holds was not judged | The first elastic mode in Make Map to Component, or a check with a lab test |
+| Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
+| Band with no route | A look: no route of the map was given a band between two others. The level there is drawn between the bands beside it and is not measured, and the map's table has a row for it | A route for that band |
+| Band cut to what the data holds | A note: a band was asked past what its data holds, such as FRFs that end below it. The map gives nothing in the rest of it, and the note says both bands | Data over the whole band, or another route in the rest |
+| Rests on the level of gauges elsewhere | A note: a band rests on the nearest gauge or the zone's level. Where several points take one gauge it names them, as the coherence of 1 between them is from the map | Another route in that band |
+| Rests on a map through FRFs | A note: whose FRFs, from how many forces, and what they hold for | A check with another run |
+| Map through FRFs is stretched | A look: fewer gauges than forces, or gauges that do not tell the forces apart | More gauges, or another route |
+| Lab gauges stand in for the field | A look: one unit, one test, and nothing checks it at the component | Another route in that band, or use it as it is |
+| Scatter is of the level alone | A note: a limit over the records understates the scatter | Nothing |
+| Field record and lab test at the shared gauges | A look: how far the two are apart, and whether that is a known difference | Another route in that band, or use it as it is |
+| Map estimated from responses alone | A look: noise on the gauges makes it low, and it holds for the forces of that run | FRFs from the drives, or another run to check it with |
+| Field motion the map does not carry | A look: the share of a record that is under 0.9, by band | Another route in that band, or use it as it is |
+| Share of the field the map carries | A note: a share of 0.9 or more, and what it does not show | Nothing |
+| Share of the field is not judged | A note: no more gauges than forces | More gauges |
+| Modal band did not pass a check | A look: not checked by leaving a gauge out, or not passed | More gauges, or another route |
+| Expansion error not allowed for | A look: the measured error of the map is over what its check allows and no allowance was added, or the allowance is smaller. It says both numbers | An allowance with its basis, another route in that band, or use it as it is |
+| Component differs between the map and the data | A look: what stood in the component's place for the lab test, the shapes or the FRFs of the map, and in a field record. Where either is not stated it says so, and never that they are the same | State it for each data set, another route in that band, or use it as it is |
+| Component loads its mount | A look: a record was taken with nothing in the component's place, or with a mass simulator that is not known to be within 10 % of its mass (this project's own size) | State it for each data set, or use it as it is |
+| Map made at another level than the data | A look: the lab test that checked the map was more than 6 dB from the field record at the gauges they share, this project's own size | A check with another run, or use it as it is |
+| Outside the band the lab test covered | A look: the bands where the map is used past its lab test, or more than a tenth past the first and last mode of a test's shapes (this project's own size) | Another route in that band, or use it as it is |
+| Map not checked at the component | A look: no lab test checked the map at a point of the component in the band it is used in | A check with a lab test, or use it as it is |
+| Coherence set by the map, not the data | A look, on a reference made from mapped matrices: it has more controls than the map has independent motions in a band. A rigid band gives six at most, a modal band its modes, a band by FRFs its forces, the nearest gauge as many as there are gauges taken | Fewer controls, the levels with no cross terms, or use it as it is |
+
+What was in the component's place is stated for each source of an event, with the mass of a simulator where
+it is known. Two that are stated and differ are a known difference, which the finding's sentence for the
+specification sheet begins with. None of these stops the work.
+
+**The load of the component.** A mount with nothing on it moves more at the component's resonances than it
+does with the component there. Correct Mass Loading, in Reduce, divides a record's spectrum line by line by
+|1 + W1/W2|², where W1 is the component's apparent weight at its mount and W2 the structure's
+(NASA-HDBK-7005, equation 6.20). Give each as FRFs with one drive point along the axis, a force per
+acceleration or an acceleration per force, from a model of each. Two equal masses lower the spectrum to a
+quarter, 6.0 dB. Where the two are out of phase it can raise the level.
+
+It is only of a record stated as taken with nothing in place, and only of its own spectrum along one axis,
+before any limit. A limit, an envelope over points and a maximax spectrum are refused, since they have filled
+the notches this is about. Data taken with a mass simulator is not corrected: its own load would have to be
+taken out first. There the finding above states the difference, and the work goes on. A line the two do not
+cover stays as measured, and the step counts them. The result is a new object beside the record, marked a
+model's prediction, and the note *Corrected for a load by a model* carries the sentence for the sheet, with the band corrected and the lines that were left as measured.
+
+### A Component's Own Environment
+
+Derive for a Component, in Sources, takes the environment of a system and a map to a component, and makes
+the component's own environment in the same project. **Map first, then derive:** each record is mapped, and
+the statistics are taken at the component. A limit taken at the gauges first and then carried through a map
+is another number, since an envelope has no phase between its gauges.
+
+Without Make It it shows a table of what it would do and changes nothing. With it:
+
+- The component's environment says what it rests on, and holds the component and the map by content.
+- Its events have the names, kinds, durations and counts of the system's, each linked to its original.
+- Each field record is mapped as its event's kind needs it: its matrix for random; its time history for a shock,
+  a sine or a replication, or its matrix where it has no history; and both for random with tones, whose floor
+  is a density and whose tones are read against time.
+- Each record that has these with the map's gauges is mapped, by one step of Map to Component in a
+  derivation of its event, and is a source of that event. It carries the weight, the adder and the unit the
+  system's event gives the record, and says which route reached it.
+- What cannot be mapped is listed with what to do, and the rest go ahead:
+
+| Listed | What to Do |
+|---|---|
+| A time history of a random event, with no matrix yet | Compute its cross spectra at Reduce, in a derivation of the system's event |
+| A matrix without a gauge the map reads | Compute it with every gauge of the region, or make a map from the gauges it has |
+| A lab test, a model's result or a table | Nothing: only field records are mapped. A lab test checks a map |
+
+An event with nothing to map is made with no source. Only an environment with no record that can be mapped is
+refused. A mapped source is held in the class of a model's prediction, since no gauge measured it there, unless
+every band is direct. It is tagged MAPPED, not MODEL, with its routes beside it, and the sheet counts it as a
+mapped record: a band of it can come through a measured map, or from a gauge as it is, with no model at all.
+
+**When something behind it changes.** A record measured again, a new record, another map, or a changed
+event, region or component shows as one finding in the component's derivation, *What the records are
+mapped from is not as it was*. It is a look, it can be accepted, and what was mapped before can still be
+used: a specification issued so says on its sheet what had changed. FRFs or a lab matrix behind the map whose own
+recording changed, and that were not computed again, are named there too, and are computed again first. The
+finding's link opens Derive for a Component, which brings everything up to date:
+
+- New events and records are added, and what rests on something changed is mapped again in its place.
+- The later steps of the component's derivations are run again with the values they had.
+- What a person did there stays, and is said: an event or a weight changed there, a source taken out, a
+  product changed by hand, and what an issued revision was made from.
+
+An agent may run it. It does not bring later steps up to date for an agent, since that is a person's.
+**What the specification is written at.** The operations that combine and derive are the ones any
+environment has:
+
+| Written At | How |
+|---|---|
+| The interface's motions | Reference in Table Coordinates, each motion specified, limited or free. A map that gives the interface's motions is taken as it is, rotations with them, about the map's own reference point: leave the geometry and the reference point blank. Three motions or one can be given, and the others are free. A map that gives interface points goes through the rigid fit, which says how much of their motion is rigid |
+| One axis at a time | Derive Single-Axis Specifications, then the Random stages on each axis. See [One Axis at a Time](#one-axis-at-a-time) |
+| Points on the component, as controls | Derive Reference Matrix, or Rebuild Matrix at a Limit, on the records at the response points |
+| Points whose response is held or watched | Response Limits. A ceiling and a watched level are the same limit of the records, held differently |
+
+Derive Reference Matrix reads translations alone. Given an interface's motions it says so, and that
+Reference in Table Coordinates takes the rotations.
+
+Response Limits makes an object of its own, with an autospectrum for each point, and its step is part of the
+derivation that is issued. It says whose data the levels are of, and counts one record once, as every limit
+does. The specification's sheet has a row for them, with the rms at each point. No test module holds a ceiling yet, so it is reported after the run: name the object as the profile of a
+limit channel in the report's test requirement.
+
+What is open on a record in the system's derivation shows in the component's as it does in any derivation
+that reads another's product. Two things do not come up with it. That a step there is out of date is told of
+what was mapped from it. An uncertainty or a weight no step applied goes with the source, and is asked for
+where it is spent.
+
+### One Axis at a Time
+
+Derive Single-Axis Specifications, in Combine, takes a component's environment and makes a test along X, Y
+or Z of the interface from its mapped records. Each axis gets **an environment of its own**, named for it
+(*Box in Life along X*), that rests on the component's. Its events have the durations and counts of the
+component's events, and each record is one spectrum there. The Random stages then work on it as on any field
+spectrum: Combine Sources, Shape Profile, Add Margin, Set Test Duration and the response check. The answer
+names the axes that go together. Without Make Them it shows everything below and changes nothing. For each
+record it runs Take One Axis, a step in Reduce that takes one axis from one matrix, time history or set of
+tones and can be run by hand. A shock, a replication and the tones of an event go the same way, as motions
+and not as spectra: see *Time histories and tones* below.
+
+**The way an axis is taken.** The interface moves in six ways, and a single-axis test has one line. There is
+no single right way to go from one to the other, so it is a choice:
+
+| Way | Keeps | Gives Up | Control That Matches | In the Simulated Study |
+|---|---|---|---|---|
+| Translation of the reference point | The motion of the interface as a whole | What the rotations do at the points | One point, at the reference point | Under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family |
+| Envelope over the interface points (the default) | The highest point at every frequency | That no one point has every peak | Maximum of the interface points | Came nearest on the box family, and over-tested by about 6.5 dB on the frame family |
+| Average over the interface points | The mean power of the points | The points that move more than it | Average of the interface points | Came nearer than the envelope on the frame family, as the reference point did |
+| Statistical limit over the interface points as one zone | The scatter from point to point | Which point was which | Average of the interface points | Not tried |
+| Matched to the component's response | The response the component had in service | The motion of the interface itself | The interface, with the response watched | Over-tested by about 11 dB on the frame family, and was not tried on the box family |
+
+The study is simulated: random only, on two families of 24 simulated structures. It does not single out a
+way. The envelope is a default and not a finding, and is recorded as one unless somebody chooses. The last
+way is not available here: it needs the component on its test fixture, measured or modeled, from the motion
+of the base along each axis to the component's response points, and the field of every record at those
+points. [The Component on Its Own Fixture](#the-component-on-its-own-fixture) shows how near a test taken
+another way comes to that response.
+
+The zone gives every interface point's spectrum of a record at once, and Combine Sources takes the limit over
+points and records together with the statistics it has. The points of one record are not independent of each
+other, so the count of records says more than the data does.
+
+**What an axis rests on.** The translation along it, and the two rotations whose arms reach the interface
+points in that direction. The preview lists them for each record with whether the record holds them. From a
+record of the six motions, the motion of the points is computed as that of one rigid body, and that is said.
+From a record of interface points, the reference point comes from the rigid fit. An axis that cannot be given
+is listed with why, and the others go ahead.
+
+**What one axis at a time leaves out.** These are descriptions by octave band. None of them is a test, and
+none has a pass:
+
+| Line | What It Says |
+|---|---|
+| Rotations | The share of the interface points' power that the three rotations carry: what they do alone, over that and what the translations do alone |
+| Axes run apart | The largest coherence between two of the translations, and how far the motion along its strongest direction, one direction for the whole band, is above the largest single-axis level. For equal and fully coherent motion in phase in three axes that is 10 log10(3) = 4.8 dB. Two axes a quarter turn apart go round, and no direction is over either |
+| Not rigid | The share of the interface's motion no rigid motion holds. Not known where the record is six motions, where the points have no more channels than rigid motions, and in a band a rigid-body map reached |
+| Response | What the three tests, one after another, would do to the component beside the mapped field. Not computed here: it takes the component on its fixture, and is done at Check. See [The Component on Its Own Fixture](#the-component-on-its-own-fixture) |
+
+Each is a note in the step, with a sentence for the specification sheet. In a derivation's findings they read
+*Rotations left out of a single axis*, *Axes run one at a time*, *Motion no fixture gives* and *Response to
+the tests not computed*, beside *Axis taken one way*, which says how the axis was taken and by whom. None
+can fail, and none says that little is lost. With them goes what is known before
+any data is looked at: in simulation, on the same two families, running the axes one at a time lost about
+1.6 dB of the component's stress in both, and dropping the rotations lost about 1.0 dB on the box family and
+1.7 dB on the frame family.
+
+**Motion along the other axes.** The step holds each other axis as limited at its mapped level, or free, as
+you choose. The rotations are free. The mapped level is shown beside the published bound for a single-axis
+random test: under 50 percent of the density along the tested axis below 500 Hz, and under 100 percent above
+(MIL-STD-810H, Method 514.8, Table 514.8-II). It is a reference, not a rule.
+
+**Time histories and tones.** An envelope and an average are of spectra. Neither is the motion of any point, so
+neither can be played, and a time history or tones are taken another way, chosen on its own:
+
+| Way | Keeps | Gives Up | Used For |
+|---|---|---|---|
+| Every interface point, each a record of its own (the default) | Every point's motion | Which point was which, once a limit is taken over them | Shock Limit, which takes its limit over the response spectra of the points and the records together, and a limit of tones over the points |
+| Translation of the reference point | The motion of the interface as a whole | What the rotations do at the points | One waveform to play, or one tone |
+| One interface point, by its name | The motion that point had, what the rotations add included | The points that move more than it | One waveform to play, or one tone |
+
+Each is the motion itself, sample by sample, with its unit, its marks, its shock windows and the band it was
+mapped over. What Screen Data masked stays masked. A point typed as a place has no node, so it is given a
+free number, and the step says which. An axis has the kind and the count of the component's event, and the Shock,
+Sine and Replication stages work on it as on any field record. Replication Reference plays one of the points:
+name it, or its record.
+
+Tones that Map Tones to Component made can be taken by hand with Take One Axis, or named a source of the
+component's environment and taken with the rest. A map that gives the interface's motions gives tones for the
+three translations alone, so take those by the reference point.
+
+What a test along one axis leaves out of them is the note *Motion of the axes together left out*, with its
+sentence for the sheet. For a shock it is the timing between the axes, and for a replication that the three
+histories happened together. Both say how far the three axes together reach over the largest of them alone.
+Both then say what such tests lost in simulation, on two families of 24 simulated structures on a rigid fixture,
+as the peak stress in the component:
+
+| What Is Run, One Axis at a Time | Read Low by, Simulated | What That Holds |
+|---|---|---|
+| Each axis's own history at one reference point, replayed | About 6 to 7 dB: 7.1 dB on the box family, 6.4 dB on the frame family | The replay also leaves out the rotations and the motion of the mounts against each other. Running the axes in turn is only part of the loss, roughly a fifth to a half of it, which was explored and not tested |
+| One pulse made to match each axis's shock response spectrum | About 6 to 9 dB: 8.6 dB on the box family, 6.2 dB on the frame family | All that such tests lose together. It was reported, and was not one of the study's hypotheses |
+
+For tones it is the phase between the axes, with the table of the strongest direction of each tone and the
+look *Tone strongest off the test axes* where it applies. The other lines above, and the motion along the other
+axes, are read from a matrix and are not computed from a time history or tones.
+
+**Run again** after the component's environment changed, it takes the changed records again in their places,
+adds new ones and runs the later steps again. It leaves what a person did, as Derive for a Component does,
+and says so. The way stays as it was where nobody asks for another. What is behind an axis shows as *What the
+records are mapped from is not as it was*. Bring the component's environment up to date first, then its axes.
+
+An agent may run it, and the way is then recorded as the agent's choice. It leaves a way that a person chose.
+
+Seeding a Random test sets how its control channels combine to match the way: the highest channel for the
+envelope, the weighted average for the average and for the zone. The channels are still yours to name, the
+interface points, each of one weight. For the reference point the seed says to control on that channel alone.
+Where the records of one specification were taken in ways that differ in this, the seed sets nothing and says so.
+A specification that is of no axis says nothing of it, and the draft keeps what it has, from an earlier seed too:
+look at it when you seed a draft again.
+
+### An Allowance for the Map's Error
+
+The level of a component's specification rises for three different reasons, and Specify keeps them as three
+separate steps: the factor of the statistic for the scatter between records, an allowance for the error of
+the map, and the margin for the purpose of the test. The error of a map is a bias of one structure and not
+scatter, so more records do not make it smaller, and the statistic does not hold it.
+
+Add Expansion Allowance, in Margin and Duration, opens on what is known of that error, by octave band:
+
+| Column | What It Is |
+|---|---|
+| Lab Check, Median and Worst | How far the map was from a lab test at its check points, from the checks the map holds |
+| Map Over Lab There, Mean | Which way it was off, at the check point named beside it: over zero the map read high there on average, and under zero low |
+| Gauge Left Out, Worst | How far a modal band was from a gauge left out of the fit |
+| Share of the Field Carried | The least share of a record's gauge motion that the map's motions hold |
+| Gain on Gauge Error | How much an error at the gauges is raised at the component |
+
+For a specification along one axis the lab check's columns are of the check points in that direction, where the check
+has any. None of them is the error at the component in service, which nothing measured. What two routes disagree by is
+read in Compare Routes, which holds nothing, so it is not in the table.
+
+**The amount is yours.** The form has none in it, none is suggested, and none is added by itself. Type one
+number for every band, or a band to a line (*20-100: 3*), and its basis in words. Without Keep the form shows
+the table and adds nothing. An agent may add one, and the amount and its basis are recorded as the agent's.
+
+| Level | What Is Raised |
+|---|---|
+| A matrix | Every term of a line by one factor, so its coherence and phase are as they were |
+| One spectrum | The line, with its limits. By band, two breakpoints at each step, drawn over 1 percent of the frequency, inside the band raised less (this project's own) |
+| A time history | The amplitude, so a shock response spectrum of it rises by the same decibels. By band, line by line with no delay |
+| Tones, and the sines of a floor | Each amplitude, by what its frequency is given. The phases are as they were. A tone that sweeps through the end of a band has the two breakpoints of a step added there, and keeps its sweep |
+
+A shock specification or a sine profile made from raised histories or tones already has it, so it is not
+offered again there: add the allowance to the mapped history, before the later steps.
+
+The answer shows the ladder of levels: environment limit, shaped profile, after expansion allowance, after
+margin. The allowance is before the margin on purpose. On a level that already has a margin it is added all
+the same, and said. With no allowance and an error over what the check allows, the finding *Expansion error not
+allowed for* says so once, and it keeps saying so where the allowance is smaller than the error. Its line on the sheet
+has a sentence for each band, with that band's own error and its own allowance. It says whether the map read high or low
+there, and that the levels may be low by the difference only where it read low. Where the error at another point or
+direction was larger, that is a figure of its own after it.
+
+### The Component on Its Own Fixture
+
+A specification at the interface does not say what the component itself will see: that depends on the
+component and on the fixture. Compare Component Test with Field, in Check and Issue, predicts it before the
+test is run. It changes nothing, and it stops nothing.
+
+It takes three things:
+
+| What | Where It Comes From |
+|---|---|
+| The specification, or the three of one derivation | One in the first field, the others one to a line |
+| FRFs of the component on its test fixture, measured or a model's | From the motion of the base along the axes tested, an acceleration per acceleration, or from the shakers, with the controls among the responses |
+| The field level at the component's response points | Response Limits, or the mapped records at those points |
+
+From the motion of a base, the specification goes through the FRFs as it is, with its coherence and phase.
+Several controls along one axis are one base moving, at the average of their levels, and the answer says so.
+From shakers, the drives are worked out first as Preview Lab Test does, by the pseudo-inverse. The FRFs are
+named for this comparison and are not made a part of the component, so to use other ones is to run it again.
+
+The table gives each response point by octave band, in decibels over the field: each test, the largest of
+them, and their damage. **Damage** is the level that over the time in service does the damage of all the
+tests, with the exponent you give (there is no default), by the same rule as Test of Equal Damage.
+Each test is compared over its own lines, and a band it has none in says *Not tested*. Lines of the field above
+the top line of every test, or above the FRFs, are compared with nothing: the result and the sheet say how many
+there are and in what band. The largest and the damage are both shown because the tests run one after another: no response adds up from one
+axis to the next, but the wear does. Three tests that each match the field, each as long as the service, are 0 dB by the largest and
+20/b log10(3) dB by the damage, which is 1.4 dB for an exponent of 7. The time in service is the event's own
+duration and count unless another is typed.
+
+| Finding | What It Says | What Clears It |
+|---|---|---|
+| Component test misses or exceeds the field at a response point | A look: at this point the tests are more than 3 dB over or under the field in the bands named, by the largest or by the damage. The size is this project's own | Another level or way to take the axis, or use it as it is |
+| Shape fills a notch the component makes | A look: at a resonance of the component the shaped profile is more than 6 dB over the limit it was drawn over, this project's own size. The component holds its mount still there, so the field has a notch and the profile has none | A ceiling on the response at a point of the component, or use it as it is |
+
+The resonances are read from FRFs that are from the motion of a base: each peak of a response at twice the
+base or more. Without such FRFs, type them in Shape Profile, under *Resonances of the component on its mount*,
+and the same finding shows there. Either way it is the profile that is held against its limit, before any
+allowance or margin, at the frequency itself.
+
+Once a test is compared, *Response to the tests not computed* is no longer open on its axis. It is open
+again when the specification changes.
+
+It is a prediction. It is open loop and linear, FRFs measured at a low level hold for that level, and a
+model's FRFs give a model's answer, which the result says.
 
 ## Data Quality and Gaps
 
@@ -1500,7 +2105,9 @@ Each setting is recorded as a default, or as the choice of a person or of an age
 station carries the name of the person who said they are at it, and with no name given reads "a person at
 the station, not named" in the status and in the report. A suggestion a person
 takes is that person's choice. The sources a form opens with ticked are a default while they are left as they
-are. An agent works under the same operations as a person. It cannot accept a finding, issue a revision or sign a policy or a test series, and what it chose is approved by the person who issues. The
+are. An agent works under the same operations as a person. It cannot accept a finding, issue a revision or sign a policy or a test series, and what it chose is approved by the person who issues. Where a specification rests on another derivation, as an axis
+does on the one that holds the maps, Issue names what an agent chose there with the name of that derivation, and
+Approve what an agent chose approves it there too, in that person's name. The
 rest of what only a person may do is in `docs/specify-agents.md`.
 
 ### Acceptances
@@ -1592,6 +2199,21 @@ velocity and the displacement come from the specification: of a random test at 3
 of any other its peaks. The force needs the moving mass, which is everything the shaker accelerates. A time on test
 is entered only where the derivation sets none.
 
+**From a script.** `Project.generate_report` makes either, `'specify_sheet'` for the sheet and `'specify'` for the
+report, and gives its name in the project. The text is in its blocks, and `Project.export_report` writes the page:
+
+```python
+sheet = project.generate_report('specify_sheet', specification='Bench Z Axis Random Revision A')
+print('\n'.join(each['text'] for each in project[sheet].blocks if each['kind'] == 'text'))
+project.export_report(sheet, 'sheet.html')
+```
+
+A script that calls the package, or the service at the station's own address, is taken as the person at the station. To
+act as an agent it connects to the agent listener with an agent's certificate
+([Connect an Agent](specify-agents.md#connect-an-agent)). It is then refused what is a person's alone, with the reason
+`person_only`: accepting a finding, approving what an agent chose, issuing, and the rest of
+[the list](specify-agents.md#what-each-level-opens).
+
 The Specification template in the Report workspace writes both from the record, so they say what was done.
 The report opens with every specification issued and where it stands, then a contents list. In a PDF the
 list has page numbers and links to each part. For each event it draws the way from the data to the line: the
@@ -1609,6 +2231,19 @@ each point of each control, with its limits, and the unit in the headings. The r
 SHA-256, and draws its plots with fewer lines, every high and low kept. Keep the two together. The revisions of a specification come in the order they were issued, A before B, and each says whether it is in force or which revision replaced it; one that was replaced is given in short. A finding is
 said once, with a count of the channels it is of. A report is named for what it holds, as in "Derivation of
 Flight Limit Profile, Revision B".
+
+For a specification that rests on a map to a component, *From the System to the Component* comes after the
+sources and before the steps. It has:
+
+- the routes, with what each could give for these gauges, and the map band by band with what it rests on;
+- the check against a lab test by band, and a plot for each check point: the lab test solid with circles, the
+  map dashed with squares;
+- the share of each field record's motion that a map by FRFs carries, where one was used;
+- the allowance for the map's error, with its basis and who added it, or that none was added;
+- each field record with its SHA-256, and what was made of it on the way to the component and its axis.
+
+The routes are worked out again when the report is made. Where the map, or what it was made from, has changed since
+the issue, the section says so and does not show the one there now.
 
 A figure is found by the name and the content the record holds, so an object that has changed since is
 refused and none is drawn in its place.
@@ -1640,6 +2275,24 @@ have one that is not zero at every line, how coherent they are and what filled t
 pair for up to 12 pairs, and beyond that it draws the six most coherent and maps the coherence of them all.
 No text on it is cut: a long one runs over more lines, and one with no room ends at a whole statement and
 points to the derivation report.
+
+What a specification rests on may need more than the one page. The sheet then has a page after it, behind any
+further pages of plots, the lines to sign move under that, and the signature covers all of it. Nothing on it has to be cleared before the issue. It
+has up to three parts, kept as they stood at the issue:
+
+- *From System Data*, for a specification that rests on a map: the system's environment, the field records and how
+  many are simulated, the gauges, the route in each band, what the map was made from, the lab test it was checked
+  against and by how much it missed, what stood in the component's place, the allowance for the map's error and
+  the bands nothing checked. What the project does not hold is said to be not stated.
+- *Left Out by Testing One Axis at a Time*, for a single-axis specification: its axis and how it was taken, the
+  control that goes with that, the cross-axis motion as limited or free, the rotations and the axes run apart, and
+  the response compared with the three tests, where it was. For random vibration, a shock and a replication it has
+  the figures simulated for this, as a known difference.
+- *Assumptions and Known Differences*: the sentence of each look or note, open or accepted, that has one for
+  the sheet, in this derivation or in one it rests on. The records the lines hold for are named once, over them, and
+  a line of other records names its own. Where only a figure differs between records, the line gives its range, and
+  where the bands differ too, the figures of each. A finding of a record that somebody kept or settled with Apply
+  Action is here too, with who and why. An accepted one says who accepted it, when and why. Lines a person or an agent added come last, marked as added.
 
 Where nobody chose a tolerance or a setting, the entry says it is this project's own default, which nobody
 chose. A specification without limits of its own is drawn between the usual limits of its kind, and the entry says so.
@@ -1857,9 +2510,9 @@ filled. A negative last column means the frames left out were quieter than the r
 **Combine, Shape and Margin.** The spectra are averaged into 1/6 octave bands (Octave Bands, at
 Reduce), combined and shaped with straight lines. The records reach past the band the test is asked over, so
 Shape Profile is given the band, 20 to 2000 Hz. The last band the records fill whole is centered at 1884 Hz, so
-the level there is held flat to 2000 Hz by choice. The profile covers its limit within the overshoot wanted. Three
+the level there is held flat to 2000 Hz by choice. The profile covers its limit within the overshoot wanted. Four
 findings are left, and none blocks: the end bands left out and the level held past the data, which are there to be
-read, and *Slope steeper than wanted*, which is there to be looked at. A protoflight margin is added and the
+read, and *Missing values* in the second descent and *Slope steeper than wanted*, which are there to be looked at. A protoflight margin is added and the
 revision is issued and run again.
 
 **The steep segments.** Four segments are steeper than 12 dB per octave: the sides of the peaks at 211 and
@@ -1885,7 +2538,7 @@ who accepted it and why.
 | The specification, 20 to 2000 Hz | 1.94 g rms |
 | Steepest segment | -49.2 dB per octave, from 211.3 to 237.1 Hz |
 | Findings accepted by a person, with a reason | 1 |
-| Findings open at the issue | 3 |
+| Findings open at the issue | 4 |
 | Run again | Every step gave what was recorded, to the bit |
 <!-- end of example -->
 
@@ -1972,6 +2625,40 @@ forces were:
 
 Every method meets the controls. The pseudo-inverse does it with a drive thousands of times larger than the
 regularized methods need, and still misses a gauge nobody controlled. This is why the preview shows both.
+
+### A Component, from Records of the System It Is On
+
+Two more examples go from records at a system's gauges to the test of a
+component on it, by the steps of [From System Gauges to a Component](#from-system-gauges-to-a-component).
+**All of it is simulated.** The system is the same box, and the component is the beam and brackets on it. There
+are three flights with six triaxial gauges on the box and none at the component, and a lab test of another unit
+with gauges at both, run twice. The flights also push on the box's side walls, and the lab does not. Each
+takes some 13 seconds, prints what it came to, and with `--write some/folder` saves the specification sheet, the
+derivation report and the project (about 190 MB) there.
+
+| Example | What It Shows |
+| --- | --- |
+| `examples/specify_component/derive_one_axis.py` | A map by three routes: a rigid body to 60 Hz, the model's mode shapes to 400 Hz, and the lab test's FRFs above. Its check with the lab's second run, which finds one band past the 3 dB allowed. The test along Z, its profile, an allowance for the map with its basis, the margin and the issue |
+| `examples/specify_component/derive_six_motions.py` | The same flights mapped to the component's feet and to a point on its beam. The six motions of the interface with their coherence, as a table's reference up to 120 Hz; a ceiling for the point on the beam; and the response the test would give there, beside the field's |
+
+Neither waits for a clean answer. The first adds less than the worst error the check found, in one band at one
+point, and the sheet says so. The second ends below the first elastic mode of the structure, near 194 Hz, since a
+table moves the feet as one and cannot make their motion above it, and its sheet says that the rest takes tests of its own: one
+axis at a time, or several shakers controlled at the feet. A ceiling at a point on the component goes with any of
+them. What else the numbers rest on is on the sheet's page *Assumptions and Known Differences*.
+
+What is said when the band is pushed past the first mode is worth knowing. Asked for 20 to 1000 Hz, the same
+operation still gives a reference, with a look named *Part not rigid* for each flight (simulated):
+
+> The reference in table coordinates treats the points of Flight 1 Screened CPSDs at Bench as one rigid part from 20 to
+> 1000 Hz. They do not all move as one: the rigid misfit at the gauges is over its limit at 436 of 491 lines, and at
+> worst is 417 percent of their mean autospectrum against 10 percent, at 264 Hz on 4355X+.
+
+The gauges fit a rigid motion up to 126 Hz in every flight, which is the band to limit the reference to. Run
+over the whole band, that test would leave the beam about 13 dB under the field from 160 to 320 Hz along X and Y.
+
+In a made-up job the motion at the component is known, so each example also prints how far the mapped flights are
+from it: within 0.6 dB in every band of the map. A real job has no such figure.
 
 ## Limits and What Has Not Been Verified
 

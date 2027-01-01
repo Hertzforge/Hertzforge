@@ -29,7 +29,9 @@ SUPPORTED = {
     # 6.1.1, slopes of 0, 3 and 6 dB/octave
     'NASA-HDBK-7005': {'6.1.1', 'Table 8.8'},
     'NASA-STD-7003A': {'4.8'},
-    'Method 514.8': {'Annex A', '2.2', 'Annex F', 'Appendix B', 'Appendix C'},
+    # Table 514.8-II, page 514.8-14: the motion across the tested axis of a random test, less than
+    # 50 % of the density below 500 Hz and less than 100 % above. Its Roman numeral is not parsed
+    'Method 514.8': {'Annex A', '2.2', 'Annex F', 'Appendix B', 'Appendix C', 'Table 514.8'},
     'Method 516.8': {'4.2.2.2'},
     'Method 527.2': {'Annex E', 'VSD Method I', '4.5.3', '4.5.5.1', '4.7', '5.2'},
     'IES-RP 012.1': {'4.3.1', '4.3.3', '4.5.2', '4.6.3', '4.6.4', '4.8', 'Appendix A'},

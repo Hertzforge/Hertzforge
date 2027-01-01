@@ -327,6 +327,17 @@ def test_an_issued_specification_has_the_page_right_after_its_own_sheet():
     assert at == sheet + 2 and 'Frequency (Hz) Level' in said[at - 1]
 
 
+def test_the_page_comes_after_the_lists_an_issued_sheet_is_signed_under():
+    project = derived()
+    project['Record'].add_sheet_line('The bay was empty.', 'A. Person')
+    accept_no_check(project)
+    project.issue_derivation('Record', 'A. Person', specification=NAME)
+    name = made_of(project, fixture='Cube')
+    blocks = project[name].blocks
+    at = find(project[name], NAME)
+    assert blocks[at - 1]['sign'] and 'The bay was empty.' in blocks[at - 1]['text']
+
+
 def test_the_form_enters_a_line_and_leaves_what_was_there():
     project = project_of()
     name = made_of(project, axis='Z')

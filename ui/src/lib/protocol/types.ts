@@ -129,6 +129,8 @@ export interface Series {
 	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
 	dash?: number[];
 	dash_name?: string;
+	/** An open marker along the curve, said in the legend beside its pattern. */
+	marker?: 'circle' | 'square';
 	/**
 	 * Which side of a `tolerance` or `abort` curve is out of limits, and shaded: above an `upper` limit,
 	 * below a `lower` one, and neither for `none`, a band that is no limit. Absent, its name says
@@ -942,6 +944,8 @@ export interface ProjectObject {
 	refresh_of?: string;
 	/** An environment's title. */
 	title?: string;
+	/** What a component's environment was derived from: the system's, the component, and the map between them. */
+	rests_on?: { environment: string; component: string; map: string };
 	/** What an import by an agent says a person did, in words: it counts for nothing until a person confirms it. */
 	brought_in?: string;
 	/** The file it came from and the agent that brought it, while it waits: what one press confirms. */
@@ -988,8 +992,8 @@ export interface LifeEvent {
 	issued: { specification: string; revision: string }[];
 	/** How its last revision, or the one an open derivation would issue, differs from the one before: `words` as the sheet prints them. */
 	change?: { before: string; words: string } | null;
-	/** `unit` is the article or vehicle it was measured on, there where it is stated. */
-	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string }[];
+	/** `unit` is the article or vehicle it was measured on, there where it is stated; `reached` the route of a map each band of it came by, there where it was mapped, and `reached_short` the routes alone. `tag` is shown in place of the class of one a map to a component gave. */
+	sources: { object: string; class: SourceClass; label: DataSource | null; unit?: string; reached?: string; reached_short?: string; tag?: 'mapped' }[];
 }
 
 /** `runs.data_folder`: where the control service keeps runs, as the analysis service resolves it. */
@@ -2624,8 +2628,8 @@ export interface ReportPageBlock {
 	views?: View[];
 	/** A figure laid out as a table of plots: a column a direction, a row a node, each cell its figures by their place in `views`. */
 	grid?: { columns: string[]; rows: { label: string; cells: { view: number; caption: string; note?: string; facts?: [string, string][] }[][] }[] };
-	/** A grid of small plots under one legend, `[words, dash]` a line: no heads to its rows and columns. */
-	panels?: [string, '' | 'dashed' | 'dotted' | 'dash-dot'][];
+	/** A grid of small plots under one legend, `[words, dash]` a line and its marker where it has one: no heads to its rows and columns. */
+	panels?: [words: string, dash: '' | 'dashed' | 'dotted' | 'dash-dot', marker?: 'circle' | 'square'][];
 	/** An unbound slot: what the block was. */
 	was?: string;
 	empty?: boolean;
@@ -2674,4 +2678,6 @@ export interface ReportEditor {
 	project?: ProjectSummary;
 	/** Why the report cannot be issued as it stands, and where to put that right; null where it can be asked for. */
 	no_issue?: string | null;
+	/** Each issued specification the report is of; left out where there is none. */
+	issued?: { specification: string; revision: string; by: string; when: string }[];
 }

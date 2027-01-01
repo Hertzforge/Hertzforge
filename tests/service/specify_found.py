@@ -17,7 +17,7 @@ from hertzforge.core.specify_findings import SpecifyFinding
 READ_AGAIN = frozenset((
     'cannot_be_screened', 'not_listed', 'peak_force', 'target_missed', 'notched',
     'not_synthesized', 'phase_open', 'limit_not_held', 'coherence_open', 'alarm_at_abort',
-    'waveform_outside_band'))
+    'waveform_outside_band', 'routes_disagree'))
 
 
 def _in_an_operation() -> bool:

@@ -1,6 +1,6 @@
 # Worked Call Sequences
 
-Four derivations, each from measured data already in a project to the point where a person takes
+Five derivations, each from measured data already in a project to the point where a person takes
 over. Each line is one call: the MCP tool and its arguments. With the Python client, `op_run`
 is the method `op.run` and the arguments are its params. Every name here is an example: read
 the names of what an operation made from the `project` in its answer.
@@ -78,6 +78,42 @@ each axis: derive each other control as an event of its own.
 {"tool":"recipe_run","arguments":{"id":"specify.ready_to_issue","version":1,"parameters":{"derivation":"Record"}}}
 {"tool":"project_derivation_status","arguments":{"derivation":"Record"}}
 {"tool":"project_save","arguments":{"path":"<data>/sine derived.hforge"}}
+```
+
+## Component, One Axis
+
+Two measured matrices of the gauges on the system, `Flight 1` and `Flight 2`, with their cross spectra, and
+its geometry, `Fixture`, which has the four nodes the component is mounted at. The gauges are at three of them.
+The first elastic mode, the breakpoints, the allowance for the map with its basis, and the margin are the
+person's to give. With a lab test that gauged both places, run `project.check_component_map` before the map is
+used. The axis is taken in the derivation that `project.derive_for_component` starts, so a person approves what
+you chose in one place. `project.derive_single_axis` gives each axis a derivation of its own instead, and what you
+chose of the maps stays in the derivation that holds them. A person can issue an axis without issuing that one: the
+issue names each value you chose there, with the derivation, and Approve what an agent chose approves them there as
+well. `to_approve` of `project.derivation_status` lists them with that `derivation`. You can do neither.
+
+```jsonl
+{"tool":"project_open","arguments":{"path":"<data>/component.hforge"}}
+{"tool":"op_run","arguments":{"op":"project.new_environment","params":{"name":"Life"}}}
+{"tool":"op_run","arguments":{"op":"project.add_environment_event","params":{"environment":"Life","event":"Cruise","kind":"random","duration_s":60}}}
+{"tool":"op_run","arguments":{"op":"project.add_environment_source","params":{"environment":"Life","event":"Cruise","source":"Flight 1","source_class":"field"}}}
+{"tool":"op_run","arguments":{"op":"project.add_environment_source","params":{"environment":"Life","event":"Cruise","source":"Flight 2","source_class":"field"}}}
+{"tool":"op_run","arguments":{"op":"project.declare_component","params":{"name":"Box","geometry":"Fixture","interface_points":"1\n2\n3\n4"}}}
+{"tool":"op_run","arguments":{"op":"project.declare_region","params":{"name":"Bay","channels":"1X+\n1Y+\n1Z+\n2X+\n2Y+\n2Z+\n3X+\n3Y+\n3Z+"}}}
+{"tool":"op_run","arguments":{"op":"project.make_component_map","params":{"component":"Box","region":"Bay","geometry":"Fixture","give":"interface_points","first_mode":900,"records":"Flight 1\nFlight 2"},"preview":true}}
+{"tool":"op_run","arguments":{"op":"project.make_component_map","params":{"component":"Box","region":"Bay","geometry":"Fixture","give":"interface_points","first_mode":900,"records":"Flight 1\nFlight 2","bands":"suggested","name":"Bay to Box","keep":true}}}
+{"tool":"op_run","arguments":{"op":"project.derive_for_component","params":{"environment":"Life","map":"Bay to Box","keep":true}}}
+{"tool":"op_run","arguments":{"op":"project.take_axis","params":{"source":"Flight 1 at Box","component":"Box","axis":"Z","derivation":"Cruise at Box Derivation"}}}
+{"tool":"op_run","arguments":{"op":"project.take_axis","params":{"source":"Flight 2 at Box","component":"Box","axis":"Z","derivation":"Cruise at Box Derivation"}}}
+{"tool":"op_run","arguments":{"op":"project.combine_sources","params":{"source":"Flight 1 at Box along Z","more":"Flight 2 at Box along Z","derivation":"Cruise at Box Derivation","keep":true}}}
+{"tool":"op_run","arguments":{"op":"project.shape_profile","params":{"limit":"Cruise Limit","derivation":"Cruise at Box Derivation"},"preview":true}}
+{"tool":"op_run","arguments":{"op":"project.shape_profile","params":{"limit":"Cruise Limit","max_breakpoints":12,"derivation":"Cruise at Box Derivation","keep":true}}}
+{"tool":"op_run","arguments":{"op":"project.add_expansion_allowance","params":{"specification":"Cruise Limit Profile","allowance":"1","basis":"The basis the person gave","derivation":"Cruise at Box Derivation","keep":true}}}
+{"tool":"op_run","arguments":{"op":"project.add_margin","params":{"specification":"Cruise Limit Profile with Expansion Allowance","margin_db":3,"reason":"The margin the person gave","derivation":"Cruise at Box Derivation"}}}
+{"tool":"op_run","arguments":{"op":"project.check_feasibility","params":{"specification":"Cruise Limit Profile with Expansion Allowance with Margin","acceleration":"980 m/s²","velocity":"1.8 m/s","stroke":"25 mm","derivation":"Cruise at Box Derivation"}}}
+{"tool":"recipe_run","arguments":{"id":"specify.ready_to_issue","version":1,"parameters":{"derivation":"Cruise at Box Derivation"}}}
+{"tool":"project_derivation_status","arguments":{"derivation":"Cruise at Box Derivation"}}
+{"tool":"project_save","arguments":{"path":"<data>/component derived.hforge"}}
 ```
 
 ## Several Shakers

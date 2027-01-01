@@ -98,6 +98,7 @@
         "autoscale": {"const": false},
         "dash": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}},
         "dash_name": {"type": "string"},
+        "marker": {"enum": ["circle", "square"]},
         "limit_side": {"enum": ["upper", "lower", "none"]},
         "unit": {"type": ["string", "null"]}
       },
@@ -825,10 +826,12 @@
               "change": {"type": "object", "required": ["before", "words"], "additionalProperties": false,
                 "properties": {"before": {"type": "string"}, "words": {"type": "string"}}},
               "sources": {"type": "array", "items": {"type": "object", "required": ["object", "class", "label"], "additionalProperties": false,
-                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}}}}
+                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}, "unit": {"type": "string"}, "reached": {"type": "string"}, "reached_short": {"type": "string"}, "tag": {"enum": ["mapped"]}}}}
             }
           }
         },
+        "rests_on": {"type": "object", "required": ["environment", "component", "map"], "additionalProperties": false,
+          "properties": {"environment": {"type": "string"}, "component": {"type": "string"}, "map": {"type": "string"}}},
         "title": {"type": "string"},
         "issued": {
           "type": "array", "minItems": 1, "items": {
@@ -1396,6 +1399,10 @@
         "title": {"type": "string"}, "marking": {"type": "string"},
         "marking_color": {"enum": ["ink", "red"]},
         "no_issue": {"type": ["string", "null"]},
+        "issued": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["specification", "revision", "by", "when"],
+          "properties": {"specification": {"type": "string"}, "revision": {"type": "string"},
+                         "by": {"type": "string"}, "when": {"type": "string"}}}},
         "blocks": {"type": "integer", "minimum": 0},
         "insert": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "block": {"oneOf": [{"type": "null"}, {

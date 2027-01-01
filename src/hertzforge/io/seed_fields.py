@@ -15,18 +15,19 @@ KINDS = ('filled', 'left', 'never')
 _LISTS = {
     'random': {
         'filled': """
-            notes profile.abort_db profile.alarm_db profile.breakpoints.*.abort_db
+            control.composite notes profile.abort_db profile.alarm_db
+            profile.breakpoints.*.abort_db
             profile.breakpoints.*.alarm_db profile.breakpoints.*.freq_hz
             profile.breakpoints.*.psd_g2_hz profile.breakpoints.*.slope_db_oct
             schedule.full_level_s specification.document title
         """,
         'left': """
-            acquisition.fs_hz acquisition.n_avg acquisition.n_pts article control.composite
-            control.control_dof control.level_ramp_s control.soft_start_db
-            control.soft_start_relax_db control.weights.*.channel control.weights.*.weight
-            feasibility.crest_factor feasibility.moving_mass_lb.armature
-            feasibility.moving_mass_lb.drive_adapter feasibility.moving_mass_lb.fixturing
-            feasibility.moving_mass_lb.slip_table feasibility.moving_mass_lb.test_article
+            acquisition.fs_hz acquisition.n_avg acquisition.n_pts article control.control_dof
+            control.level_ramp_s control.soft_start_db control.soft_start_relax_db
+            control.weights.*.channel control.weights.*.weight feasibility.crest_factor
+            feasibility.moving_mass_lb.armature feasibility.moving_mass_lb.drive_adapter
+            feasibility.moving_mass_lb.fixturing feasibility.moving_mass_lb.slip_table
+            feasibility.moving_mass_lb.test_article
             feasibility.shaker operator profile.scale.by profile.scale.value record.streams
             schedule.levels.*.db schedule.levels.*.dwell_s schedule.mode specification.clause
         """,

@@ -236,7 +236,8 @@ def test_losses_that_took_the_loud_part_are_a_finding():
     run(p, REDUCE, derivation='Record')
     (said,) = [each for each in found_by(p) if each['kind'] == 'losses_follow_level']
     facts = said['details']['facts']
-    assert said['measured'] > 1.0 and said['limit'] == 1.0 and said['severity'] == 'blocks'
+    assert said['measured'] > 1.0 and said['limit'] == 1.0 and said['severity'] == 'look'
+    assert 'Flight Screened reads 2.5 dB low or more' in said['details']['sheet']
     assert facts['every_channel_at_once'] and facts['channels'] == ['1Z+', '2Z+']
     assert 0.15 < facts['share_left_out'] < 0.5
     assert said['measure'] == 'low over the whole band, or more' and facts['louder_db'] > 3.0
@@ -255,7 +256,7 @@ def test_losses_are_said_once_with_what_really_answers_them():
         return listed(p, 'losses_follow_level')
 
     (said,) = lost()
-    assert said.severity == 'blocks' and said.accepts and 'Add records' not in said.action
+    assert said.severity == 'look' and said.accepts and 'Add records' not in said.action
     assert 'do not bring that back' in said.effect
     notes = [note for entry in p['Record'].steps[-1]['quality'] for note in entry.get('notes', ())]
     assert not [note for note in notes if note.startswith(screening.LOUDER_LEFT_OUT)]

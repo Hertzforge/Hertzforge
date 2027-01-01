@@ -197,6 +197,24 @@ def test_the_average_is_short_of_a_miner_sum_by_what_a_hand_gives(factor, weight
     assert np.allclose(made.matrix, (w @ levels ** 2) * base[1:], rtol=1e-12)
 
 
+def test_a_low_average_of_four_events_says_what_simulation_found_and_of_fewer_does_not():
+    base = _matrix(1)
+    levels = [_record(factor * base) for factor in (1.0, 2.0, 4.0, 4.0)]
+
+    def effects(records):
+        return [each['effect'] for each in derive_annex(records, **{**SAME, 'exponent': 7.5}).findings
+                if each['kind'] == 'average_low_in_damage']
+
+    four, three = effects(levels), effects(levels[:3])
+    assert four and all(rm.AVERAGE_DIFFERENT in each for each in four)
+    assert three and not any('coherence' in each for each in three)
+    # four records of three events are three events
+    of_three = [dataclasses.replace(each, known_event=event)
+                for each, event in zip(levels, 'ABCC', strict=True)]
+    held = effects(of_three)
+    assert held and not any('coherence' in each for each in held)
+
+
 def test_records_of_one_level_are_not_short_and_one_record_says_nothing():
     base = _matrix(1)
     alike = derive_annex([_record(base), _record(base)], **SAME)
@@ -367,8 +385,8 @@ def test_events_coherent_in_different_directions_or_alike_over_test_by_the_state
     miner = (0.5 * 1.99 ** 3.75 + 0.5 * 0.01 ** 3.75) ** (1 / 3.75)
     assert (0 < _db(along / miner)).all() and (_db(along / miner) < 0.05).all()
     assert any(f'{most:.2f} dB over the damage-equivalent level' in note for note in made.notes)
-    # ten events alike would be 7.33 dB over it, and are held to the cap
-    ten = rm.derive_damage_weighted([_record(a)] * 10, **rule)
+    # ten events alike are 7.33 dB over it, and are held only where a hold is given
+    ten = rm.derive_damage_weighted([_record(a)] * 10, **rule, hold_db=3.0)
     assert np.allclose(_db(ten.autospectra), rm.CAP_DB)
     assert ten.levels[0]['compression_db'] == pytest.approx(7.33, abs=0.01)
     assert ten.levels[0]['overall_change_db'] == pytest.approx(rm.CAP_DB)
@@ -376,40 +394,94 @@ def test_events_coherent_in_different_directions_or_alike_over_test_by_the_state
     assert not any('never gives less' in note for note in ten.notes)
     assert ten.levels[0]['damage_weighted_over_equivalent_db'] == pytest.approx(rm.CAP_DB)
     assert not ten.findings
-    lifted = rm.derive_damage_weighted([_record(a)] * 10, **rule, accept_above_cap='a reason')
+    free = rm.derive_damage_weighted([_record(a)] * 10, **rule)
     # N^(1 - 2/b) in density, and a look by name
-    for row in lifted.levels:
+    for row in free.levels:
         assert row['damage_weighted_over_equivalent_db'] == pytest.approx(
             10 * np.log10(10 ** (1 - 2 / 7.5)))
-    assert [each['where']['channel'] for each in lifted.findings] == list(lifted.channels)
-    look = lifted.findings[0]
+        assert row['over_highest_db'] == pytest.approx(7.33, abs=0.01)
+        assert not row['held_by_overall_cap'] and not row['lines_held_by_cap']
+    assert [each['where']['channel'] for each in free.findings] == list(free.channels)
+    look = free.findings[0]
     assert look['kind'] == 'sum_high_in_damage' and look['size']['look_db'] == 3.0
     assert '7.33 dB' in look['effect'] and not look['person_only']
-    assert np.allclose(_db(lifted.autospectra), 7.33, atol=0.01)
-    assert any('accepted: a reason' in note for note in lifted.notes)
+    assert np.allclose(_db(free.autospectra), 7.33, atol=0.01)
+    assert any('1X+ stands 7.33 dB above its highest measured level over the band' in note
+               and note.endswith('and is not held') for note in free.notes)
+    assert free.settings['hold_db'] is None and free.settings['accept_above_cap'] is None
+
+
+@pytest.mark.parametrize('hold', [0.0, 1.5, 3.0])
+def test_a_hold_given_is_the_most_any_channel_stands_above_its_highest_measured(hold):
+    records = [_record(_matrix(1))] * 10
+    made = rm.derive_damage_weighted(records, **{**SAME, 'exponent': 7.5}, hold_db=hold)
+    for row in made.levels:
+        assert row['over_highest_db'] == pytest.approx(hold, abs=1e-9)
+        assert row['worst_line_over_highest_db'] == pytest.approx(hold, abs=1e-9)
+        assert row['lines_held_by_cap'] or row['held_by_overall_cap']
+    said = ' '.join(made.notes)
+    assert f'was held to {hold:g} dB above its highest measured level' in said
+    assert 'held at 3 dB, 5 to 17 percent of missions' in said          # what was simulated
+    assert (f'simulated at 3 dB only, and not at {hold:g} dB' in said) == (hold != 3.0)
+    assert 'never gives less' not in said
+    assert made.settings['hold_db'] == hold == rm.hold_of(made.settings)
+
+
+def test_a_hold_no_level_reaches_changes_nothing():
+    rule = {**SAME, 'exponent': 7.5}
+    free, held = (rm.derive_damage_weighted([_record(_matrix(1))], **rule, hold_db=hold)
+                  for hold in (None, 3.0))
+    assert np.array_equal(free.matrix, held.matrix)
+    assert 'never gives less' in ' '.join(held.notes)
+
+
+@pytest.mark.parametrize('hold', [-1.0, np.nan, np.inf])
+def test_a_hold_that_is_no_figure_is_refused(hold):
+    with pytest.raises(ValueError, match='the hold is zero or more decibels'):
+        rm.derive_damage_weighted([_record(_matrix(1))], **SAME, hold_db=hold)
+
+
+def test_a_sum_made_when_every_sum_was_held_reads_as_it_was():
+    """Settings with no hold in them are of that time: at 3 dB, unless a reason went past it."""
+    assert rm.hold_of({'accept_above_cap': None}) == 3.0
+    assert rm.hold_of({'accept_above_cap': 'a reason'}) is None
+    assert rm.hold_of({'lift_cap': False}) == 3.0 and rm.hold_of({'lift_cap': True}) is None
+    assert rm.hold_of({'hold_db': None, 'lift_cap': False}) is None
+    records = [_record(_matrix(1))] * 10
+    rule = {**SAME, 'exponent': 7.5}
+    lifted = rm.derive_damage_weighted(records, **rule, accept_above_cap='a reason')
+    assert np.array_equal(lifted.matrix, rm.derive_damage_weighted(records, **rule).matrix)
+    assert any('stands more than 3 dB above its highest measured level, accepted: a reason' in note
+               for note in lifted.notes)
+    with pytest.raises(ValueError, match='the hold or the reason, not both'):
+        rm.derive_damage_weighted(records, **rule, accept_above_cap='a reason', hold_db=3.0)
 
 
 def test_a_sum_held_at_the_cap_does_not_say_it_never_gives_less():
     # 14 s of one event in 1 s at an exponent of 4: 5.73 dB asked, 3 delivered
     rule = {'exponent': 4.0, 'service_seconds': 14.0, 'test_seconds': 1.0, 'margin_db': 0.0}
-    held = rm.derive_damage_weighted([_record(_matrix(1))], **rule)
+    held = rm.derive_damage_weighted([_record(_matrix(1))], **rule, hold_db=3.0)
     said = ' '.join(held.notes)
     assert 'never gives less' not in held.describe() and 'never gives less' not in said
-    assert 'held at the 3 dB cap, and can be under the damage-equivalent level' in said
+    assert ('held at 3 dB above the highest measured level, and can be under the damage-equivalent '
+            'level') in said
+    assert rm._CAP_TAKES in said
     for name in NAMES:
         assert (f'{name} was held to 3 dB above its highest measured level: 5.73 dB over the '
                 "records' time-weighted average was asked for over the band, and 3.00 dB is "
                 'delivered, 2.73 dB under the damage-equivalent level') in said
-    free = rm.derive_damage_weighted([_record(_matrix(1))], **{**rule, 'test_seconds': 14.0})
+    # and one that is not held, at the same settings, does
+    free = rm.derive_damage_weighted([_record(_matrix(1))], **rule)
     assert 'never gives less' in ' '.join(free.notes)
-    lifted = rm.derive_damage_weighted([_record(_matrix(1))], **rule, accept_above_cap='a reason')
-    assert 'never gives less' in ' '.join(lifted.notes)
+    assert rm._CAP_TAKES not in ' '.join(free.notes) and 'was held to' not in ' '.join(free.notes)
+    assert 'can still leave parts of the structure short under any rule' in ' '.join(free.notes)
     # nor where a pair was set to zero
     faint = np.tile(np.array([[1.0, 0.1], [0.1, 1.0]], dtype=complex), (F.size, 1, 1))
     zeroed = rm.derive_damage_weighted([_record(faint, 20)], **SAME)
     assert zeroed.zeroed and 'never gives less' not in ' '.join(zeroed.notes)
     # what is said with no result at hand says when it holds
-    assert 'Before the caps' in rm.DAMAGE_WEIGHTED
+    assert 'Where it is not held' in rm.DAMAGE_WEIGHTED
+    assert 'not held above the highest measured level unless a hold is entered' in rm.DAMAGE_WEIGHTED
 
 
 @pytest.mark.parametrize(('ratio', 'low'), [(2.0, 0.70), (10.0, 2.33)])
@@ -578,13 +650,16 @@ def test_the_level_delivered_is_what_stands_over_the_damage_equivalent_level(
         b, service, margin, cap, sums, annexes):
     rule = {'exponent': b, 'service_seconds': service, 'test_seconds': 1.0, 'margin_db': margin,
             'accept_above_cap': '' if cap else 'to see it unheld'}
-    for made in (rm.derive_damage_weighted([_record(_matrix(1))], **rule),
+    for made in (rm.derive_damage_weighted([_record(_matrix(1))], **rule,
+                                           hold_db=3.0 if cap else None),
                  derive_annex([_record(_matrix(1))], **rule)):
         assert 'sum_high_in_damage' not in [each['kind'] for each in made.findings]
+        # beside the annex's level the sum is as it would be made, which is not held
+        sum_db = sums if made.method == 'damage_weighted' else margin
         for row in made.levels:
             assert row['margin_db'] == margin
-            for key, want in (('damage_weighted_over_equivalent_db', sums),
-                              ('worst_line_over_equivalent_db', sums),
+            for key, want in (('damage_weighted_over_equivalent_db', sum_db),
+                              ('worst_line_over_equivalent_db', sum_db),
                               ('annex_over_equivalent_db', annexes),
                               ('worst_line_annex_over_equivalent_db', annexes)):
                 assert row[key] == pytest.approx(want, abs=0.005)

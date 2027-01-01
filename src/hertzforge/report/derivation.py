@@ -64,7 +64,15 @@ from ..core.derivation import (
     stale_in,
     void_acceptances,
 )
-from ..core.environment import Environment, content_hash, form_of, issued_object
+from ..core.environment import (
+    Environment,
+    by_a_map,
+    content_hash,
+    form_of,
+    how_mapped,
+    issued_object,
+    of_a_model,
+)
 from ..core.limit_words import pair_word
 from ..core.mission import (
     FLOOR_NOT_APPLIED,
@@ -86,7 +94,7 @@ from ..core.tone_phase import phases_told
 from ..units import SI, UNKNOWN, UnitSystem, dimension_of, from_si, pretty_unit
 from . import derivation_body as body
 from . import derivation_kinds as kinds
-from . import labels, measured_behind, one_page, points_file, shown
+from . import from_system, labels, measured_behind, one_page, points_file, sheet_lists, shown
 from .derivation_figures import NARROW
 from .markdown import exactly
 from .recorded import (
@@ -217,13 +225,49 @@ def _is(mark: str, entry: Mapping[str, Any]) -> bool | None:
     return entry.get(mark)
 
 
+def _has_prediction(entry: Mapping[str, Any], made: Sequence[Any],
+                    objects: Mapping[str, Any]) -> bool | None:
+    """Whether a source, or what a step read that made `made`, puts a model's prediction in a
+    specification. What a map to a component gave is held as a model's, since no gauge measured it
+    there, and has one only where a route was a model's or the system's record it was mapped from
+    has one; a map puts in what its routes to `made` are. None where neither is known."""
+    mapped = entry.get('mapped') or {}
+    obj = objects.get(entry.get('object') or entry['name'])
+    if type(obj).__name__ == 'ComponentMap' and all(each is not None for each in made):
+        of = [of_a_model(how) for each in made if by_a_map(how := how_mapped(each))]
+        return True if True in of else None if None in of else False
+    how = mapped.get('reached') or ('' if obj is None or content_hash(obj) != entry['sha256']
+                                    else how_mapped(obj))
+    if not by_a_map(how):
+        said = _is('predicted', entry)
+        return said if said is not None else _system_says(
+            objects, entry.get('object') or entry['name'], entry['sha256'])
+    if of_a_model(how) is not False:
+        return of_a_model(how)
+    return _system_says(objects, mapped['record'], mapped['sha256']) if mapped else None
+
+
+def _system_says(objects: Mapping[str, Any], name: str, sha256: str) -> bool | None:
+    """Whether a record of this content, or the matrix one was reduced to before it was mapped, is a
+    model's prediction by the environments that list it; None where none does."""
+    sources = [source for each in objects.values() if isinstance(each, Environment)
+               for event in each.events for source in event['sources']]
+    of = {(name, sha256), *((source['mapped']['record'], source['mapped']['sha256'])
+                            for source in sources
+                            if source.get('mapped') and source['mapped']['matrix'] == name)}
+    said = [_has_prediction(source, (), objects) if source.get('mapped') else _is('predicted', source)
+            for source in sources if (source['object'], source['sha256']) in of]
+    return True if True in said else None if None in said or not said else False
+
+
 def _without_data(record: DerivationRecord, entry: Mapping[str, Any]) -> bool:
     """Whether what a step read holds no data, so that it is neither measured nor simulated: a
-    geometry, a channel table or a tailoring policy (`core.environment.holds_data`), by where its
-    fingerprint's values are."""
+    geometry, a channel table, a tailoring policy, a component or a region
+    (`core.environment.holds_data`), by where its fingerprint's values are."""
     held = (record.fingerprint(entry['name'], entry['sha256']) or {}).get('fields', {})
     return bool(held) and {re.split('[/@]', place)[0] for place in held if place[0] != '@'} <= {
-        'geometry', 'channel_table', 'tailoring_policy'}
+        'geometry', 'channel_table', 'tailoring_policy', 'component', 'region',
+        'component_map'}
 
 
 def _simulated(record: DerivationRecord, objects: Mapping[str, Any] | None) -> list[str]:
@@ -271,6 +315,14 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
     read |= {record.aliases.get(name, name) for name in read}
     elsewhere = {name for link in chain for step in link['steps'] for name in step['read']}
     all_say = all(step['reads'] for step in steps)
+
+    def carries(mark: str, entry: Mapping[str, Any],
+                produced: Sequence[Mapping[str, Any]] = ()) -> bool | None:
+        if mark != 'predicted' or objects is None:
+            return _is(mark, entry)
+        return _has_prediction(entry, [objects.get(record.aliases.get(each['name'], each['name']))
+                                       for each in produced], objects)
+
     out: dict[str, dict[str, list[str]]] = {}
     for mark in MARKS:
         found = simulated if mark == 'simulated' else ()
@@ -286,14 +338,14 @@ def _marked(record: DerivationRecord, objects: Mapping[str, Any] | None = None,
                 if (entry['name'], entry['sha256']) not in first:
                     continue            # a step before made it: what that step read says it
                 entry = {**life.get((entry['name'], entry['sha256']), {}), **entry}
-                said = entry['name'] in found or _is(mark, entry)
+                said = entry['name'] in found or carries(mark, entry, step['produced'])
                 if said:
                     held.append(entry['name'])
                 elif said is None and not (mark == 'simulated' and _without_data(record, entry)):
                     silent.append(entry['name'])
                     unknown.append(f'{_said(entry["name"])} does not say')
         for source in listed:
-            said = source['object'] in found or _is(mark, source)
+            said = source['object'] in found or carries(mark, source)
             if said and source['object'] in read:
                 held.append(source['object'])
             elif said and all_say and source['object'] not in elsewhere:
@@ -378,6 +430,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         `in_use`, how leaving its record out or restoring it settled it, as
         `core.derivation.settled_in_use` says it, or None),
         `chain` (every other derivation it rests on, `core.derivation_inputs.chain_of`),
+        `lists` (what the sheet lists after its one page, `sheet_lists.of`),
         `stages` (every step, by stage), `statistics` (the combine
         stage's parameters), `margin` (the margin and duration stage's),
         `environment_choices` (`of` the event or a source, `param`,
@@ -396,6 +449,9 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
              for entry in step['reads']}
     life = _in_its_life(record, environment)
+    # what a field record of the system was reduced to before it was mapped to the component
+    mapped = {source['mapped'].get('matrix') for source in life.values()
+              if source.get('mapped') and 'of' not in source['mapped']}
     chain = kinds.chain_of(record, objects)
     marks = _marked(record, objects, life, chain)
     on_event = [{'of': of, 'param': 'origin' if name == 'label' else name,
@@ -443,7 +499,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         # a source of another event of the life is of the class the step says that event gave it
         said['class'] = said.get('class') or next((
             entry['class'] for entry in quality if entry['record'] == name and entry.get('class')
-        ), None)
+        ), None) or (None if name in roles else 'model' if said.get('predicted')
+                     else 'field' if name in mapped else None)
         obj = (objects or {}).get(record.aliases.get(name, name))
         same = obj is not None and content_hash(obj) == sha256
         shares = [entry['share_used'] for entry in quality
@@ -458,6 +515,10 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'applied': _applied_to(quality, name),
             'applied_through': _applied_through(steps, quality, name),
             'inherited': _is('inherited', said), 'predicted': _is('predicted', said),
+            'mapped': by_a_map((said.get('mapped') or {}).get('reached')
+                               or (how_mapped(obj) if same else '')),
+            # at the system's gauges as it is read, and at the component in what the test is made from
+            'mapped_after': name in mapped,
             'share_used': min(shares, default=None), 'as_recorded': same,
             'files': _files(objects, record.aliases.get(name, name)) if same else [],
             **(_measure(obj) if same else {})})
@@ -588,6 +649,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 if revision['record_sha256'] == record.sha256), ''),
             'change': None if objects is None else change_since(objects, record)},
         'chain': chain, 'tailoring': tailoring, 'known_differences': differences,
+        'lists': sheet_lists.of(record.issued),
         'inputs': inputs, 'quality': quality, 'findings': found, 'stages': stages,
         'orders': [{'step': k + 1, 'order': order} for k, order in orders_of(steps)],
         **{key: [{'step': each['step'], 'operation': each['operation'],
@@ -628,14 +690,16 @@ def _presets_labeled(step: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _no_data(record: DerivationRecord) -> dict[str, str]:
     """{name: what it is} of what the steps read that holds no data: a policy, a model of the test
-    article, a geometry or a channel table is counted as no source."""
+    article, a geometry, a channel table or a region is counted as no source."""
     out = {}
     for step in record.steps:
         for entry in step['reads']:
             held = (record.fingerprint(entry['name'], entry['sha256']) or {}).get('fields', {})
             of = {re.split('[/@]', place)[0] for place in held if place[0] != '@'}
             words = {'policy': 'tailoring policy', 'model': 'article model'}.get(entry.get('param'))
-            if words is None and of and of <= {'geometry', 'channel_table', 'tailoring_policy'}:
+            if words is None and of and of <= {
+                    'geometry', 'channel_table', 'tailoring_policy', 'component', 'region',
+        'component_map'}:
                 words = min(of).replace('_', ' ')
             if words:
                 out[entry['name']] = words
@@ -1436,7 +1500,7 @@ def _sheet_of(held: Mapping[str, Any], record: DerivationRecord,
     # one that states no limits is drawn in the bands the app draws it in
     usual = same and isinstance(spec, Specification) and not spec.has_limits
     page = {
-        'usual_limits': usual,
+        'usual_limits': usual, 'lists': held['lists'],
         'title': title, 'specified': specified, 'table': table, 'points': listed,
         'points_block': kept,
         'limits_even': _limits_even(spec),
@@ -1747,7 +1811,7 @@ _READS_OF_STATISTIC = {
 _UNREAD_BY_METHOD = {
     'annex': ('statistic', *sorted(_OF_STATISTIC)),
     'limit_rebuild': ('combine_by', 'exponent', 'service_seconds', 'test_seconds', 'margin_db',
-                      'lift_cap', 'level_raise')}
+                      'lift_cap', 'hold_db', 'level_raise')}
 #: what sets a level by a method with no statistic, in words: by the operation (or the method of
 #: `method`, whatever the operation), the param that says how the records or the events were
 #: combined and what each value of it is. One a step records and nothing here knows is printed as
@@ -1878,15 +1942,22 @@ def _replaced(held: Mapping[str, Any]) -> dict[int, str]:
     steps = sorted((step for steps in held['stages'].values() for step in steps),
                    key=lambda step: step['step'])
     led = {step['step'] for step in _led_to(held)}
+    limited = {each['step']: set(each['response_limits']) for each in held.get('quality', ())
+               if each.get('response_limits')}
     out = {}
     for k, step in enumerate(steps):
         if step['step'] in led:
             continue
+        # limits at other points are beside these, and do not replace them
+        points = limited.get(step['step'], set())
         again = next((each['step'] for each in reversed(steps[k + 1:])
                       if each['operation'] == step['operation']
-                      and (step['made'] or each['read'] == step['read'])), None)
+                      and (step['made'] or each['read'] == step['read'])
+                      and points <= limited.get(each['step'], points)), None)
         if again is not None:
             out[step['step']] = f'that was done again as step {again}'
+        elif points:
+            out[step['step']] = body.MADE_LIMITS
         elif step['made']:
             out[step['step']] = 'this specification does not come from'
     return out
@@ -2309,9 +2380,9 @@ def _between_said(held: Mapping[str, Any], between: Mapping[str, Any], most: int
 
 
 def _sources(held: Mapping[str, Any]) -> str:
-    """The sources by count and class, with how many are simulated, inherited or predicted where
-    their class does not say it, and what is not known of the specification; then what was read in
-    a role of its own, which is no source."""
+    """The sources by count and class, one a map to a component gave as mapped, with how many are
+    simulated, inherited or predicted where their class does not say it, and what is not known of the
+    specification; then what was read in a role of its own, which is no source."""
     def counted(entries: Sequence[Mapping[str, Any]]) -> str:
         counts = (('simulated', 'simulated', sum(each['label'] == SIM for each in entries)),
                   ('inherited table', 'inherited tables',
@@ -2329,6 +2400,8 @@ def _sources(held: Mapping[str, Any]) -> str:
         name = each['class'] or ''
         if name == 'table' and each['inherited']:
             name = 'inherited table'
+        if each['mapped'] or each.get('mapped_after'):
+            name = 'mapped'
         classes[name] = classes.get(name, 0) + 1
 
     def noun(count: int, name: str) -> str:
@@ -2489,6 +2562,9 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
         *([('Area added', f'{area}; {kinds.damage_added(held["quality"])}')]
           if (area := kinds.area_added(held['quality'])) else []),
         ('Margin', _margin(held, most)),
+        *([('Response limits', _whole(limits, most))] if (limits := kinds.response_limits_said(
+            held['quality'], {step['step']: step['made'] for steps in held['stages'].values()
+                              for step in steps})) else []),
         ('Duration', _duration(held, most)),
         *([('Events in it', _whole(events, most))] if (events := kinds.events_said(held)) else []),
         ('Sources', _sources(held)),
@@ -2499,6 +2575,7 @@ def sheet_facts(held: Mapping[str, Any], cautions: Sequence[str] = (),
         *([('Known differences', body.prose(kinds.differences_said(held)))]
           if held['known_differences'] else []),
         ('Findings', _findings_said(held)),
+        *sheet_lists.fact(held['lists']),
         ('The rest', ('See the derivation report: Derivation of '
                       f'{_name_of(_family(title), most)}, Revision {title["revision"]}. '
                       f'Its record begins `{held["reproduce"]["sha256"][:12]}`'))]
@@ -2560,6 +2637,11 @@ def _captioned(title: Mapping[str, Any]) -> str:
 def _facts_with(page: Mapping[str, Any], laid: Mapping[str, Any]) -> list[tuple[str, str]]:
     """The page's entries, and what it leaves out where it leaves something out."""
     facts = list(page['facts'])
+    if _on_more_pages(page, laid):
+        # the pages of plots come between
+        lists = [name for name, _line in sheet_lists.fact(page['lists'])]
+        facts = [(name, line.replace('the page after', 'a later page') if name in lists else line)
+                 for name, line in facts]
     if laid.get('lines'):
         left_out = {heading for heading, _columns, _rows in laid['tables_left']}
         said = {each['title']: each['line'] for each in page['specified']['tables']
@@ -2752,7 +2834,9 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     where it came from, then its plots and its tables. It begins a new page, so it can be handed
     on alone. Where the page has no room for the plots of all of several channels, the rest are on
     a second page, or as many more as they take, and the first says so. Of a table it has no room
-    for it says where that is; it never cuts a table, a legend or a caption short."""
+    for it says where that is; it never cuts a table, a legend or a caption short. What it rests on
+    that has a sentence of its own is on a page after all of those (`sheet_lists`), and the lines to
+    sign are there."""
     title, laid = held['title'], _laid_out(held)
     lines = '\n'.join(f'| {name} | {line.replace("|", "\\|")} |'
                       for name, line in _facts_with(held, laid))
@@ -2769,18 +2853,23 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
                     'text': '\n\n'.join(
             (f'### {heading}\n\n' if heading else f'{laid["note"]}\n\n' if laid['note'] else '')
             + _pipes(columns, rows) for heading, columns, rows in laid['tables'])})
-    # the foot of the page, for whoever prepared it and whoever approves it
-    if laid['tables']:
+    lists = sheet_lists.blocks(held['lists'], _title_said(title))
+    # the foot of the sheet, for whoever prepared it and whoever approves it: under everything the
+    # signature covers
+    if lists:
+        lists[-1]['sign'] = True
+    elif laid['tables']:
         out[-1]['sign'] = True
     else:
         out.append({'kind': 'text', 'text': '', 'tables': True, 'exact': True, 'sign': True})
+    # the pages of plots are counted with the first, so the lists come after the last of them
     pages = _on_more_pages(held, laid)
     for number, panels in enumerate(pages, 2):
         out += [{'kind': 'text', 'new_page': True, 'exact': True, 'standing': _standing(title),
                  'text': f'### {_title_said(title)}, Page {number} of {len(pages) + 1}'},
                 _plot_of(held, panels, f'{_captioned(title)}, page {number} of the sheet'
                          f'{_limits_said(held["plot"]["limits"])}')]
-    return out
+    return out + lists
 
 
 def _side_by_side(table: Mapping[str, Any], even: bool) -> str:
@@ -2972,11 +3061,14 @@ def _sources_text(held: Mapping[str, Any]) -> str:
               if len({other['sha256'] for other in files if other['name'] == file['name']}) > 1}
     rows = []
     for each in held['inputs']:
-        is_a = [*([each['role']] if each['role'] else [each['class'] or 'class not stated']),
-                *([LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated')]
+        is_a = [*([each['role']] if each['role'] else [
+                    'mapped' if each['mapped'] else each['class'] or 'class not stated']),
+                *([(f'from {LABEL_WORDS[each["label"]]} data' if each['mapped'] and each['label'] else
+                    LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated'))]
                   if each['label'] or not each['role'] else []),
                 *(word for word, mark in (('an inherited table', 'inherited'),
-                                          ('predicted by a model', 'predicted')) if each[mark])]
+                                          ('an estimate at the points mapped to' if each['mapped'] else
+                                           'predicted by a model', 'predicted')) if each[mark])]
         said = [*([f'measured on the unit {_said(each["unit"])}'] if each['unit'] else []),
                 *_terms_said(each)]
         if each['share_used'] is not None:
@@ -3033,7 +3125,9 @@ def _steps_text(held: Mapping[str, Any], replaced: Mapping[int, str], seen: set[
         if note and note not in seen:
             seen.add(note)
             # and what it said is not said again under Data Quality
-            parts = [body.prose(each) for each in body.clauses(note)]
+            typed = [str(value).strip() for name, value in step.get('params', {}).items()
+                     if name in ('basis', 'reason', 'why') and value]
+            parts = [body.prose(each) for each in body.clauses(note, typed)]
             seen |= {each.removesuffix('.') for each in map(body.prose, re.split(r'; ', note))}
             if len(note) > body.LONG and len(parts) > 1:
                 said += '.\n\n' + '\n'.join(f'- {each[0].upper()}{each[1:]}' for each in parts)
@@ -3094,13 +3188,14 @@ def _outside_text(held: Mapping[str, Any]) -> list[str]:
 
 def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, Any]] = (),
                 rest: Sequence[dict[str, Any]] = (), several: bool = False,
-                appendix: bool = False) -> list[dict[str, Any]]:
+                appendix: bool = False, system: Sequence[dict[str, Any]] = ()) -> list[dict[str, Any]]:
     """`content` as a report's blocks, from the data to the line: what was issued and the
     `figures` of its line over what it came from, then the sources, the steps, what they found,
     the `rest` of what the sheet has no room for, and the settings. A section with nothing to say
     is left out. `name` is the record's name in the project, and `several` is whether what was
     issued has cross terms between its channels, and `appendix` whether its points are listed at
-    the back of the report."""
+    the back of the report. `system` is how a component's came from the system it is in
+    (`from_system`), after the sources and ahead of what was made of them."""
     title, replaced, seen = held['title'], _replaced(held), set()
     head = [f'Environment: {_said(title["environment"])}, event {_said(title["event"])}'
             + (f', at {_said(title["location"])}' if title['location'] else '')]
@@ -3141,6 +3236,7 @@ def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, 
         ('### Several Shakers', shakers),
         ('### Data Quality', body.quality_text(held, seen, replaced)),
         ('### Findings', findings),
+        ('### Settled at Screen', listed(sheet_lists.settled(held['lists']))),
         # under the findings they settle, and here all of them where any is of none of those
         ('### Acceptances', listed([] if all(
             (unmarked(each['finding']), each['by'], each['at']) in told
@@ -3177,7 +3273,7 @@ def blocks_from(held: Mapping[str, Any], name: str, figures: Sequence[dict[str, 
     # off the page of the sheet before it
     opening |= {'new_page': True, 'entry': 2, 'standing': _standing(title),
                 'of': [title['environment'], _family(title), title['revision']]}
-    return [opening, *figures, *blocks(second), *rest, *blocks(third)]
+    return [opening, *figures, *blocks(second[:1]), *system, *blocks(second[1:]), *rest, *blocks(third)]
 
 
 def _superseded(held: Mapping[str, Any], page: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -3466,9 +3562,9 @@ def _read(records: Sequence[tuple[str, DerivationRecord]], objects: Mapping[str,
 @with_names
 def sheet_report(objects: Mapping[str, Any], specification: str | None = None,
                  revision: str | None = None) -> Report:
-    """The specification sheet alone, as a report of one printed page: `sheet_blocks` and nothing
-    else, under its own heading, which is the report's title and is not drawn twice
-    (`report.standing`). It prints as any report does (`Project.export_report_pdf`).
+    """The specification sheet alone, as a report of one printed page, and of the lists after it
+    where it has any (`sheet_lists`): `sheet_blocks` and nothing else, under its own heading, which
+    is the report's title and is not drawn twice (`report.standing`). It prints as any report does (`Project.export_report_pdf`).
 
     `specification` names the one it is of, and may be left out where a project has issued one. A
     name that cannot be found as it was issued, and none given where there is not one, is a
@@ -3520,7 +3616,8 @@ def _derived(read: Read, objects: Mapping[str, Any], within: bool = False) -> li
     if held['in_short']:
         return _superseded(held, page)
     said = {'several': bool((page['plot']['between'] or {}).get('written')),
-            'appendix': bool(appendix_blocks(page))}
+            'appendix': bool(appendix_blocks(page)),
+            'system': from_system.blocks(held['lists']['system'], objects)}
     if within:
         opening, *others = blocks_from(held, name, (), rest_blocks(page), **said)
         del opening['new_page']

@@ -204,7 +204,8 @@ CHANGES_NOTHING = KEEPS_DRAWINGS | {
     'project.station', 'project.describe', 'project.test_holds', 'files.choose'}
 #: the operations that only show where the project stands, asked for after every change
 SHOWS = frozenset({'project.derivation_stages', 'project.open_findings',
-                   'project.plan_specifications', 'project.compare_revisions'})
+                   'project.plan_specifications', 'project.compare_revisions',
+                   'project.sheet_assumptions'})
 
 #: the requests that bring in a project or a file's objects, after which what the action
 #: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed

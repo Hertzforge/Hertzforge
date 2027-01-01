@@ -15,6 +15,12 @@ or an object removed changes nothing already recorded.
 
 The specifications issued from the environment are listed with it, each
 with its revisions; `core.derivation` records how each was derived.
+
+A component's environment is made from a system's (`service.ops_specify_derive_component`):
+it `rests_on` that one, a component and the map between them, each of its events is linked to
+its `original` there, and a source that came through the map says of which record it is. One for
+a single axis of the interface (`service.ops_specify_single_axis`) rests on the component's the
+same way, and says which `axis` it is of and how that was taken.
 Nothing here computes: the environment is saved in the project file as
 the `environment` kind (`docs/hforge-format.md`).
 """
@@ -23,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -75,6 +82,14 @@ INHERITED, PREDICTED = 'inherited table', 'model prediction'
 
 #: what follows that mark in the comment of anything expanded or mapped through mode shapes
 EXPANDED = 'expanded through '
+
+#: what follows it, a band at a time, in the comment of anything a map to a component gave
+#: (`core.component_map`): the route that reached the band
+REACHED = 'reached by '
+
+#: how each route's words begin: most were reached by something, a map of FRFs carries the motion
+#: through it, and a lab test's own gauges stand in for the field's
+ROUTE_MARKS = (REACHED, 'carried through ', 'lab gauges standing in')
 
 #: what `Environment.source_states` says of a source
 UNCHANGED, CHANGED, MISSING = 'unchanged', 'changed', 'missing'
@@ -173,8 +188,10 @@ def content_hash(obj: Any) -> str:
 
 def holds_data(obj: Any) -> bool:
     """Whether an object can be measured or simulated at all: a geometry, a
-    channel table and a tailoring policy hold no data."""
-    return type(obj).__name__ not in ('Geometry', 'ChannelTable', 'TailoringPolicy')
+    channel table, a tailoring policy, a component, a region and a map to a
+    component hold no data."""
+    return type(obj).__name__ not in ('Geometry', 'ChannelTable', 'TailoringPolicy', 'Component',
+                                      'Region', 'ComponentMap')
 
 
 def stated_label(name: str, obj: Any, origin: str = '') -> str | None:
@@ -205,10 +222,62 @@ def marks_of(*objects: Any) -> dict[str, bool]:
 def rests_on_expansion(obj: Any) -> bool:
     """Whether the comment of `obj` says it is, or was made from, what was
     expanded through mode shapes: a history, a spectrum, a matrix or FRFs
-    (`Project.expand`), or a field matrix mapped to other points."""
+    (`Project.expand`), or a field matrix mapped to other points, by shapes
+    or by a map to a component."""
+    return bool(_mapped_heads(obj))
+
+
+def _mapped_heads(obj: Any) -> list[str]:
+    """What the comments of `obj` say after the mark of a model's prediction,
+    where that is how it was mapped."""
     comment = getattr(obj, 'comment', None) or ()
-    return any(str(each).startswith(f'{PREDICTED}: {EXPANDED}')
-               for each in ([comment] if isinstance(comment, str) else comment))
+    said = [str(each).removeprefix(f'{PREDICTED}: ')
+            for each in ([comment] if isinstance(comment, str) else comment)
+            if str(each).startswith(f'{PREDICTED}: ')]
+    return [each.partition(': ')[0] for each in said if each.startswith((EXPANDED, *ROUTE_MARKS))]
+
+
+def how_mapped(*objects: Any) -> str:
+    """How `objects` were mapped, in the words of their marks: 'expanded through mode shapes',
+    whichever shapes those were, and the route of each band a map to a component reached; '' where
+    none was mapped."""
+    said: list[str] = []
+    for obj in objects:
+        for head in _mapped_heads(obj):
+            for each in routes_said(head):
+                said.append(each if each.startswith(ROUTE_MARKS) else f'{EXPANDED}mode shapes')
+    return ', '.join(dict.fromkeys(said))
+
+
+def by_a_map(how: str) -> bool:
+    """Whether what `how_mapped` says is a map to a component, by any of its routes: the record is
+    then a measured or simulated one carried to other points, some of them by no model at all, and is
+    tagged as mapped with its routes beside it, not as a model's record."""
+    return how.startswith(ROUTE_MARKS)
+
+
+def of_a_model(how: str) -> bool | None:
+    """Whether a map to a component, in the words of `how_mapped`, put a model's own numbers in the
+    record: by a model's FRFs or a model's shapes in any band. None where the shapes of a band do
+    not say whose they are. The other routes rest on measurement, on geometry or on what was
+    stated, and carry what the record holds."""
+    said = routes_said(how)
+    if any(words in each for each in said for words in ("a model's FRFs", '(model shapes)')):
+        return True
+    return None if any('(shapes of no stated origin)' in each or each.startswith(EXPANDED)
+                       for each in said) else False
+
+
+def mapped_is(how: str) -> str:
+    """What a record mapped as `how_mapped` says is: a model's prediction, or only mapped where no
+    route of the map is by a model."""
+    return ('mapped, and not measured there' if by_a_map(how) and of_a_model(how) is False
+            else 'a model\'s prediction')
+
+
+def routes_said(how: str) -> list[str]:
+    """The words of each route in what `how_mapped` or a mark says, one to a band."""
+    return re.split(f', (?={"|".join(ROUTE_MARKS)})', how)
 
 
 def _chosen(by: Any, values: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -310,13 +379,21 @@ def _form() -> dict[str, Any]:
     chosen = Maybe({'*': {'by': TEXT}})
     source = {'object': TEXT, 'class': TEXT, 'label?': Maybe(TEXT), 'inherited?': Maybe(FLAG),
               'predicted?': Maybe(FLAG), 'sha256': TEXT, 'weight': FROM_ZERO,
-              'uncertainty_db': FROM_ZERO, 'unit?': Maybe(TEXT), 'chosen?': chosen}
+              'uncertainty_db': FROM_ZERO, 'unit?': Maybe(TEXT), 'chosen?': chosen,
+              'mapped?': {'record': TEXT, 'sha256': TEXT, 'matrix': TEXT, 'map': TEXT,
+                          'reached': TEXT, 'of?': TEXT, 'taken': {'weight': FROM_ZERO,
+                                                     'uncertainty_db': FROM_ZERO, 'unit': TEXT}}}
+    named = {'name': TEXT, 'sha256': TEXT}
     event = {'name': TEXT, 'kind': TEXT, 'duration_s': ABOVE_ZERO,
              'occurrences': Number(least=1.0, whole=True), 'location': TEXT, 'sources': [source],
-             'chosen?': chosen}
+             'chosen?': chosen, 'original?': {'event': TEXT, 'sha256': TEXT}}
     revision = {'revision': TEXT, 'specification': TEXT, 'record': TEXT,
                 'tones?': Maybe({'name': TEXT})}
     return {'title?': TEXT, 'notes?': TEXT, 'events?': [event],
+            'rests_on?': {'environment': TEXT, 'component': named, 'map': named,
+                          'axis?': {'axis': TEXT, 'way': TEXT, 'cross_axis': TEXT,
+                                    'history_way?': TEXT, 'point?': TEXT,
+                                    'chosen': {'*': {'by': TEXT}}}},
             'specifications?': [{'name': TEXT, 'event': TEXT, 'revisions': [revision]}]}
 
 
@@ -343,6 +420,11 @@ class Environment:
         they were kept), `sha256`, `weight`, `uncertainty_db`, `unit`
         (which article or vehicle it was measured on, absent where that is
         not stated) and `chosen`, of its class, weight, adder and unit.
+        An event of a component's environment has `original` too (`link_event`),
+        and a source that came through its map `mapped` (`map_source`).
+    rests_on : dict or None
+        Of a component's environment, what it was made from (`rest_on`), and of one for a single
+        axis of its interface `axis` too.
     specifications : list of dict
         What was issued, each with `name`, `event` and `revisions`; each
         revision with `revision` (A, B, ...), the names of the
@@ -355,6 +437,7 @@ class Environment:
         self.notes: str = text(notes or '')
         self.events: list[dict[str, Any]] = []
         self.specifications: list[dict[str, Any]] = []
+        self.rests_on: dict[str, Any] | None = None
         #: how it came by import (`core.brought_in`), not part of what it says; None for one made here
         self.brought: dict[str, Any] | None = None
 
@@ -514,9 +597,11 @@ class Environment:
         marks = marks_of(obj, *made_from)
         mapped = mapped or any(map(rests_on_expansion, (obj, *made_from)))
         if source_class in ('field', 'lab') and mapped:
-            raise Needs(f'{name!r} was expanded through mode shapes, so it is a model\'s '
+            how = how_mapped(obj, *made_from) or f'{EXPANDED}mode shapes'
+            made = 'expanded' if how.startswith(EXPANDED) else 'mapped'
+            raise Needs(f'{name!r} was {how}, so it is a model\'s '
                         'prediction and no measurement: name it a source of the class '
-                        '\'model\', or name the record it was expanded from', 'source_class')
+                        f'\'model\', or name the record it was {made} from', 'source_class')
         unit = text(unit or '').strip()
         label = stated_label(name, obj, origin)
         who = _chosen(by, ('label',)) if label and not getattr(obj, 'source', None) else {}
@@ -689,6 +774,86 @@ class Environment:
             if (of, value) in waiting:
                 chosen['approved_by'] = by
         return len(waiting)
+
+    # ---- a component's environment ----------------------------------------
+
+    def rest_on(self, environment: str, component: Mapping[str, str],
+                component_map: Mapping[str, str], axis: Mapping[str, Any] | None = None) -> None:
+        """Say that this is a component's environment: made from the system's `environment`, for
+        a component and by a map, each a `name` and the `sha256` it had. One for a single axis
+        of the interface is made from the component's `environment`, and `axis` says the `axis`,
+        the `way` it was taken, how the motion along the others is held (`cross_axis`), the
+        `history_way` and the `point` a waveform was taken by where there is one, and who chose
+        each (`chosen`)."""
+        self.rests_on = {'environment': _text(environment, 'an environment', 'environment'),
+                         **{key: {'name': _text(each['name'], f'a {key}', key),
+                                  'sha256': text(each['sha256'])}
+                            for key, each in (('component', component), ('map', component_map))},
+                         **({} if axis is None else {'axis': {
+                             **{key: text(axis[key]) for key in ('axis', 'way', 'cross_axis')},
+                             **{key: text(axis[key]) for key in ('history_way', 'point')
+                                if key in axis},
+                             'chosen': copy.deepcopy(dict(axis['chosen']))}})}
+
+    def link_event(self, name: str, original: str, sha256: str) -> None:
+        """Link an event to the one of the system's environment it stands for, by name and by
+        `event_hash`, so a change of that one shows."""
+        self.event(name)['original'] = {'event': _text(original, 'an event', 'event'),
+                                        'sha256': text(sha256)}
+
+    def map_source(self, event: str, name: str, record: str, matrix: str, component_map: str,
+                   reached: str, taken: Mapping[str, Any], of: str = '') -> None:
+        """Say that a source came through a map, or is one axis of what did.
+
+        Parameters
+        ----------
+        event, name : str
+            The source.
+        record : str
+            The source of the system's event it is of.
+        matrix : str
+            The matrix of that record the map read.
+        component_map : str
+            The map.
+        reached : str
+            Which route reached each band ('' where every one is direct).
+        taken : mapping
+            What the system's event says of `record`, as it was taken here: its `sha256`,
+            `weight`, `uncertainty_db` and `unit`.
+        of : str, optional
+            Of one axis, the system's record its `record` was mapped from, by which it is known
+            when that is mapped again under another name.
+        """
+        self._source(event, name)['mapped'] = {
+            **({'of': text(of)} if of else {}),
+            'record': text(record), 'sha256': text(taken['sha256']), 'matrix': text(matrix),
+            'map': text(component_map), 'reached': text(reached),
+            'taken': {'weight': float(taken['weight']),
+                      'uncertainty_db': float(taken['uncertainty_db']),
+                      'unit': text(taken.get('unit') or '')}}
+
+    def weigh_source(self, event: str, name: str, weight: float, uncertainty_db: float,
+                     unit: str = '', by: Any = 'person') -> None:
+        """Give a source another weight, adder and unit; `by` as `add_event` takes it."""
+        source = self._source(event, name)
+        if _number(weight, "a source's weight") == 0.0:
+            raise Needs(f'the weight of {name!r} is 0, and no combination takes a source of no '
+                        'weight', 'weight')
+        source.update(weight=float(weight), uncertainty_db=_number(
+            uncertainty_db, "a source's uncertainty adder in dB"))
+        source.pop('unit', None)
+        if unit.strip():
+            source['unit'] = text(unit).strip()
+        source['chosen'].update(_chosen(by, ('weight', 'uncertainty_db',
+                                             *(('unit',) if unit.strip() else ()))))
+
+    def event_renamed_below(self, environment: str, old: str, new: str) -> None:
+        """Follow an event of the environment this one rests on to its new name
+        (`Project.edit_event`)."""
+        if self.rests_on is not None and self.rests_on['environment'] == environment:
+            for event in self.events:
+                if (event.get('original') or {}).get('event') == old:
+                    event['original']['event'] = new
 
     # ---- what is issued ----------------------------------------------------
 
@@ -930,6 +1095,15 @@ class Environment:
             for source in event['sources']:
                 if source['object'] == old:
                     source['object'] = new
+                for key in ('record', 'matrix', 'map', 'of') if 'mapped' in source else ():
+                    if source['mapped'].get(key) == old:
+                        source['mapped'][key] = new
+        if self.rests_on is not None:
+            if self.rests_on['environment'] == old:
+                self.rests_on['environment'] = new
+            for key in ('component', 'map'):
+                if self.rests_on[key]['name'] == old:
+                    self.rests_on[key]['name'] = new
         for issued in self.specifications:
             if issued['name'] == old:
                 issued['name'] = new
@@ -950,17 +1124,23 @@ class Environment:
                    for revision in issued['revisions'] if revision.get('tones')]]
 
     def describe(self) -> str:
-        """A few words on it: its title, and how many events, sources and specifications."""
+        """A few words on it: its title, how many events, sources and specifications, and the
+        environment it rests on."""
         counts = [(len(self.events), 'event'),
                   (sum(len(event['sources']) for event in self.events), 'source'),
                   (len(self.specifications), 'specification')]
-        said = ', '.join(f'{n} {word}{"s" * (n != 1)}' for n, word in counts if n)
-        return ': '.join(filter(None, (self.title.strip(), said)))
+        said = [f'{n} {word}{"s" * (n != 1)}' for n, word in counts if n]
+        if self.rests_on is not None:
+            along = f' along {self.rests_on["axis"]["axis"]}' if 'axis' in self.rests_on else ''
+            said.append(f'rests on {self.rests_on["environment"]}{along}')
+        return ': '.join(filter(None, (self.title.strip(), ', '.join(said))))
 
     def as_dict(self) -> dict[str, Any]:
         """The environment as plain data, as the project file holds it."""
         return copy.deepcopy({'title': self.title, 'notes': self.notes, 'events': self.events,
-                              'specifications': self.specifications})
+                              'specifications': self.specifications,
+                              # said only where there is one, so any other keeps the hash it had
+                              **({} if self.rests_on is None else {'rests_on': self.rests_on})})
 
     @classmethod
     def from_dict(cls, held: Mapping[str, Any]) -> Environment:
@@ -984,6 +1164,7 @@ class Environment:
         out = cls(held.get('title', ''), held.get('notes', ''))
         out.events = copy.deepcopy(list(held.get('events', ())))
         out.specifications = copy.deepcopy(list(held.get('specifications', ())))
+        out.rests_on = copy.deepcopy(held.get('rests_on'))
         return out
 
     def __repr__(self) -> str:

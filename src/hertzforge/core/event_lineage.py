@@ -84,7 +84,8 @@ def events_of(objects: Mapping[str, Any], environment: str, name: str, own: str 
 
 
 def field_events_of(objects: Mapping[str, Any], environment: str, name: str) -> list[str]:
-    """The events that list as a field record what an object is, or what it was made from.
+    """The events that list as a field record, or as one mapped to a component, what an object is,
+    or what it was made from.
 
     Parameters
     ----------
@@ -109,7 +110,7 @@ def field_events_of(objects: Mapping[str, Any], environment: str, name: str) -> 
         for _called, record, k, j in _makers(objects, environment, each)[-1:]:
             waiting += [record.aliases.get(read, read) for read in made_from(record.steps[k], j)]
     return [event['name'] for event in getattr(objects.get(environment), 'events', ())
-            if any(source['object'] in behind and source['class'] == 'field'
+            if any(source['object'] in behind and (source['class'] == 'field' or 'mapped' in source)
                    for source in event['sources'])]
 
 

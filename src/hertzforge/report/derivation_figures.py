@@ -191,6 +191,37 @@ def lines_block(block: Mapping[str, Any], source: Any, objects: Mapping[str, Any
     return out
 
 
+#: the two lines of a check point: words, pattern and marker, so that neither needs its color
+CHECKED = {'lab': ('', 'circle'), 'map': ('dashed', 'square')}
+
+
+def checked_block(block: Mapping[str, Any], us: Any) -> dict[str, Any] | None:
+    """The `checked` mode: a plot a check point, of the level a lab test has there and the level a map
+    gives there. The block's `panels` hold both in SI, as the check of the map compared them
+    (`service.ops_specify_map_check.levels_beside`), and `simulated` says the lab test is."""
+    from ..drawing.plot import axis_label
+    from . import _decades, _finite
+
+    said = {'lab': 'Simulated, in the lab test' if block.get('simulated') else 'Measured in the lab test',
+            'map': 'Given by the map'}
+    cells = []
+    for panel in block['panels']:
+        dimension = f'{panel["quantity"]}**2/frequency'
+        curves = []
+        for k, of in enumerate(CHECKED):
+            x, y = (np.asarray(each, float) for each in panel[of])
+            dash, marker = CHECKED[of]
+            curves.append(_line(said[of], 'source', x, np.asarray(us.from_si(y, dimension), float), k)
+                          | {'dash': dash, 'marker': marker, 'role': 'measured' if of == 'lab' else 'other'})
+        x = np.asarray(panel['lab'][0], float)
+        ends = [labeled_from(float(x[x > 0.0].min()), up=False), labeled_from(float(x.max()), up=True)]
+        cells.append({'kind': 'plot', 'caption': panel['label'], 'logx': True, 'logy': True,
+                      'home_x': _finite(_decades(np.array(ends), True)), 'x': curves[0]['x'],
+                      'xlabel': f'frequency [{us.label_text("frequency")}]',
+                      'ylabel': axis_label(dimension, us), 'curves': curves})
+    return _grid(cells, [[said[of], *CHECKED[of]] for of in CHECKED], block)
+
+
 def tones_block(block: Mapping[str, Any], source: Any, us: Any) -> dict[str, Any] | None:
     """The `tones` mode: every tone of a specification on one plot a channel, over the frequencies
     it covers, with its limits by their dash. A tone held at one frequency covers none, and a line

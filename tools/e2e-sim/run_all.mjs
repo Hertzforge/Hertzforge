@@ -64,6 +64,7 @@ const SCRIPTS = [
 	['tests', 'tests_sim.mjs', p],
 	['series', 'series_sim.mjs', p],
 	['article_model_page', 'article_model_page.mjs', p],
+	['specify_component', 'specify_component.mjs', p],
 	['model_finder', 'model_finder_sim.mjs', p]
 ];
 

@@ -13,13 +13,13 @@ from hertzforge import Project
 from hertzforge.core import screen_record as kept
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import HARDWARE, SIM, Srs, TimeHistory
-from hertzforge.core.derivation import findings
+from hertzforge.core.derivation import open_findings
 from hertzforge.core.environment import content_hash
 from hertzforge.core.kurtosis import kurtosis
 from hertzforge.core.screening import masked_cpsds, masked_psds, remove_trend, screen
 from hertzforge.core.shock_environment import highest_high_pass, reduce_event
 from hertzforge.core.shocks import Shock
-from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.core.specify_findings import OF_THE_DATA, SpecifyFinding
 from hertzforge.service import ops_environment as env
 from hertzforge.service import ops_specify_screen as ops
 from hertzforge.service import projects
@@ -100,9 +100,11 @@ def screened(project):
 
 
 def waits(p, stage=None):
+    """What is open of the records: what blocks, and what is a caution of the data."""
     event = p['Life'].event('Cruise')
-    return [each for each in findings(p, p['Record'], p['Life'], event)
-            if stage in (None, each[0])]
+    return [each[:4] for each in open_findings(p, p['Record'], p['Life'], event)
+            if stage in (None, each.stage)
+            and (each.severity == 'blocks' or each.kind in OF_THE_DATA)]
 
 
 def number(p, kind, name='Flight Screened', channel=None):
@@ -280,6 +282,86 @@ def test_a_copy_an_issued_derivation_read_does_not_change(screened):
     run(screened, 'project.start_derivation', event='Cruise', name='Next', revises='Record')
     run(screened, SCREEN, derivation='Next')
     assert screened['Flight Screened'] is held and 'Flight Screened (2)' in screened
+
+
+def test_what_a_screen_finds_holds_no_issue_and_is_on_the_sheet_accepted_or_not():
+    from hertzforge.report import derivation as told
+
+    p = life({'Flight': flawed(), 'Flight 2': flawed()})
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record', spectrum='density')
+    run(p, 'project.derive_specification', source='Flight Screened PSDs',
+        more='Flight 2 Screened PSDs', statistic='envelope', dof='1Z+', derivation='Record')
+    accept_no_check(p, 'A Person')
+    offset = next(said for _s, said, _a, _y in waits(p) if 'Offset (Flight Screened' in said)
+    run(p, 'project.accept_derivation_finding', finding=offset, by='A Person')
+    # what is open is asked about once, by the box, and by nothing else
+    with pytest.raises(ProtocolError, match='tick Issue with these open'):
+        run(p, 'project.issue_derivation', derivation='Record', by='A Person')
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A Person')
+    (lines,) = [block['text'] for block in told.sheet_report(p).blocks
+                if '### Assumptions and Known Differences' in block.get('text', '')]
+    for sentence in (
+            ('In each of the 2 records, channel 2Z+ has 2 spikes, the largest 61.1 times the '
+             'scatter around them. They were not taken out, so if they are false the level reads high.'),
+            'In each of the 2 records, 1.46 percent of the samples were lost, in 1 gap.',
+            'channel 1Z+ has an offset of 2 times the standard deviation of the rest of it'):
+        assert sentence in lines
+    assert 'ccepted by `A Person`' in next(
+        line for line in lines.splitlines() if 'has an offset' in line)
+
+
+def test_a_finding_somebody_settled_is_still_on_the_sheet_and_in_the_report_with_who_and_why():
+    from hertzforge.report import derivation as told
+
+    p = life({'Flight': flawed(), 'Flight 2': flawed()})
+    run(p, SCREEN, derivation='Record')
+    act(p, 'spike', 'keep', by='A Person', why='A real rattle at the mount')
+    act(p, 'spike', 'mask', name='Flight 2 Screened', by='B Person', why='A loose cable')
+    act(p, 'offset', 'remove_mean')
+    run(p, REDUCE, derivation='Record', spectrum='density')
+    run(p, 'project.derive_specification', source='Flight Screened PSDs',
+        more='Flight 2 Screened PSDs', statistic='envelope', dof='1Z+', derivation='Record',
+        count_repeats=True)
+    accept_no_check(p, 'A Person')
+    run(p, 'project.issue_derivation', with_open=True, derivation='Record', by='A Person')
+    sheet = '\n'.join(each.get('text', '') for each in told.sheet_report(p).blocks)
+    report = '\n'.join(each.get('text', '') for each in told.specification_blocks(
+        p, p['Record'].specification['name']))
+    for text in (sheet, report):
+        said = {word: next(line for line in text.splitlines()
+                           if word in line and line.startswith('- In Flight'))
+                for word in ('rattle', 'loose cable', 'The mean was taken out')}
+        assert ('In Flight Screened, channel 2Z+ has 2 spikes, the largest 61.1 times the scatter '
+                'around them. They were not taken out, so if they are false the level reads high. '
+                'The record was used as it is. Kept by `A Person`, 20') in said['rattle']
+        assert 'The frames with them were left out. Decided by `B Person`, 20' in said['loose cable']
+        assert 'not taken out' not in said['loose cable'] + said['The mean was taken out']
+
+
+def test_every_kind_of_caution_that_is_kept_says_what_was_seen_and_that_it_was_kept():
+    from hertzforge.core.screen_cautions import settled_as
+
+    details = {'skew_seconds': 1e-3, 'top_frequency': 500.0, 'against_name': '1Z+', 'margin_db': 3.0}
+    for kind in sorted(OF_THE_DATA):
+        found = SpecifyFinding.of(kind, record_name='Sta. 3', channel=1, channel_name='2Z+',
+                                  measured=7.0, limit=5.0, times=((1.0, 2.0),), details=details)
+        said = settled_as(found, 'keep')
+        assert 'Sta. 3' in said and said.endswith('The record was used as it is.'), kind
+        assert 'left out' not in said and 'marked not valid' not in said, kind
+
+
+def test_every_kind_of_caution_names_its_record_and_what_was_seen():
+    from hertzforge.core.screen_cautions import SAID, cautioned
+
+    assert set(SAID) == OF_THE_DATA
+    details = {'skew_seconds': 1e-3, 'top_frequency': 500.0, 'against_name': '1Z+', 'margin_db': 3.0}
+    for kind in sorted(OF_THE_DATA):
+        found = SpecifyFinding.of(kind, record_name='Flight', channel=1, channel_name='2Z+',
+                                  measured=7.0, limit=5.0, times=((1.0, 2.0),), details=details)
+        said = cautioned(found).details['sheet']
+        assert found.severity == 'look' and 'Flight' in said and said.endswith('.'), kind
+        assert '2Z+' in said or kind in ('gap', 'few_averages'), 'those are of the whole record'
 
 
 # ---- Apply Action ---------------------------------------------------------------------------
@@ -696,9 +778,11 @@ def test_a_reduction_records_what_is_open_in_its_quality(screened):
                 for each in entry.get('findings', ())]
 
     first = recorded()
-    assert len(first) == len(waits(screened, 'screen')) == 3, 'each once, not once a spectrum'
+    assert [each['kind'] for each in first] == ['offset', 'spike', 'kurtosis'], \
+        'each once, not once a spectrum, and not those whose default is in force'
     for each in first:
-        assert each['severity'] == 'blocks' and each['record_name'] == 'Flight Screened'
+        assert each['severity'] == 'look' and each['record_name'] == 'Flight Screened'
+        assert each['details']['sheet'].startswith('In Flight Screened, channel ')
         SpecifyFinding.from_dict({k: v for k, v in each.items() if k != 'severity'})
     act(screened, 'offset', 'remove_mean')
     assert 'offset' in {each['kind'] for each in first}
@@ -814,9 +898,11 @@ def test_the_stages_offer_the_operations_and_list_what_waits(screened):
             assert env.offered_at(stage, kind)[-1] == 'project.add_derivation_step'
     waiting = run(screened, 'project.derivation_stages', derivation='Record')[1]
     held = [row for row in waiting['rows'] if row[0] == 'Screen']
-    assert len(held) == 3 and all(row[3] == 'Yes' for row in held)
-    assert any('Take the mean out' in row[2] and ', with Apply Action, finding' in row[2]
-               for row in held)
+    assert not held, 'what a screen finds of the data is a caution, and waits for nobody'
+    held = waits(screened, 'screen')
+    assert len(held) == 5 and all(accepts for *_rest, accepts in held)
+    assert any('Take the mean out' in action and ', with Apply Action, finding' in action
+               for _stage, _said, action, _accepts in held)
 
 
 def test_a_request_through_the_service_records_what_was_sent(project, monkeypatch, validate):

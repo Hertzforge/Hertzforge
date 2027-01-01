@@ -18,8 +18,9 @@ from hertzforge.core import article_model as am
 from hertzforge.core import test_series as ts
 from hertzforge.core.brought_in import mark
 from hertzforge.core.canonical import choice
-from hertzforge.core.data import HARDWARE, Psd
+from hertzforge.core.data import HARDWARE, Frf, Psd
 from hertzforge.core.environment import content_hash
+from hertzforge.core.sine import SineSweepSpecification, SineTone
 from hertzforge.service import projects
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import OPERATIONS, Connection, Service
@@ -353,6 +354,14 @@ def _accepted() -> tuple[Project, dict]:
 
 
 @functools.cache
+def _listed() -> tuple[Project, dict]:
+    """A line a person added to the sheet's list."""
+    project, names = state('random')
+    project['Record'].add_sheet_line('The bay was empty.', 'A. Person')
+    return project, names
+
+
+@functools.cache
 def _changed() -> tuple[Project, dict]:
     """A source replaced since the steps that read it."""
     project, names = state('random')
@@ -360,9 +369,88 @@ def _changed() -> tuple[Project, dict]:
     return project, names
 
 
+@functools.cache
+def _map() -> tuple[Project, dict]:
+    project, names = state('table')
+    done(project, 'declare_component', name='Box', geometry='Fixture',
+         interface_points='1\n2\n3\n4')
+    done(project, 'declare_region', name='Face', channels='\n'.join(
+        f'{node}{axis}+' for node in (1, 2, 3) for axis in 'XYZ'))
+    done(project, 'make_component_map', component='Box', region='Face', geometry='Fixture',
+         give='interface_points', bands='rigid', name='Map', keep=True)
+    return project, names
+
+
+@functools.cache
+def _gauge_tones() -> tuple[Project, dict]:
+    project, names = state('map')
+    dofs = project['Map'].inputs
+    project.add('Hums', SineSweepSpecification(
+        [SineTone.dwell('Hum', 40.0, np.arange(1.0, len(dofs) + 1.0), 10.0)], dofs, 'acceleration',
+        'm/s**2'))
+    return project, names
+
+
+@functools.cache
+def _at_component() -> tuple[Project, dict]:
+    project, names = state('map')
+    done(project, 'derive_for_component', environment='Life', map='Map', keep=True)
+    (source,) = project['Box in Life'].event('Cruise')['sources']
+    return project, {**names, 'mapped': source['object']}
+
+
+@functools.cache
+def _on_fixture() -> tuple[Project, dict]:
+    """A component with its three axes taken, its simulated FRFs from the motion of its fixture's base,
+    and a field level at the one response point they have."""
+    project, _names = state('at component')
+    done(project, 'derive_single_axis', environment='Box in Life', keep=True)
+    names = {axis: project[f'Box in Life along {axis}'].event(f'Cruise along {axis}')['sources'][0]['object']
+             for axis in 'XYZ'}
+    f = np.asarray(project[names['X']].abscissa)
+    frfs = Frf(f, np.full((3, f.size), 2.0 + 0j), response_dof=['50Z+'] * 3,
+               reference_dof=['X+', 'Y+', 'Z+'], ordinate_dim='acceleration/acceleration')
+    frfs.source = HARDWARE
+    project.add('On Fixture', frfs)
+    level = Psd(f, np.full((1, f.size), 1.0), response_dof=['50Z+'], ordinate_dim='acceleration**2/frequency')
+    level.interpolation, level.source = 'bin', HARDWARE
+    project.add('Field at Point', level)
+    record = next(name for name, each in project.items() if type(each).__name__ == 'DerivationRecord'
+                  and each.environment == 'Box in Life along X')
+    return project, {**names, 'record': record}
+
+
+def mass(kilograms: float, frequency=F) -> Frf:
+    """The simulated apparent weight of a rigid mass along Z at a point: its mass at every line."""
+    out = Frf(frequency, np.full((1, len(frequency)), kilograms, dtype=complex), response_dof=['1Z+'],
+              reference_dof=['1Z+'], ordinate_dim='force/acceleration')
+    out.source = HARDWARE
+    return out
+
+
+@functools.cache
+def _unloaded() -> tuple[Project, dict]:
+    """A record taken with nothing in a component's place, along the one axis it has, with simulated
+    apparent weights of the component and of the structure."""
+    project, names = state('component')
+    done(project, 'state_stood', component='Box', environment='Life', event='Cruise', source='Flight 1',
+         stood='nothing')
+    f = np.asarray(project['Flight 1'].abscissa)
+    project.add('Box Weight', mass(5.0, f))
+    project.add('Mount Weight', mass(5.0, f))
+    return project, names
+
+
+@functools.cache
+def _component() -> tuple[Project, dict]:
+    project, names = state('random')
+    done(project, 'declare_component', name='Box', interface_points='Foot: 0, 0, 0 m')
+    return project, names
+
+
 STATES = {
-    'brought': _brought, 'accepted': _accepted, 'changed': _changed,
-    'spelled': _spelled,
+    'component': _component, 'at component': _at_component, 'on fixture': _on_fixture, 'unloaded': _unloaded, 'map': _map, 'gauge tones': _gauge_tones, 'brought': _brought, 'accepted': _accepted, 'changed': _changed,
+    'spelled': _spelled, 'listed': _listed,
     'begun': _begun, 'revised': _revised, 'no origin': _no_origin,
     'random': _random, 'issued': _issued, 'mission': _mission, 'mimo': _mimo,
     'reference': _reference, 'table': _table, 'field': _field, 'shock': _shock, 'pulse': _pulse,
@@ -386,6 +474,31 @@ _ONE = {'specification': 'Spec', 'article_model': 'Bracket'}
 #: names the project was prepared with, and '{path}' a file of the test's own
 REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
     'new_environment': ('random', {'name': 'Other'}),
+    'declare_component': ('random', {'name': 'Box', 'interface_points': 'Foot: 0, 0, 0 m\n'
+                                     'Toe: 1, 0, 0 m', 'mass': 2.0}),
+    'state_stood': ('component', {'component': 'Box', 'environment': 'Life', 'event': 'Cruise',
+                                  'source': 'Flight 1', 'stood': 'mass_simulator'}),
+    'declare_region': ('random', {'name': 'Mounting face', 'channels': '1Z+'}),
+    'make_component_map': ('map', {'component': 'Box', 'region': 'Face', 'geometry': 'Fixture',
+                                   'give': 'interface', 'keep': True, 'first_mode': 200.0,
+                                   'basis': 'As the last test', 'bands':
+                                   '20-60: rigid\n60-100: stated 0.01 g^2/Hz and 2 (rad/s^2)^2/Hz'}),
+    'compare_component_routes': ('map', {
+        'source': 'Table', 'component': 'Box', 'region': 'Face', 'geometry': 'Fixture',
+        'give': 'interface_points'}),
+    'check_component_map': ('map', {'map': 'Map', 'against': 'Table', 'records': 'Table'}),
+    'map_to_component': ('map', {'source': 'Table', 'map': 'Map', **RECORD}),
+    'map_tones': ('gauge tones', {'source': 'Hums', 'map': 'Map', **RECORD}),
+    'add_expansion_allowance': ('random', {'specification': '{spec}', 'allowance': '3',
+                                           'basis': 'As the last test', 'keep': True, **RECORD}),
+    'derive_for_component': ('map', {'environment': 'Life', 'map': 'Map', 'keep': True}),
+    'derive_single_axis': ('at component', {'environment': 'Box in Life', 'keep': True}),
+    'compare_component_test': ('on fixture', {
+        'specification': '{X}', 'more': '{Y}\n{Z}', 'frfs': 'On Fixture', 'field': 'Field at Point',
+        'exponent': 7.0, 'derivation': '{record}'}),
+    'correct_mass_loading': ('unloaded', {
+        'source': 'Flight 1', 'component': 'Box', 'item': 'Box Weight', 'structure': 'Mount Weight', **RECORD}),
+    'take_axis': ('at component', {'source': '{mapped}', 'component': 'Box', 'axis': 'X', **RECORD}),
     'add_environment_event': ('random', {'environment': 'Life', 'event': 'Dash',
                                          'kind': 'random', 'duration_s': 10.0, 'occurrences': 2}),
     'edit_environment_event': ('random', {'environment': 'Life', 'event': 'Cruise',
@@ -416,6 +529,9 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                     'with_open': True, **RECORD}),
     'replay_derivation': ('random', RECORD),
     'withdraw_acceptance': ('accepted', {'finding': 'Something seen', 'by': 'A. Person', **RECORD}),
+    'sheet_assumptions': ('listed', RECORD),
+    'add_assumption': ('random', {'text': 'The bay was empty.', 'by': 'A. Person', **RECORD}),
+    'take_back_assumption': ('listed', {'line': '1', 'by': 'A. Person', **RECORD}),
     'set_test_duration': ('random', {'specification': '{spec}', 'preset': 'nasa_qualification',
                                      **RECORD}),
     'set_number_of_shocks': ('shock', {'specification': '{spec}', 'number_of_shocks': 3,
@@ -440,6 +556,7 @@ REQUESTS: dict[str, tuple[str, dict[str, Any]]] = {
                                          'service_seconds': 600.0, 'test_seconds': 60.0,
                                          'margin_db': 3.0, **RECORD}),
     'derive_limit_rebuild': ('mimo', {'source': 'Run 1', 'more': 'Run 2', **RECORD}),
+    'response_limits': ('mimo', {'source': 'Run 1', 'more': 'Run 2', 'limited': '3Z+', **RECORD}),
     'reference_from_levels': ('mimo', {'source': 'Levels', 'cross': 'independent_drives',
                                        'frfs': 'Lab FRFs', **RECORD}),
     'derive_table_reference': ('table', {

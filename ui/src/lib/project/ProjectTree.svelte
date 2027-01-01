@@ -35,7 +35,7 @@
 	import MenuItem from '$lib/acquire/screen/MenuItem.svelte';
 	import Popover from '$lib/acquire/screen/Popover.svelte';
 	import { counted } from './counts';
-	import { objectIcon, solidIcon } from './icons';
+	import { ICON_WORDS, objectIcon, solidIcon } from './icons';
 	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
 	import { markedBy, markedRun } from '$lib/viz/pick';
@@ -836,7 +836,7 @@
 			{:else}
 				<span class="twist blank"></span>
 			{/if}
-			{#if run || o.kind === 'test_setup'}<Icon name={run ? 'play' : 'tool'} size={11} />{:else}<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : undefined} />{/if}
+			{#if run || o.kind === 'test_setup'}<Icon name={run ? 'play' : 'tool'} size={11} />{:else}<Glyph name={icon} badge={o.units_defined === false} title={o.units_defined === false ? 'Units not declared' : ICON_WORDS[o.kind]} />{/if}
 			{#if p.renaming === o.name}
 				<input
 					class="field mono rename"
