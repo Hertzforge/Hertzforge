@@ -8,16 +8,20 @@
 
 use super::view::{self, RunView};
 use crate::codec::Arrays;
+use crate::history;
 use crate::protocol::{num, MethodError};
 use crate::views::{self, Axis, Role, Scale, Series};
 use serde_json::{json, Map, Value};
 
 /// The quantities this service offers, in the order the result lists them.
-pub const QUANTITIES: [&str; 6] = [
+pub const QUANTITIES: [&str; 9] = [
     "control",
+    "control_error",
     "drive",
     "response",
     "time",
+    "spectrogram",
+    "frf",
     "coherence",
     "readings",
 ];
@@ -38,9 +42,12 @@ pub const MAX_POINTS: usize = 8192;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quantity {
     Control,
+    ControlError,
     Drive,
     Response,
     Time,
+    Spectrogram,
+    Frf,
     Coherence,
     Readings,
 }
@@ -49,9 +56,12 @@ impl Quantity {
     pub fn parse(name: &str) -> Option<Quantity> {
         Some(match name {
             "control" => Quantity::Control,
+            "control_error" => Quantity::ControlError,
             "drive" => Quantity::Drive,
             "response" => Quantity::Response,
             "time" => Quantity::Time,
+            "spectrogram" => Quantity::Spectrogram,
+            "frf" => Quantity::Frf,
             "coherence" => Quantity::Coherence,
             "readings" => Quantity::Readings,
             _ => return None,
@@ -61,9 +71,12 @@ impl Quantity {
     pub fn name(self) -> &'static str {
         match self {
             Quantity::Control => "control",
+            Quantity::ControlError => "control_error",
             Quantity::Drive => "drive",
             Quantity::Response => "response",
             Quantity::Time => "time",
+            Quantity::Spectrogram => "spectrogram",
+            Quantity::Frf => "frf",
             Quantity::Coherence => "coherence",
             Quantity::Readings => "readings",
         }
@@ -71,7 +84,10 @@ impl Quantity {
 
     /// Whether `channels` applies.
     pub fn has_channels(self) -> bool {
-        matches!(self, Quantity::Response | Quantity::Time)
+        matches!(
+            self,
+            Quantity::Response | Quantity::Time | Quantity::Spectrogram
+        )
     }
 }
 
@@ -124,6 +140,9 @@ pub struct Plot {
     pub channels: Option<Channels>,
     /// Set for `time` only.
     pub points: Option<usize>,
+    /// The newest seconds a `time` plot (the last loop when it has none) or a `spectrogram`
+    /// shows.
+    pub window_s: Option<f64>,
 }
 
 /// What one connection asked to be sent, every default filled in.
@@ -270,9 +289,9 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
                     return Err(bad(
                         &at("channels"),
                         format!(
-                            "\"channels\" applies to response and time plots, not to {}",
-                            quantity.name()
-                        ),
+                        "\"channels\" applies to response, time and spectrogram plots, not to {}",
+                        quantity.name()
+                    ),
                     ))
                 }
             };
@@ -303,6 +322,7 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
             quantity,
             channels,
             points,
+            window_s: history::parse_window(quantity.name(), o.get("window_s"), &at("window_s"))?,
         });
     }
     Ok(Some(Subscription { rate_hz, plots }))
@@ -333,6 +353,9 @@ pub fn result_json(sub: Option<&Subscription>) -> Value {
             if let Some(n) = p.points {
                 m.insert("points".into(), Value::from(n));
             }
+            if let Some(s) = p.window_s {
+                m.insert("window_s".into(), num(s));
+            }
             Value::Object(m)
         })
         .collect();
@@ -345,7 +368,7 @@ pub fn result_json(sub: Option<&Subscription>) -> Value {
 }
 
 /// `Channel <index>: <description>`, the role when there is no description.
-fn channel_title(c: &view::LiveChannel) -> String {
+pub fn channel_title(c: &view::LiveChannel) -> String {
     let what = if c.description.trim().is_empty() {
         c.role
     } else {
@@ -481,6 +504,34 @@ fn time_view(v: &RunView, pos: usize, points: usize, arrays: &mut Arrays) -> Val
     )
 }
 
+/// The response to the drive the system identification measured, on the band's lines.
+fn frf_view(v: &RunView, arrays: &mut Arrays) -> Value {
+    let freqs = v
+        .lines
+        .as_deref()
+        .map_or_else(Vec::new, |l| l.freqs.clone());
+    let series = v
+        .frf
+        .iter()
+        .flat_map(|all| all.iter())
+        .filter(|(_, h)| h.len() == freqs.len() && !h.is_empty())
+        .map(|(name, h)| Series::new(name, Role::Measured, freqs.clone(), h.clone()))
+        .collect();
+    let unit = v
+        .channels
+        .iter()
+        .find(|c| c.role == "control")
+        .map(|c| format!("{}/V", c.unit));
+    views::spectrum(
+        arrays,
+        "Drive to control",
+        &view::frequency_axis(),
+        &Axis::new("Magnitude", unit.as_deref(), Scale::Log),
+        series,
+        Some("frequency"),
+    )
+}
+
 /// The system identification's coherence on the band's lines.
 fn coherence_view(v: &RunView, arrays: &mut Arrays) -> Value {
     let freqs = v
@@ -512,10 +563,12 @@ pub fn data_json(v: &RunView, sub: &Subscription, arrays: &mut Arrays) -> Value 
         .map(|p| {
             let (channels, views) = match p.quantity {
                 Quantity::Control => (Value::Null, vec![view::control_view(v, arrays)]),
+                Quantity::ControlError => (Value::Null, vec![view::control_error_view(v, arrays)]),
                 Quantity::Drive => (Value::Null, vec![view::drive_view(v, arrays)]),
                 Quantity::Readings => (Value::Null, vec![view::run_reading(v)]),
+                Quantity::Frf => (Value::Null, vec![frf_view(v, arrays)]),
                 Quantity::Coherence => (Value::Null, vec![coherence_view(v, arrays)]),
-                Quantity::Response | Quantity::Time => {
+                Quantity::Response | Quantity::Time | Quantity::Spectrogram => {
                     let positions = p.channels.as_ref().unwrap_or(&Channels::All).resolve(v);
                     let ids = Value::Array(
                         positions
@@ -527,7 +580,35 @@ pub fn data_json(v: &RunView, sub: &Subscription, arrays: &mut Arrays) -> Value 
                         .iter()
                         .map(|pos| match p.quantity {
                             Quantity::Time => {
-                                time_view(v, *pos, p.points.unwrap_or(DEFAULT_POINTS), arrays)
+                                let c = &v.channels[*pos];
+                                let points = p.points.unwrap_or(DEFAULT_POINTS);
+                                match (p.window_s, v.history.as_deref()) {
+                                    (Some(s), Some(h)) => h.time_view(
+                                        c.index,
+                                        &channel_title(c),
+                                        &c.unit,
+                                        s,
+                                        points,
+                                        arrays,
+                                    ),
+                                    _ => time_view(v, *pos, points, arrays),
+                                }
+                            }
+                            Quantity::Spectrogram => {
+                                let band = v
+                                    .lines
+                                    .as_deref()
+                                    .and_then(|l| Some((*l.freqs.first()?, *l.freqs.last()?)));
+                                let c = &v.channels[*pos];
+                                history::plot(
+                                    v.history.as_deref(),
+                                    c.index,
+                                    &channel_title(c),
+                                    &c.unit,
+                                    p.window_s,
+                                    band,
+                                    arrays,
+                                )
                             }
                             _ => response_view(v, *pos, arrays),
                         })
@@ -587,7 +668,7 @@ mod tests {
             r["plots"][2],
             json!({"id": "c", "quantity": "time", "channels": [3, 2], "points": 1024})
         );
-        assert_eq!(r["quantities"].as_array().unwrap().len(), 6);
+        assert_eq!(r["quantities"].as_array().unwrap().len(), 9);
         let d = result_json(None);
         assert_eq!(d["default"], true);
         assert_eq!(d["plots"], Value::Null);

@@ -637,6 +637,8 @@ export interface MimoMixedPrediction {
 	within: boolean;
 	/** That the floor is likely to start outside its abort lines, on which controls and why, in the service's words; only where it is so. */
 	start_outside?: string;
+	/** Each limited channel and whether its limit will be active; absent from a service before it said so. */
+	limits?: import('./types').LimitRow[];
 }
 
 export interface MimoMixedIdentificationView {
@@ -730,9 +732,9 @@ export interface MimoMixedLogEvent {
  * floor autospectrum. `tone_amplitude` and `tone_phase`: each tone's history per control.
  * `band_level`: each band's added level against its statement per control.
  */
-export type MimoMixedQuantity = 'control' | 'residual' | 'cross' | 'drive' | 'tone_amplitude' | 'tone_phase' | 'band_level';
+export type MimoMixedQuantity = 'control' | 'control_error' | 'residual' | 'cross' | 'drive' | 'tone_amplitude' | 'tone_phase' | 'band_level';
 
-export const MIMO_MIXED_QUANTITIES: readonly MimoMixedQuantity[] = ['control', 'residual', 'cross', 'drive', 'tone_amplitude', 'tone_phase', 'band_level'];
+export const MIMO_MIXED_QUANTITIES: readonly MimoMixedQuantity[] = ['control', 'control_error', 'residual', 'cross', 'drive', 'tone_amplitude', 'tone_phase', 'band_level'];
 
 export interface MimoMixedSubscribePlot {
 	id: string;

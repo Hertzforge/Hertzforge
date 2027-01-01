@@ -189,9 +189,18 @@ def test_a_subscription_takes_points_on_the_time_histories_only(validate):
                 {'id': 'p', 'quantity': 'limit_frf', 'points': 512},
                 {'id': 'p', 'quantity': 'spectrum'}):
         _refused(validate, {'plots': [bad]}, 'srsSubscribeParams')
+    # the identification's own plots take inputs and a length
+    validate({'plots': [
+        {'id': 't', 'quantity': 'time', 'points': 512, 'channels': 'limited', 'window_s': 2},
+        {'id': 's', 'quantity': 'spectrogram', 'channels': [0, 2], 'window_s': 30},
+        {'id': 'f', 'quantity': 'frf'}]}, 'srsSubscribeParams')
+    for bad in ({'id': 'p', 'quantity': 'frf', 'channels': 'all'},
+                {'id': 'p', 'quantity': 'pulse', 'window_s': 2},
+                {'id': 'p', 'quantity': 'spectrogram', 'window_s': 1}):
+        _refused(validate, {'plots': [bad]}, 'srsSubscribeParams')
     result = _text('response_srs_subscribe')['result']
-    assert result['quantities'] == ['srs', 'pulse', 'velocity', 'displacement', 'identification',
-                                    'components', 'limit_channels', 'limit_frf', 'law',
+    assert result['quantities'] == ['srs', 'control_error', 'pulse', 'velocity', 'displacement', 'identification',
+                                    'frf', 'coherence', 'time', 'spectrogram', 'components', 'limit_channels', 'limit_frf', 'law',
                                     'readings', 'pulses']
 
 

@@ -361,7 +361,7 @@ export interface ExplorerSurveyClearResult {
 
 // --- display -------------------------------------------------------------------------------
 
-export type ExplorerLiveQuantity = 'survey' | 'spectrum' | 'time' | 'readings';
+export type ExplorerLiveQuantity = 'survey' | 'spectrum' | 'spectrogram' | 'time' | 'readings';
 
 /** Which channels a `spectrum` plot shows: indexes, or a set the service resolves. */
 export type ExplorerChannelSelector = number[] | 'all' | 'control';
@@ -369,11 +369,17 @@ export type ExplorerChannelSelector = number[] | 'all' | 'control';
 export interface ExplorerSubscribePlot {
 	id: string;
 	quantity: ExplorerLiveQuantity;
-	/** `spectrum` only. */
+	/** `spectrum` and `spectrogram` only. */
 	channels?: ExplorerChannelSelector;
 	/** `survey` (null: the survey's own points) and `time` only. */
 	points?: number | null;
+	/** `survey` only: what its levels are shown as; `acceleration`, the control row's own unit, when absent. */
+	motion?: ExplorerMotion;
+	/** `time` and `spectrogram` only: the newest seconds shown. */
+	window_s?: number;
 }
+
+export type ExplorerMotion = 'acceleration' | 'velocity' | 'displacement';
 
 export type ExplorerSubscribeParams = { rate_hz?: number; plots: ExplorerSubscribePlot[] } | { default: true };
 
@@ -401,6 +407,19 @@ export interface ExplorerControlMotion {
 	displacement_mil: number | null;
 	/** True while the integrators' start-up transient lasts. */
 	settling: boolean;
+	/** The tone it carries; null until the first reading, at 0 V and from the start of a stop. */
+	tone?: ExplorerTone | null;
+}
+
+/** The tone on the control row, its motion worked out as a sine's from its level and frequency. */
+export interface ExplorerTone {
+	hz: number;
+	/** Peak, in the row's unit. */
+	level: number;
+	/** in/s, peak; null when the row's unit is not `g`. */
+	velocity_ips: number | null;
+	/** Inches, peak to peak. */
+	displacement_in: number | null;
 }
 
 /** The numbers every live frame carries, `explorer.live` and `explorer.data` alike. */

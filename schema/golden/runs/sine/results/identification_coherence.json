@@ -15,7 +15,7 @@
       3
     ]
   },
-  "description": "identification: drive to control response, the response taken 0 frames later (the lag the identification measured): ordinary coherence",
+  "description": "identification: drive to control response, the response taken 1 frames later (the lag the identification measured): ordinary coherence",
   "arrays": [
     {
       "name": "values",

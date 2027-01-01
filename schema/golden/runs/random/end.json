@@ -41,27 +41,27 @@
         "worst": [
           {
             "hz": 120,
-            "error_db": 0.82,
-            "within": true
-          },
-          {
-            "hz": 100,
-            "error_db": 0.75,
+            "error_db": 0.72,
             "within": true
           },
           {
             "hz": 60,
-            "error_db": -0.61,
+            "error_db": -0.68,
             "within": true
           },
           {
             "hz": 200,
-            "error_db": -0.59,
+            "error_db": -0.67,
+            "within": true
+          },
+          {
+            "hz": 100,
+            "error_db": 0.65,
             "within": true
           },
           {
             "hz": 40,
-            "error_db": -0.55,
+            "error_db": -0.65,
             "within": true
           }
         ]
@@ -80,27 +80,27 @@
         "worst": [
           {
             "hz": 120,
-            "error_db": -12.56,
+            "error_db": -12.72,
             "within": true
           },
           {
             "hz": 140,
-            "error_db": -13.9,
+            "error_db": -14.05,
             "within": true
           },
           {
             "hz": 100,
-            "error_db": -14.87,
+            "error_db": -15.04,
             "within": true
           },
           {
             "hz": 160,
-            "error_db": -16.54,
+            "error_db": -16.67,
             "within": true
           },
           {
             "hz": 200,
-            "error_db": -17.6,
+            "error_db": -17.72,
             "within": true
           }
         ]

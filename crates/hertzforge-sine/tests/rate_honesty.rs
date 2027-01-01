@@ -222,6 +222,7 @@ fn cfg(band: (f64, f64), control_tick_frames: usize) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 

@@ -16,6 +16,7 @@ import {
 	rescale,
 	resize,
 	step,
+	stacked,
 	tiling,
 	type Placed
 } from './grid';
@@ -174,6 +175,27 @@ describe('arranging evenly', () => {
 			{ x: 6, y: 0, w: 6, h: 6 },
 			{ x: 0, y: 6, w: 12, h: 6 }
 		]);
+	});
+
+	it('stacks rows first: one column to three plots, then as few columns as keep to three rows', () => {
+		const shape = (n: number, aspect: number) => {
+			const cells = stacked(n, 12, 12, aspect);
+			return [cells.filter((c) => c.y === 0).length, new Set(cells.map((c) => c.y)).size];
+		};
+		expect([1, 2, 3, 4, 5, 6, 7, 9, 10].map((n) => shape(n, 2.2))).toEqual([
+			[1, 1],
+			[1, 2],
+			[1, 3],
+			[2, 2],
+			[2, 3],
+			[2, 3],
+			[3, 3],
+			[3, 3],
+			[4, 3]
+		]);
+		// a tall page keeps its one column
+		expect(shape(4, 0.4)).toEqual([1, 4]);
+		expect(stacked(5, 2, 2, 1)).toEqual([]);
 	});
 
 	it('always fills the page, with whole cells as equal as the grid allows', () => {

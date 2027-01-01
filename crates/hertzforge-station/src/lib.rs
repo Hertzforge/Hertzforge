@@ -1036,11 +1036,18 @@ fn build_dt9837(
         serial: device.serial.clone(),
     }];
     let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
+    let card = calibration::wrap(
+        Box::new(hertzforge_hal_dt9837::Dt9837Backend::new(choice, cfg, acq)),
+        cal.plan,
+    );
     Ok(StationBackend {
-        backend: calibration::wrap(
-            Box::new(hertzforge_hal_dt9837::Dt9837Backend::new(choice, cfg, acq)),
-            cal.plan,
-        ),
+        // The corrections are for the rate the card runs at, so they are inside. A
+        // calibration measures the card itself, at the rate it is asked for.
+        backend: if calibration::raw() {
+            card
+        } else {
+            Box::new(hertzforge_hal_dt9837::Multirate::new(card))
+        },
         station,
         provenance: ProvenanceBasis {
             station_label: station.to_string(),
@@ -1511,12 +1518,12 @@ pub const NI_BUILD_RATE_HZ: f64 = 51_200.0;
 /// and reads back what the card's clock gives.
 pub const DT9837_BUILD_RATE_HZ: f64 = hertzforge_hal_dt9837::DT_BUILD_RATE_HZ;
 
-pub use hertzforge_hal_dt9837::output_reserve_frames as dt9837_reserve_frames;
+pub use hertzforge_hal_dt9837::run_reserve_frames as dt9837_reserve_frames;
 
 /// The drive a run on a DT9837A writes ahead, frames, at a rate and block size.
 pub fn dt9837_lookahead_frames(fs_hz: f64, block_frames: usize) -> usize {
-    use hertzforge_hal_dt9837::{config::DEFAULT_LOOKAHEAD_BLOCKS, output_lookahead_frames};
-    output_lookahead_frames(DEFAULT_LOOKAHEAD_BLOCKS, block_frames, fs_hz)
+    use hertzforge_hal_dt9837::{config::DEFAULT_LOOKAHEAD_BLOCKS, run_lookahead_frames};
+    run_lookahead_frames(DEFAULT_LOOKAHEAD_BLOCKS, block_frames, fs_hz)
 }
 
 /// Take the first `want_in` AI and `want_out` AO physical channels the scan

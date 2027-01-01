@@ -41,6 +41,13 @@ function ready(srs: SrsStore) {
 	srs.setup.limits.drive_vpk_abort = 0.8;
 }
 
+/** Three levels: enough to see a run through, and a table with a rung missing. */
+const THREE = [
+	{ db: -12, pulses: 2 },
+	{ db: -6, pulses: 2 },
+	{ db: 0, pulses: 3 }
+];
+
 const refusal = async (p: Promise<unknown>) => (await p.catch((e: unknown) => e)) as RequestError;
 
 describe('the SRS shock store', () => {
@@ -132,12 +139,14 @@ describe('the SRS shock store', () => {
 	it('runs a schedule from identification through the review hold to its end', async () => {
 		const { srs } = await screen();
 		ready(srs);
+		srs.setup.schedule.levels = structuredClone(THREE);
 		expect(await srs.apply()).toBe(true);
 		expect([srs.setupStatus, srs.status?.state, srs.primary]).toEqual(['applied', 'configured', 'start']);
 		expect(await srs.start()).toBe(true);
 		expect(srs.step).toBe('run');
 		await until(() => srs.status?.state === 'review');
-		expect(srs.status?.identification).toMatchObject({ excitation: 'shaped', max_vpk: 0.05, passed: true });
+		expect(srs.status?.identification).toMatchObject({ excitation: 'shaped', max_vpk: 0.5, passed: true });
+		expect(srs.status!.identification!.drive_vpk).toBeCloseTo(srs.status!.prediction!.drive_vpk / 10, 3);
 		expect(srs.actions.proceed.enabled).toBe(true);
 		expect(await srs.proceed()).toBe(true);
 		await until(() => srs.status?.state === 'finished');
@@ -186,6 +195,7 @@ describe('the SRS shock store', () => {
 	it('fires the manual ladder on the operator word, and names a fire too early and a step off the table', async () => {
 		const { client, srs } = await screen({ speed: 4 });
 		ready(srs);
+		srs.setup.schedule.levels = structuredClone(THREE);
 		srs.setup.schedule.mode = 'manual';
 		srs.setup.schedule.start_db = -6;
 		srs.setup.identification.review = false;
@@ -279,7 +289,7 @@ describe("a window's subscription", () => {
 			views.selectPage(page.id);
 			await until(() => views.accepted !== null && JSON.stringify(views.accepted.plots?.map((p) => p.id)) === JSON.stringify(views.wanted.map((p) => p.id)));
 			expect(views.error).toBeNull();
-			for (const p of views.accepted!.plots ?? []) expect('points' in p).toBe(['pulse', 'velocity', 'displacement'].includes(p.quantity));
+			for (const p of views.accepted!.plots ?? []) expect('points' in p).toBe(['pulse', 'velocity', 'displacement', 'time'].includes(p.quantity));
 		}
 		showing = false;
 		views.selectPage(views.pages[0].id);
@@ -302,6 +312,8 @@ describe('the mock refuses as the service does', () => {
 		expect(e.detail?.param).toBe('plots[1].id');
 		e = await sub({ plots: [{ id: 'a', quantity: 'srs', rate: 2 }] });
 		expect(e.detail?.param).toBe('plots[0].rate');
+		e = await sub({ plots: [{ id: 'a', quantity: 'frf', channels: 'all' }] });
+		expect(e.detail?.param).toBe('plots[0].channels');
 		e = await sub({ rate_hz: 20, plots: [] });
 		expect(e.detail?.param).toBe('rate_hz');
 		e = await sub({ default: true, plots: [] });

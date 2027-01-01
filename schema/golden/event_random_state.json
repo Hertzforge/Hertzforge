@@ -61,6 +61,86 @@
     "at_loop": 212
    }
   },
+  "review": {
+   "level_db": 0,
+   "summary": "4 channels: 1 dead, 1 predicted to alarm, 1 limiting, 1 with nothing wrong",
+   "counts": {
+    "dead": 1,
+    "abort": 0,
+    "alarm": 1,
+    "check": 0,
+    "limiting": 1,
+    "ok": 0,
+    "plain": 1
+   },
+   "drive": {
+    "rms_v": 0.4123,
+    "ceiling_v": 2.5,
+    "mark": "plain",
+    "flags": []
+   },
+   "controls": [
+    1,
+    2
+   ],
+   "rows": [
+    {
+     "channel": 1,
+     "description": "Control",
+     "control": true,
+     "limited": false,
+     "unit": "g",
+     "snr_db": 31.3,
+     "rms": 6.021,
+     "peak": 31.2,
+     "mark": "alarm",
+     "flags": [
+      "3 of 317 lines predicted outside the alarm band, worst +3.4 dB at 512 Hz"
+     ]
+    },
+    {
+     "channel": 2,
+     "description": "Fixture corner",
+     "control": false,
+     "limited": true,
+     "unit": "g",
+     "snr_db": 28,
+     "rms": 7.35,
+     "peak": 38.1,
+     "mark": "limiting",
+     "flags": [
+      "Limit will be active from 480 to 524 Hz: it holds the drive down on 12 lines, by up to 2.1 dB"
+     ]
+    },
+    {
+     "channel": 3,
+     "description": "Lid",
+     "control": false,
+     "limited": false,
+     "unit": "g",
+     "snr_db": null,
+     "rms": null,
+     "peak": null,
+     "mark": "dead",
+     "flags": [
+      "No response to the drive. Check the gauge and its cable"
+     ]
+    },
+    {
+     "channel": 4,
+     "description": "Base",
+     "control": false,
+     "limited": false,
+     "unit": "g",
+     "snr_db": 30.5,
+     "rms": 5.9,
+     "peak": 30.6,
+     "mark": "plain",
+     "flags": []
+    }
+   ],
+   "basis": "Predicted from this identification, taking the article to respond in proportion to the drive."
+  },
   "record": {
    "folder": "/home/operator/Hertzforge_Data/20261101-142233_random_r-0007",
    "streams": "on",

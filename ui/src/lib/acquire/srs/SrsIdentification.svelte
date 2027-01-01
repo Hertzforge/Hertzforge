@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * How the system is identified before the first pulse: a quiet burst (the synthesized pulse, or
-	 * a short broadband pulse) at a level under the full-level synthesis, its peak held under a cap
-	 * in volts; the block the gain is estimated in and its floor; the coherence it must reach; and
+	 * a short broadband pulse) that brings the control's response to a level under the full-level
+	 * synthesis, its drive found by short plays from far below; the block the gain is estimated in and its floor; the coherence it must reach; and
 	 * whether the run holds for the operator to read it. The control law's first gains come from the
 	 * gain it measures at each component.
 	 */
@@ -35,20 +35,20 @@
 		<p class="help">{EXCITATIONS.find((x) => x.id === id.excitation)?.help}</p>
 	</div>
 	<div class="aq-fields spaced">
-		<NumberField id="ri-lv" label="Level under full" unit="dB" step={1} max={0} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="srs-id-level" help="Below 0 dB and at least -60. Usual: -20 dB." />
+		<NumberField id="ri-lv" label="Level under full" unit="dB" step={1} max={0} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="srs-id-level" help="The control's peak against the full-level pulse's. Short plays from far below find the drive for it. At least -60 dB. Usual: -20 dB." />
 		<NumberField
 			id="ri-cap"
 			label="Burst peak at most"
 			unit="V pk"
-			nullable="A tenth of the drive ceiling"
-			fallback={Number.isFinite(ceiling) ? ceiling / 10 : 0.05}
+			nullable="The drive ceiling"
+			fallback={Number.isFinite(ceiling) ? ceiling : 0.5}
 			step={0.01}
 			min={0}
 			bind:value={id.max_vpk}
 			errors={errs('identification.max_vpk')}
 			disabled={locked}
 			testid="srs-id-max-vpk"
-			help="A burst over it is scaled down to it. At most the drive ceiling."
+			help="Where the level needs more, the burst is played at this and the log says so. At most the drive ceiling."
 		/>
 		<div class="sel">
 			<label for="ri-n" class="lbl">Block length</label>

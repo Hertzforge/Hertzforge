@@ -8,6 +8,7 @@
 	 * by its channel. Shapes and words carry every state; the color only repeats them.
 	 */
 	import type { MimoMixedPrediction } from '$lib/protocol/mimoMixed';
+	import LimitReview from '../screen/LimitReview.svelte';
 	import { asDrive, MMIX_REFUSAL_WORDS, needWords, volts } from './mmixWords';
 
 	interface Props {
@@ -73,6 +74,7 @@
 			</tbody>
 		</table>
 	</div>
+	<LimitReview limits={prediction.limits} testid="{testid}-limits" />
 	{#if prediction.controls.length}
 		<div class="aq-scroll">
 			<table class="aq-table" data-testid="{testid}-controls">

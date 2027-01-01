@@ -134,7 +134,7 @@ pub fn build_raw<T>(build: impl FnOnce() -> T) -> T {
     build()
 }
 
-fn raw() -> bool {
+pub(crate) fn raw() -> bool {
     RAW.with(std::cell::Cell::get)
 }
 

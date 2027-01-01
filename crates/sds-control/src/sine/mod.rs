@@ -7,7 +7,9 @@ pub mod config;
 pub mod law_check;
 pub mod profile;
 pub mod record;
+pub mod review;
 pub mod run;
+pub mod scale;
 pub mod subscribe;
 pub mod view;
 

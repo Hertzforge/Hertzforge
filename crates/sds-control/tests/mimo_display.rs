@@ -220,6 +220,8 @@ async fn every_quantity_routes_to_its_own_views() {
         {"id": "rows", "quantity": "error_db", "rows": [70, 71, 99]},
         {"id": "spread", "quantity": "error_spread", "points": 128},
         {"id": "outside", "quantity": "out_of_tolerance"},
+        {"id": "err", "quantity": "control_error", "points": 128},
+        {"id": "err4", "quantity": "control_error", "index": 3},
     ]);
     ctl.ok(
         "mimo_random.subscribe",
@@ -255,6 +257,25 @@ async fn every_quantity_routes_to_its_own_views() {
     assert!(s[0].get("y_min").is_some(), "decimated: an envelope");
     assert!(len(&s[0]["y"]) <= 256);
     assert_eq!(len(&s[0]["edges"]), len(&s[0]["y"]) + 1);
+    let err = by("err");
+    assert_eq!(err["selector"], json!({"diagonal": true}));
+    let names = |p: &Value| -> Vec<String> {
+        let s = p["views"][0]["series"].as_array().unwrap().iter();
+        s.map(|s| s["name"].as_str().unwrap().to_owned()).collect()
+    };
+    // the four controls furthest out, then the target and the bounds they share
+    let n = names(&err);
+    assert!(n[..4].iter().all(|n| n.starts_with("control ")), "{n:?}");
+    let about = [
+        "Target",
+        "Alarm high",
+        "Alarm low",
+        "Abort high",
+        "Abort low",
+    ];
+    assert_eq!(n[4..], about, "{n:?}");
+    assert!(len(&err["views"][0]["series"][0]["y"]) <= 128);
+    assert_eq!(names(&by("err4"))[0], "control 4");
     let diag = by("diag");
     assert_eq!(diag["views"][0]["series"].as_array().unwrap().len(), DRIVES);
     assert_eq!(

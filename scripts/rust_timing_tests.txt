@@ -450,6 +450,7 @@ sds-control  test:sine_sim_run  sim_7_the_template_law_passes_sim_1_and_the_buil
 sds-control  test:sine_sim_run  sim_8_a_live_sine_run_excludes_the_others_and_the_shutdown_refuses_its_verbs
 sds-control  test:sine_sim_run  a_stop_from_review_reads_before_the_loop_engaged
 sds-control  test:sine_sim_run  an_operator_level_change_is_logged_once_as_the_operators
+sds-control  test:sine_sim_run  a_dwell_reads_its_level_in_the_spectrogram_and_over_a_chosen_window
 sds-control  test:sine_sim_run  a_lost_controller_is_logged_when_it_is_lost
 sds-control  test:sine_sim_run  a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort
 # The Random and MIMO law check: each built-in and a passing law file must pass, and every seed and

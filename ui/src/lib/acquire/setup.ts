@@ -15,10 +15,12 @@ import type {
 	LadderMode,
 	LimitProfile,
 	RandomConfig,
-	ReportItem
+	ReportItem,
+	SpecScale
 } from '$lib/protocol/types';
 import type { SetupStatus } from './actions';
 import type { TableFileClient } from '$lib/tables/tableFiles';
+import { defaultLevelRows } from './defaultLevels.svelte';
 
 export interface BreakpointDraft {
 	freq_hz: number;
@@ -86,9 +88,18 @@ export interface RecordDraft {
 	streams: boolean;
 }
 
+/** The test spec scaled: not at all, by a multiplier on its g RMS or its PSD, or by dB. */
+export interface SpecScaleDraft {
+	how: 'none' | 'multiplier' | 'db';
+	on: 'g_rms' | 'psd';
+	multiplier: number;
+	db: number;
+}
+
 export interface SetupDraft {
 	title: string;
 	breakpoints: BreakpointDraft[];
+	scale: SpecScaleDraft;
 	alarm_db: BandDb;
 	abort_db: BandDb;
 	acquisition: { fs_hz: number; n_pts: number; n_avg: number };
@@ -165,16 +176,13 @@ export function defaultSetup(): SetupDraft {
 	return {
 		title: 'Qualification Random',
 		breakpoints: [newBreakpoint(20, 'psd', 0.01), newBreakpoint(80, 'slope', 3), newBreakpoint(350, 'psd', 0.04), newBreakpoint(2000, 'slope', -3)],
+		scale: { how: 'none', on: 'g_rms', multiplier: 1, db: 0 },
 		alarm_db: [3, 3],
 		abort_db: [6, 6],
 		acquisition: { fs_hz: 8192, n_pts: 2048, n_avg: 4 },
 		schedule: {
 			mode: 'auto',
-			levels: [
-				{ db: -12, dwell_s: 30 },
-				{ db: -6, dwell_s: 30 },
-				{ db: 0, dwell_s: 0 }
-			],
+			levels: defaultLevelRows(30),
 			full_level_s: 300
 		},
 		control: defaultControl(),
@@ -215,6 +223,8 @@ export function toConfig(d: SetupDraft): RandomConfig {
 		if (b.abort_db) row.abort_db = [b.abort_db[0], b.abort_db[1]];
 		return row;
 	});
+	const x = d.scale;
+	const scale: SpecScale | null = x.how === 'none' ? null : x.how === 'db' ? { by: 'db', value: x.db } : { by: x.on, value: x.multiplier };
 	const last = d.schedule.levels.length - 1;
 	const c = d.control;
 	const control: ControlParams = {
@@ -248,7 +258,7 @@ export function toConfig(d: SetupDraft): RandomConfig {
 		notes: r.notes.trim(),
 		specification: document || clause ? { document, clause } : null,
 		record: { streams: r.streams },
-		profile: { breakpoints, alarm_db: [d.alarm_db[0], d.alarm_db[1]], abort_db: [d.abort_db[0], d.abort_db[1]] },
+		profile: { breakpoints, alarm_db: [d.alarm_db[0], d.alarm_db[1]], abort_db: [d.abort_db[0], d.abort_db[1]], ...(scale ? { scale } : {}) },
 		acquisition: { fs_hz: d.acquisition.fs_hz, n_pts: d.acquisition.n_pts, n_avg: d.acquisition.n_avg },
 		schedule: {
 			mode: d.schedule.mode,
@@ -335,6 +345,7 @@ export function fromConfig(config: RandomConfig): SetupDraft {
 	const ctl = { ...base.control, ...(config.control ?? {}) } as ControlDraft;
 	ctl.pretest = { ...base.control.pretest, ...(config.control?.pretest ?? {}) } as ControlDraft['pretest'];
 	ctl.weights = (config.control?.weights ?? []).map((w) => ({ ...w }));
+	const x = config.profile.scale;
 	return {
 		title: config.title,
 		breakpoints: config.profile.breakpoints.map((b) => ({
@@ -345,6 +356,7 @@ export function fromConfig(config: RandomConfig): SetupDraft {
 			alarm_db: b.alarm_db ? [b.alarm_db[0], b.alarm_db[1]] : null,
 			abort_db: b.abort_db ? [b.abort_db[0], b.abort_db[1]] : null
 		})),
+		scale: !x ? base.scale : x.by === 'db' ? { ...base.scale, how: 'db', db: x.value } : { ...base.scale, how: 'multiplier', on: x.by, multiplier: x.value },
 		alarm_db: config.profile.alarm_db ?? [3, 3],
 		abort_db: config.profile.abort_db ?? [6, 6],
 		acquisition: { ...config.acquisition },
@@ -473,6 +485,7 @@ export function localErrors(d: SetupDraft): FieldErrors {
 	] as const) {
 		if (!(Number.isFinite(band[0]) && Number.isFinite(band[1]))) add(out, key, 'Give both sides of the band.');
 	}
+	if (d.scale.how !== 'none') needNumber(out, 'profile.scale.value', d.scale.how === 'db' ? d.scale.db : d.scale.multiplier);
 	needNumber(out, 'acquisition.fs_hz', d.acquisition.fs_hz);
 	needNumber(out, 'acquisition.n_pts', d.acquisition.n_pts, true);
 	needNumber(out, 'acquisition.n_avg', d.acquisition.n_avg, true);
@@ -584,6 +597,10 @@ export interface ScheduleHost {
 	setup: { schedule: { mode: LadderMode; levels: LevelDraft[]; full_level_s: number } };
 	locked: boolean;
 	fieldErrors: FieldErrors;
+	/** What the service's check warns of, where the test type gives it. */
+	fieldWarnings?: FieldErrors;
+	/** The scale applied to the test spec, dB, which every level then runs from. */
+	readonly specScaleDb?: number;
 	/** The ladder keeps the mode it starts in: the test type has no way to hand a running manual ladder to automatic. */
 	fixedLadder?: boolean;
 }

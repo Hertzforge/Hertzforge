@@ -126,7 +126,7 @@
 		{#if f.enabled}
 			<div class="aq-group">
 				<h3>Shaker Record</h3>
-				<textarea class="field mono rec" rows="6" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="srs-shaker"></textarea>
+				<textarea class="field mono rec" rows="8" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="srs-shaker"></textarea>
 				<label class="btn sm ghost file">Load From File<input type="file" accept=".json,application/json" disabled={locked} onchange={loadShaker} /></label>
 				<Findings items={errs('feasibility.shaker').map((message) => ({ level: 'error' as const, message }))} />
 			</div>

@@ -4,6 +4,7 @@
 	 * schedule and the law; the service's verdict on the setup (the grid, the time between pulses,
 	 * the pulse's kinematics, feasibility); and what is left to fix, each a click from its section.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db, nothingMissing } from '../words';
@@ -47,6 +48,8 @@
 			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
+		{#if dry.scale}<p class="aq-small" data-testid="shock-summary-scale">{dry.scale.message}</p>{/if}
+		{#if dry.above_spec}<p><AboveSpecTag testid="shock-summary-above" /></p>{/if}
 	{:else if shock.checking}
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}

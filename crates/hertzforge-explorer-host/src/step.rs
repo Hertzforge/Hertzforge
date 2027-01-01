@@ -293,6 +293,8 @@ pub struct ExplorerProcessStep {
     /// intermediate frequency the operator never asked for. One frame cannot straddle a
     /// pass boundary, so the intermediate state does not exist to be observed.
     jump_pending: bool,
+    /// The manual retunes that have moved the tone ([`Self::jumps`]).
+    jumps: u64,
     /// TEST ONLY: a gain on every generated sample after the amplitude clamp (1.0 in a
     /// run), set through `ExplorerHostService::bypass_amplitude_clamp_for_test`.
     pub(crate) test_gain: f64,
@@ -377,6 +379,7 @@ impl ExplorerProcessStep {
             freq_hz: start,
             target_freq_hz: start,
             jump_pending: false,
+            jumps: 0,
             test_gain: 1.0,
             drive_trip: None,
             ranges: b.ranges,
@@ -432,6 +435,12 @@ impl ExplorerProcessStep {
     /// The amplitude the operator last commanded (volts peak).
     pub fn target_drive_vpk(&self) -> f64 {
         self.target_vpk
+    }
+
+    /// How many manual retunes have moved the tone: what tells a pass whose tone jumped and
+    /// then swept from one whose tone only swept.
+    pub fn jumps(&self) -> u64 {
+        self.jumps
     }
 
     /// The live sweep, if one is running.
@@ -597,6 +606,7 @@ impl ExplorerProcessStep {
             if self.jump_pending {
                 // THE OPERATOR'S CLICK. One frame, phase-continuous, no travel.
                 self.freq_hz = target;
+                self.jumps += 1;
             } else {
                 let f = self.freq_factor_per_frame;
                 self.freq_hz = if target > self.freq_hz {

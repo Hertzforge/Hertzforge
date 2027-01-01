@@ -57,6 +57,11 @@ export interface PlantSettings {
 	diagIndex: number | null;
 }
 
+export interface ErrorSettings {
+	/** The control shown, by position; null for the ones furthest out. */
+	control: number | null;
+}
+
 export interface GeometrySettings {
 	/** Animate the rigid-body motion. */
 	motion: boolean;
@@ -103,6 +108,10 @@ export function plantSettings(page: MimoPageSpec): PlantSettings {
 		diag: typeof s.diag === 'string' && s.diag ? s.diag : null,
 		diagIndex: isPos(s.diagIndex) ? s.diagIndex : null
 	};
+}
+
+export function errorSettings(page: MimoPageSpec): ErrorSettings {
+	return { control: isPos(page.settings.control) ? page.settings.control : null };
 }
 
 export function geometrySettings(page: MimoPageSpec): GeometrySettings {
@@ -169,6 +178,11 @@ export function pagePlots(page: MimoPageSpec, ctx: PageContext): MimoPlotSpec[] 
 			const rows = heatmapRows(s, ctx.labels);
 			const quantity = (s.mode === 'coherence' && coherenceModeOffered(ctx.quantities) ? COH_ERROR : 'error_db') as MimoQuantity;
 			return [{ ...newMimoPlot(plotId(page, 'heat'), quantity, { kind: 'rows', rows }), points: pts(ctx, 'main', 1024) }];
+		}
+		case 'error': {
+			const { control } = errorSettings(page);
+			const selector: MimoPlotSpec['selector'] = control === null || control >= ctx.labels.length ? { kind: 'diagonal' } : { kind: 'index', index: control };
+			return [{ ...newMimoPlot(plotId(page, 'error'), 'control_error', selector), points: pts(ctx, 'main', 1024) }];
 		}
 		case 'plant': {
 			const s = plantSettings(page);

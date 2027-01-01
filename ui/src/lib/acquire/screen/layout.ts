@@ -21,8 +21,8 @@ import {
 	QUANTITY_WORDS,
 	RATES,
 	type Layout as LayoutV1,
-	type PlotSpec as PlotSpecV1
-} from '../display/layout';
+	type PlotSpec as PlotSpecV1, hasChannels } from '../display/layout';
+import { historyWindow, SPECTROGRAM_WINDOW } from '../plots/window';
 import {
 	defaultAxis,
 	defaultDisplay,
@@ -39,6 +39,7 @@ import {
 	type TraceStyle
 } from '../plots/types';
 import { perOctaveOf } from '../plots/display';
+import { SYSID_PAGE_ID, SYSID_PAGE_NAME, type SysidPageSpec } from './sysid';
 import { arrangeEvenly, clampCell, fits, tiling } from './grid';
 import { GRID_COLS, GRID_ROWS, type CardKind, type Cell, type Dock, type DockCard, type Panel, type ScreenLayout, type ScreenPage } from './types';
 
@@ -76,7 +77,8 @@ export const CARD_WORDS: Record<string, string> = {
 	checked: 'Drive Check',
 	parts: 'Parts',
 	drives: 'Drives',
-	limits: 'Limits'
+	limits: 'Limits',
+	review: 'Identification Review'
 };
 
 export function cardWords(kind: CardKind): string {
@@ -87,33 +89,41 @@ export function cardWords(kind: CardKind): string {
 
 const RANDOM_GROUP: Record<string, PlotType['group']> = {
 	control: 'frequency',
+	control_error: 'frequency',
 	drive: 'frequency',
 	response: 'frequency',
 	coherence: 'frequency',
 	time: 'time',
+	spectrogram: 'frequency',
+	frf: 'frequency',
 	readings: 'numbers'
 };
 
 /** The lines each of Random's quantities draws, by the role the service gives each. */
 const RANDOM_FAMILIES: Record<string, LineFamily[] | undefined> = {
 	control: ['measured', 'reference', 'tolerance', 'abort'],
+	control_error: ['measured', 'limit', 'reference', 'tolerance', 'abort'],
 	drive: ['drive'],
 	response: ['measured', 'limit'],
 	time: ['measured'],
+	spectrogram: undefined,
+	frf: ['measured'],
 	coherence: ['measured'],
 	readings: undefined
 };
 
 /** What a Random test offers to plot, in the order `+ Plot` lists it. */
 export const RANDOM_TYPES: PlotType[] = QUANTITY_ORDER.map((q) => {
-	const t: PlotType = { id: q, words: QUANTITY_WORDS[q], help: QUANTITY_HELP[q], group: RANDOM_GROUP[q], channels: q === 'response' || q === 'time', time: q === 'time' };
+	const t: PlotType = { id: q, words: QUANTITY_WORDS[q], help: QUANTITY_HELP[q], group: RANDOM_GROUP[q], channels: hasChannels(q), time: q === 'time' };
+	if (q === 'time') t.window = historyWindow('Last Loop');
+	if (q === 'spectrogram') Object.assign(t, { spectrogram: true, window: SPECTROGRAM_WINDOW });
 	const families = RANDOM_FAMILIES[q];
 	if (families) t.families = families;
 	return t;
 });
 
 /** The cards a Random test offers, in the dock's first order. */
-export const RANDOM_CARDS: CardKind[] = ['run', 'level', 'readings', 'inputs', 'log'];
+export const RANDOM_CARDS: CardKind[] = ['run', 'level', 'readings', 'inputs', 'log', 'review'];
 
 export function defaultDock(cards: CardKind[]): Dock {
 	return { side: 'right', restore: 'right', size: DOCK_SIZE.right.start, cards: cards.map((kind) => ({ kind, open: true, shown: true })) };
@@ -144,6 +154,31 @@ export function defaultRandomScreen(aspect = DEFAULT_ASPECT): ScreenLayout {
 		serial: 4
 	};
 }
+
+/**
+ * Random's System ID page: the identified response and its coherence side by side, what plays as it
+ * is identified under them, and the review over the page's width at the foot.
+ */
+export const RANDOM_SYSID: SysidPageSpec = {
+	page: () => {
+		const plot = (id: string, q: string, at: Cell): Panel => ({ id: `pl-sysid-${id}`, kind: 'plot', at, plot: newPlotSpec(randomType(q), 'all') });
+		return {
+			id: SYSID_PAGE_ID,
+			name: SYSID_PAGE_NAME,
+			cols: GRID_COLS,
+			rows: GRID_ROWS,
+			linkTime: false,
+			panels: [
+				plot('frf', 'frf', { x: 0, y: 0, w: 6, h: 4 }),
+				plot('coherence', 'coherence', { x: 6, y: 0, w: 6, h: 4 }),
+				plot('drive', 'drive', { x: 0, y: 4, w: 4, h: 3 }),
+				plot('time', 'time', { x: 4, y: 4, w: 4, h: 3 }),
+				plot('spectrogram', 'spectrogram', { x: 8, y: 4, w: 4, h: 3 }),
+				{ id: 'cd-sysid-review', kind: 'card', card: 'review', at: { x: 0, y: 7, w: 12, h: 5 } }
+			]
+		};
+	}
+};
 
 // ---- ids and names ----------------------------------------------------------------------------
 
@@ -283,6 +318,7 @@ export function readDisplay(v: unknown): PlotDisplay {
 		lanes: oneOf(v.lanes, ['overlay', 'split'], d.lanes),
 		spacing: oneOf(v.spacing, ['lines', 'bands'], d.spacing),
 		perOctave: perOctaveOf(v.perOctave),
+		spectrogramAs: oneOf(v.spectrogramAs, ['map', 'waterfall', 'surface'], d.spectrogramAs),
 		window_s: (() => {
 			const w = finiteOrNull(v.window_s);
 			return w !== null && w > 0 && w <= 3600 ? w : null;
@@ -294,7 +330,7 @@ export function readDisplay(v: unknown): PlotDisplay {
 /** A plot panel's choice, field by field; null when its plot type is not one the test offers. */
 export function readSpec(v: unknown, types: PlotType[]): PlotPanelSpec | null {
 	if (!isObj(v)) return null;
-	const type = types.find((t) => t.id === v.quantity);
+	const type = types.find((t) => t.id === v.quantity) ?? types.find((t) => t.was?.includes(String(v.quantity)));
 	if (!type) return null;
 	const base = newPlotSpec(type);
 	const out: PlotPanelSpec = {
@@ -354,7 +390,7 @@ export function readScreen(raw: unknown, offer: Offer, aspect = DEFAULT_ASPECT):
 	const ids = new Set<string>();
 	const placed = new Set<string>();
 	const pages: ScreenPage[] = [];
-	for (const pv of raw.pages.slice(0, MAX_PAGES)) {
+	for (const pv of raw.pages.slice(0, MAX_PAGES + 1)) {
 		if (!isObj(pv)) continue;
 		const id = idOf(pv.id);
 		const name = typeof pv.name === 'string' ? cleanName(pv.name) : null;
@@ -433,6 +469,7 @@ function savedDisplay(d: PlotDisplay) {
 		lanes: d.lanes,
 		spacing: d.spacing,
 		perOctave: d.perOctave,
+		spectrogramAs: d.spectrogramAs,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

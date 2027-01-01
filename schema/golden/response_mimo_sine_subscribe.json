@@ -22,7 +22,8 @@
    },
    {
     "id": "err",
-    "quantity": "error"
+    "quantity": "control_error",
+    "channels": "all"
    },
    {
     "id": "lim",
@@ -62,8 +63,8 @@
   ],
   "quantities": [
    "control",
+   "control_error",
    "phase",
-   "error",
    "limit",
    "drive",
    "drive_phase",

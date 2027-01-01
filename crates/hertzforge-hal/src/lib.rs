@@ -27,6 +27,7 @@
 //! method.
 #![allow(dead_code)]
 
+pub mod arming;
 pub mod delegated;
 pub mod discovery;
 pub mod iepe_settle;
@@ -388,7 +389,8 @@ pub trait Backend: Send {
     ///
     /// The returned [`ConfiguredActual`] is the authority from here on. A
     /// backend that coerced the rate says so here; it must not resample to make
-    /// the request appear honored.
+    /// the request appear honored. One that runs its converters faster and filters
+    /// to the run's rate says that in its warnings, and states the filtered rate here.
     fn configure(
         &mut self,
         table: &ChannelTable,

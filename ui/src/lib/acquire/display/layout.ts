@@ -55,9 +55,12 @@ export interface Layout {
 
 export const QUANTITY_WORDS: Record<LiveQuantity, string> = {
 	control: 'Control and Reference',
+	control_error: 'Control Error',
 	drive: 'Drive',
 	response: 'Response Spectra',
 	time: 'Time History',
+	spectrogram: 'Spectrogram',
+	frf: 'Drive to Control',
 	coherence: 'Coherence',
 	readings: 'Run Numbers'
 };
@@ -65,14 +68,17 @@ export const QUANTITY_WORDS: Record<LiveQuantity, string> = {
 /** One plain line on what each quantity shows, for the plot editor. */
 export const QUANTITY_HELP: Record<LiveQuantity, string> = {
 	control: 'The control spectrum against the reference, with the alarm and abort lines.',
+	control_error: 'How far the control is from its target on each line, in dB, with the alarm and abort lines. Where a limit is active, that limit is the target.',
 	drive: 'The drive spectrum sent to the amplifier.',
 	response: "Each chosen channel's spectrum, with its limit line when the setup limits it.",
-	time: "Each chosen channel's samples from the last control loop.",
+	time: "Each chosen channel's newest samples.",
+	spectrogram: "Each chosen channel's spectrum over the last seconds, as a scrolling map, a waterfall or a 3D surface.",
+	frf: "The control's response per volt of drive, as system identification measures it.",
 	coherence: "The system identification's coherence between drive and control.",
 	readings: 'The run numbers: control, reference and drive rms, level and lines in alarm.'
 };
 
-export const QUANTITY_ORDER: LiveQuantity[] = ['control', 'drive', 'response', 'time', 'coherence', 'readings'];
+export const QUANTITY_ORDER: LiveQuantity[] = ['control', 'control_error', 'drive', 'response', 'time', 'spectrogram', 'frf', 'coherence', 'readings'];
 
 export const RATES = [1, 2, 5, 10];
 export const DEFAULT_RATE = 5;
@@ -81,7 +87,7 @@ export const MAX_PLOTS = 12;
 const MAX_NAME = 40;
 
 export function hasChannels(q: LiveQuantity): boolean {
-	return q === 'response' || q === 'time';
+	return q === 'response' || q === 'time' || q === 'spectrogram';
 }
 
 export function hasAxes(q: LiveQuantity): boolean {

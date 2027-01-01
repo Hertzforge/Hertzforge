@@ -62,8 +62,11 @@ describe('the Explorer words', () => {
 		expect(sweepWords({ direction: 'down', rate_oct_per_min: 30, halted: false })).toBe('Down at 30 oct/min');
 		expect(sweepWords({ direction: 'up', rate_oct_per_min: 30, halted: true }, 2000, [20, 2000])).toBe('Parked at the top of the band');
 		expect(sweepWords({ direction: 'up', rate_oct_per_min: 30, halted: true }, 500, [20, 2000])).toBe('Halted by hand');
-		expect(motionWords({ index: 1, velocity_ips: 0.04916, displacement_mil: 0.0313, settling: true })).toBe('0.0492 in/s, 0.0313 mil (settling)');
-		expect(motionWords({ index: 1, velocity_ips: null, displacement_mil: null, settling: false })).toBeNull();
+		// the tone's own motion, never the limits' filtered one beside it, which reads half at 5 Hz
+		const limits = { index: 1, velocity_ips: 4.34, displacement_mil: 97.8, settling: true };
+		expect(motionWords({ ...limits, tone: { hz: 5, level: 0.5, velocity_ips: 6.145, displacement_in: 0.3912 } })).toEqual({ velocity: '6.14 in/s peak', displacement: '0.391 in pk-pk' });
+		expect(motionWords({ ...limits, tone: { hz: 5, level: 0.5, velocity_ips: null, displacement_in: null } })).toBeNull();
+		expect(motionWords({ ...limits, tone: null })).toBeNull();
 	});
 
 	it("name an Explorer refusal's state and phase in Explorer's own words", () => {

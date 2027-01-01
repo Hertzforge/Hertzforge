@@ -10,6 +10,8 @@
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SpecScale from '../SpecScale.svelte';
+	import { ON_PEAK_G } from '../pulse/pulseScale';
 	import PointsTable from './PointsTable.svelte';
 	import { BANDS_PER_OCTAVE, srsTitle } from './srsSetup';
 	import type { SrsStore } from './srsStore.svelte';
@@ -90,6 +92,8 @@
 				</div>
 			{/if}
 		</section>
+
+		<SpecScale acq={srs} at="target.scale.value" on={ON_PEAK_G} sub="Runs the whole target higher or lower. Its shape and the levels above stay as entered." />
 
 		<section class="aq-panel" aria-labelledby="rt-grid">
 			<div class="aq-head"><h2 id="rt-grid">Band Grid</h2><span class="aq-sub">Every spectrum of the test is on this grid.</span></div>

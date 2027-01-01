@@ -5,6 +5,7 @@
 //! `SineTestConfig` built from it with every field supplied.
 
 use super::profile::{self, check_profile, covers, not_covering, parse_profile, Locate};
+use super::scale::{AboveSpec, AppliedScale, SpecScale};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::shock::config::{param_problem, LawSetup, Obj};
 use crate::table::{Item, Report};
@@ -14,14 +15,16 @@ use hertzforge_law_host::ParamSpec;
 use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use hertzforge_shock_host::MetaField as WireMeta;
 use hertzforge_sine::law::{LawGuards, MAX_STEP_DB_RANGE, MIN_TICK_S_BUILTIN, MIN_TICK_S_LAW_FILE};
-use hertzforge_sine::service::config::TrackingLagVerdict;
+use hertzforge_sine::service::config::{
+    assess_tracking_lag, suit_tracking, tracking_words, TrackingLagVerdict,
+};
 use hertzforge_sine::service::engine::SineProcessStep;
 use hertzforge_sine::{
     BandwidthMode, BidirSweepConfig, CaptureConfig, ColaConfig, ColaWaveform, CompositeMode,
     CompressionPreset, ControlChannel, ControlSet, DwellFor, DwellPlan, FeedforwardConfig,
-    LadderConfig, LimitProfile, MetaField, NotchGovernorConfig, RstdConfig, RstdDwellMode, RunMode,
-    RungFor, SineMode, SineProfile, SineTestConfig, StepSine, StepSineConfig, StepSpacing,
-    SweepDirection, SweepRate, SweepTarget,
+    LadderConfig, LevelSchedule, LimitProfile, MetaField, NotchGovernorConfig, RstdConfig,
+    RstdDwellMode, RunMode, RungFor, SineMode, SineProfile, SineTestConfig, StepSine,
+    StepSineConfig, StepSpacing, SweepDirection, SweepPath, SweepRate, SweepTarget,
 };
 use serde_json::{json, Map, Value};
 
@@ -36,10 +39,13 @@ pub const DEFAULT_TICK_MS: f64 = 10.0;
 pub const MAX_TICK_MS: f64 = 1000.0;
 /// Accepted schedule levels, dB.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
-/// Accepted identification levels, dB under the drive ceiling.
+/// Accepted identification levels, dB against the test's own level.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
 /// The largest drive ceiling, abort and COLA amplitude, V pk.
 pub const MAX_DRIVE_V: f64 = 10.0;
+/// The length given to a dwell the level schedule ends, seconds: the schedule
+/// ends it long before.
+const UNENDED_S: f64 = 1e9;
 /// The most control ticks the servo-fault debounce may wait.
 pub const MAX_FAULT_DEBOUNCE_TICKS: u64 = 100_000;
 /// A band edge must be under this fraction of the rate.
@@ -47,10 +53,6 @@ pub const BAND_FRACTION_OF_RATE: f64 = 0.45;
 /// The controlled stop's ramp, dB per second of station time (the controller's
 /// own, not configurable).
 pub const STOP_RAMP_DB_PER_S: f64 = hertzforge_sine::service::RAMP_DB_PER_S;
-/// The identification's grid is fine enough for this resonance Q at the band's
-/// low edge: bins no wider than the low edge over four times it (the
-/// controller's own sizing of its identification, `SineService::run_sysid`).
-pub const IDENT_Q_TARGET: f64 = 50.0;
 
 /// The test's kind and its scheduler.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,13 +61,18 @@ pub enum WireTest {
         band: (f64, f64),
         rate: SweepRate,
         start_hz: Option<f64>,
+        /// The first sweep's; a path that runs every sweep one way sets it.
         direction: SweepDirection,
+        path: SweepPath,
+        /// The test's own end, as setups gave it before the level schedule set
+        /// the sweeps. Both `None`: the schedule ends the run.
         sweeps: Option<u64>,
         duration_s: Option<f64>,
     },
     Dwell {
         freq_hz: f64,
-        end: DwellFor,
+        /// `None`: the level schedule ends the run.
+        end: Option<DwellFor>,
     },
     Step {
         band: (f64, f64),
@@ -104,6 +111,19 @@ impl WireTest {
         }
     }
 
+    /// Whether the level schedule is what ends the run: the test has no end of
+    /// its own.
+    pub fn ends_with_levels(&self) -> bool {
+        matches!(
+            self,
+            WireTest::Sweep {
+                sweeps: None,
+                duration_s: None,
+                ..
+            } | WireTest::Dwell { end: None, .. }
+        )
+    }
+
     pub fn is_sweep(&self) -> bool {
         matches!(self, WireTest::Sweep { .. })
     }
@@ -136,7 +156,11 @@ pub struct WireFeasibility {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireSine {
     pub title: String,
+    /// The profile the run controls to: as sent, at its scale.
     pub profile: SineProfile,
+    /// The test spec as sent, and the scale on it.
+    pub sent_profile: SineProfile,
+    pub scale: Option<SpecScale>,
     pub test: WireTest,
     /// The rate as sent; null asks for [`DEFAULT_FS_HZ`].
     pub fs_hz: Option<f64>,
@@ -146,6 +170,9 @@ pub struct WireSine {
     pub start_db: Option<f64>,
     pub per_level: RungFor,
     pub full_level: RungFor,
+    /// Each level's own length, one per level, in place of `per_level` and
+    /// `full_level`.
+    pub holds: Option<Vec<RungFor>>,
     pub ident_level_db: f64,
     pub gate_coherence: f64,
     pub trust_coherence: f64,
@@ -255,9 +282,47 @@ pub struct Tracking {
     pub ratio: f64,
     pub at_hz: Option<f64>,
     pub message: Option<String>,
+    /// What the filter sets itself to, where the sweep outruns the setup's.
+    pub set_to: Option<BandwidthMode>,
+}
+
+/// A tracking filter on the wire, in the form `control.tracking` takes.
+pub fn tracking_json(bw: BandwidthMode) -> Value {
+    match bw {
+        BandwidthMode::FixedHz(hz) => json!({"kind": "fixed", "hz": num(hz)}),
+        BandwidthMode::Proportional { pct, max_hz } => {
+            json!({"kind": "proportional", "pct": num(pct), "max_hz": num(max_hz)})
+        }
+    }
 }
 
 impl Tracking {
+    /// The sweep against the filter `bw`, which sets itself wider where the sweep
+    /// outruns it; a sweep too fast for the widest filter is still warned of or refused.
+    pub fn suited(
+        band: (f64, f64),
+        rate: SweepRate,
+        bw: BandwidthMode,
+        lag_frames: usize,
+        fs_hz: f64,
+    ) -> Tracking {
+        let set = suit_tracking(band, rate, bw, lag_frames, fs_hz);
+        let mut t = Tracking::of(&assess_tracking_lag(band, rate, set, lag_frames, fs_hz));
+        if set != bw {
+            t.set_to = Some(set);
+            if t.verdict == "ok" {
+                t.verdict = "set";
+                t.message = Some(format!(
+                    "The tracking filter sets itself to {} to follow this sweep; the setup's {} \
+                     is too narrow for it.",
+                    tracking_words(set),
+                    tracking_words(bw)
+                ));
+            }
+        }
+        t
+    }
+
     pub fn of(v: &TrackingLagVerdict) -> Tracking {
         match v {
             TrackingLagVerdict::Ok { ratio } => Tracking {
@@ -265,6 +330,7 @@ impl Tracking {
                 ratio: *ratio,
                 at_hz: None,
                 message: None,
+                set_to: None,
             },
             TrackingLagVerdict::Advisory {
                 ratio,
@@ -275,6 +341,7 @@ impl Tracking {
                 ratio: *ratio,
                 at_hz: Some(*at_hz),
                 message: Some(message.clone()),
+                set_to: None,
             },
             TrackingLagVerdict::Refuse {
                 ratio,
@@ -285,17 +352,22 @@ impl Tracking {
                 ratio: *ratio,
                 at_hz: Some(*at_hz),
                 message: Some(message.clone()),
+                set_to: None,
             },
         }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "verdict": self.verdict,
             "ratio": num(profile::sig(self.ratio, 3)),
             "at_hz": self.at_hz.map_or(Value::Null, |f| num(round(f, 1))),
             "message": self.message,
-        })
+        });
+        if let Some(bw) = self.set_to {
+            v["set_to"] = tracking_json(bw);
+        }
+        v
     }
 }
 
@@ -347,30 +419,46 @@ pub struct Derived {
     pub grid: Grid,
     /// The profile's crossovers and peaks over the band.
     pub profile: Value,
+    /// The sweeps the run makes, and its test time: `None` where the operator
+    /// ends it (manual) or it is not known before the run.
+    pub total_sweeps: Option<u64>,
     pub test_s: Option<f64>,
     pub identification_s: f64,
+    /// The control response the identification is played at, g rms in the band.
+    pub identification_g_rms: Option<f64>,
     pub call_budget_s: f64,
     pub safe_stop_s: f64,
     pub tracking: Tracking,
     pub law: LawRef,
     pub feasibility: (&'static str, String),
+    pub scale: Option<AppliedScale>,
+    pub above_spec: Option<AboveSpec>,
 }
 
 impl Derived {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "band_hz": [num(self.band_hz.0), num(self.band_hz.1)],
             "grid": self.grid.to_json(),
             "profile": self.profile,
+            "total_sweeps": self.total_sweeps,
             "test_s": self.test_s.map_or(Value::Null, |s| num(round(s, 1))),
             "identification_s": num(round(self.identification_s, 1)),
+            "identification_g_rms": self.identification_g_rms.map_or(Value::Null, |g| num(profile::sig(g, 3))),
             "call_budget_s": num(round(self.call_budget_s, 7)),
             "stop_ramp_db_per_s": num(STOP_RAMP_DB_PER_S),
             "safe_stop_s": num(round(self.safe_stop_s, 3)),
             "tracking": self.tracking.to_json(),
             "law": self.law.to_json(),
             "feasibility": {"verdict": self.feasibility.0, "message": self.feasibility.1},
-        })
+        });
+        if let Some(s) = &self.scale {
+            out["scale"] = s.to_json();
+        }
+        if let Some(a) = &self.above_spec {
+            out["above_spec"] = a.to_json();
+        }
+        out
     }
 }
 
@@ -425,9 +513,13 @@ pub(crate) fn parse_rung_for(o: &Obj<'_>, k: &str) -> Result<Option<RungFor>, Me
     let Some(r) = o.opt_obj(k)? else {
         return Ok(None);
     };
+    rung_for(&r).map(Some)
+}
+
+fn rung_for(r: &Obj<'_>) -> Result<RungFor, MethodError> {
     match (r.opt_count("sweeps")?, r.opt_f64("seconds")?) {
-        (Some(n), None) => Ok(Some(RungFor::Sweeps(clip32(n)))),
-        (None, Some(s)) => Ok(Some(RungFor::Seconds(s))),
+        (Some(n), None) => Ok(RungFor::Sweeps(clip32(n))),
+        (None, Some(s)) => Ok(RungFor::Seconds(s)),
         _ => Err(bad(
             &r.path,
             format!(
@@ -446,6 +538,11 @@ pub(crate) const DIRECTIONS: [(&str, SweepDirection); 2] =
     [("up", SweepDirection::Up), ("down", SweepDirection::Down)];
 pub(crate) const SPACINGS: [(&str, StepSpacing); 2] =
     [("log", StepSpacing::Log), ("linear", StepSpacing::Linear)];
+const PATHS: [(&str, SweepPath); 3] = [
+    ("up_down", SweepPath::UpDown),
+    ("every_up", SweepPath::EveryUp),
+    ("every_down", SweepPath::EveryDown),
+];
 const DWELL_MODES: [(&str, RstdDwellMode); 2] = [
     ("fixed", RstdDwellMode::Fixed),
     ("phase_tracked", RstdDwellMode::PhaseTracked),
@@ -470,6 +567,13 @@ pub fn direction_name(d: SweepDirection) -> &'static str {
     }
 }
 
+pub fn path_name(p: SweepPath) -> &'static str {
+    PATHS
+        .iter()
+        .find(|(_, x)| *x == p)
+        .map_or("up_down", |(n, _)| n)
+}
+
 pub fn mode_name(m: RunMode) -> &'static str {
     match m {
         RunMode::Auto => "auto",
@@ -484,27 +588,36 @@ pub fn parse_test(v: &Value) -> Result<WireTest, MethodError> {
         Some("sweep") => {
             let band = band_hz(&t, "band_hz")?;
             let rate = parse_rate(&t, "rate")?;
-            let e = t.obj("end")?;
-            let sweeps = e.opt_count("sweeps")?;
-            let duration_s = e.opt_f64("duration_s")?;
-            if sweeps.is_none() && duration_s.is_none() {
-                return Err(bad(
-                    &e.path,
-                    "the sweep's \"end\" gives \"sweeps\", \"duration_s\" or both",
-                ));
+            let (mut sweeps, mut duration_s) = (None, None);
+            if let Some(e) = t.opt_obj("end")? {
+                sweeps = e.opt_count("sweeps")?;
+                duration_s = e.opt_f64("duration_s")?;
+                if sweeps.is_none() && duration_s.is_none() {
+                    return Err(bad(
+                        &e.path,
+                        "the sweep's \"end\" gives \"sweeps\", \"duration_s\" or both; leave \
+                         \"end\" out for the level schedule to end the run",
+                    ));
+                }
             }
+            let path = t.choice("path", &PATHS, Some(SweepPath::UpDown))?;
+            let first = t.choice("direction", &DIRECTIONS, Some(SweepDirection::Up))?;
             Ok(WireTest::Sweep {
                 band,
                 rate,
                 start_hz: t.opt_f64("start_hz")?,
-                direction: t.choice("direction", &DIRECTIONS, Some(SweepDirection::Up))?,
+                direction: path.only().unwrap_or(first),
+                path,
                 sweeps,
                 duration_s,
             })
         }
         Some("dwell") => Ok(WireTest::Dwell {
             freq_hz: t.f64("freq_hz")?,
-            end: parse_dwell_for(t.require("end")?, &t.at("end"))?,
+            end: match t.m.get("end") {
+                None | Some(Value::Null) => None,
+                Some(e) => Some(parse_dwell_for(e, &t.at("end"))?),
+            },
         }),
         Some("step") => Ok(WireTest::Step {
             band: band_hz(&t, "band_hz")?,
@@ -583,7 +696,9 @@ const DEFAULT_LEVEL_S: f64 = 10.0;
 pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let c = Obj::of(config, "config")?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
-    let profile = parse_profile(c.require("profile")?, "config.profile")?;
+    let sent_profile = parse_profile(c.require("profile")?, "config.profile")?;
+    let scale = SpecScale::parse(&Obj::of(c.require("profile")?, "config.profile")?)?;
+    let profile = scale.map_or_else(|| sent_profile.clone(), |s| s.of(&sent_profile));
     let test = parse_test(c.require("test")?)?;
 
     let acq = c.opt_obj("acquisition")?;
@@ -600,6 +715,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let (mut mode, mut levels_db, mut start_db) = (RunMode::Auto, ladder.table_db.clone(), None);
     let (mut per_level, mut full_level) = (ladder.per_rung, ladder.full_for);
     let (mut per_given, mut full_given) = (false, false);
+    let mut holds = None;
     if let Some(s) = c.opt_obj("schedule")? {
         mode = s.choice("mode", &MODES, Some(RunMode::Auto))?;
         if let Some(list) = s.array("levels_db")? {
@@ -624,6 +740,14 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         if let Some(r) = parse_rung_for(&s, "full_level")? {
             full_level = r;
             full_given = true;
+        }
+        if let Some(list) = s.array("holds")? {
+            let mut out = Vec::new();
+            for (i, v) in list.iter().enumerate() {
+                let path = format!("config.schedule.holds[{i}]");
+                out.push(rung_for(&Obj::of(v, &path)?)?);
+            }
+            holds = Some(out);
         }
     }
 
@@ -795,6 +919,8 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let mut w = WireSine {
         title,
         profile,
+        sent_profile,
+        scale,
         test,
         fs_hz,
         tick_ms,
@@ -803,6 +929,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         start_db,
         per_level,
         full_level,
+        holds,
         ident_level_db,
         gate_coherence,
         trust_coherence,
@@ -878,6 +1005,7 @@ pub fn field_words(field: &str) -> String {
         "fs_hz" => "The sample rate",
         "tick_ms" => "The control tick",
         "levels_db" => "A level",
+        "holds" => "The time at a level",
         "per_level" => "The time at each level",
         "full_level" => "The time at full level",
         "gate_coherence" => "The identification's coherence gate",
@@ -1003,6 +1131,44 @@ impl WireSine {
         }
     }
 
+    /// How long level `i` of the schedule lasts: its own length, or the rule
+    /// for every level but the last, or the last one's.
+    pub fn hold_at(&self, i: usize) -> RungFor {
+        match &self.holds {
+            Some(h) => h.get(i).copied().unwrap_or(self.full_level),
+            None if i + 1 < self.levels_db.len() => self.per_level,
+            None => self.full_level,
+        }
+    }
+
+    /// The levels the run goes through, from the one it starts at.
+    fn levels_run(&self) -> Option<std::ops::Range<usize>> {
+        let start = self.start_level();
+        let from = self.levels_db.iter().position(|l| *l == start)?;
+        Some(from..self.levels_db.len())
+    }
+
+    /// The sweeps the run makes, when a count is known before it starts: the
+    /// schedule's, or the test's own end. `None` in manual, and for a level or a
+    /// test that lasts seconds.
+    pub fn total_sweeps(&self) -> Option<u64> {
+        match &self.test {
+            WireTest::Sweep {
+                sweeps: Some(n), ..
+            } => Some(*n),
+            WireTest::Sweep {
+                duration_s: None, ..
+            } if self.mode == RunMode::Auto => self
+                .levels_run()?
+                .map(|i| match self.hold_at(i) {
+                    RungFor::Sweeps(n) => Some(u64::from(n)),
+                    RungFor::Seconds(_) => None,
+                })
+                .sum(),
+            _ => None,
+        }
+    }
+
     /// How long a rung lasts in test time, seconds.
     fn rung_s(&self, r: RungFor) -> Option<f64> {
         match r {
@@ -1016,16 +1182,43 @@ impl WireSine {
         if self.mode != RunMode::Auto {
             return None;
         }
-        let start = self.start_level();
-        let idx = self.levels_db.iter().position(|l| *l == start)?;
-        let rungs = self.levels_db.len().checked_sub(idx + 1)?;
-        Some(self.rung_s(self.per_level)? * rungs as f64 + self.rung_s(self.full_level)?)
+        self.levels_run()?
+            .map(|i| self.rung_s(self.hold_at(i)))
+            .sum()
+    }
+
+    /// What a first sweep that starts inside the band is short of a whole one,
+    /// seconds: 0 for a sweep that starts at the band's edge.
+    fn first_sweep_short_s(&self) -> f64 {
+        let WireTest::Sweep {
+            band,
+            rate,
+            start_hz: Some(start),
+            direction,
+            ..
+        } = &self.test
+        else {
+            return 0.0;
+        };
+        match direction {
+            SweepDirection::Up => sweep_seconds(band.0, *start, *rate).abs(),
+            SweepDirection::Down => sweep_seconds(*start, band.1, *rate).abs(),
+        }
     }
 
     /// The run's own end in test time, seconds; `None` when it is not known
     /// (a step test with dwells computed per step, a resonance search).
     pub fn end_s(&self) -> Option<f64> {
         match &self.test {
+            t if t.ends_with_levels() => {
+                // A level counted in sweeps is shorter when the first sweep is.
+                let from = self.levels_run()?.start;
+                let short = match self.hold_at(from) {
+                    RungFor::Sweeps(_) => self.first_sweep_short_s(),
+                    RungFor::Seconds(_) => 0.0,
+                };
+                Some(self.ladder_s()? - short)
+            }
             WireTest::Sweep {
                 band,
                 rate,
@@ -1033,6 +1226,7 @@ impl WireSine {
                 direction,
                 sweeps,
                 duration_s,
+                ..
             } => {
                 let by_sweeps = sweeps.map(|n| {
                     let full = sweep_seconds(band.0, band.1, *rate).abs();
@@ -1056,7 +1250,7 @@ impl WireSine {
                     (None, b) => *b,
                 }
             }
-            WireTest::Dwell { freq_hz, end } => Some(match *end {
+            WireTest::Dwell { freq_hz, end } => Some(match (*end)? {
                 DwellFor::Seconds(s) => s,
                 DwellFor::Cycles(c) => c as f64 / freq_hz,
             }),
@@ -1088,17 +1282,24 @@ impl WireSine {
         }
     }
 
-    /// The identification burst's length at `fs_hz`, seconds: the controller's own
-    /// sizing (bins no wider than the band's low edge over 200, at least 16384
-    /// points; eight segments).
+    /// The identification burst's length at `fs_hz`, seconds, as the controller sizes
+    /// it. The short steps that find its level come before it.
     pub fn identification_s(&self, fs_hz: f64) -> f64 {
-        let f_lo = self.test.band().0.max(1.0);
-        let target_df = (f_lo / IDENT_Q_TARGET / 4.0).max(0.05);
-        let mut nfft = 16_384usize;
-        while (fs_hz / nfft as f64) > target_df && nfft < 1 << 20 {
-            nfft *= 2;
-        }
-        (nfft * 8) as f64 / fs_hz
+        let f_lo = self.test.band().0;
+        hertzforge_sine::service::sysid_burst_frames(f_lo, fs_hz) as f64 / fs_hz
+    }
+
+    /// The control response the identification is played at, g rms: the test's own level
+    /// over `band`, plus `identification.level_db`.
+    pub fn identification_g_rms(&self, band: (f64, f64)) -> Option<f64> {
+        hertzforge_sine::service::spec_reference_grms(&self.profile, band)
+            .map(|g| g * 10f64.powf(self.ident_level_db / 20.0))
+    }
+
+    /// The longest the whole identification can play at `fs_hz`, seconds, on a station
+    /// that holds the drive for up to 2 s.
+    pub fn identification_most_s(&self, fs_hz: f64) -> f64 {
+        hertzforge_sine::service::identification_most_s(self.test.band().0, fs_hz, 2.0)
     }
 
     /// The law as a catalog choice: its id and the values its manifest declares.
@@ -1163,6 +1364,7 @@ impl WireSine {
                 direction,
                 sweeps,
                 duration_s,
+                ..
             } => SineMode::Sweep(BidirSweepConfig {
                 band: *band,
                 rate: *rate,
@@ -1177,12 +1379,13 @@ impl WireSine {
                         duration_s: *s,
                     },
                     (Some(n), None) => SweepTarget::Sweeps(clip32(*n)),
-                    (None, s) => SweepTarget::DurationS(s.unwrap_or(0.0)),
+                    (None, Some(s)) => SweepTarget::DurationS(*s),
+                    (None, None) => SweepTarget::Sweeps(u32::MAX),
                 },
             }),
             WireTest::Dwell { freq_hz, end } => SineMode::Dwell(DwellPlan {
                 freq_hz: *freq_hz,
-                for_: *end,
+                for_: end.unwrap_or(DwellFor::Seconds(UNENDED_S)),
             }),
             WireTest::Step {
                 band,
@@ -1282,6 +1485,14 @@ impl WireSine {
                 .collect(),
             law_guards: Some(self.guards()),
             control_tick_s: Some(self.tick_s()),
+            schedule: LevelSchedule {
+                holds: self.holds.clone().unwrap_or_default(),
+                path: match &self.test {
+                    WireTest::Sweep { path, .. } => *path,
+                    _ => SweepPath::UpDown,
+                },
+                ends_run: self.test.ends_with_levels(),
+            },
         }
     }
 
@@ -1293,9 +1504,16 @@ impl WireSine {
         let band = self.test.band();
 
         // The profile, and that it covers the band.
-        let pr = check_profile(&self.profile, Locate::Control);
+        // As sent, so that a problem is told with the numbers that were typed.
+        let pr = check_profile(&self.sent_profile, Locate::Control);
         let profile_ok = pr.errors.is_empty();
         r.extend(pr);
+        if let Some(s) = self.scale {
+            s.check(&mut r);
+        }
+        if profile_ok {
+            self.warn_above_spec(&mut r);
+        }
 
         // The rate and the tick.
         if let Some(f) = self.fs_hz {
@@ -1412,13 +1630,7 @@ impl WireSine {
             let lag = hertzforge_hal::default_block_frames(fs);
             match &self.test {
                 WireTest::Sweep { band, rate, .. } => {
-                    Tracking::of(&hertzforge_sine::service::config::assess_tracking_lag(
-                        *band,
-                        *rate,
-                        self.tracking,
-                        lag,
-                        fs,
-                    ))
+                    Tracking::suited(*band, *rate, self.tracking, lag, fs)
                 }
                 _ => Tracking::of(&TrackingLagVerdict::Ok { ratio: 0.0 }),
             }
@@ -1456,19 +1668,28 @@ impl WireSine {
             band_hz: band,
             grid,
             profile: profile::facts_json(&self.profile, band),
+            total_sweeps: self.total_sweeps(),
             test_s: if self.mode == RunMode::Auto {
                 self.end_s()
             } else {
                 None
             },
             identification_s: self.identification_s(fs),
+            identification_g_rms: self.identification_g_rms(band),
             call_budget_s: self.law_budget * grid.tick_s(),
             safe_stop_s,
             tracking,
             law: LawRef::of(&facts),
             feasibility,
+            scale: self.applied_scale(),
+            above_spec: self.above_spec(),
         };
         (r, Some(derived))
+    }
+
+    /// The run's tracking filter, where it set itself wider than this setup's.
+    pub fn tracking_set(&self, now: BandwidthMode) -> Option<BandwidthMode> {
+        (now != self.tracking).then_some(now)
     }
 
     fn tracking_ok(&self) -> bool {
@@ -1489,7 +1710,9 @@ impl WireSine {
         match &self.test {
             WireTest::Dwell { freq_hz, end } => {
                 positive(r, "test.freq_hz", *freq_hz);
-                dwell_for(r, "test.end", *end);
+                if let Some(end) = end {
+                    dwell_for(r, "test.end", *end);
+                }
             }
             _ => out_of_range(
                 r,
@@ -1635,15 +1858,36 @@ impl WireSine {
             .iter()
             .position(|l| *l == start)
             .is_some_and(|i| i + 1 < self.levels_db.len());
-        let rungs = [
-            ("per_level", self.per_level),
-            ("full_level", self.full_level),
-        ];
-        for (k, rung) in rungs
+        let rungs: Vec<(String, RungFor)> = match &self.holds {
+            Some(h) => {
+                if h.len() != self.levels_db.len() {
+                    r.errors.push(Item::field(
+                        "holds_not_one_per_level",
+                        "schedule.holds",
+                        format!(
+                            "The schedule has {} levels and says how long {} last; give each \
+                             level its own.",
+                            self.levels_db.len(),
+                            h.len()
+                        ),
+                    ));
+                    return;
+                }
+                h.iter()
+                    .enumerate()
+                    .map(|(i, x)| (format!("schedule.holds[{i}]"), *x))
+                    .collect()
+            }
+            None => [
+                ("per_level", self.per_level),
+                ("full_level", self.full_level),
+            ]
             .into_iter()
             .filter(|(k, _)| *k != "per_level" || before_last)
-        {
-            let field = format!("schedule.{k}");
+            .map(|(k, x)| (format!("schedule.{k}"), x))
+            .collect(),
+        };
+        for (field, rung) in rungs {
             match rung {
                 RungFor::Sweeps(_) if !self.test.is_sweep() => r.errors.push(Item::field(
                     "out_of_range",
@@ -1662,6 +1906,9 @@ impl WireSine {
                 ),
                 RungFor::Seconds(s) => positive(r, &format!("{field}.seconds"), s),
             }
+        }
+        if self.test.ends_with_levels() {
+            return;
         }
         if let (Some(ladder), Some(end)) = (self.ladder_s(), self.end_s()) {
             if end + 1e-9 < ladder {
@@ -1837,27 +2084,6 @@ impl WireSine {
                 a > 0.0 && a <= MAX_DRIVE_V,
                 &format!("it is above 0 and at most {} V.", num(MAX_DRIVE_V)),
             );
-        }
-        // The identification burst plays before the loop engages and the drive ceiling
-        // does not clamp it, so a burst whose peak is over the ceiling would drive past
-        // it (a -3 dB burst under a 0.03 V ceiling peaks at 0.035 V). Refused by name.
-        let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
-        // Over by more than rounding: 0.05 V at -20 dB is 0.005000000000000001 V,
-        // and a burst at a 0.005 V ceiling was refused as over it (bench S4c,
-        // 2026-12-04). With the level under the ceiling alone (Kevin, 2026-12-05)
-        // only a level over 0 dB is refused; the check stays as the backstop.
-        if ceiling_ok && burst > c * (1.0 + 1e-9) {
-            r.errors.push(Item::field(
-                "identification_over_ceiling",
-                "identification.level_db",
-                format!(
-                    "The identification burst at {} dB peaks at {} V, over the drive ceiling of \
-                     {} V; lower identification.level_db to 0 dB or less.",
-                    num(self.ident_level_db),
-                    num(round(burst, 5)),
-                    num(c),
-                ),
-            ));
         }
         // The identification burst starts no lower than a thousandth of the rate: under
         // that the run starts with no identified gain, on the servo alone, and a sweep

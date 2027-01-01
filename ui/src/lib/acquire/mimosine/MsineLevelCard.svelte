@@ -12,6 +12,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { NUMBERS, type ChannelNames } from '../controlNames';
 	import { clock, db } from '../words';
+	import { armingWords } from '$lib/acquire/stationNow.svelte';
 	import { hz, MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_TRIP_WORDS, msineTripFacts, notchWords, readingsWords } from './msineWords';
 
 	interface Props {
@@ -52,6 +53,8 @@
 	const end = $derived(status?.state === 'finished' ? status.end : null);
 	/** What the run is doing before the tone drives at the schedule (identification, the coherence check): the card read only dashes there. */
 	const before = $derived.by(() => {
+		const waits = armingWords(status?.state);
+		if (waits) return waits;
 		if (!status || !(status.state === 'running' || status.state === 'armed') || status.phase === 'engaged' || status.phase === 'full_level') return null;
 		const word = MSINE_PHASE_WORDS[status.phase] ?? status.phase;
 		// The time at the rate the station runs: the setup's estimate is at the rate asked (HMI pass, 2026-12-14).

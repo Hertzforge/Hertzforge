@@ -5,9 +5,11 @@
  * Where a part of the wire is the same as classical shock's, the type is classical shock's.
  */
 import type {
+	ChannelSelector,
 	ClockDomain,
 	DataSource,
 	FeasibilityVerdict,
+	IdentificationReview,
 	ItemReason,
 	LadderMode,
 	ReportItem,
@@ -17,6 +19,8 @@ import type {
 } from './types';
 import type { LawEntry } from './mimo';
 import type {
+	ShockAboveSpec,
+	ShockAppliedScale,
 	ShockFeasibility,
 	ShockGrid,
 	ShockLawChoice,
@@ -29,6 +33,7 @@ import type {
 	ShockRunState,
 	ShockSchedule,
 	ShockSpacing,
+	ShockSpecScale,
 	ShockSubscribeResult
 } from './shock';
 
@@ -47,9 +52,13 @@ export type SrsRefusalReason = ShockRefusalReason;
 // --- configuration -------------------------------------------------------------------------
 
 /** A target SRS, g. Breakpoint rows are `[frequency_hz, accel_g]`, joined on log-log axes. */
-export type SrsTarget =
-	| { kind: 'flat'; accel_g: number }
-	| { kind: 'breakpoints'; points: [number, number][] };
+export type SrsTargetCurve = { kind: 'flat'; accel_g: number } | { kind: 'breakpoints'; points: [number, number][] };
+
+/** SRS shock's target: the curve, and the scale it is run at. */
+export type SrsTarget = SrsTargetCurve & {
+	/** The whole target run higher or lower, its points as entered. */
+	scale?: ShockSpecScale | null;
+};
 
 export interface SrsBands {
 	f_lo_hz: number;
@@ -118,7 +127,7 @@ export type SrsExcitation = 'shaped' | 'standard_pulse';
 export interface SrsIdentification {
 	excitation?: SrsExcitation;
 	level_db?: number;
-	/** Volts peak; null: a tenth of the drive ceiling. */
+	/** Volts peak; null: the drive ceiling. */
 	max_vpk?: number | null;
 	nfft?: number;
 	h_floor_frac?: number;
@@ -253,6 +262,10 @@ export interface SrsDerived {
 	/** One law call's time budget, seconds. */
 	call_budget_s: number;
 	feasibility: FeasibilityVerdict;
+	/** Present when the target is scaled; the other values are then of the scaled target. */
+	scale?: ShockAppliedScale;
+	/** Present when the run goes above the test spec; it is then confirmed before it arms. */
+	above_spec?: ShockAboveSpec;
 }
 
 export interface SrsConfigureResult {
@@ -425,6 +438,8 @@ export interface SrsState {
 	clock: ClockDomain | null;
 	mode: LadderMode | null;
 	levels_db: number[] | null;
+	/** The scale on the test spec, dB, which every level runs from; null without one. */
+	spec_scale_db?: number | null;
 	/** The commanded level; null when nothing is scheduled. */
 	level_db: number | null;
 	rung: number | null;
@@ -441,6 +456,8 @@ export interface SrsState {
 	law: ShockLawRef | null;
 	feasibility: FeasibilityVerdict | null;
 	end: SrsEnd | null;
+	/** What the identification predicts of every input, once it is done. */
+	review?: IdentificationReview;
 	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
 	record?: RunRecordRef;
 }
@@ -468,10 +485,15 @@ export interface SrsPulseResult {
 
 export type SrsQuantity =
 	| 'srs'
+	| 'control_error'
 	| 'pulse'
 	| 'velocity'
 	| 'displacement'
 	| 'identification'
+	| 'frf'
+	| 'coherence'
+	| 'time'
+	| 'spectrogram'
 	| 'components'
 	| 'limit_channels'
 	| 'limit_frf'
@@ -484,6 +506,9 @@ export interface SrsSubscribePlot {
 	quantity: SrsQuantity;
 	/** The time histories only. */
 	points?: number;
+	/** `time` and `spectrogram` only: the inputs shown, and the newest seconds of them. */
+	channels?: ChannelSelector;
+	window_s?: number;
 }
 
 export type SrsSubscribeParams = { rate_hz?: number; plots: SrsSubscribePlot[] } | { default: true };
@@ -520,6 +545,8 @@ export interface SrsPulseEvent {
 export interface SrsDataPlot {
 	id: string;
 	quantity: SrsQuantity;
+	/** The inputs a `time` plot or a `spectrogram` shows, one view to each. */
+	channels?: number[];
 	views: View[];
 }
 

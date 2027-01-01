@@ -8,7 +8,8 @@
    {
     "id": "srv",
     "quantity": "survey",
-    "points": null
+    "points": null,
+    "motion": "acceleration"
    },
    {
     "id": "spec",
@@ -28,6 +29,7 @@
   "quantities": [
    "survey",
    "spectrum",
+   "spectrogram",
    "time",
    "readings"
   ]

@@ -381,6 +381,8 @@ pub struct ShockView {
     pub clock: Option<&'static str>,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The scale on the test spec, dB, where it has one.
+    pub spec_scale_db: Option<f64>,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub pulses: Counts,
@@ -395,6 +397,8 @@ pub struct ShockView {
     pub feasibility: Option<(&'static str, String)>,
     /// The pre-run checks, once the identification is done.
     pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
+    /// The identification's review ([`crate::review::Review`]), once it is done.
+    pub review: Option<std::sync::Arc<Value>>,
     pub end: Option<End>,
     /// The fire in flight: frames delivered of expected.
     pub fire: Option<(u64, u64)>,
@@ -476,8 +480,14 @@ pub fn state_json(v: Option<&ShockView>) -> Value {
         ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
     });
+    if let (Some(db), Value::Object(m)) = (v.spec_scale_db, &mut out) {
+        m.insert("spec_scale_db".into(), rn(db, 3));
+    }
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert("record".into(), record_json(r));
+    }
+    if let (Some(r), Value::Object(m)) = (&v.review, &mut out) {
+        m.insert("review".into(), (**r).clone());
     }
     out
 }
@@ -773,33 +783,30 @@ pub struct IdentFigures {
     pub unit: String,
 }
 
-/// The identification views: gain, phase, and the coherence with the trusted
-/// bins and the floor.
-pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value> {
-    let freq = Axis::new("Frequency", Some("Hz"), Scale::Log);
-    let x = || f.freqs_hz.clone();
-    let gain_unit = format!("{}/V", f.unit);
-    let gain = views::spectrum(
+fn frequency() -> Axis {
+    Axis::new("Frequency", Some("Hz"), Scale::Log)
+}
+
+/// The identified gain.
+pub fn gain_view(f: &IdentFigures, arrays: &mut Arrays) -> Value {
+    let unit = format!("{}/V", f.unit);
+    views::spectrum(
         arrays,
         "Identification Gain",
-        &freq,
-        &Axis::new("Gain", Some(&gain_unit), Scale::Log),
-        vec![Series::new("Gain", Role::Measured, x(), f.gain.clone())],
-        Some("frequency"),
-    );
-    let phase = views::spectrum(
-        arrays,
-        "Identification Phase",
-        &freq,
-        &Axis::new("Phase", Some("deg"), Scale::Linear),
+        &frequency(),
+        &Axis::new("Gain", Some(&unit), Scale::Log),
         vec![Series::new(
-            "Phase",
+            "Gain",
             Role::Measured,
-            x(),
-            f.phase_deg.clone(),
+            f.freqs_hz.clone(),
+            f.gain.clone(),
         )],
         Some("frequency"),
-    );
+    )
+}
+
+/// The identification's coherence, with the trusted bins and the floor.
+pub fn coherence_view(f: &IdentFigures, arrays: &mut Arrays) -> Value {
     let (tx, ty): (Vec<f64>, Vec<f64>) = f
         .freqs_hz
         .iter()
@@ -813,19 +820,43 @@ pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value>
         _ => Vec::new(),
     };
     let floor = vec![f.floor; ends.len()];
-    let coherence = views::spectrum(
+    views::spectrum(
         arrays,
         "Coherence",
-        &freq,
+        &frequency(),
         &Axis::new("Coherence", None, Scale::Linear),
         vec![
-            Series::new("Coherence", Role::Measured, x(), f.coherence.clone()),
+            Series::new(
+                "Coherence",
+                Role::Measured,
+                f.freqs_hz.clone(),
+                f.coherence.clone(),
+            ),
             Series::new("Trusted bins", Role::Other, tx, ty),
             Series::new("Floor", Role::Tolerance, ends, floor),
         ],
         Some("frequency"),
+    )
+}
+
+/// The identification views: gain, phase, and the coherence with the trusted
+/// bins and the floor.
+pub fn identification_views(f: &IdentFigures, arrays: &mut Arrays) -> Vec<Value> {
+    let gain = gain_view(f, arrays);
+    let phase = views::spectrum(
+        arrays,
+        "Identification Phase",
+        &frequency(),
+        &Axis::new("Phase", Some("deg"), Scale::Linear),
+        vec![Series::new(
+            "Phase",
+            Role::Measured,
+            f.freqs_hz.clone(),
+            f.phase_deg.clone(),
+        )],
+        Some("frequency"),
     );
-    vec![gain, phase, coherence]
+    vec![gain, phase, coherence_view(f, arrays)]
 }
 
 /// One value a law reported on its last call.
@@ -1006,6 +1037,7 @@ pub fn configured_view(
         clock: None,
         mode: cfg.mode,
         levels_db: cfg.levels_db.clone(),
+        spec_scale_db: derived.scale.as_ref().map(|s| s.db),
         level_db: None,
         rung: None,
         pulses: Counts::default(),
@@ -1019,6 +1051,7 @@ pub fn configured_view(
         misses: 0,
         feasibility: None,
         checks: None,
+        review: None,
         end: None,
         fire: None,
         streaming: false,

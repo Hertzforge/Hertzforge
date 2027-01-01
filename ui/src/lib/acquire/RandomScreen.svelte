@@ -20,6 +20,7 @@
 	import RunView from '$lib/acquire/RunView.svelte';
 	import { toFirstError } from '$lib/acquire/firstError';
 	import Notices from '$lib/acquire/Notices.svelte';
+	import AboveSpecDialog from '$lib/acquire/AboveSpecDialog.svelte';
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
 	import ModelCard from '$lib/acquire/model/ModelCard.svelte';
@@ -28,6 +29,7 @@
 	import RunRecord from '$lib/acquire/record/RunRecord.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
 	import SetupSummary from '$lib/acquire/SetupSummary.svelte';
+	import SpecScale from '$lib/acquire/SpecScale.svelte';
 	import { endsSeen } from '$lib/acquire/screen/endsSeen.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import type { AcquireTab } from '$lib/acquire/store.svelte';
@@ -236,6 +238,7 @@
 					<ChannelTable {acq} />
 				{:else if acq.tab === 'test'}
 					<ProfileEditor {acq} />
+					<SpecScale {acq} />
 					<AcquisitionEditor {acq} />
 					<ReferencePreview {acq} />
 				{:else if acq.tab === 'schedule'}
@@ -283,6 +286,7 @@
 </div>
 
 <OverrideDialog {acq} bind:open={overrideOpen} />
+<AboveSpecDialog {acq} />
 
 <style>
 	.acquire {

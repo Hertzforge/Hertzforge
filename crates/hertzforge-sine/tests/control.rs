@@ -558,6 +558,26 @@ fn notch_sensitivity_is_one_pole_smoothed() {
     );
 }
 
+/// The ceiling is the lowest of the channels' own, and the governor says whose it is.
+#[test]
+fn notch_says_which_channel_holds_the_drive() {
+    let mut gov = NotchGovernor::new(NotchGovernorConfig::default(), 2).unwrap();
+    assert_eq!(gov.holder(), None, "before any tick");
+    let tick = |amp: f64, limit: f64| LimitChannelTick {
+        tracked_amp: amp,
+        limit_amp_at_f: limit,
+        sysid_h_mag: None,
+    };
+    gov.observe(1.0, &[tick(1.0, 2.0), tick(3.0, 1.0)]).unwrap();
+    assert_eq!(gov.holder(), Some(1));
+    gov.observe(1.0, &[tick(1.0, 0.01), tick(3.0, 1.0)])
+        .unwrap();
+    assert_eq!(gov.holder(), Some(0));
+    gov.observe(1.0, &[tick(1.0, f64::INFINITY), tick(3.0, f64::INFINITY)])
+        .unwrap();
+    assert_eq!(gov.holder(), None, "no channel has a limit here");
+}
+
 #[test]
 fn notch_governor_validation_and_shape_errors() {
     assert!(NotchGovernor::new(NotchGovernorConfig::default(), 0).is_err());
@@ -654,4 +674,26 @@ fn compression_preset_serde_round_trip() {
     let json = serde_json::to_string(&p).unwrap();
     let back: CompressionPreset = serde_json::from_str(&json).unwrap();
     assert_eq!(back, p);
+}
+
+/// Where the prediction has a gap, the start takes the nearest trusted bin on either side
+/// within a sixth of an octave, and of the two the one that asks for less drive.
+#[test]
+fn the_nearest_trusted_bin_is_the_one_that_asks_for_less_drive() {
+    let freqs = [80.0, 95.0, 100.0, 105.0, 130.0];
+    let table = |h: [f64; 5], c: [f64; 5]| {
+        FeedforwardTable::from_sysid(&freqs, &h, &c, |_| Some(1.0), Default::default()).unwrap()
+    };
+    let near = |h, c| table(h, c).nearest(100.0);
+    let h = [1.0, 2.0, 9.0, 4.0, 1.0];
+    let gap = [1.0, 1.0, 0.1, 1.0, 1.0];
+    // the gap itself stays one for the run
+    assert_eq!(table(h, gap).ff_db(100.0), None);
+    assert_eq!(near(h, gap).unwrap().0, 105.0);
+    assert_eq!(near([1.0, 4.0, 9.0, 2.0, 1.0], gap).unwrap().0, 95.0);
+    // one side only
+    assert_eq!(near(h, [1.0, 1.0, 0.1, 0.1, 1.0]).unwrap().0, 95.0);
+    // 80 and 130 Hz are too far off to stand in for 100 Hz
+    assert_eq!(near(h, [1.0, 0.1, 0.1, 0.1, 1.0]), None);
+    assert_eq!(table(h, gap).nearest(f64::NAN), None);
 }

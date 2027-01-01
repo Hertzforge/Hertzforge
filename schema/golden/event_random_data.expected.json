@@ -1474,6 +1474,58 @@
       ]
      }
     ]
+   },
+   {
+    "id": "frf",
+    "quantity": "frf",
+    "channels": null,
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Drive to control",
+      "x": {
+       "label": "Frequency",
+       "unit": "Hz",
+       "scale": "log"
+      },
+      "y": {
+       "label": "Magnitude",
+       "unit": "g/V",
+       "scale": "log"
+      },
+      "series": [
+       {
+        "name": "Control",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          100.0,
+          106.25,
+          112.5,
+          118.75
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          13.7,
+          12.6,
+          11.5,
+          11.8
+         ]
+        }
+       }
+      ],
+      "link": "frequency"
+     }
+    ]
    }
   ]
  }

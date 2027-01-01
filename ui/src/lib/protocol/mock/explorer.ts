@@ -33,6 +33,8 @@ import type {
 	ExplorerLiveChannel,
 	ExplorerLiveHead,
 	ExplorerLiveQuantity,
+	ExplorerMotion,
+	ExplorerTone,
 	ExplorerOutcome,
 	ExplorerPhase,
 	ExplorerReportItem,
@@ -47,6 +49,7 @@ import type {
 } from '../explorer';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { spectrogram, timeWindow, toneLevels, windowOf } from './history';
 
 const G_IPS2 = 386.089;
 /** One batch of the mock's loop, wall-clock ms (times the host's speed in station time). */
@@ -61,7 +64,7 @@ const LIFT = 0.01;
 const SURVEY_GRID = 256;
 const NOISE = 1e-4;
 
-const QUANTITIES: ExplorerLiveQuantity[] = ['survey', 'spectrum', 'time', 'readings'];
+const QUANTITIES: ExplorerLiveQuantity[] = ['survey', 'spectrum', 'spectrogram', 'time', 'readings'];
 const LIVE: ExplorerRunState[] = ['starting', 'running', 'stopping'];
 const CONFIG_KEYS = ['title', 'acquisition', 'band_hz', 'start_hz', 'max_drive_vpk', 'slew', 'display', 'capture', 'metadata', 'operator', 'article', 'notes', 'specification', 'record'];
 
@@ -652,9 +655,17 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 		return { x, y };
 	}
 
-	function surveyView(r: Run, n: number | null): SpectrumView {
+	/** A sine's level at `hz` shown as `motion`: in/s peak, or inches peak to peak. */
+	function shownAs(level: number, hz: number, motion: ExplorerMotion): number {
+		const w = 2 * Math.PI * hz;
+		return motion === 'velocity' ? (level * G_IPS2) / w : motion === 'displacement' ? (2 * level * G_IPS2) / (w * w) : level;
+	}
+
+	function surveyView(r: Run, n: number | null, motion: ExplorerMotion = 'acceleration'): SpectrumView {
 		const s = surveyOn(r, n);
-		return { view: 'spectrum', title: 'Survey', x: freqAxis, y: { label: 'Level', unit: unitOfControl(), scale: 'log' }, series: s.x.length ? [{ name: 'Survey', role: 'measured', x: f64(s.x), y: f64(s.y) }] : [], link: 'frequency' };
+		s.y = s.y.map((l, i) => shownAs(l, s.x[i], motion));
+		const y = motion === 'velocity' ? { label: 'Velocity', unit: 'in/s' } : motion === 'displacement' ? { label: 'Displacement', unit: 'in pk-pk' } : { label: 'Level', unit: unitOfControl() };
+		return { view: 'spectrum', title: 'Survey', x: freqAxis, y: { ...y, scale: 'log' }, series: s.x.length ? [{ name: 'Survey', role: 'measured', x: f64(s.x), y: f64(s.y) }] : [], link: 'frequency' };
 	}
 
 	function motion(r: Run) {
@@ -678,7 +689,7 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 
 	function readings(r: Run): View {
 		const row = controlRow();
-		const m = row?.units === 'g' ? motion(r) : null;
+		const tone = toneOf(r);
 		const peak = peakOf(r);
 		const meas = measuredHz(r);
 		// A number the run does not have yet reads `none`, as the service writes it.
@@ -692,8 +703,8 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 			{ label: 'Ceiling', value: r.config.max_drive_vpk, unit: 'V', status: 'info' },
 			{ label: 'Sweep', value: sweepWord(r.sweep), unit: null, status: 'info' },
 			{ label: 'Control rms', value: round(levelAt(r, row) / Math.SQRT2 + NOISE, 5), unit: row?.units ?? null, status: 'info' },
-			{ label: 'Velocity', value: m ? round(m.v, 5) : 'none', unit: 'in/s', status: 'info' },
-			{ label: 'Displacement', value: m ? round(m.d, 5) : 'none', unit: 'mil', status: 'info' },
+			{ label: 'Velocity', value: num(tone?.velocity_ips ?? null, 5), unit: 'in/s', status: 'info' },
+			{ label: 'Displacement', value: num(tone?.displacement_in ?? null, 7), unit: 'in pk-pk', status: 'info' },
 			{ label: 'Peak', value: peak ? round(peak.hz, 3) : 'none', unit: 'Hz', status: 'info' },
 			{ label: 'Pipeline', value: r.pipeline, unit: 'frames', status: 'info' }
 		];
@@ -723,14 +734,28 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 		});
 	}
 
-	function timeView(r: Run, points: number): { view: SpectrumView; first: number } | null {
+	function timeView(r: Run, points: number, seconds?: number): { view: SpectrumView; first: number } | null {
 		const row = controlRow();
 		if (!row) return null;
 		const amp = levelAt(r, row);
+		if (seconds !== undefined) {
+			const at = { title: 'Time', unit: row.units, now: r.frames / r.fs, fs: r.fs, name: `Channel ${row.index}` };
+			const view = timeWindow(at, seconds, points, (s) => amp * Math.sin(2 * Math.PI * r.freq * s) + NOISE * Math.sin(s * 7919), () => amp + NOISE);
+			return { view, first: Math.max(0, Math.round(r.frames - seconds * r.fs)) };
+		}
 		const first = Math.max(0, r.frames - points);
 		const t = Array.from({ length: points }, (_, i) => (first + i) / r.fs);
 		const series: Series[] = [{ name: `Channel ${row.index}`, role: 'measured', x: f64(t), y: f64(t.map((s) => amp * Math.sin(2 * Math.PI * r.freq * s) + NOISE * Math.sin(s * 7919))) }];
 		return { view: { view: 'spectrum', title: 'Time', x: { label: 'Time', unit: 's', scale: 'linear' }, y: { label: 'Amplitude', unit: row.units, scale: 'linear' }, series }, first };
+	}
+
+	/** The tone as the survey last read it, once it has. */
+	function toneOf(r: Run): ExplorerTone | null {
+		if (r.state !== 'running' || r.drive <= 0) return null;
+		const p = r.survey.find(([hz]) => hz === round(r.lastPointHz ?? -1, 4));
+		if (!p) return null;
+		const g = unitOfControl() === 'g';
+		return { hz: p[0], level: p[1], velocity_ips: g ? round(shownAs(p[1], p[0], 'velocity'), 6) : null, displacement_in: g ? round(shownAs(p[1], p[0], 'displacement'), 8) : null };
 	}
 
 	function head(r: Run): ExplorerLiveHead {
@@ -753,7 +778,7 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 			max_drive_vpk: r.config.max_drive_vpk,
 			sweep: s.sweep,
 			channels,
-			control: row ? { index: row.index, velocity_ips: m ? round(m.v, 6) : null, displacement_mil: m ? round(m.d, 6) : null, settling: tSec(r) < 0.16 } : null,
+			control: row ? { index: row.index, velocity_ips: m ? round(m.v, 6) : null, displacement_mil: m ? round(m.d, 6) : null, settling: tSec(r) < 0.16, tone: toneOf(r) } : null,
 			pipeline_frames: r.pipeline,
 			peak: peakOf(r),
 			blocks_dropped: r.health.blocks_dropped,
@@ -773,7 +798,7 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 				const base = { id: pl.id, quantity: pl.quantity, channels: null as number[] | null, first_frame: null as number | null, views: [] as View[] };
 				switch (pl.quantity) {
 					case 'survey':
-						if (r.survey.length) base.views = [surveyView(r, pl.points ?? null)];
+						if (r.survey.length && ((pl.motion ?? 'acceleration') === 'acceleration' || unitOfControl() === 'g')) base.views = [surveyView(r, pl.points ?? null, pl.motion)];
 						break;
 					case 'spectrum': {
 						const rows = resolve(pl.channels ?? 'all');
@@ -781,8 +806,15 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 						if (passed) base.views = spectrumViews(r, rows);
 						break;
 					}
+					case 'spectrogram': {
+						const rows = resolve(pl.channels ?? 'all');
+						base.channels = rows.map((x) => x.index);
+						const now = r.frames / r.fs;
+						if (passed) base.views = rows.map((x) => spectrogram(r, { title: titleOf(x), unit: x.units, now, fs: r.fs }, pl.window_s ?? 30, r.config.band_hz ?? [10, 2000], false, toneLevels(r.freq, levelAt(r, x), NOISE)));
+						break;
+					}
 					case 'time': {
-						const tv = passed ? timeView(r, pl.points ?? 1024) : null;
+						const tv = passed ? timeView(r, pl.points ?? 1024, pl.window_s) : null;
 						if (tv) {
 							base.views = [tv.view];
 							base.first_frame = tv.first;
@@ -877,15 +909,16 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 			const at = `plots[${i}]`;
 			if (!isObject(raw)) bad(at, `${at} is an object.`);
 			const p = raw as Record<string, unknown>;
-			const extra = Object.keys(p).find((k) => !['id', 'quantity', 'channels', 'points'].includes(k));
-			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels and points; not "${extra}".`);
+			const extra = Object.keys(p).find((k) => !['id', 'quantity', 'channels', 'points', 'motion', 'window_s'].includes(k));
+			if (extra) bad(`${at}.${extra}`, `A plot has an id, a quantity, channels, points, motion and window_s; not "${extra}".`);
 			if (typeof p.id !== 'string' || p.id.length < 1 || p.id.length > 64) bad(`${at}.id`, 'A plot id is 1 to 64 characters.');
 			if (seen.has(p.id as string)) bad(`${at}.id`, `The plot id "${p.id}" is used twice.`);
 			seen.add(p.id as string);
 			if (!QUANTITIES.includes(p.quantity as ExplorerLiveQuantity)) bad(`${at}.quantity`, `"quantity" is one of ${QUANTITIES.join(', ')}.`);
 			const quantity = p.quantity as ExplorerLiveQuantity;
 			const out: ExplorerSubscribePlot = { id: p.id as string, quantity };
-			if (quantity === 'spectrum') {
+			Object.assign(out, windowOf(quantity, p.window_s, (m) => bad(`${at}.window_s`, m)));
+			if (quantity === 'spectrum' || quantity === 'spectrogram') {
 				const ch = p.channels ?? 'all';
 				const ok = ch === 'all' || ch === 'control' || (Array.isArray(ch) && ch.every((x) => Number.isInteger(x) && x >= 0) && new Set(ch).size === ch.length);
 				if (!ok) bad(`${at}.channels`, '"channels" is a list of channel indexes, or "all" or "control".');
@@ -895,11 +928,15 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 				const pts = p.points ?? null;
 				if (pts !== null && !(Number.isInteger(pts) && (pts as number) >= 64 && (pts as number) <= 8192)) bad(`${at}.points`, '"points" is null (the survey\'s own points) or a whole number from 64 to 8192.');
 				out.points = pts as number | null;
+				const motion = p.motion ?? 'acceleration';
+				if (!['acceleration', 'velocity', 'displacement'].includes(motion as string)) bad(`${at}.motion`, '"motion" is one of acceleration, velocity, displacement.');
+				out.motion = motion as ExplorerMotion;
 			} else if (quantity === 'time') {
 				const pts = p.points ?? 1024;
 				if (!(Number.isInteger(pts) && (pts as number) >= 64 && (pts as number) <= 8192)) bad(`${at}.points`, '"points" is a whole number from 64 to 8192.');
 				out.points = pts as number;
 			} else if (p.points !== undefined) bad(`${at}.points`, `"points" does not apply to ${quantity}.`);
+			if (quantity !== 'survey' && p.motion !== undefined) bad(`${at}.motion`, `"motion" does not apply to ${quantity}.`);
 			return out;
 		});
 		return { rate: rate as number, plots };

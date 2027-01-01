@@ -24,6 +24,7 @@ import { MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '$lib/proto
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import type { Brought } from '../setupFiles/brought';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
+import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -114,7 +115,7 @@ export function defaultMtwrSetup(): MtwrDraft {
 		conditioning: { remove_mean: true, highpass_hz: null, fix_ends: true, lead_in_s: 0.5, lead_out_s: 0.5 },
 		identification: { grid_points: null, coherence_floor: 0.8, level_db: -20, max_drive_vrms: 1 },
 		prediction: { judge_reachable: false, peak_velocity: null, displacement_pkpk: null },
-		ladder: { rungs_db: [-12, -9, -6, -3, 0], mode: 'auto', max_plays_per_rung: 8, repeats: { kind: 'once', count: 2, duration_s: 60 }, correct_between_repeats: false, end_on_repeat_miss: false },
+		ladder: { rungs_db: defaultLevels(), mode: 'auto', max_plays_per_rung: 8, repeats: { kind: 'once', count: 2, duration_s: 60 }, correct_between_repeats: false, end_on_repeat_miss: false },
 		law: { id: '', params: {} },
 		tolerances: { ...MIMO_TWR_DEFAULT_TOLERANCES },
 		limits: { ...MIMO_TWR_DEFAULT_LIMITS },
@@ -362,7 +363,7 @@ export function fromMtwrConfig(c: MimoTwrConfig): MtwrDraft {
 		identification: { ...base.identification, ...(c.identification ?? {}) },
 		prediction: { ...base.prediction, ...(c.prediction ?? {}) },
 		ladder: {
-			rungs_db: [...(c.ladder?.rungs_db ?? base.ladder.rungs_db)],
+			rungs_db: [...(c.ladder?.rungs_db ?? STANDARD_LEVELS)],
 			mode: c.ladder?.mode ?? base.ladder.mode,
 			max_plays_per_rung: c.ladder?.max_plays_per_rung ?? base.ladder.max_plays_per_rung,
 			repeats: { kind: rp.kind, count: rp.kind === 'count' ? rp.count : base.ladder.repeats.count, duration_s: rp.kind === 'duration' ? rp.duration_s : base.ladder.repeats.duration_s },

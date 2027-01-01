@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "2.6",
+  "interface": "2.8",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -246,6 +246,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -1093,6 +1094,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -1490,6 +1492,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -2047,7 +2050,7 @@
         "person_only": false,
         "mutates": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/sineArmParams"
+          "$ref": "protocol.schema.json#/$defs/shockArmParams"
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoSineState"
@@ -3192,9 +3195,11 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "path_outside_data_root",
           "protected_setting",
           "seat_folder",
-          "start_pending"
+          "start_pending",
+          "station_folder"
         ]
       },
       {
@@ -3267,6 +3272,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -7097,6 +7103,22 @@
         "agent_refusals": []
       },
       {
+        "name": "calibrate.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateRecordResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
         "name": "calibrate.sensor.configure",
         "class": "prepare",
         "min_level": 2,
@@ -7278,6 +7300,12 @@
         "topic": "station.changed",
         "data": {
           "$ref": "protocol.schema.json#/$defs/stationList"
+        }
+      },
+      {
+        "topic": "station.arming",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/stationArming"
         }
       },
       {

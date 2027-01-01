@@ -303,21 +303,172 @@ async fn the_explorer_adds_no_group_delay_on_the_dt9837_emulator() {
     let config = json!({"acquisition": {"fs_hz": 12800}, "band_hz": [20, 2000], "start_hz": 250,
                         "max_drive_vpk": 0.5});
     let set = c.ok("explorer.configure", json!({"config": config})).await;
-    assert_eq!(set["derived"]["grid"]["lookahead_frames"], 13_568, "{set}");
-    assert_eq!(set["derived"]["pipeline_frames"], 13_888, "{set}");
+    assert_eq!(set["derived"]["grid"]["lookahead_frames"], 7_424, "{set}");
+    assert_eq!(set["derived"]["pipeline_frames"], 7_744, "{set}");
     c.ok("explorer.start", json!({})).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let state = c.ok("explorer.state", json!({})).await;
         if state["state"] == "running" && state["grid"]["actual"] == true {
-            assert_eq!(state["grid"]["lookahead_frames"], 13_568, "{state}");
-            assert_eq!(state["pipeline_frames"], 13_888, "{state}");
+            assert_eq!(state["grid"]["lookahead_frames"], 7_424, "{state}");
+            assert_eq!(state["pipeline_frames"], 7_744, "{state}");
             break;
         }
         assert!(std::time::Instant::now() < deadline, "never ran: {state}");
         c.pump(Duration::from_millis(100)).await;
     }
     c.ok("explorer.stop", json!({})).await;
+}
+
+/// The service tells every screen that the station waits for its sensors, from the check of
+/// the cables through the settle, with the time so far, and once more when it is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_wait_for_the_sensors_is_told_while_the_station_arms() {
+    let emu = emulator();
+    let mut c = client(vec![emu.clone()]).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "dt9837", "devices": [emu.id]}),
+    )
+    .await;
+    let mut gauge = row(1, "control", &emu.id, "ai0");
+    gauge["interface"] = json!("iepe");
+    bind(&mut c, json!([gauge, row(2, "drive", &emu.id, "ao0")])).await;
+    let config = json!({"acquisition": {"fs_hz": 12800}, "band_hz": [20, 2000], "start_hz": 250,
+                        "max_drive_vpk": 0.5});
+    c.ok("explorer.configure", json!({"config": config})).await;
+    c.ok("explorer.start", json!({})).await;
+    let over = c
+        .wait_for("the end of the wait", Duration::from_secs(90), |e| {
+            e.topic() == "station.arming" && e.data()["active"] == false
+        })
+        .await;
+    let said: Vec<Value> = c
+        .events
+        .iter()
+        .filter(|e| e.topic() == "station.arming")
+        .map(|e| e.data().clone())
+        .collect();
+    let steps: Vec<&str> = said.iter().filter_map(|d| d["step"].as_str()).collect();
+    assert_eq!(steps.first(), Some(&"checking"), "{said:?}");
+    assert!(steps.contains(&"settling"), "{said:?}");
+    let waited = c.events[over].data()["elapsed_s"].as_f64();
+    assert!(waited > Some(0.5), "{said:?}");
+    c.ok("explorer.abort", json!({})).await;
+}
+
+/// The card's clock does not divide to every rate, so it runs a little off the one asked
+/// (16384 Hz asked, 16383.495 Hz on a card). The run's folder says the rate it ran at
+/// everywhere a time or a frequency is read from it, with the rate asked beside it, and the
+/// tone as played has the commanded frequency at that rate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_explorers_folder_states_the_rate_the_card_ran_at_throughout() {
+    let emu = emulator();
+    let mut c = client(vec![emu.clone()]).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "dt9837", "devices": [emu.id]}),
+    )
+    .await;
+    bind(
+        &mut c,
+        json!([
+            row(1, "control", &emu.id, "ai0"),
+            row(2, "drive", &emu.id, "ao0")
+        ]),
+    )
+    .await;
+    let asked = 16384.0;
+    let config = json!({"acquisition": {"fs_hz": asked}, "band_hz": [20, 2000], "start_hz": 200,
+                        "max_drive_vpk": 0.5, "slew": {"freq_oct_per_s": 4, "drive_db_per_s": 200}});
+    c.ok("explorer.configure", json!({"config": config})).await;
+    c.ok("explorer.start", json!({})).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    let mut sent = false;
+    let state = loop {
+        let state = c.ok("explorer.state", json!({})).await;
+        if state["state"] == "running" && !sent {
+            c.ok("explorer.steer", json!({"vpk": 0.2})).await;
+            sent = true;
+        } else if sent && state["phase"] == "steady" && state["drive_vpk"] == 0.2 {
+            break state;
+        }
+        assert!(std::time::Instant::now() < deadline, "not steady: {state}");
+        c.pump(Duration::from_millis(50)).await;
+    };
+    let ran = state["grid"]["fs_hz"].as_f64().unwrap();
+    assert_eq!(state["grid"]["actual"], true, "{state}");
+    assert_eq!(state["grid"]["requested_fs_hz"], asked, "{state}");
+    assert!(
+        ran != asked && (ran / asked - 1.0).abs() < 1e-3,
+        "the card ran at {ran} Hz"
+    );
+    let folder = std::path::PathBuf::from(state["record"]["folder"].as_str().unwrap());
+    c.pump(Duration::from_secs(4)).await;
+    c.ok("explorer.stop", json!({})).await;
+    let read = |f: &str| -> Value {
+        std::fs::read(folder.join(f))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Value::Null)
+    };
+    while read("run.json")["complete"] != true || read("end.json").is_null() {
+        assert!(std::time::Instant::now() < deadline, "no end in {folder:?}");
+        c.pump(Duration::from_millis(50)).await;
+    }
+
+    let run = read("run.json");
+    assert_eq!(run["grid"]["fs_hz"], ran, "{run}");
+    assert_eq!(run["grid"]["requested_fs_hz"], asked, "{run}");
+    for stream in ["inputs", "drives"] {
+        let s = read(&format!("streams/{stream}/stream.json"));
+        assert_eq!(s["fs_hz"], ran, "{stream}: {s}");
+    }
+    let spectra = read("results/spectra.json");
+    let step = spectra["abscissa"]["step"].as_f64().unwrap_or_default();
+    let lines = spectra["arrays"][0]["shape"][1]
+        .as_f64()
+        .unwrap_or_default()
+        - 1.0;
+    assert!(
+        (step * 2.0 * lines - ran).abs() < 1e-6,
+        "the spectrum's lines are {step} Hz apart: {spectra}"
+    );
+
+    // The tone's phase against 200 Hz at the stated rate, over the steady stretch.
+    let drive: Vec<f64> = std::fs::read(folder.join("streams/drives/telemetry.f32"))
+        .unwrap()
+        .chunks(4)
+        .map(|b| f64::from(f32::from_le_bytes(b.try_into().unwrap())))
+        .collect();
+    let full: Vec<usize> = (0..drive.len() / 1024)
+        .filter(|b| {
+            drive[b * 1024..(b + 1) * 1024]
+                .iter()
+                .fold(0.0, |m: f64, x| m.max(x.abs()))
+                > 0.1999
+        })
+        .collect();
+    let (first, last) = (full[1] * 1024, full[full.len() - 3] * 1024);
+    assert!(last - first > 2 * asked as usize, "{first} to {last}");
+    let phase = |from: usize, fs: f64| {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, x) in drive.iter().enumerate().skip(from).take(1024) {
+            let a = std::f64::consts::TAU * 200.0 * n as f64 / fs;
+            re += x * a.cos();
+            im += x * a.sin();
+        }
+        im.atan2(re)
+    };
+    let slip = |fs: f64| {
+        let d = phase(last, fs) - phase(first, fs);
+        d.sin().atan2(d.cos()).abs().to_degrees()
+    };
+    // The emulated clock is 2.5 parts in a million off, 0.18 degrees a second at 200 Hz.
+    let (at_ran, at_asked) = (slip(ran), slip(asked));
+    assert!(at_ran < 0.1, "{at_ran} degrees at the stated rate");
+    assert!(at_asked > 0.25, "{at_asked} degrees at the asked rate");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -7,6 +7,7 @@
 	 * review after it, and past a failed gate only an override with the operator's words goes on.
 	 */
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import ScheduleEditor from '../ScheduleEditor.svelte';
 	import type { MimoMixedStore } from './mmixStore.svelte';
 
@@ -48,7 +49,7 @@
 	<section class="aq-panel" aria-labelledby="mmix-frame" data-testid="mmix-estimation">
 		<div class="aq-head"><h2 id="mmix-frame">Analysis Frame</h2><span class="aq-sub">{Number.isFinite(df) ? `Lines every ${df.toFixed(3)} Hz; a loop every ${(d.estimation.n_pts / d.estimation.fs_hz).toFixed(2)} s.` : ''}</span></div>
 		<div class="aq-fields">
-			<NumberField id="mmix-fs" label="Sample rate" unit="Hz" step={1024} min={1024} bind:value={d.estimation.fs_hz} errors={E['estimation.fs_hz']} disabled={locked} testid="mmix-fs" />
+			<SampleRateField id="mmix-fs" label="Sample rate" unit="Hz" step={1024} min={1024} bind:value={d.estimation.fs_hz} errors={E['estimation.fs_hz']} disabled={locked} testid="mmix-fs" />
 			<NumberField id="mmix-npts" label="Frame" unit="points" integer step={512} min={64} bind:value={d.estimation.n_pts} errors={E['estimation.n_pts']} disabled={locked} testid="mmix-npts" />
 			<NumberField id="mmix-fpl" label="Frames per loop" integer min={1} bind:value={d.estimation.frames_per_loop} errors={E['estimation.frames_per_loop']} disabled={locked} testid="mmix-fpl" />
 			<NumberField id="mmix-mem" label="Loops averaged" integer min={1} bind:value={d.estimation.memory_loops} errors={E['estimation.memory_loops']} disabled={locked} testid="mmix-mem" />

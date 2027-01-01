@@ -1,13 +1,16 @@
 //! Explorer display subscriptions (schema/PROTOCOL.md, "Explorer Display"): what one
 //! connection asks to be sent, parsed and checked. Random's form: a plot names a
-//! quantity, and `channels` and `points` where they apply; a key a quantity does not
+//! quantity, and `channels`, `points` and `motion` where they apply; a key a quantity does not
 //! take is `bad_params` naming it.
 
+use super::view::Motion;
+use crate::history::{self, History};
 use crate::protocol::{num, MethodError};
+use crate::time_keep::Window;
 use serde_json::{Map, Value};
 
 /// The quantities, in the order the result lists them.
-pub const QUANTITIES: [&str; 4] = ["survey", "spectrum", "time", "readings"];
+pub const QUANTITIES: [&str; 5] = ["survey", "spectrum", "spectrogram", "time", "readings"];
 pub const DEFAULT_RATE_HZ: f64 = 10.0;
 pub const MIN_RATE_HZ: f64 = 0.5;
 pub const MAX_RATE_HZ: f64 = 10.0;
@@ -22,6 +25,7 @@ pub const MAX_POINTS: usize = 8192;
 pub enum Quantity {
     Survey,
     Spectrum,
+    Spectrogram,
     Time,
     Readings,
 }
@@ -31,6 +35,7 @@ impl Quantity {
         Some(match name {
             "survey" => Quantity::Survey,
             "spectrum" => Quantity::Spectrum,
+            "spectrogram" => Quantity::Spectrogram,
             "time" => Quantity::Time,
             "readings" => Quantity::Readings,
             _ => return None,
@@ -41,6 +46,7 @@ impl Quantity {
         match self {
             Quantity::Survey => "survey",
             Quantity::Spectrum => "spectrum",
+            Quantity::Spectrogram => "spectrogram",
             Quantity::Time => "time",
             Quantity::Readings => "readings",
         }
@@ -85,6 +91,11 @@ pub struct Plot {
     /// `spectrum` only.
     pub channels: Option<Channels>,
     pub points: Points,
+    /// What the levels are shown as; `survey` only.
+    pub motion: Option<Motion>,
+    /// The newest seconds a `time` plot (its `points` newest samples when it has none) or a
+    /// `spectrogram` shows.
+    pub window_s: Option<f64>,
 }
 
 /// What one connection asked to be sent, every default filled in.
@@ -169,14 +180,17 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
         let o = p
             .as_object()
             .ok_or_else(|| bad(&format!("plots[{i}]"), "each plot is an object"))?;
-        if let Some(k) = o
-            .keys()
-            .find(|k| !matches!(k.as_str(), "id" | "quantity" | "channels" | "points"))
-        {
+        if let Some(k) = o.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "id" | "quantity" | "channels" | "points" | "motion" | "window_s"
+            )
+        }) {
             return Err(bad(
                 &at(k),
                 format!(
-                    "a plot takes \"id\", \"quantity\", \"channels\" and \"points\", not \"{k}\""
+                    "a plot takes \"id\", \"quantity\", \"channels\", \"points\", \"motion\" and \"window_s\", \
+                     not \"{k}\""
                 ),
             ));
         }
@@ -209,13 +223,17 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
         })?;
         let words = "\"channels\" is a list of channel indexes, or \"all\" or \"control\"";
         let channels = match (quantity, o.get("channels")) {
-            (Quantity::Spectrum, None | Some(Value::Null)) => Some(Channels::All),
-            (Quantity::Spectrum, Some(Value::String(s))) => Some(match s.as_str() {
-                "all" => Channels::All,
-                "control" => Channels::Control,
-                _ => return Err(bad(&at("channels"), words)),
-            }),
-            (Quantity::Spectrum, Some(Value::Array(a))) => {
+            (Quantity::Spectrum | Quantity::Spectrogram, None | Some(Value::Null)) => {
+                Some(Channels::All)
+            }
+            (Quantity::Spectrum | Quantity::Spectrogram, Some(Value::String(s))) => {
+                Some(match s.as_str() {
+                    "all" => Channels::All,
+                    "control" => Channels::Control,
+                    _ => return Err(bad(&at("channels"), words)),
+                })
+            }
+            (Quantity::Spectrum | Quantity::Spectrogram, Some(Value::Array(a))) => {
                 let mut ids: Vec<u32> = Vec::with_capacity(a.len());
                 for x in a {
                     let id = x
@@ -230,7 +248,9 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
                 }
                 Some(Channels::Ids(ids))
             }
-            (Quantity::Spectrum, Some(_)) => return Err(bad(&at("channels"), words)),
+            (Quantity::Spectrum | Quantity::Spectrogram, Some(_)) => {
+                return Err(bad(&at("channels"), words))
+            }
             (_, None | Some(Value::Null)) => None,
             (q, Some(_)) => {
                 return Err(bad(
@@ -267,11 +287,31 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
                 ))
             }
         };
+        let motion = match (quantity, o.get("motion")) {
+            (Quantity::Survey, None | Some(Value::Null)) => Some(Motion::Acceleration),
+            (Quantity::Survey, Some(v)) => {
+                Some(v.as_str().and_then(Motion::parse).ok_or_else(|| {
+                    bad(
+                        &at("motion"),
+                        format!("\"motion\" is one of {}", Motion::NAMES.join(", ")),
+                    )
+                })?)
+            }
+            (_, None | Some(Value::Null)) => None,
+            (q, Some(_)) => {
+                return Err(bad(
+                    &at("motion"),
+                    format!("\"motion\" applies to survey plots, not to {}", q.name()),
+                ))
+            }
+        };
         plots.push(Plot {
             id,
             quantity,
             channels,
             points,
+            motion,
+            window_s: history::parse_window(quantity.name(), o.get("window_s"), &at("window_s"))?,
         });
     }
     Ok(Some(Subscription { rate_hz, plots }))
@@ -281,7 +321,7 @@ fn quantities() -> Value {
     Value::Array(QUANTITIES.iter().map(|q| Value::from(*q)).collect())
 }
 
-/// One plot as the result states it: `channels` and `points` where they apply.
+/// One plot as the result states it: `channels`, `points` and `motion` where they apply.
 pub fn plot_json(p: &Plot) -> Value {
     let mut m = Map::new();
     m.insert("id".into(), Value::from(p.id.as_str()));
@@ -297,6 +337,12 @@ pub fn plot_json(p: &Plot) -> Value {
         Points::N(n) => {
             m.insert("points".into(), Value::from(n));
         }
+    }
+    if let Some(s) = p.window_s {
+        m.insert("window_s".into(), num(s));
+    }
+    if let Some(x) = p.motion {
+        m.insert("motion".into(), Value::from(x.name()));
     }
     Value::Object(m)
 }
@@ -337,8 +383,23 @@ pub struct DataContext<'a> {
     pub survey: &'a [(f64, f64)],
     /// The latest display window per acquired channel: `(index, df_hz, magnitudes)`.
     pub spectra: &'a [(u32, f64, Vec<f64>)],
-    /// The control row's most recent samples: `(first input frame, rate, samples)`.
-    pub time: Option<(u64, f64, &'a [f64])>,
+    /// Every input's recent spectra.
+    pub history: Option<&'a History>,
+    /// The control row's kept samples: the rate, and what gives the last so many of them.
+    pub time: Option<(f64, &'a dyn Fn(u64) -> Window)>,
+}
+
+/// The inputs `p` names.
+fn inputs_of<'a>(v: &'a super::view::ExplorerView, p: &Plot) -> Vec<&'a super::view::LiveChannel> {
+    let control = v.control.as_ref().map(|c| c.index);
+    v.channels
+        .iter()
+        .filter(|c| match &p.channels {
+            Some(Channels::Control) => Some(c.index) == control,
+            Some(Channels::Ids(ids)) => ids.contains(&c.index),
+            _ => true,
+        })
+        .collect()
 }
 
 /// The `explorer.data` frame for one connection's subscription.
@@ -358,27 +419,28 @@ pub fn data_json(
             let mut first_frame = Value::Null;
             let views: Vec<Value> = match p.quantity {
                 Quantity::Survey => {
-                    if ctx.survey.is_empty() {
+                    let motion = p.motion.unwrap_or(Motion::Acceleration);
+                    // no velocity or displacement follows from a row that is not in g
+                    if ctx.survey.is_empty()
+                        || (motion != Motion::Acceleration && v.control_unit != "g")
+                    {
                         Vec::new()
                     } else {
                         let pts = match p.points {
                             Points::N(n) => view::draw_survey(ctx.survey, v.band_hz, n),
                             _ => ctx.survey.to_vec(),
                         };
-                        vec![view::survey_view(&pts, &v.control_unit, v.band_hz, arrays)]
+                        vec![view::survey_view(
+                            &pts,
+                            motion,
+                            &v.control_unit,
+                            v.band_hz,
+                            arrays,
+                        )]
                     }
                 }
                 Quantity::Spectrum => {
-                    let control = v.control.as_ref().map(|c| c.index);
-                    let picked: Vec<&super::view::LiveChannel> = v
-                        .channels
-                        .iter()
-                        .filter(|c| match &p.channels {
-                            Some(Channels::Control) => Some(c.index) == control,
-                            Some(Channels::Ids(ids)) => ids.contains(&c.index),
-                            _ => true,
-                        })
-                        .collect();
+                    let picked = inputs_of(v, p);
                     channels = Value::Array(picked.iter().map(|c| Value::from(c.index)).collect());
                     picked
                         .iter()
@@ -395,22 +457,53 @@ pub fn data_json(
                         })
                         .collect()
                 }
+                Quantity::Spectrogram => {
+                    let picked = inputs_of(v, p);
+                    channels = Value::Array(picked.iter().map(|c| Value::from(c.index)).collect());
+                    let seconds = p.window_s.unwrap_or(history::DEFAULT_SPAN_S);
+                    picked
+                        .iter()
+                        .filter_map(|c| {
+                            Some(ctx.history?.spectrogram_view(
+                                c.index,
+                                &format!(
+                                    "Channel {}: {}",
+                                    c.index,
+                                    if c.description.is_empty() {
+                                        c.role
+                                    } else {
+                                        &c.description
+                                    }
+                                ),
+                                &c.unit,
+                                seconds,
+                                Some(v.band_hz),
+                                arrays,
+                            ))
+                        })
+                        .collect()
+                }
                 Quantity::Time => match (ctx.time, v.control.as_ref()) {
-                    (Some((first, fs, samples)), Some(c)) if !samples.is_empty() => {
+                    (Some((fs, last)), Some(c)) => {
                         let n = match p.points {
                             Points::N(n) => n,
                             _ => DEFAULT_TIME_POINTS,
                         };
-                        let skip = samples.len().saturating_sub(n);
-                        first_frame = Value::from(first + skip as u64);
-                        vec![view::time_view(
-                            c.index,
-                            &v.control_unit,
-                            fs,
-                            first + skip as u64,
-                            &samples[skip..],
-                            arrays,
-                        )]
+                        let frames = p.window_s.map_or(n as u64, |s| (s * fs).ceil() as u64);
+                        let drawn = last(frames).drawn(n);
+                        match drawn.first() {
+                            Some(p) => {
+                                first_frame = Value::from(p.0);
+                                vec![view::time_view(
+                                    c.index,
+                                    &v.control_unit,
+                                    fs,
+                                    &drawn,
+                                    arrays,
+                                )]
+                            }
+                            None => Vec::new(),
+                        }
                     }
                     _ => Vec::new(),
                 },

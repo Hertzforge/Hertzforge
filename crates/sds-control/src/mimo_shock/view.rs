@@ -6,7 +6,7 @@ use crate::codec::Arrays;
 use crate::protocol::num;
 use crate::random::view::State;
 use crate::shock::view::{sig, time_series, StationRef};
-use crate::views::{self, Axis, Role, Row as ReadingRow, Scale, Series, Status};
+use crate::views::{self, Axis, ErrorBounds, Role, Row as ReadingRow, Scale, Series, Status};
 use hertzforge_shock_common::ShockRunMode;
 use serde_json::{json, Map, Value};
 
@@ -354,6 +354,58 @@ pub fn srs_view(channel: u32, unit: &str, s: &SrsFigures, arrays: &mut Arrays) -
         Some("frequency"),
     );
     with_channel(v, channel)
+}
+
+/// **Control Error**: each control's measured SRS over its target at the level fired, dB, with the
+/// tolerance about it: control `channel`, or the ones furthest out. The abort lines and the limit
+/// channels judge a peak, not a band, so neither is drawn.
+pub fn control_error_view(
+    f: &PulseFigures,
+    channel: Option<u32>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let all: Vec<(u32, &SrsFigures, Vec<f64>)> = (f.controls.iter())
+        .filter(|c| channel.is_none_or(|x| x == c.channel))
+        .filter_map(|c| {
+            let s = c.srs.as_ref()?;
+            Some((c.channel, s, over_target(s, &s.measured)))
+        })
+        .collect();
+    let errors: Vec<&[f64]> = all.iter().map(|c| c.2.as_slice()).collect();
+    let shown: Vec<_> = (views::furthest_out(&errors, &[]).into_iter())
+        .map(|i| &all[i])
+        .collect();
+    let bounds = shown.iter().map(|(channel, s, _)| {
+        let bounds = ErrorBounds {
+            alarm_hi: over_target(s, &s.hi),
+            alarm_lo: over_target(s, &s.lo),
+            ..ErrorBounds::default()
+        };
+        (format!(" {channel}"), bounds)
+    });
+    Some(views::control_error(
+        arrays,
+        views::ControlError {
+            x: Axis::new("Natural frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &shown.first()?.1.freqs_hz,
+            binned: false,
+            controls: shown
+                .iter()
+                .map(|(channel, _, e)| (format!("Control {channel}"), e.clone()))
+                .collect(),
+            parts: Vec::new(),
+            held: Vec::new(),
+            bounds: views::shared_bounds(bounds.collect()),
+        },
+    ))
+}
+
+/// `y` over the target, dB, by natural frequency.
+fn over_target(s: &SrsFigures, y: &[f64]) -> Vec<f64> {
+    (y.iter().zip(&s.target))
+        .map(|(y, t)| views::error_of(*y, *t, 20.0))
+        .collect()
 }
 
 /// **Drives**: every drive as played.

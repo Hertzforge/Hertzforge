@@ -204,9 +204,7 @@ try {
 	await fill(tid(a, 'explorer-band-lo'), 20);
 	await fill(tid(a, 'explorer-band-hi'), 2000);
 	await fill(tid(a, 'explorer-start'), 250);
-	const fsOff = tid(a, 'explorer-fs-off');
-	if (await fsOff.isChecked()) await fsOff.uncheck();
-	await fill(tid(a, 'explorer-fs'), 12800);
+	await tid(a, 'explorer-fs').selectOption('12800');
 	await tid(a, 'explorer-nfft-4096').click();
 	await until(a, 'the setup checked clean', async (p) => (await attr(p, 'explorer-ready', 'data-ready')) === 'true', 30_000);
 	const pipe = await text(a, 'explorer-derived-pipeline');

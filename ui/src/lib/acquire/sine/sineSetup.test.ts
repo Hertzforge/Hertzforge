@@ -78,9 +78,9 @@ function everything(): SineDraft {
 	const plain = (f: number, q: 'velocity_ips' | 'accel_g', v: number) => ({ ...newRow(f, q, v), alarm_db: [1, 2] as [number, number], abort_db: [2.5, 3.5] as [number, number] });
 	d.profile.rows = [{ ...newRow(10, 'disp_pp_in', 0.05), own_bands: true, alarm_db: [2, 1], abort_db: [4, 3] }, plain(30, 'velocity_ips', 2), plain(2500, 'accel_g', 2.5)];
 	d.test.band_hz = [10, 2400];
-	d.test.sweep = { law: 'linear', oct_per_min: 2, hz_per_s: 7, start_hz: 100, direction: 'down', end_by: 'both', sweeps: 6, duration_s: 1200 };
+	d.test.sweep = { law: 'linear', oct_per_min: 2, hz_per_s: 7, start_hz: 100, path: 'up_down', direction: 'down' };
 	d.acquisition = { fs_hz: 20480, tick_ms: 12 };
-	d.schedule = { mode: 'manual', levels: [-18, -9, 0], start_db: -9, per_level: { by: 'seconds', n: 40 }, full_level: { by: 'sweeps', n: 3 } };
+	d.schedule = { mode: 'manual', levels: [-18, -9, 0], start_db: -9, holds: [1, 2, 5].map((sweeps, i) => ({ sweeps, seconds: i === 2 ? 60 : 30 })), per_level_s: 10, full_level_s: 10 };
 	d.identification = { level_db: -24, gate_coherence: 0.6, trust_coherence: 0.7, trust_h_floor_frac: 0.02, review: false };
 	d.law = { id: 'servo_blend', params: { blend_w: 0.3, compression: 'custom', ki: 4, max_rate_db_per_s: 30, kp: 0.4 } };
 	d.control = { composite: 'max', weights: [{ channel: 1, weight: 2 }, { channel: 4, weight: 0.5 }], tracking: { kind: 'fixed', hz: 5, pct: 10, max_hz: 100 }, law_budget: 0.3, law_misses: 5, max_step_db: 2, max_rise_db_per_s: 120, divergence_s: 2, fault_debounce_ticks: 80 };
@@ -106,8 +106,8 @@ describe('the Sine setup draft', () => {
 		const d = defaultSineSetup();
 		expect(Object.keys(localErrors(d))).toEqual(['limits.drive_vpk_ceiling', 'limits.drive_vpk_abort']);
 		const c = toSineConfig(ready(), null);
-		expect(c.test).toEqual({ kind: 'sweep', band_hz: [20, 2000], rate: { law: 'log', oct_per_min: 2 }, start_hz: 20, direction: 'up', end: { sweeps: 4, duration_s: null } });
-		expect(c.schedule).toEqual({ mode: 'auto', levels_db: [-12, -6, 0], start_db: -12, per_level: { sweeps: 1 }, full_level: { sweeps: 2 } });
+		expect(c.test).toEqual({ kind: 'sweep', band_hz: [20, 2000], rate: { law: 'log', oct_per_min: 2 }, start_hz: 20, direction: 'up', path: 'up_down' });
+		expect(c.schedule).toEqual({ mode: 'auto', levels_db: [-12, -9, -6, -3, 0], start_db: -12, holds: [{ sweeps: 1 }, { sweeps: 1 }, { sweeps: 1 }, { sweeps: 1 }, { sweeps: 2 }] });
 		expect(c.acquisition).toEqual({ fs_hz: null, tick_ms: 10 });
 		expect('capture' in c).toBe(false);
 		expect([c.operator, c.article, c.notes, c.specification, c.record]).toEqual(['', '', '', null, { streams: true }]);
@@ -136,12 +136,13 @@ describe('the Sine setup draft', () => {
 
 	it("sends each test kind's own settings, and keeps the others for a change back", () => {
 		const d = ready();
-		d.test.sweep.end_by = 'duration';
+		d.test.sweep.path = 'every_down';
 		d.test.sweep.start_hz = null;
-		expect(toSineConfig(d, null).test).toMatchObject({ start_hz: 20, end: { sweeps: null, duration_s: 900 } });
+		expect(toSineConfig(d, null).test).toEqual({ kind: 'sweep', band_hz: [20, 2000], rate: { law: 'log', oct_per_min: 2 }, start_hz: 2000, path: 'every_down' });
 		d.test.kind = 'dwell';
-		d.test.dwell = { freq_hz: 250, by: 'cycles', seconds: 60, cycles: 12000 };
-		expect(toSineConfig(d, null).test).toEqual({ kind: 'dwell', freq_hz: 250, end: { cycles: 12000 } });
+		d.test.dwell = { freq_hz: 250 };
+		expect(toSineConfig(d, null).test).toEqual({ kind: 'dwell', freq_hz: 250 });
+		expect(toSineConfig(d, null).schedule?.holds?.at(-1)).toEqual({ seconds: 60 });
 		expect(bandOf(d)).toEqual([250, 250]);
 		d.test.kind = 'step';
 		expect(toSineConfig(d, null).test).toEqual({ kind: 'step', band_hz: [20, 2000], steps_per_octave: 3, spacing: 'log', dwell: null });
@@ -149,17 +150,16 @@ describe('the Sine setup draft', () => {
 		expect(toSineConfig(d, null).test).toMatchObject({ dwell: { seconds: 10 } });
 		d.test.kind = 'sweep';
 		expect(toSineConfig(d, null).test.kind).toBe('sweep');
-		expect(d.test.dwell.cycles).toBe(12000);
+		expect(d.test.dwell.freq_hz).toBe(250);
 	});
 
 	it('keeps a resonance search another screen sent, as it came', () => {
 		const base = ready();
-		base.schedule.per_level = { by: 'seconds', n: 20 };
-		base.schedule.full_level = { by: 'seconds', n: 60 };
-		const c: SineConfig = { ...toSineConfig(base, null), test: { kind: 'rstd', band_hz: [100, 800], level_db: -20, rate: { law: 'log', oct_per_min: 1 }, tracking_bw_hz: 2, settle_k: 5, dwell_mode: 'phase_tracked', dwell: { seconds: 30 } } };
+		const c: SineConfig = { ...toSineConfig(base, null), schedule: { mode: 'auto', levels_db: [-6, 0], start_db: -6, per_level: { seconds: 20 }, full_level: { seconds: 60 } }, test: { kind: 'rstd', band_hz: [100, 800], level_db: -20, rate: { law: 'log', oct_per_min: 1 }, tracking_bw_hz: 2, settle_k: 5, dwell_mode: 'phase_tracked', dwell: { seconds: 30 } } };
 		const d = fromSineConfig(c);
 		expect(d.test.kind).toBe('rstd');
 		expect(toSineConfig(d, null).test).toEqual(c.test);
+		expect(toSineConfig(d, null).schedule).toEqual(c.schedule);
 		expect(localErrors(d)).toEqual({});
 	});
 
@@ -178,6 +178,7 @@ describe('the Sine setup draft', () => {
 		d.title = ' ';
 		d.profile.rows = [newRow(20, 'accel_g', NaN)];
 		d.test.kind = 'dwell';
+		d.schedule.holds[1].seconds = NaN;
 		d.limits.channels = [
 			{ channel: 1, shared_name: '', profile: { label: '', rows: [newRow(10, 'accel_g', 1), newRow(2000, 'accel_g', 1)], alarm_db: [1.5, 1.5], abort_db: [3, 3] } },
 			{ channel: 5, shared_name: '', profile: { label: '', rows: [newRow(10, 'accel_g', 1), newRow(2000, 'accel_g', 1)], alarm_db: [1.5, 1.5], abort_db: [3, 3] } }
@@ -189,7 +190,7 @@ describe('the Sine setup draft', () => {
 		expect(e.title).toBeUndefined();
 		expect(e['profile.rows']).toEqual(['Give at least two rows.']);
 		expect(e['profile.rows.0.value']).toEqual(['Enter a number.']);
-		expect(e['schedule.per_level']).toEqual(['Sweeps count in a sweep test only; give seconds.']);
+		expect(e['schedule.holds.1']).toEqual(['Enter a number.']);
 		expect(e['limits.channels.0.channel']).toEqual(['Channel 1 is a control channel; a limit channel is another input.']);
 		expect(e['limits.channels.1.channel']).toEqual(['Channel 5 is not an enabled input of the channel table.']);
 		expect(e['limits.drive_vpk_abort']).toEqual(['The drive abort is at least the drive ceiling.']);
@@ -202,7 +203,8 @@ describe('the Sine setup draft', () => {
 			[{ reason: 'value_not_positive', field: 'config.profile.rows[2].value', row: 2 }, 'profile.rows', 'profile'],
 			[{ reason: 'quantity_ambiguous', row: 1 }, 'profile.rows', 'profile'],
 			[{ reason: 'profile_not_covering', field: 'profile' }, 'profile.rows', 'profile'],
-			[{ reason: 'end_before_full_level', field: 'test.end.sweeps' }, 'test.end.sweeps', 'test'],
+			[{ reason: 'end_before_full_level', field: 'test.end.sweeps' }, 'test.end.sweeps', 'schedule'],
+			[{ reason: 'out_of_range', field: 'schedule.holds[2].sweeps' }, 'schedule.holds.2', 'schedule'],
 			[{ reason: 'band_above_grid', field: 'config.test.band_hz[1]' }, 'test.band_hz.1', 'test'],
 			[{ reason: 'tracking_lag', field: 'control.tracking' }, 'control.tracking', 'control'],
 			[{ reason: 'tick_out_of_range', field: 'acquisition.tick_ms' }, 'acquisition.tick_ms', 'control'],
@@ -241,10 +243,64 @@ describe('the Sine setup draft', () => {
 	it('fills a saved draft from the defaults where it is missing, and keeps what it holds', () => {
 		const saved = { title: 'Mine', test: { kind: 'dwell', dwell: { freq_hz: 80 } }, limits: { drive_vpk_ceiling: 1, channels: [{ channel: 3 }] } } as unknown as Partial<SineDraft>;
 		const d = mergeSineSetup(saved);
-		expect([d.title, d.test.kind, d.test.dwell.freq_hz, d.test.dwell.by, d.limits.drive_vpk_ceiling]).toEqual(['Mine', 'dwell', 80, 'seconds', 1]);
+		expect([d.title, d.test.kind, d.test.dwell.freq_hz, d.limits.drive_vpk_ceiling]).toEqual(['Mine', 'dwell', 80, 1]);
 		expect(d.limits.channels[0].profile.rows).toHaveLength(2);
 		expect(d.schedule).toEqual(defaultSineSetup().schedule);
 		expect(mergeSineSetup(null)).toEqual(defaultSineSetup());
+	});
+});
+
+describe('a setup saved with an end of its own', () => {
+	/** A draft as the editor saved it before the level schedule alone set the sweeps. */
+	const older = (over: { sweep?: object; dwell?: object; schedule?: object; kind?: string }) => {
+		const d = ready();
+		return {
+			...d,
+			test: { kind: over.kind ?? 'sweep', band_hz: [20, 2000], sweep: { law: 'log', oct_per_min: 2, hz_per_s: 5, start_hz: null, direction: 'down', end_by: 'sweeps', sweeps: 4, duration_s: 900, ...over.sweep }, dwell: { freq_hz: 100, by: 'seconds', seconds: 300, cycles: 6000, ...over.dwell }, step: d.test.step, rstd: null },
+			schedule: { mode: 'auto', levels: [-12, -6, 0], start_db: -12, per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 }, ...over.schedule }
+		} as unknown as Partial<SineDraft>;
+	};
+	const sweeps = (d: SineDraft) => d.schedule.holds.map((h) => h.sweeps);
+
+	it('gives a count of sweeps to the levels: full level has what the others leave', () => {
+		const d = mergeSineSetup(older({ sweep: { sweeps: 9 } }));
+		expect([sweeps(d), d.test.saved_end]).toEqual([[1, 1, 7], null]);
+		const c = toSineConfig(d, null);
+		expect(c.test).toMatchObject({ direction: 'down', path: 'up_down' });
+		expect('end' in c.test).toBe(false);
+		// a run that starts part way up never makes the sweeps under its start
+		expect(sweeps(mergeSineSetup(older({ sweep: { sweeps: 9 }, schedule: { start_db: -6 } })))).toEqual([1, 1, 8]);
+		const dwell = mergeSineSetup(older({ kind: 'dwell', schedule: { per_level: { by: 'seconds', n: 20 }, full_level: { by: 'seconds', n: 60 } } }));
+		expect([dwell.schedule.holds.map((h) => h.seconds), dwell.test.saved_end]).toEqual([[20, 20, 260], null]);
+	});
+
+	it('keeps and sends any other end as it was, until the schedule is let end the run', () => {
+		const cases: [Parameters<typeof older>[0], object][] = [
+			[{ sweep: { end_by: 'duration' } }, { sweeps: null, duration_s: 900 }],
+			[{ sweep: { end_by: 'both' } }, { sweeps: 4, duration_s: 900 }],
+			[{ schedule: { mode: 'manual' } }, { sweeps: 4, duration_s: null }],
+			[{ sweep: { sweeps: 2 } }, { sweeps: 2, duration_s: null }],
+			[{ kind: 'dwell', dwell: { by: 'cycles' } }, { cycles: 6000 }]
+		];
+		for (const [over, end] of cases) {
+			const d = mergeSineSetup(older(over));
+			const c = toSineConfig(d, null);
+			expect(c.test).toMatchObject({ end });
+			expect(c.schedule).toMatchObject({ per_level: { sweeps: 1 }, full_level: { sweeps: 2 } });
+			expect('holds' in c.schedule!).toBe(false);
+			// through storage, and through the service
+			expect(toSineConfig(mergeSineSetup(JSON.parse(JSON.stringify(d))), null)).toEqual(c);
+			expect(toSineConfig(fromSineConfig(c), null)).toEqual(c);
+			d.test.saved_end = null;
+			expect('end' in toSineConfig(d, null).test).toBe(false);
+			expect(toSineConfig(d, null).schedule?.holds).toHaveLength(3);
+		}
+	});
+
+	it('reads a run recorded before, whose configuration names its end', () => {
+		const c = { ...toSineConfig(ready(), null), test: { kind: 'sweep', band_hz: [20, 2000], rate: { law: 'log', oct_per_min: 2 }, end: { sweeps: 4 } }, schedule: { levels_db: [-12, -6, 0], full_level: { sweeps: 2 } } } as SineConfig;
+		const d = fromSineConfig(c);
+		expect([sweeps(d), d.test.saved_end]).toEqual([[1, 1, 2], null]);
 	});
 });
 
@@ -269,5 +325,27 @@ describe('the Sine title', () => {
 		const d = defaultSineSetup();
 		expect(d.profile.label).toBe('');
 		expect(toSineConfig(d, null).profile.label).toBeUndefined();
+	});
+});
+
+describe('the test spec scaled', () => {
+	it('is kept beside the rows as entered, and an older draft has none', () => {
+		const d = defaultSineSetup();
+		const rows = toSineConfig(d, null).profile.rows;
+		expect(toSineConfig(d, null).profile.scale).toBeUndefined();
+		for (const [scale, kept] of [
+			[{ how: 'multiplier', multiplier: 2, db: 0 }, { by: 'peak_g', value: 2 }],
+			[{ how: 'db', multiplier: 1, db: -3 }, { by: 'db', value: -3 }]
+		] as const) {
+			const c = toSineConfig({ ...d, scale }, null);
+			expect([c.profile.scale, c.profile.rows]).toEqual([kept, rows]);
+			expect(validateParams({ ...d, scale })?.profile.scale).toEqual(kept);
+			expect(fromSineConfig(c).scale).toEqual(scale);
+		}
+		const { scale: _scale, ...older } = d;
+		expect(mergeSineSetup(older).scale).toEqual({ how: 'none', multiplier: 1, db: 0 });
+		const blank = { ...d, scale: { how: 'db' as const, multiplier: 1, db: NaN } };
+		expect(localErrors(blank)['profile.scale.value']).toBeDefined();
+		expect(validateParams(blank)).toBeNull();
 	});
 });

@@ -26,6 +26,7 @@ PAYLOADS = {
     'response_channels_get': ('result', 'channelTable'),
     'event_random_state': ('data', 'randomState'),
     'event_session_changed': ('data', 'sessionChanged'),
+    'event_station_arming': ('data', 'stationArming'),
     'event_random_log': ('data', 'randomLogEvent'),
     'request_random_model_store': ('params', 'mimoModelStoreParams'),
     'request_random_model_load': ('params', 'randomModelLoadParams'),

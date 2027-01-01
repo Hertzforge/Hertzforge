@@ -9,13 +9,14 @@
 	 * Every number drawn is the service's; a hold or an average is drawn beside its line and named
 	 * as one.
 	 */
-	import type { ReadingView, View } from '$lib/protocol/types';
+	import type { ReadingView, SpectrogramView, View } from '$lib/protocol/types';
 	import { copyCanvas, plotBackground } from '$lib/viz/copyImage';
 	import { formatNumber } from '$lib/viz/format';
 	import ReadingPane from '$lib/viz/ReadingPane.svelte';
 	import type { ZoomChange } from '$lib/viz/paneOptions';
 	import { safeFileName, saveFile } from '$lib/viz/saveFile';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
+	import Spectrogram from '$lib/viz/Spectrogram.svelte';
 	import { cssVar } from '$lib/theme/theme.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { csvCell, toCsv } from './csv';
@@ -118,8 +119,18 @@
 			windowSeen = true;
 		});
 	});
+	// a window the service sends is asked for by each plot of the link, so each keeps the link's
+	$effect(() => {
+		const w = link?.window;
+		if (!type?.window || w === undefined) return;
+		untrack(() => {
+			if (w !== display.window_s) change({ window_s: w });
+		});
+	});
 	/** The spec drawn: the panel's own, in the link's time window when it has one. */
 	const drawnSpec = $derived(link && link.window !== undefined && link.window !== display.window_s ? { ...spec, display: { ...display, window_s: link.window } } : spec);
+
+	const rangeOf = (a: AxisDisplay): [number, number] | null => ((a.range === 'fixed' || a.range === 'held') && a.min !== null && a.max !== null ? [a.min, a.max] : null);
 
 	/** Columns before the panes are known: a time plot's lanes are full width. */
 	const cols0 = $derived(time ? 1 : spec.arrange === 'overlay' ? 1 : 2);
@@ -128,11 +139,15 @@
 	const presented = $derived(present(shown, drawnSpec, type, { band, channels, buckets: Math.max(50, Math.round(width / Math.max(1, cols0))) }));
 	const panes = $derived(presented.panes);
 	const readings = $derived(presented.readings);
-	const drawn = $derived(panes.some((p) => p.view.series.length > 0) || readings.length > 0);
+	/** A spectrogram's channels, one pane each. */
+	const grams = $derived(type?.spectrogram ? shown.filter((v): v is SpectrogramView => v.view === 'spectrogram' && v.times.length > 0) : []);
+	/** What each pane shows, by name. */
+	const names = $derived(grams.length ? grams.map((v) => v.title) : panes.map((p) => p.view.title));
+	const drawn = $derived(panes.some((p) => p.view.series.length > 0) || readings.length > 0 || grams.length > 0);
 	const cols = $derived(presented.layout === 'lanes' || panes.length <= 1 ? 1 : panes.length <= 4 ? 2 : 3);
 	const title = $derived(plotTitle(spec, type));
 
-	let paneRefs = $state<(SpectrumPane | undefined)[]>([]);
+	let paneRefs = $state<(Pick<SpectrumPane, 'imageCanvas' | 'ranges'> | undefined)[]>([]);
 	let bodyEl: HTMLDivElement;
 
 	function change(next: Partial<PlotDisplay>) {
@@ -225,12 +240,12 @@
 	/** The plot as one image: its title, then each pane as it is drawn, in the panes' grid. */
 	function compose(): HTMLCanvasElement | null {
 		const r = devicePixelRatio || 1;
-		const parts = paneRefs.slice(0, panes.length).map((p) => p?.imageCanvas() ?? null);
+		const parts = paneRefs.slice(0, names.length).map((p) => p?.imageCanvas() ?? null);
 		const canvases = parts.filter((c): c is HTMLCanvasElement => c !== null);
 		const textRows = readings.flatMap(readingRows);
 		if (!canvases.length && !textRows.length) return null;
 		const head = Math.round(24 * r);
-		const paneHead = panes.length > 1 ? Math.round(18 * r) : 0;
+		const paneHead = names.length > 1 ? Math.round(18 * r) : 0;
 		const across = Math.max(1, Math.min(cols, canvases.length));
 		const cellW = Math.max(Math.round(320 * r), ...canvases.map((c) => c.width));
 		const cellH = Math.max(0, ...canvases.map((c) => c.height)) + (canvases.length ? paneHead : 0);
@@ -255,7 +270,7 @@
 			const y = head + Math.floor(k / across) * cellH;
 			if (paneHead) {
 				ctx.fillStyle = cssVar('--text-2');
-				ctx.fillText(panes[i].view.title, x + 8 * r, y + paneHead / 2);
+				ctx.fillText(names[i], x + 8 * r, y + paneHead / 2);
 			}
 			ctx.drawImage(c, x, y + paneHead);
 			k++;
@@ -289,9 +304,23 @@
 		}
 	}
 
+	/** Spectrograms as rows of time, a column to a frequency. */
+	function gramCsv(views: SpectrogramView[]): string {
+		return views
+			.map((v) => {
+				const cols = v.edges.length - 1;
+				const hz = Array.from({ length: cols }, (_, c) => Math.sqrt(v.edges[c] * v.edges[c + 1]).toPrecision(6));
+				const rows = Array.from(v.times, (t, r) => [t.toFixed(4), ...Array.from(v.values.subarray(r * cols, (r + 1) * cols), (x) => x.toPrecision(5))].join(','));
+				const unit = v.value.unit ? ` (${v.value.unit})` : '';
+				return [csvCell(`${v.title}: ${v.value.label}${unit}`), ['Time (s)', ...hz.map((f) => `${f} Hz`)].join(','), ...rows].join('\n') + '\n';
+			})
+			.join('\n');
+	}
+
 	/** The plot's lines (or its numbers) as CSV, saved where the person chooses (downloaded in a browser). */
 	export async function saveCsv(name: string): Promise<void> {
 		let text = '';
+		if (grams.length) text = gramCsv(grams);
 		if (panes.length) text = toCsv(panes.map((p) => p.view), (vi, si) => isShown(panes[vi].styles, si));
 		if (readings.length) {
 			const rows = readings.flatMap((r) => r.rows.map((row) => [row.label, String(row.value), row.unit ?? ''].map(csvCell).join(',')));
@@ -313,6 +342,25 @@
 	{#if !drawn}
 		<p class="empty">{empty}</p>
 	{:else}
+		{#if grams.length}
+			<div class="panes lanes" style:--cols={1}>
+				{#each grams as v, i (v.title)}
+					<div class="pane" data-testid="plot-pane">
+						<Spectrogram
+							bind:this={paneRefs[i]}
+							view={v}
+							as={display.spectrogramAs}
+							showTitle={grams.length > 1}
+							logX={display.x.scale === 'auto' ? null : display.x.scale === 'log'}
+							logLevel={display.y.scale !== 'linear'}
+							xFixed={rangeOf(display.x)}
+							levelFixed={rangeOf(display.y)}
+							grid={display.grid !== 'none'}
+						/>
+					</div>
+				{/each}
+			</div>
+		{/if}
 		{#if panes.length}
 			<div class="panes" class:lanes={presented.layout === 'lanes'} style:--cols={cols}>
 				{#each panes as p, i (p.key)}

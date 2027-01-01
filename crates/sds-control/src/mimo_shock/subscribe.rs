@@ -13,9 +13,10 @@ use serde_json::{json, Map, Value};
 pub use crate::shock::subscribe::DEFAULT_POINTS;
 
 /// The quantities this service offers, in the order the result lists them.
-pub const QUANTITIES: [&str; 10] = [
+pub const QUANTITIES: [&str; 11] = [
     "pulse",
     "srs",
+    "control_error",
     "drives",
     "verdicts",
     "ladder",
@@ -59,7 +60,7 @@ fn is_time(q: &str) -> bool {
 }
 
 fn takes_channel(q: &str) -> bool {
-    matches!(q, "pulse" | "srs" | "identification")
+    matches!(q, "pulse" | "srs" | "control_error" | "identification")
 }
 
 /// `mimo_shock.subscribe`'s params; `None` is the default subscription (no
@@ -169,7 +170,8 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
             Some(_) => {
                 return Err(bad(
                     &at("channel"),
-                    "\"channel\" applies to the pulse, srs and identification plots",
+                    "\"channel\" applies to the pulse, srs, control_error and identification \
+                     plots",
                 ))
             }
         };
@@ -250,6 +252,11 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
                 })
                 .collect()
         }),
+        "control_error" => ctx
+            .last
+            .and_then(|f| view::control_error_view(f, p.channel, arrays))
+            .into_iter()
+            .collect(),
         "drives" => ctx.last.map_or_else(Vec::new, |f| {
             vec![view::drives_view(&f.drives, f.fs_hz, p.points, arrays)]
         }),

@@ -10,11 +10,11 @@ import { SINE_TOPICS, type SineData, type SineSubscribeResult } from '$lib/proto
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
-import { SINE_SCREEN } from './sineLayout';
+import { SINE_SCREEN, SINE_SYSID } from './sineLayout';
 
 export const SINE_TEST_TYPE = 'sine';
 
-export const SINE_HOOKS: ScreenHooks = pulseHooks(SINE_SCREEN, { method: 'sine.subscribe', topic: SINE_TOPICS.data });
+export const SINE_HOOKS: ScreenHooks = { ...pulseHooks(SINE_SCREEN, { method: 'sine.subscribe', topic: SINE_TOPICS.data }), sysid: SINE_SYSID };
 
 export class SineViewsState extends PulseScreenState<SineData, SineSubscribeResult> {
 	constructor(control: ServiceClient, opts: ScreenOptions) {

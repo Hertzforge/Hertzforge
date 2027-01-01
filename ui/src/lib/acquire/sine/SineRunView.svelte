@@ -8,6 +8,7 @@
 	 */
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
+	import IdentificationReview from '../screen/IdentificationReview.svelte';
 	import type { CardKind } from '../screen/types';
 	import type { RunOpen } from '../runOpen.svelte';
 	import SineLevelCard from './SineLevelCard.svelte';
@@ -40,6 +41,8 @@
 		switch (p.plot.quantity) {
 			case 'control':
 				return 'The control amplitude is drawn once the tone engages.';
+			case 'control_error':
+				return 'The control error is drawn once the tone engages.';
 			case 'drive':
 				return 'The drive is drawn once the tone engages.';
 			case 'response':
@@ -50,9 +53,11 @@
 			case 'thd':
 				return 'The distortion is drawn once the tone engages.';
 			case 'time':
-				return 'The samples are drawn once the tone engages.';
+				return 'The samples are drawn as identification starts.';
+			case 'spectrogram':
+				return 'The spectrum is drawn as identification starts.';
 			case 'identification':
-				return 'The identified gain is drawn once identification is done.';
+				return 'The identified gain is drawn as the identification burst plays.';
 			case 'law':
 				return "The law's values are shown after its first call.";
 			default:
@@ -68,6 +73,8 @@
 		<SineLevelCard {status} {live} config={sine.runConfig} {compact} identifyS={sine.check?.derived?.identification_s ?? null} />
 	{:else if kind === 'law'}
 		<SineLiveParams {sine} />
+	{:else if kind === 'review'}
+		<IdentificationReview review={status?.review} />
 	{/if}
 {/snippet}
 
@@ -87,7 +94,8 @@
 	}}
 	{verbs}
 	feasibility={status?.feasibility ?? null}
-	review="The identified gain and its coherence are drawn; nothing drives until you proceed."
+	review="Nothing drives until you proceed."
+	found={status?.review ?? null}
 	{cards}
 	{channels}
 	{empty}

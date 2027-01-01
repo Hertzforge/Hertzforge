@@ -147,7 +147,9 @@ describe('the SRS setup and the protocol', () => {
 		expect([d.schedule.advance, d.schedule.max_pulses_per_level]).toEqual(['on_pass', 5]);
 		expect(d.schedule.levels.map((l) => [l.db, l.pulses])).toEqual([
 			[-12, 2],
+			[-9, 2],
 			[-6, 2],
+			[-3, 2],
 			[0, 3]
 		]);
 		expect([d.limits.drive_vpk_ceiling, d.limits.drive_vpk_abort].every(Number.isNaN)).toBe(true);

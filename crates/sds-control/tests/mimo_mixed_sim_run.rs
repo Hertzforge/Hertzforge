@@ -263,6 +263,107 @@ async fn mimo_mixed_switched_to_manual_reaches_full_level_by_hand_and_completes(
 }
 
 /// Run `cfg` to the review and see it held at `phase`; the state.
+/// The limit channel takes the floor's place on the lines it holds, near 0 there, while the tones
+/// and the rest of the floor stay the controls'.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_mixed_the_control_error_follows_an_active_limit_on_the_floor() {
+    let schema = support::schema::Schema::load();
+    // paced, so frames are sent at full level however busy the machine is
+    let addr = serve(Service::with_options(mmix::paced(
+        10.0,
+        Duration::from_secs(600),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    support::msine::controller(&mut c, 4, 2, 4).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "sim", "simulator": {"sine_structure": "sine-base-article-6x4"}}),
+    )
+    .await;
+    let mut cfg = mmix::full_level_s(mmix::floor_tones_band(), 10.0);
+    for (k, d) in cfg["drives"].as_array_mut().unwrap().iter_mut().enumerate() {
+        d["channel_index"] = json!(7 + k);
+    }
+    // 400 to 600 Hz, on 4 Hz lines
+    let ceiling: Vec<f64> = (0..2049)
+        .map(|l| if (100..=150).contains(&l) { 1e-4 } else { 1e3 })
+        .collect();
+    cfg["limits"] = json!([{"channel_index": 5, "ceiling_psd": ceiling, "abort_margin_db": 20}]);
+    cfg["protections"]["envelope_abort_percent"] = json!(100);
+    c.ok(
+        "mimo_mixed.subscribe",
+        json!({"rate_hz": 2, "plots": [{"id": "err", "quantity": "control_error"},
+                                        {"id": "two", "quantity": "control_error", "channels": [2], "parts": ["t1"]}]}),
+    )
+    .await;
+    c.ok("mimo_mixed.configure", json!({"config": cfg})).await;
+    c.ok("mimo_mixed.start", json!({})).await;
+    let review = mmix::phase(&mut c, "awaiting_review").await;
+    let said = &review["prediction"]["limits"][0];
+    assert_eq!(
+        (&said["channel"], &said["mark"]),
+        (&json!(5), &json!("limiting"))
+    );
+    let words = said["words"].as_str().unwrap().to_owned();
+    assert!(words.starts_with("Limit will be active from 4"), "{words}");
+    schema.assert_valid(&review, Some("mimoMixedState"));
+    c.ok("mimo_mixed.proceed", json!({})).await;
+    let end = mmix::state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    let data = c.of_topic("mimo_mixed.data");
+    let e = data
+        .iter()
+        .rfind(|e| {
+            e.data()["phase"] == "full_level"
+                && e.data()["plots"][0]["views"][0]["regions"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|r| r["label"] == "Ch 5 Limit Active"))
+        })
+        .expect("a frame at full level with the limit active");
+    schema.assert_valid(e.data(), Some("mimoMixedData"));
+    let view = &e.data()["plots"][0]["views"][0];
+    let names = |view: &Value| -> Vec<String> {
+        let s = view["series"].as_array().unwrap().iter();
+        s.map(|s| s["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let all = names(view);
+    for c in 1..=4 {
+        assert!(all.contains(&format!("Control {c}")), "{all:?}");
+    }
+    assert!(all.contains(&"Alarm high".to_owned()), "one set: {all:?}");
+    let two = names(&e.data()["plots"][1]["views"][0]);
+    assert!(two.contains(&"Control 2".to_owned()) && !two.contains(&"Control 1".to_owned()));
+    assert_eq!(two.iter().filter(|n| n.ends_with(", Control 2")).count(), 1);
+    let curve = |name: &str, of: &str| -> Vec<f64> {
+        let s = view["series"].as_array().unwrap().iter();
+        let s = s
+            .clone()
+            .find(|s| s["name"].as_str().unwrap().starts_with(name));
+        let s = s.unwrap_or_else(|| panic!("no {name}: {all:?}"));
+        let dec = e.decoded.as_ref().unwrap();
+        dec.array(&s[of]).unwrap().to_f64()
+    };
+    let (f, held) = (
+        curve("Active limit: Channel 5", "x"),
+        curve("Active limit: Channel 5", "y"),
+    );
+    let on: Vec<usize> = (0..f.len()).filter(|k| !held[*k].is_nan()).collect();
+    println!(
+        "{on:?} {:?}",
+        on.iter().map(|k| held[*k]).collect::<Vec<_>>()
+    );
+    assert!(on.len() > 20, "{} lines", on.len());
+    assert!(on.iter().all(|k| (400.0..=600.0).contains(&f[*k])));
+    let mean = on.iter().map(|k| held[*k]).sum::<f64>() / on.len() as f64;
+    assert!(mean.abs() < 1.0, "{mean} dB");
+    for c in 1..=4 {
+        let y = curve(&format!("Control {c}"), "y");
+        assert!(on.iter().all(|k| y[*k].is_nan()), "control {c}");
+        assert!(y.iter().filter(|y| y.is_finite()).count() > 200);
+    }
+}
+
 async fn held_at_review(c: &mut Client, cfg: &Value, phase: &str) -> Value {
     c.ok("mimo_mixed.configure", json!({"config": cfg})).await;
     c.ok("mimo_mixed.start", json!({})).await;

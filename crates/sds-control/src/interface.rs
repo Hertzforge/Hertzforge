@@ -570,7 +570,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("mimo_shock.stop", "result", &["mimoShockState"]),
     ("mimo_sine.abort", "params", &["ignoredParams"]),
     ("mimo_sine.abort", "result", &["mimoSineState"]),
-    ("mimo_sine.arm", "params", &["sineArmParams"]),
+    ("mimo_sine.arm", "params", &["shockArmParams"]),
     ("mimo_sine.arm", "result", &["mimoSineState"]),
     ("mimo_sine.clear", "params", &["ignoredParams"]),
     ("mimo_sine.clear", "result", &["mimoSineState"]),
@@ -860,6 +860,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
 pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("session.changed", &["sessionChanged"]),
     ("station.changed", &["stationList"]),
+    ("station.arming", &["stationArming"]),
     ("channels.changed", &["channelTable"]),
     ("laws.check", &["lawsCheckProgressEvent"]),
     ("seat.refused", &["seatRefused"]),

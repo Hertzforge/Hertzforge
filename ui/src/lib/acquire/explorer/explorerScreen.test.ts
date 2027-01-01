@@ -6,10 +6,11 @@ import { EXPLORER_HOOKS } from './explorerViews.svelte';
 const shape = (l: ReturnType<typeof EXPLORER_HOOKS.defaultLayout>) => l.pages.map((p) => [p.name, p.panels.map((x) => (x.kind === 'plot' ? x.plot.quantity : `card:${x.card}`))]);
 
 describe('Explorer on the screen frame', () => {
-	it('offers its four quantities, the spectra with the channel choices the service takes', () => {
+	it('offers its five quantities, the spectra with the channel choices the service takes', () => {
 		expect(EXPLORER_PLOT_TYPES.map((t) => [t.id, t.words, t.group, t.channels, t.time])).toEqual([
 			['survey', 'Survey', 'frequency', false, false],
 			['spectrum', 'Spectra', 'frequency', true, false],
+			['spectrogram', 'Spectrogram', 'frequency', true, false],
 			['time', 'Time History', 'time', false, true],
 			['readings', 'Readings', 'numbers', false, false]
 		]);
@@ -28,7 +29,7 @@ describe('Explorer on the screen frame', () => {
 		expect(l.rate).toBe(10);
 		// the survey is drawn on its own points: no point count is sent for it
 		expect(EXPLORER_HOOKS.feed?.params(l.pages.flatMap((p) => p.panels.filter((x) => x.kind === 'plot')) as never, 10)).toMatchObject({
-			plots: [{ quantity: 'survey' }, { quantity: 'spectrum', channels: 'all' }, { quantity: 'time', points: 1024 }, { quantity: 'readings' }]
+			plots: [{ quantity: 'survey' }, { quantity: 'spectrum', channels: 'all' }, { quantity: 'time', points: 4096, window_s: 1 }, { quantity: 'readings' }]
 		});
 	});
 

@@ -130,7 +130,8 @@ def test_the_derived_values_say_the_grid_the_stop_and_the_law():
                                'actual': False}
     assert derived['stop_ramp_db_per_s'] == 120 and derived['safe_stop_s'] == 0.95
     assert derived['law']['live'] == ['blend_w']
-    assert derived['identification_s'] == 128
+    assert derived['identification_s'] == 30
+    assert derived['identification_g_rms'] == 0.0662
 
 
 def test_the_state_ends_exactly_when_finished_and_a_trip_names_its_facts(validate):
@@ -198,8 +199,8 @@ def test_a_subscription_takes_channels_and_points_where_they_apply(validate):
                 {'id': 'p', 'quantity': 'coherence'}):
         _refused(validate, {'plots': [bad]}, 'sineSubscribeParams')
     result = _text('response_sine_subscribe')['result']
-    assert result['quantities'] == ['control', 'drive', 'response', 'phase', 'thd', 'time',
-                                    'identification', 'law', 'readings']
+    assert result['quantities'] == ['control', 'control_error', 'drive', 'response', 'phase', 'thd', 'time',
+                                    'spectrogram', 'identification', 'law', 'readings']
 
 
 def test_the_data_frame_carries_each_plot_with_its_own_views():

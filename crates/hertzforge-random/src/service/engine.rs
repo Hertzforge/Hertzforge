@@ -525,6 +525,9 @@ struct PlaybackStep {
     /// relative to the synthesis level, for [`SegmentResult::drive_power_gain`].
     gain2_sum: f64,
     gain2_n: usize,
+    /// The frames of each emitted block and the ramp's mean power gain over them, for
+    /// [`SegmentResult::drive_power_gains`].
+    gains: Vec<(usize, f64)>,
     /// Next frame of the record to play.
     pos: usize,
     n_ch: usize,
@@ -573,6 +576,7 @@ impl PlaybackStep {
             ramp: None,
             gain2_sum: 0.0,
             gain2_n: 0,
+            gains: Vec::new(),
             pos: 0,
             n_ch: n_ch.max(1),
             interleaved: Vec::new(),
@@ -646,12 +650,14 @@ impl ProcessStep for PlaybackStep {
             self.pos += 1;
         }
         // The level ramp, per output block (bench finding 2, 2026-11-01).
-        if let Some((ramp, base_db, fs_hz)) = &self.ramp {
-            let (_end, g2) = super::ramp::scale_frames(ramp, *base_db, *fs_hz, drive_out, n_out);
-            self.gain2_sum += g2;
-        } else {
-            self.gain2_sum += n_frames as f64;
-        }
+        let g2 = match &self.ramp {
+            Some((ramp, base_db, fs_hz)) => {
+                super::ramp::scale_frames(ramp, *base_db, *fs_hz, drive_out, n_out).1
+            }
+            None => n_frames as f64,
+        };
+        self.gain2_sum += g2;
+        self.gains.push((n_frames, g2 / n_frames.max(1) as f64));
         self.gain2_n += n_frames;
         // After the ramp: a block synthesized under the limit can rise over it.
         self.peak_held += hold_at_peaks(drive_out, &self.peak_limits);
@@ -756,6 +762,9 @@ pub struct SegmentResult {
     /// level stood still). A segment measured while the level moved is brought
     /// to the level the ramp reached with it.
     pub drive_power_gain: f64,
+    /// The same power gain block by block, in the order the blocks were emitted: the
+    /// frames of each and the mean gain over them.
+    pub drive_power_gains: Vec<(usize, f64)>,
     /// Drive samples held at their output's peak limit as they were emitted
     /// ([`PlantLoop::set_peak_limits`]), over every output.
     pub peak_held: usize,
@@ -1762,6 +1771,7 @@ impl PlantLoop {
             zero_filled: 0,
             driver_warnings: self.backend.take_warnings(),
             drive_power_gain: 1.0,
+            drive_power_gains: Vec::new(),
             peak_held: 0,
         }
     }
@@ -1965,6 +1975,7 @@ impl PlantLoop {
                     zero_filled: step.zero_filled,
                     driver_warnings: self.backend.take_warnings(),
                     drive_power_gain,
+                    drive_power_gains: step.gains,
                     peak_held: leadin_held + step.peak_held,
                 };
             }
@@ -2007,6 +2018,7 @@ impl PlantLoop {
                 zero_filled: step.zero_filled,
                 driver_warnings,
                 drive_power_gain,
+                drive_power_gains: step.gains,
                 peak_held: leadin_held + step.peak_held,
             };
         }

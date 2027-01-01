@@ -616,6 +616,58 @@ describe('running', () => {
 		s.client.close();
 	});
 
+	it('asks once before a run above the test spec arms, and arms nothing when the operator goes back', async () => {
+		const { acq, client } = await controller();
+		acq.setup.schedule.levels[1].db = 3;
+		await acq.checkSetup();
+		expect(acq.fieldWarnings['schedule.levels.1.db'][0]).toMatch(/^\+3 dB is above the test spec: [\d.]+ g RMS, .* Did you mean -3 dB\?$/);
+		expect(await acq.apply()).toBe(true);
+		for (const go of [() => acq.arm(), () => acq.start()]) {
+			expect(await go()).toBe(false);
+			expect(acq.aboveSpecAsk).toMatchObject({ db: 3 });
+			acq.cancelAboveSpec();
+			expect([acq.aboveSpecAsk, acq.refusal, acq.run?.state]).toEqual([null, null, 'configured']);
+			expect(await acq.confirmAboveSpec()).toBe(false);
+		}
+		await acq.arm();
+		expect(await acq.confirmAboveSpec()).toBe(true);
+		expect([acq.aboveSpecAsk, acq.run?.state]).toEqual([null, 'armed']);
+		await until(() => acq.log.some((e) => e.text.startsWith('confirmed by ') && e.text.includes('3 dB above the test spec')));
+		client.close();
+	});
+
+	it('runs a test spec scaled up only once it is confirmed, and one scaled down as it is', async () => {
+		const { acq, client } = await controller();
+		const levels = acq.setup.schedule.levels.map((l) => l.db);
+		acq.setup.scale = { ...acq.setup.scale, how: 'multiplier', multiplier: 2 };
+		await acq.checkSetup();
+		const twice = acq.derived!;
+		expect(twice.scale).toMatchObject({ by: 'g_rms', value: 2, db: 6.021 });
+		expect(twice.grms_g / twice.scale!.spec_grms_g).toBeCloseTo(2, 3);
+		expect(acq.specScaleDb).toBe(6.021);
+		expect(acq.fieldWarnings['profile.scale.value'][0]).toMatch(/^Scaled 2x on g RMS \(\+6\.02 dB\): /);
+		acq.setup.scale.on = 'psd';
+		await acq.checkSetup();
+		expect(acq.derived!.scale!.db).toBe(3.01);
+
+		expect(await acq.apply()).toBe(true);
+		expect(await acq.arm()).toBe(false);
+		expect(acq.aboveSpecAsk).toMatchObject({ db: 3.01 });
+		expect(acq.aboveSpecAsk!.question).toBeUndefined();
+		acq.cancelAboveSpec();
+
+		acq.setup.scale = { ...acq.setup.scale, how: 'db', db: -3 };
+		await acq.checkSetup();
+		expect(acq.derived!.scale!.message).toMatch(/^Scaled -3 dB: /);
+		expect([acq.derived!.above_spec, acq.fieldWarnings['profile.scale.value']]).toEqual([undefined, undefined]);
+		expect(await acq.apply()).toBe(true);
+		expect(acq.run!.spec_scale_db).toBe(-3);
+		// The levels and the rows stay as they were entered.
+		expect(acq.run!.levels_db).toEqual(levels);
+		expect(await acq.arm()).toBe(true);
+		client.close();
+	});
+
 	it('shows a protection trip with its facts', async () => {
 		const { acq, client } = await controller({ abortDemoAtS: 0.5 });
 		acq.setup.control.review_after_sysid = false;

@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use support::{options, serve, Client};
 
-/// The most the golden folder may hold, bytes.
-const MOST_BYTES: usize = 64 * 1024;
+/// The most the golden folder may hold, bytes. The streams hold the steps to the
+/// identification's level as they played (the folder went from about 53 KiB to about 100 KiB).
+const MOST_BYTES: usize = 112 * 1024;
 
 /// The wall time every normalized folder starts at.
 const START_UNIX: f64 = 1_794_240_000.25;

@@ -45,7 +45,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
+import { freePort, openPane, screenshots, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -121,6 +121,7 @@ const TESTS = [
 			await section(a, 'station');
 			await fill(a.locator('#ch-0-sens'), 1000);
 			await fill(a.locator('#ch-0-range'), 5);
+			await showRow(a, 'channel-role-1');
 			await fill(a.locator('#ch-1-range'), 1);
 			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
 			await tid(a, 'table-apply').click();
@@ -132,13 +133,12 @@ const TESTS = [
 			if (await tid(a, 'bp-1-psd').count()) await tid(a, 'bp-1-psd').click();
 			await fill(a.locator('#bp-1-f'), 2000);
 			await fill(a.locator('#bp-1-v'), '2e-5');
-			await fill(a.locator('#acq-fs'), 12800);
+			await a.locator('#acq-fs').selectOption('12800');
 			await a.locator('#acq-npts').selectOption('2048');
 			await fill(a.locator('#acq-navg'), 4);
 			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
-			await fill(a.locator('#lv-0-dw'), 2);
-			await fill(a.locator('#lv-1-dw'), 2);
+			for (const i of [0, 1, 2, 3]) await fill(a.locator(`#lv-${i}-dw`), 2);
 			await fill(a.locator('#lv-full'), 4);
 			await section(a, 'control');
 			if (await tid(a, 'ctl-review').isChecked()) await tid(a, 'ctl-review').uncheck({ force: true });

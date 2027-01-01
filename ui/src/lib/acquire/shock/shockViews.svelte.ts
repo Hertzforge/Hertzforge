@@ -13,14 +13,14 @@ import { overlaidViews } from '../pulse/pulseLayout';
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
-import { SHOCK_SCREEN } from './shockLayout';
+import { SHOCK_SCREEN, SHOCK_SYSID } from './shockLayout';
 import type { ShockStore } from './shockStore.svelte';
 
 export const SHOCK_TEST_TYPE = 'shock';
 
 export type ShockViewsOptions = ScreenOptions;
 
-export const SHOCK_HOOKS: ScreenHooks = pulseHooks(SHOCK_SCREEN, { method: 'shock.subscribe', topic: SHOCK_TOPICS.data });
+export const SHOCK_HOOKS: ScreenHooks = { ...pulseHooks(SHOCK_SCREEN, { method: 'shock.subscribe', topic: SHOCK_TOPICS.data }), sysid: SHOCK_SYSID };
 
 export class ShockViewsState extends PulseScreenState<ShockData, ShockSubscribeResult> {
 	/** `shock`, when given, lays the pulses picked in its pulse table over the Pulse and SRS plots. */

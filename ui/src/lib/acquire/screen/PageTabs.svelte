@@ -102,6 +102,9 @@
 	function closeMenu() {
 		menuOpen = false;
 	}
+
+	/** The cells a dragged plot lands on, by how many there are across the page and down it. */
+	const STEP_WORDS: Record<(typeof GRID_SIZES)[number], string> = { 6: 'Coarse (1/6 of the page)', 12: 'Medium (1/12 of the page)', 24: 'Fine (1/24 of the page)' };
 </script>
 
 <div class="tabs" role="toolbar" aria-label="Pages" data-testid="page-bar">
@@ -148,7 +151,7 @@
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
 				Plot
 			</button>
-			<button class="btn ghost sm" data-testid="page-arrange" disabled={plots.page.panels.length === 0} title="Tile this page's panels in equal rows and columns" onclick={() => plots.arrangeEvenly()}>
+			<button class="btn ghost sm" data-testid="page-arrange" disabled={plots.page.panels.length === 0} title="Tile this page's plots evenly, stacked in rows first. Drag a plot by its title to move it, or by its corner to resize it." onclick={() => plots.arrangeEvenly()}>
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="1.5" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="1.5" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /><rect x="7.9" y="7.9" width="4.6" height="4.6" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
 				Arrange Evenly
 			</button>
@@ -185,12 +188,16 @@
 			<MenuItem label="Rename" keys="F2" testid="page-rename" onclick={() => (closeMenu(), startRename(page.id))} />
 			<MenuItem label="Move Left" disabled={screen.pages[0]?.id === page.id} onclick={() => screen.movePage(page.id, -1)} />
 			<MenuItem label="Move Right" disabled={screen.pages[screen.pages.length - 1]?.id === page.id} onclick={() => screen.movePage(page.id, 1)} />
-			<MenuItem label="Remove Page" danger testid="page-remove" disabled={!screen.canRemovePage} reason="The last page stays." onclick={() => (closeMenu(), screen.removePage(page.id))} />
+			<MenuItem label="Remove Page" danger testid="page-remove" disabled={!screen.canRemovePage} reason={screen.pages.length > 1 ? 'This page stays.' : 'The last page stays.'} onclick={() => (closeMenu(), screen.removePage(page.id))} />
 			{#if plots}
 				<hr class="ws-sep" />
-				<div class="ws-mh">Grid</div>
+				<div class="ws-mh">Arrange Plots</div>
+				<MenuItem label="Stacked in One Column" testid="page-arrange-column" disabled={plots.page.panels.length < 2 || plots.page.panels.length > plots.page.rows} onclick={() => plots.arrangeIn('column')} />
+				<MenuItem label="Side by Side in One Row" testid="page-arrange-row" disabled={plots.page.panels.length < 2 || plots.page.panels.length > plots.page.cols} onclick={() => plots.arrangeIn('row')} />
+				<hr class="ws-sep" />
+				<div class="ws-mh">Drag and Resize Steps</div>
 				{#each GRID_SIZES as n (n)}
-					<MenuItem kind="radio" label="{n} x {n}" checked={plots.page.cols === n && plots.page.rows === n} testid="page-grid-{n}" onclick={() => plots.setGrid(n)} />
+					<MenuItem kind="radio" label={STEP_WORDS[n]} checked={plots.page.cols === n && plots.page.rows === n} testid="page-grid-{n}" onclick={() => plots.setGrid(n)} />
 				{/each}
 			{/if}
 			<hr class="ws-sep" />

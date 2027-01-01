@@ -159,6 +159,9 @@ impl IepeSettle {
         limit_s: f64,
     ) -> Self {
         let fs = if fs_hz > 0.0 { fs_hz } else { 1.0 };
+        if !channels.is_empty() {
+            crate::arming::tell(crate::arming::ArmStep::Settling);
+        }
         IepeSettle {
             watches: channels
                 .into_iter()

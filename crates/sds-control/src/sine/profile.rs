@@ -7,6 +7,7 @@
 //! module reads and writes the wire form and names the controller's findings; it
 //! repeats none of its rules.
 
+use super::scale::SpecScale;
 use crate::codec::Arrays;
 use crate::protocol::{num, MethodError};
 use crate::shock::config::Obj;
@@ -567,7 +568,13 @@ pub fn validate(params: &Map<String, Value>, arrays: &mut Arrays) -> Result<Valu
         None => None,
         Some(f) => Some(super::config::parse_feasibility(&f)?),
     };
+    let scale = SpecScale::parse(&Obj::of(v, "profile")?)?;
     let mut report = check_profile(&p, Locate::Field("profile"));
+    if let Some(s) = scale {
+        s.check(&mut report);
+    }
+    // Read as sent; drawn and judged as it runs.
+    let p = scale.map_or_else(|| p.clone(), |s| s.of(&p));
     let span = match (p.rows.first(), p.rows.last()) {
         (Some(a), Some(b)) => (a.freq_hz, b.freq_hz),
         _ => (0.0, 0.0),

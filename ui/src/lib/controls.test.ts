@@ -42,3 +42,17 @@ describe('the forms of Analysis and Acquire', () => {
 		}
 	});
 });
+
+describe('a box of several lines', () => {
+	const base = readFileSync(join(LIB, 'theme/base.css'), 'utf8');
+	it('is as tall as its rows, not one control tall', () => {
+		const one = /\ntextarea\.field \{([^}]*)\}/.exec(base)?.[1];
+		expect(one).toMatch(/height: auto;/);
+		expect(one).toMatch(/resize: vertical;/);
+	});
+	it('opens eight lines tall where rows or a record are pasted into it', () => {
+		const pasted = COMPONENTS.flatMap(({ file, text }) => [...text.matchAll(/<textarea[^>]*>/g)].map(([tag]) => ({ file, tag }))).filter(({ file, tag }) => file.startsWith('acquire') && /class="field (mono|table-text)|shaker record/i.test(tag));
+		expect(pasted.length).toBeGreaterThan(10);
+		for (const { file, tag } of pasted) expect(tag, file).toContain('rows="8"');
+	});
+});

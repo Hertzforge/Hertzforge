@@ -30,7 +30,7 @@ pub struct SineDisplay {
 /// How long to wait for the run thread to answer: its identification, a margin.
 fn wait_for(run: &SineRun) -> Duration {
     let fs = run.wire.fs_hz().max(1.0);
-    Duration::from_secs_f64(10.0 + 2.0 * run.wire.identification_s(fs))
+    Duration::from_secs_f64(30.0 + 2.0 * run.wire.identification_most_s(fs))
 }
 
 const ARM_WAIT: Duration = Duration::from_secs(120);
@@ -400,6 +400,7 @@ impl Service {
                     )),
                 }
             };
+        let above_spec_confirmed = super::above_spec_confirmed(params)?;
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -455,8 +456,16 @@ impl Service {
                 }),
                 None => None,
             };
-            run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
-                .await?;
+            run.ask(
+                |reply| Cmd::Arm {
+                    ack,
+                    above_spec_confirmed,
+                    ctx,
+                    reply,
+                },
+                ARM_WAIT,
+            )
+            .await?;
         }
         self.spawn_sine_live(run.clone());
         Ok(view::state_json(Some(&run.view())))

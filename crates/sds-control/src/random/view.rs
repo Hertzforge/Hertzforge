@@ -58,6 +58,9 @@ pub fn mode_name(m: RunMode) -> &'static str {
     }
 }
 
+/// Curves on the band's lines, each with the name it goes by.
+pub type NamedLines = Vec<(String, Vec<f64>)>;
+
 /// The run's station: kind, class and the devices it is bound to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationRef {
@@ -227,6 +230,8 @@ pub struct RunView {
     pub phase: &'static str,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The scale on the test spec, which every level is from.
+    pub spec_scale_db: Option<f64>,
     pub full_level_s: f64,
     pub station: StationRef,
     pub grid: Grid,
@@ -267,8 +272,18 @@ pub struct RunView {
     /// the trust gate released during the control loop shows the coherence it was
     /// measured at, at test level.
     pub coherence: Option<Arc<Vec<f64>>>,
+    /// The identified response to the drive on the band's lines, `|H|` in control units
+    /// per volt: the controls together, then each of several on its own.
+    pub frf: Option<Arc<NamedLines>>,
+    /// The identification's review ([`crate::review::Review`]), once it is done.
+    pub review: Option<Arc<Value>>,
     /// Each limited channel's ceiling, fixed when the run arms.
     pub limits: Arc<Vec<LimitLines>>,
+    /// Where those limits held the drive in the last loop at level, each channel averaged as the
+    /// control is.
+    pub limit_holds: Option<Arc<views::LimitHolds>>,
+    /// The inputs' recent samples and spectra, kept for the plots.
+    pub history: Option<Arc<crate::history::History>>,
     /// The time the schedule holds the present level (its dwell, or the full
     /// level time), while driving in `auto`.
     pub level_s: Option<f64>,
@@ -316,6 +331,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
         "levels_db".into(),
         Value::Array(v.levels_db.iter().map(|x| num(*x)).collect()),
     );
+    if v.spec_scale_db.is_some() {
+        m.insert("spec_scale_db".into(), opt_r(v.spec_scale_db, 3));
+    }
     m.insert("level_db".into(), opt_r(v.level_db, 2));
     m.insert("full_level_s".into(), num(v.full_level_s));
     m.insert("elapsed_s".into(), opt_r(v.elapsed_s, 2));
@@ -344,6 +362,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
             })
         }),
     );
+    if let Some(r) = &v.review {
+        m.insert("review".into(), (**r).clone());
+    }
     if let Some(r) = &v.record {
         m.insert("record".into(), r.to_json());
     }
@@ -369,6 +390,7 @@ pub fn state_key(v: Option<&RunView>) -> String {
         s["alarm"],
         s["end"],
         s["feasibility"],
+        s["review"],
         s["clock"],
         s["grid"],
         s["record"],
@@ -424,6 +446,54 @@ pub fn control_view(v: &RunView, arrays: &mut Arrays) -> Value {
         &Axis::new("PSD", Some("g²/Hz"), Scale::Log),
         control,
         Some("frequency"),
+    )
+}
+
+/// The **Control Error** view: the control against the reference on each line, in dB, and where a
+/// limit held the line, that limit's own error ([`views::control_error`]).
+pub fn control_error_view(v: &RunView, arrays: &mut Arrays) -> Value {
+    let empty = no_lines();
+    let lines = v.lines.as_deref().unwrap_or(&empty);
+    let of_reference = |y: &[f64], k: f64| -> Vec<f64> {
+        y.iter()
+            .zip(&lines.reference)
+            .map(|(y, r)| views::error_of(*y, r * k, 10.0))
+            .collect()
+    };
+    let k = 10f64.powf(v.control_psd_level_db.unwrap_or(0.0) / 10.0);
+    let describe = |channel: u32| {
+        v.channels
+            .iter()
+            .find(|c| c.index == channel)
+            .map_or_else(String::new, |c| c.description.clone())
+    };
+    views::control_error(
+        arrays,
+        views::ControlError {
+            x: frequency_axis(),
+            link: "frequency",
+            points: &lines.freqs,
+            binned: true,
+            controls: v
+                .control_psd
+                .iter()
+                .map(|c| ("Control".to_owned(), of_reference(c, k)))
+                .collect(),
+            parts: Vec::new(),
+            held: v
+                .limit_holds
+                .as_ref()
+                .map_or_else(Vec::new, |h| h.by_channel(describe)),
+            bounds: vec![(
+                String::new(),
+                views::ErrorBounds {
+                    alarm_hi: of_reference(&lines.alarm_hi, 1.0),
+                    alarm_lo: of_reference(&lines.alarm_lo, 1.0),
+                    abort_hi: of_reference(&lines.abort_hi, 1.0),
+                    abort_lo: of_reference(&lines.abort_lo, 1.0),
+                },
+            )],
+        },
     )
 }
 

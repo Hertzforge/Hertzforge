@@ -37,6 +37,7 @@ import type {
 	SineRunState,
 	SineSchedule,
 	SineStepTest,
+	SineSweepEnd,
 	SineSweepTest,
 	SineTracking,
 	SineTrackingVerdict
@@ -120,7 +121,8 @@ export interface MimoSineStepListTest {
 /** A stepped sine on a grid: Sine's step test under the kind `stepped`. */
 export type MimoSineStepGridTest = Omit<SineStepTest, 'kind'> & { kind: 'stepped' };
 
-export type MimoSineTest = SineSweepTest | SineDwellTest | MimoSineStepGridTest | MimoSineStepListTest;
+/** MIMO Sine's sweeps and dwells carry their own end; the level schedule does not set it there. */
+export type MimoSineTest = (Omit<SineSweepTest, 'end' | 'path'> & { end: SineSweepEnd }) | (Omit<SineDwellTest, 'end'> & { end: SineDwellFor }) | MimoSineStepGridTest | MimoSineStepListTest;
 
 /** Every field optional; the defaults are in PROTOCOL.md. */
 export interface MimoSineIdentification {
@@ -185,7 +187,7 @@ export interface MimoSineConfig {
 	phase_specified?: boolean;
 	test: MimoSineTest;
 	acquisition?: SineAcquisition;
-	schedule?: SineSchedule;
+	schedule?: Omit<SineSchedule, 'holds'>;
 	identification?: MimoSineIdentification;
 	control?: MimoSineControlSettings;
 	requests?: MimoSineRequests;
@@ -389,6 +391,8 @@ export interface MimoSineResonance {
 
 export interface MimoSineReview {
 	resonances: MimoSineResonance[];
+	/** Each limited channel and whether its limit will be active; absent from a service before it said so. */
+	limits?: import('./types').LimitRow[];
 	acknowledged: string | null;
 }
 
@@ -523,8 +527,8 @@ export interface MimoSineReportResult {
 
 export type MimoSineQuantity =
 	| 'control'
+	| 'control_error'
 	| 'phase'
-	| 'error'
 	| 'limit'
 	| 'drive'
 	| 'drive_phase'

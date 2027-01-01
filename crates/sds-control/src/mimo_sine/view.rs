@@ -10,7 +10,9 @@ use crate::random::view::{RecordRef, State};
 use crate::sine::config::round;
 use crate::sine::config::Grid;
 use crate::sine::view::StationRef;
-use crate::views::{self, Axis, Role, Row, Scale, Series, Status};
+use crate::views::{
+    self, Axis, ControlError, ErrorBounds, HeldBy, Role, Row, Scale, Series, Status,
+};
 use hertzforge_mimo_sine::LevelMode;
 use hertzforge_sine::SineProfile;
 use serde_json::{json, Map, Value};
@@ -90,6 +92,8 @@ pub struct Live {
     pub sweep_hz_per_s: f64,
     pub sweep_oct_per_min: f64,
     pub commanded_db: f64,
+    /// The limit channels hold the reference down or cut the drive vector.
+    pub notched: bool,
 }
 
 /// The figures the views draw: per point of the sweep grid (or of time, in a
@@ -108,6 +112,8 @@ pub struct Figures {
     pub drive: Vec<Vec<[f64; 2]>>,
     /// Per point: opposition ratio, largest share.
     pub readings: Vec<[f64; 2]>,
+    /// Per point: a limit channel held the drives down.
+    pub notched: Vec<bool>,
 }
 
 impl Figures {
@@ -138,6 +144,7 @@ impl Figures {
             limit: vec![vec![[f64::NAN; 2]; k]; p],
             drive: vec![vec![[f64::NAN; 2]; k]; m],
             readings: vec![[f64::NAN; 2]; k],
+            notched: vec![false; k],
             x,
         }
     }
@@ -162,6 +169,7 @@ impl Figures {
                 d.push([f64::NAN; 2]);
             }
             self.readings.push([f64::NAN; 2]);
+            self.notched.push(false);
             // The last span only.
             let keep_from = self.x.partition_point(|t| *t < live.t_s - TIME_SPAN_S);
             if keep_from > 0 {
@@ -176,6 +184,7 @@ impl Figures {
                     c.drain(..keep_from);
                 });
                 self.readings.drain(..keep_from);
+                self.notched.drain(..keep_from);
             }
             self.x.len() - 1
         } else {
@@ -194,6 +203,7 @@ impl Figures {
             d[k] = *v;
         }
         self.readings[k] = [live.opposition_ratio, live.largest_share];
+        self.notched[k] = live.notched;
     }
 }
 
@@ -510,41 +520,107 @@ fn amplitude_bands(v: &MsView, f: &Figures, c: usize) -> Vec<Series> {
 }
 
 /// Control `c`'s band lines on its error, dB, where its error is drawn.
-/// `suffix` follows each name (empty, or the channel where controls differ).
-pub fn error_bands(v: &MsView, f: &Figures, c: usize, suffix: &str) -> Vec<Series> {
-    error_bands_where(v, f, c, suffix, &|k| f.control[c][k][4].is_finite())
-}
-
-/// [`error_bands`] at the points `at` takes.
-pub fn error_bands_where(
-    v: &MsView,
-    f: &Figures,
-    c: usize,
-    suffix: &str,
-    at: &dyn Fn(usize) -> bool,
-) -> Vec<Series> {
+fn error_bands(v: &MsView, f: &Figures, c: usize) -> Vec<Series> {
     let bands = bands_of(v, f, c);
     BAND_LINES
         .iter()
         .map(|(name, role, i)| {
             series_of(
-                &format!("{name}{suffix}"),
+                name,
                 *role,
                 &f.x,
-                bands
-                    .iter()
-                    .enumerate()
-                    .map(|(k, b)| if at(k) { b[*i] } else { f64::NAN }),
+                bands.iter().zip(&f.control[c]).map(|(b, p)| {
+                    if p[4].is_finite() {
+                        b[*i]
+                    } else {
+                        f64::NAN
+                    }
+                }),
             )
         })
         .collect()
 }
 
-/// Whether every control's bands are the same at every point of `f`.
-pub fn bands_shared(v: &MsView, f: &Figures) -> bool {
-    let first = bands_of(v, f, 0);
-    (1..v.controls.len()).all(|c| {
-        bands_of(v, f, c).iter().zip(&first).all(|(a, b)| {
+/// The **Control Error** view of `channels`: each control's error, dB, and where the limit
+/// channels hold the drives down the one nearest its bound in every control's place, as one notch
+/// scales every drive alike.
+pub fn control_error_view(v: &MsView, f: &Figures, channels: &[u32], arrays: &mut Arrays) -> Value {
+    let (x, link) = x_axis(f);
+    let shown: Vec<usize> = (0..v.controls.len())
+        .filter(|c| channels.contains(&v.controls[*c].channel))
+        .collect();
+    // the points the run has reached
+    let reached: Vec<usize> = (0..f.x.len())
+        .filter(|k| shown.iter().any(|c| f.control[*c][*k][4].is_finite()))
+        .collect();
+    let error_db = |c: usize| reached.iter().map(|k| f.control[c][*k][4]).collect();
+    let mut held: Vec<HeldBy> = v
+        .limits
+        .iter()
+        .map(|l| HeldBy {
+            channel: Some(l.channel),
+            description: l.description.clone(),
+            error_db: vec![f64::NAN; reached.len()],
+        })
+        .collect();
+    for (at, k) in reached.iter().enumerate().filter(|(_, k)| f.notched[**k]) {
+        let nearest = f
+            .limit
+            .iter()
+            .map(|pts| views::error_of(pts[*k][0], pts[*k][1], 20.0))
+            .enumerate()
+            .filter(|(_, db)| db.is_finite())
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((l, db)) = nearest {
+            held[l].error_db[at] = db;
+        }
+    }
+    let shared = bands_shared(v, f, &shown);
+    let bounds = shown
+        .iter()
+        .take(if shared { 1 } else { usize::MAX })
+        .map(|c| {
+            let bands = bands_of(v, f, *c);
+            let of = |i: usize| reached.iter().map(|k| bands[*k][i]).collect();
+            let suffix = match shared {
+                true => String::new(),
+                false => format!(" {}", v.controls[*c].channel),
+            };
+            let bounds = ErrorBounds {
+                alarm_lo: of(0),
+                alarm_hi: of(1),
+                abort_lo: of(2),
+                abort_hi: of(3),
+            };
+            (suffix, bounds)
+        })
+        .collect();
+    views::control_error(
+        arrays,
+        ControlError {
+            x,
+            link,
+            points: &reached.iter().map(|k| f.x[*k]).collect::<Vec<_>>(),
+            binned: false,
+            controls: shown
+                .iter()
+                .map(|c| (format!("Control {}", v.controls[*c].channel), error_db(*c)))
+                .collect(),
+            parts: Vec::new(),
+            held,
+            bounds,
+        },
+    )
+}
+
+/// Whether the bands of `controls` are the same at every point of `f`.
+fn bands_shared(v: &MsView, f: &Figures, controls: &[usize]) -> bool {
+    let Some((first, rest)) = controls.split_first() else {
+        return true;
+    };
+    let first = bands_of(v, f, *first);
+    rest.iter().all(|c| {
+        bands_of(v, f, *c).iter().zip(&first).all(|(a, b)| {
             a.iter()
                 .zip(b)
                 .all(|(x, y)| x == y || (x.is_nan() && y.is_nan()))
@@ -886,7 +962,7 @@ pub fn pass_views_where(
                 series_of("Error", Role::Measured, &f.x, pts.iter().map(|p| p[4])),
                 series_of("Notch depth", Role::Limit, &f.x, pts.iter().map(|p| p[5])),
             ];
-            series.extend(error_bands(v, f, k, ""));
+            series.extend(error_bands(v, f, k));
             out.push(views::spectrum(
                 arrays,
                 title,

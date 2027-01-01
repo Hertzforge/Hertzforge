@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
-import { defaultMsSetup, fitChannels, limitRows, localErrors, msItemKey, msSectionOf, parseLevels, sameTargetForAll, setControl, toMsConfig, type MsDraft } from './msSetup';
+import { parseLevels } from '../defaultLevels.svelte';
+import { defaultMsSetup, fitChannels, limitRows, localErrors, msItemKey, msSectionOf, sameTargetForAll, setControl, toMsConfig, type MsDraft } from './msSetup';
 
 const row = (index: number, role: ChannelRow['role'], enabled = true): ChannelRow =>
 	({ index, enabled, description: '', role, physical: null, interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: 100, range_max: 10, polarity: 'positive', control_group: null, abort: {} }) as unknown as ChannelRow;

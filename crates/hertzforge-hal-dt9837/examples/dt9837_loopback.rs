@@ -33,17 +33,38 @@
 
 use hertzforge_hal::{AcquisitionConfig, Backend, InputRead};
 use hertzforge_hal_dt9837::{
-    enumerate, DriverChoice, Dt9837Backend, DtConfig, InputRange, PRODUCT,
+    enumerate, DriverChoice, Dt9837Backend, DtConfig, InputRange, Multirate, PRODUCT,
 };
 use std::f64::consts::PI;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
+/// The card as a run has it: at a rate the output cannot run at, or runs late at, played and
+/// read at a multiple of it.
+type Card = Multirate<Dt9837Backend>;
+
+/// Frames of the run's rate a filter there and one back put between the drive and the input.
+const FILTERS: usize = 24;
+
+/// How far ahead of the output the driver is written, in the run's frames.
+fn lead(b: &Card) -> usize {
+    match b.multiple() {
+        1 => b.inner().output_lead_frames(),
+        m => b.inner().output_lead_frames().div_ceil(m) + FILTERS,
+    }
+}
+
 /// Above 1.1 times the ceiling on an input the output is not doing what it was told, and the run stops.
 const TRIP: f64 = 1.1;
 /// A resting output reads under this.
 const REST_V: f64 = 0.02;
+/// Most frames in a block; at a low rate a block is 20 ms.
 const BLOCK: usize = 1024;
+fn block(rate: f64) -> usize {
+    ((rate / 50.0) as usize).clamp(16, BLOCK)
+}
+/// The part of the rate a run analyzes; no tone is played above it.
+const SPAN: f64 = 0.391;
 /// Tone phase is read over this many frames, a whole number of cycles in each.
 const PHASE_FRAMES: usize = 51_200;
 
@@ -131,7 +152,7 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
-fn open(a: &Args) -> Result<Dt9837Backend, String> {
+fn open(a: &Args) -> Result<Card, String> {
     let choice = if a.emulated {
         DriverChoice::Emulator
     } else {
@@ -160,17 +181,22 @@ fn open(a: &Args) -> Result<Dt9837Backend, String> {
         .as_mut()
         .ok_or("no output in the plan")?
         .ceiling_v = a.ceiling_v();
-    let mut b = Dt9837Backend::new(choice, cfg, AcquisitionConfig::new(a.rate, BLOCK));
+    let mut b = Multirate::built(
+        &AcquisitionConfig::new(a.rate, block(a.rate)),
+        true,
+        |acq| Dt9837Backend::new(choice, cfg, acq),
+    );
     b.open().map_err(|e| e.to_string())?;
-    if let Some(id) = b.identity() {
+    if let Some(id) = b.inner().identity() {
         println!(
-            "{} serial {:?} firmware {:?}{}  rate {:.6} Hz  output lead {} frames",
+            "{} serial {:?} firmware {:?}{}  rate {:.6} Hz, the card at {} times it  output lead {} frames",
             id.product,
             id.serial,
             id.firmware,
             if id.emulated { " (EMULATED)" } else { "" },
             b.caps().sample_rate_hz,
-            b.output_lead_frames()
+            b.multiple(),
+            lead(&b)
         );
     }
     Ok(b)
@@ -179,7 +205,7 @@ fn open(a: &Args) -> Result<Dt9837Backend, String> {
 /// One run: `drive(k)` is frame `k` of the output, `sink` takes the inputs in interleaved blocks
 /// and says when it has enough. Always ends in the backend's stop.
 fn play(
-    b: &mut Dt9837Backend,
+    b: &mut Card,
     ceiling_v: f64,
     mut drive: impl FnMut(u64) -> f64,
     mut sink: impl FnMut(&[f32], &[f64]) -> bool,
@@ -189,7 +215,12 @@ fn play(
     // The output plays silence from here: long enough to see what starting it did.
     std::thread::sleep(Duration::from_millis(100));
     b.start().map_err(|e| format!("start: {e}"))?;
-    let before = b.peak_before_start_v().first().copied().unwrap_or(0.0);
+    let before = b
+        .inner()
+        .peak_before_start_v()
+        .first()
+        .copied()
+        .unwrap_or(0.0);
     if before > trip_v {
         let _ = b.stop();
         return Err(format!(
@@ -220,7 +251,12 @@ fn play(
             Ok(InputRead::Frames(n)) if n > 0 => {
                 heard = Instant::now();
                 let got = &buf[..n * width];
-                let enough = sink(got, &b.last_readback_v());
+                // at a multiple of the rate the readback has no frame for each of these
+                let back = match b.multiple() {
+                    1 => b.inner().last_readback_v(),
+                    _ => vec![0.0; n],
+                };
+                let enough = sink(got, &back);
                 if let Some(i) = got.iter().position(|v| f64::from(v.abs()) > trip_v) {
                     break Err(format!(
                         "an input read {:.3} V at frame {}, above the {ceiling_v} V this may play",
@@ -241,7 +277,13 @@ fn play(
             Err(e) => break Err(format!("input: {e}")),
         }
     };
-    let offset = b.output_to_input_offset_frames();
+    let offset = b
+        .inner()
+        .output_to_input_offset_frames()
+        .map(|o| match b.multiple() {
+            1 => o,
+            m => (o as f64 / m as f64).round() as i64 + FILTERS as i64,
+        });
     let stopped = b.stop().map_err(|e| format!("stop: {e}"));
     for w in b.take_warnings() {
         println!("  warning: {w}");
@@ -295,7 +337,7 @@ fn save(path: &Option<String>, head: &str, rows: &[String]) -> Result<(), String
 
 fn rest(a: &Args) -> Result<(), String> {
     let mut b = open(a)?;
-    let want = b.output_lead_frames() + (0.2 * b.caps().sample_rate_hz) as usize;
+    let want = lead(&b) + (0.2 * b.caps().sample_rate_hz) as usize;
     let mut rows = Vec::new();
     let mut failed = None;
     for i in 0..a.count {
@@ -320,7 +362,7 @@ fn rest(a: &Args) -> Result<(), String> {
                 |m, (k, v)| if v.abs() > m.1.abs() { (k, *v) } else { m },
             );
         let over = x.iter().filter(|v| v.abs() > REST_V).count();
-        println!("  start {i:>3}: furthest from zero {peak:+.6} V at frame {at}, {over} frames over {REST_V} V; before the start {:.6} V", b.peak_before_start_v().first().copied().unwrap_or(0.0));
+        println!("  start {i:>3}: furthest from zero {peak:+.6} V at frame {at}, {over} frames over {REST_V} V; before the start {:.6} V", b.inner().peak_before_start_v().first().copied().unwrap_or(0.0));
         if over > 0 {
             let to = (at + 200).min(x.len());
             let from = at.saturating_sub(200);
@@ -338,15 +380,16 @@ fn rest(a: &Args) -> Result<(), String> {
 fn levels(a: &Args) -> Result<(), String> {
     let mut b = open(a)?;
     let fs = b.caps().sample_rate_hz;
-    let n = PHASE_FRAMES / 2;
+    let n = (0.5 * fs) as usize;
     let mut rows = Vec::new();
     println!("  asked Hz  asked V pk  read V pk      ratio     dB      mean V    rest rms V");
-    for hz in [20.0, 100.0, 1000.0, 5000.0] {
+    let tones = [20.0, 100.0, 1000.0, 5000.0];
+    for hz in tones.into_iter().filter(|hz| *hz < SPAN * fs) {
         // a whole number of cycles in the frames read
         let cycles = (hz / fs * n as f64).round() / n as f64;
         for v in [0.1, 0.5, 1.0] {
             let rise = 0.1 * fs;
-            let skip = (b.output_lead_frames() as f64 + fs * 0.6) as usize;
+            let skip = (lead(&b) as f64 + fs * 0.6) as usize;
             let mut x: Vec<f64> = Vec::with_capacity(skip + n + BLOCK);
             play(
                 &mut b,
@@ -404,12 +447,13 @@ fn sweep(a: &Args) -> Result<(), String> {
     if a.range == 10.0 {
         tones.extend([(1000.0, 3.0), (1000.0, 6.0)]);
     }
+    tones.retain(|(hz, _)| *hz < SPAN * fs);
     for (hz, v) in tones {
         let hold = hold_s(a, hz);
         let n = (hold * fs) as usize;
         let cycles = (hz / fs * n as f64).round() / n as f64;
         let rise = 0.1 * fs;
-        let skip = b.output_lead_frames() + (fs * 0.6) as usize;
+        let skip = lead(&b) + (fs * 0.6) as usize;
         let mut x: Vec<f64> = Vec::with_capacity((skip + n + BLOCK) * width);
         let mut told = false;
         play(
@@ -472,7 +516,7 @@ fn stair(a: &Args) -> Result<(), String> {
         from + (levels[j] - from) * part
     };
     // Level j is on the input from j * step plus the lag, which is within 0.1 s of the lead.
-    let from = |j: usize| j * step + b.output_lead_frames() + (0.3 * fs) as usize;
+    let from = |j: usize| j * step + lead(&b) + (0.3 * fs) as usize;
     let n = (hold * fs) as usize;
     let begins: Vec<usize> = (0..levels.len()).map(from).collect();
     let end = begins[levels.len() - 1] + n;
@@ -508,7 +552,7 @@ fn record(a: &Args) -> Result<(), String> {
     let path = a.csv.as_ref().ok_or("record needs --csv <file>")?;
     let mut b = open(a)?;
     let fs = b.caps().sample_rate_hz;
-    let end = (a.hold.unwrap_or(3.0) * fs) as usize + b.output_lead_frames();
+    let end = (a.hold.unwrap_or(3.0) * fs) as usize + lead(&b);
     let step = std::f64::consts::TAU * 1000.0 / fs;
     let mut x: Vec<f32> = Vec::with_capacity(end + BLOCK);
     // The latest a sample can have been taken, from when its block was in hand.
@@ -592,7 +636,7 @@ fn starts(a: &Args) -> Result<(), String> {
     let sig = burst();
     let mut b = open(a)?;
     let fs = b.caps().sample_rate_hz;
-    let want = b.output_lead_frames() + sig.len() + (0.5 * fs) as usize;
+    let want = lead(&b) + sig.len() + (0.5 * fs) as usize;
     let mut rows = Vec::new();
     let mut got = Vec::new();
     let mut odd = 0;
@@ -694,7 +738,7 @@ fn clock(a: &Args) -> Result<(), String> {
     let cycles = 1000.0 / PHASE_FRAMES as f64;
     let played = cycles * (1.0 + a.offset_ppm * 1e-6);
     let hz = cycles * fs;
-    let skip = b.output_lead_frames() + (2.0 * fs) as usize;
+    let skip = lead(&b) + (2.0 * fs) as usize;
     let blocks = ((a.minutes * 60.0 * fs / PHASE_FRAMES as f64).ceil() as usize).max(3);
     println!(
         "tone {hz:.4} Hz, 0.5 V peak, {blocks} readings{}",

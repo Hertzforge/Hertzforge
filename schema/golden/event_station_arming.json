@@ -1,0 +1,10 @@
+{
+ "type": "event",
+ "topic": "station.arming",
+ "seq": 8,
+ "data": {
+  "active": true,
+  "step": "settling",
+  "elapsed_s": 12.5
+ }
+}

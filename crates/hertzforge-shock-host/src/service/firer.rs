@@ -609,6 +609,13 @@ pub trait PulseFirer {
         None
     }
 
+    /// Every input row of the last fire, once: what [`Self::fire`] kept of the
+    /// control row, and the same record of each other input. `None` before a fire
+    /// has measured one, and on a path that hears only its control row.
+    fn take_rows(&mut self) -> Option<PulseRows> {
+        None
+    }
+
     /// Close the fire path cleanly: park the tasks, unreserve, drive off
     /// (backend stop / delegated shock_stop). Idempotent.
     fn stop(&mut self) -> Result<(), ServiceError>;
@@ -688,6 +695,8 @@ pub struct BackendPulseFirer<B: Backend> {
     /// Each input slot's range, and the last fire's first overload.
     ranges: InputRanges,
     overload: Option<InputOverload>,
+    /// The last fire's input rows, until [`PulseFirer::take_rows`] takes them.
+    last_rows: Option<PulseRows>,
     /// Quiet frames driven before and after each pulse, at the ADOPTED rate.
     /// Set by the service at arm through [`PulseFirer::set_quiet_frames`].
     quiet_frames: usize,
@@ -779,6 +788,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         Ok(BackendPulseFirer {
             ranges,
             overload: None,
+            last_rows: None,
             station,
             backend,
             table,
@@ -2125,8 +2135,15 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
         // drops it, so the caller never sees the tail.
         let control_slot = self.control_slot;
         let tail = self.restart_tail_frames();
-        let mut shot = self.shoot(drive_g, 1, tail, self.delay_frames, ctl)?;
-        Ok(Some(shot.rows.swap_remove(control_slot)))
+        self.last_rows = None;
+        let shot = self.shoot(drive_g, 1, tail, self.delay_frames, ctl)?;
+        let control = shot.rows[control_slot].clone();
+        self.last_rows = Some(shot);
+        Ok(Some(control))
+    }
+
+    fn take_rows(&mut self) -> Option<PulseRows> {
+        self.last_rows.take()
     }
 
     fn take_warnings(&mut self) -> Vec<String> {

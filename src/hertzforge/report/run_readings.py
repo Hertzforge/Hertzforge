@@ -416,6 +416,26 @@ def highpass_text(record: Any) -> str:
     return said
 
 
+def above_spec_text(record: Any) -> str:
+    """That the run's setup goes above its test spec, what that comes to, and when the run went
+    there; '' for a run that stays at or under it."""
+    found = (record.setup.get('derived') or {}).get('above_spec') or {}
+    said = str(found.get('message') or '')
+    if not said:
+        return ''
+    scale = ((record.setup.get('derived') or {}).get('scale') or {}).get('db') or 0.0
+    over = [(at, level) for at, level in level_times(record) if level > 0 or round(level + scale, 3) > 0]
+    if not over:
+        return f'{said} It ended before it went above the spec'
+    return f'{said} It went above the spec ' + ', '.join(
+        f'at {_db(round(level, 3))}' + ('' if at is None else f' from {at:.1f} s') for at, level in over)
+
+
+def spec_scale_text(record: Any) -> str:
+    """How the run's test spec was scaled and what that made of it; '' for one run as it was given."""
+    return str(((record.setup.get('derived') or {}).get('scale') or {}).get('message') or '')
+
+
 #: the mark of each state a specification may have been in, as the setup's screen has it, by how the
 #: sentence of `io.seeds.standing_of` says it after the name. A name may hold a comma or a quote.
 _STANDING_MARKS = (
@@ -450,6 +470,8 @@ FIELDS = {
     'run_verdict': verdict_text,
     'run_standing': standing_text,
     'run_highpass': highpass_text,
+    'run_above_spec': above_spec_text,
+    'run_spec_scale': spec_scale_text,
     'run_alarm_list': alarms_text,
     'run_parts': parts_text,
     'run_pulse_required': required_pulse_text,

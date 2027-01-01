@@ -17,14 +17,16 @@ pub use crate::shock::subscribe::{
 };
 use crate::shock::view::{time_axis, time_series};
 use crate::views::{self, Axis, Role, Row as ReadingRow, Scale, Series, Status};
+use hertzforge_mimo_twr::judge::{band_errors, BandError};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The quantities this service offers, in the order the result lists them.
-pub const QUANTITIES: [&str; 15] = [
+pub const QUANTITIES: [&str; 16] = [
     "reference",
     "response",
+    "control_error",
     "error",
     "envelope",
     "drive",
@@ -45,6 +47,7 @@ pub const QUANTITIES: [&str; 15] = [
 pub enum Quantity {
     Reference,
     Response,
+    ControlError,
     Error,
     Envelope,
     Drive,
@@ -82,6 +85,7 @@ impl Quantity {
         Some(match name {
             "reference" => Quantity::Reference,
             "response" => Quantity::Response,
+            "control_error" => Quantity::ControlError,
             "error" => Quantity::Error,
             "envelope" => Quantity::Envelope,
             "drive" => Quantity::Drive,
@@ -103,6 +107,7 @@ impl Quantity {
         match self {
             Quantity::Reference => "reference",
             Quantity::Response => "response",
+            Quantity::ControlError => "control_error",
             Quantity::Error => "error",
             Quantity::Envelope => "envelope",
             Quantity::Drive => "drive",
@@ -123,7 +128,7 @@ impl Quantity {
     pub fn takes(self) -> Takes {
         match self {
             Quantity::Reference | Quantity::Response | Quantity::Error => Takes::Measured,
-            Quantity::Envelope | Quantity::Scope => Takes::Control,
+            Quantity::ControlError | Quantity::Envelope | Quantity::Scope => Takes::Control,
             Quantity::Drive => Takes::Drive,
             Quantity::Limit => Takes::Limit,
             Quantity::Frf | Quantity::Coherence => Takes::Identified,
@@ -152,7 +157,8 @@ pub struct Plot {
     pub id: String,
     pub quantity: Quantity,
     /// The channel table id a per-channel plot names; `None` draws the run's
-    /// first channel of the kind the quantity takes.
+    /// first channel of the kind the quantity takes, and the control error's controls furthest
+    /// out.
     pub channel: Option<String>,
     /// Set for the quantities that take points only.
     pub points: Option<usize>,
@@ -458,6 +464,11 @@ pub struct Figures {
     pub input_slots: BTreeMap<String, usize>,
     /// The last play's measured record, while it is kept.
     pub last: Option<Arc<hertzforge_mimo_twr::PlayRecord>>,
+    /// The first frame of the section a play is judged over, and its length.
+    pub section: [usize; 2],
+    /// Each control's third-octave errors on the last play, worked out the first time they are
+    /// drawn.
+    pub last_errors: Arc<OnceLock<Vec<Vec<BandError>>>>,
 }
 
 /// What each control's envelope is drawn about, at full level, as the engine
@@ -670,6 +681,67 @@ pub fn response_view(
         ],
         arrays,
     ))
+}
+
+/// **Control Error**: each control's response over its target on the last play by third-octave band,
+/// dB, as the play's spectral error is judged: control `only`, or the ones furthest out. Its gates
+/// and limits are on the record, not by frequency, so none is drawn.
+fn control_error_view(f: &Figures, only: Option<usize>, arrays: &mut Arrays) -> Option<Value> {
+    let rec = f.last.as_deref()?;
+    let all = f.last_errors.get_or_init(|| band_errors_of(f, rec));
+    let center = |b: &BandError| (b.lo_hz * b.hi_hz).sqrt();
+    let points: Vec<f64> = all.first()?.iter().map(center).collect();
+    let errors: Vec<Vec<f64>> = (all.iter())
+        .map(|bands| {
+            (bands.iter().map(|b| b.error_db))
+                .map(|e| if e.is_finite() { e } else { f64::NAN })
+                .collect()
+        })
+        .collect();
+    let shown = match only {
+        Some(c) => vec![c],
+        None => views::furthest_out(&errors.iter().map(Vec::as_slice).collect::<Vec<_>>(), &[]),
+    };
+    Some(views::control_error(
+        arrays,
+        views::ControlError {
+            x: Axis::new("Frequency", Some("Hz"), Scale::Log),
+            link: "frequency",
+            points: &points,
+            binned: false,
+            controls: (shown.iter())
+                .filter_map(|c| {
+                    Some((
+                        format!("Control {}", f.controls.get(*c)?),
+                        errors.get(*c)?.clone(),
+                    ))
+                })
+                .collect(),
+            parts: Vec::new(),
+            held: Vec::new(),
+            bounds: Vec::new(),
+        },
+    ))
+}
+
+/// Each control's third-octave errors on `rec`, over the section it was judged on; none when a
+/// record is missing.
+fn band_errors_of(f: &Figures, rec: &hertzforge_mimo_twr::PlayRecord) -> Vec<Vec<BandError>> {
+    let n = rec.record_len;
+    let [a, len] = f.section;
+    (f.controls.iter().enumerate())
+        .map(|(c, id)| {
+            let y = slice_of(&rec.control_ids, &rec.controls, n, id)?;
+            let (r, _) = target_at(f, c, n, db(rec.rung_db))?;
+            band_errors(
+                r.get(a..a + len)?,
+                y.get(a..a + len)?,
+                rec.fs_hz,
+                (f.band_hz[0], f.band_hz[1]),
+            )
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// **Error**: control `c`'s measured record less its target.
@@ -1327,8 +1399,8 @@ pub fn plays_view(rows: &[Value]) -> Value {
 /// `reference` until the run is configured, `drive` until a play has been
 /// played, `frf`, `coherence` and `condition` until identification has ended,
 /// `prediction` until the prediction is made, `error_by_play` and `law` until
-/// a play has been judged and the law called. `response`, `error`, `envelope`
-/// and `limit` draw the last play's measured record once a play has left one
+/// a play has been judged and the law called. `response`, `control_error`, `error`,
+/// `envelope` and `limit` draw the last play's measured record once a play has left one
 /// (a play the watch or the station cut short leaves none), and `scope` the
 /// control as the station reads it while a play is in flight.
 pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<Value> {
@@ -1359,6 +1431,14 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
         },
         Quantity::Condition => one(condition_view(f, arrays)),
         Quantity::Prediction => one(prediction_view(v)),
+        Quantity::ControlError => match (&p.channel, ch) {
+            (Some(_), None) => Vec::new(),
+            (named, ch) => one(control_error_view(
+                f,
+                ch.filter(|_| named.is_some()).map(|c| c.0),
+                arrays,
+            )),
+        },
         Quantity::ErrorByPlay => one(error_by_play_view(f, ctx.rows, arrays)),
         Quantity::Law => law_views(v, ctx.rows, arrays),
         Quantity::Readings => {

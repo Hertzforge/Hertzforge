@@ -71,6 +71,7 @@
   "quantities": [
    "target",
    "response",
+   "control_error",
    "error",
    "drive",
    "envelope",

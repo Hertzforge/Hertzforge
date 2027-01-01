@@ -218,6 +218,7 @@ pub fn config_from_wire(w: SineWireProfile) -> Result<SineTestConfig, ProtocolEr
         // with their own clamp, as they always were.
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     };
 
     // The core's own validator is the authority on every numeric rule (row
@@ -383,6 +384,7 @@ mod roundtrip {
             metadata,
             law_guards,
             control_tick_s,
+            schedule,
         } = c;
         // The wire mirror has no law seam, so neither crosses; a config that
         // set one would not survive the round trip, and this says so.
@@ -390,6 +392,7 @@ mod roundtrip {
             law_guards.is_none() && control_tick_s.is_none(),
             "the daemon's wire carries no law guards and no tick in seconds"
         );
+        assert_eq!(schedule, Default::default(), "nor a schedule of its own");
         SineWireProfile {
             schema_version: PROFILE_SCHEMA,
             profile: wire_profile(profile),
@@ -752,6 +755,7 @@ mod roundtrip {
             ],
             law_guards: None,
             control_tick_s: None,
+            schedule: Default::default(),
         }
     }
 

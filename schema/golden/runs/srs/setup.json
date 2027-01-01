@@ -186,7 +186,7 @@
       "excitation": "shaped",
       "level_db": -20,
       "max_vpk": null,
-      "vpk_cap": 0.5,
+      "vpk_cap": 5,
       "nfft": 256,
       "h_floor_frac": 0.05,
       "min_mean_coherence": 0.8,
@@ -204,6 +204,7 @@
         "drive_vpk_ceiling": 5.0,
         "drive_vpk_abort": 8.0,
         "sysid_max_vpk": null,
+        "sysid_at_level": true,
         "min_mean_coherence": 0.8,
         "rate_model": {
           "cooling_floor_s": 0.05,

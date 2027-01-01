@@ -65,7 +65,7 @@ pub fn golden_config() -> Value {
         "schedule": {"mode": "auto", "levels_db": [-6, 0], "pulses": [1, 1],
                      "advance": "count"},
         "spacing": {"cooling_s": 0.05, "settling_s": 0, "compute_s": 0},
-        "identification": {"duration_s": 0.5, "nfft": 512, "band_hz": [4, 800],
+        "identification": {"drive_vrms": 0.05, "duration_s": 0.5, "nfft": 512, "band_hz": [4, 800],
                            "review": false},
         "control": {"band_hz": [4, 800]},
         "limits": {"drive_vpk_ceiling": 4, "drive_vpk_abort": 6}

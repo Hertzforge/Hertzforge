@@ -691,7 +691,8 @@ export interface MixedState {
 	/** Every part, in the parts' order; empty when unconfigured. */
 	parts: MixedPartRow[];
 	total: MixedTotal | null;
-	identification: SineIdentificationFacts | null;
+	/** Each limited channel and whether its limit will be active; absent from a service before it said so. */
+	identification: (SineIdentificationFacts & { limits?: import('./types').LimitRow[] }) | null;
 	law: { floor: MixedLawRef; tones: MixedLawRef } | null;
 	feasibility: FeasibilityVerdict | null;
 	end: MixedEnd | null;
@@ -722,10 +723,12 @@ export interface MixedLogEvent {
 
 export type MixedLiveQuantity =
 	| 'control'
+	| 'control_error'
 	| 'residual'
 	| 'drive'
 	| 'response'
 	| 'time'
+	| 'spectrogram'
 	| 'coherence'
 	| 'identification'
 	| 'amplitude'
@@ -746,6 +749,8 @@ export interface MixedSubscribePlot {
 	parts?: MixedPartSelector;
 	/** `time` only. */
 	points?: number;
+	/** `time` and `spectrogram` only: the newest seconds shown. */
+	window_s?: number;
 }
 
 export type MixedSubscribeParams = { rate_hz?: number; plots: MixedSubscribePlot[] } | { default: true };

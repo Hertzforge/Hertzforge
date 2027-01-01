@@ -82,7 +82,9 @@ def test_each_srs_shot_is_a_record_of_its_length_unit_and_source(converted, stre
     identification = [s for s in side['shots'] if s['what'] == 'identification']
     assert len(pulses) == len(_lines('results', 'pulses.jsonl')) == 2
     assert len(identification) == 1
-    assert len(side['shots']) == 3
+    steps = [s for s in side['shots'] if s['what'] == 'identification_level']
+    assert steps
+    assert len(side['shots']) == len(steps) + 3
     history = project[f'{stream} pulse']
     assert isinstance(history, TimeHistory)
     frames = pulses[0]['frames']

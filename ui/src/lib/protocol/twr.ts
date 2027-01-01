@@ -603,6 +603,7 @@ export interface TwrRecordResult {
 export type TwrQuantity =
 	| 'target'
 	| 'response'
+	| 'control_error'
 	| 'error'
 	| 'drive'
 	| 'envelope'

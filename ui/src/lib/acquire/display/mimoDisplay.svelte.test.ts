@@ -121,7 +121,7 @@ function mimoServer() {
 				}
 				const heat: HeatmapView = {
 					view: 'heatmap',
-					title: 'Control Error',
+					title: 'Error Heatmap',
 					rows: { label: 'Control', ticks: ['Control X', 'Control Y'] },
 					x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
 					x_values: new Float64Array([100, 200, 400]),

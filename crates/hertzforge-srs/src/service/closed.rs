@@ -462,6 +462,38 @@ impl SrsShockService {
         (db_scale(self.top_level_db()) / level_scale).max(1.0)
     }
 
+    /// The bands the arm-time notch cut, where a limit channel's bound and not the
+    /// target is what the control is held to: the band, the limit channel by its
+    /// place, and its predicted SRS for the last drive against the bound less the
+    /// headroom, dB, at the level `commanded_db` a pulse was fired at. A level under
+    /// full is held to its share of the bound
+    /// ([`Self::limit_reference_scale`]). Where two channels cut a band, the one
+    /// predicted further over at arm.
+    pub fn limit_holds(&self, commanded_db: f64) -> Vec<(usize, usize, f64)> {
+        let (Some(report), Some(limits)) = (&self.arm_notch_report, &self.law_limits) else {
+            return Vec::new();
+        };
+        let to_full = self.limit_reference_scale(db_scale(commanded_db));
+        let allowed = 10f64.powf(-limits.headroom_db / 20.0);
+        let mut out = Vec::new();
+        for b in 0..self.band_freqs.len() {
+            let cut = report.notched_bands.iter().filter(|n| n.band_index == b);
+            let Some(worst) = cut.max_by(|x, y| x.exceedance_db.total_cmp(&y.exceedance_db)) else {
+                continue;
+            };
+            let preds = &self.last_predicted_limit_srs;
+            let Some(c) = preds.iter().position(|(name, _)| *name == worst.channel) else {
+                continue;
+            };
+            let bound = limits.bounds[c].get(b).copied().unwrap_or(f64::INFINITY);
+            let predicted = preds[c].1.get(b).copied().unwrap_or(0.0) * to_full;
+            if bound.is_finite() && predicted > 0.0 {
+                out.push((b, c, 20.0 * (predicted / (bound * allowed)).log10()));
+            }
+        }
+        out
+    }
+
     /// The bands the limit channels hold down on purpose: every band the
     /// arm-time notch cut, and every band within the limit cap's window
     /// ([`crate::law::LIMIT_CAP_WINDOW_OCTAVES`]) of one, where the cap holds

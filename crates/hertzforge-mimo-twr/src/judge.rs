@@ -32,9 +32,23 @@ fn peak(x: &[f64]) -> f64 {
     x.iter().fold(0.0f64, |m, v| m.max(v.abs()))
 }
 
-/// The worst third-octave band's level error inside `band_hz`, dB, signed
-/// (negative: the response is under its target).
-fn spectral_error_db(target: &[f64], response: &[f64], fs_hz: f64, band_hz: (f64, f64)) -> f64 {
+/// One third-octave band's level error.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BandError {
+    pub lo_hz: f64,
+    pub hi_hz: f64,
+    /// dB, signed (negative: the response is under its target); NaN where the target has nothing.
+    pub error_db: f64,
+}
+
+/// Each third-octave band's level error inside `band_hz`, about the means; `None` when the records
+/// have no spectrum. A band with no spectral line in it is left out.
+pub fn band_errors(
+    target: &[f64],
+    response: &[f64],
+    fs_hz: f64,
+    band_hz: (f64, f64),
+) -> Option<Vec<BandError>> {
     let n = target.len().next_power_of_two();
     let pad = |x: &[f64]| {
         let mut v = centred(x);
@@ -42,10 +56,10 @@ fn spectral_error_db(target: &[f64], response: &[f64], fs_hz: f64, band_hz: (f64
         v
     };
     let (Ok(r), Ok(y)) = (rfft(&pad(target)), rfft(&pad(response))) else {
-        return f64::NAN;
+        return None;
     };
     let df = fs_hz / n as f64;
-    let mut worst = 0.0f64;
+    let mut out = Vec::new();
     let mut lo = band_hz.0.max(df);
     while lo < band_hz.1 {
         let hi = (lo * 2f64.powf(1.0 / 3.0)).min(band_hz.1);
@@ -56,18 +70,30 @@ fn spectral_error_db(target: &[f64], response: &[f64], fs_hz: f64, band_hz: (f64
         if b >= a {
             let er: f64 = r[a..=b].iter().map(|v| v.norm_sqr()).sum();
             let ey: f64 = y[a..=b].iter().map(|v| v.norm_sqr()).sum();
-            if er > 0.0 && ey > 0.0 {
-                let e = 10.0 * (ey / er).log10();
-                if e.abs() > worst.abs() {
-                    worst = e;
-                }
-            } else if er > 0.0 {
-                worst = f64::NEG_INFINITY;
-            }
+            out.push(BandError {
+                lo_hz: lo,
+                hi_hz: hi,
+                error_db: if er > 0.0 {
+                    10.0 * (ey / er).log10()
+                } else {
+                    f64::NAN
+                },
+            });
         }
         lo = hi;
     }
-    worst
+    Some(out)
+}
+
+/// The worst third-octave band's level error inside `band_hz`, dB, signed
+/// (negative: the response is under its target).
+fn spectral_error_db(target: &[f64], response: &[f64], fs_hz: f64, band_hz: (f64, f64)) -> f64 {
+    band_errors(target, response, fs_hz, band_hz).map_or(f64::NAN, |bands| {
+        bands
+            .iter()
+            .map(|b| b.error_db)
+            .fold(0.0f64, |w, e| if e.abs() > w.abs() { e } else { w })
+    })
 }
 
 /// One channel's verdict against its gate.

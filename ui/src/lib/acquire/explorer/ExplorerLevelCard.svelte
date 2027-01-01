@@ -2,14 +2,15 @@
 	/**
 	 * The Explorer run at a glance: what the tone is doing in plain words, its frequency large with
 	 * the target beside it when they differ, the frequency measured on the control channel, the
-	 * drive in volts peak against its target and the ceiling, the control channel's rms and derived
-	 * motion, the sweep, the survey's highest point, and, once the run ends, how and why. Every
+	 * drive in volts peak against its target and the ceiling, the control channel's rms and the tone's
+	 * displacement and velocity on it, the sweep, the survey's highest point, and, once the run ends, how and why. Every
 	 * number is the service's; shape and word carry each state, color only follows.
 	 */
 	import type { ExplorerLiveHead, ExplorerState } from '$lib/protocol/explorer';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock } from '../words';
 	import { endWords, EXPLORER_STOP_WORDS, EXPLORER_TRIP_WORDS, explorerLevelStatus, explorerTripFacts, hz, motionWords, sweepWords, vpk } from './explorerWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		/** The state with the live frame laid over it. */
@@ -20,7 +21,7 @@
 	}
 	let { status, live, compact = false }: Props = $props();
 
-	const st = $derived(explorerLevelStatus(status));
+	const st = $derived(withArming(explorerLevelStatus(status), status?.state));
 	const freq = $derived(status?.frequency_hz ?? null);
 	const target = $derived(status?.target_hz ?? null);
 	const drive = $derived(status?.drive_vpk ?? null);
@@ -73,7 +74,8 @@
 		<div><dt>Measured</dt><dd class="num" data-testid="explorer-measured" data-hz={live?.measured_hz ?? ''}>{live?.measured_hz === null || live?.measured_hz === undefined ? 'Not yet' : hz(live.measured_hz)}</dd></div>
 		<div><dt>Control rms</dt><dd class="num" data-testid="explorer-control-rms">{control?.rms === null || control?.rms === undefined ? '-' : `${n(control.rms)} ${control.unit}`}</dd></div>
 		{#if !compact}
-			<div><dt>Motion</dt><dd class="num" data-testid="explorer-motion">{motion ?? '-'}</dd></div>
+			<div class="wide"><dt>Displacement</dt><dd class="num" data-testid="explorer-displacement">{motion?.displacement ?? '-'}</dd></div>
+			<div><dt>Velocity</dt><dd class="num" data-testid="explorer-velocity">{motion?.velocity ?? '-'}</dd></div>
 			<div><dt>Station time</dt><dd class="num">{clock(status?.t_s)}</dd></div>
 		{/if}
 	</dl>
@@ -175,6 +177,12 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--sp-2);
 		margin: 0;
+	}
+
+	/* a line of its own: a small displacement is long, and must not wrap and move the steering */
+	.wide {
+		grid-column: 1 / -1;
+		white-space: nowrap;
 	}
 
 	.nums dt,

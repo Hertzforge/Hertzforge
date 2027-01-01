@@ -28,6 +28,7 @@ use super::view::{
     Alarm, End, Figures, IdentFacts, IdentFigures, InputCurves, LiveChannel, Rate, SineView, State,
     StationRef, IDENT_POINTS,
 };
+use crate::history::{History, Level};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::random::backend::{Interruptible, ABORT, NONE};
 use crate::random::record as rrec;
@@ -38,13 +39,14 @@ use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, 
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
+use crate::views::LimitHolds;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_sine::service::law_records::LawRecord;
 use hertzforge_sine::service::report::EventKind;
-use hertzforge_sine::service::AdjustRefusal;
+use hertzforge_sine::service::{AdjustRefusal, SysidPreview};
 use hertzforge_sine::{
-    RunMode, RunState, ServiceError, SineDisplay, SineLawFactory, SineService, SineStatus,
-    SweepRate, TripKind, TripRecord,
+    RunMode, RunState, ServiceError, SineCurves, SineDisplay, SineLawFactory, SineService,
+    SineStatus, SweepRate, TripKind, TripRecord,
 };
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -314,6 +316,8 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
+        /// A person's word that the run is to go above its test spec.
+        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -424,6 +428,8 @@ struct Keeping {
 struct Actor {
     plan: RunPlan,
     shared: Arc<RunShared>,
+    /// A person confirmed that this run goes above its test spec.
+    above_spec_confirmed: bool,
     svc: Option<SineService>,
     lock: Option<hertzforge_station::lock::LockGuard>,
     view: SineView,
@@ -447,6 +453,8 @@ struct Actor {
     /// The rung and the sweep count at its entry, for `sweeps.done`.
     rung_base: (usize, u32),
     last_publish: Option<Instant>,
+    /// Frames handed to the history.
+    history_end: u64,
     /// Wall time and station time of the first batch, for the simulator's pacing.
     pace_origin: Option<(Instant, f64)>,
     /// The last batch's samples of each enabled input, and their rate.
@@ -511,6 +519,7 @@ pub fn spawn(
         let mut a = Actor {
             plan,
             shared,
+            above_spec_confirmed: false,
             svc: None,
             lock: None,
             view: initial,
@@ -524,6 +533,7 @@ pub fn spawn(
             end_level: None,
             rung_base: (0, 0),
             last_publish: None,
+            history_end: 0,
             pace_origin: None,
             time: Vec::new(),
             time_fs_hz: 0.0,
@@ -633,8 +643,13 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm { ack, ctx, reply } => {
-                let r = self.arm_cmd(ack, ctx);
+            Cmd::Arm {
+                ack,
+                above_spec_confirmed,
+                ctx,
+                reply,
+            } => {
+                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -731,7 +746,12 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(
+        &mut self,
+        ack: Option<Signed>,
+        above_spec_confirmed: bool,
+        ctx: ArmContext,
+    ) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -743,7 +763,27 @@ impl Actor {
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
         }
+        if above_spec_confirmed {
+            self.confirm_above_spec(&ctx.by);
+        }
         self.arm(ack, ctx)
+    }
+
+    /// The operator confirmed that this run goes above the test spec: logged, and
+    /// asked for once a run.
+    fn confirm_above_spec(&mut self, by: &str) {
+        let Some(above) = self.plan.config.above_spec() else {
+            return;
+        };
+        if self.above_spec_confirmed {
+            return;
+        }
+        self.above_spec_confirmed = true;
+        self.shared.add_log_data(
+            "note",
+            format!("confirmed by {by}: {}", above.message()),
+            Some(json!({"by": by, "above_spec": above.to_json()})),
+        );
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
@@ -759,14 +799,16 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!(
-                "started; identification at {} under {} V",
+                "started; identification at {} against the test{}, at most {} V pk",
                 db(self.plan.config.ident_level_db),
-                super::profile::sig(
-                    hertzforge_sine::service::sysid_burst_reference_vpk(
-                        self.plan.config.drive_vpk_ceiling
-                    ),
-                    4
-                )
+                self.plan
+                    .config
+                    .identification_g_rms(self.plan.config.test.band())
+                    .map_or(String::new(), |g| format!(
+                        " ({} g rms)",
+                        super::profile::sig(g, 3)
+                    )),
+                super::profile::sig(self.plan.config.drive_vpk_ceiling, 4)
             ),
             Some(
                 json!({"action": "start", "level_db": self.plan.config.ident_level_db,
@@ -796,6 +838,18 @@ impl Actor {
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        if let Some(above) = self
+            .plan
+            .config
+            .above_spec()
+            .filter(|_| !self.above_spec_confirmed)
+        {
+            return Err(refuse(
+                "above_spec_unconfirmed",
+                format!("{} Confirm it to arm.", above.message()),
+            )
+            .with_detail(json!({"above_spec": above.to_json()})));
+        }
         let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.controller_config(&ctx.table);
@@ -804,7 +858,7 @@ impl Actor {
         let hardware = station.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &station.provenance.station_label,
@@ -934,6 +988,7 @@ impl Actor {
             tick_frames: frames,
             actual: true,
         };
+        self.view.tracking_set = cfg_wire.tracking_set(svc.tracking_bw());
 
         // The run's record, before any sample: refused here, the arm is refused and
         // the station released (nothing has been driven).
@@ -1082,6 +1137,13 @@ impl Actor {
         self.view.channels = live_channels(&table);
         self.view.control_unit = control_unit(&table);
         self.time_fs_hz = fs;
+        let inputs = table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && c.role != ChannelRole::Drive)
+            .map(|c| c.index)
+            .collect();
+        self.view.history = Some(History::new(fs, inputs, Level::Amplitude));
         self.table = table;
         self.svc = Some(svc);
         self.lock = lock;
@@ -1102,7 +1164,9 @@ impl Actor {
     // ---- identification and the gate --------------------------------------------------
 
     fn identify(&mut self) {
-        let sink = self.sysid_preview_sink();
+        // The view is this thread's own; the sink holds it while the identification plays.
+        let shown = Arc::new(Mutex::new((self.view.clone(), 0u64)));
+        let sink = self.sysid_preview_sink(shown.clone());
         let Some(svc) = self.svc.as_mut() else {
             self.fault("the run lost its station before identification");
             return;
@@ -1110,6 +1174,16 @@ impl Actor {
         svc.set_sysid_preview(sink);
         let r = svc.run_sysid(0);
         svc.clear_sysid_preview();
+        // What was shown stays: a run that ends here keeps its plots, and the test's history
+        // follows on from the identification's.
+        if let Ok(held) = shown.lock() {
+            let (view, end) = &*held;
+            self.view.figures = view.figures.clone();
+            self.history_end = *end;
+            if let Some(f) = view.figures.as_deref() {
+                self.time = f.time.clone();
+            }
+        }
         self.forward_log_now();
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
             self.abort_now(&self.ender());
@@ -1153,6 +1227,7 @@ impl Actor {
         self.forward_log_now();
         self.ident_facts();
         self.prerun_checks();
+        self.review_identification();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -1185,6 +1260,32 @@ impl Actor {
         }
     }
 
+    /// The identification's review: into the state, and into the log (so the record) whole.
+    fn review_identification(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let Some(frf) = svc.frf() else { return };
+        let lines = super::review::Lines {
+            freqs: &frf.freqs,
+            trusted: &frf.trusted,
+        };
+        let Some(review) = super::review::review(
+            &self.plan.config,
+            &self.table.channels,
+            &self.view.channels,
+            lines,
+            svc.identified_channels(),
+        ) else {
+            return;
+        };
+        let shown = review.to_json();
+        self.shared.add_log_data(
+            "note",
+            format!("identification review: {}", review.summary()),
+            Some(json!({"action": "identification_review", "review": shown})),
+        );
+        self.view.review = Some(Arc::new(shown));
+    }
+
     /// The pre-run checks, once the identification is done: into the state beside
     /// the arm's verdict, and into the log (so the record) whole.
     fn prerun_checks(&mut self) {
@@ -1202,6 +1303,7 @@ impl Actor {
     fn ident_facts(&mut self) {
         let Some(svc) = self.svc.as_ref() else { return };
         let st = svc.live_status();
+        self.view.tracking_set = self.plan.config.tracking_set(svc.tracking_bw());
         self.view.identification = st.identification.map(|i| IdentFacts {
             level_db: i.level_db,
             band_coherence: i.band_coherence,
@@ -1212,49 +1314,66 @@ impl Actor {
         });
     }
 
-    /// The identification as drawn: its grid inside the band (a dwell's an octave
-    /// either side, as the gate judges it), at most [`IDENT_POINTS`] points.
-    /// Publishes the identification burst's running gain and coherence while it
-    /// plays, on the identification view, so a person reads the system as it
-    /// emerges (Kevin, 2026-12-12). Each is drawn with the run's trust gate; the
+    /// Publishes the identification while it plays: every input's samples on the time
+    /// histories and the spectrograms, and the burst's running gain and coherence, so a
+    /// person reads the system as it emerges. Each is drawn with the run's trust gate; the
     /// figures the review reads are replaced by the full estimate once the burst ends.
-    fn sysid_preview_sink(&self) -> hertzforge_sine::service::SysidPreviewSink {
+    fn sysid_preview_sink(
+        &self,
+        shown: Arc<Mutex<(SineView, u64)>>,
+    ) -> hertzforge_sine::service::SysidPreviewSink {
         let shared = self.shared.clone();
-        let base = self.view.clone();
         let trust_coherence = self.plan.config.trust_coherence;
         let floor_frac = self.plan.config.trust_h_floor_frac;
-        let unit = self.view.control_unit.clone();
         let against_time = matches!(
             self.plan.config.test,
             WireTest::Dwell { .. } | WireTest::Rstd { .. }
         );
         Box::new(move |p| {
-            let peak = p.gain.iter().copied().fold(0.0f64, f64::max);
-            let floor = floor_frac * peak;
-            let mut figures = base.figures.as_deref().cloned().unwrap_or_else(|| Figures {
+            let Ok(mut held) = shown.lock() else { return };
+            let (view, end) = &mut *held;
+            let mut figures = view.figures.as_deref().cloned().unwrap_or_else(|| Figures {
                 against_time,
                 ..Figures::default()
             });
-            figures.identification = Some(IdentFigures {
-                freqs_hz: p.freqs_hz.clone(),
-                gain: p.gain.clone(),
-                coherence: p.coherence.clone(),
-                trusted: p
-                    .coherence
-                    .iter()
-                    .zip(&p.gain)
-                    .map(|(c, g)| *c >= trust_coherence && *g >= floor)
-                    .collect(),
-                floor,
-                trust_coherence,
-                unit: unit.clone(),
-            });
-            let mut view = base.clone();
+            match p {
+                SysidPreview::Samples {
+                    samples,
+                    n_ch,
+                    fs_hz,
+                } => {
+                    if let Some(h) = view.history.as_deref() {
+                        h.follow(end, samples, n_ch);
+                    }
+                    figures.time = split_inputs(&view.channels, samples, n_ch);
+                    figures.time_fs_hz = fs_hz;
+                }
+                SysidPreview::Estimate(p) => {
+                    let peak = p.gain.iter().copied().fold(0.0f64, f64::max);
+                    let floor = floor_frac * peak;
+                    figures.identification = Some(IdentFigures {
+                        freqs_hz: p.freqs_hz.clone(),
+                        gain: p.gain.clone(),
+                        coherence: p.coherence.clone(),
+                        trusted: p
+                            .coherence
+                            .iter()
+                            .zip(&p.gain)
+                            .map(|(c, g)| *c >= trust_coherence && *g >= floor)
+                            .collect(),
+                        floor,
+                        trust_coherence,
+                        unit: view.control_unit.clone(),
+                    });
+                }
+            }
             view.figures = Some(Arc::new(figures));
-            shared.publish(view);
+            shared.publish(view.clone());
         })
     }
 
+    /// The identification as drawn: its grid inside the band (a dwell's an octave
+    /// either side, as the gate judges it), at most [`IDENT_POINTS`] points.
     fn identification_figures(&self) -> Option<IdentFigures> {
         let svc = self.svc.as_ref()?;
         let frf = svc.frf()?;
@@ -1429,7 +1548,17 @@ impl Actor {
         let r = svc.run_chunk();
         LevelAsk::age(&mut self.level_asked);
         let mut last_block: Option<(Vec<f32>, usize)> = None;
-        svc.service_analysis_tapped(|blk, stride| last_block = Some((blk.to_vec(), stride)));
+        let (history, end) = (self.view.history.as_deref(), &mut self.history_end);
+        let (mut batch, mut width) = (Vec::new(), 1);
+        svc.service_analysis_tapped(|blk, stride| {
+            // a batch goes over as one block, however many ticks it holds
+            batch.extend_from_slice(blk);
+            width = stride;
+            last_block = Some((blk.to_vec(), stride));
+        });
+        if let (Some(h), false) = (history, batch.is_empty()) {
+            h.follow(end, &batch, width);
+        }
         if let Some((blk, stride)) = last_block {
             self.keep_samples(&blk, stride);
         }
@@ -1471,32 +1600,9 @@ impl Actor {
         }
     }
 
-    /// Keep the last batch's samples of each enabled input (the acquired frame's
-    /// order: the table's enabled inputs in table order).
+    /// Keep the last batch's samples of each enabled input.
     fn keep_samples(&mut self, blk: &[f32], stride: usize) {
-        let inputs: Vec<u32> = self
-            .table
-            .channels
-            .iter()
-            .filter(|c| c.enabled && c.role != ChannelRole::Drive)
-            .map(|c| c.index)
-            .collect();
-        let stride = stride.max(1);
-        self.time = inputs
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| *k < stride)
-            .map(|(k, &index)| {
-                (
-                    index,
-                    blk.iter()
-                        .skip(k)
-                        .step_by(stride)
-                        .copied()
-                        .collect::<Vec<f32>>(),
-                )
-            })
-            .collect();
+        self.time = split_inputs(&self.view.channels, blk, stride);
     }
 
     /// Sleep while the station's time runs ahead of the wall clock on the simulator.
@@ -1544,6 +1650,7 @@ impl Actor {
         self.view.frequency_hz = Some(st.freq_hz);
         self.view.direction = st.direction;
         self.view.held = st.held;
+        self.view.returning = st.returning;
         self.view.level_db = Some(st.level_db);
         self.view.rung = Some(st.rung_index);
         self.view.achieved_db = st.achieved_level_db;
@@ -1569,12 +1676,7 @@ impl Actor {
         };
         self.view.sweeps = cfg.test.is_sweep().then(|| {
             let done = st.sweeps_done.saturating_sub(self.rung_base.1);
-            let rung = if st.at_last_level {
-                cfg.full_level
-            } else {
-                cfg.per_level
-            };
-            let of = match (self.view.mode, rung) {
+            let of = match (self.view.mode, cfg.hold_at(st.rung_index)) {
                 (RunMode::Auto, hertzforge_sine::RungFor::Sweeps(n)) => Some(n),
                 _ => None,
             };
@@ -1741,6 +1843,7 @@ impl Actor {
                         limit: i.limit.as_deref().map(v),
                     })
                     .collect(),
+                held: held_of(c, at_level),
                 x,
                 ..Figures::default()
             }
@@ -2347,6 +2450,17 @@ impl Actor {
                 continue;
             }
             k.last_t = t;
+            // On a one-direction sweep's way back nothing is driven: the next
+            // point is the next sweep's first.
+            if h.settling.get(i).is_some_and(|x| *x > 1.5) {
+                if k.last_dir != 0.0 {
+                    k.pass += 1.0;
+                }
+                k.last_dir = 0.0;
+                k.last_freq = None;
+                k.last_level = None;
+                continue;
+            }
             let f = |v: &[f32]| v.get(i).map_or(f64::NAN, |x| f64::from(*x));
             let freq = f(&h.freq_hz);
             let level = f(&h.level_db);
@@ -2644,6 +2758,21 @@ pub fn live_channels(table: &ChannelTable) -> Vec<LiveChannel> {
             rms: None,
             unit: unit_name(&c.units).to_string(),
             overload: false,
+        })
+        .collect()
+}
+
+/// Each input's samples out of a block interleaved by frame, `inputs` in the acquired frame's
+/// order (the table's enabled inputs in table order).
+fn split_inputs(inputs: &[LiveChannel], blk: &[f32], stride: usize) -> Vec<(u32, Vec<f32>)> {
+    let stride = stride.max(1);
+    inputs
+        .iter()
+        .take(stride)
+        .enumerate()
+        .map(|(k, c)| {
+            let one = blk.iter().skip(k).step_by(stride).copied().collect();
+            (c.index, one)
         })
         .collect()
 }
@@ -2950,9 +3079,29 @@ fn frequency_figures(
                 limit: limit_of(i.channel_index, &at_hz),
             })
             .collect(),
+        held: held_of(c, x.len()),
         x,
         ..Figures::default()
     }
+}
+
+/// Where a limit channel held the drive down on the first `n` points of `c`, and its tracked
+/// amplitude against the limit it was held to there.
+fn held_of(c: &SineCurves, n: usize) -> LimitHolds {
+    let channel: Vec<Option<u32>> = c.held_by.iter().take(n).copied().collect();
+    let error_db = channel
+        .iter()
+        .enumerate()
+        .map(|(k, held)| {
+            let at = held.and_then(|ix| c.inputs.iter().find(|i| i.channel_index == ix));
+            let (Some(i), Some(limit)) = (at, at.and_then(|i| i.limit.as_deref())) else {
+                return f64::NAN;
+            };
+            let of = |y: &[f32]| y.get(k).map_or(f64::NAN, |y| f64::from(*y));
+            crate::views::error_of(of(&i.tracked), of(limit), 20.0)
+        })
+        .collect();
+    LimitHolds { channel, error_db }
 }
 
 /// The end message of a run the schedule completed. The planned test time is
@@ -3492,14 +3641,25 @@ mod tests {
             cola_vpk: None,
             thd: vec![0.0, 0.0, nan],
             settling: vec![0.0, 0.0, nan],
-            inputs: vec![SineInputCurves {
-                channel_index: 1,
-                is_control: true,
-                tracked: vec![0.52, 0.88, nan],
-                phase_deg: vec![0.0, 0.0, nan],
-                rms: vec![0.37, 0.62, nan],
-                limit: None,
-            }],
+            held_by: vec![None, Some(3), None],
+            inputs: vec![
+                SineInputCurves {
+                    channel_index: 1,
+                    is_control: true,
+                    tracked: vec![0.52, 0.88, nan],
+                    phase_deg: vec![0.0, 0.0, nan],
+                    rms: vec![0.37, 0.62, nan],
+                    limit: None,
+                },
+                SineInputCurves {
+                    channel_index: 3,
+                    is_control: false,
+                    tracked: vec![0.1, 2.0, nan],
+                    phase_deg: vec![0.0, 0.0, nan],
+                    rms: vec![0.1, 1.4, nan],
+                    limit: Some(vec![2.0, 1.0, nan]),
+                },
+            ],
         };
         let d = SineDisplay {
             grid_hz: vec![100.0, 200.0, 400.0],
@@ -3538,6 +3698,12 @@ mod tests {
             asked.borrow()[0],
             vec![105.0, 190.0, 400.0],
             "a limit is evaluated where each point was measured"
+        );
+        assert_eq!(f.held.channel, [None, Some(3), None]);
+        assert!((f.held.error_db[1] - 6.0206).abs() < 1e-3, "{:?}", f.held);
+        assert!(
+            f.held.error_db[0].is_nan(),
+            "under its limit, not held by it"
         );
     }
 

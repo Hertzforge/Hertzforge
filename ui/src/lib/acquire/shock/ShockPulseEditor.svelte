@@ -11,6 +11,8 @@
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SpecScale from '../SpecScale.svelte';
+	import { ON_PEAK_G } from '../pulse/pulseScale';
 	import { COMPENSATIONS, SHAPES, shockTitle } from './shockSetup';
 	import type { ShockStore } from './shockStore.svelte';
 
@@ -57,6 +59,8 @@
 				{/if}
 			</div>
 		</section>
+
+		<SpecScale acq={shock} at="pulse.scale.value" on={ON_PEAK_G} sub="Runs the pulse higher or lower. Its shape, its duration and the peak above stay as entered." />
 
 		<section class="aq-panel" aria-labelledby="sp-comp">
 			<div class="aq-head"><h2 id="sp-comp">Compensation</h2><span class="aq-sub">Shoulders before and after the pulse bring the table back to rest.</span></div>

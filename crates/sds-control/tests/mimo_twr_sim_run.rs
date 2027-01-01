@@ -1089,13 +1089,15 @@ async fn mimo_twr_a_subscribed_screen_gets_its_plots_in_place_of_the_live_frame(
                 {"id": "num", "quantity": "readings"},
                 {"id": "rows", "quantity": "plays"},
                 {"id": "resp", "quantity": "response", "channel": "1"},
+                {"id": "err", "quantity": "control_error"},
+                {"id": "err2", "quantity": "control_error", "channel": "2"},
             ]}),
         )
         .await;
     assert_eq!(sub["default"], false, "{sub}");
     assert_eq!(sub["plots"][0]["channel"], "2", "{sub}");
     assert_eq!(sub["plots"][0]["points"], 256, "{sub}");
-    assert_eq!(sub["quantities"].as_array().unwrap().len(), 15, "{sub}");
+    assert_eq!(sub["quantities"].as_array().unwrap().len(), 16, "{sub}");
     c.ok("mimo_twr.start", json!({})).await;
     wait_state(&mut c, &id, "review").await;
     // Identification has ended: a frame with its figures and the prediction,
@@ -1123,6 +1125,7 @@ async fn mimo_twr_a_subscribed_screen_gets_its_plots_in_place_of_the_live_frame(
     assert!(views_of(&plot(e, "drv")).is_empty());
     assert!(views_of(&plot(e, "conv")).is_empty());
     assert!(views_of(&plot(e, "resp")).is_empty());
+    assert!(views_of(&plot(e, "err")).is_empty());
     c.ok("mimo_twr.proceed", json!({})).await;
     let end = wait_state(&mut c, &id, "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
@@ -1144,6 +1147,38 @@ async fn mimo_twr_a_subscribed_screen_gets_its_plots_in_place_of_the_live_frame(
     assert!(!views_of(&plot(e, "law")).is_empty());
     // The last play's record draws the response.
     assert!(!views_of(&plot(e, "resp")).is_empty());
+    // The control error is the last play's by third-octave band: each control's largest is the
+    // spectral error its row was judged to, about a flat target, with no bounds to draw.
+    let drawn = |id: &str| {
+        let v = views_of(&plot(e, id))[0].clone();
+        assert_eq!(v["title"], "Control Error");
+        v["series"].as_array().unwrap().clone()
+    };
+    let names = |s: &[Value]| -> Vec<String> {
+        s.iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let all = drawn("err");
+    assert_eq!(
+        names(&all),
+        ["Control 1", "Control 2", "Control 3", "Control 4", "Target"]
+    );
+    assert_eq!(names(&drawn("err2")), ["Control 2", "Target"]);
+    let judged = rows.last().unwrap()["verdict"]["controls"]
+        .as_array()
+        .unwrap();
+    for (s, row) in all.iter().zip(judged) {
+        let y = values(&s["y"]);
+        assert!(y.len() > 10, "{s}");
+        let worst = y
+            .iter()
+            .fold(0.0f64, |w, e| if e.abs() > w.abs() { *e } else { w });
+        let said = row["spectral_error_db"].as_f64().unwrap();
+        println!("{} at worst {worst:.4} dB, its row {said}", s["name"]);
+        assert!((worst - said).abs() < 1e-3, "{worst} against {said}");
+    }
+    assert!(values(&all[4]["y"]).iter().all(|y| *y == 0.0));
     // A frame after every play, and none of the live frames once subscribed.
     let data_states: Vec<&Value> = c
         .of_topic("mimo_twr.data")

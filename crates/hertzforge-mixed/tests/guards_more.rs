@@ -195,16 +195,39 @@ fn a_limit_channel_lowers_the_random_part_and_a_starved_band_aborts_by_name() {
         resp_ceiling: ceiling,
     }];
     let mut s = build(c, table());
-    let mut limited = false;
+    let (mut limited, mut shown) = (false, Vec::new());
     for _ in 0..80 {
         if !run_for(&mut s, 0.5) {
             break;
         }
         let st = s.live_status();
         limited |= st.parts[0].limiting;
+        // the display names the channel on the lines it holds, at its limit, and on no other
+        let d = s.display();
+        for (k, (by, e)) in d.held_by.iter().zip(&d.held_error_db).enumerate() {
+            assert!(
+                by.is_none() || (*by == Some(0) && (584..=616).contains(&(k * 4))),
+                "line {k}: {by:?}"
+            );
+            assert_eq!(by.is_none(), e.is_nan(), "line {k}: {by:?}, {e} dB");
+        }
+        let on: Vec<f64> = d
+            .held_error_db
+            .iter()
+            .map(|e| f64::from(*e))
+            .filter(|e| !e.is_nan())
+            .collect();
+        if !on.is_empty() {
+            shown.push(on.iter().sum::<f64>() / on.len() as f64);
+        }
         assert!(st.floor.error_db_rms.is_none_or(|e| e.abs() < 1.0));
     }
     assert!(limited);
+    // the channel comes up to its limit as the band ramps in and its average fills
+    assert!(
+        shown.len() > 1 && shown[shown.len() - 1] > shown[0] && shown.iter().all(|e| *e < 1.0),
+        "the limit channel coming up to its limit: {shown:?}"
+    );
     let t = s.trip().expect("tripped");
     assert!(matches!(t.kind, MixedTripKind::BandAbort { .. }), "{t:?}");
     assert_eq!(t.part.as_deref(), Some("b1"));

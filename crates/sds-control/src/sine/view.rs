@@ -6,7 +6,7 @@
 use super::config::{direction_name, mode_name, Grid, LawRef, WireSine};
 use crate::codec::Arrays;
 use crate::protocol::{num, opt_num};
-use crate::views::{self, Axis, Role, Row, Scale, Series, Status};
+use crate::views::{self, Axis, LimitHolds, Role, Row, Scale, Series, Status};
 use hertzforge_sine::{RunMode, SweepDirection};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -108,6 +108,8 @@ pub enum Rate {
 /// Everything the state and the live frame say, as the run last published it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SineView {
+    /// The inputs' recent samples and spectra, kept for the plots.
+    pub history: Option<Arc<crate::history::History>>,
     pub run_id: String,
     pub title: String,
     pub state: State,
@@ -118,6 +120,10 @@ pub struct SineView {
     pub test: &'static str,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The scale on the test spec, dB; `None` where it is run as sent.
+    pub spec_scale_db: Option<f64>,
+    /// The tracking filter, where it set itself wider than the setup's.
+    pub tracking_set: Option<hertzforge_sine::BandwidthMode>,
     /// The scheduled level.
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
@@ -125,6 +131,8 @@ pub struct SineView {
     pub direction: Option<SweepDirection>,
     /// One-way sweeps done at this level, and of how many (`auto` with a count).
     pub sweeps: Option<(u32, Option<u32>)>,
+    /// A one-direction sweep on its way back to its start, nothing driven.
+    pub returning: bool,
     pub held: bool,
     pub elapsed_s: Option<f64>,
     pub at_level_s: Option<f64>,
@@ -136,6 +144,8 @@ pub struct SineView {
     pub feasibility: Option<(&'static str, String)>,
     /// The pre-run checks, once the identification is done.
     pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
+    /// The identification's review ([`crate::review::Review`]), once it is done.
+    pub review: Option<Arc<Value>>,
     pub end: Option<End>,
     // ---- the live frame's own numbers ----
     pub t_s: Option<f64>,
@@ -201,6 +211,8 @@ pub struct Figures {
     /// The control channel's THD, a fraction.
     pub thd: Vec<f64>,
     pub inputs: Vec<InputCurves>,
+    /// Where a limit channel held the drive down.
+    pub held: LimitHolds,
     /// The last batch's samples of every enabled input, in table order, and their
     /// rate.
     pub time: Vec<(u32, Vec<f32>)>,
@@ -313,6 +325,20 @@ pub fn state_json(v: Option<&SineView>) -> Value {
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
+    if let Value::Object(o) = &mut m {
+        if let Some(r) = &v.review {
+            o.insert("review".into(), (**r).clone());
+        }
+        if let Some(db) = v.spec_scale_db {
+            o.insert("spec_scale_db".into(), num(round(db, 3)));
+        }
+        if let Some(bw) = v.tracking_set {
+            o.insert("tracking_set".into(), super::config::tracking_json(bw));
+        }
+        if v.returning {
+            o.insert("returning".into(), Value::from(true));
+        }
+    }
     m
 }
 
@@ -321,18 +347,20 @@ pub fn state_key(v: Option<&SineView>) -> String {
     match v {
         None => "unconfigured".into(),
         Some(v) => format!(
-            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}",
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|{}",
             v.run_id,
             v.state.name(),
             v.phase,
             mode_name(v.mode),
             v.level_db.map(|x| round(x, 2)),
             v.held,
+            v.returning,
             v.alarm,
             v.notch,
             v.end.is_some(),
             v.rung,
             v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
+            v.review.is_some(),
         ),
     }
 }
@@ -464,12 +492,21 @@ fn link(f: &Figures) -> &'static str {
 /// `view` opened on the whole of the test's band, so a curve still growing in the first sweep is
 /// never drawn past the end of an axis set when it was short.
 fn on_band(f: &Figures, mut view: Value) -> Value {
-    if let (false, Some(a), Some(b)) = (f.against_time, f.x.first(), f.x.last()) {
-        if b > a {
-            view["x_home"] = json!([num(*a), num(*b)]);
-        }
+    if let Some((a, b)) = band(f) {
+        view["x_home"] = json!([num(a), num(b)]);
     }
     view
+}
+
+/// The test's band, where the figures are drawn against frequency: before there are any, the
+/// identification's.
+pub fn band(f: &Figures) -> Option<(f64, f64)> {
+    let x = match &f.identification {
+        Some(i) if f.x.is_empty() => &i.freqs_hz,
+        _ => &f.x,
+    };
+    let (a, b) = (*x.first()?, *x.last()?);
+    (!f.against_time && b > a).then_some((a, b))
 }
 
 /// The (x, y) pairs of `y` where the run has been and `y` is a number.
@@ -512,6 +549,55 @@ pub fn control_view(f: &Figures, unit: &str, arrays: &mut Arrays) -> Value {
         &Axis::new("Amplitude", Some(unit), Scale::Log),
         s,
         Some(link(f)),
+    )
+}
+
+/// **Control Error**: the composite against the profile in dB where the run has been, and where a
+/// limit channel held the drive down, that channel against its limit ([`views::control_error`]).
+pub fn control_error_view(f: &Figures, channels: &[LiveChannel], arrays: &mut Arrays) -> Value {
+    let of_profile = |y: &[f64]| -> Vec<f64> {
+        y.iter()
+            .zip(&f.reference)
+            .map(|(y, r)| views::error_of(*y, *r, 20.0))
+            .collect()
+    };
+    let error: Vec<f64> = of_profile(&f.measured)
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| match f.visited.get(i) {
+            Some(false) => f64::NAN,
+            _ => e,
+        })
+        .collect();
+    let describe = |index: u32| {
+        channels
+            .iter()
+            .find(|c| c.index == index)
+            .map_or_else(String::new, |c| c.description.clone())
+    };
+    on_band(
+        f,
+        views::control_error(
+            arrays,
+            views::ControlError {
+                x: x_axis(f),
+                link: link(f),
+                points: &f.x,
+                binned: false,
+                controls: vec![("Control".into(), error)],
+                parts: Vec::new(),
+                held: f.held.by_channel(describe),
+                bounds: vec![(
+                    String::new(),
+                    views::ErrorBounds {
+                        alarm_hi: of_profile(&f.alarm_hi),
+                        alarm_lo: of_profile(&f.alarm_lo),
+                        abort_hi: of_profile(&f.abort_hi),
+                        abort_lo: of_profile(&f.abort_lo),
+                    },
+                )],
+            },
+        ),
     )
 }
 
@@ -857,6 +943,7 @@ pub fn configured_view(
     law: Option<LawState>,
 ) -> SineView {
     SineView {
+        history: None,
         run_id: run_id.to_owned(),
         title: w.title.clone(),
         state: State::Configured,
@@ -867,11 +954,14 @@ pub fn configured_view(
         test: w.test.kind(),
         mode: w.mode,
         levels_db: w.levels_db.clone(),
+        spec_scale_db: w.applied_scale().map(|s| s.db),
+        tracking_set: None,
         level_db: None,
         rung: None,
         frequency_hz: None,
         direction: None,
         sweeps: None,
+        returning: false,
         held: false,
         elapsed_s: None,
         at_level_s: None,
@@ -882,6 +972,7 @@ pub fn configured_view(
         law,
         feasibility: None,
         checks: None,
+        review: None,
         end: None,
         t_s: None,
         rate: Rate::OctPerMin(0.0),

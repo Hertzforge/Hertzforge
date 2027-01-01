@@ -1510,7 +1510,7 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
     schema.assert_valid(&sub, Some("randomSubscribeResult"));
     assert_eq!(sub["default"], false);
     assert_eq!(sub["plots"][0]["channels"], json!([3, 99]));
-    assert_eq!(sub["quantities"].as_array().unwrap().len(), 6);
+    assert_eq!(sub["quantities"].as_array().unwrap().len(), 9);
     // Refusals name the field; a refused call leaves the subscription in place.
     let e = o
         .refused(
@@ -1546,7 +1546,9 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
             json!({"plots": [
                 {"id": "c-ctl", "quantity": "control"},
                 {"id": "c-lim", "quantity": "response", "channels": "limited"},
-                {"id": "c-coh", "quantity": "coherence"}
+                {"id": "c-coh", "quantity": "coherence"},
+                {"id": "c-gram", "quantity": "spectrogram", "channels": "control", "window_s": 10},
+                {"id": "c-time", "quantity": "time", "channels": "control", "window_s": 1.5}
             ]}),
         )
         .await;
@@ -1578,7 +1580,7 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
     for e in &frames {
         schema.assert_valid(&e.msg, None);
         schema.assert_valid(e.data(), Some("randomData"));
-        assert_eq!(plot_ids(e), ["c-ctl", "c-lim", "c-coh"]);
+        assert_eq!(plot_ids(e), ["c-ctl", "c-lim", "c-coh", "c-gram", "c-time"]);
         let plots = e.data()["plots"].as_array().unwrap();
         assert_eq!(plots[0]["views"][0]["title"], "Control");
         assert_eq!(plots[1]["channels"], json!([3]), "the limited row only");
@@ -1613,6 +1615,25 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
     }
     assert!(limited >= 2, "{limited} frames carried the limit");
     assert!(coherent >= 2, "{coherent} frames carried the coherence");
+    // The spectrogram's newest rows hold the mean square the control plot shows, and the time
+    // plot the seconds asked for.
+    let e = frames.last().unwrap();
+    let gram = support::Gram::of(e, "c-gram");
+    assert_eq!(gram.view["value"]["label"], "PSD");
+    let newest = gram.times.len() - 4..gram.times.len();
+    let ms = newest
+        .map(|r| gram.mean_square(r, 100.0, 1000.0))
+        .sum::<f64>()
+        / 4.0;
+    let rms = e.data()["control_rms_g"].as_f64().unwrap();
+    assert!(
+        (ms.sqrt() / rms - 1.0).abs() < 0.25,
+        "{} g rms in the spectrogram, {rms} in the control",
+        ms.sqrt()
+    );
+    let (t, _) = support::first_series(e, "c-time");
+    let long = t.last().unwrap() - t[0];
+    assert!((1.45..=1.5).contains(&long), "{long} s of time");
 
     // The observer: its own plot, its channel 3 only (99 is not in the run).
     assert!(o.of_topic("random.live").is_empty());
@@ -1830,4 +1851,227 @@ async fn a_member_the_call_does_not_take_is_refused_not_ignored() {
     }
     // The members a call does take still go through.
     c.ok("random.log", json!({"since": 0})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_level_above_the_test_spec_warns_and_is_confirmed_once_before_it_arms() {
+    let schema = Schema::load();
+    let svc = Service::with_options(options(
+        no_driver(),
+        2.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+
+    // At the spec: nothing to confirm.
+    let at_spec = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    let r = configured(&mut c, at_spec).await;
+    assert!(r["derived"].get("above_spec").is_none(), "{r}");
+
+    // A minus sign left out: the warning is on that level, with what it comes to.
+    let config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 3}]), 60.0);
+    let r = c
+        .ok("random.configure", json!({ "config": config.clone() }))
+        .await;
+    schema.assert_valid(&r, Some("randomConfigureResult"));
+    let above = r["derived"]["above_spec"].clone();
+    let spec = r["derived"]["grms_g"].as_f64().unwrap();
+    let grms = above["grms_g"].as_f64().unwrap();
+    assert_eq!(above["db"], 3, "{r}");
+    assert_eq!(above["spec_grms_g"], r["derived"]["grms_g"]);
+    assert!(
+        (grms / spec - 10f64.powf(0.15)).abs() < 2e-3,
+        "{grms} of {spec}"
+    );
+    let w = r["warnings"].as_array().unwrap();
+    let w: Vec<_> = w
+        .iter()
+        .filter(|w| w["reason"] == "level_above_spec")
+        .collect();
+    assert_eq!(w.len(), 1, "{r}");
+    assert_eq!(w[0]["field"], "schedule.levels.1.db");
+    let said = w[0]["message"].as_str().unwrap();
+    assert!(said.contains(&format!("{grms} g RMS")), "{said}");
+    assert!(said.ends_with("Did you mean -3 dB?"), "{said}");
+
+    // Neither arm nor start goes on until it is confirmed, and nothing changes state.
+    for method in ["random.arm", "random.start"] {
+        let e = c.refused(method, json!({})).await;
+        assert_eq!(e["reason"], "above_spec_unconfirmed", "{method}: {e}");
+        assert_eq!(e["detail"]["above_spec"], above);
+    }
+    assert_eq!(c.ok("random.state", json!({})).await["state"], "configured");
+    let e = c
+        .refused("random.arm", json!({"above_spec_confirmed": "yes"}))
+        .await;
+    assert_eq!(e["detail"]["param"], "above_spec_confirmed", "{e}");
+    let e = c
+        .refused("random.arm", json!({"above_spec_confirmed": false}))
+        .await;
+    assert_eq!(e["reason"], "above_spec_unconfirmed", "{e}");
+
+    let s = c
+        .ok("random.arm", json!({"above_spec_confirmed": true}))
+        .await;
+    assert_eq!(s["state"], "armed", "{s}");
+    let log = c.ok("random.log", json!({})).await;
+    let said: Vec<_> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .filter(|t| t.starts_with("confirmed by "))
+        .collect();
+    assert_eq!(said.len(), 1, "{log}");
+    assert!(said[0].contains(&format!("{grms} g RMS")), "{log}");
+
+    // A new run of the same setup asks again.
+    c.ok("random.reset", json!({})).await;
+    let e = c.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "above_spec_unconfirmed", "{e}");
+}
+
+/// A test spec scaled up runs the scaled profile, keeps the original, and says which it is in
+/// the setup, the run state and the run's folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scaled_test_spec_is_what_runs_and_the_original_is_kept() {
+    let schema = Schema::load();
+    let svc = Service::with_options(options(
+        no_driver(),
+        2.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let plain = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    let r = configured(&mut c, plain.clone()).await;
+    assert!(r["state"].get("spec_scale_db").is_none(), "{r}");
+    let spec = r["derived"]["grms_g"].as_f64().unwrap();
+
+    let mut config = plain.clone();
+    config["profile"]["scale"] = json!({"by": "g_rms", "value": 2});
+    let r = c
+        .ok("random.configure", json!({ "config": config.clone() }))
+        .await;
+    schema.assert_valid(&r, Some("randomConfigureResult"));
+    let d = &r["derived"];
+    assert!(
+        (d["grms_g"].as_f64().unwrap() / spec - 2.0).abs() < 2e-3,
+        "{r}"
+    );
+    assert_eq!(d["scale"]["spec_grms_g"], spec, "{r}");
+    assert_eq!(d["above_spec"]["db"], 6.021, "{r}");
+    assert_eq!(r["state"]["spec_scale_db"], 6.021, "{r}");
+    let held = c.ok("random.config", json!({})).await;
+    assert_eq!(
+        held["config"], config,
+        "the original and its scale are kept"
+    );
+
+    let e = c.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "above_spec_unconfirmed", "{e}");
+    let s = c
+        .ok("random.arm", json!({"above_spec_confirmed": true}))
+        .await;
+    assert_eq!(s["state"], "armed", "{s}");
+}
+
+/// A limit that holds the drive down: the control plot shows the control under its reference,
+/// and the control error plot shows the limited channel at its limit in the control's place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_control_error_follows_an_active_limit() {
+    let schema = Schema::load();
+    let svc = Service::with_options(options(
+        no_driver(),
+        2.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    let mut c = Client::connect(serve(svc).await).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let t = c.ok("channels.get", json!({})).await;
+    let mut rows = t["channels"].as_array().unwrap().clone();
+    rows.push(row(3, "monitor", "g", Value::Null));
+    c.ok(
+        "channels.set",
+        json!({"revision": t["revision"], "channels": rows}),
+    )
+    .await;
+    let mut config = sim_config("auto", json!([{"db": 0}]), 12.0);
+    config["limits"] = json!([{"channel": 3, "kind": "response",
+        "rows": [{"freq_hz": 300, "ceiling": 1e-3}, {"freq_hz": 500, "ceiling": 1e-3}]}]);
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok(
+        "random.subscribe",
+        json!({"plots": [{"id": "ctl", "quantity": "control"},
+                         {"id": "err", "quantity": "control_error"}]}),
+    )
+    .await;
+    c.ok("random.start", json!({})).await;
+    c.wait_for("the final data", LONG, |e| {
+        e.topic() == "random.data" && e.data()["state"] == "finished"
+    })
+    .await;
+    let frames = c.of_topic("random.data");
+    let e = frames.last().unwrap();
+    schema.assert_valid(e.data(), Some("randomData"));
+    let dec = e.decoded.as_ref().unwrap();
+    let view = |i: usize| &e.data()["plots"][i]["views"][0];
+    let curve = |i: usize, name: &str| -> (Vec<f64>, Vec<f64>) {
+        let s = view(i)["series"].as_array().unwrap();
+        let s = s
+            .iter()
+            .find(|s| s["name"].as_str().unwrap().starts_with(name))
+            .unwrap_or_else(|| panic!("no {name} in {s:?}"));
+        let of = |k: &str| dec.array(&s[k]).unwrap().to_f64();
+        (of("x"), of("y"))
+    };
+    let (f, held) = curve(1, "Active limit: Channel 3");
+    let (_, control) = curve(1, "Control");
+    let (_, psd) = curve(0, "Control");
+    let (_, reference) = curve(0, "Reference");
+    // clear of the limit's ends, where a full-level neighbor leaks into the held line
+    let inside = |f: f64| (330.0..=470.0).contains(&f);
+    let on: Vec<f64> = (0..f.len())
+        .filter(|k| inside(f[*k]) && !held[*k].is_nan())
+        .map(|k| held[k])
+        .collect();
+    let lines = f.iter().filter(|f| inside(**f)).count();
+    assert!(
+        on.len() * 10 >= lines * 9,
+        "{} of {lines} lines held",
+        on.len()
+    );
+    let mean = on.iter().sum::<f64>() / on.len() as f64;
+    assert!(
+        mean.abs() < 1.5,
+        "the limited channel {mean} dB from its limit"
+    );
+    for k in 0..f.len() {
+        assert!(
+            held[k].is_nan() || control[k].is_nan(),
+            "one curve a line, {} Hz",
+            f[k]
+        );
+        if inside(f[k]) && !held[k].is_nan() {
+            assert!(
+                psd[k] < 0.7 * reference[k],
+                "the control plot shows it under"
+            );
+        }
+        if !(290.0..=510.0).contains(&f[k]) {
+            assert!(held[k].is_nan() && control[k].abs() < 6.0, "{} Hz", f[k]);
+        }
+    }
+    let labels: Vec<&str> = view(1)["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["label"].as_str())
+        .collect();
+    assert!(labels.contains(&"Ch 3 Limit Active"), "{labels:?}");
 }

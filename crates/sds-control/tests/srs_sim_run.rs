@@ -77,6 +77,104 @@ fn config(mode: &str) -> Value {
     })
 }
 
+/// A limit channel under what the target asks of it: the control error plot shows that channel's
+/// prediction at its limit in the control's place on the bands its notch cut, at every level of the
+/// ladder, and the SRS plot shows the control under the target there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_control_error_follows_an_active_limit_channel() {
+    let schema = support::schema::Schema::load();
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let t = c.ok("channels.get", json!({})).await;
+    let mut rows = t["channels"].as_array().unwrap().clone();
+    rows.push(row(3, "monitor"));
+    c.ok(
+        "channels.set",
+        json!({"revision": t["revision"], "channels": rows}),
+    )
+    .await;
+    c.ok(
+        "srs.subscribe",
+        json!({"rate_hz": 10, "plots": [{"id": "err", "quantity": "control_error"},
+                                        {"id": "srs", "quantity": "srs"}]}),
+    )
+    .await;
+    let mut cfg = config("auto");
+    // bounded 2 dB under the target from 400 to 1000 Hz, open elsewhere; the alarm band is wide
+    // enough that the bands beside it pass
+    let bands: Vec<f64> = (0..14)
+        .map(|k| 100.0 * 2f64.powf(f64::from(k) / 3.0))
+        .collect();
+    let bounds: Vec<Value> = bands
+        .iter()
+        .map(|f| {
+            if (390.0..1010.0).contains(f) {
+                json!(1.6)
+            } else {
+                Value::Null
+            }
+        })
+        .collect();
+    cfg["limit_channels"] = json!({"headroom_db": 0, "channels": [
+        {"channel": 3, "bound": {"kind": "per_band", "bounds_g": bounds}, "frf": null}]});
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    let data = c.of_topic("srs.data");
+    let mut drawn = 0;
+    for e in &data {
+        let Some(view) = e.data()["plots"][0]["views"].get(0) else {
+            continue;
+        };
+        schema.assert_valid(e.data(), Some("srsData"));
+        let dec = e.decoded.as_ref().unwrap();
+        let curve = |plot: usize, name: &str| -> Vec<f64> {
+            let v = &e.data()["plots"][plot]["views"][0];
+            let all = v["series"].as_array().unwrap();
+            let s = all
+                .iter()
+                .find(|s| s["name"].as_str().unwrap().starts_with(name));
+            let s = s.unwrap_or_else(|| panic!("no {name}: {all:?}"));
+            dec.array(&s["y"]).unwrap().to_f64()
+        };
+        let held = curve(0, "Active limit: Channel 3, monitor");
+        let control = curve(0, "Control");
+        let (measured, target) = (curve(1, "Measured"), curve(1, "Target"));
+        let (mut low, mut nearest) = (false, f64::NEG_INFINITY);
+        for k in 0..held.len() {
+            assert!(
+                held[k].is_nan() != control[k].is_nan(),
+                "band {k}: one curve a band"
+            );
+            if !held[k].is_nan() {
+                assert!(
+                    (390.0..1010.0).contains(&bands[k]),
+                    "band {k} is clear of the limit"
+                );
+                nearest = nearest.max(held[k]);
+                low |= measured[k] < target[k];
+            }
+        }
+        // the channel comes up to its limit on the worst of them and is over it on none
+        assert!(nearest.abs() < 0.5, "at its limit: {held:?}");
+        assert!(
+            low,
+            "the SRS plot shows the control under the target: {measured:?}"
+        );
+        let labels: Vec<&str> = view["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["label"].as_str())
+            .collect();
+        assert!(labels.contains(&"Ch 3 Limit Active"), "{labels:?}");
+        drawn += 1;
+    }
+    assert!(drawn > 0);
+}
+
 async fn run_id(c: &mut Client, cfg: Value) -> Value {
     c.ok("srs.configure", json!({"config": cfg})).await["state"]["run_id"].clone()
 }
@@ -187,12 +285,14 @@ async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
 
 /// A service built as the program builds it (a data root and no records root)
 /// records every run in its run folder under its data root, at the station's
-/// rate, a shot for the identification and one for every pulse. (Before the run
+/// rate, a shot for each step to the identification's level, one for the identification and one for every pulse. (Before the run
 /// record, this was the module's own capture, switched on in the setup.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
     let mut o = real(Duration::from_secs(30));
     o.capture_root = None;
+    // With no clock the identification's steps come faster than the disk.
+    o.record.stream_buffer_s = 120.0;
     let root = o.data_root.clone();
     let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
@@ -223,8 +323,12 @@ async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
     .unwrap();
     assert_eq!(side["fs_hz"], 20480.0, "{side}");
     let shots = side["shots"].as_array().unwrap();
-    assert_eq!(shots.len(), n + 1, "{side}");
-    assert_eq!(shots[0]["what"], "identification");
+    let steps = shots
+        .iter()
+        .take_while(|s| s["what"] == "identification_level")
+        .count();
+    assert_eq!(shots.len(), steps + n + 1, "{side}");
+    assert_eq!(shots[steps]["what"], "identification");
     let frames = side["frames"].as_u64().unwrap();
     let width = side["channels"].as_array().unwrap().len() as u64;
     let bytes = std::fs::metadata(folder.join("streams/inputs/telemetry.f32"))
@@ -233,6 +337,307 @@ async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
     assert_eq!(bytes, frames * width * 4);
     assert!(folder.join("law/law.json").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The identification's level is of the control's response: whatever the article's gain, its
+/// peak comes out the asked number of dB under the full-level synthesis.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identification_brings_the_control_to_its_level() {
+    for level_db in [-20.0, -12.0] {
+        let mut o = real(Duration::from_secs(30));
+        o.record.stream_buffer_s = 120.0;
+        let addr = serve(Service::with_options(o)).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut cfg = config("auto");
+        cfg["identification"]["level_db"] = json!(level_db);
+        let id = run_id(&mut c, cfg).await;
+        c.ok("srs.start", json!({})).await;
+        let end = wait_end(&mut c, &id).await;
+        let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+        let t0 = Instant::now();
+        while !folder.join("end.json").is_file() {
+            assert!(t0.elapsed() < LONG, "the record did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+        let setup: Value = serde_json::from_slice(&read("setup.json")).unwrap();
+        let full = setup["resolved"]["synthesis"]["pulse"]["peak_g"]
+            .as_f64()
+            .unwrap();
+        let side: Value = serde_json::from_slice(&read("streams/inputs/stream.json")).unwrap();
+        let shot = side["shots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["what"] == "identification")
+            .unwrap();
+        let (at, n) = (
+            shot["first_frame"].as_u64().unwrap() as usize,
+            shot["frames"].as_u64().unwrap() as usize,
+        );
+        let peak = read("streams/inputs/telemetry.f32")
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .skip(at)
+            .take(n)
+            .map(|b| f32::from_le_bytes(*b).abs())
+            .fold(0.0, f32::max);
+        let off = 20.0 * (f64::from(peak) / full).log10() - level_db;
+        assert!(off.abs() < 2.0, "{level_db} dB: {off:.2} dB off it");
+    }
+}
+
+/// Out of reach of the drive ceiling nothing is identified, and the run says why; the
+/// operator's own cap under what the level needs identifies at the cap and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_identification_short_of_its_level_says_so() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["limits"] = json!({"drive_vpk_ceiling": 0.02, "drive_vpk_abort": 0.03});
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "held", "{end}");
+    let said = end["end"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("At the drive ceiling") || said.contains("at the drive ceiling"),
+        "{said}"
+    );
+
+    let mut cfg = config("auto");
+    cfg["identification"]["max_vpk"] = json!(0.02);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let played = end["identification"]["drive_vpk"].as_f64().unwrap();
+    assert!((played - 0.02).abs() < 1e-9, "{end}");
+    let log = record_log(&end).await;
+    assert!(
+        log.iter().any(|e| e["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("held at its 0.0200 V pk cap"))),
+        "{log:?}"
+    );
+}
+
+/// The identification is drawn while it plays, with either burst: the gain and the
+/// coherence are estimated from what has been heard so far, as the identification itself
+/// estimates them, and the inputs' own samples are shown as they come.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identification_is_drawn_while_it_plays() {
+    for excitation in ["shaped", "standard_pulse"] {
+        let schema = Schema::load();
+        let mut o = real(Duration::from_secs(30));
+        o.sim_speed = 1.0;
+        let addr = serve(Service::with_options(o)).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let plots = json!({"rate_hz": 10, "plots": [
+            {"id": "f", "quantity": "frf"}, {"id": "c", "quantity": "coherence"},
+            {"id": "t", "quantity": "time", "channels": "control", "window_s": 2},
+            {"id": "s", "quantity": "spectrogram"}]});
+        schema.assert_valid(&plots, Some("srsSubscribeParams"));
+        let r = c.ok("srs.subscribe", plots).await;
+        schema.assert_valid(&r, Some("srsSubscribeResult"));
+        assert_eq!(r["plots"][2]["window_s"], 2);
+        let mut cfg = config("auto");
+        cfg["identification"]["excitation"] = json!(excitation);
+        cfg["identification"]["review"] = json!(true);
+        cfg["identification"]["nfft"] = json!(8192);
+        let id = run_id(&mut c, cfg).await;
+        c.ok("srs.start", json!({})).await;
+        let drawn = |e: &support::Event, id: &str| {
+            let plots = e.data()["plots"].as_array().unwrap();
+            let plot = plots.iter().find(|p| p["id"] == id).unwrap();
+            let some = plot["views"][0]["series"]
+                .as_array()
+                .is_some_and(|s| !s.is_empty());
+            if some {
+                support::first_series(e, id).1
+            } else {
+                Vec::new()
+            }
+        };
+        let i = c
+            .wait_for("the gain before the end", LONG, |e| {
+                e.topic() == "srs.data" && e.data()["phase"] == "sysid" && drawn(e, "f").len() > 100
+            })
+            .await;
+        let e = &c.events[i];
+        schema.assert_valid(e.data(), Some("srsData"));
+        assert!(
+            drawn(e, "c").len() > 100,
+            "the coherence comes with the gain"
+        );
+        assert!(drawn(e, "t").len() > 100, "the samples are drawn");
+        assert_eq!(e.data()["plots"][3]["channels"], json!([1]));
+        assert_eq!(e.data()["plots"][3]["views"][0]["view"], "spectrogram");
+        // The last estimate is the identification's own, sent once it has ended. What was
+        // heard on the way there was of the same article.
+        let j = c
+            .wait_for("the gain at the hold", LONG, |e| {
+                e.topic() == "srs.data"
+                    && e.data()["state"] == "review"
+                    && drawn(e, "f").len() > 100
+            })
+            .await;
+        let before = (i..j)
+            .rev()
+            .map(|k| &c.events[k])
+            .find(|e| {
+                // The floor is the finished identification's.
+                e.topic() == "srs.data"
+                    && drawn(e, "f").len() > 100
+                    && e.data()["plots"][0]["views"][0]["series"]
+                        .as_array()
+                        .is_some_and(|s| s.len() == 1)
+            })
+            .unwrap();
+        let (a, b) = (drawn(before, "f"), drawn(&c.events[j], "f"));
+        assert_eq!(a.len(), b.len());
+        let mut off: Vec<f64> = a
+            .iter()
+            .zip(&b)
+            .filter(|(a, b)| **a > 0.0 && **b > 0.0)
+            .map(|(a, b)| (20.0 * (a / b).log10()).abs())
+            .collect();
+        off.sort_by(f64::total_cmp);
+        let middle = off[off.len() / 2];
+        assert!(middle < 1.0, "{excitation}: {middle} dB apart");
+        c.ok("srs.abort", json!({})).await;
+        wait_end(&mut c, &id).await;
+    }
+}
+
+/// The review after the identification: the drive and the control's peak it predicts are
+/// those the run then has, every limited channel says whether its limit will be active, a
+/// channel with no limit has no line about one, and the run log keeps it whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_review_predicts_the_run_and_says_which_limits_will_be_active() {
+    let schema = Schema::load();
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let named = |index: u32| {
+        let mut r = row(index, "monitor");
+        r["description"] = json!(format!("gauge {index}"));
+        r
+    };
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [
+            row(1, "control"), row(2, "drive"), named(3), named(4), named(5), named(6)]}),
+    )
+    .await;
+    let mut cfg = config("auto");
+    cfg["identification"]["review"] = json!(true);
+    cfg["limit_channels"] = json!({"headroom_db": 0, "channels": [
+        {"channel": 3, "bound": {"kind": "flat", "accel_g": 1}},
+        {"channel": 4, "bound": {"kind": "flat", "accel_g": 50}}]});
+    cfg["limits"]["monitors"] = json!([
+        {"channel": 5, "unit": "g", "peak_ceiling": 9.9, "kind": "between_pulse"}]);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let i = c
+        .wait_for("the review", LONG, |e| {
+            e.topic() == "srs.state" && e.data()["state"] == "review"
+        })
+        .await;
+    let state = c.events[i].data().clone();
+    schema.assert_valid(&state, Some("srsState"));
+    let review = state["review"].clone();
+    println!("{review:#}");
+    assert_eq!(review["level_db"], 0);
+    let line = |channel: u32| {
+        let r = review["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["channel"] == channel)
+            .unwrap();
+        (
+            r["mark"].as_str().unwrap().to_owned(),
+            r["flags"].to_string(),
+        )
+    };
+    assert_eq!(line(1).1, "[]", "{review}");
+    assert_eq!(line(3).0, "limiting", "{review}");
+    assert!(line(3).1.contains("Limit will be active from "), "{review}");
+    assert!(line(4).1.contains("Limit will not be active: "), "{review}");
+    assert!(line(5).1.contains("Limit will not be active: "), "{review}");
+    assert!(!line(6).1.contains("imit"), "{review}");
+    assert_eq!(review["controls"][0], 3, "the problem first: {review}");
+    c.ok("srs.proceed", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["review"], review, "the finished run keeps it");
+    assert!(end["notch"]["notched_bands"].as_u64().unwrap() > 0, "{end}");
+    // The notch the review read is the one the run then planned.
+    let log = record_log(&end).await;
+    let seeded = log.iter().find(|e| e["data"]["seeded"] == true).unwrap();
+    let asked = seeded["data"]["drive_vpk"].as_f64().unwrap();
+    let said = review["drive"]["peak_v"].as_f64().unwrap();
+    assert!((said / asked - 1.0).abs() < 1e-3, "{said} against {asked}");
+
+    // With no limit holding it, the run does what the review said it would.
+    let mut cfg = config("auto");
+    cfg["identification"]["review"] = json!(true);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    c.wait_for("the second review", LONG, |e| {
+        e.topic() == "srs.state" && e.data()["run_id"] == id && e.data()["state"] == "review"
+    })
+    .await;
+    c.ok("srs.proceed", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let rows = rows(&mut c).await;
+    let last = rows.last().unwrap();
+    let r = &end["review"];
+    println!("{r:#} {last:#} {:#}", rows[0]);
+    let near = |a: &Value, b: &Value, share: f64| {
+        let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+        assert!((a - b).abs() <= share * b, "{a} against {b}: {r} {last}");
+    };
+    near(&r["drive"]["peak_v"], &last["drive_vpk"], 0.25);
+    near(&r["rows"][0]["peak"], &last["peak_g"], 0.25);
+}
+
+/// A schedule above full level has its notch planned for its top: a limit the pulse meets
+/// only there is active before the first pulse, not after one has passed it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_met_only_above_full_level_is_planned_for() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [
+            row(1, "control"), row(2, "drive"), row(3, "monitor")]}),
+    )
+    .await;
+    for (levels, active) in [(json!([-6, 0]), false), (json!([0, 6]), true)] {
+        let mut cfg = config("auto");
+        cfg["schedule"] = json!({"mode": "auto", "levels_db": levels, "pulses": [1, 1],
+                                 "advance": "count"});
+        cfg["limit_channels"] = json!({"headroom_db": 0, "channels": [
+            {"channel": 3, "bound": {"kind": "flat", "accel_g": 3.5}}]});
+        let id = run_id(&mut c, cfg).await;
+        c.ok("srs.arm", json!({"above_spec_confirmed": true})).await;
+        c.ok("srs.start", json!({})).await;
+        let end = wait_end(&mut c, &id).await;
+        let notched = end["notch"]["notched_bands"].as_u64().unwrap() > 0;
+        assert_eq!(notched, active, "{end}");
+        let review = end["review"]["rows"][1]["flags"][0].as_str().unwrap();
+        assert_eq!(review.contains("Limit will be active"), active, "{review}");
+    }
 }
 
 /// Every command the seat holder sends a manual run is logged with its sender:

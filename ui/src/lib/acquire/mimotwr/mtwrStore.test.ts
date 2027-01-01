@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ChannelRow } from '$lib/protocol/types';
+import { MIMO_TWR_TOPICS, type MimoTwrData } from '$lib/protocol/mimoTwr';
+import type { ChannelRow, SpectrumView } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { MimoTwrStore, widenedGateMin } from './mtwrStore.svelte';
 import { endWords, gateWords } from './mtwrWords';
@@ -134,7 +135,10 @@ describe('the MIMO TWR store', () => {
 	});
 
 	it('runs a square setup: identification, the prediction, the ladder with falling errors, a pass and its repeats', async () => {
-		const { mt } = await screen();
+		const { mt, client } = await screen();
+		const frames: MimoTwrData[] = [];
+		client.on(MIMO_TWR_TOPICS.data, (d) => frames.push(d as unknown as MimoTwrData));
+		await client.request('mimo_twr.subscribe', { rate_hz: 5, plots: [{ id: 'err', quantity: 'control_error' }] });
 		await withReference(mt);
 		mt.setup.ladder.rungs_db = [-6, 0];
 		mt.setup.ladder.repeats = { kind: 'count', count: 2, duration_s: 60 };
@@ -157,6 +161,10 @@ describe('the MIMO TWR store', () => {
 			});
 		expect(first[first.length - 1]).toBeLessThan(first[0]);
 		expect(mt.plays.filter((p) => p.kind === 'repeat').length).toBe(2);
+		// the last play's error by frequency: its controls about a flat target, no bounds drawn
+		const error = frames.at(-1)!.plots[0].views[0] as SpectrumView;
+		expect(error.title).toBe('Control Error');
+		expect(error.series.map((s) => s.name)).toEqual(['Control 1', 'Control 2', 'Target']);
 	});
 
 	it('holds a tall setup on its prediction, and goes on once every held control is answered, either way', async () => {

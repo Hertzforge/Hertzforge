@@ -13,12 +13,12 @@ import { overlaidViews } from '../pulse/pulseLayout';
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
-import { SRS_SCREEN } from './srsLayout';
+import { SRS_SCREEN, SRS_SYSID } from './srsLayout';
 import type { SrsStore } from './srsStore.svelte';
 
 export const SRS_TEST_TYPE = 'srs';
 
-export const SRS_HOOKS: ScreenHooks = pulseHooks(SRS_SCREEN, { method: 'srs.subscribe', topic: SRS_TOPICS.data });
+export const SRS_HOOKS: ScreenHooks = { ...pulseHooks(SRS_SCREEN, { method: 'srs.subscribe', topic: SRS_TOPICS.data }), sysid: SRS_SYSID };
 
 export class SrsViewsState extends PulseScreenState<SrsData, SrsSubscribeResult> {
 	/** `srs`, when given, lays the pulses picked in its pulse table over the SRS and Pulse plots. */

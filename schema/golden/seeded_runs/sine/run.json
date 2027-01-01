@@ -1,6 +1,6 @@
 {
   "test": "sine",
-  "run_uid": "20261225-233957-769c3dee",
+  "run_uid": "20261231-213812-c1d487ec",
   "run_id": "sine-0001",
   "title": "Sweep Spec, not issued",
   "operator": "Operator",
@@ -48,16 +48,16 @@
     "tick_s": 0.10009765625
   },
   "build": {
-    "version": "0.1.54",
-    "commit": "d37cfe397",
+    "version": "0.1.58",
+    "commit": "fd884eebe",
     "dirty": true
   },
   "armed": {
-    "unix": 1798241997.145552,
+    "unix": 1798753092.6697395,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798241997.26887,
+    "unix": 1798753092.7018306,
     "utc_offset_s": -25200,
     "station_frame": 0
   },

@@ -3,6 +3,7 @@
 	import type { LawEntry } from '$lib/protocol/mimo';
 	import type { MimoGeometry } from '$lib/viz/geometry';
 	import type { RowBand } from '$lib/viz/scales';
+	import ErrorPage from './ErrorPage.svelte';
 	import GeometryPage from './GeometryPage.svelte';
 	import GridPage from './GridPage.svelte';
 	import HeatmapPage from './HeatmapPage.svelte';
@@ -28,6 +29,8 @@
 			<GridPage {views} {page} />
 		{:else if page.kind === 'heatmap'}
 			<HeatmapPage {views} {page} />
+		{:else if page.kind === 'error'}
+			<ErrorPage {views} {page} />
 		{:else if page.kind === 'spread'}
 			<SpreadPage {views} {page} />
 		{:else if page.kind === 'plant'}

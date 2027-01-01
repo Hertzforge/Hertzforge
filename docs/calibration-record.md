@@ -246,7 +246,9 @@ corrections are a person's alone: the seat refuses them to an agent, and so does
   inputs each have their own specification, from the maker's typical figures. A physical card
   is driven on macOS and Windows, where its emergency stop has been timed; on another system opening
   it is refused. Records made on its emulator go to `calibration/simulated/`. Accelerometer calibration is
-  not available on it.
+  not available on it. A calibration measures the card itself: a test at a rate up to 25.6 kHz that
+  drives runs the card at a whole multiple of its rate, up to 51.2 kHz, and filters its signals to the
+  test's rate, and the corrections are taken at the rate the card runs at.
 - **On the simulator** the run is on the simulated calibration bench: two outputs and four inputs
   with known errors, a node the connection steps wire, and a simulated meter on the node. Its
   records go to `calibration/simulated/`, so a simulated record never stands for the hardware's.
@@ -255,6 +257,13 @@ corrections are a person's alone: the seat refuses them to an agent, and so does
 
 
 ## The Certificate and the Report
+
+In Calibrate, **Show Results** beside any record graphs each channel and range: the error as found and
+as left against the limits, with the zones a run's control plot has (red over the upper limit, blue
+under the lower, yellow where the measurement's uncertainty reaches a limit). **Print or Save as PDF**
+prints the record with those graphs, every point, the corrections and the reference instruments;
+**Save as Web Page** keeps the same page and **Save as CSV** the points at full precision. Where a
+reference instrument was past its own due date the page says so and claims no traceability.
 
 `hertzforge certificate <record.json> -o <file>` draws a record as a certificate
 (`hertzforge.core.station_record`): a PDF printed in headless Chrome for a `.pdf` file, else the

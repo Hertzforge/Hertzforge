@@ -2210,7 +2210,7 @@ struct Station {
 
 /// Take the lock on the station's hardware, as every test that drives it does.
 fn hold_hardware(ctx: &ArmContext, label: &str) -> Result<LockGuard, MethodError> {
-    hertzforge_station::lock::acquire(&ctx.data_root, &ctx.bind, label).map_err(|e| match e {
+    crate::station::acquire_hardware(&ctx.data_root, &ctx.bind, label).map_err(|e| match e {
         LockError::Held(h) => refuse(
             "hardware_busy",
             format!(

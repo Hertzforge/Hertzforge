@@ -13,6 +13,7 @@
 	import type { CardKind } from '../screen/types';
 	import type { PlaybackStore } from './playbackStore.svelte';
 	import type { PlaybackViewsState } from './playbackViews.svelte';
+	import { armingWords } from '$lib/acquire/stationNow.svelte';
 	import { playbackStatus, progressWords, PLAYBACK_OUTCOME_WORDS, volts } from './playbackWords';
 
 	interface Props {
@@ -47,7 +48,7 @@
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'play'}
 		<div class="play" data-testid="playback-play" data-phase={s?.phase ?? ''} data-played={p?.played ?? ''} data-samples={p?.samples ?? ''}>
-			<p class="status" data-testid="playback-status">{playbackStatus(state, s?.phase ?? null, s?.end ?? null)}</p>
+			<p class="status" data-testid="playback-status">{armingWords(state) ?? playbackStatus(state, s?.phase ?? null, s?.end ?? null)}</p>
 			{#if p}
 				<div class="bar" role="progressbar" aria-label="Played" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.fraction * 100)}><span style:width="{p.fraction * 100}%"></span></div>
 				<p class="aq-small num" data-testid="playback-progress">{progressWords(p, s?.fs_hz)}</p>

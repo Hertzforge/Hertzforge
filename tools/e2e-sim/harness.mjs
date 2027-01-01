@@ -52,3 +52,27 @@ export function screenshots(dir, prefix) {
 	}
 	return { shot, shots };
 }
+
+// The channel table shows its inputs and its outputs on two tabs (`id` names the strip: the channel
+// table's own, or MIMO Random's "mimo-tab").
+const SIDES = ['inputs', 'outputs'];
+
+/** Show the tab the row's control with this test id is on. */
+export async function showRow(page, testid, id = 'channel-tab') {
+	const at = page.locator(`[data-testid="${testid}"]`);
+	for (const side of [null, ...SIDES]) {
+		if (side) await page.locator(`[data-testid="${id}-${side}"]`).click();
+		if (await at.count()) return at;
+	}
+	throw new Error(`no channel row has ${testid}, on Inputs or Outputs`);
+}
+
+/** What `read` returns on each tab, one list after the other; the Inputs tab is left showing. */
+export async function bothTabs(page, read, id = 'channel-tab') {
+	const out = [];
+	for (const side of ['outputs', 'inputs']) {
+		await page.locator(`[data-testid="${id}-${side}"]`).click();
+		out.unshift(await read(page));
+	}
+	return out.flat();
+}

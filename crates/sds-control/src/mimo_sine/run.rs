@@ -731,7 +731,7 @@ impl Actor {
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &built.provenance.station_label,
@@ -1198,6 +1198,13 @@ impl Actor {
                 "time_constants": num(round(w.time_constants, 3)),
                 "flagged": w.flagged,
             })).collect::<Vec<_>>(),
+            "limits": self.view.limits.iter()
+                .zip(hertzforge_mimo_sine::core::limit_margins(
+                    &self.plan.config.setup,
+                    &rep.identification,
+                ))
+                .map(|(c, m)| crate::limit_review::row(Some(c.channel), &c.description, &m))
+                .collect::<Vec<_>>(),
             "acknowledged": ack,
         })
     }
@@ -1576,6 +1583,7 @@ impl Actor {
             sweep_hz_per_s: r.sweep_hz_per_s,
             sweep_oct_per_min: r.sweep_oct_per_min,
             commanded_db: r.level_db,
+            notched: notch_in(r),
         };
         for c in 0..n {
             let amp = r.control[c].norm();

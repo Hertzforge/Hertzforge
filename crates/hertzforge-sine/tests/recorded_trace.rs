@@ -20,7 +20,8 @@
 //! On the platform it was recorded on (macOS on aarch64) the trace must match
 //! byte for byte. Elsewhere a last bit may round differently in the maths
 //! library and a closed loop carries it on, so the sampled ticks are held to
-//! relative 1e-6 and the hashes are not compared.
+//! relative 1e-6 and the hashes are not compared. The servo's step is a
+//! difference that passes through zero, so it is held to 1e-6 dB instead.
 //!
 //! Re-record (only when a change to the run is intended and said so):
 //! `HERTZFORGE_RECORD_SINE_TRACE=1 cargo test -p hertzforge-sine --test recorded_trace`.
@@ -85,6 +86,12 @@
 //! 0.68 % and the servo's level at most 0.097 dB, and from `main`'s the drive
 //! at most 1.9 %, the reading at most 2.3 % and the servo's level at most
 //! 0.16 dB.
+//!
+//! Re-recorded for an intended change to the run: a resonance search is driven
+//! at its own level, where it ran at the schedule's. Only the search's run (f)
+//! moved: its two sampled ticks are in the search and read -12 dB for 0 dB, at
+//! 0.0454 V for 0.181 V. Its end, trip, tick and notch counts are the same, and
+//! the other five runs are the same byte for byte.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
@@ -189,6 +196,7 @@ fn base(band: (f64, f64), rate: SweepRate, profile: SineProfile) -> SineTestConf
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -511,7 +519,7 @@ fn record() -> String {
 }
 
 /// Compare two traces off the recording platform: every line by its keys,
-/// numbers held to relative 1e-6, hashes not compared.
+/// numbers held to relative 1e-6 (the servo's step to 1e-6 dB), hashes not compared.
 fn close_enough(got: &str, want: &str) -> Result<(), String> {
     let g: Vec<&str> = got.lines().collect();
     let w: Vec<&str> = want.lines().collect();
@@ -530,7 +538,8 @@ fn close_enough(got: &str, want: &str) -> Result<(), String> {
                 (Some(x), Some(y)) if x.len() == 16 && y.len() == 16 && k != "fixture" => {
                     let fx = f64::from_bits(u64::from_str_radix(x, 16).unwrap());
                     let fy = f64::from_bits(u64::from_str_radix(y, 16).unwrap());
-                    (fx - fy).abs() <= 1e-6 * fy.abs().max(1e-12)
+                    let least = if k == "servo_step_db" { 1.0 } else { 1e-12 };
+                    (fx - fy).abs() <= 1e-6 * fy.abs().max(least)
                 }
                 _ => av == bv,
             };

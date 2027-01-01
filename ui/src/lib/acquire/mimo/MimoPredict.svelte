@@ -15,6 +15,7 @@
 	import { pointsForWidth } from '../display/mimoLayout';
 	import Findings from '../Findings.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
+	import LimitReview from '../screen/LimitReview.svelte';
 	import { db } from '../words';
 	import { appliedParams } from '../law/lawForm';
 	import { controlOf, lawParamDescriptor } from './mimoSetup';
@@ -302,6 +303,16 @@
 						</p>
 					{/if}
 				</section>
+
+				{#if p.limits?.length}
+					<section class="aq-panel" aria-labelledby="pm-title" data-testid="predict-limits">
+						<div class="aq-head">
+							<h2 id="pm-title">Limits</h2>
+							<span class="aq-sub">Whether each will hold the drive down at full level</span>
+						</div>
+						<LimitReview limits={p.limits} />
+					</section>
+				{/if}
 
 				{#if p.has_achievable}
 					<section class="aq-panel" aria-labelledby="ar-title" data-testid="predict-achievable">

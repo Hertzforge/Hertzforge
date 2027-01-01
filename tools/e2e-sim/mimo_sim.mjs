@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
+import { bothTabs, freePort, openPane, screenshots, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -144,17 +144,18 @@ try {
 	// ---- Channels: four controls, four drives ---------------------------------------------------
 	// The table has a row per simulator channel: the service's control and drive rows on, the rest off.
 	// Three more of each, switched on and given their role.
-	const ids = await a.locator('[data-testid^="mimo-row-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('mimo-row-', '')));
+	const ids = (await bothTabs(a, (p) => p.locator('[data-testid^="mimo-row-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('mimo-row-', ''))), 'mimo-tab')).sort((x, y) => x - y);
 	for (const [k, id] of ids.slice(2, 8).entries()) {
-		await a.locator(`[data-testid="mimo-on-${id}"]`).check({ force: true });
-		await a.locator(`[data-testid="mimo-role-${id}"]`).selectOption(k < 3 ? 'control' : 'drive');
+		await (await showRow(a, `mimo-on-${id}`, 'mimo-tab')).check({ force: true });
+		await (await showRow(a, `mimo-role-${id}`, 'mimo-tab')).selectOption(k < 3 ? 'control' : 'drive');
 	}
-	const rows = await a.locator('[data-testid^="mimo-row-"][data-on="true"]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.testid.replace('mimo-row-', ''), role: e.dataset.role })));
+	const rows = await bothTabs(a, (p) => p.locator('[data-testid^="mimo-row-"][data-on="true"]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.testid.replace('mimo-row-', ''), role: e.dataset.role }))), 'mimo-tab');
 	check('four controls and four drives, nothing else', rows.filter((r) => r.role === 'control').length === 4 && rows.filter((r) => r.role === 'drive').length === 4 && rows.length === 8, rows.map((r) => `${r.id}:${r.role}`).join(' '));
 	// Name the rows plainly, so the plots and tables read as a bench would.
 	let k = 0;
 	let d = 0;
 	for (const r of rows) {
+		await showRow(a, `mimo-row-${r.id}`, 'mimo-tab');
 		const name = r.role === 'control' ? `Control ${++k}` : `Shaker ${String.fromCharCode(64 + ++d)}`;
 		await fill(a.locator(`[data-testid="mimo-row-${r.id}"] input[aria-label$=" name"]`), name);
 		if (r.role === 'drive') {
@@ -165,6 +166,7 @@ try {
 	// A role conflict is named before anything is sent: a duplicate name.
 	const firstControl = rows.find((r) => r.role === 'control').id;
 	const secondControl = rows.filter((r) => r.role === 'control')[1].id;
+	await showRow(a, `mimo-row-${secondControl}`, 'mimo-tab');
 	await fill(a.locator(`[data-testid="mimo-row-${secondControl}"] input[aria-label$=" name"]`), 'Control 1');
 	await until(a, 'the duplicate name named', async (p) => (await p.locator(`[data-testid="mimo-row-${secondControl}"] + tr.aq-findrow, [data-testid="mimo-row-${secondControl}"] ~ tr.aq-findrow`).first().innerText()).includes('also named'));
 	check('a duplicate control name is named on its row', true);
@@ -246,7 +248,7 @@ try {
 	const laws = await a.locator('[data-testid="law-list"] [role="radio"]').count();
 	check('the law chooser lists the built-in laws from the service', laws >= 1, `${laws} laws`);
 	check('the chosen law shows its details and its parameter form from its manifest', (await tid(a, 'law-details').isVisible()) && (await a.locator('[data-testid="law-params"] [data-testid^="law-param-"]').count()) > 0);
-	await fill(tid(a, 'mimo-fs'), 4096);
+	await tid(a, 'mimo-fs').selectOption('4096');
 	await a.locator('#mc-npts').selectOption('1024');
 	await fill(tid(a, 'mimo-frames_per_loop'), 8);
 	await shot(a, 'control');

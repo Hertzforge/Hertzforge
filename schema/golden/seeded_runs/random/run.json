@@ -1,6 +1,6 @@
 {
   "test": "random",
-  "run_uid": "20261225-233957-ff789401",
+  "run_uid": "20261231-205353-4464aa53",
   "run_id": "r-0001",
   "title": "Floor Spec, not issued",
   "operator": "Operator",
@@ -51,16 +51,16 @@
     "loop_s": 0.1
   },
   "build": {
-    "version": "0.1.54",
-    "commit": "d37cfe397",
-    "dirty": true
+    "version": "0.1.58",
+    "commit": "9189d4dcd",
+    "dirty": false
   },
   "armed": {
-    "unix": 1798241997.143884,
+    "unix": 1798750433.577009,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798241997.260508,
+    "unix": 1798750433.602507,
     "utc_offset_s": -25200,
     "station_frame": 0
   },

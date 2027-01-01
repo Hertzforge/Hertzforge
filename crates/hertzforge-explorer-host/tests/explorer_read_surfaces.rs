@@ -7,6 +7,7 @@
 //! or stuck at a constant.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
+use hertzforge_engine::limits::{AbortAxis, AbortTrip};
 use hertzforge_explorer_host::analysis::SpectrumFrame;
 use hertzforge_explorer_host::host::{HostNote, HostSink, HostView, Pacing, RunHost};
 use hertzforge_explorer_host::profile_raster::ProfileRaster;
@@ -396,7 +397,7 @@ fn explorer_the_stop_in_progress_names_its_cause() {
 }
 
 #[test]
-fn explorer_the_derived_motion_is_the_peak_over_each_pass() {
+fn explorer_the_derived_motion_is_the_peak_over_a_cycle() {
     let mut r = rig();
     r.svc.set_frequency(100.0).unwrap();
     r.svc.set_amplitude_vpk(0.2).unwrap();
@@ -420,6 +421,122 @@ fn explorer_the_derived_motion_is_the_peak_over_each_pass() {
         instantaneous_low,
         "the last sample is a phase sample, and the peak is not"
     );
+}
+
+/// A station whose band starts at 5 Hz, driven into a wire, with the control's own limits.
+fn low_rig(
+    lookahead: Option<u32>,
+    velocity_ips: Option<f64>,
+    displacement_mil: Option<f64>,
+) -> Rig {
+    let mut c = cfg(16);
+    c.band_hz = (2.0, 2_000.0);
+    c.start_hz = 5.0;
+    let mut t = table();
+    t.channels[0].abort.velocity_ips = velocity_ips;
+    t.channels[0].abort.displacement_mil = displacement_mil;
+    let drive = Arc::new(Mutex::new(Vec::new()));
+    let mut svc = ExplorerHostService::new(
+        c,
+        t,
+        Box::new(Recording {
+            inner: wire(lookahead),
+            drive: drive.clone(),
+            warn: false,
+            warned: 0,
+        }),
+        StationClass::HertzforgeSim,
+    )
+    .expect("a valid Explorer station")
+    .with_block_frames(BLOCK);
+    svc.arm().expect("arms open-loop");
+    svc.start().expect("armed -> running");
+    Rig { svc, drive }
+}
+
+/// A tone's velocity (in/s) and displacement (mil), both peak, from its acceleration in g.
+fn motion_of(g: f64, hz: f64) -> (f64, f64) {
+    let w = std::f64::consts::TAU * hz;
+    (g * 386.088_6 / w, g * 386.088_6 / (w * w) * 1_000.0)
+}
+
+/// The passes that take `s` seconds of the station's time.
+fn passes_of(s: f64) -> usize {
+    (s * FS / (2.0 * BLOCK as f64)).ceil() as usize
+}
+
+/// A shaker checkout dwells at 5 Hz, the integrators' own corner: uncorrected, the velocity
+/// reads 0.707 of itself and the displacement half, and a pass shorter than half a cycle
+/// misses the peak.
+#[test]
+fn explorer_the_derived_motion_is_whole_at_low_frequency() {
+    for hz in [2.0, 3.0, 5.0, 8.0, 20.0] {
+        let mut r = low_rig(None, None, None);
+        r.svc.set_frequency(hz).unwrap();
+        r.svc.set_amplitude_vpk(0.2).unwrap();
+        r.passes(passes_of(2.0 + 3.0 / hz));
+        let (v, d) = motion_of(0.2, hz);
+        for _ in 0..passes_of(2.0 / hz) {
+            let (rv, rd) = r.pass().derived_peak;
+            assert!((rv / v - 1.0).abs() < 0.03, "{hz} Hz: {rv} in/s for {v}");
+            assert!((rd / d - 1.0).abs() < 0.03, "{hz} Hz: {rd} mil for {d}");
+        }
+    }
+}
+
+/// How a 5 Hz dwell of 0.2 g ends under a limit: the trip, if there is one in three seconds.
+fn dwell_under(velocity_ips: Option<f64>, displacement_mil: Option<f64>) -> Option<AbortTrip> {
+    let mut r = low_rig(None, velocity_ips, displacement_mil);
+    r.svc.set_amplitude_vpk(0.2).unwrap();
+    for _ in 0..passes_of(3.0) {
+        if !r.svc.run_batches(1).unwrap_or(false) {
+            break;
+        }
+        r.svc.service_analysis();
+    }
+    r.svc.end_record().and_then(|e| e.trip)
+}
+
+#[test]
+fn explorer_a_displacement_limit_trips_at_the_displacement_it_names_at_5_hz() {
+    let (v, d) = motion_of(0.2, 5.0);
+    let t = dwell_under(None, Some(0.95 * d)).expect("5 % over its limit");
+    assert_eq!(t.axis, AbortAxis::Displacement);
+    assert!(
+        t.value > 0.95 * d && t.value < 1.03 * d,
+        "{} for {d}",
+        t.value
+    );
+    assert_eq!(dwell_under(None, Some(1.05 * d)), None);
+    let t = dwell_under(Some(0.95 * v), None).expect("5 % over its limit");
+    assert_eq!(t.axis, AbortAxis::Velocity);
+    assert_eq!(dwell_under(Some(1.05 * v), None), None);
+}
+
+/// A step from 100 Hz down to 5 Hz, on a station whose drive is written well ahead: the 100 Hz
+/// still arriving is not read as if it were 5 Hz, which would read 1.41 times its velocity.
+#[test]
+fn explorer_a_step_down_to_5_hz_corrects_only_what_arrives_at_5_hz() {
+    let (v, _) = motion_of(0.2, 100.0);
+    let mut r = low_rig(Some(2_048), None, None);
+    r.svc.set_frequency(100.0).unwrap();
+    r.svc.set_amplitude_vpk(0.2).unwrap();
+    r.passes(passes_of(2.0));
+    r.svc.set_frequency(5.0).unwrap();
+    let st = r.pass();
+    assert!(
+        st.pipeline_frames > 1_000,
+        "the drive is ahead by {}",
+        st.pipeline_frames
+    );
+    let n = st.pipeline_frames / (2 * BLOCK);
+    for k in 0..n.saturating_sub(2) {
+        let (rv, _) = r.pass().derived_peak;
+        assert!(
+            (rv / v - 1.0).abs() < 0.05,
+            "pass {k} of {n}: {rv} in/s for {v}"
+        );
+    }
 }
 
 #[test]

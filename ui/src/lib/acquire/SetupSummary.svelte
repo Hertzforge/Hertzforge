@@ -7,6 +7,7 @@
 	 * only shows them. Once a run arms, the grid the station actually runs at replaces the
 	 * requested one.
 	 */
+	import AboveSpecTag from './AboveSpecTag.svelte';
 	import { readOut } from './entryUnits.svelte';
 	import { formatFixed, formatNumber } from '$lib/viz/format';
 	import type { AcquireState } from './store.svelte';
@@ -66,6 +67,8 @@
 			<span class="l">Displacement</span>
 		</div>
 	</div>
+	{#if d?.scale}<p class="aq-small" data-testid="derived-scale">{d.scale.message}</p>{/if}
+	{#if d?.above_spec}<p><AboveSpecTag testid="derived-above" /></p>{/if}
 	{#if !d && errors > 0}
 		<p class="aq-muted aq-small">The numbers come back once the setup and the channel table have no errors.</p>
 	{/if}

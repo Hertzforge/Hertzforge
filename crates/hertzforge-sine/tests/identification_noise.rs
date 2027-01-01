@@ -76,18 +76,17 @@ fn service(sigma: f64) -> SineService {
         feedforward: FeedforwardConfig::default(),
         notch: NotchGovernorConfig::default(),
         ladder: LadderConfig {
-            sysid_level_db: -58.0,
+            sysid_level_db: -54.0,
             start_db: 0.0,
             table_db: vec![0.0],
             per_rung: RungFor::Seconds(600.0),
             full_for: RungFor::Seconds(600.0),
         },
-        // The identification burst is at its level under the drive ceiling
-        // (Kevin, 2026-12-05), band-limited to the identification band, so a
-        // realistic 5 V ceiling (the seeded drive is about 0.64 V) and the level
-        // set for the response noise below: -58 dB puts the dwell's lines at
-        // coherence about 0.74.
-        sysid_level_db: -58.0,
+        // The identification is played at its level against the test's 1 g dwell,
+        // band-limited to the identification band. The level is set for the
+        // response noise below: -54 dB puts the dwell's lines at coherence about
+        // 0.7.
+        sysid_level_db: -54.0,
         coherence_floor: 0.0,
         drive_vpk_ceiling: 5.0,
         drive_vpk_abort: 10.0,
@@ -103,6 +102,7 @@ fn service(sigma: f64) -> SineService {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     };
     SineService::new(
         cfg,

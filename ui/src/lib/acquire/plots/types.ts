@@ -7,11 +7,14 @@
  */
 
 import type { ChannelSelector } from '$lib/protocol/types';
+import type { TimeWindow } from './window';
 
 /** What a test type offers to plot: one entry per plot type, in the order `+ Plot` lists them. */
 export interface PlotType {
 	/** The service's quantity id for the test type (`control`, `time`, `srs`, ...). */
 	id: string;
+	/** What the quantity was called before: a saved screen's plot of it opens as this one. */
+	was?: string[];
 	/** Its name in the add menu and as the default title. */
 	words: string;
 	/** One plain line on what it shows. */
@@ -27,6 +30,10 @@ export interface PlotType {
 	selectors?: ('all' | 'control' | 'limited')[];
 	/** Drawn against time: takes a point count and a time window, waveform or envelope. */
 	time: boolean;
+	/** How long a time it shows, chosen in seconds; absent where the service has only the samples it sends. */
+	window?: TimeWindow;
+	/** Drawn as a spectrogram: a map or a waterfall of the last seconds. */
+	spectrogram?: boolean;
 	/** Unit choices the service offers for the quantity; absent when it has one. */
 	units?: { id: string; words: string }[];
 	/** The families of lines it draws, which the Display section switches on and off. */
@@ -127,7 +134,9 @@ export interface PlotDisplay {
 	spacing: 'lines' | 'bands';
 	/** On bands: the bands to the octave chosen; null for the width the service opens on (the law's own, else a sixth). */
 	perOctave: number | null;
-	/** Time plots: the window shown, seconds; null for what the service sends. */
+	/** A spectrogram: a map colored by level, or a trace for each spectrum. */
+	spectrogramAs: 'map' | 'waterfall' | 'surface';
+	/** Time plots and spectrograms: the time shown, seconds; null for what the service sends. */
 	window_s: number | null;
 	notes: PlotNote[];
 }
@@ -170,6 +179,7 @@ export function defaultDisplay(): PlotDisplay {
 		lanes: 'overlay',
 		spacing: 'lines',
 		perOctave: null,
+		spectrogramAs: 'map',
 		window_s: null,
 		notes: []
 	};

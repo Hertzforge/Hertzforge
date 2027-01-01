@@ -1,9 +1,10 @@
 //! `servo_blend`: the built-in Sine law.
 //!
 //! - **Engage.** The starting drive is the identification's prediction at the
-//!   start frequency, scaled to the start level (clamped to `1e-4..1e4` drive
-//!   units before the level), or 0.05 times the start level's scale where the
-//!   prediction is not trusted.
+//!   start frequency (or the nearest it is trusted at, which the core hands over
+//!   as the prediction), scaled to the start level (clamped to `1e-4..1e4` drive
+//!   units before the level), or 0.05 times the start level's scale where there
+//!   is none.
 //! - **Each tick.** An amplitude servo (proportional-integral on the error in
 //!   dB, its own rate limit) moves its own level from the measured composite
 //!   against the target; the blend adds `blend_w` times the change of the

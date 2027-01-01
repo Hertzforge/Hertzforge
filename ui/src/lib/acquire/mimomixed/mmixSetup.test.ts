@@ -136,7 +136,7 @@ describe('to the protocol', () => {
 		const c = toMmixConfig(d, null, { floor: null, tones: null });
 		expect(c.drives[1]).toEqual({ channel_index: 5, ceiling_vrms: 2, peak_v: 6, abort_vrms: 2.4, abort_vpk: 7, pretest_max_vrms: 0.2 });
 		expect(c.limits).toEqual([{ channel_index: 6, ceiling_psd: [0.04], abort_margin_db: 3 }]);
-		expect(c.schedule).toEqual({ mode: 'auto', start_db: -12, table_db: [-12, -6, 0], dwell_s: [10, 10] });
+		expect(c.schedule).toEqual({ mode: 'auto', start_db: -12, table_db: [-12, -9, -6, -3, 0], dwell_s: [10, 10, 10, 10] });
 		expect(c.full_level_duration_s).toBe(120);
 		expect(c.caps).toEqual({ up_db: 3.5, down_db: 6 });
 		expect(c.identification).toEqual({ below_reference_db: 20, frames: 64, start_vrms: 0.01, tolerance_db: 1, max_steps: 8, noise_frames: 32 });
@@ -186,6 +186,7 @@ describe('where a finding goes', () => {
 			[{ reason: 'law_refuses_tone', field: 'parts[1]' }, 'tones.0', 'parts'],
 			[{ reason: 'law_refuses_tone', field: 'parts[2]' }, 'bands.0', 'parts'],
 			[{ reason: 'band_not_additive', field: 'config' }, 'parts', 'parts'],
+			[{ reason: 'bad_config', field: 'config', message: 'schedule: levels that never go down' }, 'schedule', 'schedule'],
 			[{ reason: 'budget_cannot_fit', field: 'config' }, 'forecast', 'forecast'],
 			[{ reason: 'frf_update_not_built', field: 'config' }, 'control.frf', 'limits'],
 			[{ reason: 'unknown_fill_rule', field: 'config' }, 'laws.fill_rule', 'laws'],

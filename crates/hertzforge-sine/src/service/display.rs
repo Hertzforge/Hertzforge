@@ -20,7 +20,7 @@
 //!
 //! # Cost on the control tick
 //!
-//! One row of `12 + 3 * inputs + limits` numbers per tick, written into
+//! One row of `13 + 3 * inputs + limits` numbers per tick, written into
 //! buffers sized when the step is built: nothing is allocated per tick. The
 //! write takes the lock with `try_lock`, so a reader copying the record out
 //! can never hold the control tick up; a tick that finds it busy is skipped,
@@ -48,12 +48,17 @@ const F_DRIVE: usize = 8;
 const F_COLA: usize = 9;
 const F_THD: usize = 10;
 const F_SETTLING: usize = 11;
-const N_FIXED: usize = 12;
+/// The limit channel that held the drive down, by its place from 1; 0 when none did.
+const F_HELD: usize = 12;
+const N_FIXED: usize = 13;
 
 /// One tick's numbers, borrowed from the step's own buffers.
 pub(crate) struct DisplayRow<'a> {
     /// The drive is on its way to zero: the tick is of the shutdown ramp, not of the test.
     pub ramp: bool,
+    /// A one-direction sweep is on its way back to its start: nothing is driven
+    /// or on its way there, and the tick is not of the test.
+    pub returning: bool,
     /// Station time of the tick, seconds since engage, holds included.
     pub t_s: f64,
     /// The frequency the tick's amplitudes were measured at, Hz.
@@ -77,6 +82,8 @@ pub(crate) struct DisplayRow<'a> {
     /// Whether the controller's settle window was open on the tick (its
     /// alarm and protections not judged).
     pub settling: bool,
+    /// The limit channel holding the drive down, by its place in the limit channels.
+    pub held_by: Option<usize>,
     /// Per input slot.
     pub tracked: &'a [f64],
     pub phase_deg: &'a [f64],
@@ -187,7 +194,12 @@ impl DisplayLog {
             row[F_DRIVE] = r.drive_vpk as f32;
             row[F_COLA] = r.cola_vpk as f32;
             row[F_THD] = r.thd as f32;
-            row[F_SETTLING] = if r.settling { 1.0 } else { 0.0 };
+            row[F_SETTLING] = match (r.returning, r.settling) {
+                (true, _) => 2.0,
+                (false, true) => 1.0,
+                (false, false) => 0.0,
+            };
+            row[F_HELD] = r.held_by.map_or(0.0, |l| (l + 1) as f32);
             for s in 0..self.n_in {
                 let base = N_FIXED + 3 * s;
                 row[base] = r.tracked.get(s).copied().unwrap_or(f64::NAN) as f32;
@@ -204,7 +216,7 @@ impl DisplayLog {
         if r.ramp && self.ramp_from_s.is_none() {
             self.ramp_from_s = Some(r.t_s);
         }
-        if !r.ramp && r.freq_hz.is_finite() && r.freq_hz > 0.0 {
+        if !r.ramp && !r.returning && r.freq_hz.is_finite() && r.freq_hz > 0.0 {
             let k = self.bin(r.freq_hz);
             if let (Some(last), false) = (self.last_bin, self.jumped) {
                 let gap = k.abs_diff(last);
@@ -219,6 +231,8 @@ impl DisplayLog {
                             let a = self.last_row[c];
                             *d = a + t * (self.row[c] - a);
                         }
+                        // a channel's number has nothing between it and another's
+                        dst[F_HELD] = self.row[F_HELD];
                         self.visited[j] = true;
                     }
                 }
@@ -279,6 +293,15 @@ impl DisplayLog {
             cola_vpk: slots.cola.then_some(cola),
             thd: col(F_THD),
             settling: col(F_SETTLING),
+            held_by: rows
+                .iter()
+                .map(|r| {
+                    let slot = *slots
+                        .limit_slots
+                        .get((r[F_HELD] as usize).checked_sub(1)?)?;
+                    Some(slots.input_index.get(slot).copied().unwrap_or(slot as u32))
+                })
+                .collect(),
             inputs,
         }
     }
@@ -396,9 +419,12 @@ pub struct SineCurves {
     /// 1 where the controller's settle window was open (after engage, a level
     /// change, a jump in the profile's target, a jog or a go-to, and the
     /// resonance search's probe), its alarm and protections not judged; 0
-    /// elsewhere. Against frequency, points filled in between two ticks carry
+    /// elsewhere; 2 on a one-direction sweep's way back to its start, with
+    /// nothing driven or the drive on its way there. Against frequency, points filled in between two ticks carry
     /// the blend of the two.
     pub settling: Vec<f32>,
+    /// The limit channel that held the drive down, by its table index; `None` where none did.
+    pub held_by: Vec<Option<u32>>,
     /// Every enabled input, in table order.
     pub inputs: Vec<SineInputCurves>,
 }
@@ -447,6 +473,7 @@ mod tests {
     fn write_row(log: &mut DisplayLog, t: f64, f: f64, v: f64, ramp: bool) {
         log.write(&DisplayRow {
             ramp,
+            returning: false,
             t_s: t,
             freq_hz: f,
             level_db: 0.0,
@@ -458,6 +485,7 @@ mod tests {
             cola_vpk: f64::NAN,
             thd: 0.01,
             settling: false,
+            held_by: None,
             tracked: &[v],
             phase_deg: &[-10.0],
             rms: &[v * 0.7],
@@ -533,6 +561,48 @@ mod tests {
         assert_eq!(sweep.inputs[0].channel_index, 1);
         assert!(sweep.inputs[0].is_control);
         assert!(sweep.cola_vpk.is_none());
+    }
+
+    /// The limit channel that held the drive is given by its table index, 0 included, and the
+    /// points a fast sweep crossed take it whole.
+    #[test]
+    fn a_held_point_names_the_limit_channel_by_its_index() {
+        let mut log = DisplayLog::new(2, 1, (100.0, 800.0), 0.01);
+        let slots = DisplaySlots {
+            input_index: vec![1, 0],
+            control_slots: vec![0],
+            limit_slots: vec![1],
+            cola: false,
+        };
+        let mut tick = |t: f64, f: f64, held_by: Option<usize>| {
+            log.write(&DisplayRow {
+                ramp: false,
+                t_s: t,
+                freq_hz: f,
+                level_db: 0.0,
+                measured: 1.0,
+                target: 1.0,
+                alarm: (0.8, 1.2),
+                abort: (0.7, 1.4),
+                drive_vpk: 0.1,
+                cola_vpk: f64::NAN,
+                thd: 0.01,
+                returning: false,
+                settling: false,
+                held_by,
+                tracked: &[1.0, 1.0],
+                phase_deg: &[0.0, 0.0],
+                rms: &[0.7, 0.7],
+                limit_bound: &[1.0],
+            });
+        };
+        tick(0.0, 100.0, None);
+        tick(0.01, 100.0 * (8f64.ln() * 4.0 / 255.0).exp(), Some(0));
+        let (_, _, sweep, ..) = log.snapshot(&slots);
+        assert_eq!(
+            sweep.held_by[..6],
+            [None, Some(0), Some(0), Some(0), Some(0), None]
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 	 * control or drive the end names (the service names controls and drives by channel).
 	 */
 	import { clock, db } from '../words';
+	import { armingWords } from '$lib/acquire/stationNow.svelte';
 	import { endWords, errDb } from './mmixWords';
 	import type { MimoMixedStore } from './mmixStore.svelte';
 
@@ -17,9 +18,11 @@
 	const s = $derived(mm.now);
 	const worst = $derived(s?.floor_error_db.length ? s.floor_error_db.reduce<number>((w, e) => (e !== null && Math.abs(e) > Math.abs(w) ? e : w), 0) : null);
 	const floor = $derived(mm.status?.floor ?? null);
+	const waits = $derived(armingWords(s?.state));
 </script>
 
 <section aria-label="Level" data-testid="mmix-level-card">
+	{#if waits}<p class="aq-small" data-testid="mmix-arming">{waits}</p>{/if}
 	<dl>
 		<div><dt>Level</dt><dd class="num" data-testid="mmix-level">{s?.level_db === null || s?.level_db === undefined ? '-' : db(s.level_db)}</dd></div>
 		<div><dt>Schedule</dt><dd data-testid="mmix-mode">{s?.mode === 'manual' ? 'Manual' : s?.mode === 'auto' ? 'Automatic' : '-'}</dd></div>

@@ -262,6 +262,7 @@ fn data_run() -> RunView {
         phase: "full_level",
         mode: hertzforge_random::RunMode::Auto,
         levels_db: vec![-6.0, 0.0],
+        spec_scale_db: None,
         full_level_s: 300.0,
         station: StationRef {
             kind: "ni",
@@ -324,11 +325,18 @@ fn data_run() -> RunView {
             fs_hz: 8192.0,
         })),
         coherence: None,
+        frf: Some(std::sync::Arc::new(vec![(
+            "Control".into(),
+            vec![13.7, 12.6, 11.5, 11.8],
+        )])),
+        review: None,
+        history: None,
         limits: std::sync::Arc::new(vec![LimitLines {
             channel: 2,
             freqs: vec![106.25, 112.5],
             ceiling: vec![0.06, 0.06],
         }]),
+        limit_holds: None,
         level_s: Some(300.0),
         streaming: true,
         record: None,
@@ -344,6 +352,7 @@ fn event_random_data() -> (Value, Arrays) {
         {"id": "ctl", "quantity": "control"},
         {"id": "lim", "quantity": "response", "channels": [1, 2, 9]},
         {"id": "t1", "quantity": "time", "channels": [1]},
+        {"id": "frf", "quantity": "frf"},
     ]});
     let sub = subscribe::parse(params.as_object().unwrap())
         .unwrap()
@@ -354,8 +363,81 @@ fn event_random_data() -> (Value, Arrays) {
     (message, arrays)
 }
 
+/// The review in `event_random_state`, built by the service's own builder.
+#[test]
+fn the_identification_review_matches_its_golden() {
+    use sds_control::review::{Drive, Mark, Review, Row};
+    let row = |channel: u32, description: &str, mark, flag: &str| Row {
+        channel,
+        description: description.into(),
+        control: channel == 1,
+        limited: channel == 2,
+        unit: "g".into(),
+        snr_db: None,
+        rms: None,
+        peak: None,
+        flags: Some(flag)
+            .filter(|f| !f.is_empty())
+            .map(Into::into)
+            .into_iter()
+            .collect(),
+        mark,
+    };
+    let review = Review {
+        level_db: 0.0,
+        drive: Some(Drive {
+            vrms: 0.41234,
+            peak_v: None,
+            ceiling_v: Some(2.5),
+            flags: Vec::new(),
+            mark: Mark::Plain,
+        }),
+        rows: vec![
+            Row {
+                snr_db: Some(31.26),
+                rms: Some(6.0212),
+                peak: Some(31.2),
+                ..row(
+                    1,
+                    "Control",
+                    Mark::Alarm,
+                    "3 of 317 lines predicted outside the alarm band, worst +3.4 dB at 512 Hz",
+                )
+            },
+            Row {
+                snr_db: Some(28.0),
+                rms: Some(7.35),
+                peak: Some(38.1),
+                ..row(
+                    2,
+                    "Fixture corner",
+                    Mark::Limiting,
+                    "Limit will be active from 480 to 524 Hz: it holds the drive down on 12 lines, by up to 2.1 dB",
+                )
+            },
+            row(
+                3,
+                "Lid",
+                Mark::Dead,
+                "No response to the drive. Check the gauge and its cable",
+            ),
+            Row {
+                snr_db: Some(30.5),
+                rms: Some(5.9),
+                peak: Some(30.6),
+                ..row(4, "Base", Mark::Plain, "")
+            },
+        ],
+        basis: "Predicted from this identification, taking the article to respond in proportion \
+                to the drive."
+            .into(),
+    };
+    let golden = read_json("event_random_state.json");
+    same(&review.to_json(), &golden["data"]["review"], "review");
+}
+
 /// The text goldens of the hardware and Random control messages.
-const CONTROL_TEXT: [&str; 30] = [
+const CONTROL_TEXT: [&str; 32] = [
     "request_channels_set_restored",
     "response_channels_get_restored",
     "response_error_table_not_applied",
@@ -383,8 +465,10 @@ const CONTROL_TEXT: [&str; 30] = [
     "response_channels_get",
     "event_random_state",
     "event_session_changed",
+    "event_station_arming",
     "event_random_log",
     "response_error_controller_held",
+    "response_error_above_spec_unconfirmed",
     "response_error_table_invalid",
 ];
 
@@ -569,7 +653,7 @@ fn the_data_frame_carries_each_plot_with_its_own_views() {
     );
     let plots = data["plots"].as_array().unwrap();
     let ids: Vec<&str> = plots.iter().map(|p| p["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["ctl", "lim", "t1"]);
+    assert_eq!(ids, ["ctl", "lim", "t1", "frf"]);
     assert_eq!(
         plots[1]["channels"],
         json!([1, 2]),
@@ -586,6 +670,7 @@ fn the_data_frame_carries_each_plot_with_its_own_views() {
         all_edges[1..=3],
         "the limit spans its lines' own bins"
     );
+    assert_eq!(plots[3]["views"][0]["title"], "Drive to control");
     let time = &plots[2]["views"][0];
     assert_eq!(time["x"]["scale"], "linear");
     assert!(

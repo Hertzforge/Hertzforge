@@ -283,6 +283,8 @@ try {
 	await tid(a, 'schedule-manual').click();
 	const lv = a.locator('[data-testid="level-table"] tbody tr');
 	await until(a, 'the level table', async () => (await lv.count()) > 0);
+	const rungs = a.locator('[id^="lv-"][id$="-db"]');
+	while ((await rungs.count()) > 3) await a.locator('[data-testid="level-table"] button[aria-label="Remove level 1"]').click();
 	await fill(a, '#lv-0-db', -6);
 	await fill(a, '#lv-0-dw', 5);
 	await fill(a, '#lv-1-db', -3);
