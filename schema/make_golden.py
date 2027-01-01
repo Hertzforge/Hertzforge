@@ -2706,8 +2706,8 @@ SINE_REVIEW = {
          'snr_db': 42.3, 'rms': 0.7071, 'peak': 1, 'mark': 'ok', 'flags': []},
         {'channel': 3, 'description': 'Fixture', 'control': False, 'limited': True, 'unit': 'g',
          'snr_db': 38.5, 'rms': 1.061, 'peak': 1.5, 'mark': 'limiting',
-         'flags': ['Limit will be active from 310 to 354 Hz: it holds the drive down on 12 lines, '
-                   'by up to 2.1 dB']},
+         'flags': [('Limit will be active from 310 to 354 Hz: it holds the drive down on 12 lines, '
+                   'by up to 2.1 dB')]},
     ],
     'basis': 'Predicted from this identification, taking the article to respond in proportion to '
              'the drive.',

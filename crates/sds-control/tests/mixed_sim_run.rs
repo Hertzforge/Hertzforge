@@ -1279,10 +1279,18 @@ async fn the_control_error_follows_an_active_limit_on_the_floor() {
     );
     schema.assert_valid(&end, Some("mixedState"));
     let data = c.of_topic("mixed.data");
+    // The last frame with the limit active and both parts still playing: the parts end before
+    // the floor does.
     let e = data
         .iter()
-        .rfind(|e| e.data()["plots"][0]["views"][0]["regions"].is_array())
-        .expect("a frame with a limit active");
+        .rfind(|e| {
+            let view = &e.data()["plots"][0]["views"][0];
+            let parts = view["series"]
+                .as_array()
+                .map_or(0, |all| all.iter().filter(|s| s["role"] == "other").count());
+            view["regions"].is_array() && parts == 2
+        })
+        .expect("a frame with a limit active and both parts playing");
     schema.assert_valid(e.data(), Some("mixedData"));
     let dec = e.decoded.as_ref().unwrap();
     let view = &e.data()["plots"][0]["views"][0];
