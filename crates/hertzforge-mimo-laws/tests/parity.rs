@@ -11,6 +11,7 @@ use common::*;
 use hertzforge_law_host::{DiagnosticKind, Param, ParamValue};
 use hertzforge_mimo_laws::{BuiltinMimoLaw, DiagKind, ParamKindDecl, ParamVal, ZeroLaw};
 use hertzforge_sdm::law::{MimoControlLaw, MimoInput};
+use hertzforge_sdm::HermitianStack;
 
 const ZERO: &str = "hertzforge_law_mimo_zero";
 
@@ -117,6 +118,7 @@ fn file_of(law: BuiltinMimo) -> &'static str {
         BuiltinMimo::NearlyIndependent => "hertzforge_law_mimo_nearly_independent",
         BuiltinMimo::BroydenCongruence => "hertzforge_law_mimo_broyden_congruence",
         BuiltinMimo::LCurveTikhonov => "hertzforge_law_mimo_lcurve_tikhonov",
+        BuiltinMimo::OptimalDiagonal => "hertzforge_law_mimo_optimal_diagonal",
     }
 }
 
@@ -189,9 +191,8 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
                 ("limit_up_percent", num(50.0)),
                 ("limit_down_percent", num(50.0)),
                 ("convergence", num(0.7)),
-                ("solve", choice("set_to_zero")),
-                // Off by default in this law.
-                ("solve_weighting", choice("target")),
+                ("relative_fit", ParamVal::Toggle(true)),
+                ("constrained_levels", ParamVal::Toggle(false)),
             ],
             ("convergence", 0.5, 0.505),
         ),
@@ -199,11 +200,10 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
             vec![
                 ("regularization_constant", num(0.05)),
                 ("convergence", num(0.8)),
-                ("solve", choice("set_to_zero")),
-                ("solve_weighting", choice("none")),
-                ("exact_tolerance", num(1e-6)),
-                ("level_set", ParamVal::Toggle(false)),
-                ("loop", choice("open")),
+                ("relative_fit", ParamVal::Toggle(false)),
+                ("constrained_levels", ParamVal::Toggle(false)),
+                ("met_tolerance", num(0.0)),
+                ("match_level", ParamVal::Toggle(false)),
             ],
             ("regularization_constant", 0.01, 0.0101),
         ),
@@ -211,28 +211,21 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
             vec![
                 ("regularization", choice("tikhonov")),
                 ("regularization_amount", num(1e-2)),
-                ("max_drive_coherence", num(0.9)),
-                ("start_cap", ParamVal::Toggle(true)),
-                ("start_cap_db", num(-6.0)),
-                ("convergence", num(0.7)),
-                ("max_step_db", num(2.0)),
-                ("ridge", num(0.2)),
-                ("resonance_sensitivity", num(1.0)),
-                ("resonance_halfwidth_oct", num(0.5)),
-                ("resonance_min_gain", num(0.2)),
-                ("ceiling_db", num(6.0)),
-                ("broyden_gain", num(0.4)),
-                ("coherence_power", num(2.0)),
-                ("model_anchor", num(0.1)),
-                ("min_du_db", num(0.1)),
-                ("split_level", ParamVal::Toggle(false)),
-                ("base_on_command", ParamVal::Toggle(false)),
-                ("realize_tol_db", num(1.0)),
-                ("phase_steering", ParamVal::Toggle(false)),
-                ("max_phase_step_deg", num(10.0)),
-                ("effective_averages", num(19.0)),
+                ("first_drive_cut_db", num(2.0)),
+                ("convergence", num(0.8)),
+                ("learning_rate", num(1.0)),
+                ("model_share", num(0.3)),
+                ("least_change_db", num(0.02)),
+                ("level_apart", ParamVal::Toggle(false)),
+                ("coherence_weighting", num(2.0)),
+                ("turn_phases", ParamVal::Toggle(false)),
+                ("peak_slowing", num(1.0)),
+                ("peak_reach_oct", num(0.5)),
+                ("ceiling_db", num(3.0)),
+                ("most_correlation", num(0.7)),
+                ("corrected_drive", choice("played")),
             ],
-            ("broyden_gain", 0.5, 0.505),
+            ("convergence", 0.5, 0.505),
         ),
         BuiltinMimo::LCurveTikhonov => (
             vec![
@@ -240,6 +233,14 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
                 ("coherence_floor", num(0.3)),
             ],
             ("coherence_floor", 0.3, 0.303),
+        ),
+        BuiltinMimo::OptimalDiagonal => (
+            vec![
+                ("handoff", ParamVal::Toggle(false)),
+                ("drive_price", num(3.0)),
+                ("max_drive_coherence", num(0.8)),
+            ],
+            ("drive_price", 1.0, 1.01),
         ),
     }
 }
@@ -290,6 +291,141 @@ fn every_built_in_law_agrees_native_and_as_a_law_file() {
         }
     }
     println!("worst relative difference, native against law file, every law: {worst:.3e}");
+}
+
+/// The refinements and settings the test over every law leaves at their defaults, the played drive
+/// 0.46 dB under the command so that the tolerance on it matters.
+#[test]
+fn the_congruence_and_independent_laws_agree_at_their_other_settings() {
+    let num = ParamVal::Number;
+    let run = |law: BuiltinMimo, native: &Given, file: Option<&Given>, s: &Synthetic| {
+        let build = |given: &Given| {
+            let resolved = law.spec().resolve(given).expect("valid parameters");
+            law.build(&s.setup, &resolved).expect("builds natively")
+        };
+        let mut one = build(native);
+        let mut two = file.map(|given| {
+            let params: Vec<Param> = given.iter().map(|(k, v)| host_param(k, v)).collect();
+            wasm_law(file_of(law), &s.setup, &params)
+        });
+        let needs = one.needs().to_vec();
+        let (mut y, mut x) = (s.sysid_response.clone(), s.sysid_drive.clone());
+        let (mut worst, mut drives, mut at_zero) = (0.0f64, Vec::new(), 0.0);
+        for l in 0..=10u64 {
+            let csd = cross(&s.plant, &x);
+            let inputs = s.inputs(&y, &x, &csd, l, &needs);
+            let call = |law: &mut dyn MimoControlLaw| {
+                if l == 0 {
+                    law.seed(&inputs)
+                } else {
+                    law.iterate(&inputs)
+                }
+                .expect("a drive")
+            };
+            let a = call(one.as_mut());
+            if let Some(two) = &mut two {
+                let b = call(two);
+                for line in 0..s.setup.lines {
+                    worst = worst.max(line_rel(&a.drive, &b.drive, line));
+                }
+                worst = worst.max(diag_rel(&a, &b));
+            }
+            if law != BuiltinMimo::BroydenCongruence {
+                let out = Run {
+                    outputs: vec![a.clone()],
+                };
+                at_zero += out.per_line(0, "levels_at_zero").iter().sum::<f64>();
+            }
+            x = a.drive;
+            drives.push(x.clone());
+            x.scale_lines(&vec![0.9; s.setup.lines]).expect("dims");
+            y = s.respond(&x, l + 1);
+        }
+        (worst, drives, at_zero)
+    };
+    let apart = |a: &[HermitianStack], b: &[HermitianStack]| {
+        a.iter()
+            .zip(b)
+            .flat_map(|(a, b)| (0..a.lines()).map(move |l| line_rel(a, b, l)))
+            .fold(0.0f64, f64::max)
+    };
+
+    let broyden: Given = vec![
+        ("level_step_db", num(1.0)),
+        ("phase_step_deg", num(2.0)),
+        ("damping", num(0.3)),
+        ("most_averages", num(20.0)),
+        ("peak_slowing", num(0.25)),
+        ("first_drive_cut_db", num(0.0)),
+        ("peak_least", num(0.9)),
+        ("played_tolerance_db", num(0.2)),
+    ];
+    let open: Given = vec![("closed_loop", ParamVal::Toggle(false))];
+    let both: Given = vec![
+        ("relative_fit", ParamVal::Toggle(true)),
+        ("constrained_levels", ParamVal::Toggle(true)),
+    ];
+    for (nc, nd, seed) in [(3, 2, 24u64), (6, 4, 25)] {
+        let s = run_for_parity(seed, nc, nd);
+        for (law, given) in [
+            (BuiltinMimo::BroydenCongruence, &broyden),
+            (BuiltinMimo::NearlyIndependent, &open),
+            (BuiltinMimo::NearlyIndependent, &both),
+            (BuiltinMimo::Independent, &both),
+        ] {
+            let (worst, drives, at_zero) = run(law, given, Some(given), &s);
+            println!("{law:?} {nc} x {nd} {given:?}: {worst:.1e}, {at_zero} levels at zero");
+            assert!(worst <= PARITY, "{worst:e}");
+            if law != BuiltinMimo::BroydenCongruence {
+                assert!(at_zero > 0.0, "the constrained solve did nothing");
+                continue;
+            }
+            // Each setting matters here, so its agreement says something.
+            for i in 0..given.len() {
+                let without: Given = given
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                let other = run(law, &without, None, &s).1;
+                assert!(apart(&drives, &other) > 1e-6, "{}", given[i].0);
+            }
+        }
+        let with = |v: f64| -> Given {
+            vec![
+                ("closed_loop", ParamVal::Toggle(false)),
+                ("regularization_constant", num(v)),
+            ]
+        };
+        let law = BuiltinMimo::NearlyIndependent;
+        let seen = run(law, &with(0.01), Some(&with(0.0101)), &s).0;
+        assert!(seen > 1e3 * PARITY, "a 1% change was not seen: {seen:e}");
+    }
+}
+
+/// Long enough for every range to be handed to the Broyden congruence law, on an estimate far
+/// enough off for that to happen.
+#[test]
+fn the_optimal_diagonal_law_agrees_through_its_handoff() {
+    let law = BuiltinMimo::OptimalDiagonal;
+    let mut s = run_for_parity(23, 6, 4);
+    // One control answers half as strongly as the estimate says.
+    for line in 0..s.setup.lines {
+        for d in 0..4 {
+            s.plant.set(line, 0, d, s.plant.get(line, 0, d) * 0.5);
+        }
+    }
+    let resolved = law.spec().resolve(&[]).expect("valid parameters");
+    let mut native = law.build(&s.setup, &resolved).expect("builds natively");
+    let run = closed_loop(native.as_mut(), &s, 30);
+    assert_eq!(run.scalar(19, "ranges_with_broyden"), 0.0);
+    assert!(run.scalar(30, "ranges_with_broyden") > 0.0);
+    let mut native = law.build(&s.setup, &resolved).expect("builds natively");
+    let mut file = wasm_law(file_of(law), &s.setup, &[]);
+    let p = parity(native.as_mut(), &mut file, &s, 30);
+    println!("{law:?} through its handoff: {p:?}");
+    assert!(p.drive <= PARITY && p.diagnostics <= PARITY, "{p:?}");
 }
 
 #[test]

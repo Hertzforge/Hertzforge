@@ -22,6 +22,7 @@
 //! parameters; on a hardware station each role's law must clear
 //! `hertzforge_mimo_mixed_laws::may_arm_in_role`.
 
+use crate::mimo::saved_settings;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -56,6 +57,8 @@ pub enum WireReference {
 pub struct WireMimoMixed {
     /// The configuration as accepted.
     pub raw: Value,
+    /// What is said of a floor law's settings saved under earlier names.
+    pub renamed: Vec<Item>,
     pub title: String,
     pub operator: String,
     pub article: String,
@@ -121,6 +124,9 @@ pub(crate) fn unread_member(written: &Value, read: &Value, path: &str) -> Option
 
 /// Parse `config`: an object; the wire's members taken out of it.
 pub fn parse(config: &Value) -> Result<WireMimoMixed, MethodError> {
+    let (config, renamed) =
+        saved_settings::read(config, "/law/floor", "param_unknown", "law.floor.params");
+    let config = &*config;
     let Some(o) = config.as_object() else {
         return Err(MethodError::bad_params(
             "config",
@@ -194,6 +200,7 @@ pub fn parse(config: &Value) -> Result<WireMimoMixed, MethodError> {
     });
     Ok(WireMimoMixed {
         raw: config.clone(),
+        renamed,
         title: o
             .get("title")
             .and_then(Value::as_str)
@@ -633,6 +640,7 @@ pub fn check(
     cat: &LawCatalog,
 ) -> (Report, Option<Checked>) {
     let mut r = Report::default();
+    r.warnings.extend(w.renamed.iter().cloned());
     if !(w.fs_hz.is_finite() && w.fs_hz > 0.0) {
         r.errors.push(Item::field(
             "out_of_range",

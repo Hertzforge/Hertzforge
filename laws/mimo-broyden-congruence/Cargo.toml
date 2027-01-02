@@ -5,9 +5,9 @@ edition.workspace = true
 license = "MIT"
 publish = false
 
-# A built-in multiple-output Random law, N. Hunter's Broyden congruence law, as a law file. It is
-# the controller's own `hertzforge_mimo_laws::BroydenCongruenceLaw`, so the native law and the law
-# file are one implementation. Built to a law file by `scripts/build_laws.sh`.
+# A built-in multiple-output Random law, the Broyden congruence law (method by N. Hunter), as a law
+# file. It exports the controller's own `hertzforge_mimo_laws::BroydenCongruenceLaw`, so there is
+# one implementation. Built to a law file by `scripts/build_laws.sh`.
 [lib]
 crate-type = ["cdylib"]
 

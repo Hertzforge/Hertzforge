@@ -11908,6 +11908,14 @@ folder.
   `default`; `choice` with `options`; `curve` (`[frequency, value]` points) with `unit`, `min`,
   `max`. Nothing in a screen is specific to a law. A parameter with `applies_with` `frf_update`
   acts only while the FRF is updated during the run (`control.frf` `update`).
+- A setup saved by an earlier version may give a built-in MIMO Random law's settings by names the
+  law no longer declares. The service reads each as the setting that took its place, with the unit
+  and the sense changed where they differ. A value the present setting does not take is replaced by
+  the more careful of its default and the nearest it takes. The setup is then checked as any other,
+  and carries a warning that names the earlier settings, with another for each value replaced:
+  `law_param_unknown` at `setup.law.params` in MIMO Random and at `config.law.params` in Model
+  Finder, `param_unknown` at `law.floor.params` in MIMO Mixed. The run's record keeps the setup by the
+  present names. A name that was never a setting is refused as it is in any setup.
 - `diagnostics` are the numbers a law reports each loop; for a MIMO law `layout` is `scalar`,
   `per_line`, `per_control_line` or `per_drive_line` (null for a single-output law).
 - `shapes` and `needs` (the optional inputs the law reads) are null for a single-output law and
