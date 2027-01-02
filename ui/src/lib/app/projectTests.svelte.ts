@@ -17,7 +17,9 @@
  *   start, in a list every window of this browser reads, and added when it has ended
  *   (`project.add_run`): by the window that started it while that one has the project open, and else
  *   by another that has. No other project gets it unless a person says so there (`again`), and
- *   until then it is said where it waits (`held`). The project is not saved by any of this, so what
+ *   until then it is said where it waits (`held`). A run an agent started is of the window that handed
+ *   it the station, and so of the project open there then. Where no window here did, or none had a
+ *   project open, it waits in the list for a person, whoever is in control. The project is not saved by any of this, so what
  *   was added stays noted until it is (`added`): where the project goes away unsaved, it waits again.
  * - A setup that was applied, and a series that was loaded, belong to the project open then in the
  *   same way, and wait for it in a list of their own (`heldSetups`).
@@ -98,8 +100,10 @@ export interface WaitingRun {
 	test: string | null;
 	/** Null where its project is not known: this window had none yet, or did not start the run. */
 	home: Home | null;
-	/** The page that started it; blank where that was none of this browser's. */
+	/** The page that started it, or handed the station to the agent that did; blank where that was none of this browser's. */
 	page: string;
+	/** The agent that started it, by the name it gave. */
+	agent?: string;
 	/** The control service it ran on: another one's screens say nothing of it. */
 	at: string;
 	/** `live` until it ends; `waiting` for the service, or for its own project; `refused` until it is tried again. */
@@ -115,6 +119,7 @@ export interface WaitingRun {
 /** Where a run went that was added, for every window that shows it. */
 interface Went {
 	folder: string;
+	agent?: string;
 	/** Its record there, and the test it is in with its name in that; blank where it is in none. */
 	record: string;
 	test: string;
@@ -266,7 +271,7 @@ export class ProjectTests implements RunInProject {
 	/** The pages open when it was last asked; undefined until it was. A browser that does not say leaves none: a run added twice is held once. */
 	private there = $state.raw<string[] | undefined>(undefined);
 	/** Whether this window had control as the run on each screen began: only then did it start it. */
-	private started: Partial<Record<TestTypeId, boolean>> = {};
+	private started: Partial<Record<TestTypeId, { here: boolean; agent?: string }>> = {};
 	/** The project as it was when the service last would not have something in it: it is not asked again until that changes. */
 	private stuck = $state.raw<ProjectSummary | null>(null);
 	private looking = false;
@@ -640,7 +645,8 @@ export class ProjectTests implements RunInProject {
 	 * one that has ended is ready to be added. Called whenever a run, the control or the project changes.
 	 */
 	see(): void {
-		const { isController } = this.app.acquire;
+		const { isController, handedToAgent, agent } = this.app.acquire;
+		const holder = agent.holder?.kind === 'agent' ? agent.holder.name : undefined;
 		const now = this.home;
 		const ended: string[] = [];
 		const key = now && `${now.opened}/${keyOfHome(now)}`;
@@ -654,7 +660,7 @@ export class ProjectTests implements RunInProject {
 				const run = store.run;
 				// a store that has not heard from the control service says nothing of its run
 				if (!run) continue;
-				if (store.isLive) this.started[screen] ??= isController;
+				if (store.isLive) this.started[screen] ??= { here: isController || handedToAgent, ...(!isController && holder !== undefined ? { agent: holder } : {}) };
 				else delete this.started[screen];
 				const live = store.isLive ? (run.record?.folder ?? null) : null;
 				next = next.map((r) => {
@@ -663,11 +669,18 @@ export class ProjectTests implements RunInProject {
 					ended.push(r.folder);
 					return { ...r, state: 'waiting' as const };
 				});
-				const mine = !!this.started[screen];
-				// one that is no window's here is noted once this one has it to end, and asked about then
-				if (!live || (!mine && !isController) || next.some((r) => sameFolder(r.folder, live))) continue;
+				const by = this.started[screen];
+				const byAgent = by?.agent !== undefined;
+				// with no project open here, an agent's run is not taken for the next one's that is opened
+				const mine = !!by?.here && !(byAgent && !now);
+				const noted = live ? next.find((r) => sameFolder(r.folder, live)) : undefined;
+				// one that is no window's here is noted once this one has it to end, or at once where an agent started it, and asked about then
+				if (!live || (!mine && !isController && !byAgent)) continue;
+				// another window may have noted an agent's run first: it is the one's that handed the station over
+				if (noted && !(mine && byAgent && noted.page === '' && !noted.home)) continue;
 				const module = screen === 'mimo_random' && this.app.series.underWay ? 'series' : moduleOf(screen);
-				next = [...next, { folder: live, screen, module, test: mine ? (this.at(module)?.id ?? null) : null, home: mine ? now : null, page: mine ? this.page : '', at: this.station, state: 'live' }];
+				const own: WaitingRun = { folder: live, screen, module, test: mine ? (this.at(module)?.id ?? null) : null, home: mine ? now : null, page: mine ? this.page : '', ...(byAgent ? { agent: by.agent } : {}), at: this.station, state: 'live' };
+				next = [...next.filter((r) => r !== noted), own];
 			}
 			return next;
 		});
@@ -887,8 +900,9 @@ export class ProjectTests implements RunInProject {
 		return this.whyWaits(run) ?? (this.app.project.busy !== null && this.adding === null ? 'The project is busy. The run is added next.' : 'It is being added now.');
 	}
 	/** Why no project is known for it, or null where one is, or where it is this window's own and goes to the project it has next. */
-	private homeless({ home, page }: Pick<WaitingRun, 'home' | 'page'>, done: string): string | null {
+	private homeless({ home, page, agent }: Pick<WaitingRun, 'home' | 'page' | 'agent'>, done: string): string | null {
 		if (home) return null;
+		if (agent !== undefined && page === '') return `An agent (${agent}) started it, and no window here had handed it the station with a project open, so its project is not known.`;
 		if (page === this.page) return this.app.landing.page ? `No project was open when it was ${done}. It goes to the project that is opened or made here.` : null;
 		return page === '' ? 'It was not started from a window here, so its project is not known.' : `No project was open in its window when it was ${done}, so its project is not known.`;
 	}
@@ -1064,9 +1078,10 @@ export class ProjectTests implements RunInProject {
 
 	/** Note where a run went: the window that ran it says so, whichever added it. */
 	private wentTo(folder: string, res: AddedRun): void {
+		const agent = this.runsOwed.all.find((r) => sameFolder(r.folder, folder))?.agent;
 		const { title = '', file = null, key, opened = '', modified = false } = this.summary ?? {};
 		const left = res.left.length ? ' Its long time histories stay in the run folder; the project tree lists them, with Bring In.' : '';
-		this.went.change((all) => [...all.filter((w) => !sameFolder(w.folder, folder)), { folder, record: res.record, test: this.placeOf(res.record) ?? '', title, file, ...(key ? { key } : {}), left, page: this.page, opened, unsaved: modified }].slice(-WENT_KEPT));
+		this.went.change((all) => [...all.filter((w) => !sameFolder(w.folder, folder)), { folder, ...(agent !== undefined ? { agent } : {}), record: res.record, test: this.placeOf(res.record) ?? '', title, file, ...(key ? { key } : {}), left, page: this.page, opened, unsaved: modified }].slice(-WENT_KEPT));
 	}
 	/** The test a run's record is in and what it is called there, '' where that is none, or null where the project does not have it. */
 	private placeOf(record: string): string | null {
@@ -1084,10 +1099,10 @@ export class ProjectTests implements RunInProject {
 		const next = { ...w, test, title: now.title, file: now.file, ...(now.key ? { key: now.key } : {}), unsaved: w.unsaved && !!this.summary?.modified };
 		return JSON.stringify(next) === JSON.stringify(w) ? [w] : [next];
 	}
-	private wentSaid({ test, title, file, key, left, page, opened, unsaved }: Went): string {
+	private wentSaid({ test, title, file, key, left, page, opened, unsaved, agent }: Went): string {
 		const here = opened === (this.summary?.opened ?? '');
 		const project = this.homeSaid({ home: { opened, title, file, key } });
-		return `Added to ${test ? `${test}, in ` : ''}${project}${page === this.page ? '' : ', by another window'}.${left}${unsaved ? ` The project ${here ? '' : 'there '}is not saved yet.` : ''}`;
+		return `${agent === undefined ? '' : `An agent (${agent}) ran it. `}Added to ${test ? `${test}, in ` : ''}${project}${page === this.page ? '' : ', by another window'}.${left}${unsaved ? ` The project ${here ? '' : 'there '}is not saved yet.` : ''}`;
 	}
 
 	private dropped(folder: string): void {

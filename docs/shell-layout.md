@@ -205,6 +205,11 @@ first, in the words `project.test_holds` gives.
   nothing of its own either: a new project made where the file was does not get the run. A file from
   before projects had an id is taken for the same one only where it holds the test the run was made in,
   and else the run waits and says so.
+- **A run an agent started** is the window's that handed it the station, and goes into the project that
+  was open there when it began; the line says which agent ran it. Where no window of this browser handed
+  the station over, or the one that did had no project open, it waits in the list with Add to This
+  Project, whoever is in control. An agent that works from a project of its own is not known to: what it
+  runs on this window's hand-off comes here.
 - **When a run has ended**, the window that started it adds it, whoever ended it, to the test it ran
   from. Where that window is gone, or has another project open, one that has the run's project open adds
   it. What waits is listed until it has gone in, with who is to add it. The person stays on the

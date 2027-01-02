@@ -838,6 +838,11 @@ export class AcquireState {
 	/** Whether this screen handed the seat to an agent and keeps its lease for the seat's return. */
 	private handedAway = false;
 
+	/** An agent works at this station by this screen's hand-off. */
+	get handedToAgent(): boolean {
+		return this.handedAway;
+	}
+
 	private handedAwayAfter(was: string, role: string, holder: SessionState['holder_kind']): boolean {
 		if (role === 'controller' || this.lease === null || holder !== 'agent') return false;
 		return was === 'controller' || this.handedAway;
