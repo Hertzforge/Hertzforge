@@ -106,6 +106,7 @@ impl Service {
         ),
         MethodError,
     > {
+        let unread = crate::config_members::SRS.check(config)?;
         let w = config::parse(config)?;
         let (tbl, table_report) = {
             let inner = self.inner.lock().await;
@@ -123,20 +124,21 @@ impl Service {
         };
         let timeout_s = self.opts.timeout.as_secs_f64();
         let id = w.law.id.clone();
-        let (w, report, derived, facts) = self
-            .with_catalog(move |cat| {
-                let lookup = |i: &str| law_facts(cat, i);
-                let ctx = CheckContext {
-                    table: &tbl,
-                    law: &lookup,
-                    timeout_s,
-                };
-                let (report, derived) = w.check(&ctx);
-                let facts = law_facts(cat, &id);
-                Ok((w, report, derived, facts))
-            })
+        let facts = self
+            .with_catalog(move |cat| Ok(law_facts(cat, &id)))
             .await?;
+        let known = facts.clone();
+        let (w, report, derived) = apart(move || {
+            let (report, derived) = w.check(&CheckContext {
+                table: &tbl,
+                law: &|i: &str| known.clone().filter(|_| i == w.law.id),
+                timeout_s,
+            });
+            (w, report, derived)
+        })
+        .await?;
         let mut all = table_report;
+        all.warnings.extend(unread);
         all.extend(report);
         let derived = if all.errors.is_empty() { derived } else { None };
         Ok((w, all, derived, facts))
@@ -309,7 +311,9 @@ impl Service {
         let (er, _) = probe.check(&CheckContext {
             table: &preview_table(),
             law: &|id: &str| (id == "srs_ratio").then(laws::builtin_srs_facts),
-            timeout_s: f64::INFINITY,
+            // No record fits, so the check stops short of its synthesis: only the
+            // items before it are read here, and this thread serves every connection.
+            timeout_s: 0.0,
         });
         r.errors.extend(
             er.errors.into_iter().filter(
@@ -334,9 +338,7 @@ impl Service {
             };
             return Err(MethodError::bad_params(&field, first.message.clone()));
         }
-        let syn = tokio::task::spawn_blocking(move || preview::synthesize(&w))
-            .await
-            .map_err(|e| MethodError::internal(format!("the preview failed: {e}")))?;
+        let syn = apart(move || preview::synthesize(&w)).await?;
         let env = probe.envelope_bands(syn.bands_hz.len());
         let mut arrays = Arrays::new();
         let result =
@@ -495,7 +497,7 @@ impl Service {
                 }
             };
         let above_spec_confirmed = !start && crate::pulse::spec_scale::confirmed(params)?;
-        let run = {
+        let (run, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.srs.clone().ok_or_else(not_configured)?;
@@ -508,34 +510,11 @@ impl Service {
                 )
                 .with_detail(json!({"outcome": v.end.as_ref().map(|e| e.outcome)})));
             }
-            if inner.random_live()
-                || inner.mimo_live()
-                || inner.shock_live()
-                || inner.sine_live()
-                || inner.mixed_live()
-                || inner.twr_live()
-                || inner.explorer_live()
-                || inner.recorder_live()
-                || inner.playback_live()
-                || inner.modal_test_live()
-                || inner.model_finder_live()
-                || inner.mimo_twr_live()
-                || inner.mimo_shock_live()
-                || inner.mimo_sine_live()
-            {
-                inner.run_active()?;
-            }
             if v.state.is_busy() || (!start && v.state == State::Armed) {
                 inner.run_active()?;
             }
-            if inner.sim_running() {
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
-            run
+            let starting = inner.starting(super::Beside::Srs, &run.id)?;
+            (run, starting)
         };
         let mut ctx = self
             .srs_arm_context(&run, self.operator(conn).await)
@@ -966,12 +945,28 @@ impl Service {
     }
 }
 
-/// The offline synthesis of `w`, off the async threads.
+/// What `f` works out, on a thread of its own: a synthesis can take minutes, and the
+/// process does not end before every task of the runtime's own threads has. A plain
+/// thread ends with the process. For arithmetic alone: nothing here may touch a file or
+/// a station.
+async fn apart<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, MethodError> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("srs-synthesis".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| MethodError::internal(format!("could not start the synthesis: {e}")))?;
+    rx.await
+        .map_err(|_| MethodError::internal("the synthesis failed"))
+}
+
+/// The offline synthesis of `w`.
 async fn synthesize(w: &WireSrs) -> Result<preview::Synthesis, MethodError> {
     let s = w.synthesis.clone();
-    tokio::task::spawn_blocking(move || preview::synthesize(&s))
-        .await
-        .map_err(|e| MethodError::internal(format!("the synthesis failed: {e}")))
+    apart(move || preview::synthesize(&s)).await
 }
 
 /// The table a preview's checks run against: a control row and a drive row.

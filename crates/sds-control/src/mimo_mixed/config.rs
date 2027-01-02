@@ -95,9 +95,14 @@ fn text(o: &Map<String, Value>, key: &str) -> String {
 }
 
 /// The first member of `written` (at `path`) that `read`, the same object as the
-/// controller read it and wrote it back, does not have, as its path and its
-/// parent's path. A null member is the default asked for and is not counted.
-pub(crate) fn unread_member(written: &Value, read: &Value, path: &str) -> Option<(String, String)> {
+/// controller read it and wrote it back, does not have, as its path, its parent's
+/// path and the member it is a slip of, if one is near. A null member is the
+/// default asked for and is not counted.
+pub(crate) fn unread_member(
+    written: &Value,
+    read: &Value,
+    path: &str,
+) -> Option<(String, String, Option<String>)> {
     match (written, read) {
         (Value::Object(w), Value::Object(r)) => w.iter().find_map(|(k, v)| {
             if v.is_null() {
@@ -109,7 +114,11 @@ pub(crate) fn unread_member(written: &Value, read: &Value, path: &str) -> Option
                 format!("{path}.{k}")
             };
             match r.get(k) {
-                None => Some((at, path.to_owned())),
+                None => {
+                    let taken: Vec<&str> = r.keys().map(String::as_str).collect();
+                    let meant = crate::config_members::near(k, &taken).map(str::to_owned);
+                    Some((at, path.to_owned(), meant))
+                }
                 Some(rv) => unread_member(v, rv, &at),
             }
         }),
@@ -742,18 +751,22 @@ pub fn check(
     // a word (a misspelt `peak_V` in a drive): what was written is compared with
     // what was read, and the first member that is not there is refused.
     if let Ok(read) = serde_json::to_value(&cfg) {
-        if let Some((at, parent)) = unread_member(&Value::Object(w.core.clone()), &read, "") {
+        if let Some((at, parent, meant)) = unread_member(&Value::Object(w.core.clone()), &read, "")
+        {
             r.errors.push(Item::field(
                 "config_unreadable",
                 &at,
                 format!(
-                    "\"{}\" is not a member of {}; check its spelling.",
+                    "\"{}\" is not a member of {}; {}",
                     at.rsplit('.').next().unwrap_or(&at),
                     if parent.is_empty() {
                         "the configuration"
                     } else {
                         &parent
-                    }
+                    },
+                    meant.map_or("check its spelling.".to_owned(), |m| format!(
+                        "did you mean \"{m}\"?"
+                    ))
                 ),
             ));
             return (r, None);

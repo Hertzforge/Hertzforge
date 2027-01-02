@@ -11,7 +11,7 @@
 	import type { SineConfig, SineLiveHead, SineState } from '$lib/protocol/sine';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock, db, levelReadout } from '../words';
-	import { errorWords, hz, identificationWords, onLevel, progressOf, sineLevelStatus, sineTripFacts, sweepWords, trackingWords, SINE_TRIP_WORDS } from './sineWords';
+	import { errorWords, hz, identificationWords, onLevel, progressOf, rangeOverloadWords, sineLevelStatus, sineTripFacts, sweepWords, trackingWords, SINE_TRIP_WORDS } from './sineWords';
 	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { levelAboveSpec } from '../aboveSpec';
 	import { withArming } from '$lib/acquire/stationNow.svelte';
@@ -67,6 +67,7 @@
 	const trip = $derived(status?.end?.trip ?? null);
 	const idWords = $derived(identificationWords(status?.identification ?? null));
 	const law = $derived(status?.law ?? null);
+	const overload = $derived(rangeOverloadWords(live));
 	const errTone = $derived(live?.alarm ? 'warn' : 'pass');
 </script>
 
@@ -128,6 +129,7 @@
 	{#if scale}<p class="aq-muted aq-small" data-testid="sine-level-scale">Test spec scaled {scale > 0 ? '+' : ''}{Number(scale.toFixed(2))} dB</p>{/if}
 	{#if status?.tracking_set && !compact}<p class="aq-muted aq-small" data-testid="sine-level-tracking">Tracking filter set itself to {trackingWords(status.tracking_set)} to follow the sweep</p>{/if}
 	{#if err && !shown.ended && !status?.returning}<p class="line err {errTone}" data-testid="sine-error-words">{err}</p>{/if}
+	{#if overload}<p class="line err warn" role="status" data-testid="sine-range-overload">{overload}</p>{/if}
 
 	{#if progress !== null}
 		<div class="progress" data-testid="sine-progress" data-progress={progress.toFixed(3)}>

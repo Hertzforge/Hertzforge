@@ -779,17 +779,14 @@ impl Service {
                 )
             })?;
         let (run, by) = self.sensor_answering(conn).await?;
-        if run.phase() == crate::calibrate::sensor_run::Phase::Configured {
-            // The first acknowledgment makes the run live: no other run may be.
-            let inner = self.inner.lock().await;
-            inner.run_active()?;
-            if inner.sim_running() {
-                return Err(refused(
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
+        // The first acknowledgment makes the run live: no other run may be.
+        let _starting = match run.phase() {
+            crate::calibrate::sensor_run::Phase::Configured => {
+                let inner = self.inner.lock().await;
+                Some(inner.starting(super::Beside::Nothing, &run.id)?)
             }
-        }
+            _ => None,
+        };
         let by = protocol::param_str(params, "by")?
             .filter(|s| !s.trim().is_empty())
             .map_or(by, str::to_owned);

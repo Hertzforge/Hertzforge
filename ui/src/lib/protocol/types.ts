@@ -1667,6 +1667,8 @@ export type ItemReason =
 	| 'levels_not_ascending'
 	| 'dwell_missing'
 	| 'last_dwell_ignored'
+	// a member of the configuration that nothing reads
+	| 'member_unknown'
 	| 'level_above_spec'
 	| 'scale_above_spec'
 	| 'no_time_at_full_level'

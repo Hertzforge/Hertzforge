@@ -253,6 +253,9 @@ pub struct ControlSnapshot {
     /// The limit channels' ceiling on the drive, drive units peak; `None`
     /// when there is none or it is unbounded.
     pub notch_ceiling: Option<f64>,
+    /// While the limit channels hold the drive, the channel-table index of the one
+    /// the ceiling is from; `None` when none holds it.
+    pub notch_channel: Option<u32>,
     /// Whether test progress is held (the operator's hold).
     pub held: bool,
     /// Whether a one-direction sweep is on its way back to its start, with
@@ -352,6 +355,7 @@ pub(crate) struct ControlSnapshotRef<'a> {
     pub drive_vpk: f64,
     pub cola_vpk: Option<f64>,
     pub notch_ceiling: Option<f64>,
+    pub notch_channel: Option<u32>,
     pub held: bool,
     pub returning: bool,
     pub direction: Option<SweepDirection>,
@@ -405,6 +409,7 @@ impl StatusCell {
             s.drive_vpk = r.drive_vpk;
             s.cola_vpk = r.cola_vpk;
             s.notch_ceiling = r.notch_ceiling;
+            s.notch_channel = r.notch_channel;
             s.held = r.held;
             s.returning = r.returning;
             s.direction = r.direction;
@@ -863,6 +868,13 @@ pub struct SineProcessStep {
     /// The drive scale actually applied this tick window (for the notch
     /// sensitivity ratio and the status).
     current_drive_scale: f64,
+    /// The amplitude the output plays on this frame. A change of the drive in force is spread
+    /// over the tick that plays it, from `output_from`, so the amplitude does not step between
+    /// two samples; what a limit, a ceiling or a stop takes off is off at once (`glide`).
+    output_scale: f64,
+    output_from: f64,
+    /// The change this tick made may be spread over the tick.
+    glide: bool,
     /// A one-direction sweep's return, while one is under way.
     returning: Option<Return>,
     /// The part of the drive played, 1 but for a return's ramps and its quiet.
@@ -1276,6 +1288,9 @@ impl SineProcessStep {
             bb_pub_buf: Vec::with_capacity(n_control),
             overload_pub_buf: Vec::with_capacity(n_control),
             current_drive_scale: b.start_level_scale,
+            output_scale: b.start_level_scale,
+            output_from: b.start_level_scale,
+            glide: false,
             returning: None,
             return_scale: 1.0,
             first_drive: b.start_level_scale / 10f64.powf(start_level_db / 20.0),
@@ -1747,7 +1762,9 @@ impl SineProcessStep {
     /// servo's drive scale at the end of a run is typically orders of magnitude
     /// below the COLA reference amplitude, so it reaches the -120 dB floor first.
     pub fn drive_is_zero(&self) -> bool {
-        self.current_drive_scale == 0.0 && (!self.cola.enabled || self.cola_ramp_scale == 0.0)
+        self.current_drive_scale == 0.0
+            && self.output_scale == 0.0
+            && (!self.cola.enabled || self.cola_ramp_scale == 0.0)
     }
 
     /// Worst-case time for the stop ramp to reach the [`RAMP_FLOOR_SCALE`] floor
@@ -1775,6 +1792,7 @@ impl SineProcessStep {
     /// anything was played (a law that could not be engaged).
     pub fn zero_drive(&mut self) {
         self.current_drive_scale = 0.0;
+        self.play_at_once();
         self.cola_ramp_scale = 0.0;
     }
 
@@ -1932,6 +1950,7 @@ impl SineProcessStep {
             values: LawRecord::values_of(&self.law_buf),
         });
         self.current_drive_scale = drive;
+        self.play_at_once();
         self.first_drive = drive / rung_scale;
         self.note_drive_against_step(drive);
         if let Some(slot) = self.frame_ctx.first_mut() {
@@ -2149,8 +2168,35 @@ impl SineProcessStep {
         let n_frames = self.tick_frames.max(1) as f64;
         broadband.clear();
         broadband.extend(self.broadband_ss.iter().map(|&ss| (ss / n_frames).sqrt()));
+        let before = self.output_scale;
+        self.glide = false;
         self.control_tick_body(&broadband);
+        self.output_from = if self.glide {
+            before
+        } else {
+            self.current_drive_scale
+        };
         self.broadband_buf = broadband;
+    }
+
+    /// The output plays the drive in force from its next frame.
+    fn play_at_once(&mut self) {
+        self.output_scale = self.current_drive_scale;
+        self.output_from = self.current_drive_scale;
+    }
+
+    /// The amplitude of the next frame: on the straight line from the last tick's drive to
+    /// this one's, which it reaches on the tick's last frame, and never outside the two.
+    fn glide_output(&mut self) {
+        let (from, to) = (self.output_from, self.current_drive_scale);
+        let part = (self.tick_frames + 1) as f64 / self.control_tick_frames.max(1) as f64;
+        self.output_scale = if part < 1.0 {
+            (from + (to - from) * part)
+                .max(from.min(to))
+                .min(from.max(to))
+        } else {
+            to
+        };
     }
 
     /// The control-tick logic. `broadband` is the per-channel RMS this tick,
@@ -2341,6 +2387,9 @@ impl SineProcessStep {
             self.jump_hold_remaining -= 1;
         }
 
+        // The drive in force was scaled down above, for a target or a gain known in advance.
+        let scaled_down = self.current_drive_scale < self.output_scale;
+
         // 4. Composite the control channels' tracked amplitudes.
         let measured = self.control_composite();
         self.note_drive_sent(f);
@@ -2438,6 +2487,17 @@ impl SineProcessStep {
                 return;
             }
         }
+        // A rise is spread over the tick, and so is a fall that nothing but the law asks for.
+        // One the ceiling or the target's own fall makes, and one from above the alarm band,
+        // go at once. With limit channels every change does: the notch finds their gain from
+        // the drive in force, and the drive must be there when it is told so.
+        let over = !settling
+            && self
+                .profile
+                .alarm_bounds(f)
+                .is_some_and(|(_, hi)| measured > hi * rung_scale);
+        self.glide = self.limit_channels.is_empty()
+            && (requested > self.output_scale || !(self.drive_clamped || scaled_down || over));
         self.current_drive_scale = requested;
         self.note_drive_against_step(requested);
 
@@ -2902,7 +2962,8 @@ impl SineProcessStep {
         }
     }
 
-    /// The amplitude the output plays: the drive in force, but for a return.
+    /// The amplitude the output plays once the tick's change is in: the drive in force, but
+    /// for a return.
     fn played_drive(&self) -> f64 {
         self.current_drive_scale * self.return_scale
     }
@@ -3203,6 +3264,14 @@ impl SineProcessStep {
             .as_ref()
             .map(|g| g.ceiling())
             .filter(|c| c.is_finite());
+        let held_by = self
+            .notch
+            .as_ref()
+            .filter(|_| notch_binding)
+            .and_then(|g| g.holder());
+        let notch_channel = held_by
+            .and_then(|k| self.limit_channels.get(k))
+            .map(|lc| lc.channel_index);
         let (direction, sweep_rate_hz_per_s, sweep_rate_oct_per_min) = match &self.scheduler {
             SchedulerState::Sweep(s) => {
                 (Some(s.direction()), s.rate_hz_per_s(), s.rate_oct_per_min())
@@ -3229,6 +3298,7 @@ impl SineProcessStep {
             drive_vpk,
             cola_vpk,
             notch_ceiling,
+            notch_channel,
             held,
             returning: self.returning.is_some(),
             direction,
@@ -3277,11 +3347,7 @@ impl SineProcessStep {
                 // the window opens on the next tick).
                 settling: self.tick_settling
                     || (self.ladder.level_db() - self.last_level_db).abs() > 1e-9,
-                held_by: self
-                    .notch
-                    .as_ref()
-                    .filter(|_| notch_binding)
-                    .and_then(|g| g.holder()),
+                held_by,
                 tracked: &self.tracked,
                 phase_deg: &phase_deg,
                 rms: broadband,
@@ -3308,7 +3374,7 @@ impl SineProcessStep {
     /// remove.
     #[inline]
     fn write_drive_frame(&self, sin: f64, out: &mut Vec<f32>) {
-        out.push((sin * self.played_drive()) as f32);
+        out.push((sin * self.output_scale * self.return_scale) as f32);
         if self.out_channels >= 2 {
             let cola = if self.cola.enabled {
                 let a = self.cola.amp * self.cola_ramp_scale * self.return_scale;
@@ -3446,15 +3512,19 @@ impl ProcessStep for SineProcessStep {
             //    full amplitude on a Drive-role DAC. Otherwise use the committed
             //    control scale and a unit COLA ramp.
             if self.ramping_down {
-                self.current_drive_scale *= self.ramp_per_frame;
+                // From what is playing, where a change was still on its way up.
+                self.current_drive_scale =
+                    self.current_drive_scale.min(self.output_scale) * self.ramp_per_frame;
                 if self.current_drive_scale < RAMP_FLOOR_SCALE {
                     self.current_drive_scale = 0.0;
                 }
+                self.play_at_once();
                 self.cola_ramp_scale *= self.ramp_per_frame;
                 if self.cola_ramp_scale < RAMP_FLOOR_SCALE {
                     self.cola_ramp_scale = 0.0;
                 }
             } else {
+                self.glide_output();
                 match self.returning {
                     Some(Return::Down) => {
                         self.return_scale *= self.ramp_per_frame;

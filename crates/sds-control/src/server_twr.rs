@@ -106,10 +106,11 @@ impl Service {
         ),
         MethodError,
     > {
+        let unread = crate::config_members::TWR.check(config)?;
         let w = config::parse(config)?;
-        let (tbl, table_report) = {
+        let (tbl, table_report, rates) = {
             let inner = self.inner.lock().await;
-            (inner.table.looked_at(), {
+            let report = {
                 let ctx = inner.ctx();
                 let mut report = table::validate(&inner.table.looked_at(), &ctx);
                 report.warnings.extend(table::ceiling_over_output(
@@ -119,14 +120,22 @@ impl Service {
                     table::Ceiling::Peak(w.drive_vpk_ceiling),
                 ));
                 report
-            })
+            };
+            // The rate given, or else the station's.
+            let rates = w
+                .shape
+                .fs_hz
+                .map_or_else(|| inner.stations.sample_rates_hz(), |given| vec![given]);
+            (inner.table.looked_at(), report, rates)
         };
         let root = self.opts.data_root.clone();
         let id = w.law.id.clone();
         let (w, report, derived, prepared, facts, specs) = self
             .with_catalog(move |cat| {
                 let lookup = |i: &str| laws::twr_lookup(Some(cat), i);
-                let refs = |sha: &str| reference::load(&root, sha).map(Arc::new);
+                let refs = |sha: &str| {
+                    reference::load(&root, sha).map(|s| Arc::new(s.at_a_rate_of(&rates)))
+                };
                 let file = |s: &Stored, p: &str| reference::still_matches(s, p);
                 let ctx = CheckContext {
                     table: &tbl,
@@ -151,6 +160,7 @@ impl Service {
             })
             .await?;
         let mut all = table_report;
+        all.warnings.extend(unread);
         all.extend(report);
         let derived = if all.errors.is_empty() { derived } else { None };
         Ok((w, all, derived, prepared, facts, specs))
@@ -227,6 +237,13 @@ impl Service {
         let run_id = format!("twr-{:04}", inner.twr_runs);
         let station = Self::twr_station_ref(inner);
         let units = stored.units.clone();
+        let read = stored.read_hz.map(|read| {
+            format!(
+                "the reference reads {read} Hz; it is taken at {} Hz, its samples \
+                 as they are",
+                stored.fs_hz
+            )
+        });
         let mut initial = view::configured_view(&run_id, &w, derived, station, &units);
         initial.open_holds = open_holds;
         let shared = Arc::new(Shared::new(initial.clone(), self.twr_notify.clone()));
@@ -271,6 +288,9 @@ impl Service {
             "state",
             format!("configured \"{}\" on {}", wire.title, initial.station.class),
         );
+        if let Some(read) = read {
+            shared.add_log("state", read);
+        }
         for h in &initial.open_holds {
             shared.add_log("model", hold_words(h));
         }
@@ -315,7 +335,9 @@ impl Service {
         let root = self.opts.data_root.clone();
         let out = tokio::task::spawn_blocking(move || {
             let mut r = table::Report::default();
-            let refs = |sha: &str| reference::load(&root, sha).map(Arc::new);
+            let given: Vec<f64> = shape.fs_hz.into_iter().collect();
+            let refs =
+                |sha: &str| reference::load(&root, sha).map(|s| Arc::new(s.at_a_rate_of(&given)));
             let file = |s: &Stored, p: &str| reference::still_matches(s, p);
             let sysid = hertzforge_twr::SysIdConfig::default();
             let got = shape.check(&mut r, &refs, &file, (sysid.f_lo_hz, sysid.f_hi_hz));
@@ -472,7 +494,7 @@ impl Service {
                     )),
                 }
             };
-        let run = {
+        let (run, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.twr.clone().ok_or_else(not_configured)?;
@@ -485,34 +507,11 @@ impl Service {
                 )
                 .with_detail(json!({"outcome": v.end.as_ref().map(|e| e.outcome)})));
             }
-            if inner.random_live()
-                || inner.mimo_live()
-                || inner.shock_live()
-                || inner.srs_live()
-                || inner.sine_live()
-                || inner.mixed_live()
-                || inner.explorer_live()
-                || inner.recorder_live()
-                || inner.playback_live()
-                || inner.modal_test_live()
-                || inner.model_finder_live()
-                || inner.mimo_twr_live()
-                || inner.mimo_shock_live()
-                || inner.mimo_sine_live()
-            {
-                inner.run_active()?;
-            }
             if v.state.is_busy() || v.state == State::Held || (!start && v.state == State::Armed) {
                 inner.run_active()?;
             }
-            if inner.sim_running() {
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
-            run
+            let starting = inner.starting(super::Beside::Twr, &run.id)?;
+            (run, starting)
         };
         let ctx = self
             .twr_arm_context(&run, self.operator(conn).await)

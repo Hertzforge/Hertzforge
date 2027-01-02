@@ -89,6 +89,8 @@ pub struct LiveChannel {
     pub rms: Option<f64>,
     pub unit: String,
     pub overload: bool,
+    /// The station read the input at the top of its range in this run.
+    pub range_overload: bool,
 }
 
 /// What holds now.
@@ -96,6 +98,7 @@ pub struct LiveChannel {
 pub enum Alarm {
     Band { side: &'static str, error_db: f64 },
     Overload { channel: u32 },
+    RangeOverload { channel: u32 },
 }
 
 /// The sweep's rate now, in its own law's unit.
@@ -141,6 +144,8 @@ pub struct SineView {
     pub remaining_s: Option<f64>,
     pub alarm: bool,
     pub notch: bool,
+    /// The limit channel that holds the drive down, while one does.
+    pub notch_channel: Option<u32>,
     pub identification: Option<IdentFacts>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
@@ -340,6 +345,9 @@ pub fn state_json(v: Option<&SineView>) -> Value {
         if v.returning {
             o.insert("returning".into(), Value::from(true));
         }
+        if let Some(ch) = v.notch_channel {
+            o.insert("notch_channel".into(), Value::from(ch));
+        }
     }
     m
 }
@@ -349,7 +357,7 @@ pub fn state_key(v: Option<&SineView>) -> String {
     match v {
         None => "unconfigured".into(),
         Some(v) => format!(
-            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|{}",
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}",
             v.run_id,
             v.state.name(),
             v.phase,
@@ -359,6 +367,7 @@ pub fn state_key(v: Option<&SineView>) -> String {
             v.returning,
             v.alarm,
             v.notch,
+            v.notch_channel,
             v.end.is_some(),
             v.rung,
             v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
@@ -419,6 +428,9 @@ pub fn live_head(v: &SineView) -> Map<String, Value> {
     m.insert("drive_vpk".into(), opt_num(v.drive_vpk.map(|x| sig(x, 6))));
     m.insert("cola_vpk".into(), opt_num(v.cola_vpk.map(|x| sig(x, 6))));
     m.insert("notch".into(), Value::from(v.notch));
+    if let Some(ch) = v.notch_channel {
+        m.insert("notch_channel".into(), Value::from(ch));
+    }
     m.insert("alarm".into(), Value::from(v.alarm));
     m.insert(
         "channels".into(),
@@ -426,7 +438,7 @@ pub fn live_head(v: &SineView) -> Map<String, Value> {
             v.channels
                 .iter()
                 .map(|c| {
-                    json!({
+                    let mut row = json!({
                         "index": c.index,
                         "description": c.description,
                         "role": c.role,
@@ -435,7 +447,11 @@ pub fn live_head(v: &SineView) -> Map<String, Value> {
                         "rms": opt_num(c.rms.map(|x| sig(x, 6))),
                         "unit": c.unit,
                         "overload": c.overload,
-                    })
+                    });
+                    if c.range_overload {
+                        row["range_overload"] = Value::from(true);
+                    }
+                    row
                 })
                 .collect(),
         ),
@@ -450,6 +466,9 @@ pub fn live_head(v: &SineView) -> Map<String, Value> {
                         json!({"kind": "band", "side": side, "error_db": num(round(*error_db, 2))})
                     }
                     Alarm::Overload { channel } => json!({"kind": "overload", "channel": channel}),
+                    Alarm::RangeOverload { channel } => {
+                        json!({"kind": "range_overload", "channel": channel})
+                    }
                 })
                 .collect(),
         ),
@@ -971,6 +990,7 @@ pub fn configured_view(
         remaining_s: None,
         alarm: false,
         notch: false,
+        notch_channel: None,
         identification: None,
         law,
         feasibility: None,

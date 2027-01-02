@@ -26,10 +26,20 @@ pub mod status;
 pub(crate) mod step;
 pub use step::{ABORT_RAMP_S, TONE_ABORT_DEBOUNCE_S, TONE_MISS_NAMES};
 
-/// Receives the identification as it is measured: the plant estimated from the
-/// record so far, about once a second while the burst plays, so a person can read
-/// it before it ends. What the run uses is the estimate from the whole record.
-pub type IdentPreviewSink = Box<dyn FnMut(display::MixedFrf) + Send>;
+/// What the identification has to show while it plays.
+#[derive(Debug, Clone)]
+pub enum IdentPreview<'a> {
+    /// What the control channels just read, through the level steps and the burst:
+    /// one list of samples for each, in the control set's order.
+    Samples(&'a [Vec<f64>]),
+    /// The plant estimated from the record so far, about once a second while the
+    /// burst plays. What the run uses is the estimate from the whole record.
+    Estimate(display::MixedFrf),
+}
+
+/// Receives the identification as it plays, so a person can read it before it ends, on
+/// the thread playing it: it must be quick, and it changes nothing of what is played.
+pub type IdentPreviewSink = Box<dyn FnMut(IdentPreview<'_>) + Send>;
 
 /// Told the station's own time after each batch of a check burst, seconds. A simulator's
 /// host waits in it, so the burst takes the time it says.

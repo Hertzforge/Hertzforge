@@ -360,6 +360,12 @@ impl Actor {
     }
 
     fn publish(&mut self) {
+        self.refresh();
+        self.shared.publish(&self.plan.run_id, self.view.clone());
+    }
+
+    /// Bring the view up to date with the engine, the record and the log.
+    fn refresh(&mut self) {
         if let (Some(status), Some(r)) = (self.record_status.as_ref(), self.view.record.as_mut()) {
             r.problem = status.problem();
         }
@@ -408,7 +414,6 @@ impl Actor {
             }
         }
         self.forward_log();
-        self.shared.publish(&self.plan.run_id, self.view.clone());
     }
 
     fn forward_log(&mut self) {
@@ -2002,11 +2007,13 @@ impl Actor {
             Some(json!({"outcome": outcome, "by": by,
                         "end": self.view.end.as_ref().map_or(Value::Null, End::to_json)})),
         );
-        self.publish();
+        self.refresh();
         self.finish_record();
         // The station goes with the run: a finished run that kept its tasks
         // reserved refused the next module's arm (NI -50103, bench 2026-12-13).
         let _ = guarded(|| self.engine.release());
         self.lock = None;
+        // Finished is said last: a start sent on it finds the station free.
+        self.shared.publish(&self.plan.run_id, self.view.clone());
     }
 }

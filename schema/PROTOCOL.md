@@ -2928,17 +2928,37 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto`; `not_a_schedule_level` (every test type with a level schedule: a level in `alarms_off_db` or `aborts_off_db` that the schedule does not have) | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`), `level_above_spec` (Random: a level over 0 dB, at `schedule.levels.<i>.db`; the message says what it comes to in g RMS. Sine the same, at `schedule.levels_db[<i>]`, in g peak), `aborts_off_at_full_level` (every test type with a level schedule) |
 | Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more), `max_lines_out_zero` (0 trips at 1 line, as 1 does), `abort_above_ceiling` (a `drive_abort_vrms` above `drive_ceiling_vrms`, which holds the drive under it, never fires) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
+| Any member of a Random, Sine, Mixed Mode, Classical Shock, SRS or TWR configuration | | `member_unknown`: nothing reads it, so it is not in force; the message names the member it may be a slip of. Given only for the parts of a setup the screens send back as they found them (the next paragraph) |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO virtual limits | `virtual_limit_shape` (not one weight per control), `virtual_limit_refused` (a clash of names, a ceiling that does not cover the band, or a `table_coordinates.json` that is not this setup's, or weights too large or too small to work a level out from), `out_of_range` | `virtual_limit_under_reference` (on some line of the band the reference itself gives the combination more than the ceiling at full level, so the limit will hold the whole drive down there from the start; the message says by how much and on how many lines), `virtual_limit_out_of_reach` (the ceiling is more than 30 dB over that level on every line, so the limit cannot act unless the response rises that much; 30 dB is this project's own number: room left on purpose is some 10 or 20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band, and degrees taken for radians are 35 dB), `limit_trips_by_scatter` (a limit channel or a virtual limit held exactly at its ceiling would read past its `abort_margin_db` by the scatter of one loop's estimate in more than 1 % of runs of 100 loops with 20 lines at the ceiling, defaults of this project's own; the message states the chances and the frames or margin that would lower them, and nothing is changed), `reference_motions_not_held` (the reference's folder carries limited motions and the setup does not ask to hold them; the message names them), `reference_motions_unread` (the file beside the reference could not be read, or is another reference's, and is not used) |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
-| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded`, `pulse_outside_band`, `record_too_long`, `scale_above_spec`, `level_above_spec` (as SRS Shock's: see "Classical Shock Configuration") |
+| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded`, `too_few_averages`, `pulse_outside_band`, `record_too_long`, `scale_above_spec`, `level_above_spec` (as SRS Shock's: see "Classical Shock Configuration") |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`, `scale_above_spec`, `level_above_spec`; `target_file` (an ignored column) from the target import |
 | Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `under_identification`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end; or, at the last one's `schedule.end`, tones and narrowbands that all end before the schedule does, so that full level is cut short or never reached) |
 | TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `error_floor_over_gate`, `clip_above_ceiling` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
 | Recorder | `out_of_range`, `not_power_of_two`, `row_not_recorded`, `frf_same_row`, `no_input_channel` | `drive_channel_present` |
+
+A member of a configuration that nothing reads is never taken in silence. Every module's
+`configure` refuses it: `bad_params` with its path in `detail.param` (`config.limits.peak_accel`), or,
+in MIMO Mixed, the item `config_unreadable`; the message names the member it may be a slip of
+(`did you mean "peak_accel_g"?`) when one is near. A null is the default asked for and is taken
+(the Explorer, the Recorder and the MIMO tests may still refuse it). The one exception is a part that
+a screen keeps whole from a saved setup and sends back, where the person has no field to take the
+member out with: there it is the warning `member_unknown`. Those parts are
+`feasibility.moving_mass_lb` in each of them that has it, and:
+
+- Sine: `test`, `schedule.holds`, `schedule.per_level`, `schedule.full_level`, `identification`,
+  `limits.notch`, `cola`.
+- Mixed Mode: `control.law_guards`.
+- Classical Shock: `pulse.compensation`, `acquisition.srs`, `spacing`, `identification`, `control`,
+  `limits.monitors`, `train`, `metadata`.
+- SRS: `synthesis.components.rows`, `acquisition`, `spacing`, `identification`, `control`,
+  `limits.monitors`, `limits.kinematic`, `metadata`.
+- TWR: `prep`, `pads`, `identification`, `inverse`, `correction`, `control`, `adaptation`, `limits`,
+  `feasibility`, `metadata`.
 
 A refusal not listed here is a defect in the service.
 
@@ -4423,7 +4443,8 @@ Result column is the `random.state` object below.
   sets the mode the run arms with, and the run folder's `setup.json` gives that mode in `config`
   as in `resolved`; a change while armed or running is a log entry.
 - **`random.stop`** is the controlled stop: while driving, the drive starts down at the next
-  output block, not the next control loop, and ramps 40 dB down over `shutdown_ramp_s`; the run
+  output block, not the next control loop, and ramps 40 dB down over `shutdown_ramp_s`; its log
+  entry (`stop requested by ...`) is written at the request, not at the end of that loop; the run
   ends `operator_stop` at the end of the control loop in which the ramp arrives. From the request
   on, `random.state` and the live frames say state `stopping`, phase `ramping_down`. However
   short the ramp, `shutdown_ramp_s` 0 and a ramp that ends inside one control loop included, the
@@ -4973,7 +4994,7 @@ same kind, `feasibility`, so its log has two such entries; only the pre-run chec
 
 When a run's identification is done, the controller also says what it gave channel by channel and
 what it predicts of the test at the schedule's last level, for a person to read during the review
-hold. Random, Sine, Classical Shock and SRS Shock give it; the shape is the same for every closed-loop test type. The run state's
+hold. Random, Sine, Mixed Mode, Classical Shock and SRS Shock give it; the shape is the same for every closed-loop test type. The run state's
 `review` carries it from then on, the end included, and the run log keeps it whole, so the run
 folder's `log.jsonl` has it (`kind` `note`, `data` `{"action":"identification_review","review"}`).
 
@@ -4998,7 +5019,7 @@ folder's `log.jsonl` has it (`kind` `note`, `data` `{"action":"identification_re
   `flags` says each in a sentence. Every limited channel the identification measured has one that
   says whether its limit will be active: where, on how many lines and by how much at most, or how
   far under it the channel stays and at what frequency it comes nearest.
-  The reviews of Mixed Mode, MIMO Random, MIMO Mixed and MIMO Sine say the same of their limits in
+  MIMO Random, MIMO Mixed and MIMO Sine, and Mixed Mode's `identification.limits`, say the same of their limits in
   the same words, each as a limit row, `{"channel","description","mark","words"}`: `words` the
   sentence, `mark` `limiting`, `check` (not known) or `plain`, and `channel` null for a virtual
   limit, which `description` names.
@@ -5008,9 +5029,10 @@ folder's `log.jsonl` has it (`kind` `note`, `data` `{"action":"identification_re
   null where it cannot be said: a dead channel, or one the identification or the stored model does
   not have.
 - `drive` is the drive predicted at `level_db`, V rms, held at the drive ceiling where the test asks
-  for more, with the ceiling. A test whose drive limit is a peak (Sine, Classical Shock, SRS Shock) adds `peak_v`, V peak, and
+  for more, with the ceiling. A test whose drive limit is a peak (Sine, Mixed Mode, Classical Shock, SRS Shock) adds `peak_v`, V peak, and
   its `ceiling_v` is a peak too. Its `mark` is `plain`, `alarm` (held at the ceiling) or `abort` (at the
-  drive abort).
+  drive abort); Mixed Mode's is `check`, with `rms_v` and `peak_v` null, where a part of the test
+  could not be predicted.
 
 How it is predicted. The article is taken to be linear, and the channel's noise to stay what it was
 during the identification. The drive is the one the loop settles on: on every line the trust gate
@@ -5028,6 +5050,20 @@ and then at `drive_vpk_ceiling`, which the level does not move. A channel's `pea
 test and `rms` that over the square root of 2. Only the frequencies the identification trusts are
 predicted; the others are counted on the control. The tone is judged as it sweeps, so one line
 outside the abort band predicts an abort; a control that a limit holds low is never one.
+
+Mixed Mode predicts the floor, the narrowbands and the tones together, every part that is on as
+playing at once. The random part is Random's: on each line the drive that brings the control to
+the floor and each narrowband, held where a limit channel's ceiling cuts it, and then all of it by
+`drive_ceiling_vrms`. A tone takes its amplitude over the identified gain at its frequency, and the
+tones together are held to what `drive_vpk_ceiling` leaves beside `crest_factor` times the random
+part's rms. A part that moves is taken where each number is largest over its motion. A channel's
+`rms` is the three together, and its `peak` the random part's expected peak with every tone's
+amplitude on top; `peak_v` is the crest factor times the random volts rms with the tones' volts
+on top. Each part a drive limit holds under its own alarm or abort band is said on the control. A
+limit holds the floor and the narrowbands down, never a tone, and each limited channel's row says
+so when the test has one. Where the identification is not trusted for more than a tenth of the
+floor's lines, or of a tone's frequencies, a row's `rms` and `peak` are null, its mark is at least
+`check`, and a sentence says which part is missing and what the rest comes to.
 
 Classical Shock predicts one pulse, at the highest level its schedule reaches. The drive is the
 built-in law's first at that level. Each input's `peak` is that drive through the input's own gain
@@ -5868,9 +5904,12 @@ is taken on any enabled input),
 `no_control_channel`, `no_drive_channel`, `extra_drive_channels` (more than one enabled drive row:
 the station would open every one as an output and split the one pulse across them), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `quiet_window_exceeded`,
+`too_few_averages` (at `identification.duration_s`: the identification averages under 10 blocks,
+each half a block after the one before; the message gives the length that would hold 10),
 `pulse_outside_band` (the band's low edge and the identification's line spacing leave out slow
 content the pulse needs, so even a perfect loop would fail the standard's checks; the message gives
-the settings that would hold it), `record_too_long` (at `train.spacing_s`, `gunfire.rounds_per_min`, or the largest of the `spacing`
+the settings that would hold it. Or the pulse has an edge over at once, as a sawtooth's drop, whose
+content no band holds; the message says which, and there is an item for each), `record_too_long` (at `train.spacing_s`, `gunfire.rounds_per_min`, or the largest of the `spacing`
 floors: the pulses are set closer together than one record takes to play, so they will start later
 than set; the message gives the record, the spacing set and the least spacing played),
 `scale_above_spec`, `level_above_spec`.
@@ -7155,7 +7194,8 @@ service's clock: it measures how long nobody has held control.
   this level, `remaining_s` the test time left (null in `manual` or when not known); all station
   time.
 - `alarm` is true while the control point is outside its alarm band at the present frequency;
-  `notch` true while a limit channel holds the drive down.
+  `notch` true while a limit channel holds the drive down, and `notch_channel`, present only then,
+  the table index of the one that does.
 - `identification` is null until the gate has run: its level, the band coherence against the
   gate, the drive-to-response lag it measured, and the fraction of its grid inside the band it
   trusts.
@@ -7229,7 +7269,7 @@ record is a log entry of kind `record` and the state's `record.problem`; the run
 Event topics:
 
 - `sine.state` (text): the state object on every change of `state`, `phase`, `mode`,
-  `level_db`, `held`, `alarm`, `notch` or `end`.
+  `level_db`, `held`, `alarm`, `notch`, `notch_channel` or `end`.
 - `sine.log` (text): new log entries, as Random's, with `law` entries for live parameter
   changes and unusable calls.
 - `sine.live` (binary, the **default subscription**, 5 times a second from the start of
@@ -7258,7 +7298,7 @@ Event topics:
   reports its own rate as `sweep_rate_hz_per_s` instead. A frame carries exactly one of the
   two.
 - `level_db` is the level the drive is at now and `commanded_db` the scheduled level; they
-  differ while the drive comes onto a new level.
+  differ while the drive comes onto a new level. `notch_channel` is the run state's.
 - `target` and `measured` are the profile at the present frequency and level and the composite
   control amplitude, in the control unit, peak; `error_db` is
   `20 log10(measured / target)` (null until both are known). `drive_vpk` is the drive as played,
@@ -7268,10 +7308,11 @@ Event topics:
   `overload`: for a control row, true once its tracked amplitude has reached 95 % of the top
   of the profile's abort band at the present frequency and level, and then true to the end of
   the run; false for every other row. It is not Random's input-range latch: it says the control
-  point came near its abort bound.
+  point came near its abort bound. That latch is `range_overload`, on any row: true once the
+  station has read the input at 98 % of its range in this run, and absent until then.
 - `alarms` lists what holds now: `{"kind":"band","side","error_db"}` and
-  `{"kind":"overload","channel"}` (from the latch above, so it stays once raised). An alarm
-  warns; it does not stop the run.
+  `{"kind":"overload","channel"}` and `{"kind":"range_overload","channel"}` (from the two latches
+  above, so they stay once raised). An alarm warns; it does not stop the run.
 - `law` is the law's values on its last call, by the keys its manifest declares, its unusable
   calls in a row and the ticks a cap has bound; null until the law is built.
 - `views` are **Control** (`spectrum`, y `Amplitude` in the control unit, log: `Control`
@@ -8439,14 +8480,14 @@ and meaning are theirs, and the field applies as stated here:
 |---|---|---|
 | `title` | empty | The run's name |
 | `exclusion_hz` | 2 | The width, Hz each side, around a tone that stands still (a `fixed` tone, or one that follows a `fixed` part) whose lines are left out of the floor's average; above 0, at most 50. A narrowband's lines, its edges plus two lines each side, are left out wherever the band is. A tone that sweeps leaves no line out. Lines left out are given the floor law's error interpolated in dB from the nearest clean lines either side |
-| `acquisition.fs_hz`, `n_pts`, `n_avg` | (required) | Random's grid: the rate requested of the station, the FFT length (a power of two) and the frames per control loop (Hann, half overlap). The lines are `fs_hz / n_pts` apart; with tones they must be no wider than half of `exclusion_hz`, so a tone's exclusion covers at least two lines (`out_of_range` at `exclusion_hz`) |
+| `acquisition.fs_hz`, `n_pts`, `n_avg` | (required) | Random's grid: the rate requested of the station, the FFT length (a power of two) and the frames per control loop (Hann, half overlap). The lines are `fs_hz / n_pts` apart; with tones they must be no wider than half of `exclusion_hz`, so a tone's exclusion covers at least two lines (`out_of_range` at `exclusion_hz`). A configure judges this at the rate the selected station runs at where that is known before it is armed (an NI 9234 runs at 8533.33 Hz when 8192 Hz is asked of it), as the arm does |
 | `acquisition.tick_ms` | 10 | Sine's control tick, ms, converted to whole frames at the rate the station adopts: 2 to 1000 for a built-in tone law, 8 to 1000 for a law file (`tick_out_of_range`) |
 | `schedule` | (required) | Random's ladder, `{"mode","levels":[{"db","dwell_s"}],"full_level_s"}`, moving every part by the same dB. In `auto` the run engages at the first level, holds each for its `dwell_s` of parts time and full level for `full_level_s`, then ends `completed`; in `manual` it moves only on `mixed.level` |
 | `control.composite`, `weights` | `weighted_avg`, 1 each | Random's, for the floor, the narrowbands and each tone's composite tracked amplitude |
 | `control.control_dof`, `damping`, `max_lines_out`, `max_loops_out` | 120, 4, 10, 5 | Random's, for the floor, on its clean lines |
 | `control.max_sigma` | 5 | Random's clip, on the random part (floor and narrowbands) alone, before the tones are added |
 | `control.drive_ceiling_vrms`, `drive_abort_vrms` | 10, null | Random's, on the random part's synthesis (the floor and narrowbands, not the tones) |
-| `control.coherence_floor`, `review_after_sysid`, `pretest` | 0.5, true, Random's | Random's identification and its gate (there is no sine identification): its gain, coherence and lag on the line grid give the floor law its plant and each tone its feed-forward and its law's identification at the tone's frequency |
+| `control.coherence_floor`, `review_after_sysid`, `pretest` | 0.5, true, Random's | Random's identification and its gate (there is no sine identification): its gain, coherence and lag on the line grid give the floor law its plant and each tone its feed-forward and its law's identification at the tone's frequency. The noise is flat in the floor's band: `pretest.shaped` true is refused (`out_of_range`) |
 | `control.soft_start_db`, `soft_start_relax_db` | 9, 6 | Random's, for the floor alone |
 | `control.level_ramp_s`, `shutdown_ramp_s` | 3, 3 | Random's: a level change ramps every part together over `level_ramp_s`; the controlled stop ramps every part's amplitude together linearly to zero over `shutdown_ramp_s` (6 dB down halfway) |
 | `control.part_ramp_s` | 3 | The ramp of one part coming in or going out (its window, its `end`, `mixed.part`), above 0, at most 60 s. Tones come in from their feed-forward amplitude |
@@ -8782,6 +8823,8 @@ adopted; only the safe stop's countdown (`orphan_s`) is the service's clock.
   force (the service scales the full-level reference by the level, as the Control view's
   reference is drawn; the full level's before anything drives), and the summed drive's peak
   (volts) and rms (volts) over the last loop. The composite is shown, not judged.
+- `review` is the identification's review ("Identification Review"), absent until identification is
+  done and kept to the run's end.
 - `identification` is Sine's identification facts for Random's identification: its level, the
   band coherence against the gate (`gate_coherence` is `control.coherence_floor`), the lag it
   measured, and the fraction of its grid inside the band it trusts; null until the gate has run.
@@ -8861,7 +8904,7 @@ the run goes on.
 Event topics:
 
 - `mixed.state` (text): the state object on every change of `state`, `phase`, `mode`,
-  `level_db`, `held`, `alarm`, `limiting` or `end`, or of a part's `on`, `alarm` or `settled`.
+  `level_db`, `held`, `alarm`, `limiting`, `review` or `end`, or of a part's `on`, `alarm` or `settled`.
 - `mixed.log` (text): new log entries.
 - `mixed.live` (binary, the **default subscription**, 5 times a second from the start of
   identification until the run has finished, then once more).
@@ -8948,8 +8991,9 @@ that order, one per channel or part.
 | `law` | `reading`s | **Floor law**, then **Tone law: <name>** for each tone with a law instance, in the parts' order: each declared value on the last call by its label and unit, then `Unusable calls in a row` (`pass` at 0, `warn` above) and `Caps bound` |
 | `readings` | one `reading` | The live frame's **Run** reading |
 
-A plot is empty (`views` empty) until there is something to draw: `coherence` and
-`identification` until the gate has run, the others until the floor has engaged; a part's views
+A plot is empty (`views` empty) until there is something to draw: `time` and `spectrogram` until
+identification plays, `coherence` and `identification` until enough of it has played to estimate
+them (they follow it from then on), the others until the floor has engaged; a part's views
 are present from its first switch-on, and keep its last 60 s of history while it is off.
 
 ### Mixed Mode Laws
@@ -9226,6 +9270,10 @@ checks without replacing anything and needs no control.
 `reference` is the stored record the run plays and whether it is resampled to the grid's rate;
 `call_budget_s` one law call's time; `plays_target` the playback plays the run schedule asks for;
 `identification_s` the identification's length. `views` are the preview's.
+
+A reference whose rate is within 50 parts in a million of `acquisition.fs_hz`, or with none given of
+a rate the station runs at, is taken at that rate, its samples unchanged; the log says so when the
+test is configured. The stored reference keeps the rate it reads at.
 
 Item reasons (TWR): errors `out_of_range`, `reference_unknown` (no stored reference has that
 SHA-256), `reference_changed` (the file at `reference.path` no longer has it), `units_mismatch`

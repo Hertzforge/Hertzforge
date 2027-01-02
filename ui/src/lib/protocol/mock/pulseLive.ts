@@ -46,14 +46,19 @@ export function pulseReview(rows: ChannelRow[], at: { level_db: number; peak: nu
 			flags: limit === undefined ? [] : [words]
 		};
 	});
+	return reviewed(at.level_db, { rms_v: round((at.vpk * held) / 5), peak_v: round(at.vpk * held), ceiling_v: at.ceiling, mark: 'plain', flags: [] }, list);
+}
+
+/** A review of these rows: how many carry each mark, and the control and limited ones first. */
+export function reviewed(level_db: number, drive: IdentificationReview['drive'], list: IdentificationReview['rows']): IdentificationReview {
 	const counts: IdentificationReview['counts'] = { dead: 0, abort: 0, alarm: 0, check: 0, limiting: 0, ok: 0, plain: 0 };
 	for (const x of list) counts[x.mark] += 1;
 	const first = list.filter((x) => x.control || x.limited);
 	return {
-		level_db: at.level_db,
+		level_db,
 		summary: counts.limiting ? `${list.length} channel${list.length === 1 ? '' : 's'}: ${counts.limiting} limiting, ${counts.ok + counts.plain} with nothing wrong` : `${list.length} channel${list.length === 1 ? '' : 's'}, nothing wrong`,
 		counts,
-		drive: { rms_v: round((at.vpk * held) / 5), peak_v: round(at.vpk * held), ceiling_v: at.ceiling, mark: 'plain', flags: [] },
+		drive,
 		controls: [...first.filter((x) => x.mark === 'limiting'), ...first.filter((x) => x.mark !== 'limiting')].map((x) => x.channel),
 		rows: list,
 		basis: 'Predicted from this identification, taking the article to respond in proportion to the drive.'

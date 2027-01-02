@@ -32,7 +32,15 @@ fn identify_on(
 }
 
 fn assert_ended(s: &mut MixedService, r: Result<(), MixedError>) {
-    assert!(r.is_err(), "the identification went on after its trip");
+    let words = r
+        .expect_err("the identification went on after its trip")
+        .to_string();
+    // Words for a person, not the core's own form of the trip.
+    assert!(
+        words.contains("the identification was stopped. "),
+        "{words}"
+    );
+    assert!(!words.contains(['{', '}', '_']), "{words}");
     assert_eq!(s.state(), MixedState::Aborted);
     assert!(s.end_reason().is_some());
     assert!(s.drive_is_zero());

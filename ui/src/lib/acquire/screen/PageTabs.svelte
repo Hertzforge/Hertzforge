@@ -66,6 +66,11 @@
 		queueMicrotask(() => tablist?.querySelector<HTMLElement>(`[data-page="${id}"]`)?.focus());
 	}
 
+	// The window turns pages by itself, to System ID and back: the tab of the page on show stays in sight.
+	$effect(() => {
+		tablist?.querySelector(`[data-page="${page.id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+	});
+
 	function addPage() {
 		if (kinds) {
 			choosing = !choosing;

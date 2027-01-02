@@ -184,6 +184,11 @@ it drives hardware only once its check has passed.
 The built-in law is an amplitude servo on the error in dB, blended with the drive the
 identification predicts at the present frequency. Its prediction weight is live.
 
+Its compression sets how fast it corrects an error: slow (the default), fast or custom. Use slow on
+a hardware station. Fast rings at the low end of a band, because it corrects sooner than the station
+can measure: with the outputs wired to the inputs, a 6 dB rise in level overshot by 4.3 to 4.5 dB at
+20 Hz and by 1.1 to 1.6 dB at 100 Hz. Slow did not overshoot at either.
+
 - **Control point:** the control channels combine by a weighted average (each control row's
   weight), the lowest or the highest.
 - **Tracking filter:** each input is read at the tone's frequency through a narrow filter that
@@ -191,7 +196,10 @@ identification predicts at the present frequency. Its prediction weight is live.
   slow to follow a fast sweep; wide follows fast and lets more noise in. For a sweep too fast for
   it the filter sets itself wider, never narrower.
 - **Control tick:** how often the law decides, from 2 ms for a built-in law and 8 ms for a law
-  file. The usual tick is 10 ms.
+  file. The usual tick is 10 ms. In a test without limit channels a change of the drive is spread
+  over the tick that plays it, so it does not ring the article; what the ceiling, a stop or a
+  reading over its alarm band takes off is off at once. With limit channels every change is made at
+  once.
 - **Where the identification is trusted:** the law is told the prediction only where the coherence
   reaches a figure and the gain is not too far under its peak.
 - **Guards** the controller holds every law to: the largest change a tick and the largest rise a
@@ -213,6 +221,9 @@ at every level.
 - **Drive ceiling** and **drive abort**, in volts peak at the amplifier's input. There is no default
   for either; give the values for your amplifier. The drive is held at or under the ceiling, whatever
   the law asks. A drive at or over the abort aborts the run.
+- **Input range:** every input is checked against its range on each block. One that reaches 98 % of
+  it is marked on the level card and in the log to the end of the run, and the run goes on: what a
+  clipped input reads is not the response, so set a higher range before the next run.
 - **Controlled stop:** the drive ramps down at the controller's own rate, 120 dB a second of station
   time; the section shows how long that takes from the drive ceiling. The ramp is not set here.
 - **Kinematic monitor:** with a shaker given, the run stops when the response passes the shaker's
@@ -222,7 +233,8 @@ at every level.
   frequency; a bound can be named for several channels to share. The bound is at full level and moves
   with the test level, as the profile does. Where a limit channel would pass
   its bound the drive is held down there (the notch) and the control point may read under its
-  profile; a limit channel outside its own abort band stops the run. The notch's settings (the
+  profile; the level card names the channel that holds it. A limit channel outside its own abort
+  band stops the run. The notch's settings (the
   drive under which a channel's gain is not estimated, its smoothing, and how fast the drive comes
   back once it releases) are under **Show**.
 - **Reference output:** a constant-amplitude copy of the tone, locked to it, on a second output: a

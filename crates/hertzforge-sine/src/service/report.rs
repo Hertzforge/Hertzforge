@@ -241,6 +241,9 @@ pub enum EventKind {
         measured_g: f64,
         limit_g: f64,
     },
+    /// The station read a sample at the top of an input's configured range
+    /// (`Backend::input_overloads`). Once per channel and run; not an abort.
+    RangeOverload { channel_index: u32 },
     /// The RSTD search found a resonance.
     RstdSearchDone { f_peak: f64, q: f64 },
     /// The RSTD phase setpoint was captured.
@@ -591,6 +594,10 @@ pub struct SineStatus {
     /// The limit channels' ceiling on the drive, drive units peak; `None` when
     /// none binds or there are no limit channels.
     pub notch_ceiling_vpk: Option<f64>,
+    /// While the notch binds, the channel-table index of the limit channel that
+    /// holds the drive down; `None` when none does.
+    #[serde(default)]
+    pub notch_channel: Option<u32>,
     /// Every enabled input, in table order.
     pub inputs: Vec<SineInputReading>,
     /// The identification's facts; `None` until identification has run.
@@ -618,6 +625,11 @@ pub struct SineInputReading {
     pub rms: f64,
     /// For a control row, its overload latch; `false` otherwise.
     pub overload: bool,
+    /// Whether the station has read a sample at
+    /// [`hertzforge_hal::INPUT_OVERLOAD_FRACTION`] of this input's configured range
+    /// or over in this run. Any input, latched to the end of the run.
+    #[serde(default)]
+    pub range_overload: bool,
     /// For a limit channel, its limit at the tone's frequency (the level its
     /// profile states, which the notch holds it to), the channel's unit, peak.
     pub limit: Option<f64>,

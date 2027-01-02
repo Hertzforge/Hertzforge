@@ -293,11 +293,8 @@ fn closed(v: Option<&Value>, path: &str, keys: &[&str]) -> Result<(), MethodErro
         Some(k) => Err(bad(
             &format!("{path}.{k}"),
             format!(
-                "\"{k}\" is not a member of {path}; it takes {}",
-                keys.iter()
-                    .map(|k| format!("\"{k}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "\"{k}\" is not a member of {path}{}",
+                crate::config_members::meant(k, keys)
             ),
         )),
     }

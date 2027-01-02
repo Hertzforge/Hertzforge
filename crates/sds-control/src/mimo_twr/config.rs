@@ -159,7 +159,10 @@ pub fn parse(config: &Value) -> Result<WireMt, MethodError> {
     if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(MethodError::bad_params(
             k,
-            format!("A MIMO TWR configuration has no key \"{k}\"."),
+            format!(
+                "A MIMO TWR configuration has no key \"{k}\"{}",
+                crate::config_members::meant(k, &KEYS)
+            ),
         ));
     }
     for k in ["fs_hz", "channels", "reference"] {
@@ -216,13 +219,16 @@ pub fn parse(config: &Value) -> Result<WireMt, MethodError> {
             l.entry(k).or_insert_with(|| json!([]));
         }
     }
-    if let Some((at, parent)) =
+    if let Some((at, parent, meant)) =
         crate::mimo_mixed::config::unread_member(&Value::Object(engine_part.clone()), &read, "")
     {
         let name = at.rsplit(['.', ']']).next().unwrap_or(&at).to_owned();
         return Err(MethodError::bad_params(
             &at,
-            format!("\"{name}\" is not a member of {parent} in a MIMO TWR configuration."),
+            format!(
+                "\"{name}\" is not a member of {parent} in a MIMO TWR configuration{}",
+                meant.map_or(".".to_owned(), |m| format!("; did you mean \"{m}\"?"))
+            ),
         ));
     }
     let text = |k: &str| -> Result<String, MethodError> {

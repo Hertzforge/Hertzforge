@@ -85,6 +85,10 @@ pub struct RunShared {
     /// its outcome and who asked, for a ramp-down that arrives before the run
     /// thread takes the queued request.
     pub pending_stop: Mutex<Option<(&'static str, String)>>,
+    /// Whether the stop request is in the log ([`RunShared::log_stop_request`]).
+    stop_logged: Mutex<bool>,
+    /// The session timeout, for a safe stop's log entry, s.
+    timeout_s: f64,
     /// The run's drive level ramp while it is armed (the controller's), so the
     /// socket's thread can start the stop and read the level the drive is at.
     pub ramp: Mutex<Option<Arc<DriveRamp>>>,
@@ -111,13 +115,19 @@ pub const NO_FRAME: u64 = u64::MAX;
 
 impl RunShared {
     /// What the service and the run thread share at configure.
-    pub fn new(initial: RunView, notify: tokio::sync::mpsc::UnboundedSender<Notice>) -> RunShared {
+    pub fn new(
+        initial: RunView,
+        notify: tokio::sync::mpsc::UnboundedSender<Notice>,
+        timeout_s: f64,
+    ) -> RunShared {
         RunShared {
             view: Mutex::new(Arc::new(initial)),
             log: Mutex::new(Vec::new()),
             signal: Arc::new(AtomicU8::new(0)),
             ended_by: Mutex::new(None),
             pending_stop: Mutex::new(None),
+            stop_logged: Mutex::new(false),
+            timeout_s,
             ramp: Mutex::new(None),
             requested_level: Mutex::new(None),
             notify,
@@ -177,6 +187,46 @@ impl RunShared {
             }
         }
         log.push(entry);
+    }
+
+    /// The stop request's log entry, naming who asked: written once, by whichever
+    /// comes first of the socket's thread as the stop is asked for and the run
+    /// thread as it takes the request. The other waits for it, so the entry is
+    /// before everything the stop leads to.
+    pub fn log_stop_request(&self, outcome: &'static str, by: &str) {
+        let mut logged = match self.stop_logged.lock() {
+            Ok(l) => l,
+            Err(p) => p.into_inner(),
+        };
+        if std::mem::replace(&mut *logged, true) {
+            return;
+        }
+        self.add_log_data(
+            "note",
+            if matches!(outcome, "reset" | "cleared") {
+                format!("{outcome} by {by} before start")
+            } else if outcome == "safe_stop" && by == SHUTDOWN_BY {
+                "the control service is shutting down; stopping the run with its shutdown ramp"
+                    .to_owned()
+            } else if outcome == "safe_stop" && by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its shutdown ramp",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
+            } else if outcome == "safe_stop" {
+                format!(
+                    "nobody held control for {} s; stopping the run with its shutdown ramp",
+                    num(self.timeout_s)
+                )
+            } else {
+                format!("stop requested by {by}")
+            },
+            Some(json!({"action": match outcome {
+                            "safe_stop" | "reset" | "cleared" => outcome,
+                            _ => "stop",
+                        },
+                        "by": by})),
+        );
     }
 
     /// An entry as the record holds it: the wire's members, the station frame
@@ -2211,36 +2261,11 @@ impl Actor {
         }
     }
 
-    /// The stop request's log entry, naming who asked.
+    /// The stop request's log entry, when the socket's thread has not written it.
     fn log_stop_request(&mut self) {
         self.stop_taken = true;
-        let outcome = self.stop_outcome;
-        self.shared.add_log_data(
-            "note",
-            if matches!(outcome, "reset" | "cleared") {
-                format!("{outcome} by {} before start", self.stopped_by)
-            } else if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
-                "the control service is shutting down; stopping the run with its shutdown ramp"
-                    .to_owned()
-            } else if outcome == "safe_stop" && self.stopped_by == crate::session::LIMIT_BY {
-                format!(
-                    "{}; stopping the run with its shutdown ramp",
-                    crate::session::LIMIT_WORDS.to_lowercase()
-                )
-            } else if outcome == "safe_stop" {
-                format!(
-                    "nobody held control for {} s; stopping the run with its shutdown ramp",
-                    num(self.plan.timeout_s)
-                )
-            } else {
-                format!("stop requested by {}", self.stopped_by)
-            },
-            Some(json!({"action": match outcome {
-                            "safe_stop" | "reset" | "cleared" => outcome,
-                            _ => "stop",
-                        },
-                        "by": self.stopped_by})),
-        );
+        self.shared
+            .log_stop_request(self.stop_outcome, &self.stopped_by);
     }
 
     // ---- the end ------------------------------------------------------------------

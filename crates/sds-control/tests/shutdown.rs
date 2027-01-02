@@ -288,6 +288,43 @@ async fn sigterm_stops_the_run_then_the_process() {
     .await;
 }
 
+/// An SRS synthesis is arithmetic that can take minutes; the process does not wait for it.
+/// The grid's low edge is as low as the controller timeout admits at a high rate, and no
+/// fit is close enough to end the passes early.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sigterm_ends_the_process_while_an_srs_synthesis_runs() {
+    for method in ["srs.preview", "srs.configure"] {
+        let mut p = Process::start(&[]);
+        let mut c = Client::connect(p.addr).await;
+        let target = json!({"kind": "breakpoints", "points": [[5, 1], [100, 40], [25000, 100]]});
+        let bands = json!({"f_lo_hz": 5, "f_hi_hz": 20000, "bands_per_octave": 12, "q": 10});
+        let synthesis = json!({"engine": "wavsyn", "max_iters": 200, "tol_db": 0.001});
+        let params = if method == "srs.preview" {
+            json!({"target": target, "bands": bands, "synthesis": synthesis, "fs_hz": 102400})
+        } else {
+            json!({"dry_run": true, "config": {
+                "target": target, "bands": bands, "synthesis": synthesis,
+                "acquisition": {"fs_hz": 102400},
+                "schedule": {"mode": "manual", "levels_db": [0], "pulses": [1]},
+                "limits": {"drive_vpk_ceiling": 1, "drive_vpk_abort": 2},
+            }})
+        };
+        let asked = tokio::spawn(async move { c.call(method, params).await });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!asked.is_finished(), "{method}: {:?}", asked.await);
+        let status = Command::new("kill")
+            .args(["-TERM", &p.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = p.wait_exit(Duration::from_secs(15));
+        assert!(status.success(), "{method}: {status:?}");
+        p.wait_line("sds-control: stopped", Duration::from_secs(5));
+        asked.abort();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_the_flag_the_end_of_standard_input_changes_nothing() {
     // `scripts/dev.sh` starts the service in the background, where standard input is

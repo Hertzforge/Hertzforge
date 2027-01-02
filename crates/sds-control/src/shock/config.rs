@@ -24,7 +24,7 @@ use hertzforge_shock_common::{
 use hertzforge_shock_host::service::{best_in_band, firer::restart_tail_frames};
 use hertzforge_shock_host::{
     CaptureRules, ClassicalControl, ClassicalPulseSpec, ClassicalShape, ClassicalTestConfig,
-    GunfireSpec, MetaField, Polarity, ToleranceAbort, ToleranceStandard,
+    GunfireSpec, MetaField, Polarity, ToleranceAbort, ToleranceReport, ToleranceStandard,
 };
 use serde_json::{json, Map, Value};
 
@@ -54,6 +54,10 @@ pub const MAX_SPACING_S: f64 = 3600.0;
 pub const NFFT_RANGE: (u64, u64) = (256, 65_536);
 /// Accepted identification lengths, seconds.
 pub const SYSID_DURATION_RANGE: (f64, f64) = (0.5, 120.0);
+/// The fewest averages an identification runs with unremarked. At the default
+/// coherence floor (0.9) a line of nothing but noise is trusted by chance about once
+/// in a billion at ten independent averages, and once in a hundred at three.
+pub const FEW_AVERAGES: u64 = 10;
 
 /// How the AUTO ladder moves on from a level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1915,7 +1919,8 @@ impl WireShock {
         if !r.errors.is_empty() {
             return (r, None);
         }
-        r.warnings.extend(self.band_warning());
+        r.warnings.extend(self.averages_warning());
+        r.warnings.extend(self.band_warnings());
         let cfg = self.build();
         if let Err(e) = cfg.validate() {
             r.errors
@@ -1940,30 +1945,104 @@ impl WireShock {
         (r, Some(derived))
     }
 
-    /// Advice, never a refusal: the band and its blocks leave out slow content the pulse
-    /// needs, so every pulse would fail however well the run controls.
-    fn band_warning(&self) -> Option<Item> {
-        let spec = self.pulse().spec();
-        let best = |c: &ClassicalControl| best_in_band(&spec, self.fs_hz, c, self.standard);
-        let control = self.control();
-        let now = best(&control)?;
-        if now.overall_pass {
+    /// The blocks the identification averages: Hann blocks of `nfft` samples, each half a
+    /// block after the one before.
+    fn identification_averages(&self) -> u64 {
+        let samples = (self.sysid_duration_s * self.fs_hz) as u64;
+        let hop = (self.sysid_nfft / 2).max(1);
+        samples.saturating_sub(self.sysid_nfft) / hop + 1
+    }
+
+    /// Advice, never a refusal: an identification of few averages reads the gain and the
+    /// coherence by chance, and every drive of the run is built on them.
+    fn averages_warning(&self) -> Option<Item> {
+        let averages = self.identification_averages();
+        if averages >= FEW_AVERAGES {
             return None;
         }
+        // Ten averages are five and a half blocks.
+        let need_s = (FEW_AVERAGES + 1) as f64 * self.sysid_nfft as f64 / 2.0 / self.fs_hz;
+        Some(Item::field(
+            "too_few_averages",
+            "identification.duration_s",
+            format!(
+                "The identification averages {averages} blocks of {} samples in {} s at {} Hz; \
+                 under {FEW_AVERAGES} its gain and coherence are noisy, and every drive is \
+                 built on them. Make it at least {} s long, or the blocks shorter.",
+                self.sysid_nfft,
+                num(round(self.sysid_duration_s, 3)),
+                num(round(self.fs_hz, 2)),
+                num((need_s * 10.0).ceil() / 10.0),
+            ),
+        ))
+    }
+
+    /// Advice, never a refusal: the band and its blocks leave out content the pulse needs,
+    /// slow or fast, so every pulse would fail however well the run controls.
+    fn band_warnings(&self) -> Vec<Item> {
+        let spec = self.pulse().spec();
+        let best = |c: &ClassicalControl| best_in_band(&spec, self.fs_hz, c, self.standard);
+        let passes = |c: &ClassicalControl| best(c).is_some_and(|r| r.overall_pass);
+        let control = self.control();
+        let Some(now) = best(&control).filter(|r| !r.overall_pass) else {
+            return Vec::new();
+        };
         // The nearest wider setting that leaves the pulse whole.
         let lo = self.band_hz.0.min(self.sysid_band_hz.0);
-        let fix = [1usize, 2, 4, 8]
-            .into_iter()
-            .map(|k| k * control.sysid.nfft)
-            .filter(|n| *n as u64 <= NFFT_RANGE.1)
-            .flat_map(|n| [lo, 2.0, 1.0].map(|f| (n, f.min(lo))))
-            .find(|&(n, f)| {
-                let mut c = control.clone();
-                c.sysid.nfft = n;
-                c.sysid.f_lo_hz = f;
-                c.band_lo_hz = f;
-                best(&c).is_some_and(|r| r.overall_pass)
-            });
+        let wider = |from: &ClassicalControl| {
+            [1usize, 2, 4, 8]
+                .into_iter()
+                .map(|k| k * from.sysid.nfft)
+                .filter(|n| *n as u64 <= NFFT_RANGE.1)
+                .flat_map(|n| [lo, 2.0, 1.0].map(|f| (n, f.min(lo))))
+                .find(|&(n, f)| {
+                    let mut c = from.clone();
+                    c.sysid.nfft = n;
+                    c.sysid.f_lo_hz = f;
+                    c.band_lo_hz = f;
+                    passes(&c)
+                })
+        };
+        let fix = wider(&control);
+        if fix.is_some() {
+            return vec![self.slow_content_warning(&now, fix)];
+        }
+        // No lower band holds it. With every line above its low edge it might: an edge that
+        // is over at once, as a sawtooth's drop, has content past the top of any band, and
+        // under the floor that leaves the reference's weakest lines alone.
+        let mut open = control.clone();
+        open.band_hi_hz = self.fs_hz / 2.0;
+        open.sysid.f_hi_hz = self.fs_hz / 2.0;
+        open.ref_floor_db = 300.0;
+        let slow = best(&open).filter(|r| !r.overall_pass);
+        let fix = wider(&open);
+        let mut said = Vec::new();
+        if slow.is_none() || fix.is_some() {
+            said.push(self.fast_content_warning(&now));
+        }
+        if let Some(r) = slow {
+            said.push(self.slow_content_warning(&r, fix));
+        }
+        said
+    }
+
+    fn fast_content_warning(&self, best: &ToleranceReport) -> Item {
+        let e = &best.amplitude_envelope;
+        Item::field(
+            "pulse_outside_band",
+            "control.band_hz",
+            format!(
+                "This pulse has an edge too fast to correct (the band goes up to {} Hz). At best \
+                 its shape there would be {}% of the peak off (tolerance {}%), so its pulses would fail. \
+                 Choose a shape without an instant rise or drop, as a half-sine or a haversine.",
+                num(round(self.band_hz.1.min(self.sysid_band_hz.1), 2)),
+                num(round(100.0 * e.worst_deviation_frac_of_peak, 0)),
+                num(round(100.0 * e.tol_frac_of_peak, 0)),
+            ),
+        )
+    }
+
+    fn slow_content_warning(&self, best: &ToleranceReport, fix: Option<(usize, f64)>) -> Item {
         let advice = match fix {
             Some((n, f)) => format!(
                 "Identify and control from {} Hz in blocks of {n} samples.",
@@ -1973,9 +2052,9 @@ impl WireShock {
                      shorten the pulse."
                 .to_owned(),
         };
-        let v = &now.velocity_change;
-        let e = &now.amplitude_envelope;
-        Some(Item::field(
+        let v = &best.velocity_change;
+        let e = &best.amplitude_envelope;
+        Item::field(
             "pulse_outside_band",
             "control.band_hz",
             format!(
@@ -1984,13 +2063,13 @@ impl WireShock {
                  shape {}% of the peak off (tolerance {}%), so its pulses would fail. {advice}",
                 num(self.duration_ms),
                 num(round(self.band_hz.0.max(self.sysid_band_hz.0), 2)),
-                num(round(self.fs_hz / control.sysid.nfft as f64, 2)),
+                num(round(self.fs_hz / self.control().sysid.nfft as f64, 2)),
                 num(round(100.0 * v.error_frac.abs(), 0)),
                 num(round(100.0 * v.tol_frac, 0)),
                 num(round(100.0 * e.worst_deviation_frac_of_peak, 0)),
                 num(round(100.0 * e.tol_frac_of_peak, 0)),
             ),
-        ))
+        )
     }
 
     /// Advice, never a refusal: each spacing set (the time between pulses, the

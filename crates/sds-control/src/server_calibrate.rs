@@ -978,7 +978,7 @@ impl Service {
     /// `calibrate.start`: the run's thread starts; its first step waits on the
     /// acknowledgment (a quick check's on its first connection).
     pub(super) async fn calibrate_start(&self, conn: &Conn) -> Result<Value, MethodError> {
-        let run = {
+        let (run, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = Self::current_calibration(&inner)?;
@@ -991,14 +991,8 @@ impl Service {
                     ),
                 ));
             }
-            inner.run_active()?;
-            if inner.sim_running() {
-                return Err(refused(
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
-            run
+            let starting = inner.starting(super::Beside::Nothing, &run.id)?;
+            (run, starting)
         };
         run.start().map_err(|e| refused("start_refused", e))?;
         Ok(run.state_json())

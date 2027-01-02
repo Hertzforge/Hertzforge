@@ -15,6 +15,7 @@
 
 use crate::agent_client::{AgentClient, SeatOff, SiteCeiling};
 use crate::codec::{self, Arrays, Frame};
+use crate::config_members;
 use crate::mimo::driver::DriverFactory;
 use crate::mimo::MimoRun;
 use crate::profiles;
@@ -644,11 +645,39 @@ enum Beside {
     Nothing,
     /// The sensor calibration whose own review asks.
     SensorCalibration,
-    /// The Mixed Mode run whose own Start asks, armed.
+    /// The run whose own Arm or Start asks. Its state is looked at on its own.
+    Random,
+    Shock,
+    Srs,
+    Sine,
     Mixed,
+    Twr,
+    MimoShock,
+    MimoSine,
+    MimoTwr,
+    MimoMixed,
+}
+
+/// The run being armed or started, by its id, between the look for anything live and its
+/// own answer.
+type StartingSlot = Arc<std::sync::Mutex<Option<String>>>;
+
+fn held(slot: &StartingSlot) -> std::sync::MutexGuard<'_, Option<String>> {
+    slot.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A start under way ([`Inner::starting`]), given up when this is dropped.
+struct Starting(StartingSlot);
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        *held(&self.0) = None;
+    }
 }
 
 struct Inner {
+    /// The start under way ([`Inner::starting`]).
+    starting: StartingSlot,
     session: Session,
     stations: Stations,
     table: Table,
@@ -916,7 +945,7 @@ impl Inner {
     /// [`Inner::run_active`], leaving out `beside`: the run that asks. Everything
     /// else live still refuses.
     fn run_active_beside(&self, beside: Beside) -> Result<(), MethodError> {
-        if let Some(r) = &self.random {
+        if let Some(r) = self.random.as_ref().filter(|_| beside != Beside::Random) {
             let v = r.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -938,7 +967,7 @@ impl Inner {
                 .with_detail(json!({"run_id": m.id})));
             }
         }
-        if let Some(s) = &self.shock {
+        if let Some(s) = self.shock.as_ref().filter(|_| beside != Beside::Shock) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -953,7 +982,7 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.srs {
+        if let Some(s) = self.srs.as_ref().filter(|_| beside != Beside::Srs) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -968,7 +997,11 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.mimo_shock {
+        if let Some(s) = self
+            .mimo_shock
+            .as_ref()
+            .filter(|_| beside != Beside::MimoShock)
+        {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -983,7 +1016,11 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.mimo_sine {
+        if let Some(s) = self
+            .mimo_sine
+            .as_ref()
+            .filter(|_| beside != Beside::MimoSine)
+        {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -998,7 +1035,7 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.mimo_twr {
+        if let Some(s) = self.mimo_twr.as_ref().filter(|_| beside != Beside::MimoTwr) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -1013,7 +1050,7 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.sine {
+        if let Some(s) = self.sine.as_ref().filter(|_| beside != Beside::Sine) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -1024,7 +1061,11 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.mimo_mixed {
+        if let Some(s) = self
+            .mimo_mixed
+            .as_ref()
+            .filter(|_| beside != Beside::MimoMixed)
+        {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -1054,7 +1095,7 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
-        if let Some(s) = &self.twr {
+        if let Some(s) = self.twr.as_ref().filter(|_| beside != Beside::Twr) {
             let v = s.view();
             if v.state.is_live() {
                 return Err(MethodError::named(
@@ -1162,7 +1203,33 @@ impl Inner {
                 .with_detail(json!({"run_id": c.id})));
             }
         }
+        if let Some(id) = held(&self.starting).as_ref() {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "run_active",
+                format!("Run {id} is starting; stop it first."),
+            )
+            .with_detail(json!({"run_id": id})));
+        }
         Ok(())
+    }
+
+    /// The start of run `id`, taken with the look for anything live, `beside` left out:
+    /// the one look every module's arm and start makes. Held until the run has answered,
+    /// it refuses every other start and every change a run refuses, so no second run
+    /// gets in between the look and this run being live.
+    fn starting(&self, beside: Beside, id: &str) -> Result<Starting, MethodError> {
+        self.run_active_beside(beside)?;
+        if let Some(r) = self.sim.run.as_ref().filter(|r| !r.is_finished()) {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "run_active",
+                format!("Simulation {} is running; stop it first.", r.run_id()),
+            )
+            .with_detail(json!({"run_id": r.run_id()})));
+        }
+        *held(&self.starting) = Some(id.to_owned());
+        Ok(Starting(self.starting.clone()))
     }
 
     fn need_run(&self) -> Result<Arc<RandomRun>, MethodError> {
@@ -1465,6 +1532,7 @@ impl Service {
         Arc::new(Service {
             sim_speed: AtomicU64::new(speed.to_bits()),
             inner: Mutex::new(Inner {
+                starting: StartingSlot::default(),
                 session: Session::new(opts.heartbeat, opts.timeout),
                 stations,
                 table,
@@ -4053,6 +4121,7 @@ impl Service {
             .ok_or_else(|| {
                 MethodError::bad_params("config", "Configuring needs a test configuration.")
             })?;
+        let unread = config_members::RANDOM.check(config)?;
         let cfg = rconfig::parse(config)?;
         let dry_run = protocol::param_bool(params, "dry_run")?.unwrap_or(false);
         let open = self.setup_holds().await;
@@ -4076,7 +4145,8 @@ impl Service {
             "control.drive_ceiling_vrms",
             table::Ceiling::RandomRms(cfg.control.drive_ceiling_vrms),
         ));
-        let (report, derived) = cfg.check(&inner.table.looked_at());
+        let (mut report, derived) = cfg.check(&inner.table.looked_at());
+        report.warnings.extend(unread);
         if dry_run {
             let mut all = table_report.clone();
             all.extend(report.clone());
@@ -4202,7 +4272,11 @@ impl Service {
             model: None,
             open_holds,
         };
-        let shared = Arc::new(RunShared::new(initial.clone(), self.notify.clone()));
+        let shared = Arc::new(RunShared::new(
+            initial.clone(),
+            self.notify.clone(),
+            self.opts.timeout.as_secs_f64(),
+        ));
         let reference = Arc::new(view::lines_on(&cfg.loop_config(), &cfg));
         let title = cfg.title.clone();
         let plan = RunPlan {
@@ -4296,7 +4370,7 @@ impl Service {
                 }
             };
         let above_spec_confirmed = above_spec_confirmed(params)?;
-        let (run, ctx) = {
+        let (run, ctx, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.need_run()?;
@@ -4312,40 +4386,11 @@ impl Service {
             if v.state.is_busy() || (!start && v.state == State::Armed) {
                 inner.run_active()?;
             }
-            if inner.mimo_live()
-                || inner.shock_live()
-                || inner.srs_live()
-                || inner.sine_live()
-                || inner.mixed_live()
-                || inner.mimo_mixed_live()
-                || inner.twr_live()
-                || inner.explorer_live()
-                || inner.recorder_live()
-                || inner.playback_live()
-                || inner.modal_test_live()
-                || inner.model_finder_live()
-                || inner.mimo_shock_live()
-                || inner.mimo_sine_live()
-                || inner.mimo_twr_live()
-            {
-                inner.run_active()?;
-            }
-            if inner.sim_running() {
-                let id = inner.sim.run.as_ref().map(|r| r.run_id().to_owned());
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    format!(
-                        "Simulation {} is running; stop it first.",
-                        id.as_deref().unwrap_or("")
-                    ),
-                )
-                .with_detail(json!({ "run_id": id })));
-            }
+            let starting = inner.starting(Beside::Random, &run.id)?;
             let mut ctx = self.arm_context(&inner, &run, conn)?;
             ctx.above_spec_by =
                 approval_methods::above_spec_word(!start && above_spec_confirmed, &ctx.by);
-            (run, ctx)
+            (run, ctx, starting)
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -4632,24 +4677,6 @@ impl Service {
         request.validate().map_err(MethodError::bad_request)?;
 
         let mut inner = self.inner.lock().await;
-        if inner.mimo_live()
-            || inner.shock_live()
-            || inner.srs_live()
-            || inner.sine_live()
-            || inner.mixed_live()
-            || inner.mimo_mixed_live()
-            || inner.twr_live()
-            || inner.explorer_live()
-            || inner.recorder_live()
-            || inner.playback_live()
-            || inner.modal_test_live()
-            || inner.model_finder_live()
-            || inner.mimo_shock_live()
-            || inner.mimo_sine_live()
-            || inner.mimo_twr_live()
-        {
-            inner.run_active()?;
-        }
         if let Some(r) = &inner.random {
             if r.view().state.is_live() {
                 return Err(MethodError::named(
@@ -4663,6 +4690,8 @@ impl Service {
                 .with_detail(json!({"run_id": r.id})));
             }
         }
+        // A sensor calibration may be at its review, which a simulation does not touch.
+        inner.run_active_beside(Beside::SensorCalibration)?;
         if let Some(run) = &inner.sim.run {
             if !run.is_finished() {
                 return Err(MethodError::named(
@@ -5137,6 +5166,35 @@ mod tests {
         v["params"]["config"].clone()
     }
 
+    /// A sensor check on the simulated stack, as configured.
+    fn sensor_check() -> Value {
+        json!({
+            "mode": "sensor_check",
+            "operator": "Operator",
+            "ambient_c": 22.0,
+            "shaker": "simulated shaker",
+            "sensor": {"make": "Generic", "model": "Generic 100 mV/g IEPE", "serial": "T-1",
+                       "interface": "iepe", "spec": "Generic 100 mV/g IEPE"},
+            "reference": {
+                "make": "Generic", "model": "Generic 10 mV/g IEPE", "serial": "R-1",
+                "reference_class": "reference_standard", "certificate": "C-1",
+                "calibrated_on": "2026-06-01", "due_on": "2027-06-01",
+                "sensitivity": [{"hz": 80.0, "mv_per_g": 10.0, "phase_deg": 0.0},
+                                {"hz": 160.0, "mv_per_g": 10.0, "phase_deg": 0.0},
+                                {"hz": 1000.0, "mv_per_g": 10.0, "phase_deg": 0.0}],
+                "uncertainty": {"pct": 0.5, "distribution": {"kind": "normal", "k": 2.0}},
+                "spec": "Generic 10 mV/g IEPE"
+            },
+            "mounting": {"arrangement": "stacked_on_reference", "torque_nm": 2.0,
+                         "adapter": "10-32 stud",
+                         "relative_motion_statement": "the sensor is on the reference"},
+            "station": {"drive_limit_v": 5.0},
+            "options": {"channel_swap": true, "remounts": 0, "blocks": 4},
+            "settings": {"band_hz": [80.0, 1000.0], "side_motion_pct": 1.0,
+                         "swap_residual_pct": 0.1}
+        })
+    }
+
     /// Mixed Mode's Start from its own armed state looks past its own run alone: a
     /// module's run, a station calibration and a sensor calibration each refuse it.
     /// None of them can go live beside an armed run (each one's own entry refuses,
@@ -5189,35 +5247,7 @@ mod tests {
         random["limits"] = json!([]);
         ok("random.configure", json!({"config": random})).await;
         ok("calibrate.configure", json!({"mode": "quick_check"})).await;
-        ok(
-            "calibrate.sensor.configure",
-            json!({
-                "mode": "sensor_check",
-                "operator": "Operator",
-                "ambient_c": 22.0,
-                "shaker": "simulated shaker",
-                "sensor": {"make": "Generic", "model": "Generic 100 mV/g IEPE", "serial": "T-1",
-                           "interface": "iepe", "spec": "Generic 100 mV/g IEPE"},
-                "reference": {
-                    "make": "Generic", "model": "Generic 10 mV/g IEPE", "serial": "R-1",
-                    "reference_class": "reference_standard", "certificate": "C-1",
-                    "calibrated_on": "2026-06-01", "due_on": "2027-06-01",
-                    "sensitivity": [{"hz": 80.0, "mv_per_g": 10.0, "phase_deg": 0.0},
-                                    {"hz": 160.0, "mv_per_g": 10.0, "phase_deg": 0.0},
-                                    {"hz": 1000.0, "mv_per_g": 10.0, "phase_deg": 0.0}],
-                    "uncertainty": {"pct": 0.5, "distribution": {"kind": "normal", "k": 2.0}},
-                    "spec": "Generic 10 mV/g IEPE"
-                },
-                "mounting": {"arrangement": "stacked_on_reference", "torque_nm": 2.0,
-                             "adapter": "10-32 stud",
-                             "relative_motion_statement": "the sensor is on the reference"},
-                "station": {"drive_limit_v": 5.0},
-                "options": {"channel_swap": true, "remounts": 0, "blocks": 4},
-                "settings": {"band_hz": [80.0, 1000.0], "side_motion_pct": 1.0,
-                             "swap_residual_pct": 0.1}
-            }),
-        )
-        .await;
+        ok("calibrate.sensor.configure", sensor_check()).await;
         let statements =
             ok("calibrate.sensor.state", json!({})).await["waiting"]["statements"].clone();
 
@@ -5277,6 +5307,262 @@ mod tests {
         assert_eq!(s["state"], "running", "{s}");
         assert_eq!(s["run_id"], armed, "{s}");
         ok("mixed.abort", json!({})).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A service on the simulator, in control, with the folder it writes to.
+    async fn in_control(name: &str) -> (Arc<Service>, Conn, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "sds-control-{name}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let svc = Service::with_options(ServiceOptions {
+            scanner: Arc::new(station::FixedScanner(Ok(Vec::new()))),
+            data_root: dir.clone(),
+            sim_speed: 0.0,
+            ..ServiceOptions::default()
+        });
+        let conn = svc.connect("test".into());
+        done(&svc, &conn, "session.claim", json!({"name": "Shell"})).await;
+        done(&svc, &conn, "station.select", json!({"kind": "sim"})).await;
+        (svc, conn, dir)
+    }
+
+    /// `method`'s answer, which must not be a refusal.
+    async fn done(svc: &Arc<Service>, conn: &Conn, method: &str, params: Value) -> Value {
+        ask(svc, conn, method, params)
+            .await
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+    }
+
+    /// The channel table: one row for each of `roles`, from row 1.
+    async fn rows(svc: &Arc<Service>, conn: &Conn, roles: &[&str]) {
+        let row = |(i, role): (usize, &&str)| {
+            let drive = *role == "drive";
+            json!({
+                "index": i + 1, "enabled": true, "description": format!("row {}", i + 1),
+                "role": role,
+                "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+                "units": if drive { "V" } else { "g" },
+                "sensitivity_mv_per_eu": 100, "range_max": 10,
+                "polarity": "positive", "control_group": null,
+                "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+            })
+        };
+        let table: Vec<Value> = roles.iter().enumerate().map(row).collect();
+        let rev = done(svc, conn, "channels.get", json!({})).await["revision"].clone();
+        let set = json!({"revision": rev, "channels": table});
+        done(svc, conn, "channels.set", set).await;
+    }
+
+    /// Decaying tones, 1 s at 12800 Hz: a reference for the replications.
+    fn burst() -> Vec<f64> {
+        let tone = |t: f64, f: f64, a: f64| {
+            a * (-t / 0.02).exp() * (2.0 * std::f64::consts::PI * f * t).sin()
+        };
+        (0..12_800)
+            .map(|i| i as f64 / 12_800.0)
+            .map(|t| tone(t, 150.0, 0.4) + tone(t, 420.0, 0.3) + tone(t, 900.0, 0.2))
+            .collect()
+    }
+
+    fn live_run(e: MethodError, method: &str) -> String {
+        assert_eq!(e.reason, Some("run_active"), "{method}: {e:?}");
+        e.detail.unwrap()["run_id"].as_str().unwrap().to_owned()
+    }
+
+    /// Every module's arm and start, and both calibrations', are refused while a MIMO
+    /// Mixed Mode run is armed, and while a calibration runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn every_arm_and_start_is_refused_beside_a_mimo_mixed_run_and_a_calibration() {
+        let (svc, conn, dir) = in_control("every-start").await;
+        rows(
+            &svc,
+            &conn,
+            &["control", "monitor", "monitor", "monitor", "drive"],
+        )
+        .await;
+        for (module, golden) in [
+            ("random", "request_random_configure.json"),
+            ("shock", "request_shock_configure.json"),
+            ("srs", "request_srs_configure.json"),
+            ("sine", "request_sine_configure.json"),
+            ("mixed", "request_mixed_configure.json"),
+            ("twr", "request_twr_configure.json"),
+            ("explorer", "request_explorer_configure.json"),
+            ("recorder", "request_recorder_configure.json"),
+        ] {
+            let mut config = golden_config(golden);
+            if module == "twr" {
+                let text: String = burst().iter().map(|v| format!("{v}\n")).collect();
+                let import = json!({"text": text, "fs_hz": 12800, "name": "field"});
+                let r = done(&svc, &conn, "twr.reference.import", import).await;
+                config["reference"] = json!({"sha256": r["reference"]["sha256"]});
+            }
+            if config["limits"].is_array() {
+                config["limits"] = json!([]);
+            }
+            let method = format!("{module}.configure");
+            done(&svc, &conn, &method, json!({"config": config})).await;
+        }
+        done(
+            &svc,
+            &conn,
+            "calibrate.configure",
+            json!({"mode": "quick_check"}),
+        )
+        .await;
+        done(&svc, &conn, "calibrate.sensor.configure", sensor_check()).await;
+        let statements = done(&svc, &conn, "calibrate.sensor.state", json!({})).await["waiting"]
+            ["statements"]
+            .clone();
+        for (module, golden) in [
+            ("mimo_shock", "request_mimo_shock_configure.json"),
+            ("mimo_sine", "request_mimo_sine_configure.json"),
+            ("mimo_twr", "request_mimo_twr_configure.json"),
+            ("mimo_mixed", "request_mimo_mixed_configure.json"),
+        ] {
+            rows(&svc, &conn, &[["control"; 4], ["drive"; 4]].concat()).await;
+            let method = format!("{module}.configure");
+            let mut config = golden_config(golden);
+            if module == "mimo_sine" {
+                config["limits"]["channels"] = json!([]);
+                for (i, d) in config["channels"]["drives"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .enumerate()
+                {
+                    d["channel"] = json!(5 + i);
+                }
+            }
+            if module == "mimo_twr" {
+                let x = burst();
+                let cols = ["c0", "c1", "c2", "c3"].map(|c| (c, "g", &x[..]));
+                let folder = dir.join("reference");
+                crate::mimo_twr::reference::write(&folder, 12800.0, &cols).unwrap();
+                let import = json!({"path": folder.display().to_string()});
+                let r = done(&svc, &conn, "mimo_twr.reference.import", import).await;
+                config["reference"]["sha256"] = r["reference"]["sha256"].clone();
+                config["fs_hz"] = json!(12800);
+            }
+            done(&svc, &conn, &method, json!({"config": config})).await;
+        }
+
+        let empty = json!({});
+        let acknowledged = json!({"statements": statements});
+        let mut starts: Vec<(&str, Value)> = [
+            "random.arm",
+            "random.start",
+            "shock.arm",
+            "shock.start",
+            "srs.arm",
+            "srs.start",
+            "sine.arm",
+            "sine.start",
+            "mixed.arm",
+            "mixed.start",
+            "twr.arm",
+            "twr.start",
+            "explorer.start",
+            "recorder.start",
+            "mimo_shock.arm",
+            "mimo_shock.start",
+            "mimo_sine.arm",
+            "mimo_sine.start",
+            "mimo_twr.arm",
+            "mimo_twr.start",
+        ]
+        .map(|m| (m, empty.clone()))
+        .to_vec();
+        starts.push(("sim.start", json!({"profile": "ramp_plateau"})));
+        let both = [
+            ("calibrate.start", empty.clone()),
+            ("calibrate.sensor.acknowledge", acknowledged),
+        ];
+
+        let armed = done(&svc, &conn, "mimo_mixed.arm", empty.clone()).await["run_id"].clone();
+        for (method, params) in starts.iter().chain(&both) {
+            let e = ask(&svc, &conn, method, params.clone()).await;
+            let by = live_run(e.expect_err(method), method);
+            assert_eq!(json!(by), armed, "{method} beside the armed run");
+        }
+        // The armed run put aside, a calibration goes live; its own Start is refused too.
+        let aside = svc.inner.lock().await.mimo_mixed.take();
+        done(&svc, &conn, "calibrate.start", empty.clone()).await;
+        for (method, params) in &starts {
+            let e = ask(&svc, &conn, method, params.clone()).await;
+            let by = live_run(e.expect_err(method), method);
+            assert!(by.starts_with("calibrate-0"), "{method}: refused by {by}");
+        }
+        svc.inner.lock().await.mimo_mixed = aside;
+        let e = ask(&svc, &conn, "mimo_mixed.start", empty.clone()).await;
+        let by = live_run(e.expect_err("mimo_mixed.start"), "mimo_mixed.start");
+        assert!(by.starts_with("calibrate-0"), "refused by {by}");
+        done(&svc, &conn, "calibrate.abort", empty.clone()).await;
+        done(&svc, &conn, "mimo_mixed.abort", empty).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two starts sent at once: one runs, and the other is refused by it. The look for
+    /// a live run and the start that follows it are one step, whichever two they are.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn of_two_starts_sent_at_once_one_is_refused() {
+        let (svc, conn, dir) = in_control("two-starts").await;
+        rows(&svc, &conn, &["control", "monitor", "monitor", "drive"]).await;
+        let pairs = [
+            ("random.arm", "sine.arm"),
+            ("sine.arm", "mixed.arm"),
+            ("calibrate.start", "random.arm"),
+            ("mixed.arm", "calibrate.start"),
+            ("sine.arm", "explorer.start"),
+        ];
+        for round in 0..4 {
+            for (a, b) in pairs {
+                for m in [a, b] {
+                    let (method, params) = match m.split('.').next().unwrap() {
+                        "calibrate" => ("calibrate.configure", json!({"mode": "quick_check"})),
+                        module => {
+                            let golden = format!("request_{module}_configure.json");
+                            let mut config = golden_config(&golden);
+                            if config["limits"].is_array() {
+                                config["limits"] = json!([]);
+                            }
+                            let method = match module {
+                                "random" => "random.configure",
+                                "sine" => "sine.configure",
+                                "mixed" => "mixed.configure",
+                                _ => "explorer.configure",
+                            };
+                            (method, json!({"config": config}))
+                        }
+                    };
+                    done(&svc, &conn, method, params).await;
+                }
+                let (x, y) = tokio::join!(
+                    ask(&svc, &conn, a, json!({})),
+                    ask(&svc, &conn, b, json!({}))
+                );
+                let what = format!("{a} and {b}, round {round}");
+                let (ran, refused) = match (x, y) {
+                    (Ok(_), Err(e)) => (a, e),
+                    (Err(e), Ok(_)) => (b, e),
+                    (x, y) => panic!("{what}: {x:?}, {y:?}"),
+                };
+                assert_eq!(refused.reason, Some("run_active"), "{what}: {refused:?}");
+                let module = ran.split('.').next().unwrap();
+                done(&svc, &conn, &format!("{module}.abort"), json!({})).await;
+                let t0 = Instant::now();
+                while svc.inner.lock().await.run_active().is_err() {
+                    assert!(t0.elapsed() < Duration::from_secs(20), "{what}: no end");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

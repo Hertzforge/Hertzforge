@@ -376,12 +376,8 @@ pub(super) fn closed(
         Some(k) => Err(bad(
             &format!("{path}.{k}"),
             format!(
-                "\"{k}\" is not a member of {path}; it takes {}",
-                allowed
-                    .iter()
-                    .map(|a| format!("\"{a}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "\"{k}\" is not a member of {path}{}",
+                crate::config_members::meant(k, allowed)
             ),
         )),
     }

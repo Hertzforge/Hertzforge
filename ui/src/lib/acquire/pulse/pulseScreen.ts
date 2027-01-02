@@ -213,10 +213,11 @@ export function pulseSubscription(types: PlotType[], plots: PlotPanel[], rate: n
 /**
  * The System ID page of a test that fires pulses: the identified gain and its coherence over the
  * time history and the spectrogram of the identification itself, two by two, with the review of
- * every channel under them.
+ * every channel under them. `gain` is the test's own name for the identified gain, `channels`
+ * the inputs whose samples it gives.
  */
-export function pulseSysid(types: PlotType[]): SysidPageSpec {
-	const plot = (q: string, at: Cell): Panel => ({ id: `pl-sysid-${q}`, kind: 'plot', at, plot: newPlotSpec(types.find((t) => t.id === q)!, 'all') });
+export function pulseSysid(types: PlotType[], gain = 'frf', channels: ChannelSelector = 'all'): SysidPageSpec {
+	const plot = (q: string, at: Cell): Panel => ({ id: `pl-sysid-${q}`, kind: 'plot', at, plot: newPlotSpec(types.find((t) => t.id === q)!, channels) });
 	return {
 		page: () => ({
 			id: SYSID_PAGE_ID,
@@ -225,7 +226,7 @@ export function pulseSysid(types: PlotType[]): SysidPageSpec {
 			rows: GRID_ROWS,
 			linkTime: false,
 			panels: [
-				plot('frf', { x: 0, y: 0, w: 6, h: 4 }),
+				plot(gain, { x: 0, y: 0, w: 6, h: 4 }),
 				plot('coherence', { x: 6, y: 0, w: 6, h: 4 }),
 				plot('time', { x: 0, y: 4, w: 6, h: 4 }),
 				plot('spectrogram', { x: 6, y: 4, w: 6, h: 4 }),

@@ -6,6 +6,7 @@
 
 mod support;
 
+use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
 use hertzforge_random_laws::{CheckStatus, LawCatalog, LawWorld};
 use hertzforge_station::StationBuildError;
 use sds_control::mixed::config::{self, CheckContext};
@@ -899,4 +900,80 @@ fn parts_that_all_end_before_full_level_are_warned_of() {
     let short = said(100.0);
     assert!(short[0].contains("40 s of its 300 s"), "{short:?}");
     assert!(said(360.0).is_empty());
+}
+
+/// The grid is judged at the rate the selected station runs at, as the arm judges it: a
+/// module that has no 8192 Hz runs at 8533.33 Hz, where 8192 points are lines of 1.04 Hz,
+/// too wide for an exclusion of 2 Hz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn configure_judges_the_line_grid_at_the_stations_own_rate() {
+    let mut module = DiscoveredDevice::new("cDAQ1Mod1", "NI 9234");
+    module.serial = "SN-1".into();
+    (module.parent, module.slot) = (Some("cDAQ1".into()), Some(1));
+    module.inputs = (0..4)
+        .map(|k| DiscoveredChannel::new(format!("cDAQ1Mod1/ai{k}"), format!("ai{k}")))
+        .collect();
+    let mut drives = DiscoveredDevice::new("cDAQ1Mod2", "NI 9263");
+    drives.serial = "SN-2".into();
+    (drives.parent, drives.slot) = (Some("cDAQ1".into()), Some(2));
+    drives.outputs = (0..4)
+        .map(|k| DiscoveredChannel::new(format!("cDAQ1Mod2/ao{k}"), format!("ao{k}")))
+        .collect();
+    let addr = serve(Service::with_options(options(
+        FixedScanner(Ok(vec![
+            DiscoveredDevice::new("cDAQ1", "cDAQ-9178"),
+            module,
+            drives,
+        ])),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut config = golden_config();
+    config["acquisition"]["fs_hz"] = json!(8192);
+    config["acquisition"]["n_pts"] = json!(8192);
+    config["exclusion_hz"] = json!(2);
+    let grid = |r: &Value| -> Vec<Value> {
+        let errors = r["errors"].as_array().unwrap().iter();
+        errors
+            .filter(|i| i["field"] == "exclusion_hz")
+            .cloned()
+            .collect()
+    };
+    let asked = json!({"config": config, "dry_run": true});
+    let sim = c.ok("mixed.configure", asked.clone()).await;
+    assert!(grid(&sim).is_empty(), "{sim}");
+    c.ok("station.list", json!({"rescan": true})).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["cDAQ1Mod1", "cDAQ1Mod2"]}),
+    )
+    .await;
+    let ni = c.ok("mixed.configure", asked).await;
+    let found = grid(&ni);
+    assert_eq!(found.len(), 1, "{}", ni["errors"]);
+    assert_eq!(found[0]["reason"], "out_of_range");
+    let words = found[0]["message"].as_str().unwrap();
+    assert!(words.contains("8533.33 Hz when 8192 Hz"), "{words}");
+    assert!(words.contains("1.0417 Hz apart"), "{words}");
+}
+
+/// Mixed Mode's identification noise is flat in the floor's band. Asked to follow the
+/// reference, as Random's can, it says it does not rather than play flat noise unsaid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shaped_identification_is_refused_by_name() {
+    let mut c = Client::connect(serve(service()).await).await;
+    controller(&mut c).await;
+    let mut asked = config();
+    c.ok("mixed.configure", json!({"config": asked, "dry_run": true}))
+        .await;
+    asked["control"]["pretest"]["shaped"] = json!(true);
+    let e = c.refused("mixed.configure", json!({"config": asked})).await;
+    assert_eq!(e["reason"], "config_invalid", "{e}");
+    let item = &e["detail"]["errors"][0];
+    assert_eq!(item["field"], "control.pretest.shaped", "{e}");
+    assert!(item["message"].as_str().unwrap().contains("flat"), "{e}");
 }

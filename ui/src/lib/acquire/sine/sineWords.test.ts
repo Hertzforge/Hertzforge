@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { SineConfig, SineLiveHead, SineState, SineTrip } from '$lib/protocol/sine';
 import { defaultSineSetup, toSineConfig } from './sineSetup';
 import { identificationWords as mimoIdentificationWords } from '../mimosine/msineWords';
-import { bandWords, errorWords, hz, identificationWords, limitingWords, pathWords, progressOf, rateWords, savedEndWords, sineLevelStatus, sineTripFacts, sweepWords, testTimeWords, SINE_TRIP_WORDS } from './sineWords';
+import { bandWords, errorWords, hz, identificationWords, limitingWords, pathWords, progressOf, rangeOverloadWords, rateWords, savedEndWords, sineLevelStatus, sineTripFacts, sweepWords, testTimeWords, SINE_TRIP_WORDS } from './sineWords';
 
 function state(over: Partial<SineState> = {}): SineState {
 	return {
@@ -121,8 +121,20 @@ describe('the Sine words', () => {
 		const one = config((d) => d.limits.channels.push({ channel: 3, shared_name: '', profile: d.profile }));
 		const lim = sineLevelStatus(state({ notch: true }), live({ notch: true }), one);
 		expect([lim.text, lim.tone]).toEqual(['Limiting on channel 3', 'warn']);
+		// with several limit channels the service says which one holds the drive
+		const two = { limits: { channels: [{ channel: 3 }, { channel: 4 }] } } as never;
+		expect(sineLevelStatus(state({ notch: true, notch_channel: 4 }), live({ notch: true }), two).text).toBe('Limiting on channel 4');
+		expect(sineLevelStatus(state({ notch: true }), live({ notch: true }), two).text).toBe('Limiting on a limit channel (3, 4)');
 		expect(limitingWords([3, 4])).toBe('Limiting on a limit channel (3, 4)');
 		expect(limitingWords([])).toBe('Limiting on a limit channel');
+	});
+
+	it('name the inputs the station read at the top of their range, and none where there was none', () => {
+		const ch = (index: number, range_overload?: true) => ({ index, range_overload }) as never;
+		expect(rangeOverloadWords(null)).toBeNull();
+		expect(rangeOverloadWords(live({ channels: [ch(1), ch(3)] }))).toBeNull();
+		expect(rangeOverloadWords(live({ channels: [ch(1), ch(3, true)] }))).toMatch(/^Overload: channel 3 reached the top of its range in this run\./);
+		expect(rangeOverloadWords(live({ channels: [ch(1, true), ch(3, true)] }))).toMatch(/^Overload: channels 1, 3 reached the top of their ranges in this run\./);
 	});
 
 	it('count the sweep under way, of the count at this level', () => {

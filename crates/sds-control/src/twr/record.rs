@@ -422,7 +422,13 @@ pub fn reference_results(
     d.insert("fs_hz".into(), num(stored.fs_hz));
     d.insert(
         "description".into(),
-        Value::from("the reference as imported, at its own rate, before it was prepared"),
+        Value::from(match stored.read_hz {
+            None => "the reference as imported, at its own rate, before it was prepared".into(),
+            Some(read) => format!(
+                "the reference as imported, before it was prepared; it reads {read} Hz and is \
+                 taken at the station's rate"
+            ),
+        }),
     );
     out.push((
         "reference".to_owned(),

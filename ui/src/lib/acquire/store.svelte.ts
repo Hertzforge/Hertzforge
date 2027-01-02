@@ -1953,8 +1953,8 @@ export class AcquireState {
 	}
 
 	async reset(): Promise<boolean> {
-		// A new run from the same setup: what the service held carries over to it.
-		const held = this.held;
+		// A new run from the same setup: what the service held carries over to it, if it was this run's.
+		const held = this.held?.runId === this.run?.run_id ? this.held : null;
 		const res = await this.act<RandomState>('New Run', 'random.reset');
 		if (!res) return false;
 		if (held && res.run_id && this.held === held) this.setHeld({ ...held, runId: res.run_id });

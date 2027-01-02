@@ -693,6 +693,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			remaining_s: on && total !== null && r.mode === 'auto' ? round(Math.max(0, total - r.testT), 1) : null,
 			alarm: r.alarm,
 			notch: r.notch,
+			...(r.notch && r.holding ? { notch_channel: r.holding.channel } : {}),
 			identification: r.identification,
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, misses: r.misses, capped_ticks: r.capped, live: { ...r.lawLive } },
 			feasibility: r.feasibility,
@@ -704,7 +705,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 
 	function stateChanged(force = false) {
 		const s = stateOf(run);
-		const key = JSON.stringify([s.run_id, s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.notch, s.end, s.record, s.review]);
+		const key = JSON.stringify([s.run_id, s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.notch, s.notch_channel, s.end, s.record, s.review]);
 		if (!force && key === lastStateKey) return;
 		lastStateKey = key;
 		host.broadcast('sine.state', s as unknown as Record<string, unknown>);
@@ -1593,6 +1594,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			drive_vpk: on ? round(r.drive, 5) : null,
 			cola_vpk: r.config.cola?.enabled && on ? (r.config.cola.volts_pk ?? 0.1) : null,
 			notch: r.notch,
+			...(r.notch && r.holding ? { notch_channel: r.holding.channel } : {}),
 			alarm: r.alarm,
 			channels,
 			alarms: r.alarms,

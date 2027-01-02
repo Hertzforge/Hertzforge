@@ -176,15 +176,25 @@ fn trip_context_resolves_the_breaching_frame_not_the_batch_end() {
     let mut input = vec![0.0f32; BLOCK_FRAMES];
     let mut drive_out: Vec<f32> = Vec::new();
     // 12 blocks = 48 control ticks = 0.48 s of sweep at 60 oct/min.
+    // The drive's amplitude moves through every tick, in a straight line from the last
+    // tick's drive to this one's. It is divided out, so what is logged is the tone alone
+    // and the three-sample recovery reads its frequency.
+    let (mut from, mut to) = (step.drive_scale(), step.drive_scale());
     for _ in 0..12 {
-        step.process(&input, BLOCK_FRAMES, &mut drive_out);
+        let mut echo = Vec::with_capacity(BLOCK_FRAMES);
+        for part in input.chunks(TICK_FRAMES) {
+            step.process(part, TICK_FRAMES, &mut drive_out);
+            for (k, v) in drive_out.iter().enumerate() {
+                let amplitude = from + (to - from) * (k + 1) as f64 / TICK_FRAMES as f64;
+                drive_log.push((f64::from(*v) / amplitude) as f32);
+            }
+            (from, to) = (to, step.drive_scale());
+            echo.extend_from_slice(&drive_out);
+        }
         // Echo this block's drive back as next block's response (a one-block
         // plant), which is also the transport delay the tracking-lag finding is
         // about.
-        input.clear();
-        input.extend_from_slice(&drive_out);
-        input.resize(BLOCK_FRAMES, 0.0);
-        drive_log.extend_from_slice(&drive_out);
+        input = echo;
     }
     let processed = step.frames_processed();
     assert_eq!(processed, (12 * BLOCK_FRAMES) as u64);

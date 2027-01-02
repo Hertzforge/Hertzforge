@@ -426,6 +426,12 @@ pub fn for_run(
     checks
 }
 
+/// The frequencies a part's motion over `span` is read at: a line apart, its ends included.
+pub fn places((lo, hi): (f64, f64), df_hz: f64) -> impl Iterator<Item = f64> {
+    let steps = (((hi - lo) / df_hz).ceil() as usize).clamp(0, 100_000);
+    (0..=steps).map(move |i| (lo + i as f64 * df_hz).min(hi))
+}
+
 /// One narrowband as the drive-headroom check reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Band {
@@ -484,13 +490,8 @@ pub fn drive_headroom(
     let random_vrms = ms.sqrt();
     let mut tones_vpk = 0.0;
     for t in tones {
-        let (lo, hi) = t.freq_hz;
-        let steps = (((hi - lo) / df_hz).ceil() as usize).clamp(0, 100_000);
-        let worst = (0..=steps)
-            .filter_map(|i| {
-                let f = (lo + i as f64 * df_hz).min(hi);
-                gain2(f).map(|g| t.peak / g.sqrt())
-            })
+        let worst = places(t.freq_hz, df_hz)
+            .filter_map(|f| gain2(f).map(|g| t.peak / g.sqrt()))
             .fold(0.0f64, f64::max);
         tones_vpk += worst;
     }

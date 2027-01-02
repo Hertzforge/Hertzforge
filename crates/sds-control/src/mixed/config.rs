@@ -1486,27 +1486,19 @@ impl WireMixed {
             (ctx.tone_law)(&self.law_tones.id),
         );
         self.check_around(&mut r, tone_law.as_ref().is_none_or(|l| l.builtin));
-        // With tones, the lines must be no wider than half the exclusion width,
-        // so a tone's exclusion covers at least two lines (the core's own rule).
-        let has_tones = self
-            .parts
-            .iter()
-            .any(|p| matches!(p.body, WireBody::Tone { .. }));
+        // The noise Mixed Mode identifies with is flat in the floor's band, whatever
+        // Random's own would be: asked to follow the reference, it says it does not.
+        if self.random.control.pretest_shaped {
+            r.errors.push(Item::field(
+                "out_of_range",
+                "control.pretest.shaped",
+                "Mixed Mode identifies with noise that is flat in the floor's band, so \
+                 \"shaped\" is false here",
+            ));
+        }
         if let Some(d) = &rderived {
-            // An exclusion width already out of range is said once, above.
-            let exclusion_ok = self.exclusion_hz > 0.0 && self.exclusion_hz <= MAX_EXCLUSION_HZ;
-            if has_tones && exclusion_ok && d.grid.df_hz > self.exclusion_hz / 2.0 + 1e-12 {
-                r.errors.push(Item::field(
-                    "out_of_range",
-                    "exclusion_hz",
-                    format!(
-                        "the lines are {} Hz apart; with tones they are at most half the \
-                         exclusion width of {} Hz",
-                        num(round(d.grid.df_hz, 4)),
-                        num(self.exclusion_hz)
-                    ),
-                ));
-            }
+            r.errors
+                .extend(self.lines_over_exclusion(d.grid.df_hz, String::new()));
         }
         if !r.errors.is_empty() {
             return (r, None);
@@ -1541,6 +1533,43 @@ impl WireMixed {
             return (r, None);
         }
         (r, Some(derived))
+    }
+
+    /// With tones, the lines must be no wider than half the exclusion width, so a
+    /// tone's exclusion covers at least two lines (the core's own rule): what is
+    /// wrong with lines `df_hz` apart, `because` of what they are.
+    fn lines_over_exclusion(&self, df_hz: f64, because: String) -> Option<Item> {
+        let has_tones = self
+            .parts
+            .iter()
+            .any(|p| matches!(p.body, WireBody::Tone { .. }));
+        // An exclusion width already out of range is said once, by its own check.
+        let exclusion_ok = self.exclusion_hz > 0.0 && self.exclusion_hz <= MAX_EXCLUSION_HZ;
+        (has_tones && exclusion_ok && df_hz > self.exclusion_hz / 2.0 + 1e-12).then(|| {
+            Item::field(
+                "out_of_range",
+                "exclusion_hz",
+                format!(
+                    "{because}the lines are {} Hz apart; with tones they are at most half the \
+                     exclusion width of {} Hz",
+                    num(round(df_hz, 4)),
+                    num(self.exclusion_hz)
+                ),
+            )
+        })
+    }
+
+    /// The line grid judged at `runs_at_hz`, the rate the station runs at for the one
+    /// asked, as the arm judges it.
+    pub fn grid_on_station(&self, runs_at_hz: f64) -> Option<Item> {
+        let asked_hz = self.fs_hz();
+        let because = format!(
+            "the station runs at {} Hz when {} Hz is asked of it, so ",
+            num(round(runs_at_hz, 2)),
+            num(asked_hz)
+        );
+        let df_hz = self.random.loop_config().df() * runs_at_hz / asked_hz;
+        self.lines_over_exclusion(df_hz, because)
     }
 
     /// A core refusal as an item, located in the wire configuration.

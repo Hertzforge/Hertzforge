@@ -322,7 +322,7 @@ impl Service {
         conn: &Conn,
         start: bool,
     ) -> Result<Value, MethodError> {
-        let run = {
+        let (run, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             self.own_pace("MIMO Shock")?;
@@ -336,33 +336,11 @@ impl Service {
                 )
                 .with_detail(json!({"outcome": v.end.as_ref().map(|e| e.outcome)})));
             }
-            if inner.random_live()
-                || inner.mimo_live()
-                || inner.shock_live()
-                || inner.srs_live()
-                || inner.sine_live()
-                || inner.mixed_live()
-                || inner.twr_live()
-                || inner.explorer_live()
-                || inner.recorder_live()
-                || inner.playback_live()
-                || inner.modal_test_live()
-                || inner.model_finder_live()
-                || inner.mimo_twr_live()
-            {
-                inner.run_active()?;
-            }
             if v.state.is_busy() || (!start && v.state == State::Armed) {
                 inner.run_active()?;
             }
-            if inner.sim_running() {
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
-            run
+            let starting = inner.starting(super::Beside::MimoShock, &run.id)?;
+            (run, starting)
         };
         let ctx = self
             .mimo_shock_arm_context(&run, self.operator(conn).await)

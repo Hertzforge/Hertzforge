@@ -61,7 +61,7 @@ async function window_(storage: Storage | null = null, hooks: ScreenHooks = RAND
 describe('turning to the System ID page', () => {
 	it('reads a loop and a test that fires pulses as testing, whatever each calls it', () => {
 		const at = (phase: string) => stageOf({ state: 'running', phase });
-		expect(['sysid', 'engaged', 'full_level', 'waiting', 'firing', 'armed'].map(at)).toEqual(['identifying', 'test', 'test', 'test', 'test', null]);
+		expect(['sysid', 'floor_only', 'engaged', 'full_level', 'waiting', 'firing', 'armed'].map(at)).toEqual(['identifying', 'test', 'test', 'test', 'test', 'test', null]);
 	});
 
 	it('turns to it as identification starts and stays through the hold for review', async () => {

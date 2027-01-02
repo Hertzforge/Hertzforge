@@ -21,7 +21,37 @@ const HP_HZ: f64 = 5.0;
 /// coherence has to stand over the noise's mean to count as an answer to the drive.
 const ANSWER_SIGMAS: f64 = 6.0;
 /// The full-level time assumed for a peak when the schedule holds none.
-const PEAK_TIME_S: f64 = 60.0;
+pub const PEAK_TIME_S: f64 = 60.0;
+
+/// The highest peak to expect over the rms of Gaussian noise under `top_hz`, in `seconds` of it.
+pub fn expected_crest(top_hz: f64, seconds: f64) -> f64 {
+    (2.0 * (2.0 * top_hz * seconds).max(2.0).ln()).sqrt()
+}
+
+/// The quantities the kinematic monitor judges from acceleration in g: each one's unit, how
+/// many times it is integrated, and its scale.
+pub const AXES: [(&str, i32, f64); 3] = [
+    ("g", 0, 1.0),
+    ("in/s", 1, G_IN_S2),
+    ("mil", 2, G_IN_S2 * 1000.0),
+];
+
+/// The power gain at `hz` of one of [`AXES`], over the monitor's corner.
+pub fn axis_gain2(hz: f64, order: i32, scale: f64) -> f64 {
+    let pass = hz * hz / (hz * hz + HP_HZ * HP_HZ);
+    let k1 = pass / (std::f64::consts::TAU * hz).powi(2);
+    k1.powi(order) * scale * scale
+}
+
+/// The rms of a density by line from 0 Hz in each of [`AXES`].
+pub fn axes_rms(psd: &[f64], df_hz: f64) -> [f64; 3] {
+    AXES.map(|(_, order, scale)| {
+        (1..psd.len())
+            .map(|k| psd[k].max(0.0) * axis_gain2(k as f64 * df_hz, order, scale) * df_hz)
+            .sum::<f64>()
+            .sqrt()
+    })
+}
 
 /// The drive the loop is predicted to settle on at the top level.
 #[derive(Debug, Clone, PartialEq)]
@@ -121,14 +151,69 @@ pub struct SysidReview {
 }
 
 /// One channel as the identification measured it, over the whole grid.
-struct Measured {
-    answer: Answer,
-    snr_db: Option<f64>,
+#[derive(Debug, Clone)]
+pub struct Measured {
+    pub answer: Answer,
+    pub snr_db: Option<f64>,
     /// `|H|²` with the part noise adds taken off; may be negative on a noisy line, so
-    /// that a band's sum is right.
-    gain: Vec<f64>,
+    /// that a band's sum is right. Empty when it did not answer.
+    pub gain: Vec<f64>,
     /// The density the drive does not explain.
-    noise: Vec<f64>,
+    pub noise: Vec<f64>,
+}
+
+impl Measured {
+    /// Channel `i` of the identification's spectra `s`, over the lines `lo..hi` it drove.
+    pub fn of(
+        s: &hertzforge_dsp::check_burst::Spectra,
+        i: usize,
+        (lo, hi): (usize, usize),
+    ) -> Self {
+        let (n, nbins) = (s.channels.len(), s.lines);
+        let auto: Vec<f64> = (0..nbins).map(|l| s.auto[l * n + i]).collect();
+        let (_, coherence) = s.response(i);
+        let bias = noise_coherence(s.frames);
+        let total: f64 = auto[lo..hi].iter().sum();
+        let answer = if total.is_finite() && total > 1e-24 {
+            answer(&coherence[lo..hi], s.frames)
+        } else {
+            Answer::Dead
+        };
+        if answer != Answer::Heard {
+            return Measured {
+                answer,
+                snr_db: None,
+                gain: Vec::new(),
+                noise: auto
+                    .iter()
+                    .map(|a| if a.is_finite() { *a } else { 0.0 })
+                    .collect(),
+            };
+        }
+        let noise: Vec<f64> = auto
+            .iter()
+            .zip(&coherence)
+            .map(|(a, c)| a * (1.0 - c) / (1.0 - bias))
+            .collect();
+        let gain: Vec<f64> = (0..nbins)
+            .map(|l| {
+                let d = s.g_dd[l];
+                if d > 0.0 && (lo..hi).contains(&l) {
+                    (auto[l] - noise[l]) / d
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let rest: f64 = noise[lo..hi].iter().sum();
+        let snr = (total - rest).max(0.0) / rest.max(total * 1e-12);
+        Measured {
+            answer,
+            snr_db: (snr > 0.0).then(|| 10.0 * snr.log10()),
+            gain,
+            noise,
+        }
+    }
 }
 
 /// The coherence pure noise reads over `frames` Hann blocks at 50 % overlap (see
@@ -267,7 +352,6 @@ impl RandomService {
     /// nothing known of the noise, on a run that holds one.
     fn measured(&self, c: u32) -> Measured {
         let nbins = self.loop_cfg.nbins();
-        let (lo, hi) = self.band;
         let of = self.identified.as_deref().and_then(|own| {
             let s = &own.spectra;
             let i = s.channels.iter().position(|x| *x == c)?;
@@ -282,50 +366,7 @@ impl RandomService {
                 noise: vec![0.0; nbins],
             };
         };
-        let n = s.channels.len();
-        let auto: Vec<f64> = (0..nbins).map(|l| s.auto[l * n + i]).collect();
-        let (_, coherence) = s.response(i);
-        let bias = noise_coherence(s.frames);
-        let total: f64 = auto[lo..hi].iter().sum();
-        let answer = if total.is_finite() && total > 1e-24 {
-            answer(&coherence[lo..hi], s.frames)
-        } else {
-            Answer::Dead
-        };
-        if answer != Answer::Heard {
-            return Measured {
-                answer,
-                snr_db: None,
-                gain: Vec::new(),
-                noise: auto
-                    .iter()
-                    .map(|a| if a.is_finite() { *a } else { 0.0 })
-                    .collect(),
-            };
-        }
-        let noise: Vec<f64> = auto
-            .iter()
-            .zip(&coherence)
-            .map(|(a, c)| a * (1.0 - c) / (1.0 - bias))
-            .collect();
-        let gain: Vec<f64> = (0..nbins)
-            .map(|l| {
-                let d = s.g_dd[l];
-                if d > 0.0 && (lo..hi).contains(&l) {
-                    (auto[l] - noise[l]) / d
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-        let rest: f64 = noise[lo..hi].iter().sum();
-        let snr = (total - rest).max(0.0) / rest.max(total * 1e-12);
-        Measured {
-            answer,
-            snr_db: (snr > 0.0).then(|| 10.0 * snr.log10()),
-            gain,
-            noise,
-        }
+        Measured::of(s, i, self.band)
     }
 
     /// The composite the drive is predicted to give, against the envelope as the loop
@@ -411,47 +452,73 @@ impl RandomService {
             return out;
         }
         let held = self.cfg.full_level_duration_s;
-        let seconds = if held > 0.0 { held } else { PEAK_TIME_S };
-        let top_hz = self.band.1 as f64 * df;
-        let expected = (2.0 * (2.0 * top_hz * seconds).max(2.0).ln()).sqrt();
-        // A clipped drive may give a response no peak past the clip.
-        let likely = expected.min(self.cfg.drive_clip_sigma.unwrap_or(f64::INFINITY));
         out.rms = Some(rms);
-        out.peak = Some(rms * expected);
-        let Some(row) = self.table.channels.iter().find(|c| c.index == channel) else {
-            return out;
-        };
-        // The monitor reads the raw samples: the whole spectrum, integrated over its corner.
-        let axis = |order: i32, scale: f64| -> f64 {
-            (1..psd.len())
-                .map(|k| {
-                    let f = k as f64 * df;
-                    let pass = f * f / (f * f + HP_HZ * HP_HZ);
-                    let k1 = pass / (std::f64::consts::TAU * f).powi(2);
-                    psd[k].max(0.0) * k1.powi(order) * scale * scale * df
-                })
-                .sum::<f64>()
-                .sqrt()
-        };
-        for (unit, limit, order, scale) in [
-            ("g", row.abort.accel_g, 0, 1.0),
-            ("in/s", row.abort.velocity_ips, 1, G_IN_S2),
-            ("mil", row.abort.displacement_mil, 2, G_IN_S2 * 1000.0),
-        ] {
+        Response {
+            rms,
+            axes_rms: axes_rms(&psd, df),
+            tones_pk: [0.0; 3],
+            top_hz: self.band.1 as f64 * df,
+            seconds: if held > 0.0 { held } else { PEAK_TIME_S },
+            clip_sigma: self.cfg.drive_clip_sigma,
+        }
+        .judge(
+            &mut out,
+            self.table.channels.iter().find(|c| c.index == channel),
+            self.cfg.overload_fraction,
+        );
+        out
+    }
+}
+
+/// What a channel is predicted to read at full level: Gaussian noise, and any tones on it.
+#[derive(Debug, Clone, Copy)]
+pub struct Response {
+    /// The noise's rms over the band.
+    pub rms: f64,
+    /// Its rms in each of [`AXES`], over the whole spectrum: the monitor reads the raw samples.
+    pub axes_rms: [f64; 3],
+    /// The sum of the tones' peaks, in each of [`AXES`].
+    pub tones_pk: [f64; 3],
+    pub top_hz: f64,
+    /// The time the peaks are taken over.
+    pub seconds: f64,
+    /// Where the drive's noise is clipped, in its own rms.
+    pub clip_sigma: Option<f64>,
+}
+
+impl Response {
+    /// The highest peak to expect into `out`, with the limits of `row`'s channel it reaches.
+    pub fn judge(
+        &self,
+        out: &mut ChannelPrediction,
+        row: Option<&hertzforge_channel_table::Channel>,
+        overload_fraction: f64,
+    ) {
+        let expected = expected_crest(self.top_hz, self.seconds);
+        // A clipped drive may give a response no peak past the clip.
+        let likely = expected.min(self.clip_sigma.unwrap_or(f64::INFINITY));
+        out.peak = Some(self.rms * expected + self.tones_pk[0]);
+        let Some(row) = row else { return };
+        let limits = [
+            row.abort.accel_g,
+            row.abort.velocity_ips,
+            row.abort.displacement_mil,
+        ];
+        for (i, limit) in limits.into_iter().enumerate() {
             let Some(limit) = limit else { continue };
-            let rms = axis(order, scale);
-            if limit <= rms * noise_crest(top_hz, seconds) {
+            let (unit, rms, tones) = (AXES[i].0, self.axes_rms[i], self.tones_pk[i]);
+            if limit <= rms * noise_crest(self.top_hz, self.seconds) + tones {
                 out.limits_reached.push(PeakLimit {
                     unit,
-                    peak: rms * expected,
+                    peak: rms * expected + tones,
                     limit,
-                    likely: limit <= rms * likely,
+                    likely: limit <= rms * likely + tones,
                 });
             }
         }
-        out.over_range =
-            (rms * likely >= self.cfg.overload_fraction * row.range_max).then_some(row.range_max);
-        out
+        out.over_range = (self.rms * likely + self.tones_pk[0]
+            >= overload_fraction * row.range_max)
+            .then_some(row.range_max);
     }
 }
 

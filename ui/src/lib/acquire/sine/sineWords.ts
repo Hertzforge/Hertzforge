@@ -123,11 +123,19 @@ export function rateWords(live: Pick<SineLiveHead, 'sweep_rate_oct_per_min' | 's
 /** The limit channels the run has, by table index. */
 export const limitChannelsOf = (c: SineConfig | null | undefined): number[] => (c?.limits.channels ?? []).map((ch) => ch.channel);
 
-/** "Limiting on channel 3", or on any of several. */
-export function limitingWords(channels: number[]): string {
+/** "Limiting on channel 3": the channel that holds the drive, or any of several where it is not said. */
+export function limitingWords(channels: number[], holding?: number): string {
+	if (holding !== undefined) return `Limiting on channel ${holding}`;
 	if (channels.length === 1) return `Limiting on channel ${channels[0]}`;
 	if (channels.length > 1) return `Limiting on a limit channel (${channels.join(', ')})`;
 	return 'Limiting on a limit channel';
+}
+
+/** The inputs the station read at the top of their range in this run, in words; null when none was. */
+export function rangeOverloadWords(live: Pick<SineLiveHead, 'channels'> | null): string | null {
+	const over = (live?.channels ?? []).filter((c) => c.range_overload).map((c) => c.index);
+	if (!over.length) return null;
+	return `Overload: ${over.length === 1 ? `channel ${over[0]} reached the top of its range` : `channels ${over.join(', ')} reached the top of their ranges`} in this run. What a clipped input reads is not the response.`;
 }
 
 /** The level card's status line for a Sine run. */
@@ -173,7 +181,7 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	const freq = s?.frequency_hz ?? f?.frequency_hz ?? null;
 	if (s?.held ?? f?.held) return { mark: 'hold', text: `Holding at ${hz(freq)}`, tone: 'info' };
 	if (s?.returning) return { mark: 'ramp', text: 'Between sweeps: going back to the start, undriven', tone: 'info' };
-	if (s?.notch ?? f?.notch) return { mark: 'control', text: limitingWords(limitChannelsOf(config)), tone: 'warn' };
+	if (s?.notch ?? f?.notch) return { mark: 'control', text: limitingWords(limitChannelsOf(config), s?.notch_channel ?? f?.notch_channel), tone: 'warn' };
 	const level = f?.level_db ?? s?.level_db ?? null;
 	const commanded = s?.level_db ?? f?.commanded_db ?? null;
 	if (f && level !== null && commanded !== null && !onLevel(level, commanded)) return { mark: 'ramp', text: `Ramping to ${db(commanded)} at ${hz(freq)}`, tone: 'info' };

@@ -1137,3 +1137,82 @@ async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
         assert_eq!(at > -11.9, past_first, "ended at {at} dB: {}", end["end"]);
     }
 }
+
+/// Two limit channels: the frames name the one that holds the drive. An input the station reads
+/// at the top of its range is marked on its row, in the alarms and in the log, and the run goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_frames_name_the_limit_channel_that_holds_and_an_input_at_the_top_of_its_range() {
+    let schema = Schema::load();
+    let addr = serve(service(10.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let t = c.ok("channels.get", json!({})).await;
+    let mut rows = t["channels"].as_array().unwrap().clone();
+    rows.push(row(3, "monitor", "Fixture"));
+    rows.push(row(4, "monitor", "Article"));
+    rows[2]["range_max"] = json!(0.05);
+    c.ok(
+        "channels.set",
+        json!({"revision": t["revision"], "channels": rows}),
+    )
+    .await;
+    let mut cfg = config(
+        json!({"kind": "dwell", "freq_hz": 400, "end": {"seconds": 20}}),
+        json!({"levels_db": [0], "full_level": {"seconds": 20}}),
+    );
+    let bound = |g: f64| {
+        json!({"rows": [{"freq_hz": 20, "quantity": "accel_g", "value": g},
+                        {"freq_hz": 2000, "quantity": "accel_g", "value": g}]})
+    };
+    cfg["limits"]["channels"] = json!([{"channel": 3, "profile": bound(0.15)},
+                                       {"channel": 4, "profile": bound(0.1)}]);
+    c.ok("sine.configure", json!({ "config": cfg })).await;
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    let states = c.of_topic("sine.state");
+    assert!(
+        states.iter().any(|e| e.data()["notch_channel"] == 4),
+        "the state names it"
+    );
+    for e in &states {
+        schema.assert_valid(e.data(), Some("sineState"));
+    }
+    let seen = lives(&c);
+    for f in &seen {
+        schema.assert_valid(f, Some("sineLive"));
+    }
+    let held: Vec<&Value> = seen
+        .iter()
+        .filter(|f| f["notch"] == true)
+        .map(|f| &f["notch_channel"])
+        .collect();
+    assert!(
+        held.len() > seen.len() / 2,
+        "{} of {}",
+        held.len(),
+        seen.len()
+    );
+    assert!(held.iter().all(|ch| **ch == 4), "{held:?}");
+    let last = seen.last().unwrap();
+    let marked: Vec<&Value> = last["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["range_overload"])
+        .collect();
+    assert_eq!(marked, [&Value::Null, &json!(true), &Value::Null]);
+    assert!(last["alarms"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"kind": "range_overload", "channel": 3})));
+    let log = c.ok("sine.log", json!({})).await;
+    let said: Vec<String> = log_texts(&log)
+        .into_iter()
+        .filter(|t| t.contains("top of its range"))
+        .collect();
+    assert_eq!(
+        said,
+        ["channel 3 reached the top of its range (98 % of it at the station)"]
+    );
+}

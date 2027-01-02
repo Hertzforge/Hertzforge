@@ -299,17 +299,9 @@ fn only(o: &Obj<'_>, keys: &[&str]) -> Result<(), MethodError> {
         Some(k) => Err(bad(
             &o.at(k),
             format!(
-                "\"{}\" is not a field of the configuration; {} takes {}",
+                "\"{}\" is not a field of the configuration{}",
                 o.at(k),
-                if o.path == "config" {
-                    "it".to_owned()
-                } else {
-                    format!("\"{}\"", o.path)
-                },
-                keys.iter()
-                    .map(|k| format!("\"{k}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                crate::config_members::meant(k, keys)
             ),
         )),
     }

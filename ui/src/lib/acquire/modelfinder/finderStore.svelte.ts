@@ -875,9 +875,9 @@ export class ModelFinderStore {
 
 	/** A new run from the same configuration. */
 	async reset(): Promise<boolean> {
-		const applied = this.setupStatus === 'applied';
+		const held = this.setupStatus === 'applied' ? this.held : null;
 		if (!(await this.verb('New Run', 'model_finder.reset'))) return false;
-		if (applied && this.now) this.setHeld({ runId: this.now.run_id, key: this.key });
+		if (held && this.now) this.setHeld({ runId: this.now.run_id, key: held.key });
 		return true;
 	}
 

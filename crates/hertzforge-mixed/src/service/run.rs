@@ -11,7 +11,7 @@
 //! of the drive (floor plus each band at the center it will have when the
 //! samples play) is synthesized into the step's ring ahead of play.
 
-use super::status::{MixedTripKind, RoleTally};
+use super::status::{MixedTrip, MixedTripKind, RoleTally};
 use super::step::{AmpModel, MixedProcessStep, PlantGrid, StepMode, StepTrip, ToneCtl};
 use super::{LawRole, MixedError, MixedLawFactories};
 use crate::band::{
@@ -551,7 +551,7 @@ impl Runtime {
                 limit: t.limit,
             }),
             other => Some(MixedTripKind::Station {
-                message: format!("{other:?}"),
+                message: station_stop_words(&other),
             }),
         })
     }
@@ -739,7 +739,7 @@ impl Runtime {
             if let Some(t) = self.run_batch()? {
                 self.emergency();
                 self.step.mode = StepMode::Silent;
-                let text = format!("identification stopped: {t:?}");
+                let text = identification_stopped(&t);
                 self.step.trip.get_or_insert(StepTrip {
                     kind: t,
                     part: None,
@@ -770,6 +770,9 @@ impl Runtime {
                 }
                 recorded += r.drive.len();
             }
+            if let Some(sink) = self.ident_preview.as_mut() {
+                sink(super::IdentPreview::Samples(&r.control));
+            }
             clear(r);
             let shown = shown.filter(|_| !stopping && self.ident_preview.is_some());
             let enough = self.fs as usize + self.nfft + max_lag;
@@ -790,7 +793,7 @@ impl Runtime {
                         previewed = drive.len();
                         let id = sums.ident(weights, self.band, trust, *lag);
                         if let Some(sink) = self.ident_preview.as_mut() {
-                            sink(frf_of(&id));
+                            sink(super::IdentPreview::Estimate(frf_of(&id)));
                         }
                     }
                 }
@@ -844,7 +847,7 @@ impl Runtime {
         if !over && !self.step.drive_is_zero() {
             return Ok(());
         }
-        let text = format!("identification stopped: {:?}", t.kind);
+        let text = identification_stopped(&t.kind);
         self.emergency();
         self.step.mode = StepMode::Silent;
         Err(MixedError::Plant(text))
@@ -1743,6 +1746,52 @@ fn clear(r: &mut super::step::Records) {
     r.n = 0;
 }
 
+/// What ended the identification, in the words the run's end would say it in.
+fn identification_stopped(kind: &MixedTripKind) -> String {
+    let trip = MixedTrip {
+        kind: kind.clone(),
+        part: None,
+        t_s: 0.0,
+    };
+    format!("the identification was stopped. {}", trip.words())
+}
+
+/// The words for a stop the engine gave `reason` for, as a person reads them.
+fn station_stop_words(reason: &StopReason) -> String {
+    match reason {
+        StopReason::BackendError(m) if m.starts_with("drive output stalled") => format!(
+            "the drive output ran dry: the station played all it had been given before the \
+             next was written ({m})"
+        ),
+        // The run's own abort or stop took the station down: not a fault of it.
+        StopReason::BackendError(m) => match hertzforge_hal::HalError::is_run_signal(m) {
+            Some("abort") => "the run's abort stopped the station at once".into(),
+            Some(_) => "the run's stop stopped the station".into(),
+            None => format!("the station reported an error: {m}"),
+        },
+        StopReason::Disconnected(m) => format!("the connection to the station was lost: {m}"),
+        StopReason::InputStalled { elapsed } => format!(
+            "no input came from the station for {:.1} s",
+            elapsed.as_secs_f64()
+        ),
+        StopReason::RingOverrun { frames } => {
+            format!("{frames} input samples were lost before the limits could be checked on them")
+        }
+        StopReason::DriveUnderrun(_) => {
+            "the drive output ran dry: the next drive was not ready in time".into()
+        }
+        StopReason::SchedulingFault(_) => {
+            "this computer did not keep up with the station's blocks".into()
+        }
+        StopReason::CaptureFatal(m) => format!("the record could not be written: {m}"),
+        StopReason::StepStopped(why) => (*why).to_owned(),
+        StopReason::AbortTripped(t) => {
+            format!("a limit on channel {} was reached", t.channel_index)
+        }
+        StopReason::InputEnded => "the station's input ended".into(),
+    }
+}
+
 /// The plant from the identification: the lag by cross-correlation, then
 /// per channel `H1 = Sxy / Sxx` and coherence over Hann frames at half
 /// overlap; the composite `|H|^2`, `|H|` and coherence weighted as the
@@ -2024,5 +2073,41 @@ mod mixed_frf_convention_tests {
             checked += 1;
         }
         assert!(checked > 60, "only {checked} lines were coherent");
+    }
+}
+
+#[cfg(test)]
+mod stop_word_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A station that stops the identification is told of in a sentence, never in the
+    /// engine's own form of it.
+    #[test]
+    fn a_station_stop_is_said_in_plain_words() {
+        let reasons = [
+            StopReason::BackendError("read failed: -200279".into()),
+            StopReason::Disconnected("no answer".into()),
+            StopReason::InputStalled {
+                elapsed: Duration::from_millis(2500),
+            },
+            StopReason::RingOverrun { frames: 64 },
+            StopReason::DriveUnderrun(hertzforge_engine::UnderrunAbort::HardUnderrun),
+            StopReason::SchedulingFault(hertzforge_engine::HealthStatus::PeriodJitter),
+            StopReason::CaptureFatal("disk full".into()),
+        ];
+        for reason in reasons {
+            let words = identification_stopped(&MixedTripKind::Station {
+                message: station_stop_words(&reason),
+            });
+            let form = format!("{reason:?}");
+            let name = form.split(['(', ' ']).next().unwrap();
+            assert!(!words.contains(name), "{words}");
+            assert!(!words.contains(['{', '}', '"']), "{words}");
+            assert!(
+                words.starts_with("the identification was stopped. Station fault: "),
+                "{words}"
+            );
+        }
     }
 }

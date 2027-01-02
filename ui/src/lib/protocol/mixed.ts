@@ -16,6 +16,7 @@ import type {
 	DataSource,
 	FeasibilityInputs,
 	FeasibilityVerdict,
+	IdentificationReview,
 	ItemReason,
 	LadderMode,
 	LawFaultReason,
@@ -699,6 +700,8 @@ export interface MixedState extends LevelsOff {
 	end: MixedEnd | null;
 	/** The run's record, from arm on (Random's). */
 	record?: RunRecordRef;
+	/** What the identification says of each channel and of the drive at full level, once it is done. */
+	review?: IdentificationReview;
 	/** The stored model, present only when one is loaded: the methods and the event are Random's. */
 	model?: import('./mimo').RandomModelStatus;
 	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */

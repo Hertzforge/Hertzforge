@@ -81,8 +81,11 @@ export class SysidTurn {
 	}
 }
 
-/** The phases of a test after its identification: a loop's, and those of a test that fires pulses. */
-const TEST_PHASES = ['engaged', 'full_level', 'waiting', 'firing'];
+/**
+ * The phases of a test after its identification: a loop's, Mixed Mode's floor alone before its
+ * other parts, and those of a test that fires pulses.
+ */
+const TEST_PHASES = ['floor_only', 'engaged', 'full_level', 'waiting', 'firing'];
 
 /** The stage a run's state and phase stand for; the closed-loop test types name them alike. */
 export function stageOf(run: { state: string; phase: string } | null | undefined): SysidStage {

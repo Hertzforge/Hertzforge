@@ -1649,6 +1649,7 @@ impl Actor {
         self.view.drive_vpk = Some(st.drive_vpk);
         self.view.cola_vpk = st.cola_vpk;
         self.view.notch = st.notch_binding;
+        self.view.notch_channel = st.notch_channel;
         let linear = matches!(
             &cfg.test,
             WireTest::Sweep {
@@ -1678,6 +1679,7 @@ impl Actor {
                 c.phase_deg = i.phase_deg.is_finite().then_some(i.phase_deg);
                 c.rms = i.rms.is_finite().then_some(i.rms.max(0.0));
                 c.overload = i.overload;
+                c.range_overload = i.range_overload;
             }
         }
         let mut alarms = Vec::new();
@@ -1695,6 +1697,9 @@ impl Actor {
         for c in &self.view.channels {
             if c.overload {
                 alarms.push(Alarm::Overload { channel: c.index });
+            }
+            if c.range_overload {
+                alarms.push(Alarm::RangeOverload { channel: c.index });
             }
         }
         if st.alarm_active && !self.alarm_was {
@@ -2643,6 +2648,17 @@ impl Actor {
                     )
                 }),
                 EventKind::ScalarAlarm { .. } => None,
+                EventKind::RangeOverload { channel_index } => Some((
+                    "overload",
+                    format!(
+                        "channel {channel_index} reached the top of its range ({} % of it at the \
+                         station)",
+                        num(super::config::round(
+                            hertzforge_hal::INPUT_OVERLOAD_FRACTION * 100.0,
+                            0
+                        ))
+                    ),
+                )),
                 EventKind::RstdSearchDone { f_peak, q } => Some((
                     "note",
                     format!(
@@ -2713,6 +2729,9 @@ impl Actor {
                     at_tick,
                 } => Some(json!({"reason": reason, "count": count,
                                  "consecutive": consecutive, "at_tick": at_tick})),
+                EventKind::RangeOverload { channel_index } => {
+                    Some(json!({"channel": channel_index, "range": true}))
+                }
                 EventKind::RstdSearchDone { f_peak, q } => {
                     Some(json!({"f_peak_hz": f_peak, "q": q}))
                 }
@@ -2751,6 +2770,7 @@ pub fn live_channels(table: &ChannelTable) -> Vec<LiveChannel> {
             rms: None,
             unit: unit_name(&c.units).to_string(),
             overload: false,
+            range_overload: false,
         })
         .collect()
 }

@@ -3,8 +3,7 @@
 	 * The operator's screen for Mixed Mode, on the test screen's frame: Setup in sections with its
 	 * summary beside every one (the station and channels, the floor, the tones and narrowbands, the
 	 * schedule and identification, control, limits, run record), then Run with its pages of plots and the
-	 * control dock. The header carries parts time beside the run's state and level. The review hold
-	 * after identification brings the page with the identified gain forward, once per hold.
+	 * control dock. The header carries parts time beside the run's state and level.
 	 */
 	import { limitingWords } from './mixedWords';
 	import { untrack } from 'svelte';
@@ -26,6 +25,7 @@
 	import MixedSchedule from './MixedSchedule.svelte';
 	import MixedSummary from './MixedSummary.svelte';
 	import { MIXED_SECTIONS, mixedTitle, type MixedSection } from './mixedSetup';
+	import { toneView } from './toneView';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 
 	interface Props {
@@ -42,34 +42,19 @@
 	const channels = $derived(runChannels(mixed.rows));
 	const preview = $derived(mixed.check && mixed.checkedKey === mixed.key ? mixed.check.views : (mixed.served?.views ?? []));
 	const reference = $derived(preview.find((v) => v.title === 'Reference') ?? null);
-	/** The service's tone view; a tone that stands still is one point, repeated so its marker is drawn. */
-	const toneView = $derived.by(() => {
-		const v = preview.find((x) => x.title === 'Tones' && x.series.length);
-		if (!v) return null;
-		return { ...v, series: v.series.map((s) => (s.x.length === 1 ? { ...s, x: Float64Array.of(s.x[0], s.x[0]), y: Float64Array.of(s.y[0], s.y[0]) } : s)) };
-	});
+	const tonePreview = $derived(toneView(preview));
 	const on = $derived(now?.parts.filter((p) => p.on && p.kind !== 'floor').length ?? 0);
 	const limitingNow = $derived(now?.state === 'running' ? limitingWords(now) : null);
 
-	let reviewed: string | null = null;
+	// The run comes forward as it starts identifying and as it holds for review, once each; the page
+	// turns with it (`screen/sysid.ts`).
+	let watched: string | null = null;
 	$effect(() => {
 		const s = mixed.status;
-		if (s?.state !== 'review' || mixed.model.holding || !s.run_id || reviewed === s.run_id) return;
-		reviewed = s.run_id;
-		untrack(() => {
-			mixed.step = 'run';
-			views.bringForward('identification');
-		});
-	});
-
-	// The first level begins: the test comes forward in place of the identification, once per run, unless the
-	// operator has gone to another page.
-	let begun: string | null = null;
-	$effect(() => {
-		const s = mixed.status;
-		if ((s?.phase !== 'engaged' && s?.phase !== 'full_level') || !s.run_id || begun === s.run_id) return;
-		begun = s.run_id;
-		untrack(() => views.moveOn('identification', 'control'));
+		const at = s?.phase === 'sysid' ? 'sysid' : s?.state === 'review' && !mixed.model.holding ? 'review' : null;
+		if (!at || !s?.run_id || watched === `${at}:${s.run_id}`) return;
+		watched = `${at}:${s.run_id}`;
+		untrack(() => (mixed.step = 'run'));
 	});
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -119,10 +104,10 @@
 		<div class="stack">
 			<MixedPartsTable {mixed} table="tones" />
 			<MixedPartsTable {mixed} table="bands" />
-			{#if toneView}
+			{#if tonePreview}
 				<section class="aq-panel" aria-labelledby="mx-tones" data-testid="mixed-tones-preview">
 					<div class="aq-head"><h2 id="mx-tones">Tone Amplitudes</h2><span class="aq-sub">Each tone's amplitude across its motion, at full level, as the service computed it.</span></div>
-					<SpectrumPane view={toneView} showTitle={false} minHeight={200} styles={toneView.series.map((_, i) => ({ marker: MARKER_ORDER[i % MARKER_ORDER.length] }))} />
+					<SpectrumPane view={tonePreview.view} yFixed={tonePreview.y} showTitle={false} minHeight={200} styles={tonePreview.view.series.map((_, i) => ({ marker: MARKER_ORDER[i % MARKER_ORDER.length] }))} />
 				</section>
 			{/if}
 		</div>

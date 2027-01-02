@@ -142,12 +142,18 @@ async fn sine_on_random_runs_floor_first_to_completed() {
             {"id": "t", "quantity": "time", "channels": "control", "window_s": 2}]}),
     )
     .await;
-    run_to_engaged(
-        &mut c,
-        config(vec![floor(), tone("t1", 160.0, 0.5)], auto(20.0)),
-    )
-    .await;
-    let end = wait_state(&mut c, "finished").await;
+    // Both read all the while, as screens do: a connection that answers no heartbeat is closed.
+    tokio::join!(
+        run_to_engaged(
+            &mut c,
+            config(vec![floor(), tone("t1", 160.0, 0.5)], auto(20.0)),
+        ),
+        wait_phase(&mut o, "engaged")
+    );
+    let (end, _) = tokio::join!(
+        wait_state(&mut c, "finished"),
+        wait_state(&mut o, "finished")
+    );
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
     // The ramp down the finished schedule starts takes the shutdown ramp (1 s
     // here), not the last chunk before the end.
@@ -203,7 +209,6 @@ async fn sine_on_random_runs_floor_first_to_completed() {
     );
     // The other screen's spectrogram stands highest at the tone, and its time plot covers the
     // seconds asked for.
-    wait_state(&mut o, "finished").await;
     let data = o.of_topic("mixed.data");
     let e = data
         .iter()
@@ -1382,4 +1387,144 @@ async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
         let at = support::ended_by_a_band(&end);
         assert_eq!(at > -5.9, past_first, "ended at {at} dB: {}", end["end"]);
     }
+}
+
+/// The identification's review, before the test drives, against what the run then does: with a
+/// tone, a narrowband and the floor playing, each input's rms at full level is the one
+/// predicted from all three together. The time history and the spectrogram are drawn while the
+/// identification plays, and go on into the run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_review_predicts_the_floor_the_band_and_the_tone_together() {
+    let addr = serve(paced(Duration::from_secs(30), 8.0)).await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let mut fixture = row(3, "monitor", "Fixture");
+    fixture["abort"]["displacement_mil"] = json!(3.0);
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [row(1, "control", "Control"),
+                                             row(2, "drive", "Shaker"), fixture]}),
+    )
+    .await;
+    // A second screen, on the System ID page's plots.
+    let mut o = Client::connect(addr).await;
+    o.ok(
+        "mixed.subscribe",
+        json!({"rate_hz": 5, "plots": [
+            {"id": "g", "quantity": "spectrogram", "channels": "control", "window_s": 30},
+            {"id": "t", "quantity": "time", "channels": "control", "window_s": 2}]}),
+    )
+    .await;
+    let mut cfg = config(
+        vec![
+            floor(),
+            tone("t1", 160.0, 0.5),
+            band("b1", json!({"kind": "fixed", "freq_hz": 400})),
+        ],
+        auto(20.0),
+    );
+    // The displacement limit is there to be predicted, not to end the run.
+    cfg["limits"]["kinematic_monitor"] = json!(true);
+    cfg["limits"]["channels"] = json!([{"channel": 1, "kind": "response",
+        "rows": [{"freq_hz": 20, "ceiling": 1.0}, {"freq_hz": 1000, "ceiling": 1.0}]}]);
+    let r = c.ok("mixed.configure", json!({"config": cfg})).await;
+    assert_eq!(r["state"]["state"], "configured", "{r}");
+    c.ok("mixed.start", json!({})).await;
+    let (st, _) = tokio::join!(wait_state(&mut c, "review"), wait_state(&mut o, "review"));
+
+    let drawn = |e: &support::Event| {
+        let plots = e.data()["plots"].as_array().unwrap();
+        plots.iter().all(|p| {
+            let views = p["views"].as_array().unwrap();
+            views.iter().any(|v| v["series"] != json!([]))
+        })
+    };
+    let during: Vec<_> = (o.of_topic("mixed.data").into_iter())
+        .filter(|e| e.data()["phase"] == "sysid" && drawn(e))
+        .collect();
+    assert!(
+        during.len() > 3,
+        "{} frames drew the identification as it played",
+        during.len()
+    );
+    let (_, y) = support::first_series(during.last().unwrap(), "t");
+    assert!(y.iter().any(|v| *v != 0.0), "the samples are the article's");
+
+    let review = &st["review"];
+    let of = |channel: u64| {
+        let rows = review["rows"].as_array().unwrap();
+        (rows.iter().find(|r| r["channel"] == channel))
+            .unwrap_or_else(|| panic!("no row {channel}: {review}"))
+            .clone()
+    };
+    let said = |row: &Value| row["flags"].to_string();
+    let (control, fixture) = (of(1), of(3));
+    assert_eq!(review["level_db"], 0, "{review}");
+    assert!(
+        said(&control).contains("Limit will not be active"),
+        "{review}"
+    );
+    assert!(said(&control).contains("never a tone"), "{review}");
+    assert!(control["snr_db"].as_f64().unwrap() > 10.0, "{review}");
+    assert_eq!(fixture["mark"], "abort", "{review}");
+    assert!(said(&fixture).contains("3 mil abort limit"), "{review}");
+    // The floor to 1000 Hz, the band over it and the tone: 0.49, 0.04 and 0.125 g squared.
+    let rms = control["rms"].as_f64().unwrap();
+    let asked = (0.0005 * 980.0 + 0.002 * 20.0 + 0.5f64.powi(2) / 2.0).sqrt();
+    assert!((rms / asked - 1.0).abs() < 0.06, "{rms} g for {asked}");
+    let drive = &review["drive"];
+    assert!(drive["peak_v"].as_f64().unwrap() > 0.0, "{review}");
+    c.ok("mixed.abort", json!({})).await;
+    wait_state(&mut c, "finished").await;
+
+    // The same test with nothing to end it, read at full level.
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [row(1, "control", "Control"),
+                                             row(2, "drive", "Shaker"),
+                                             row(3, "monitor", "Fixture")]}),
+    )
+    .await;
+    c.events.clear();
+    o.events.clear();
+    tokio::join!(run_to_engaged(&mut c, cfg), wait_phase(&mut o, "engaged"));
+    let st = c.ok("mixed.state", json!({})).await;
+    let predicted = st["review"]["rows"].as_array().unwrap().clone();
+    wait_phase(&mut c, "full_level").await;
+    tokio::join!(
+        c.pump(Duration::from_millis(2500)),
+        o.pump(Duration::from_millis(2500))
+    );
+    let lives = c.of_topic("mixed.live");
+    let full: Vec<_> = (lives.iter().map(|e| e.data()))
+        .filter(|d| d["phase"] == "full_level")
+        .collect();
+    assert!(full.len() > 3, "{} frames at full level", full.len());
+    // Once the last ramp is through.
+    let full = &full[full.len() / 2..];
+    for p in &predicted {
+        let read: Vec<f64> = (full.iter())
+            .filter_map(|d| {
+                let all = d["channels"].as_array()?;
+                let c = all.iter().find(|c| c["index"] == p["channel"])?;
+                c["rms"].as_f64()
+            })
+            .collect();
+        let mean = (read.iter().map(|x| x * x).sum::<f64>() / read.len() as f64).sqrt();
+        let rms = p["rms"].as_f64().unwrap();
+        println!("channel {}: {rms} g predicted, {mean} g read", p["channel"]);
+        assert!((rms / mean - 1.0).abs() < 0.1, "{p}: {mean} g read");
+    }
+    // The history goes on from the identification's into the run's.
+    let data = o.of_topic("mixed.data");
+    let (ident, _) = (data.iter().rev())
+        .find(|e| e.data()["phase"] == "sysid")
+        .map(|e| support::first_series(e, "t"))
+        .expect("the identification's history");
+    let (t, _) = support::first_series(data.last().unwrap(), "t");
+    assert!(t[0] > ident[0], "{} s after {} s", t[0], ident[0]);
+    c.ok("mixed.abort", json!({})).await;
 }

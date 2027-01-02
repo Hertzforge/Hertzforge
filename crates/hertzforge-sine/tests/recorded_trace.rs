@@ -92,6 +92,13 @@
 //! moved: its two sampled ticks are in the search and read -12 dB for 0 dB, at
 //! 0.0454 V for 0.181 V. Its end, trip, tick and notch counts are the same, and
 //! the other five runs are the same byte for byte.
+//!
+//! Re-recorded for an intended change to the run: without limit channels, a change
+//! the law makes to the drive is spread over the tick that plays it, where it was
+//! made in one sample, so it is heard half a tick later. Every run's end, trip, tick
+//! and notch counts and every sampled frequency are the same; on the sampled ticks
+//! the drive moved at most 0.22 % and the reading at most 0.26 % (the fast sweep),
+//! and the servo's level at most 0.019 dB. The notch's run is the same byte for byte.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
