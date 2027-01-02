@@ -22,6 +22,7 @@ use super::LawRole;
 use crate::parts::{MixedConfig, ToneAmplitude};
 use crate::schedule::PartClock;
 use crate::tone::{tone_judging, tone_readable, Ramp, ToneBank, ToneJudging};
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_engine::ProcessStep;
 use hertzforge_sine::law::{
     guard::{call_law, cap_drive},
@@ -222,6 +223,8 @@ pub(crate) struct MixedProcessStep {
     pub(crate) clock_running: bool,
     /// The run's level, as a gain on every part.
     pub(crate) level: Ramp,
+    /// The levels whose alarms or aborts are switched off.
+    pub(crate) level_switches: LevelSwitches,
     /// The random part's own ramp (in at engage, out at the stop).
     pub(crate) random: Ramp,
     abort_ramp: Ramp,
@@ -309,6 +312,7 @@ impl MixedProcessStep {
             clock,
             clock_running: false,
             level: Ramp::at(0.0),
+            level_switches: cfg.level_switches.clone(),
             random: Ramp::at(0.0),
             abort_ramp: Ramp::at(1.0),
             gain_ring: vec![0.0; 1],
@@ -370,6 +374,12 @@ impl MixedProcessStep {
         (self.level.value() == 0.0 && self.level.target() == 0.0)
             || (self.abort_ramp.value() == 0.0)
             || self.mode == StepMode::Silent
+    }
+
+    /// The level the bands are judged at, dB: on a ramp, the higher of where it is and where
+    /// it is going.
+    pub(crate) fn judged_level_db(&self) -> f64 {
+        20.0 * self.level.value().max(self.level.target()).log10()
     }
 
     /// Start the abort ramp (idempotent).
@@ -719,6 +729,7 @@ impl MixedProcessStep {
             // mean square less the floor's expected power in the tracker's
             // band, against tolerances widened to the scatter where the cap
             // leaves it too wide. The law above is not affected.
+            let judge = self.level_switches.at(self.judged_level_db());
             let bn = self.bank.bn_hz();
             let g = self.plant.floor_at(f);
             let jd = {
@@ -752,8 +763,8 @@ impl MixedProcessStep {
             if let Some(e) = judged {
                 let t = &mut self.tones[j];
                 let (alarm_db, abort_db) = (jd.alarm_db, jd.abort_db);
-                t.alarm = e < -alarm_db.0 || e > alarm_db.1;
-                if e < -abort_db.0 || e > abort_db.1 {
+                t.alarm = judge.alarms && (e < -alarm_db.0 || e > alarm_db.1);
+                if judge.aborts && (e < -abort_db.0 || e > abort_db.1) {
                     t.abort_s += dt;
                 } else {
                     t.abort_s = 0.0;

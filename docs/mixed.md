@@ -223,6 +223,14 @@ has run them. The other modules' are in [random.md](random.md), "What a Start Fr
   line may move in a loop, the share of a loop a call may take, the unusable calls in a row that stop
   the run. Each tone's law: Sine's guards.
 
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers the floor's lines and g RMS, and every tone
+and narrowband.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
+
 ## Limits
 
 - **The summed drive's ceiling and abort,** in volts peak, with no default: the random part and
@@ -234,7 +242,8 @@ has run them. The other modules' are in [random.md](random.md), "What a Start Fr
   row.
 - **The kinematic monitor,** with a shaker record: the response's velocity and displacement, read
   on the raw samples with the tones in, against the shaker's ratings.
-- **Limit channels:** a limit lowers the random part only, never a tone. A tone that drives a limited
+- **Limit channels:** a limit lowers the random part only, never a tone. Its ceiling is entered at full
+  level and moves with the test level, and its abort with it. A tone that drives a limited
   channel too hard is caught by that channel's abort, the kinematic monitor and the drive ceiling.
 - **Shaker ratings:** the predicted peak of the sum, checked at configure and at arm.
 

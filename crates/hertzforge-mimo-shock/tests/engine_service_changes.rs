@@ -112,6 +112,35 @@ fn mimo_shock_engine_without_scaled_aborts_the_pulse_is_flagged_and_the_ladder_h
     );
 }
 
+/// A level's switch is its own: the severe seed at -12 dB ends the run when another level has its
+/// aborts off, and is a flagged pulse when -12 dB has. Mutation: read the switch of any level.
+#[test]
+fn mimo_shock_engine_the_scaled_line_is_judged_by_the_level_played() {
+    for (off, ends) in [(-9.0, true), (-12.0, false)] {
+        let mut cfg = config(4, 0, 4, LEN_SRS);
+        cfg.ladder.switches = hertzforge_channel_table::level_bands::LevelSwitches::from_lists(
+            &cfg.ladder.levels_db,
+            &[],
+            &[off],
+        );
+        let (mut e, _) = ready(
+            ShockPlant::Jointed4x4Severe,
+            cfg,
+            srs_twist(),
+            Arc::new(ShapeFactory::default()),
+        );
+        let first = e.fire_next(None).unwrap();
+        assert_eq!(first.level_db, -12.0);
+        assert!(!first.passed);
+        let reason = first.end.map(|e| e.reason);
+        assert_eq!(
+            reason.as_deref(),
+            ends.then_some("control_abort_scaled"),
+            "aborts off at {off} dB"
+        );
+    }
+}
+
 #[test]
 fn mimo_shock_engine_a_pulse_over_the_absolute_line_aborts_by_it_in_both_settings() {
     // The severe twist SRS seed played at -3 dB measures several dB over the

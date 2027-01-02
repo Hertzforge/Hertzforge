@@ -120,6 +120,8 @@ pub struct SineView {
     pub test: &'static str,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     /// The scale on the test spec, dB; `None` where it is run as sent.
     pub spec_scale_db: Option<f64>,
     /// The tracking filter, where it set itself wider than the setup's.
@@ -291,7 +293,7 @@ pub fn state_json(v: Option<&SineView>) -> Value {
             "end": null,
         });
     };
-    let mut m = json!({
+    let mut m = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -321,7 +323,7 @@ pub fn state_json(v: Option<&SineView>) -> Value {
             v.checks.as_deref().map(Vec::as_slice),
         ),
         "end": v.end.as_ref().map_or(Value::Null, end_json),
-    });
+    }));
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
@@ -954,6 +956,7 @@ pub fn configured_view(
         test: w.test.kind(),
         mode: w.mode,
         levels_db: w.levels_db.clone(),
+        levels_off: w.levels_off.clone(),
         spec_scale_db: w.applied_scale().map(|s| s.db),
         tracking_set: None,
         level_db: None,

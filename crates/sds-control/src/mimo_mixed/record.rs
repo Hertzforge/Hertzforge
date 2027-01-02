@@ -205,7 +205,8 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "fill_rule": c.law.fill_rule.id,
             "identification": serde_json::to_value(c.identification).unwrap_or(Value::Null),
             "gates": serde_json::to_value(c.gates).unwrap_or(Value::Null),
-            "schedule": serde_json::to_value(&c.schedule).unwrap_or(Value::Null),
+            "schedule": f.cfg.levels_off.described(
+                serde_json::to_value(&c.schedule).unwrap_or(Value::Null)),
             "full_level_s": c.full_level_duration_s,
             "estimation": serde_json::to_value(c.estimation).unwrap_or(Value::Null),
             "acquisition": {"requested_fs_hz": num(f.cfg.fs_hz), "fs_hz": num(f.fs_hz),

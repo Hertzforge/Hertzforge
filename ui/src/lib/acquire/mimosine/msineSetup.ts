@@ -28,6 +28,8 @@ import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
 import { newRow, profileDraftOf, profileOf, type SineProfileDraft } from '../sine/sineSetup';
 import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
+import { fitOff, offFromWire, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -103,6 +105,8 @@ export interface MsineDraft {
 	schedule: {
 		mode: LadderMode;
 		levels: number[];
+		/** One for each level: whether its alarms or aborts are switched off. */
+		off: LevelOff[];
 		start_db: number;
 		per_level: { by: 'sweeps' | 'seconds'; n: number };
 		full_level: { by: 'sweeps' | 'seconds'; n: number };
@@ -172,7 +176,7 @@ export function defaultMsineSetup(): MsineDraft {
 			stepped: { on: 'grid', steps_per_octave: 3, spacing: 'log', frequencies_hz: [50, 100, 200], by: 'computed', seconds: 10, cycles: 1000 }
 		},
 		acquisition: { fs_hz: null, tick_ms: 10 },
-		schedule: { mode: 'auto', levels: defaultLevels(), start_db: defaultLevels()[0], per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 } },
+		schedule: { mode: 'auto', levels: defaultLevels(), off: fitOff(null, defaultLevels().length), start_db: defaultLevels()[0], per_level: { by: 'sweeps', n: 1 }, full_level: { by: 'sweeps', n: 2 } },
 		identification: { level_db: -20, resolution_hz: 0.25, frames: null, trust_coherence: 0.5, gate_coherence: 0.5, review: true },
 		law: { id: '', params: {} },
 		control: {
@@ -230,6 +234,7 @@ export function mergeMsineSetup(saved: Partial<MsineDraft> | null): MsineDraft {
 	const s = obj(saved.schedule) as Partial<MsineDraft['schedule']>;
 	out.schedule = { ...base.schedule, ...s, per_level: { ...base.schedule.per_level, ...obj(s.per_level) }, full_level: { ...base.schedule.full_level, ...obj(s.full_level) } };
 	if (!Array.isArray(out.schedule.levels) || !out.schedule.levels.length) out.schedule.levels = base.schedule.levels;
+	out.schedule.off = fitOff(out.schedule.off, out.schedule.levels.length);
 	out.identification = { ...base.identification, ...obj(saved.identification) };
 	out.law = { ...base.law, ...obj(saved.law) } as LawDraft;
 	const c = obj(saved.control) as Partial<MsineDraft['control']>;
@@ -398,7 +403,8 @@ export function toMsineConfig(d: MsineDraft, law: LawEntry | null): MimoSineConf
 			levels_db: [...d.schedule.levels],
 			start_db: d.schedule.start_db,
 			per_level: rungOf(d.schedule.per_level),
-			full_level: rungOf(d.schedule.full_level)
+			full_level: rungOf(d.schedule.full_level),
+			...offToWire(d.schedule.levels, d.schedule.off)
 		},
 		identification: { ...d.identification },
 		control: {
@@ -479,6 +485,7 @@ export function fromMsineConfig(c: MimoSineConfig): MsineDraft {
 		schedule: {
 			mode: sch.mode ?? 'auto',
 			levels: [...levels],
+			off: offFromWire(levels, sch),
 			start_db: sch.start_db ?? levels[0],
 			per_level: rung(sch.per_level),
 			full_level: rung(sch.full_level)

@@ -472,6 +472,12 @@ fn mimo_mixed_each_drive_aborts_above_its_peak_ceiling() {
 /// `ceiling` and a 3 dB abort margin; the worst `over_db` it read, and the
 /// end.
 fn limit_run(ceiling: f64) -> (f64, RunEnd) {
+    let (over_db, end, _) = limit_run_to(ceiling);
+    (over_db, end)
+}
+
+/// As [`limit_run`], and the highest level the run reached.
+fn limit_run_to(ceiling: f64) -> (f64, RunEnd, f64) {
     let s = SineStructure::BaseArticle6x4;
     let mut cfg = run_config(s, 0.5, vec![tone("t1", fixed(150.0), 2.0)], 10.0);
     cfg.limits = vec![hertzforge_mimo_random::config::LimitSpec {
@@ -481,16 +487,32 @@ fn limit_run(ceiling: f64) -> (f64, RunEnd) {
     }];
     let mut svc = service(s, cfg);
     engage(&mut svc);
-    let mut worst = f64::NEG_INFINITY;
+    let (mut worst, mut top) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
     while svc.status().t_s < 80.0 {
         let going = svc.run_chunk().expect("chunk");
         let st = svc.status();
         worst = worst.max(st.limits[0].over_db);
+        top = top.max(st.level_db);
         if !going {
             break;
         }
     }
-    (worst, ended(&svc))
+    (worst, ended(&svc), top)
+}
+
+/// A ceiling and its margin are stated at full level and move with the level: a tone that will
+/// pass them at full level ends the run at the schedule's first, -6 dB, not 3 dB further up.
+#[test]
+fn mimo_mixed_a_limits_abort_moves_with_the_level() {
+    let (probe_db, _) = limit_run(1e3);
+    let carried = 1e3 * 10f64.powf(probe_db / 10.0);
+    let (over_db, end, top) = limit_run_to(carried / 10f64.powf(0.6));
+    println!(
+        "{over_db:.2} dB over at most, {top} dB reached, {}",
+        end.name
+    );
+    assert_eq!(end.name, "limit_abort", "{}", end.words);
+    assert!(top <= -5.9, "the run reached {top} dB");
 }
 
 /// Requirement: a limit channel is judged on what it carries, the tones

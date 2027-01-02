@@ -8,6 +8,8 @@
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
+	import LevelsOffNote from '../LevelsOffNote.svelte';
+	import LevelSwitchCells from '../LevelSwitchCells.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { RUN_SCHEDULES } from './twrSetup';
 	import type { TwrStore } from './twrStore.svelte';
@@ -28,6 +30,7 @@
 	function addLevel() {
 		const last = s.levels_db.at(-1) ?? 0;
 		const before = s.levels_db.length > 1 ? s.levels_db[s.levels_db.length - 2] : last - 3;
+		s.off.splice(Math.max(0, s.levels_db.length - 1), 0, {});
 		s.levels_db.splice(Math.max(0, s.levels_db.length - 1), 0, Math.round(((before + last) / 2) * 2) / 2);
 	}
 </script>
@@ -45,14 +48,15 @@
 				: 'The run waits between plays: Iterate plays one correction, the level steps 1 dB or goes to a level of the table, and Play begins playback once the level has gated. The mode is fixed for the run.'}
 		</p>
 		<table class="aq-table levels" data-testid="twr-level-table">
-			<thead><tr><th>Level</th><th class="r">dB</th><th aria-label="Remove"></th></tr></thead>
+			<thead><tr><th>Level</th><th class="r">dB</th><th>Alarms</th><th>Aborts</th><th aria-label="Remove"></th></tr></thead>
 			<tbody>
 				{#each s.levels_db as _l, i (i)}
 					<tr>
 						<td>{i === s.levels_db.length - 1 ? 'Full level' : `Level ${i + 1}`}</td>
 						<td class="num"><NumberField id="ts-db-{i}" label="Level {i + 1}, dB" compact step={1} bind:value={s.levels_db[i]} errors={errs(`schedule.levels_db.${i}`)} disabled={locked} testid="twr-level-{i}" /></td>
+						{#if s.off[i]}<LevelSwitchCells row={s.off[i]} name={i === s.levels_db.length - 1 ? 'Full level' : `Level ${i + 1}`} disabled={locked} testid="twr-level-{i}" />{/if}
 						<td>
-							<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels_db.length <= 1} onclick={() => s.levels_db.splice(i, 1)}>
+							<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels_db.length <= 1} onclick={() => (s.levels_db.splice(i, 1), s.off.splice(i, 1))}>
 								<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
 							</button>
 						</td>
@@ -60,6 +64,7 @@
 				{/each}
 			</tbody>
 		</table>
+		<LevelsOffNote levels={s.levels_db} rows={s.off} />
 		<div class="row">
 			<button class="btn sm ghost" disabled={locked} onclick={addLevel} data-testid="twr-level-add">Add Level</button>
 			<span class="aq-small aq-muted">{s.levels_db.length} {s.levels_db.length === 1 ? 'level' : 'levels'}, from -60 to 12 dB, rising.</span>

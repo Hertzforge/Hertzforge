@@ -1576,6 +1576,7 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
     let frames = c.of_topic("random.data");
     assert!(frames.len() >= 4, "{} frames", frames.len());
     let mut limited = 0;
+    let mut at_full = 0;
     let mut coherent = 0;
     for e in &frames {
         schema.assert_valid(&e.msg, None);
@@ -1595,12 +1596,15 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
                 dec.array(&series[1]["edges"]).unwrap().to_f64().len(),
                 x.len() + 1
             );
-            assert!(dec
-                .array(&series[1]["y"])
-                .unwrap()
-                .to_f64()
-                .iter()
-                .all(|y| (y - 10.0).abs() < 1e-9));
+            // Flat, and drawn at the level the run is at: 10 at full level.
+            let y = dec.array(&series[1]["y"]).unwrap().to_f64();
+            assert!(y.iter().all(|v| (v / y[0] - 1.0).abs() < 1e-9));
+            assert!(
+                y[0] > 0.0 && y[0] <= 10.0 + 1e-9,
+                "the limit drawn: {}",
+                y[0]
+            );
+            at_full += usize::from((y[0] - 10.0).abs() < 0.05);
             limited += 1;
         }
         if let Some(s) = plots[2]["views"][0]["series"].as_array().unwrap().first() {
@@ -1614,6 +1618,7 @@ async fn each_screen_receives_only_the_plots_it_subscribed_to() {
         }
     }
     assert!(limited >= 2, "{limited} frames carried the limit");
+    assert!(at_full >= 1, "the limit as entered at full level");
     assert!(coherent >= 2, "{coherent} frames carried the coherence");
     // The spectrogram's newest rows hold the mean square the control plot shows, and the time
     // plot the seconds asked for.
@@ -1983,6 +1988,17 @@ async fn a_scaled_test_spec_is_what_runs_and_the_original_is_kept() {
 /// and the control error plot shows the limited channel at its limit in the control's place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_control_error_follows_an_active_limit() {
+    an_active_limit_at(0.0).await;
+}
+
+/// The same 6 dB down: the limit is at full level and moves with the level, on the plots too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_active_limit_moves_with_the_level() {
+    an_active_limit_at(-6.0).await;
+}
+
+async fn an_active_limit_at(level_db: f64) {
+    let at_level = 10f64.powf(level_db / 10.0);
     let schema = Schema::load();
     let svc = Service::with_options(options(
         no_driver(),
@@ -2001,14 +2017,15 @@ async fn the_control_error_follows_an_active_limit() {
         json!({"revision": t["revision"], "channels": rows}),
     )
     .await;
-    let mut config = sim_config("auto", json!([{"db": 0}]), 12.0);
+    let mut config = sim_config("auto", json!([{"db": level_db}]), 12.0);
     config["limits"] = json!([{"channel": 3, "kind": "response",
         "rows": [{"freq_hz": 300, "ceiling": 1e-3}, {"freq_hz": 500, "ceiling": 1e-3}]}]);
     c.ok("random.configure", json!({ "config": config })).await;
     c.ok(
         "random.subscribe",
         json!({"plots": [{"id": "ctl", "quantity": "control"},
-                         {"id": "err", "quantity": "control_error"}]}),
+                         {"id": "err", "quantity": "control_error"},
+                         {"id": "lim", "quantity": "response", "channels": [3]}]}),
     )
     .await;
     c.ok("random.start", json!({})).await;
@@ -2034,6 +2051,13 @@ async fn the_control_error_follows_an_active_limit() {
     let (_, control) = curve(1, "Control");
     let (_, psd) = curve(0, "Control");
     let (_, reference) = curve(0, "Reference");
+    let (_, limit) = curve(2, "Limit");
+    for c in limit.iter().filter(|c| c.is_finite()) {
+        assert!(
+            (c / (1e-3 * at_level) - 1.0).abs() < 1e-3,
+            "the limit drawn: {c}"
+        );
+    }
     // clear of the limit's ends, where a full-level neighbor leaks into the held line
     let inside = |f: f64| (330.0..=470.0).contains(&f);
     let on: Vec<f64> = (0..f.len())
@@ -2074,4 +2098,86 @@ async fn the_control_error_follows_an_active_limit() {
         .filter_map(|r| r["label"].as_str())
         .collect();
     assert!(labels.contains(&"Ch 3 Limit Active"), "{labels:?}");
+}
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, past_first) in [(json!([]), false), (json!([-12]), true)] {
+        let addr = serve(Service::with_options(options(
+            no_driver(),
+            0.0,
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+        )))
+        .await;
+        let mut c = Client::connect(addr).await;
+        c.ok("session.claim", json!({"name": "Shell"})).await;
+        c.ok("station.select", json!({"kind": "sim"})).await;
+        let mut cfg = sim_config(
+            "auto",
+            json!([{"db": -12, "dwell_s": 8}, {"db": -6, "dwell_s": 8}, {"db": 0}]),
+            8.0,
+        );
+        cfg["profile"]["alarm_db"] = json!([0.05, 0.05]);
+        cfg["profile"]["abort_db"] = json!([0.1, 0.1]);
+        cfg["schedule"]["aborts_off_db"] = off;
+        let state = c.ok("random.configure", json!({ "config": cfg })).await["state"].clone();
+        let want = if past_first {
+            json!([-12.0])
+        } else {
+            Value::Null
+        };
+        assert_eq!(state["aborts_off_db"], want, "{state}");
+        c.ok("random.start", json!({})).await;
+        let end = c.wait_state("finished", LONG).await;
+        let at = support::ended_by_a_band(&end);
+        assert_eq!(at > -11.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
+}
+
+/// A level the schedule does not have cannot be switched off, and the aborts off at full level
+/// are allowed with a warning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_switched_levels_are_checked_against_the_schedule() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let mut cfg = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 1.0);
+    cfg["schedule"]["alarms_off_db"] = json!([-9]);
+    cfg["schedule"]["aborts_off_db"] = json!([0]);
+    let r = c
+        .refused("random.configure", json!({ "config": cfg }))
+        .await;
+    let has = |list: &str, reason: &str, field: &str| {
+        r["detail"][list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == reason && i["field"] == field)
+    };
+    assert!(
+        has(
+            "errors",
+            "not_a_schedule_level",
+            "schedule.alarms_off_db[0]"
+        ),
+        "{r}"
+    );
+    assert!(
+        has(
+            "warnings",
+            "aborts_off_at_full_level",
+            "schedule.aborts_off_db[0]"
+        ),
+        "{r}"
+    );
 }

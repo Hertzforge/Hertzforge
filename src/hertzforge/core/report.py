@@ -719,11 +719,12 @@ def _concludes(report: Report, record: Any) -> None:
 
 def _verdict_and_standing(record: Any) -> str:
     """What a reader needs of a run before anything else: the controller's verdict, for a test
-    that has one, that it was set to go above its test spec, and how the specification it was set
-    up from stood, where its setup says."""
+    that has one, that it was set to go above its test spec or ran levels without alarms or aborts,
+    and how the specification it was set up from stood, where its setup says."""
     from ..report.run_readings import (
         JUDGED,
         above_spec_text,
+        levels_off_text,
         spec_scale_text,
         standing_mark,
         standing_text,
@@ -737,6 +738,8 @@ def _verdict_and_standing(record: Any) -> str:
         out += f'\n\n**Test Spec:** {_rec("run_spec_scale")}'
     if above_spec_text(record):
         out += f'\n\n**Above Test Spec:** {_rec("run_above_spec")}.'
+    if levels_off_text(record):
+        out += f'\n\n**Switched Off on the Control:** {_rec("run_levels_off")}.'
     if standing_text(record):
         mark = standing_mark(record)
         out += (f'\n\n**Set up from:** {f"**{mark}.** " if mark else ""}'

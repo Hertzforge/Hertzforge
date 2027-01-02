@@ -1077,3 +1077,22 @@ async fn an_input_overload_ends_the_run_and_names_the_channel() {
         assert_eq!(pulses > 0, pulses_before, "{range_g} g: {pulses} pulses");
     }
 }
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, at) in [(json!([]), -12.0), (json!([-12]), -6.0)] {
+        let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut cfg = config("auto");
+        cfg["envelope"] = json!({"alarm_db": [0.005, 0.005], "abort_db": [0.01, 0.01]});
+        cfg["schedule"]["advance"] = json!("count");
+        cfg["schedule"]["aborts_off_db"] = off;
+        let id = run_id(&mut c, cfg).await;
+        c.ok("srs.start", json!({})).await;
+        let end = wait_end(&mut c, &id).await;
+        assert_eq!(support::ended_by_a_band(&end), at, "{}", end["end"]);
+    }
+}

@@ -220,6 +220,8 @@ pub fn config(s: TwrStructure, r: &ReferenceSet, law: &str) -> MimoTwrConfig {
             correct_between_repeats: false,
             end_on_repeat_miss: false,
             rung_rule: DEFAULT_RUNG_RULE,
+            alarms_off_db: Vec::new(),
+            aborts_off_db: Vec::new(),
         },
         law: LawChoice {
             id: law.into(),

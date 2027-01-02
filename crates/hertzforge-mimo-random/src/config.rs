@@ -6,6 +6,7 @@
 //! the first problem, in words that say what to change.
 
 use crate::pool;
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_random::service::config::{LawGuards, LevelSchedule};
 use hertzforge_random_laws::LawChoice;
 use hertzforge_sdm::law::Tolerances;
@@ -552,6 +553,9 @@ pub struct MimoConfig {
     /// further. Every call after it is held to `law_guards`.
     pub seed_budget_s: f64,
     pub schedule: LevelSchedule,
+    /// The levels whose alarms or aborts on the controls' bands are switched off. Empty:
+    /// every level judges both.
+    pub level_switches: LevelSwitches,
     /// Seconds a commanded level change takes (0: a step between loops).
     pub level_ramp_s: f64,
     /// Seconds a controlled stop takes to ramp the drive down.
@@ -599,6 +603,7 @@ impl MimoConfig {
             law_guards: LawGuards::default(),
             seed_budget_s: DEFAULT_SEED_BUDGET_S,
             schedule: LevelSchedule::auto_default(),
+            level_switches: LevelSwitches::default(),
             level_ramp_s: 0.0,
             shutdown_ramp_s: 2.0,
             soft_start_db: DEFAULT_SOFT_START_DB,

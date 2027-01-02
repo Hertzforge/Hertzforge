@@ -59,13 +59,62 @@ impl DiscoveredChannel {
     }
 }
 
+/// What a device's hardware can do, as its driver reports it or as the backend
+/// knows of the product. Each fact is absent when nobody has said: a consumer
+/// checks against what is here and leaves the rest to the arm, and never reads
+/// an absence as "no".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceCapabilities {
+    /// The symmetric input ranges the device offers, volts, ascending (`1` and
+    /// `10` for +/-1 V and +/-10 V). Empty when it has no inputs or the ranges
+    /// were not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_ranges_v: Vec<f64>,
+    /// The symmetric output ranges, as `input_ranges_v`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output_ranges_v: Vec<f64>,
+    /// Whether the inputs supply IEPE current. `None` when it was not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iepe: Option<bool>,
+    /// The lowest sample rate every channel of the device runs at, Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_rate_hz: Option<f64>,
+    /// The highest sample rate every channel of the device runs at, Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rate_hz: Option<f64>,
+}
+
+impl DeviceCapabilities {
+    /// The largest input the device measures, volts.
+    pub fn max_input_v(&self) -> Option<f64> {
+        self.input_ranges_v.iter().copied().reduce(f64::max)
+    }
+
+    /// The largest output the device plays, volts.
+    pub fn max_output_v(&self) -> Option<f64> {
+        self.output_ranges_v.iter().copied().reduce(f64::max)
+    }
+
+    /// The symmetric ranges in a driver's `(min, max)` pairs, volts, ascending.
+    pub fn symmetric(ranges: &[(f64, f64)]) -> Vec<f64> {
+        let mut v: Vec<f64> = ranges
+            .iter()
+            .map(|&(lo, hi)| hi.min(-lo))
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup();
+        v
+    }
+}
+
 /// One device a backend found while scanning.
 ///
 /// Devices form a shallow tree: a module in a chassis carries `parent =
 /// Some(chassis_id)` and `slot = Some(n)`; a standalone card carries both as
 /// `None`. A backend that cannot determine a parent/slot reports `None` rather
 /// than guessing - absence is a fact, not an error.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiscoveredDevice {
     /// Backend-opaque device identity (also the key `parent` refers to).
     pub id: String,
@@ -86,6 +135,9 @@ pub struct DiscoveredDevice {
     /// device has no inputs or the backend cannot read its ranges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_max_mv: Option<u32>,
+    /// What the device's hardware can do.
+    #[serde(default)]
+    pub capabilities: DeviceCapabilities,
     /// Measurement (input) channels on this device.
     pub inputs: Vec<DiscoveredChannel>,
     /// Drive (output) channels on this device.
@@ -104,6 +156,7 @@ impl DiscoveredDevice {
             parent: None,
             slot: None,
             ai_max_mv: None,
+            capabilities: DeviceCapabilities::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
         }

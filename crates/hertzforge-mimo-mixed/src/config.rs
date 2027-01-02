@@ -16,6 +16,7 @@
 
 use crate::band::{classify, BandStatement};
 use hertzforge_breakpoints::{BreakpointRow, BreakpointTable};
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_mimo_random::config::{
     Caps, DriveSpec, Estimation, FrfMode, Gates, Identification, LimitSpec, Protections,
     DEFAULT_ENVELOPE_ABORT_PERCENT,
@@ -517,6 +518,10 @@ pub struct MimoMixedConfig {
     pub tracking_hz: f64,
     /// The level schedule; one level moves every part by the same dB.
     pub schedule: LevelSchedule,
+    /// The levels whose alarms or aborts on the controls' bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     /// Test time at full level before the scheduled stop, seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_level_duration_s: Option<f64>,
@@ -1051,6 +1056,7 @@ impl MimoMixedConfig {
             })
             .collect();
         MixedConfig {
+            level_switches: Default::default(),
             df_hz: self.df_hz(),
             lines: self.lines(),
             nfft: None,

@@ -12,6 +12,7 @@
  * `itemKey` puts each of its findings on the field or channel it names.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { BandDb, ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type {
 	LawEntry,
@@ -29,6 +30,7 @@ import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, t
 import { lawWireParams, type LawValue } from '../law/lawForm';
 import type { Brought } from '../setupFiles/brought';
 import { defaultLevelRows } from '../defaultLevels.svelte';
+import { offToWire } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -219,7 +221,7 @@ export function defaultMimoSetup(): MimoDraft {
 		frf: 'hold',
 		// 12800 Hz is on the NI 9234's grid (51200 over 4); 8192 Hz was refused at Start on the first NI run
 		// (HMI pass, 2026-12-14). 8192 points keep the lines 1.5625 Hz apart.
-		estimation: { fs_hz: 12800, n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
+		estimation: { fs_hz: startRate(12800), n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
 		identification: { level_db: -20, frames: 32, noise_frames: 16, coherence_floor: 0.5, condition_limit: 1000, review: true },
 		control: { level_ramp_s: 3, shutdown_ramp_s: 3, max_loops_out: 5, lines_out_as: 'percent', max_lines_out: 10, max_lines_out_percent: 10, abort_on: 'lines', abort_bands_per_octave: null, cap_up_db: 3.5, cap_down_db: 6, law_budget: 0.25, law_misses: 3 },
 		schedule: {
@@ -643,7 +645,8 @@ export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 		schedule: {
 			mode: d.schedule.mode,
 			levels: d.schedule.levels.map((l, i) => (i === last ? { db: l.db } : { db: l.db, dwell_s: l.dwell_s })),
-			full_level_s: d.schedule.full_level_s
+			full_level_s: d.schedule.full_level_s,
+			...offToWire(d.schedule.levels.map((l) => l.db), d.schedule.levels)
 		}
 	};
 	return setup;

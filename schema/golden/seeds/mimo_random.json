@@ -1178,6 +1178,8 @@
     "specification.clause"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "channels.drives.*.abort_vrms",
     "channels.drives.*.ceiling_vrms",
     "channels.drives.*.peak_v",

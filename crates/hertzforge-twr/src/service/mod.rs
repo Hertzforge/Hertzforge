@@ -852,9 +852,18 @@ impl<P: ReferencePlayer> TwrService<P> {
         let start_frame = self.station_frames;
         // Under a control law the response is watched as each block arrives.
         let target_peak = peak_abs(target_l);
+        // A level with its aborts or alarms off has no band for them.
+        let judged = self.config.level_switches.at(20.0 * s.log10());
+        let mut limits = self.config.limits.clone();
+        if !judged.aborts {
+            limits.envelope_abort_frac = f64::INFINITY;
+        }
+        if !judged.alarms {
+            limits.envelope_alarm_frac = f64::INFINITY;
+        }
         let watch = PlayWatch {
             target: target_l,
-            band: self.config.limits.envelope_abort_frac * target_peak,
+            band: limits.envelope_abort_frac * target_peak,
             debounce: self.config.limits.envelope_debounce_samples,
             peak: target_peak,
             rms_limit: None,
@@ -891,7 +900,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         let frames = self.station_frames - start_frame;
         self.run_clock_s += drive.len() as f64 / self.player.fs_hz();
 
-        let outcome = self.config.limits.check_response(target_l, &achieved);
+        let outcome = limits.check_response(target_l, &achieved);
         if outcome.alarm && !self.alarm_latched {
             self.alarm_latched = true;
             self.log("response alarm band entered (latched)");

@@ -2691,6 +2691,7 @@ fn translate_twr(p: &TwrProfile, staged: &StagedReference) -> Result<TwrConfig, 
             })?;
 
     let cfg = TwrConfig {
+        level_switches: Default::default(),
         reference,
         prep: PrepConfig {
             auto_resample: prep.auto_resample,

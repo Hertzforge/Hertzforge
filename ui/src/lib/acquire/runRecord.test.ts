@@ -42,6 +42,7 @@ function memoryStorage(): Storage {
 }
 
 function quick(d: SetupDraft = defaultSetup()): SetupDraft {
+	d.control.drive_ceiling_vrms = 10;
 	d.acquisition = { fs_hz: 8192, n_pts: 1024, n_avg: 2 };
 	d.schedule = { mode: 'auto', levels: [{ db: -6, dwell_s: 1 }, { db: 0, dwell_s: 0 }], full_level_s: 2 };
 	d.control.review_after_sysid = false;
@@ -52,6 +53,7 @@ async function controller(options: ControlServerOptions = {}, local: Storage | n
 	const server = createControlServer({ speed: 10, ...options });
 	const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
 	const acq = new AcquireState(client, { name: 'Shell on bench-pc', session: null, local, checkDelayMs: 0 });
+	if (Number.isNaN(acq.setup.control.drive_ceiling_vrms)) acq.setup.control.drive_ceiling_vrms = 10;
 	client.connect();
 	await client.whenOpen();
 	await acq.sync();
@@ -68,7 +70,7 @@ describe('the run record fields', () => {
 		expect([c.operator, c.article, c.notes]).toEqual(['', '', '']);
 		expect(c.specification).toBeNull();
 		expect(c.record).toEqual({ streams: true });
-		expect(localErrors(d)).toEqual({});
+		expect(Object.keys(localErrors(d))).toEqual(['control.drive_ceiling_vrms']);
 	});
 
 	it('send the operator\'s words trimmed, the specification when either part is given, and the switch', () => {
@@ -96,6 +98,7 @@ describe('the run record fields', () => {
 
 	it('name a clause without its document; every other field may be left empty', () => {
 		const d = defaultSetup();
+		d.control.drive_ceiling_vrms = 10;
 		d.record.clause = '3.2';
 		expect(localErrors(d)).toEqual({ 'specification.document': ['Name the document this clause is from.'] });
 		d.record.document = 'Test Method 514';

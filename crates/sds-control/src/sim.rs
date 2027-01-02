@@ -504,6 +504,10 @@ pub fn describe_trip(t: &TripRecord) -> String {
         TripKind::Divergence { consecutive_loops, divergent_bins } => format!(
             "divergence abort: {divergent_bins} lines diverging for {consecutive_loops} consecutive loops {at}"
         ),
+        TripKind::SignalLost { channel_index, level_db, seconds } => format!(
+            "control signal lost on channel {channel_index}: {:.0} dB low for {seconds:.2} s {at}",
+            level_db.abs()
+        ),
         TripKind::LawFault { reason, consecutive } => format!(
             "the control law did not produce a usable drive for {consecutive} {} in a row ({}); \
              the run stopped {at}",

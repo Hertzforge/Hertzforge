@@ -288,6 +288,7 @@ def test_a_client_lists_the_skills_and_reads_every_file_with_its_digest():
             assert capabilities.extensions == {skills.EXTENSION: {}}
             assert capabilities.resources is not None
             assert 'skill://hertzforge-station-agent/SKILL.md' in session.instructions
+            assert 'call station_list' in session.instructions
             listed = await _request(session, 'skills/list', {})
             assert listed['ttlMs'] > 0 and listed['cacheScope'] == 'public'
             entries = listed['skills']

@@ -29,7 +29,7 @@
 
 <svelte:head><title>Technician | Hertzforge</title></svelte:head>
 
-<AgentGate seat={acq.agentSeat}>
+<AgentGate seat={feed.seat}>
 	<TechnicianView
 		seat={feed.seat}
 		holder={feed.holder}

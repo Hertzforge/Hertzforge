@@ -87,7 +87,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
         "config": w.raw,
         "resolved": {
             "test": test_json(&s.test),
-            "schedule": schedule_json(&s.schedule),
+            "schedule": w.levels_off.described(schedule_json(&s.schedule)),
             "phase_specified": s.phase_specified,
             "controls": s.controls.iter().map(|c| json!({
                 "channel": c.channel, "unit": unit_of(f.table, c.channel),
@@ -100,6 +100,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             })).collect::<Vec<_>>(),
             "limits": s.limits.iter().map(|l| json!({
                 "channel": l.channel, "unit": unit_of(f.table, l.channel),
+                "stated_at": "full level; it moves with the test level",
                 "profile": profile_json(&l.profile),
             })).collect::<Vec<_>>(),
             "aborts": {

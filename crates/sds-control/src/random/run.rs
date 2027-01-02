@@ -257,6 +257,8 @@ pub struct ArmContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// The sender of the arm or the start, for its log entries.
     pub by: String,
+    /// Who confirmed that the run may go above its test spec, where somebody has.
+    pub above_spec_by: Option<String>,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -265,8 +267,6 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
-        /// The operator confirmed that the run goes above the test spec.
-        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -577,13 +577,8 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm {
-                ack,
-                above_spec_confirmed,
-                ctx,
-                reply,
-            } => {
-                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
+            Cmd::Arm { ack, ctx, reply } => {
+                let r = self.arm_cmd(ack, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -625,12 +620,7 @@ impl Actor {
 
     // ---- arm and start -------------------------------------------------------------
 
-    fn arm_cmd(
-        &mut self,
-        ack: Option<Signed>,
-        above_spec_confirmed: bool,
-        ctx: ArmContext,
-    ) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -641,9 +631,6 @@ impl Actor {
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
-        }
-        if above_spec_confirmed {
-            self.confirm_above_spec(&ctx.by);
         }
         self.arm(ack, ctx)
     }
@@ -751,6 +738,9 @@ impl Actor {
     /// Feasibility, the station, the arm gate and the grid at the rate the station
     /// programmed. Nothing is driven.
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        if let Some(by) = &ctx.above_spec_by {
+            self.confirm_above_spec(by);
+        }
         let by = ctx.by.clone();
         let cfg = self.plan.config.clone();
         let cfg = &cfg;
@@ -2891,6 +2881,19 @@ fn trip_facts(t: &hertzforge_random::TripRecord, during_sysid: bool) -> (Value, 
                 at_words(t.at_level_db)
             ),
         ),
+        TripKind::SignalLost { channel_index, level_db, seconds } => (
+            json!({"kind": "signal_lost", "channel": channel_index,
+                   "level_db": num(super::config::round(*level_db, 1)),
+                   "seconds": num(super::config::round(*seconds, 2))}),
+            format!(
+                "Lost the control signal on channel {channel_index} with the drive on: {:.0} dB \
+                 under what it read before, for {} s, {}. The drive was cut. Look at the \
+                 amplifier, the cable and the gauge.",
+                level_db.abs(),
+                sig3_text(*seconds),
+                at_words(t.at_level_db)
+            ),
+        ),
         TripKind::LawFault { reason, consecutive } => (
             json!({"kind": "law_fault", "reason": reason.as_str(), "consecutive": consecutive}),
             format!(
@@ -2956,12 +2959,14 @@ fn limit_holds(
     }
     drive_was.clear();
     drive_was.extend_from_slice(drive);
+    // The limits are kept at full level; the responses are at the level of the loop.
+    let at = 10f64.powf(v.control_psd_level_db.unwrap_or(0.0) / 10.0);
     let error_db = (0..n)
         .map(|k| {
             let limit = v.limits.iter().find(|l| Some(l.channel) == held[k]);
             let ceiling = limit.and_then(|l| {
-                let at = ((lines.freqs[k] - l.freqs.first()?) / df).round();
-                (at >= 0.0).then(|| l.ceiling.get(at as usize).copied())?
+                let i = ((lines.freqs[k] - l.freqs.first()?) / df).round();
+                (i >= 0.0).then(|| l.ceiling.get(i as usize).map(|c| c * at))?
             });
             let response = estimates
                 .iter()
@@ -2979,8 +2984,8 @@ fn limit_holds(
     }))
 }
 
-/// Each limited channel's ceiling on the band's lines of `loop_cfg`, on the lines
-/// its rows cover: the controller's own construction (`ceiling_on_grid`).
+/// Each limited channel's ceiling at full level on the band's lines of `loop_cfg`, on the
+/// lines its rows cover: the controller's own construction (`ceiling_on_grid`).
 pub fn limit_lines(loop_cfg: &hertzforge_random::LoopConfig, cfg: &WireConfig) -> Vec<LimitLines> {
     let (lo, hi) = loop_cfg.band_bins();
     let df = loop_cfg.df();

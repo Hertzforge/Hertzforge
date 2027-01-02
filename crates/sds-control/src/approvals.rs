@@ -25,6 +25,10 @@ use sha2::{Digest, Sha256};
 pub enum Kind {
     Run,
     Series,
+    /// A channel table alone, for a person to verify: it starts nothing.
+    Table,
+    /// A person's own call, proposed: their approval carries it out (`crate::proposals`).
+    Act,
 }
 
 impl Kind {
@@ -32,6 +36,8 @@ impl Kind {
         match self {
             Kind::Run => "run",
             Kind::Series => "series",
+            Kind::Table => "table",
+            Kind::Act => "act",
         }
     }
 
@@ -39,6 +45,8 @@ impl Kind {
         match s {
             "run" => Some(Kind::Run),
             "series" => Some(Kind::Series),
+            "table" => Some(Kind::Table),
+            "act" => Some(Kind::Act),
             _ => None,
         }
     }
@@ -59,6 +67,75 @@ pub struct Step {
     /// or null when not known.
     pub checks: Value,
     pub used: bool,
+}
+
+/// The channel table a request carries: applied, exactly as sent, when a person approves it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableChange {
+    /// The revision it was made from; approved on any other, it is refused.
+    pub revision: u64,
+    pub table: hertzforge_channel_table::ChannelTable,
+    /// Its rows' digest ([`digest`] of `channels`).
+    pub digest: String,
+    /// Each row that differs, old against new, for the person to read.
+    pub changes: Value,
+    /// The table's own warnings.
+    pub warnings: Value,
+    /// The revision it became once applied.
+    pub applied: Option<u64>,
+}
+
+impl TableChange {
+    fn to_json(&self) -> Value {
+        json!({"revision": self.revision, "digest": self.digest,
+               "rows": self.table.channels.len(), "changes": self.changes,
+               "warnings": self.warnings, "applied": self.applied})
+    }
+}
+
+/// The rows that differ between two tables, as the wire carries a row: `changed` with each
+/// member old against new, `added` or `removed` with the row's members on one side only. A
+/// member the agent seat protects ([`crate::seat_protected::TABLE_KEYS`]) is marked.
+pub fn row_changes(before: &[Value], after: &[Value]) -> Value {
+    let empty = Value::Object(Default::default());
+    let same = |a: &Value, b: &Value| a.get("index") == b.get("index");
+    let entry = |kind: &str, old: &Value, new: &Value| -> Option<Value> {
+        let row = if kind == "removed" { old } else { new };
+        let mut keys: Vec<&String> = Vec::new();
+        for side in [old, new] {
+            for k in side.as_object().into_iter().flat_map(|m| m.keys()) {
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
+        let value = |side: &Value, k: &str| side.get(k).cloned().unwrap_or(Value::Null);
+        let fields: Vec<Value> = keys
+            .into_iter()
+            .filter(|k| value(old, k) != value(new, k))
+            .map(|k| {
+                json!({"field": k, "before": value(old, k), "after": value(new, k),
+                       "protected": crate::seat_protected::TABLE_KEYS.contains(&k.as_str())})
+            })
+            .collect();
+        (!fields.is_empty()).then(|| {
+            json!({"channel": row.get("index"), "description": value(row, "description"),
+                   "change": kind, "fields": fields})
+        })
+    };
+    let mut out: Vec<Value> = Vec::new();
+    for new in after {
+        out.extend(match before.iter().find(|b| same(b, new)) {
+            Some(old) => entry("changed", old, new),
+            None => entry("added", &empty, new),
+        });
+    }
+    for old in before {
+        if !after.iter().any(|a| same(a, old)) {
+            out.extend(entry("removed", old, &empty));
+        }
+    }
+    Value::Array(out)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +167,26 @@ pub struct Request {
     /// ([`crate::sequence::Sequence::digest`]): its runs are the sequence's run
     /// steps, and loading any other sequence voids it.
     pub sequence: Option<(String, String)>,
+    /// The channel table it carries, if any: one approval covers it and the runs.
+    pub table: Option<TableChange>,
+    /// The act it proposes, for a request of kind `act`.
+    pub act: Option<crate::proposals::Act>,
+}
+
+/// The warnings of a setup that goes above its test spec.
+const ABOVE_SPEC: [&str; 2] = ["scale_above_spec", "level_above_spec"];
+
+impl Step {
+    /// Whether the checks shown with it say that it goes above its test spec.
+    fn shows_above_spec(&self) -> bool {
+        self.checks["warnings"].as_array().is_some_and(|w| {
+            w.iter().any(|w| {
+                w["reason"]
+                    .as_str()
+                    .is_some_and(|r| ABOVE_SPEC.contains(&r))
+            })
+        })
+    }
 }
 
 impl Request {
@@ -115,6 +212,12 @@ impl Request {
         });
         if let (Some((name, digest)), Value::Object(m)) = (&self.sequence, &mut v) {
             m.insert("sequence".into(), json!({"name": name, "digest": digest}));
+        }
+        if let (Some(t), Value::Object(m)) = (&self.table, &mut v) {
+            m.insert("table".into(), t.to_json());
+        }
+        if let (Some(a), Value::Object(m)) = (&self.act, &mut v) {
+            m.insert("act".into(), a.to_json());
         }
         v
     }
@@ -197,6 +300,8 @@ impl Approvals {
             approved_by: None,
             questions: Vec::new(),
             sequence: None,
+            table: None,
+            act: None,
         });
         self.requests.last().expect("just pushed")
     }
@@ -206,6 +311,65 @@ impl Approvals {
         if let Some(r) = self.requests.iter_mut().find(|r| r.id == id) {
             r.sequence = Some((name.to_owned(), digest.to_owned()));
         }
+    }
+
+    /// The channel table request `id` carries.
+    pub fn bind_table(&mut self, id: &str, table: TableChange) {
+        if let Some(r) = self.requests.iter_mut().find(|r| r.id == id) {
+            r.table = Some(table);
+        }
+    }
+
+    /// The act request `id` proposes.
+    pub fn bind_act(&mut self, id: &str, act: crate::proposals::Act) {
+        if let Some(r) = self.requests.iter_mut().find(|r| r.id == id) {
+            r.act = Some(act);
+        }
+    }
+
+    /// Request `id` is out of the list while its act is carried out, so it is answered once.
+    pub fn take(&mut self, id: &str) -> Result<Request, MethodError> {
+        self.get(id)?;
+        let at = self.requests.iter().position(|r| r.id == id);
+        Ok(self.requests.remove(at.expect("found")))
+    }
+
+    /// An act that was not carried out waits again.
+    pub fn put_back(&mut self, r: Request) {
+        self.requests.push(r);
+    }
+
+    /// Who approved the next start of `module` on `digest`, where the request they approved
+    /// showed them that it goes above its test spec: their approval is that confirmation.
+    pub fn above_spec_word(&self, module: &str, digest: &str, runner: bool) -> Option<String> {
+        let r = &self.requests[self.startable(module, digest, runner)?];
+        r.next()
+            .filter(|(_, s)| s.shows_above_spec())
+            .and(r.approved_by.clone())
+    }
+
+    /// Request `id`'s table was applied as `revision`: every other request, and the approval in
+    /// force, was made on the table before it and is void; their ids.
+    pub fn table_applied(&mut self, id: &str, revision: u64) -> Vec<String> {
+        let mut kept = None;
+        for mut r in std::mem::take(&mut self.requests) {
+            if r.id == id {
+                if let Some(t) = &mut r.table {
+                    t.applied = Some(revision);
+                }
+                kept = Some(r);
+            } else {
+                self.requests.push(r);
+            }
+        }
+        let ids = self.void_all();
+        self.requests.extend(kept);
+        ids
+    }
+
+    /// Request `id`, done with (a table verified and applied, with no run to start).
+    pub fn done(&mut self, id: &str) {
+        self.requests.retain(|r| r.id != id);
     }
 
     /// A sequence other than `digest` was loaded: every request bound to another
@@ -266,10 +430,10 @@ impl Approvals {
             .expect("found"))
     }
 
-    /// A person approves a pending request. Refused without Gate 2.
-    pub fn approve(&mut self, id: &str, by: &str) -> Result<&Request, MethodError> {
-        if self.setup_ready.is_none() {
-            self.get(id)?;
+    /// Whether a person may approve `id` now: pending, and Gate 2 set unless it starts nothing.
+    pub fn approvable(&self, id: &str) -> Result<(), MethodError> {
+        let r = self.get(id)?;
+        if self.setup_ready.is_none() && matches!(r.kind, Kind::Run | Kind::Series) {
             return Err(refused(
                 "setup_not_ready",
                 "No approval is granted until a person says the setup is ready \
@@ -278,7 +442,6 @@ impl Approvals {
                 json!({"id": id}),
             ));
         }
-        let r = self.get_mut(id)?;
         if r.state != State::Pending {
             return Err(refused(
                 "not_pending",
@@ -286,6 +449,13 @@ impl Approvals {
                 json!({"id": id}),
             ));
         }
+        Ok(())
+    }
+
+    /// A person approves a pending request. Refused without Gate 2.
+    pub fn approve(&mut self, id: &str, by: &str) -> Result<&Request, MethodError> {
+        self.approvable(id)?;
+        let r = self.get_mut(id)?;
         r.state = State::Approved;
         r.approved_by = Some(by.to_owned());
         Ok(r)
@@ -541,6 +711,33 @@ mod tests {
         assert_ne!(digest("random", &a), digest("random", &json!({"a": 2})));
     }
 
+    /// The approver's name stands for a level above spec only when the request they approved said
+    /// that the run goes above it, and for that setup alone.
+    #[test]
+    fn an_approval_confirms_a_run_above_spec_only_when_it_was_shown_to_be() {
+        let setup = json!({"x": 1});
+        let d = digest("random", &setup);
+        let word = |checks: Value| {
+            let mut a = Approvals::default();
+            let mut s = step("random", setup.clone(), true);
+            s.checks = checks;
+            let id = a.request(Kind::Run, "Bench", None, vec![s]).id.clone();
+            assert_eq!(a.above_spec_word("random", &d, false), None, "pending");
+            a.set_ready("Operator");
+            a.approve(&id, "Operator").unwrap();
+            let other = digest("random", &json!({"x": 2}));
+            assert_eq!(a.above_spec_word("random", &other, false), None);
+            a.above_spec_word("random", &d, false)
+        };
+        for shown in ABOVE_SPEC {
+            let checks = json!({"warnings": [{"reason": "other"}, {"reason": shown}]});
+            assert_eq!(word(checks).as_deref(), Some("Operator"), "{shown}");
+        }
+        assert_eq!(word(Value::Null), None, "no checks were shown");
+        assert_eq!(word(json!({"warnings": []})), None);
+        assert_eq!(word(json!({"warnings": [{"reason": "other"}]})), None);
+    }
+
     #[test]
     fn no_approval_without_gate_2_and_a_start_uses_its_run_once() {
         let mut a = Approvals::default();
@@ -735,5 +932,42 @@ mod tests {
         a.decline(&id).unwrap();
         assert_eq!(a.get(&id).unwrap_err().reason, Some("no_such_request"));
         assert!(a.members().is_null(), "nothing left to say");
+    }
+
+    /// A number of 17 digits comes back as it was sent, so the digest is the client's.
+    #[test]
+    fn a_number_keeps_its_last_digit() {
+        for text in ["0.0010285037527919961", "0.1", "1e-7", "123456.78901234567"] {
+            let sent: f64 = text.parse().unwrap();
+            let read: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(read.as_f64().unwrap().to_bits(), sent.to_bits(), "{text}");
+        }
+        let read: Value = serde_json::from_str("0.0010285037527919961").unwrap();
+        assert_eq!(read.to_string(), "0.0010285037527919961");
+    }
+
+    #[test]
+    fn a_tables_changes_name_each_member_old_and_new() {
+        let row = |i: u32, s: f64, d: &str| json!({"index": i, "sensitivity_mv_per_eu": s, "description": d});
+        let before = [row(1, 100.0, "a"), row(2, 10.0, "b"), row(3, 10.0, "c")];
+        let after = [row(1, 99.0, "a"), row(3, 10.0, "c"), row(4, 5.0, "d")];
+        let c = row_changes(&before, &after);
+        let c = c.as_array().unwrap();
+        assert_eq!(c.len(), 3, "{c:?}");
+        assert_eq!(
+            c[0],
+            json!({"channel": 1, "description": "a", "change": "changed", "fields": [
+                {"field": "sensitivity_mv_per_eu", "before": 100.0, "after": 99.0, "protected": true}]})
+        );
+        assert_eq!(
+            (&c[1]["channel"], &c[1]["change"]),
+            (&json!(4), &json!("added"))
+        );
+        assert_eq!(
+            (&c[2]["channel"], &c[2]["change"]),
+            (&json!(2), &json!("removed"))
+        );
+        assert_eq!(c[2]["description"], "b");
+        assert!(row_changes(&before, &before).as_array().unwrap().is_empty());
     }
 }

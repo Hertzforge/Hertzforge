@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub mod level_bands;
 pub mod uff;
 
 /// The schema this build reads and writes.

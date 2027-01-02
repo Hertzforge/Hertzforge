@@ -84,7 +84,7 @@ impl Service {
         let w = config::parse(config)?;
         let (tbl, mut report, source, class) = {
             let inner = self.inner.lock().await;
-            let tbl = inner.table.table.clone();
+            let tbl = inner.table.looked_at();
             let report = table::validate(&tbl, &inner.ctx());
             let class = inner.stations.class();
             (

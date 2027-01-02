@@ -253,7 +253,15 @@ impl Service {
             }
             serial.take();
         }
-        let answer = self.dispatch(conn, method, params).await;
+        let word = match starting {
+            true => self.approved_above_spec(method, uses.as_deref()).await,
+            false => None,
+        };
+        let answer = super::approval_methods::with_above_spec_word(
+            word,
+            Box::pin(self.dispatch(conn, method, params)),
+        )
+        .await;
         if starting {
             if let Err(e) = self
                 .finish_start(&agent_name(client), method, answer.is_ok())
@@ -295,7 +303,7 @@ impl Service {
         if entry.person_only {
             return Err(seat::refuse(
                 "person_only",
-                format!("{method} is a person's decision; an agent client cannot send it."),
+                seat::person_only_words(method, params),
                 json!({"method": method, "class": entry.class.name()}),
             ));
         }
@@ -303,14 +311,12 @@ impl Service {
         if class == Class::Prepare && !flags.person_approved {
             let fields = self.protected_changes(method, params).await;
             if !fields.is_empty() {
-                // With nothing of a person's to compare with, every protected setting counts.
-                let first =
-                    seat_protected::of(method).is_some() && self.baseline_of(method).is_none();
-                let remedy = if first {
-                    " A person makes the first setup of this module at this station, and an agent \
-                     client may then change what is not protected."
+                let remedy = if method == "channels.set" {
+                    " Send the table with seat.request (kind \"table\", or with the runs that use \
+                     it): a person verifies it and it is applied."
                 } else {
-                    ""
+                    " Ask for the run with this setup in it (seat.request with its config): once a \
+                     person approves it, you may configure exactly that setup."
                 };
                 return Err(seat::refuse(
                     "protected_setting",
@@ -507,7 +513,16 @@ impl Service {
     /// ([`seat_protected::KEPT`]).
     fn path_check(&self, method: &str, params: &Map<String, Value>) -> Result<(), MethodError> {
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
-        let named = seat_protected::path_values(&Value::Object(params.clone()));
+        let mut named = seat_protected::path_values(&Value::Object(params.clone()));
+        // A series' folders are named from the data folder, as `series.list` gives them.
+        if method == "seat.request"
+            && (params.get("method").and_then(Value::as_str))
+                .is_some_and(|m| m.starts_with("series."))
+        {
+            for (_, path) in &mut named {
+                *path = roots[0].join(&*path).display().to_string();
+            }
+        }
         let outside: Vec<&(String, String)> = named
             .iter()
             .filter(|(_, p)| !seat_protected::inside_roots(std::path::Path::new(p), &roots))

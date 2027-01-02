@@ -7,7 +7,8 @@ compatibility: A Hertzforge station with its agent seat turned on, reached throu
 
 # Run a Series
 
-Read the `hertzforge-station-agent` skill first: its hard rules hold here. The sequence file's
+Read the `hertzforge-station-agent` skill first: its hard rules hold here, and so does "Know the
+Station", for every test in the series. The sequence file's
 steps are in [references/sequence-file.md](references/sequence-file.md). On any refusal, find
 its reason in [references/refusals.md](references/refusals.md).
 

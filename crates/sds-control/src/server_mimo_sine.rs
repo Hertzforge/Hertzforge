@@ -156,8 +156,8 @@ impl Service {
             let inner = self.inner.lock().await;
             w.structure = inner.stations.sim_models().sine_structure.clone();
             (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                inner.table.looked_at(),
+                table::validate(&inner.table.looked_at(), &inner.ctx()),
                 *inner.stations.selected() == Selection::Sim,
             )
         };

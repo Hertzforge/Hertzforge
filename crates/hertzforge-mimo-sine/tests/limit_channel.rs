@@ -28,6 +28,18 @@ const BOUND_G: f64 = 2.0;
 
 #[test]
 fn mimo_sine_the_backstop_notch_holds_the_article_at_its_bound_and_releases() {
+    held_at(0.0);
+}
+
+/// The bound is stated at full level and moves with the level: 9 dB down the article reads under
+/// 2 g everywhere, and is still held, at its bound less 9 dB.
+#[test]
+fn mimo_sine_a_limit_channels_bound_moves_with_the_level() {
+    held_at(-9.0);
+}
+
+fn held_at(level_db: f64) {
+    let bound_g = BOUND_G * 10f64.powf(level_db / 20.0);
     let s = SineStructure::BaseArticle6x4;
     let mut st = setup(s, sweep((150.0, 350.0), 2.0), "matrix");
     st.limits = (0..2)
@@ -36,6 +48,8 @@ fn mimo_sine_the_backstop_notch_holds_the_article_at_its_bound_and_releases() {
             profile: flat(BOUND_G, 1.5, 3.0),
         })
         .collect();
+    st.schedule.ladder.start_db = level_db;
+    st.schedule.ladder.table_db = vec![level_db];
     let r = run(engaged(s, st, law("matrix"), NOISE), 60.0);
     assert_eq!(
         r.outcome,
@@ -50,11 +64,11 @@ fn mimo_sine_the_backstop_notch_holds_the_article_at_its_bound_and_releases() {
         .fold(0.0f64, f64::max);
     let deepest = r.ticks.iter().map(|t| t.notch_depth).fold(1.0f64, f64::min);
     println!(
-        "article peak {worst:.3} g against a {BOUND_G} g bound; deepest notch {:.1} dB",
+        "article peak {worst:.3} g against a {bound_g:.3} g bound; deepest notch {:.1} dB",
         20.0 * deepest.log10()
     );
     // Held at the bound: no more than 1 dB over it at any update.
-    assert!(20.0 * (worst / BOUND_G).log10() < 1.0, "{worst}");
+    assert!(20.0 * (worst / bound_g).log10() < 1.0, "{worst}");
     assert!(deepest < 0.7, "the notch bound: {deepest}");
     assert!(r
         .events

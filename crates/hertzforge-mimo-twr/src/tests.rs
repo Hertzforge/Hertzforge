@@ -750,6 +750,8 @@ fn config() -> MimoTwrConfig {
             correct_between_repeats: false,
             end_on_repeat_miss: false,
             rung_rule: crate::limits::DEFAULT_RUNG_RULE,
+            alarms_off_db: Vec::new(),
+            aborts_off_db: Vec::new(),
         },
         law: LawChoice {
             id: "matrix".into(),

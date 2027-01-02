@@ -599,6 +599,7 @@ pub fn config_of(
     cfg.gates.coherence_threshold = setup.identification.coherence_floor;
     cfg.gates.condition_threshold = setup.identification.condition_limit;
     let levels: Vec<f64> = setup.schedule.levels.iter().map(|l| l.0).collect();
+    cfg.level_switches = setup.schedule.levels_off.switches(&levels);
     cfg.schedule = LevelSchedule {
         mode: setup.schedule.mode,
         start_db: levels.first().copied().unwrap_or(0.0),

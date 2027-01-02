@@ -592,7 +592,7 @@ pub const TABLE: &[Method] = &[
     m("calibrate.configure", Prepare),
     m("calibrate.start", Run),
     m("calibrate.acknowledge", PersonOnly),
-    m("calibrate.confirm", Run),
+    m("calibrate.confirm", PersonOnly),
     m("calibrate.limits", Run),
     m("calibrate.review", PersonOnly),
     m("calibrate.stop", Stop),
@@ -609,7 +609,7 @@ pub const TABLE: &[Method] = &[
     m("calibrate.sensor.configure", Prepare),
     m("calibrate.sensor.state", Read),
     m("calibrate.sensor.acknowledge", PersonOnly),
-    m("calibrate.sensor.confirm", Run),
+    m("calibrate.sensor.confirm", PersonOnly),
     m("calibrate.sensor.run", Run),
     m("calibrate.sensor.interrupt", Stop),
     m("calibrate.sensor.abort", Stop),
@@ -623,12 +623,22 @@ pub const TABLE: &[Method] = &[
 /// method's class. `laws.check` with `path` imports the law file into the catalog
 /// first, as `laws.import` does, in every module's route. `untouched` is a person's
 /// word that nobody touched the setup since a model was measured, and
-/// `above_spec_confirmed` a person's word that a run is to go above its test spec.
+/// `above_spec_confirmed` a person's word that a run is to go above its test spec (a person
+/// who approves a request that shows it gives that word for the agent's start), and
+/// `override_ack` a person's acceptance of a run past the shaker's ratings.
 pub const PERSON_PARAMS: &[(&str, &str)] = &[
     ("random.arm", "above_spec_confirmed"),
     ("sine.arm", "above_spec_confirmed"),
     ("shock.arm", "above_spec_confirmed"),
     ("srs.arm", "above_spec_confirmed"),
+    ("random.arm", "override_ack"),
+    ("sine.arm", "override_ack"),
+    ("shock.arm", "override_ack"),
+    ("srs.arm", "override_ack"),
+    ("twr.arm", "override_ack"),
+    ("mixed.arm", "override_ack"),
+    ("mimo_sine.arm", "override_ack"),
+    ("mimo_twr.arm", "override_ack"),
     ("laws.check", "path"),
     ("random.model.load", "untouched"),
     ("random.model.preview", "untouched"),
@@ -886,6 +896,15 @@ pub fn refuse(reason: &'static str, message: impl Into<String>, detail: Value) -
 pub fn call_class(entry: &Method, params: &Map<String, Value>) -> Class {
     if entry.dry_run_plan && params.get("dry_run") == Some(&Value::Bool(true)) {
         Class::Plan
+    } else if entry.name == "seat.request"
+        && matches!(
+            params.get("kind").and_then(Value::as_str),
+            Some("table" | "act")
+        )
+    {
+        // A table for a person to verify, or an act for a person to carry out, starts nothing
+        // of the agent's: each is asked for where a table is set, a met stop condition or not.
+        Class::Prepare
     } else {
         entry.class
     }
@@ -906,6 +925,14 @@ pub struct Standing<'a> {
     pub approved: bool,
 }
 
+/// A person-only verb's refusal, with how to put it to a person where that can be done.
+pub fn person_only_words(method: &str, params: &Map<String, Value>) -> String {
+    format!(
+        "{method} is a person's decision; an agent client cannot send it.{}",
+        crate::proposals::remedy(method, params)
+    )
+}
+
 /// Decide an agent's call of `method` in class `class` (from [`call_class`]; the
 /// amplifier-power class has no method yet and is passed as itself). The refusals
 /// that hold at every level come first, so each forbidden call is refused with its
@@ -922,7 +949,7 @@ pub fn decide(
         Class::PersonOnly => {
             return Err(refuse(
                 "person_only",
-                format!("{method} is a person's decision; an agent client cannot send it."),
+                person_only_words(method, params),
                 json!({"method": method, "class": class.name()}),
             ))
         }
@@ -942,7 +969,18 @@ pub fn decide(
     {
         return Err(refuse(
             "person_only",
-            format!("{method} with \"{param}\" is a person's; an agent client cannot send it."),
+            format!(
+                "{method} with \"{param}\" is a person's; an agent client cannot send it.{}",
+                match *param {
+                    "above_spec_confirmed" =>
+                        " Ask for the run with seat.request: a person who approves it, its level \
+                         above spec shown to them, confirms it for your start.",
+                    "override_ack" =>
+                        " Going past the shaker's ratings is accepted by a person who takes the \
+                         seat and arms the run themselves.",
+                    _ => "",
+                }
+            ),
             json!({"method": method, "param": param}),
         ));
     }
@@ -954,7 +992,8 @@ pub fn decide(
             "hold_change",
             format!(
                 "{method} with \"{param}\" changes the test at a review hold; only a person \
-                 may do that."
+                 may do that.{}",
+                crate::proposals::remedy(method, params)
             ),
             json!({"method": method, "param": param}),
         ));

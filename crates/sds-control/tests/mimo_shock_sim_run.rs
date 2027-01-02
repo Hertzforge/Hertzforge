@@ -748,3 +748,25 @@ async fn mimo_shock_a_seeded_pulse_shock_specification_runs_to_its_end() {
         .iter()
         .all(|r| r["level_db"] == 0 && r["passed"] == true));
 }
+
+/// The aborts scaled to a level, off there: a pulse over the scaled line is a failed pulse, and
+/// the run corrects it and goes on. Mutation: judge the scaled line at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_shock_scaled_aborts_off_at_a_level_leave_the_run_to_go_on() {
+    for (off, reason, at) in [
+        (json!([]), "control_abort_scaled", -12.0),
+        (json!([-12]), "completed", 0.0),
+    ] {
+        let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c, 4, 4).await;
+        let mut cfg = classical("shock-linear-4x4", "auto");
+        cfg["control"]["abort_db"] = json!(1e-6);
+        cfg["schedule"]["aborts_off_db"] = off;
+        let id = configure(&mut c, cfg).await;
+        c.ok("mimo_shock.start", json!({})).await;
+        let end = wait_end(&mut c, &id).await;
+        assert_eq!(end["end"]["reason"], reason, "{}", end["end"]);
+        assert_eq!(end["end"]["level_db"], at, "{}", end["end"]);
+    }
+}

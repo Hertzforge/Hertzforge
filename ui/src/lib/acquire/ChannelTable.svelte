@@ -29,7 +29,7 @@
 	import NumberField from './NumberField.svelte';
 	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { AcquireState } from './store.svelte';
-	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, tabRows, type RowCell, type RowEdit, type RowFinding } from './table';
+	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, tabRows, withoutIepe, type RowCell, type RowEdit, type RowFinding } from './table';
 
 	interface Props {
 		acq: AcquireState;
@@ -351,11 +351,12 @@
 							</div>
 						</td>
 						{#if !outputs}
+						{@const noIepe = withoutIepe(row, acq.hardware)}
 						<td>
-							<label class="aq-switch" title={'IEPE drives a constant current into the input. Leave it off for an input wired to a voltage source.'}>
-								<input type="checkbox" role="switch" aria-checked={row.interface === 'iepe'} data-testid="channel-iepe-{i}" aria-label="Channel {row.index} IEPE" checked={row.interface === 'iepe'} disabled={locked} onchange={(e) => edit(i, { field: 'iepe', value: e.currentTarget.checked })} />
+							<label class="aq-switch" title={noIepe ? 'This input supplies no sensor current.' : 'IEPE drives a constant current into the input. Leave it off for an input wired to a voltage source.'}>
+								<input type="checkbox" role="switch" aria-checked={row.interface === 'iepe'} data-testid="channel-iepe-{i}" aria-label="Channel {row.index} IEPE" checked={row.interface === 'iepe'} disabled={locked || (noIepe && row.interface !== 'iepe')} onchange={(e) => edit(i, { field: 'iepe', value: e.currentTarget.checked })} />
 								<span class="track" aria-hidden="true"><span class="thumb"></span></span>
-								<span class="word">{row.interface === 'iepe' ? 'On' : 'Off'}</span>
+								<span class="word">{row.interface === 'iepe' ? 'On' : noIepe ? 'None' : 'Off'}</span>
 							</label>
 						</td>
 						{/if}

@@ -66,13 +66,14 @@ pub struct ArmContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// The sender of the arm or the start, for its log entries.
     pub by: String,
+    /// Who confirmed that the run may go above its test spec, where somebody has.
+    pub above_spec_by: Option<String>,
 }
 
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
-        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -362,13 +363,8 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm {
-                ack,
-                above_spec_confirmed,
-                ctx,
-                reply,
-            } => {
-                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
+            Cmd::Arm { ack, ctx, reply } => {
+                let r = self.arm_cmd(ack, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -468,12 +464,7 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(
-        &mut self,
-        ack: Option<Signed>,
-        above_spec_confirmed: bool,
-        ctx: ArmContext,
-    ) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -484,9 +475,6 @@ impl Actor {
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
-        }
-        if above_spec_confirmed {
-            self.confirm_above_spec(&ctx.by);
         }
         self.arm(ack, ctx)
     }
@@ -576,6 +564,9 @@ impl Actor {
     }
 
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        if let Some(by) = &ctx.above_spec_by {
+            self.confirm_above_spec(by);
+        }
         let by = ctx.by.clone();
         let cfg = self.plan.cfg.clone();
         if let Some(above) = cfg

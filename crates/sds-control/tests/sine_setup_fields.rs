@@ -987,6 +987,10 @@ fn a_scaled_profile_runs_scaled_and_keeps_its_rows_as_sent() {
         for (a, b) in w.profile.rows.iter().zip(&plain.profile.rows) {
             assert!((a.value / b.value - times).abs() < 1e-3, "{a:?} of {b:?}");
         }
+        // The limit channels' bounds are scaled with it; the drive's limits are not.
+        let bound = |w: &WireSine| w.limit_channels[0].profile.rows[0].value;
+        assert!((bound(&w) / bound(&plain) - times).abs() < 1e-3);
+        assert_eq!(w.drive_vpk_ceiling, plain.drive_vpk_ceiling);
     }
     assert!(plain.applied_scale().is_none() && plain.above_spec().is_none());
     assert!(scaled("peak_g", 1.0, 0.0).applied_scale().is_none());

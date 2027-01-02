@@ -28,7 +28,7 @@ use crate::series::{
     When,
 };
 use crate::series_parts::SeriesParts;
-use crate::series_record::{settled, Opened, SeriesRecord};
+use crate::series_record::{Opened, SeriesRecord};
 use crate::session::ConnId;
 use crate::stored_model::CUT_SHORT;
 use hertzforge_article_model::ledger::{Entry, Ledger};
@@ -643,6 +643,14 @@ impl Service {
         }
         let inner = self.inner.lock().await;
         let s = &inner.session;
+        if crate::session::carries_out(conn.id) {
+            // An agent proposed it and this person approved it.
+            let name = s.client_name(conn.id, &conn.peer);
+            return Ok(Signer {
+                who: Actor::Person(name.clone()),
+                seat: Some(name),
+            });
+        }
         match s.holder() {
             Some(name) if s.is_controller(conn.id) && s.agent_seat().is_none() => Ok(Signer {
                 who: Actor::Person(name.to_owned()),
@@ -805,9 +813,7 @@ impl Service {
         let inner = self.inner.lock().await;
         let rows = inner.table.table.channels.iter();
         let rows = rows.filter(|c| c.enabled || used.contains(&u64::from(c.index)));
-        let rows: Value = rows.map(table_row).collect();
-        // As a file gives it back, so that a restart does not change it.
-        settled(rows.clone()).unwrap_or(rows)
+        rows.map(table_row).collect()
     }
 
     /// Hold the series to the channel table as it is now ([`Runner::set_table`]).
@@ -1363,7 +1369,7 @@ impl Service {
         if let Some(why) = none.filter(|_| parts.in_files()) {
             return Err(one("series_unreadable", why));
         }
-        let raw = read(move || parts.series(&at).and_then(settled))
+        let raw = read(move || parts.series(&at))
             .await
             .and_then(|r| r)
             .map_err(|e| one("series_unreadable", format!("It cannot be read: {e}.")))?;

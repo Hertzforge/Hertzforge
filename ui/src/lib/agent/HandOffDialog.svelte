@@ -18,8 +18,8 @@
 		 * has no scrim, so the first click on Abort is never taken by it, and it stands clear of both.
 		 */
 		modal?: boolean;
-		/** The connected agent clients, when the service lists them; otherwise the name is typed. */
-		clients: AgentClient[];
+		/** The installed agent clients, when the service lists them; null, and the name is typed. */
+		clients: AgentClient[] | null;
 		busy: boolean;
 		/** The service's refusal of the last hand-off, in words, or null. */
 		refusal: string | null;
@@ -35,14 +35,17 @@
 	let scope = $state<SeatScope>('run');
 	let stopOn = $state<SeatStopOn[]>(['warning']);
 
-	const client = $derived(clients.find((c) => c.name === to) ?? null);
+	const client = $derived(clients?.find((c) => c.name === to) ?? null);
+	const ready = $derived(clients?.filter((c) => c.connected) ?? []);
+	const away = $derived(clients?.filter((c) => !c.connected) ?? []);
 	const levels = $derived(handOffLevels(seat?.ceiling ?? 0, client?.ceiling ?? null));
 	const top = $derived(levels[levels.length - 1] ?? 0);
-	const params = $derived(handOffParams(to, level, scope, stopOn, levels));
+	const params = $derived(clients && to && !client?.connected ? `${to} is not connected now.` : handOffParams(to, level, scope, stopOn, levels));
 
+	// One connected agent is the choice. Among several the person chooses, and a choice whose agent
+	// drops off is kept and refused, never moved to another agent.
 	$effect(() => {
-		if (!open) return;
-		if (!to && clients[0]) to = clients[0].name;
+		if (open && !to && ready.length === 1) to = ready[0].name;
 	});
 	// A lower ceiling (another client, or the site's lowered) brings the choice down with it.
 	$effect(() => {
@@ -75,10 +78,14 @@
 			<p class="lead">The agent drives within the level and scope you choose. You can take the seat back at any time, in one click.</p>
 
 			<label class="lbl" for="handoff-to">Agent client</label>
-			{#if clients.length}
-				<select id="handoff-to" class="field" bind:value={to} data-first>
-					{#each clients as c (c.name)}<option value={c.name}>{c.name}{c.ceiling !== null ? ` (up to level ${c.ceiling})` : ''}</option>{/each}
+			{#if clients}
+				<select id="handoff-to" class="field" bind:value={to} disabled={!ready.length && !to} data-first>
+					<option value="" disabled>{ready.length ? 'Choose an agent' : 'No agent is connected'}</option>
+					{#each ready as c (c.name)}<option value={c.name}>{c.name}{c.ceiling !== null ? ` (up to level ${c.ceiling})` : ''}</option>{/each}
+					{#each away as c (c.name)}<option value={c.name} disabled>{c.name} (not connected)</option>{/each}
 				</select>
+				{#if !clients.length}<span class="hint">No agent client is installed on this station. Its administrator installs one.</span>
+				{:else if !ready.length}<span class="hint">{away.map((c) => c.name).join(', ')}: installed, not connected. An agent can be chosen here as soon as it connects.</span>{/if}
 			{:else}
 				<input id="handoff-to" class="field" type="text" bind:value={to} data-first placeholder="The name the client was installed under" autocomplete="off" />
 				<span class="hint">A connected client, by the name the station's administrator installed it under.</span>

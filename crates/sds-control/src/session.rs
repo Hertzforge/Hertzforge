@@ -92,6 +92,21 @@ pub struct Session {
     gone: std::collections::HashSet<ConnId>,
 }
 
+tokio::task_local! {
+    static CARRIES_OUT: ConnId;
+}
+
+/// Carry out `f`, an act an agent proposed and the person on `conn` approved: the agent keeps
+/// the seat, and the act is the person's.
+pub async fn carrying_out<F: std::future::Future>(conn: ConnId, f: F) -> F::Output {
+    CARRIES_OUT.scope(conn, f).await
+}
+
+/// Whether the call being carried out is an act the person on `conn` approved.
+pub fn carries_out(conn: ConnId) -> bool {
+    CARRIES_OUT.try_with(|c| *c == conn).unwrap_or(false)
+}
+
 impl Session {
     pub fn new(heartbeat: Duration, timeout: Duration) -> Session {
         Session {
@@ -131,7 +146,7 @@ impl Session {
 
     /// Refuse `not_controller` unless `conn` holds control.
     pub fn require_controller(&self, conn: ConnId) -> Result<(), MethodError> {
-        if self.is_controller(conn) {
+        if self.is_controller(conn) || carries_out(conn) {
             return Ok(());
         }
         let holder = self.holder().map(str::to_owned);

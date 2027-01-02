@@ -195,6 +195,7 @@
         "channel": 2,
         "unit": "g",
         "shared_name": null,
+        "stated_at": "full level; it moves with the test level",
         "profile": {
           "breakpoints": [
             {

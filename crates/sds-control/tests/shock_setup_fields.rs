@@ -515,7 +515,7 @@ fn a_saved_identification_drive_is_kept_and_a_new_one_is_against_the_pulse() {
     assert_eq!(w.control().sysid_level_db, None);
     c["identification"] = json!({});
     let w = config::parse(&c).unwrap();
-    assert_eq!(w.control().sysid_level_db, Some(-12.0));
+    assert_eq!(w.control().sysid_level_db, Some(-20.0));
 }
 
 /// One way to record: a configuration that still asks for the module's own

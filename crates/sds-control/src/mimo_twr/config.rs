@@ -5,6 +5,7 @@
 //! values.
 
 use super::reference::ReadSet;
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole as TableRole, ChannelTable};
@@ -208,7 +209,13 @@ pub fn parse(config: &Value) -> Result<WireMt, MethodError> {
     // A member the controller does not read is refused at its path, not left
     // to look as if it were in force (found by the agent sweep: a nested
     // misspelt member was taken and ignored).
-    let read = serde_json::to_value(&config).unwrap_or(Value::Null);
+    let mut read = serde_json::to_value(&config).unwrap_or(Value::Null);
+    // Left out of a stored setup when empty, and read all the same.
+    if let Some(l) = read.get_mut("ladder").and_then(Value::as_object_mut) {
+        for k in ["alarms_off_db", "aborts_off_db"] {
+            l.entry(k).or_insert_with(|| json!([]));
+        }
+    }
     if let Some((at, parent)) =
         crate::mimo_mixed::config::unread_member(&Value::Object(engine_part.clone()), &read, "")
     {
@@ -301,6 +308,14 @@ fn table_role(r: ChannelRole) -> &'static [TableRole] {
     }
 }
 
+/// The rungs whose alarms or aborts are switched off.
+pub fn levels_off(c: &MimoTwrConfig) -> LevelsOff {
+    LevelsOff {
+        alarms_db: c.ladder.alarms_off_db.clone(),
+        aborts_db: c.ladder.aborts_off_db.clone(),
+    }
+}
+
 /// Check `w` against `table`, the stored set `reference` (or why it could
 /// not be read) and the law's facts; the derived values when nothing is in
 /// error.
@@ -315,6 +330,7 @@ pub fn check(
         warnings: Vec::new(),
     };
     let c = &w.config;
+    levels_off(c).report(&c.ladder.rungs_db, "ladder", &mut r);
     for (i, ch) in c.channels.iter().enumerate() {
         let at = format!("channels[{i}].channel");
         let row = ch

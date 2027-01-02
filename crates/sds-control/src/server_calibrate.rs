@@ -1012,6 +1012,22 @@ impl Service {
         Ok((run, inner.session.client_name(conn.id, &conn.peer)))
     }
 
+    /// The run and the name of the person who answers for the bench: the one in control, or
+    /// anyone at a person's screen while an agent holds the seat.
+    async fn person_answering(
+        &self,
+        conn: &Conn,
+        what: &str,
+    ) -> Result<(Arc<CalibrationRun>, String), MethodError> {
+        Self::calibration_person_only(conn, what)?;
+        let inner = self.inner.lock().await;
+        if inner.session.agent_seat().is_none() {
+            inner.session.require_controller(conn.id)?;
+        }
+        let run = Self::current_calibration(&inner)?;
+        Ok((run, inner.session.client_name(conn.id, &conn.peer)))
+    }
+
     /// A person's answer: refused to an agent connection, whatever its seat.
     pub(super) fn calibration_person_only(conn: &Conn, what: &str) -> Result<(), MethodError> {
         if conn.agent.is_some() {
@@ -1045,7 +1061,7 @@ impl Service {
                     "the acknowledgment confirms both statements, as the state shows them",
                 )
             })?;
-        let (run, by) = self.answering(conn).await?;
+        let (run, by) = self.person_answering(conn, "The acknowledgment").await?;
         let by = named(params, "by")
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(by);
@@ -1056,7 +1072,9 @@ impl Service {
 
     /// `calibrate.confirm`: the connection the step asks for is made.
     pub(super) async fn calibrate_confirm(&self, conn: &Conn) -> Result<Value, MethodError> {
-        let (run, by) = self.answering(conn).await?;
+        let (run, by) = self
+            .person_answering(conn, "The word that a connection is made")
+            .await?;
         run.confirm(&by).map_err(|e| refused("wrong_step", e))?;
         Ok(run.state_json())
     }
@@ -1086,10 +1104,11 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        Self::calibration_person_only(conn, "Accepting corrections")?;
+        let what = "Accepting corrections";
+        Self::calibration_person_only(conn, what)?;
         let accept = protocol::param_bool(params, "accept")?
             .ok_or_else(|| MethodError::bad_params("accept", "true to accept, false to decline"))?;
-        let (run, by) = self.answering(conn).await?;
+        let (run, by) = self.person_answering(conn, what).await?;
         let decided = run
             .review(&by, accept)
             .map_err(|e| refused("wrong_step", e))?;

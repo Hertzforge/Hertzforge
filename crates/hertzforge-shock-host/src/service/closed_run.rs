@@ -1089,7 +1089,8 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         // then the tolerance verdict.
         let mut abort_after = (self.firer.take_input_overload()).map(TripKind::InputOverload);
         let limit_ratio = 1.0 + control.overshoot_abort_frac(self.cfg.standard);
-        if abort_after.is_none() && peak_ratio > limit_ratio {
+        let judged = self.cfg.level_switches.at(scheduled_level_db);
+        if judged.aborts && abort_after.is_none() && peak_ratio > limit_ratio {
             abort_after = Some(TripKind::Overshoot {
                 pulse: pulse_no,
                 peak_ratio,
@@ -1139,7 +1140,8 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         if abort_after.is_none() && !passed {
             let at_full = scheduled_level_db >= self.cfg.schedule.full_db() - 1e-9;
             let undershoot = peak_ratio < 1.0 && velocity_change_ratio < 1.0;
-            let aborts = !undershoot
+            let aborts = judged.aborts
+                && !undershoot
                 && match control.tolerance_abort {
                     ToleranceAbort::EveryLevel => true,
                     ToleranceAbort::FullLevel => at_full,
@@ -1154,7 +1156,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                         .amplitude_envelope
                         .worst_deviation_frac_of_peak,
                 });
-            } else {
+            } else if judged.alarms {
                 self.alarm_active = true;
                 self.log.push(EventKind::ToleranceAlarm {
                     pulse: pulse_no,

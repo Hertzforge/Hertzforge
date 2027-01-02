@@ -265,6 +265,8 @@ pub struct MsView {
     pub phase_specified: bool,
     pub mode: LevelMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub frequency_hz: Option<f64>,
@@ -372,7 +374,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
             json!({"asked": v.counts.asked, "granted": v.counts.granted}),
         );
     }
-    json!({
+    v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -407,7 +409,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
         "feasibility": {"verdict": v.feasibility.0, "message": v.feasibility.1},
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
         "record": v.record.as_ref().map_or(Value::Null, RecordRef::to_json),
-    })
+    }))
 }
 
 /// What a `mimo_sine.state` event is sent for: a change of any of these.

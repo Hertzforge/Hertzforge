@@ -5,6 +5,7 @@
 //! and the engine's own `MimoSineSetup` built from it with every field supplied.
 
 use super::laws::LawFacts;
+use crate::level_switches::{LevelsOff, ABORTS_OFF, ALARMS_OFF};
 use crate::protocol::{num, MethodError};
 use crate::shock::config::{param_problem, Obj};
 use crate::sine::config::{
@@ -69,6 +70,8 @@ pub struct WireMsine {
     /// The engine's setup, built from the configuration (the rate the one asked
     /// of the station; the band as given).
     pub setup: MimoSineSetup,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     /// The rate as sent; null asks for [`DEFAULT_FS_HZ`].
     pub fs_given: Option<f64>,
     pub tick_ms: f64,
@@ -411,7 +414,15 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
     closed(
         s,
         "config.schedule",
-        &["mode", "levels_db", "start_db", "per_level", "full_level"],
+        &[
+            "mode",
+            "levels_db",
+            "start_db",
+            "per_level",
+            "full_level",
+            ALARMS_OFF,
+            ABORTS_OFF,
+        ],
     )?;
     for k in ["per_level", "full_level"] {
         closed(
@@ -581,8 +592,11 @@ pub fn parse(config: &Value) -> Result<WireMsine, MethodError> {
             per_rung: default_rung,
             full_for: RungFor::Seconds(UNTIL_THE_END_S),
         },
+        switches: Default::default(),
     };
+    let mut levels_off = LevelsOff::default();
     if let Some(s) = c.opt_obj("schedule")? {
+        levels_off = LevelsOff::parse(s.m, "config.schedule")?;
         schedule.mode = mode_of(s.choice("mode", &MODES, Some(RunMode::Auto))?);
         if let Some(list) = s.array("levels_db")? {
             schedule.ladder.table_db = list
@@ -623,6 +637,7 @@ pub fn parse(config: &Value) -> Result<WireMsine, MethodError> {
         identification.review = i.opt_bool("review")?.unwrap_or(identification.review);
     }
     schedule.ladder.sysid_level_db = identification.level_db;
+    schedule.switches = levels_off.switches(&schedule.ladder.table_db);
 
     let mut tracking = MsTracking::default();
     let mut law = LawChoice::default();
@@ -766,6 +781,7 @@ pub fn parse(config: &Value) -> Result<WireMsine, MethodError> {
     Ok(WireMsine {
         title,
         setup,
+        levels_off,
         fs_given,
         tick_ms,
         structure,
@@ -1690,6 +1706,7 @@ impl WireMsine {
             ));
             return;
         }
+        self.levels_off.report(&l.table_db, "schedule", r);
         for (i, x) in l.table_db.iter().enumerate() {
             out_of_range(
                 r,

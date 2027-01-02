@@ -7,6 +7,7 @@
  * channel, and `fieldPath` keys both kinds the same way so a field shows them together.
  */
 
+import { startRate } from './stationNow.svelte';
 import type {
 	BandDb,
 	Breakpoint,
@@ -21,6 +22,8 @@ import type {
 import type { SetupStatus } from './actions';
 import type { TableFileClient } from '$lib/tables/tableFiles';
 import { defaultLevelRows } from './defaultLevels.svelte';
+import { offAt, offToWire } from './levelsOff';
+import type { LevelOff } from './levelsOff';
 
 export interface BreakpointDraft {
 	freq_hz: number;
@@ -33,7 +36,7 @@ export interface BreakpointDraft {
 	abort_db: BandDb | null;
 }
 
-export interface LevelDraft {
+export interface LevelDraft extends LevelOff {
 	db: number;
 	/** Ignored on the last level, which holds for `full_level_s`. */
 	dwell_s: number;
@@ -146,7 +149,8 @@ export function defaultControl(): ControlDraft {
 		max_lines_out: 10,
 		max_loops_out: 5,
 		max_sigma: 5,
-		drive_ceiling_vrms: 10,
+		// The right ceiling is the amplifier's and the shaker's, which no station knows.
+		drive_ceiling_vrms: NaN,
 		drive_abort_vrms: null,
 		coherence_floor: 0.5,
 		trust_coherence: 0.5,
@@ -179,7 +183,7 @@ export function defaultSetup(): SetupDraft {
 		scale: { how: 'none', on: 'g_rms', multiplier: 1, db: 0 },
 		alarm_db: [3, 3],
 		abort_db: [6, 6],
-		acquisition: { fs_hz: 8192, n_pts: 2048, n_avg: 4 },
+		acquisition: { fs_hz: startRate(8192), n_pts: 2048, n_avg: 4 },
 		schedule: {
 			mode: 'auto',
 			levels: defaultLevelRows(30),
@@ -263,7 +267,8 @@ export function toConfig(d: SetupDraft): RandomConfig {
 		schedule: {
 			mode: d.schedule.mode,
 			levels: d.schedule.levels.map((l, i) => (i === last ? { db: l.db } : { db: l.db, dwell_s: l.dwell_s })),
-			full_level_s: d.schedule.full_level_s
+			full_level_s: d.schedule.full_level_s,
+			...offToWire(d.schedule.levels.map((l) => l.db), d.schedule.levels)
 		},
 		control,
 		limits: d.limits.map((l) => ({ channel: l.channel, kind: l.kind, rows: l.rows.map((r) => ({ freq_hz: r.freq_hz, ceiling: r.ceiling })) })),
@@ -362,7 +367,7 @@ export function fromConfig(config: RandomConfig): SetupDraft {
 		acquisition: { ...config.acquisition },
 		schedule: {
 			mode: config.schedule.mode,
-			levels: config.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0 })),
+			levels: config.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0, ...offAt(config.schedule, l.db) })),
 			full_level_s: config.schedule.full_level_s
 		},
 		control: ctl,

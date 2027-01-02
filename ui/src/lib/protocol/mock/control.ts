@@ -23,6 +23,7 @@
  * otherwise, so in the shell everything it sends is tagged `SIM`.
  */
 
+import { offLists } from './shared';
 import type {
 	AboveSpec,
 	AppliedScale,
@@ -171,6 +172,8 @@ export interface ControlServerOptions {
 	simOutputs?: number;
 	/** The station's agent seat, carried in `session.state` and `session.changed` when given; absent, as with no setting file (or a service from before the seat), they carry none. */
 	agentSeat?: AgentSeatState;
+	/** The agent clients `seat.clients` lists. */
+	agentClients?: { name: string; ceiling: number; connected: boolean }[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -283,8 +286,8 @@ function scanDevices(real: boolean): NiDevice[] {
 	const ch = (prefix: string) => [0, 1, 2, 3].map((k) => ({ id: `${prefix}${k}`, label: `${prefix}${k}` }));
 	return [
 		{ id: 'cDAQ1', product: 'cDAQ-9178', serial: sn('01C2D3E4'), simulated: !real, parent: null, slot: null, timing_family: 'cDAQ1', inputs: [], outputs: [] },
-		{ id: 'cDAQ1Mod1', product: 'NI 9234', serial: sn('01A2B3C4'), simulated: !real, parent: 'cDAQ1', slot: 1, timing_family: 'cDAQ1', inputs: ch('ai'), outputs: [] },
-		{ id: 'cDAQ1Mod2', product: 'NI 9263', serial: sn('01A2B3C5'), simulated: !real, parent: 'cDAQ1', slot: 2, timing_family: 'cDAQ1', inputs: [], outputs: ch('ao') }
+		{ id: 'cDAQ1Mod1', product: 'NI 9234', serial: sn('01A2B3C4'), simulated: !real, parent: 'cDAQ1', slot: 1, timing_family: 'cDAQ1', inputs: ch('ai'), outputs: [], capabilities: { input_ranges_v: [5], output_ranges_v: null, iepe: true, sample_rate_hz: { min: 1651.6129032258063, max: 51200 } } },
+		{ id: 'cDAQ1Mod2', product: 'NI 9263', serial: sn('01A2B3C5'), simulated: !real, parent: 'cDAQ1', slot: 2, timing_family: 'cDAQ1', inputs: [], outputs: ch('ao'), capabilities: { input_ranges_v: null, output_ranges_v: [10], iepe: null, sample_rate_hz: { min: 0.02, max: 100000 } } }
 	];
 }
 
@@ -303,6 +306,7 @@ function dt9837Devices(card: boolean, emulator: boolean): Dt9837Device[] {
 		timing_family: null,
 		inputs: [0, 1, 2, 3].map((k) => ({ id: `${id}/ai${k}`, label: `ai${k}` })),
 		outputs: [{ id: `${id}/ao0`, label: 'ao0' }],
+		capabilities: { input_ranges_v: [1, 10], output_ranges_v: [10], iepe: true, sample_rate_hz: { min: 195.3125, max: 52734 } },
 		experimental: false
 	});
 	return [...(card ? [dev('DT9837A-1', '1D2E3F4A', false)] : []), ...(emulator ? [dev('DT9837A-EMU', 'EMU0001', true)] : [])];
@@ -1701,6 +1705,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			clock: r.clock,
 			mode: r.mode,
 			levels_db: r.config.schedule.levels.map((l) => l.db),
+			...offLists(r.config.schedule),
 			...(r.derived.scale ? { spec_scale_db: r.derived.scale.db } : {}),
 			level_db: driving ? round(r.phase === 'sysid' || r.phase === 'coherence_gate' ? r.ctl.pretest.level_db : r.target, 2) : null,
 			full_level_s: r.config.schedule.full_level_s,
@@ -2645,6 +2650,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				sessionChanged();
 				return { role: 'controller', lease, resumed, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
 			},
+			'seat.clients': () => ({ enabled: options.agentSeat?.enabled ?? false, site_ceiling: options.agentSeat?.ceiling ?? 0, listen: null, clients: options.agentClients ?? [], walk_away: false, notify: [] }),
 			'seat.hand_off': (params, conn): SessionState => {
 				own(conn);
 				if (typeof params.to !== 'string' || !params.to) refuse('bad_request', 'bad_params', '"to" must name a connected agent client.', { param: 'to' });

@@ -164,6 +164,8 @@ pub struct MixedView {
     pub clock: Option<&'static str>,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     /// The commanded level.
     pub level_db: Option<f64>,
     /// The level the drive is at now.
@@ -439,7 +441,7 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
             "feasibility": null, "end": null,
         });
     };
-    let mut m = json!({
+    let mut m = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -472,7 +474,7 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
             v.checks.as_deref().map(Vec::as_slice),
         ),
         "end": v.end.as_ref().map_or(Value::Null, end_json),
-    });
+    }));
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
@@ -1214,6 +1216,7 @@ pub fn configured_view(
         clock: None,
         mode: w.random.mode,
         levels_db: w.random.levels.iter().map(|l| l.0).collect(),
+        levels_off: w.random.levels_off.clone(),
         level_db: None,
         achieved_db: None,
         full_level_s: w.random.full_level_s,

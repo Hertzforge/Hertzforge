@@ -6,6 +6,7 @@
  * (PROTOCOL.md, "Mixed Mode Laws"). Where a part of the wire is Random's or Sine's, the type is
  * theirs.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	BandDb,
 	Breakpoint,
@@ -662,7 +663,7 @@ export interface MixedLawRef {
 }
 
 /** The `mixed.state` result and event. */
-export interface MixedState {
+export interface MixedState extends LevelsOff {
 	run_id: string | null;
 	state: MixedRunState;
 	/** While `model` is present it can also be a `RandomModelPhase`. */

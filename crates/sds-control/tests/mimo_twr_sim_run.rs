@@ -2374,3 +2374,26 @@ async fn mimo_twr_the_dry_run_names_the_member_at_fault() {
         assert!(fields.contains(&field), "{path}: {r}");
     }
 }
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, at) in [(json!([]), -6.0), (json!([-6]), 0.0)] {
+        let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+        let mut c = Client::connect(addr).await;
+        let s = TwrStructure::Linear4x4;
+        let sha = controller(&mut c, s, 11).await;
+        let mut cfg = config(s, &sha);
+        cfg["tolerances"] = json!({"envelope_alarm_frac": 0.001, "envelope_abort_frac": 0.002});
+        cfg["ladder"]["aborts_off_db"] = off;
+        let id = configure(&mut c, cfg).await;
+        c.ok("mimo_twr.start", json!({})).await;
+        wait_state(&mut c, &id, "review").await;
+        c.ok("mimo_twr.proceed", json!({})).await;
+        let end = wait_state(&mut c, &id, "finished").await;
+        assert_eq!(end["end"]["trip"]["kind"], "envelope", "{end}");
+        assert_eq!(end["level_db"], at, "{}", end["end"]);
+        let _ = std::fs::remove_dir_all(folder(&end));
+    }
+}

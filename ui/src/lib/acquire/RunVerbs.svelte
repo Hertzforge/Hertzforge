@@ -14,6 +14,7 @@
 	import { endsSeen } from './screen/endsSeen.svelte';
 	import SetupOriginNote from './setupFiles/SetupOriginNote.svelte';
 	import RestoredTable from './RestoredTable.svelte';
+	import LevelOffNow from './LevelOffNow.svelte';
 	import TestLine from './TestLine.svelte';
 	import { acquireTable } from './store.svelte';
 	import { db } from './words';
@@ -104,6 +105,7 @@
 		{/if}
 	{/snippet}
 
+	<LevelOffNow run={run} level_db={acq.frame?.level_db} />
 	{#if !compact}
 	<TestLine host={acq} />
 	<div class="verbs">

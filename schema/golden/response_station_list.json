@@ -104,7 +104,16 @@
       "slot": null,
       "timing_family": "cDAQ1",
       "inputs": [],
-      "outputs": []
+      "outputs": [],
+      "capabilities": {
+       "input_ranges_v": null,
+       "output_ranges_v": null,
+       "iepe": null,
+       "sample_rate_hz": {
+        "min": null,
+        "max": null
+       }
+      }
      },
      {
       "id": "cDAQ1Mod1",
@@ -132,7 +141,18 @@
         "label": "ai3"
        }
       ],
-      "outputs": []
+      "outputs": [],
+      "capabilities": {
+       "input_ranges_v": [
+        5.0
+       ],
+       "output_ranges_v": null,
+       "iepe": true,
+       "sample_rate_hz": {
+        "min": 1652.0,
+        "max": 51200.0
+       }
+      }
      },
      {
       "id": "cDAQ1Mod2",
@@ -160,7 +180,18 @@
         "id": "ao3",
         "label": "ao3"
        }
-      ]
+      ],
+      "capabilities": {
+       "input_ranges_v": null,
+       "output_ranges_v": [
+        10.0
+       ],
+       "iepe": null,
+       "sample_rate_hz": {
+        "min": 0.02,
+        "max": 100000.0
+       }
+      }
      }
     ]
    },
@@ -204,6 +235,20 @@
         "label": "ao0"
        }
       ],
+      "capabilities": {
+       "input_ranges_v": [
+        1.0,
+        10.0
+       ],
+       "output_ranges_v": [
+        10.0
+       ],
+       "iepe": true,
+       "sample_rate_hz": {
+        "min": 195.3125,
+        "max": 52734.0
+       }
+      },
       "experimental": false
      }
     ]
@@ -290,7 +335,16 @@
     17066.666666666668,
     25600,
     51200
-   ]
+   ],
+   "capabilities": {
+    "max_input_v": 5.0,
+    "max_output_v": 10.0,
+    "iepe": true,
+    "sample_rate_hz": {
+     "min": 1652.0,
+     "max": 51200.0
+    }
+   }
   }
  }
 }

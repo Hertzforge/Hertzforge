@@ -665,6 +665,7 @@ impl MimoMixedService {
     ) -> bool {
         let n = self.cfg.n();
         let df = self.df;
+        let aborts = self.judged_now().aborts;
         let mut trip: Option<RunEnd> = None;
         let mut w = vec![0.0; self.lines];
         for b in self.bands.iter_mut().filter(|b| b.law.is_none()) {
@@ -691,7 +692,7 @@ impl MimoMixedService {
                     b.settled[i] = true;
                 }
                 let under_judged = b.settled[i] || b.judged_loops >= BAND_SETTLE_LOOPS;
-                if e.is_finite() && (e > hi || (e < -lo && under_judged)) {
+                if aborts && e.is_finite() && (e > hi || (e < -lo && under_judged)) {
                     b.over_loops[i] += 1;
                 } else {
                     b.over_loops[i] = 0;
@@ -729,6 +730,11 @@ impl MimoMixedService {
         })
     }
 
+    /// What the schedule judges at the level in force.
+    pub(crate) fn judged_now(&self) -> hertzforge_channel_table::level_bands::Judged {
+        self.cfg.level_switches.at(self.level_db)
+    }
+
     /// The floor's envelope per control on clean lines (relaxed while the
     /// floor plays alone at the soft start): the lines out that end the run are
     /// MIMO Random's count or percent of the lines judged, those with an abort
@@ -743,6 +749,9 @@ impl MimoMixedService {
             0.0
         };
         let relax = 10f64.powf(relax_db / 10.0);
+        if !self.judged_now().aborts {
+            return true;
+        }
         for i in 0..n {
             let (mut abort, mut judged) = (0usize, 0usize);
             for l in (self.band.0..self.band.1).filter(|&l| clean[l]) {
@@ -773,8 +782,8 @@ impl MimoMixedService {
         true
     }
 
-    /// Each limit channel against its ceiling plus its abort margin on what
-    /// the channel carries, every batch (MIMO Random's rule: one line over
+    /// Each limit channel against its ceiling at the level in force plus its abort
+    /// margin on what the channel carries, every batch (MIMO Random's rule: one line over
     /// aborts `limit_abort`). What it carries on a line is the residual's
     /// estimate there (the random part, normalized by the random gain) at
     /// the random gain in force, read once the line's estimate holds
@@ -791,6 +800,17 @@ impl MimoMixedService {
         }
         let Some(s) = self.step.as_ref() else { return };
         let g = s.level.value() * s.rand_ramp.value() * s.stop.value();
+        // After a level step down a tone is still read at the level before it until its
+        // tracker has settled, so the higher of the two is judged until then.
+        let to = s.level.value().max(s.level.target());
+        let reading_before = !s.level.settled()
+            || (0..s.tones.len()).any(|k| s.bank.part_level(k) > 0.0 && !s.bank.settled(k));
+        self.limit_level = if reading_before {
+            self.limit_level.max(to)
+        } else {
+            to
+        };
+        let at = self.limit_level.powi(2);
         let (lines, df) = (self.lines, self.df);
         let mut carried = vec![0.0; lines];
         let mut trip = None;
@@ -818,7 +838,7 @@ impl MimoMixedService {
             let (mut worst_db, mut worst_line) = (f64::NEG_INFINITY, 0usize);
             let (lo, hi) = (self.band.0, self.band.1.min(lines));
             for (l, &v) in carried.iter().enumerate().take(hi).skip(lo) {
-                let c = spec.ceiling(l);
+                let c = spec.ceiling(l) * at;
                 if c > 0.0 && v > 0.0 {
                     let db = 10.0 * (v / c).log10();
                     if db > worst_db {

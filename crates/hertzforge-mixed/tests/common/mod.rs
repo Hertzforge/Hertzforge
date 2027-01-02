@@ -125,6 +125,7 @@ pub fn fixed(hz: f64) -> PartSchedule {
 /// 60 degrees of freedom, a 6 dB soft start, one-second part ramps.
 pub fn config(parts: Vec<Part>) -> MixedConfig {
     MixedConfig {
+        level_switches: Default::default(),
         df_hz: 4.0,
         lines: 256,
         nfft: Some(1024),

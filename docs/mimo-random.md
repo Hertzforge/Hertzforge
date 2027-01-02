@@ -379,6 +379,13 @@ is unchanged. Limit channels act the same way on the drives the law computes: wh
 channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
 down. During system identification there is no prediction yet, and only the measured abort acts.
 
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers every control's envelope.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
+
 ## Limits
 
 What ends a run besides each control's own bands and each limit channel's ceiling, which are on the

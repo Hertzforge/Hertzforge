@@ -83,8 +83,8 @@ impl Service {
             let inner = self.inner.lock().await;
             w.plant = inner.stations.sim_models().shock_plant.clone();
             (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                inner.table.looked_at(),
+                table::validate(&inner.table.looked_at(), &inner.ctx()),
             )
         };
         let timeout_s = self.opts.timeout.as_secs_f64();
@@ -125,7 +125,7 @@ impl Service {
             let mut arrays = Arrays::new();
             let unit = {
                 let inner = self.inner.lock().await;
-                control_unit(&w, &inner.table.table)
+                control_unit(&w, &inner.table.looked_at())
             };
             let views = match &derived {
                 Some(d) => Value::from(target_views(&w, d, &unit, &mut arrays)),

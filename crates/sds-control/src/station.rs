@@ -13,7 +13,7 @@
 use crate::protocol::{ErrorCode, MethodError};
 use crate::sim_plant::PlantFile;
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_hal::DiscoveredDevice;
+use hertzforge_hal::{DeviceCapabilities, DiscoveredDevice};
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::lock::{LockError, LockGuard};
 use hertzforge_station::{
@@ -981,7 +981,22 @@ impl Stations {
     pub fn selected_json(&self) -> Value {
         let mut selected = self.selection_json();
         selected["sample_rates_hz"] = json!(self.sample_rates_hz());
+        selected["capabilities"] = self.selected_capabilities();
         selected
+    }
+
+    /// What the selected hardware can do as one station. The simulator has no limits of
+    /// its own, so every fact of it is null.
+    fn selected_capabilities(&self) -> Value {
+        let ids: &[String] = match &self.selected {
+            Selection::Sim => &[],
+            Selection::Ni { devices } => devices,
+            Selection::Dt9837 { device, .. } => std::slice::from_ref(device),
+            Selection::Lanxi { addresses, .. } => addresses,
+        };
+        let scan = self.devices().iter();
+        let chosen: Vec<&DiscoveredDevice> = scan.filter(|d| ids.contains(&d.id)).collect();
+        together(&chosen)
     }
 
     fn selection_json(&self) -> Value {
@@ -1363,6 +1378,50 @@ pub fn channel_id(device: &str, id: &str) -> String {
         .to_owned()
 }
 
+/// What a device can do, each fact null where nobody has said.
+fn capabilities_json(c: &DeviceCapabilities) -> Value {
+    let list = |v: &[f64]| {
+        if v.is_empty() {
+            Value::Null
+        } else {
+            json!(v)
+        }
+    };
+    json!({
+        "input_ranges_v": list(&c.input_ranges_v),
+        "output_ranges_v": list(&c.output_ranges_v),
+        "iepe": c.iepe,
+        "sample_rate_hz": {"min": c.min_rate_hz, "max": c.max_rate_hz},
+    })
+}
+
+/// What `devices` can do together: every input measures `max_input_v` and every output
+/// plays `max_output_v`, `iepe` holds on every input, and the rates are those all of
+/// them run at. A fact one of the devices it is about did not give is null, so nothing
+/// here promises more than the least of them.
+fn together(devices: &[&DiscoveredDevice]) -> Value {
+    let inputs = || devices.iter().filter(|d| !d.inputs.is_empty());
+    let outputs = || devices.iter().filter(|d| !d.outputs.is_empty());
+    let channels = || devices.iter().filter(|d| d.channel_count() > 0);
+    fn least<'a>(facts: impl Iterator<Item = Option<f64>> + 'a) -> Option<f64> {
+        facts
+            .collect::<Option<Vec<f64>>>()?
+            .into_iter()
+            .reduce(f64::min)
+    }
+    let iepe: Option<Vec<bool>> = inputs().map(|d| d.capabilities.iepe).collect();
+    let min_rate: Option<Vec<f64>> = channels().map(|d| d.capabilities.min_rate_hz).collect();
+    json!({
+        "max_input_v": least(inputs().map(|d| d.capabilities.max_input_v())),
+        "max_output_v": least(outputs().map(|d| d.capabilities.max_output_v())),
+        "iepe": iepe.filter(|v| !v.is_empty()).map(|v| v.iter().all(|b| *b)),
+        "sample_rate_hz": {
+            "min": min_rate.and_then(|v| v.into_iter().reduce(f64::max)),
+            "max": least(channels().map(|d| d.capabilities.max_rate_hz)),
+        },
+    })
+}
+
 fn devices_json(devices: &[DiscoveredDevice]) -> Vec<Value> {
     let families = hertzforge_station::timing_families(devices);
     devices
@@ -1385,6 +1444,7 @@ fn devices_json(devices: &[DiscoveredDevice]) -> Vec<Value> {
                 "simulated": d.simulated, "parent": d.parent, "slot": d.slot,
                 "timing_family": family,
                 "inputs": chans(&d.inputs), "outputs": chans(&d.outputs),
+                "capabilities": capabilities_json(&d.capabilities),
             })
         })
         .collect()
@@ -2468,6 +2528,55 @@ mod tests {
             "the channel id is the trailing half, as the table binds it"
         );
         assert_eq!(devices[2]["outputs"][3]["id"], "ao3");
+    }
+
+    #[test]
+    fn a_station_says_what_its_devices_can_do_and_what_they_can_do_together() {
+        let mut a = DiscoveredDevice::new("A", "X");
+        a.inputs = vec![hertzforge_hal::DiscoveredChannel::new("A/ai0", "ai0")];
+        a.capabilities = DeviceCapabilities {
+            input_ranges_v: vec![5.0],
+            iepe: Some(true),
+            min_rate_hz: Some(1651.6),
+            max_rate_hz: Some(51_200.0),
+            ..DeviceCapabilities::default()
+        };
+        let mut b = a.clone();
+        b.capabilities.input_ranges_v = vec![1.0, 10.0];
+        b.capabilities.iepe = Some(false);
+        let mut out = DiscoveredDevice::new("B", "Y");
+        out.outputs = vec![hertzforge_hal::DiscoveredChannel::new("B/ao0", "ao0")];
+        out.capabilities = DeviceCapabilities {
+            output_ranges_v: vec![10.0],
+            min_rate_hz: Some(0.02),
+            max_rate_hz: Some(40_000.0),
+            ..DeviceCapabilities::default()
+        };
+        assert_eq!(
+            capabilities_json(&b.capabilities),
+            json!({"input_ranges_v": [1.0, 10.0], "output_ranges_v": null, "iepe": false,
+                   "sample_rate_hz": {"min": 1651.6, "max": 51_200.0}})
+        );
+        // The least of each: the smaller input limit, no IEPE where one lacks it, and
+        // the rates both the inputs and the output have.
+        assert_eq!(
+            together(&[&a, &b, &out]),
+            json!({"max_input_v": 5.0, "max_output_v": 10.0, "iepe": false,
+                   "sample_rate_hz": {"min": 1651.6, "max": 40_000.0}})
+        );
+        // One that did not say leaves the fact unknown for all.
+        b.capabilities = DeviceCapabilities::default();
+        assert_eq!(
+            together(&[&a, &b, &out]),
+            json!({"max_input_v": null, "max_output_v": 10.0, "iepe": null,
+                   "sample_rate_hz": {"min": null, "max": null}})
+        );
+        // The simulator has no hardware and no limits.
+        assert_eq!(
+            together(&[]),
+            json!({"max_input_v": null, "max_output_v": null, "iepe": null,
+                   "sample_rate_hz": {"min": null, "max": null}})
+        );
     }
 
     #[test]

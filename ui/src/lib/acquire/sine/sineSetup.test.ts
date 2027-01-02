@@ -80,7 +80,7 @@ function everything(): SineDraft {
 	d.test.band_hz = [10, 2400];
 	d.test.sweep = { law: 'linear', oct_per_min: 2, hz_per_s: 7, start_hz: 100, path: 'up_down', direction: 'down' };
 	d.acquisition = { fs_hz: 20480, tick_ms: 12 };
-	d.schedule = { mode: 'manual', levels: [-18, -9, 0], start_db: -9, holds: [1, 2, 5].map((sweeps, i) => ({ sweeps, seconds: i === 2 ? 60 : 30 })), per_level_s: 10, full_level_s: 10 };
+	d.schedule = { mode: 'manual', levels: [-18, -9, 0], start_db: -9, holds: [1, 2, 5].map((sweeps, i) => ({ sweeps, seconds: i === 2 ? 60 : 30 })), off: [{ alarms_off: true, aborts_off: true }, { aborts_off: true }, {}], per_level_s: 10, full_level_s: 10 };
 	d.identification = { level_db: -24, gate_coherence: 0.6, trust_coherence: 0.7, trust_h_floor_frac: 0.02, review: false };
 	d.law = { id: 'servo_blend', params: { blend_w: 0.3, compression: 'custom', ki: 4, max_rate_db_per_s: 30, kp: 0.4 } };
 	d.control = { composite: 'max', weights: [{ channel: 1, weight: 2 }, { channel: 4, weight: 0.5 }], tracking: { kind: 'fixed', hz: 5, pct: 10, max_hz: 100 }, law_budget: 0.3, law_misses: 5, max_step_db: 2, max_rise_db_per_s: 120, divergence_s: 2, fault_debounce_ticks: 80 };

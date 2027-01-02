@@ -476,13 +476,14 @@ fn stepped(name: &str, role: Role, d: &MixedDisplay, y: &[f32]) -> Series {
     s
 }
 
-/// A limit channel's rows, `(frequency Hz, ceiling)`, as configured.
+/// A limit channel's rows, `(frequency Hz, ceiling)`, as configured: at full level.
 pub type LimitRows = (u32, Vec<(f64, f64)>);
 
 /// A limited channel's ceiling on the display's lines its rows cover (Random's
 /// construction, log-log between rows), stepped on those lines' own edges, as
-/// Random's response view draws it; `None` when no line is covered.
-fn limit_series(d: &MixedDisplay, rows: &[(f64, f64)]) -> Option<Series> {
+/// Random's response view draws it, at `level` as a share of full level; `None` when no line
+/// is covered.
+fn limit_series(d: &MixedDisplay, rows: &[(f64, f64)], level: f64) -> Option<Series> {
     let g = &d.grid;
     if g.lines == 0 || g.df_hz <= 0.0 {
         return None;
@@ -498,7 +499,7 @@ fn limit_series(d: &MixedDisplay, rows: &[(f64, f64)]) -> Option<Series> {
         .collect();
     let y: Vec<f64> = (first..=last)
         .map(|i| ceiling[k0 + i])
-        .map(|c| if c.is_finite() { c } else { f64::NAN })
+        .map(|c| if c.is_finite() { c * level } else { f64::NAN })
         .collect();
     let edges = g.edges_hz()[first..=last + 1].to_vec();
     let mut s = Series::new("Limit", Role::Limit, x, y);
@@ -534,11 +535,12 @@ fn response_view(
         .map(|x| vec![stepped("Response", Role::Measured, d, &x.control)])
         .unwrap_or_default();
     let mut series = series;
+    let level = 10f64.powf(v.achieved_db.unwrap_or(0.0) / 10.0);
     series.extend(
         limits
             .iter()
             .filter(|(c, _)| *c == ch)
-            .filter_map(|(_, rows)| limit_series(d, rows)),
+            .filter_map(|(_, rows)| limit_series(d, rows, level)),
     );
     views::spectrum(
         arrays,

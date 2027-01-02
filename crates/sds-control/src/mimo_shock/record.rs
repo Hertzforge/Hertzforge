@@ -166,13 +166,13 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "target": target_json(f),
             "timing": timing_json(&cfg.timing),
             "verdict": cfg.verdict.as_str(),
-            "schedule": {
+            "schedule": cfg.levels_off.described(json!({
                 "mode": mode_name(cfg.mode),
                 "levels_db": nums(&cfg.levels_db),
                 "max_pulses_per_level": cfg.max_pulses_per_level,
                 "full_level_pulses": cfg.full_level_pulses,
                 "max_pulses": cfg.max_pulses,
-            },
+            })),
             "spacing": {
                 "cooling_s": num(cfg.cooling_s),
                 "settling_s": num(cfg.settling_s),

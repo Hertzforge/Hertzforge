@@ -234,13 +234,15 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                    "tick_s": num(f.tick_frames as f64 / f.fs_hz), "actual": true}),
         );
     }
+    let schedule = rw.levels_off.described(json!({
+        "mode": crate::random::view::mode_name(rw.mode), "levels": schedule,
+        "full_level_s": num(rw.full_level_s)}));
     let mut setup = json!({
         "config": cfg.raw,
         "resolved": {
             "profile": rrec::profile_json(rw),
             "parts": parts_json(cfg),
-            "schedule": {"mode": crate::random::view::mode_name(rw.mode), "levels": schedule,
-                         "full_level_s": num(rw.full_level_s)},
+            "schedule": schedule,
             "tolerances": {"alarm_db": pair(rw.alarm_db), "abort_db": pair(rw.abort_db)},
             "limits": limits,
             "aborts": aborts,

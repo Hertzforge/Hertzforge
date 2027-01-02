@@ -30,6 +30,7 @@ use crate::pulse::{ControlVerdict, PulseInputs, PulseOutputs};
 use crate::records::{LawCallEntry, PulseEntry, RunRecord};
 use crate::setup::{PlantStack, Setup, SetupError, SetupRule, Target, Timing};
 use crate::targets::{BuiltTarget, Judging, TargetSpec, DEFAULT_ENVELOPE_TOL};
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::shock::pulse_kinematics;
 use hertzforge_hal::{Backend, InputOverload};
@@ -84,6 +85,10 @@ pub struct LadderPlan {
     /// completes every lower level).
     #[serde(default = "default_full_level_pulses")]
     pub full_level_pulses: u32,
+    /// The levels whose abort lines scaled to the level are switched off. The absolute lines
+    /// stay on at every level.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub switches: LevelSwitches,
 }
 
 fn default_full_level_pulses() -> u32 {
@@ -98,6 +103,7 @@ impl Default for LadderPlan {
             levels_db: vec![-12.0, -9.0, -6.0, -3.0, -1.5, 0.0],
             max_pulses_per_level: 3,
             full_level_pulses: default_full_level_pulses(),
+            switches: LevelSwitches::default(),
         }
     }
 }
@@ -2236,7 +2242,9 @@ impl MimoShockEngine {
             .controls
             .iter()
             .find(|r| r.scaled_margin_db > 0.0)
-            .filter(|_| self.config.guards.scaled_aborts)
+            .filter(|_| {
+                self.config.guards.scaled_aborts && self.config.ladder.switches.at(level).aborts
+            })
         {
             Some((
                 EndOutcome::SafeStop,

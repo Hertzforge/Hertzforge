@@ -217,9 +217,11 @@ class SyncClient:
 
     def seat_request(self, module: str | None = None, config: Mapping[str, Any] | None = None,
                      note: str | None = None,
-                     runs: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+                     runs: list[Mapping[str, Any]] | None = None,
+                     table: Mapping[str, Any] | None = None, act: str | None = None,
+                     params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """`seat.request` (`Client.seat_request`)."""
-        return self._run(self.client.seat_request(module, config, note, runs))
+        return self._run(self.client.seat_request(module, config, note, runs, table, act, params))
 
     def seat_approve(self, request_id: str) -> dict[str, Any]:
         """`seat.approve` (`Client.seat_approve`)."""

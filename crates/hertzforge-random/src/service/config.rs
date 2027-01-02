@@ -14,6 +14,7 @@
 
 use crate::control::{CompositeMode, HinvConfig};
 use hertzforge_breakpoints::BreakpointTable;
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::level_search;
 use hertzforge_shaker_db::{ArticleGeometry, MovingMass, ShakerRecord};
 use serde::{Deserialize, Serialize};
@@ -209,8 +210,9 @@ pub struct LimitProfile {
     /// Whether this is a response (accel) or a force limit. Both notch identically; the
     /// kind is carried for the report / UI label.
     pub kind: LimitKind,
-    /// Per-line RESPONSE ceiling in the channel's EU domain (`g^2/Hz` or force^2/Hz),
-    /// on the SAME line grid as the control target. `f64::INFINITY` = no limit at a
+    /// Per-line RESPONSE ceiling at full level in the channel's EU domain (`g^2/Hz` or
+    /// force^2/Hz), on the SAME line grid as the control target. The service moves it
+    /// with the test's level, as it does the target. `f64::INFINITY` = no limit at a
     /// line.
     pub resp_ceiling: Vec<f64>,
 }
@@ -462,6 +464,10 @@ pub struct RandomTestConfig {
     /// starting point, not a floor.
     #[serde(default)]
     pub pretest_start_vrms: Option<f64>,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     /// SOFT-START depth, dB below the lowest scheduled level (operator, 2026-08-03;
     /// default 9). The run engages this far down and ramps UP to the start
     /// level, so a big article - a slip table especially - sees the loop take
@@ -508,6 +514,7 @@ impl RandomTestConfig {
             alarm_db: (3.0, 3.0),
             abort_db: (6.0, 6.0),
             schedule: LevelSchedule::auto_default(),
+            level_switches: LevelSwitches::default(),
             capture: CaptureRules::default(),
             drive_ceiling_vrms: 10.0,
             drive_abort_vrms: None,

@@ -11,12 +11,15 @@
 	import { formatNumber } from '$lib/viz/format';
 	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import Findings from '../Findings.svelte';
+	import LevelsOffNote from '../LevelsOffNote.svelte';
+	import LevelSwitchCells from '../LevelSwitchCells.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { aboveSpec, levelAboveSpec, levelAboveWords } from '../aboveSpec';
 	import { defaultLevels, levelsText } from '../defaultLevels.svelte';
 	import { db } from '../words';
 	import { fitHolds, savedEndOf } from './sineSetup';
 	import type { SineStore } from './sineStore.svelte';
+	import { fitOff } from '../levelsOff';
 	import { pathWords, savedEndWords, testTimeWords } from './sineWords';
 
 	interface Props {
@@ -63,6 +66,7 @@
 	function useDefaults() {
 		s.levels = defaultLevels();
 		s.holds = fitHolds(s.holds, s.levels.length);
+		s.off = fitOff(null, s.levels.length);
 		s.start_db = s.levels[0];
 	}
 
@@ -75,6 +79,7 @@
 		const mid = Math.round(((top + under) / 2) * 10) / 10;
 		s.levels.splice(at, 0, mid);
 		s.holds.splice(at, 0, { ...(s.holds[at - 1] ?? { sweeps: 1, seconds: 30 }) });
+		s.off.splice(at, 0, {});
 		if (first) s.start_db = mid;
 	}
 
@@ -82,6 +87,7 @@
 		const was = s.levels[i];
 		s.levels.splice(i, 1);
 		s.holds.splice(i, 1);
+		s.off.splice(i, 1);
 		if (s.start_db === was) s.start_db = s.levels[0];
 	}
 </script>
@@ -130,7 +136,7 @@
 		{/if}
 
 		<table class="aq-table levels" aria-label="Levels">
-			<thead><tr><th>Level</th><th class="num">dB</th>{#if counts}<th class="num">{counts === 'sweeps' ? 'Sweeps' : 'Time'}</th>{/if}{#if counts === 'sweeps'}<th>Path</th>{/if}<th aria-label="Remove"></th></tr></thead>
+			<thead><tr><th>Level</th><th class="num">dB</th>{#if counts}<th class="num">{counts === 'sweeps' ? 'Sweeps' : 'Time'}</th>{/if}{#if counts === 'sweeps'}<th>Path</th>{/if}<th>Alarms</th><th>Aborts</th><th aria-label="Remove"></th></tr></thead>
 			<tbody>
 				{#each s.levels as l, i (i)}
 					{@const above = levelAboveSpec(l, sine.specScaleDb)}
@@ -141,6 +147,7 @@
 							<td class="num"><NumberField id="ns-h-{i}" label="Level {i + 1}, {counts}" compact unit={counts === 'seconds' ? 's' : undefined} integer={counts === 'sweeps'} step={counts === 'sweeps' ? 1 : 10} min={counts === 'sweeps' ? 1 : 0} value={s.holds[i][counts]} onchange={(v) => (s.holds[i][counts] = v ?? NaN)} errors={errs(`schedule.holds.${i}`)} disabled={locked} testid="sine-level-{i}-hold" /></td>
 						{/if}
 						{#if counts === 'sweeps'}<td class="aq-small" data-testid="sine-level-{i}-path">{pathAt(i)}</td>{/if}
+						{#if s.off[i]}<LevelSwitchCells row={s.off[i]} name={i === s.levels.length - 1 ? 'Full level' : `Level ${i + 1}`} disabled={locked} testid="sine-level-{i}" />{/if}
 						<td>
 							<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels.length <= 1} onclick={() => removeLevel(i)}>
 								<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -150,6 +157,7 @@
 				{/each}
 			</tbody>
 		</table>
+		<LevelsOffNote levels={s.levels} rows={s.off} />
 		<button class="btn sm ghost" disabled={locked} onclick={addLevel} data-testid="sine-level-add">Add Level</button>
 		{#if !asUsual}<button class="btn sm ghost" disabled={locked} title="{usual} dB, as set in Configure" onclick={useDefaults} data-testid="use-default-levels">Use Default Levels</button>{/if}
 		<Findings items={[...errs('schedule.levels'), ...errs('schedule.holds'), ...(kind === 'sweep' || kind === 'dwell' ? [...errs('schedule.per_level'), ...errs('schedule.full_level')] : []), ...['test.end', 'test.end.sweeps', 'test.end.duration_s', 'test.end.seconds', 'test.end.cycles'].flatMap(errs)].map((message) => ({ level: 'error' as const, message }))} />

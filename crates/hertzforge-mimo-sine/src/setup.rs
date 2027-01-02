@@ -27,6 +27,7 @@ use crate::limits::{
     MAX_CONTROLS, MAX_DRIVES, MAX_DRIVE_VPK, MAX_FS_HZ, MAX_HOLD_S_BOUND, MAX_LIMITS, MAX_TICK_S,
     MIN_FS_HZ, MIN_SLOW_FACTOR_BOUND, MIN_TICK_S,
 };
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_sdm::law::MimoShape;
 use hertzforge_sine::profile::SineProfile;
@@ -148,6 +149,10 @@ pub struct Schedule {
     pub mode: LevelMode,
     /// The levels, how long each is held and where the run starts.
     pub ladder: LadderConfig,
+    /// The levels whose alarms or aborts on the controls' bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub switches: LevelSwitches,
 }
 
 impl Default for Schedule {
@@ -155,6 +160,7 @@ impl Default for Schedule {
         Schedule {
             mode: LevelMode::Auto,
             ladder: LadderConfig::default(),
+            switches: LevelSwitches::default(),
         }
     }
 }

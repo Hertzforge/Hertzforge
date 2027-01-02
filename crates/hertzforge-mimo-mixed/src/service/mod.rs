@@ -553,6 +553,8 @@ pub struct MimoMixedService {
     pub(crate) floor_err_db: Vec<f64>,
     /// Each limit's worst line over its ceiling, dB, and the line.
     pub(crate) limit_over_db: Vec<(f64, usize)>,
+    /// The level the limits are judged at, as a factor.
+    pub(crate) limit_level: f64,
     pub(crate) equalized: bool,
     pub(crate) clean_lines: usize,
     pub(crate) fill_report: Option<crate::fill::FillReport>,
@@ -733,6 +735,7 @@ impl MimoMixedService {
         Ok(MimoMixedService {
             floor_err_db: vec![f64::NAN; n],
             limit_over_db: vec![(f64::NEG_INFINITY, 0); cfg.p()],
+            limit_level: 0.0,
             cfg,
             table,
             backend,
@@ -2147,6 +2150,7 @@ impl MimoMixedService {
 
     /// The status.
     pub fn status(&self) -> MimoMixedStatus {
+        let on = self.judged_now();
         let n = self.cfg.n();
         let mut tones = Vec::new();
         if let Some(s) = self.step.as_ref() {
@@ -2220,7 +2224,7 @@ impl MimoMixedService {
                         .error_db
                         .iter()
                         .zip(&b.alarm_db)
-                        .map(|(e, (lo, hi))| e.is_finite() && (*e < -lo || *e > *hi))
+                        .map(|(e, (lo, hi))| on.alarms && e.is_finite() && (*e < -lo || *e > *hi))
                         .collect(),
                     limiting: b.limiting,
                 })
@@ -2405,6 +2409,7 @@ impl MimoMixedService {
             df: self.df,
             lines: self.lines,
             part_ramp_s: self.cfg.part_ramp_s,
+            level_switches: self.cfg.level_switches.clone(),
         };
         let mut step = MimoMixedStep::new(
             shape,
@@ -2915,6 +2920,7 @@ impl StepCostProbe {
             df,
             lines,
             part_ramp_s: 0.0,
+            level_switches: Default::default(),
         };
         let mut step = MimoMixedStep::new(
             shape,
@@ -3012,6 +3018,7 @@ fn probe_config(n: usize, tones: usize, fs: f64) -> Result<MimoMixedConfig, Stri
 fn fallback_config(reference: hertzforge_reference::Reference) -> MimoMixedConfig {
     use crate::config::*;
     MimoMixedConfig {
+        level_switches: Default::default(),
         estimation: Default::default(),
         controls: Vec::new(),
         drives: vec![MimoDrive::new(100, 2.0)],

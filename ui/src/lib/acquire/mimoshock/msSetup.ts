@@ -15,6 +15,7 @@
  * order, so the targets follow the controls as rows are switched on and off.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { CompensationShape, ShockPolarity, ShockShape, ShockStandardName } from '$lib/protocol/shock';
 import type { SrsEngine } from '$lib/protocol/srs';
@@ -22,6 +23,8 @@ import type { MimoShockConfig, MimoShockLawEntry, MimoShockTargetKind, MimoShock
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 import { defaultLevels } from '../defaultLevels.svelte';
+import { fitOff, offFromWire, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -83,7 +86,7 @@ export interface MsDraft {
 	timing: { mode: 'free' | 'hold'; window_ms: number; delays_ms: number[] };
 	verdict: MimoShockVerdictMode;
 	acquisition: { fs_hz: number; record_len: number | null; band_hz: [number, number]; lead_s: number };
-	schedule: { mode: LadderMode; levels_db: number[]; max_pulses_per_level: number; full_level_pulses: number };
+	schedule: { mode: LadderMode; levels_db: number[]; /** One for each level: whether its aborts are switched off. */ off: LevelOff[]; max_pulses_per_level: number; full_level_pulses: number };
 	spacing: { cooling_s: number; settling_s: number; compute_s: number };
 	identification: { drive_vrms: number; frames: number | null; coherence_floor: number; review: boolean };
 	/** The law and its parameters; the id empty until the catalog has named its first law. */
@@ -174,8 +177,8 @@ export function defaultMsSetup(): MsDraft {
 		srs: { bands: { f_lo_hz: 50, f_hi_hz: 2000, bands_per_octave: 3, q: 10 }, tolerance_db: [-3, 3], controls: [] },
 		timing: { mode: 'free', window_ms: 2, delays_ms: [] },
 		verdict: 'all',
-		acquisition: { fs_hz: 12800, record_len: null, band_hz: [2, 2500], lead_s: 0.05 },
-		schedule: { mode: 'auto', levels_db: defaultLevels(), max_pulses_per_level: 3, full_level_pulses: 3 },
+		acquisition: { fs_hz: startRate(12800), record_len: null, band_hz: [2, 2500], lead_s: 0.05 },
+		schedule: { mode: 'auto', levels_db: defaultLevels(), off: fitOff(null, defaultLevels().length), max_pulses_per_level: 3, full_level_pulses: 3 },
 		spacing: { cooling_s: 1, settling_s: 0.5, compute_s: 0.25 },
 		identification: { drive_vrms: 0.05, frames: null, coherence_floor: 0.5, review: true },
 		law: { id: '', params: {} },
@@ -218,6 +221,7 @@ export function mergeMsSetup(saved: Partial<MsDraft> | null): MsDraft {
 	out.acquisition = { ...base.acquisition, ...(saved.acquisition ?? {}) };
 	out.schedule = { ...base.schedule, ...(saved.schedule ?? {}) };
 	out.schedule.levels_db = arr(out.schedule.levels_db, base.schedule.levels_db);
+	out.schedule.off = fitOff(out.schedule.off, out.schedule.levels_db.length);
 	out.spacing = { ...base.spacing, ...(saved.spacing ?? {}) };
 	out.identification = { ...base.identification, ...(saved.identification ?? {}) };
 	out.law = { ...base.law, ...(saved.law ?? {}) };
@@ -292,6 +296,7 @@ const ms = (s: number) => Math.round(s * 1e9) / 1e6;
 
 /** The configuration the draft describes, every field explicit. Call `localErrors` first. */
 export function toMsConfig(d: MsDraft, law: MimoShockLawEntry | null): MimoShockConfig {
+	const { off, ...wireSchedule } = d.schedule;
 	const target: MimoShockConfig['target'] =
 		d.kind === 'waveform'
 			? {
@@ -327,7 +332,7 @@ export function toMsConfig(d: MsDraft, law: MimoShockLawEntry | null): MimoShock
 		target,
 		timing: { mode: d.timing.mode, window_s: sec(d.timing.window_ms), delays_s: d.timing.mode === 'hold' ? d.timing.delays_ms.map(sec) : null },
 		acquisition: { fs_hz: d.acquisition.fs_hz, record_len: d.acquisition.record_len, band_hz: [d.acquisition.band_hz[0], d.acquisition.band_hz[1]], lead_s: d.acquisition.lead_s },
-		schedule: { ...d.schedule, levels_db: [...d.schedule.levels_db] },
+		schedule: { ...wireSchedule, levels_db: [...wireSchedule.levels_db], ...offToWire(wireSchedule.levels_db, off) },
 		spacing: { ...d.spacing },
 		identification: { ...d.identification },
 		verdict: d.verdict,
@@ -406,6 +411,7 @@ export function fromMsConfig(c: MimoShockConfig): MsDraft {
 		schedule: {
 			mode: c.schedule.mode,
 			levels_db: [...c.schedule.levels_db],
+			off: offFromWire(c.schedule.levels_db, c.schedule),
 			max_pulses_per_level: c.schedule.max_pulses_per_level ?? base.schedule.max_pulses_per_level,
 			full_level_pulses: c.schedule.full_level_pulses ?? base.schedule.full_level_pulses
 		},

@@ -409,3 +409,104 @@ fn short_loops_hold_the_level_and_keep_the_envelope_quiet() {
         );
     }
 }
+
+/// Lines the drive cannot bring down read what the article does, not what the law asked for.
+/// The identification drives a flat spectrum, so every line identifies coherent; in the run the
+/// lines from 600 to 800 Hz have a reference under the response's own floor, as an article's
+/// distortion puts one under a shaker. The law cuts their drive every loop and the response
+/// stays. Carried to each cut by the identification's coherence, the estimate read them falling
+/// too and counted them in tolerance.
+#[test]
+fn lines_the_drive_cannot_bring_down_are_read_as_they_are() {
+    let mut lc = LoopConfig::demo_default();
+    lc.fs_hz = 2048.0;
+    lc.nfft = 2048;
+    lc.blocks_per_window = 4;
+    let mut stack = MatrixStack::zeros(lc.nbins(), 1, 1);
+    for k in 0..lc.nbins() {
+        stack.set(k, 0, 0, high_pass(k as f64 * lc.df(), 10.0) * 5.0);
+    }
+    // White, 0.15 g RMS: 2.2e-5 g^2/Hz, 3.4 dB over the reference in the middle band.
+    let plant = FrfPlant::new(stack, lc.df());
+    let mut bt = BreakpointTable::new("a band under the floor");
+    for (f, v) in [
+        (20.0, 0.01),
+        (590.0, 0.01),
+        (600.0, 1e-5),
+        (800.0, 1e-5),
+        (810.0, 0.01),
+    ] {
+        bt.push(BreakpointRow::psd(f, v));
+    }
+    bt.push(BreakpointRow::psd(1000.0, 0.01));
+    let mut cfg = RandomTestConfig::siso(bt, 1);
+    cfg.schedule = LevelSchedule {
+        mode: RunMode::Auto,
+        start_db: 0.0,
+        table_db: vec![0.0],
+        dwell_s: vec![],
+    };
+    cfg.full_level_duration_s = 160.0;
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.divergence_loops = 1_000;
+    cfg.alarm_db = (30.0, 30.0);
+    cfg.abort_db = (40.0, 40.0);
+    let backend = SimConfig::new()
+        .sample_rate_hz(lc.fs_hz)
+        .plant(PlantModel::Frf(plant))
+        .noise_level(0.15)
+        .shared_clock(true)
+        .seed(0xC0_4E2E)
+        .max_input_channels(1)
+        .max_output_channels(1)
+        .build();
+    let mut s = RandomService::new(
+        cfg,
+        table(),
+        lc,
+        Box::new(backend),
+        hertzforge_module_abi::StationClass::HertzforgeSim,
+        Some(std::env::temp_dir().join("hertzforge-long-loops")),
+    )
+    .expect("service builds");
+    s.set_review_after_sysid(false);
+    s.assess_feasibility().expect("feasibility");
+    s.arm().expect("arm");
+    s.run_sysid(3).expect("sysid");
+    assert!(s.coherence_gate().expect("gate"));
+    let df = s.loop_config().df();
+    let band = (605.0 / df) as usize..(795.0 / df) as usize;
+    let coherent = s.coherence_curve()[band.clone()].iter().sum::<f64>() / band.len() as f64;
+    assert!(coherent > 0.9, "they identify coherent: {coherent:.2}");
+    let (mut t, mut est, mut loops) = (0.0, vec![0.0; band.len()], 0u32);
+    let mut raw = vec![0.0; band.len()];
+    while s.loop_tick().expect("tick") {
+        t += s.loop_config().segment_seconds();
+        if t <= 60.0 {
+            continue;
+        }
+        loops += 1;
+        let rep = s.report_data();
+        let e = rep.final_composite_psd.expect("an estimate").psd;
+        let r = s.last_loop_composite_psd().expect("a loop composite");
+        for (i, k) in band.clone().enumerate() {
+            est[i] += e[k];
+            raw[i] += r[k];
+        }
+    }
+    assert!(s.trip().is_none(), "tripped: {:?}", s.trip());
+    assert!(loops >= 20, "{loops} loops judged");
+    let over = |v: &[f64]| {
+        v.iter()
+            .filter(|&&p| 10.0 * (p / f64::from(loops) / 1e-5).log10() > 3.0)
+            .count()
+    };
+    let off = 10.0 * (est.iter().sum::<f64>() / raw.iter().sum::<f64>()).log10();
+    eprintln!(
+        "under the floor: identified coherence {coherent:.2}, estimate {off:+.2} dB off the \
+         loops' own mean, lines over 3 dB {} of the {} there are",
+        over(&est),
+        over(&raw)
+    );
+    assert!(off.abs() < 0.3, "the estimate reads {off:+.2} dB off");
+}

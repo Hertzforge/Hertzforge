@@ -2503,6 +2503,7 @@ pub fn configured_view(
         phase_specified: s.phase_specified,
         mode: s.schedule.mode,
         levels_db: s.schedule.ladder.table_db.clone(),
+        levels_off: w.levels_off.clone(),
         level_db: None,
         rung: None,
         frequency_hz: None,

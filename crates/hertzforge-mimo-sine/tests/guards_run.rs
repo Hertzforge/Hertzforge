@@ -431,6 +431,36 @@ fn mimo_sine_a_control_outside_its_abort_band_ends_the_run_and_ramps_out() {
     assert_eq!(r.service.state(), ServiceState::Ended(r.outcome.unwrap()));
 }
 
+/// A law that holds the drive low from the first level on: with the aborts off there the run goes
+/// on to the next level, whose aborts end it. Mutation: judge the aborts at every level, or none.
+#[test]
+fn mimo_sine_aborts_off_at_a_level_leave_the_abort_to_the_next() {
+    for (off, at) in [(vec![], -6.0), (vec![-6.0], 0.0)] {
+        let r = run_bad(Mode::Low(0.3), 50, |st| {
+            let l = &mut st.schedule.ladder;
+            l.start_db = -6.0;
+            l.table_db = vec![-6.0, 0.0];
+            l.per_rung = hertzforge_sine::scheduler::RungFor::Seconds(3.0);
+            st.schedule.switches = hertzforge_channel_table::level_bands::LevelSwitches::from_lists(
+                &[-6.0, 0.0],
+                &[],
+                &off,
+            );
+        });
+        assert!(
+            matches!(r.outcome, Some(Outcome::ControlAbort { .. })),
+            "{:?}",
+            r.outcome
+        );
+        let reached = r.ticks.iter().map(|t| t.level_db).fold(f64::MIN, f64::max);
+        assert!(
+            (reached - at).abs() < 1e-6 || (at == 0.0 && reached > -5.9),
+            "aborts off at {off:?}: reached {reached} dB"
+        );
+        assert!(r.service.core().unwrap().drive_is_zero());
+    }
+}
+
 #[test]
 fn mimo_sine_a_control_past_its_shakers_rating_ends_the_run() {
     let s = SineStructure::Linear4x4;

@@ -82,12 +82,22 @@ impl Service {
             let outputs = match inner.stations.selected() {
                 Selection::Sim => station::SIM_OUTPUTS,
                 Selection::Ni { .. } | Selection::Dt9837 { .. } | Selection::Lanxi { .. } => {
-                    WireSine::drive_channels(&inner.table.table).len() as u32
+                    WireSine::drive_channels(&inner.table.looked_at()).len() as u32
                 }
             };
             (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                inner.table.looked_at(),
+                {
+                    let ctx = inner.ctx();
+                    let mut report = table::validate(&inner.table.looked_at(), &ctx);
+                    report.warnings.extend(table::ceiling_over_output(
+                        &inner.table.looked_at(),
+                        &ctx,
+                        "limits.drive_vpk_ceiling",
+                        table::Ceiling::Peak(w.drive_vpk_ceiling),
+                    ));
+                    report
+                },
                 outputs,
             )
         };
@@ -369,6 +379,7 @@ impl Service {
             .await?;
         Ok(ArmContext {
             table: tbl,
+            above_spec_by: None,
             station: station_plan,
             scanner: self.opts.scanner.clone(),
             data_root: self.opts.data_root.clone(),
@@ -400,7 +411,7 @@ impl Service {
                     )),
                 }
             };
-        let above_spec_confirmed = super::above_spec_confirmed(params)?;
+        let above_spec_confirmed = !start && super::above_spec_confirmed(params)?;
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -443,9 +454,10 @@ impl Service {
             }
             run
         };
-        let ctx = self
+        let mut ctx = self
             .sine_arm_context(&run, self.operator(conn).await)
             .await?;
+        ctx.above_spec_by = super::approval_methods::above_spec_word(above_spec_confirmed, &ctx.by);
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
         } else {
@@ -456,16 +468,8 @@ impl Service {
                 }),
                 None => None,
             };
-            run.ask(
-                |reply| Cmd::Arm {
-                    ack,
-                    above_spec_confirmed,
-                    ctx,
-                    reply,
-                },
-                ARM_WAIT,
-            )
-            .await?;
+            run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
+                .await?;
         }
         self.spawn_sine_live(run.clone());
         Ok(view::state_json(Some(&run.view())))

@@ -8,6 +8,7 @@
  * authority; a socket Stop or Abort is a request.
  */
 
+import type { LevelsOff } from './levelsOff';
 import type { ModelGate } from './model/storedModel.svelte';
 import type { RandomPhase, RandomRunState, RandomState, SessionRole, StationClass } from '$lib/protocol/types';
 
@@ -128,7 +129,7 @@ export function primaryAction(ctx: RunContext): ActionId | null {
 }
 
 /** What the run bar and the state chip read of a run: single-output Random's or MIMO Random's. */
-export interface RunHead {
+export interface RunHead extends LevelsOff {
 	run_id: string | null;
 	state: RandomRunState;
 	phase: string;

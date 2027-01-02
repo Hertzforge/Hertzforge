@@ -8,6 +8,8 @@
 	 */
 	import Findings from './Findings.svelte';
 	import AboveSpecTag from './AboveSpecTag.svelte';
+	import LevelsOffNote from './LevelsOffNote.svelte';
+	import LevelSwitchCells from './LevelSwitchCells.svelte';
 	import NumberField from './NumberField.svelte';
 	import { aboveSpec, levelAboveSpec, levelAboveWords } from './aboveSpec';
 	import { defaultLevels, levelsText, replacedByDefault } from './defaultLevels.svelte';
@@ -68,6 +70,8 @@
 				<th>Step</th>
 				<th class="num">Level</th>
 				<th class="num">Holds For</th>
+				<th>Alarms</th>
+				<th>Aborts</th>
 				<th><span class="visually-hidden">Remove</span></th>
 			</tr>
 		</thead>
@@ -87,6 +91,7 @@
 							<NumberField id="lv-{i}-dw" label="Level {i + 1} dwell" compact unit="s" bind:value={l.dwell_s} errors={E[`schedule.levels.${i}.dwell_s`] ?? []} disabled={locked} />
 						{/if}
 					</td>
+					<LevelSwitchCells row={l} name={i === last ? 'Full level' : `Level ${i + 1}`} disabled={locked} testid="lv-{i}" />
 					<td class="acts">
 						<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels.length <= 1} onclick={() => s.levels.splice(i, 1)}>
 							<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -94,11 +99,12 @@
 					</td>
 				</tr>
 				{#if lf.length}
-					<tr class="aq-findrow"><td colspan="4"><Findings items={lf} /></td></tr>
+					<tr class="aq-findrow"><td colspan="6"><Findings items={lf} /></td></tr>
 				{/if}
 			{/each}
 		</tbody>
 	</table>
+	<LevelsOffNote levels={s.levels.map((l) => l.db)} rows={s.levels} />
 	<div class="aq-actions add">
 		<button class="btn sm" disabled={locked} onclick={addLevel}>Add Level</button>
 		{#if !asUsual}<button class="btn ghost sm" disabled={locked} title="{usual} dB, as set in Configure" onclick={() => (s.levels = replacedByDefault(s.levels))} data-testid="use-default-levels">Use Default Levels</button>{/if}

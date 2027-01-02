@@ -23,7 +23,7 @@ function draft(over: Partial<SensorDraft> = {}): SensorDraft {
 	return { ...defaultSensorDraft(), operator: 'K', sensor_model: 'Generic 10 mV/g IEPE', sensor_serial: 'T-1', ref_model: 'Generic 100 mV/g IEPE', ref_mv_per_g: '10', ref_hz: '100', drive_limit_v: '2', ...over };
 }
 
-function app(o: { run?: SensorRun | null; draft?: Partial<SensorDraft>; controller?: boolean; rows?: Partial<ChannelRow>[]; readings?: SensorCalibrateStore['readings'] } = {}) {
+function app(o: { run?: SensorRun | null; draft?: Partial<SensorDraft>; controller?: boolean; agentHolds?: boolean; rows?: Partial<ChannelRow>[]; readings?: SensorCalibrateStore['readings'] } = {}) {
 	const sc = new SensorCalibrateStore(client, { local: null });
 	sc.draft = draft(o.draft);
 	sc.status = o.run ?? { run_id: null, state: 'none' };
@@ -32,7 +32,7 @@ function app(o: { run?: SensorRun | null; draft?: Partial<SensorDraft>; controll
 	return {
 		calibrateSensor: sc,
 		calibrate: { records: { records: [], simulated: [], unusable: [] }, isLive: false, run: null, draft: defaultDraft(), plan: null, refusal: null, syncError: null, busy: null },
-		acquire: { connected: true, isController: o.controller ?? true, locked: false, session: null, rows: o.rows ?? [], busy: null, claim: () => {} },
+		acquire: { connected: true, isController: o.controller ?? true, answersBench: (o.controller ?? true) || (o.agentHolds ?? false), locked: false, session: null, rows: o.rows ?? [], busy: null, claim: () => {} },
 		tests: { takeFocus: () => false, fromCalibrate: () => {} }
 	};
 }
@@ -109,6 +109,8 @@ describe('the Accelerometer tab', () => {
 		const box = (h: string) => h.match(/<input[^>]*data-testid="sensor-ack-0"[^>]*>/)?.[0] ?? '';
 		expect(box(html)).not.toMatch(/\sdisabled/);
 		expect(box(away)).toMatch(/\sdisabled/);
+		// Beside an agent's run the person answers without the seat.
+		expect(box(shown(app({ run: ackRun, controller: false, agentHolds: true })))).not.toMatch(/\sdisabled/);
 	});
 
 	it('draws the connection, and the cables crossed for the swap', () => {

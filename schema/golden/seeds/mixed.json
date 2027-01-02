@@ -432,6 +432,8 @@
     "specification.clause"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "control.coherence_floor",
     "control.damping",
     "control.drive_abort_vrms",

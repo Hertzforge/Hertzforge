@@ -74,7 +74,7 @@
 
 	<section class="aq-panel" aria-labelledby="ml-lim" data-testid="mixed-limit-channels">
 		<div class="aq-head"><h2 id="ml-lim">Limit Channels</h2></div>
-		<p class="aq-lead aq-small" data-testid="mixed-limit-note">A limit lowers the random part only, never a tone.</p>
+		<p class="aq-lead aq-small" data-testid="mixed-limit-note">A limit lowers the random part only, never a tone. The ceiling is at full level and moves with the test level.</p>
 		<Findings items={(E['limits.channels'] ?? []).map((message) => ({ level: 'error' as const, message }))} />
 		{#each lim.channels as l, i (l)}
 			{@const unit = `${unitOf(l.channel)}²/Hz`}

@@ -4,6 +4,7 @@
  * The run's law is chosen from the control-law catalog's `twr_mimo` world. Where a part of the wire
  * is TWR's or MIMO Shock's, the type is theirs. Draft: no `mimo_twr.*` method is served yet.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	ClockDomain,
 	DataSource,
@@ -181,7 +182,7 @@ export type MimoTwrRepeats =
 	| { kind: 'count'; count: number }
 	| { kind: 'duration'; duration_s: number };
 
-export interface MimoTwrLadder {
+export interface MimoTwrLadder extends LevelsOff {
 	rungs_db: number[];
 	mode: LadderMode;
 	max_plays_per_rung: number;
@@ -479,7 +480,7 @@ export interface MimoTwrLawRef {
 	params: Record<string, unknown>;
 }
 
-export interface MimoTwrState {
+export interface MimoTwrState extends LevelsOff {
 	run_id: string | null;
 	state: MimoTwrRunState;
 	phase: MimoTwrPhase;

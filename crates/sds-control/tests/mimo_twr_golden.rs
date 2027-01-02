@@ -114,6 +114,7 @@ fn review_view() -> MtView {
         limits: 0,
         monitors: 0,
         mode: "auto",
+        levels_off: Default::default(),
         levels_db: vec![-6.0, 0.0],
         level_db: None,
         rung: None,

@@ -10,6 +10,7 @@
  * store keeps the operator's edits beside it and sends them when the operator says so.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
@@ -227,6 +228,7 @@ export class MimoState {
 		this.shelf = options.shelf === undefined ? (this.localStore ? browserShelf() : null) : options.shelf;
 		const kept = read(this.localStore, SETUP_KEY);
 		this.setup = loadMimoSetup(kept);
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultMimoSetup, locked: () => this.locked });
 		const mark = markIn(kept, MARK);
 		if (mark) void this.readBack(mark);
 		this.model = new StoredModel(this.modelHost());

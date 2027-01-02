@@ -197,6 +197,11 @@ pub(crate) struct Runtime {
     /// Lines of the random part the limit channels held down on the last
     /// synthesis.
     pub(crate) notched: Vec<bool>,
+    /// What the limits left of each line of that synthesis, as a power ratio (1: not held).
+    notch_cut: Vec<f64>,
+    /// [`Self::notch_cut`] as the floor's average carries it: a deeper cut counts at once, and
+    /// one let go fades as the average forgets the frames it held.
+    floor_cut: Vec<f64>,
     /// Which of `limits` held each of those lines.
     pub(crate) notched_by: Vec<Option<usize>>,
     /// Whether the random part's rms ceiling scaled the last hop synthesized.
@@ -213,11 +218,14 @@ pub(crate) struct Runtime {
 /// One limit channel.
 pub(crate) struct LimitCtl {
     pub(crate) channel_index: u32,
+    /// At full level; it moves with the test's level, as the floor's target does.
     pub(crate) ceiling: Vec<f64>,
     pub(crate) h_mag2: Vec<f64>,
     buf: VecDeque<f64>,
     sum: Vec<f64>,
     frames: usize,
+    /// The largest gain (level and all) that played a frame of `sum`, squared.
+    level2: f64,
     /// Its frames not yet averaged for the display, and that average: over the frames the
     /// floor's own estimate takes, on the lines a limit held and no tone covered.
     shown: VecDeque<Vec<f64>>,
@@ -412,6 +420,7 @@ impl Runtime {
                 buf: VecDeque::new(),
                 sum: vec![0.0; lines],
                 frames: 0,
+                level2: 0.0,
                 shown: VecDeque::new(),
                 est: FloorEstimator::new(lines, depth.max(cfg.blocks_per_window)),
             });
@@ -490,6 +499,8 @@ impl Runtime {
             tap: Vec::new(),
             limits,
             notched: vec![false; lines],
+            notch_cut: vec![1.0; lines],
+            floor_cut: vec![1.0; lines],
             notched_by: vec![None; lines],
             rms_held: false,
             floor_log: Vec::new(),
@@ -1061,17 +1072,18 @@ impl Runtime {
             }
             // Limit channels lower the random part only (a tone is held by
             // the channel's abort, the kinematic monitor and the drive
-            // ceiling): the tightest predicted drive ceiling per line, at the
-            // level the hop will play at.
+            // ceiling): the tightest predicted drive ceiling per line. The
+            // spectrum here is the one at full level, where the limits are
+            // stated; the level the hop plays at takes both down together.
             let lev = self.step.level.value().max(self.step.level.target());
-            if !self.limits.is_empty() && lev > 0.0 {
+            if !self.limits.is_empty() {
                 #[allow(clippy::needless_range_loop)]
                 for k in 0..self.lines {
                     let mut ceil = f64::INFINITY;
                     let mut by = None;
                     for (i, l) in self.limits.iter().enumerate() {
                         if l.h_mag2[k] > 1e-12 && l.ceiling[k].is_finite() {
-                            let own = l.ceiling[k] / l.h_mag2[k] / (lev * lev);
+                            let own = l.ceiling[k] / l.h_mag2[k];
                             if own < ceil {
                                 (ceil, by) = (own, Some(i));
                             }
@@ -1079,7 +1091,9 @@ impl Runtime {
                     }
                     self.notched[k] = psd[k] > ceil;
                     self.notched_by[k] = by.filter(|_| self.notched[k]);
+                    self.notch_cut[k] = 1.0;
                     if self.notched[k] {
+                        self.notch_cut[k] = ceil / psd[k];
                         psd[k] = ceil;
                     }
                 }
@@ -1198,6 +1212,9 @@ impl Runtime {
             self.last_composite = composite(&per_ctl, weights);
             self.last_residual_composite = comp_res.clone();
             let mid = self.resp_at + (self.nfft / 2) as u64;
+            for l in self.limits.iter_mut() {
+                l.level2 = l.level2.max(gmax * gmax);
+            }
             let steady = gmax > 0.0 && (gmax - gmin) <= GAIN_STEADY * gmax;
             if steady {
                 let norm: Vec<f64> = comp_res.iter().map(|p| p / g2).collect();
@@ -1226,15 +1243,15 @@ impl Runtime {
                     }
                 }
                 self.est.add_frame(&norm, &mask);
-                // A limit lowers the floor and the bands together, never a tone. On a line held
-                // at its limit the response is the limit's whatever the level, so the average
-                // takes the frames as they were read, and only where the line was held.
+                // A limit lowers the floor and the bands together, never a tone. Its average is
+                // at full level, as the floor's is, and takes only the lines that were held.
                 let mut free: Vec<bool> = self.notched.iter().map(|n| !n).collect();
                 for &(lo, hi) in &tones {
                     crate::floor::mark_span(self.df, lo, hi, &mut free);
                 }
                 for l in self.limits.iter_mut() {
-                    if let Some(p) = l.shown.pop_front() {
+                    if let Some(mut p) = l.shown.pop_front() {
+                        p.iter_mut().for_each(|p| *p /= g2);
                         l.est.add_frame(&p, &free);
                     }
                 }
@@ -1312,6 +1329,7 @@ impl Runtime {
             band: self.band,
             dof: self.floor_dof,
         };
+        let judge = cfg.level_switches.at(self.step.judged_level_db());
         let mut trip = None;
         if let Some(law) = self.floor_law.as_mut() {
             let budget = Budget {
@@ -1385,7 +1403,16 @@ impl Runtime {
                 flags: 0,
             });
         }
-        // The floor's judgement on clean lines.
+        // The floor's judgement on clean lines. Where a limit holds the floor down it reads low
+        // on purpose: its low side is lowered by the cut, and the rms is held to what is left.
+        let forgets = (cfg.blocks_per_window as f64 / self.est.depth()).min(1.0);
+        for (c, &now) in self.floor_cut.iter_mut().zip(&self.notch_cut) {
+            *c = if now < *c {
+                now
+            } else {
+                now - (now - *c) * (1.0 - forgets)
+            };
+        }
         let floor = cfg.floor().expect("validated");
         let (mut ms_m, mut ms_t, mut alarm, mut abort) = (0.0, 0.0, 0usize, 0usize);
         // The rms abort's own sums: lines that each hold the gate's DOF.
@@ -1398,14 +1425,15 @@ impl Runtime {
                 continue;
             }
             qm += m;
-            qt += self.target[k];
+            qt += self.target[k] * self.floor_cut[k];
             qn += 1;
             let e = 10.0 * (m / self.target[k]).log10();
             let r = self.relax_db;
-            if e < -(floor.alarm_db.0 + r) || e > floor.alarm_db.1 + r {
+            let low = e - 10.0 * self.floor_cut[k].log10();
+            if judge.alarms && (low < -(floor.alarm_db.0 + r) || e > floor.alarm_db.1 + r) {
                 alarm += 1;
             }
-            if e < -(floor.abort_db.0 + r) || e > floor.abort_db.1 + r {
+            if low < -(floor.abort_db.0 + r) || e > floor.abort_db.1 + r {
                 abort += 1;
             }
         }
@@ -1423,7 +1451,8 @@ impl Runtime {
         let armed = in_band > 0 && qn as f64 >= RMS_ABORT_SHARE * in_band as f64;
         self.rms_judged_lines = if armed { qn } else { 0 };
         let judged_db = (armed && qm > 0.0 && qt > 0.0).then(|| 10.0 * (qm / qt).log10());
-        if trip.is_none()
+        if judge.aborts
+            && trip.is_none()
             && self.relax_db == 0.0
             && judged_db.is_some_and(|e| e.abs() > floor.abort_db.0.min(floor.abort_db.1))
         {
@@ -1435,22 +1464,28 @@ impl Runtime {
                 true,
             ));
         }
-        // Each limit channel against its ceiling plus the floor's abort margin.
+        // Each limit channel against its ceiling plus the floor's abort margin, at the level
+        // its frames were played at or the level the run is going to, whichever is higher: the
+        // run up to the first level is not judged against next to nothing.
         let margin = 10f64.powf(floor.abort_db.1 / 10.0);
+        let going_to = self.step.level.target().powi(2);
         for l in self.limits.iter_mut() {
             if l.frames == 0 {
                 continue;
             }
             let (mut over, mut worst) = (0usize, (0.0, 0.0, 0.0f64));
+            let at = l.level2.max(going_to);
             for k in 0..self.lines {
                 let m = l.sum[k] / l.frames as f64;
-                if l.ceiling[k].is_finite() && m > l.ceiling[k] * margin {
+                let ceiling = l.ceiling[k] * at;
+                if ceiling.is_finite() && m > ceiling * margin {
                     over += 1;
-                    if m / l.ceiling[k] > worst.2 {
-                        worst = (m, l.ceiling[k], m / l.ceiling[k]);
+                    if m / ceiling > worst.2 {
+                        worst = (m, ceiling, m / ceiling);
                     }
                 }
             }
+            l.level2 = 0.0;
             l.sum.iter_mut().for_each(|s| *s = 0.0);
             l.frames = 0;
             if over > cfg.limits.max_lines_out && trip.is_none() {
@@ -1465,7 +1500,7 @@ impl Runtime {
                 ));
             }
         }
-        if abort > cfg.limits.max_lines_out && trip.is_none() {
+        if judge.aborts && abort > cfg.limits.max_lines_out && trip.is_none() {
             trip = Some((MixedTripKind::FloorAbort { lines_out: abort }, None, true));
         }
         // Bands.
@@ -1496,8 +1531,12 @@ impl Runtime {
                 let dof = bc.level.dof();
                 let al = widened_db(bc.alarm_db, dof);
                 let ab = widened_db(bc.abort_db, dof);
-                bc.alarm = e < -al.0 || e > al.1;
-                if (e < -ab.0 || e > ab.1) && trip.is_none() && dof >= MIN_ENVELOPE_DOF {
+                bc.alarm = judge.alarms && (e < -al.0 || e > al.1);
+                if judge.aborts
+                    && (e < -ab.0 || e > ab.1)
+                    && trip.is_none()
+                    && dof >= MIN_ENVELOPE_DOF
+                {
                     trip = Some((
                         MixedTripKind::BandAbort { error_db: e },
                         Some(bc.part),
@@ -1524,16 +1563,12 @@ impl Runtime {
     }
 
     /// See [`super::MixedService::limit_margins`]. A band that moves is taken over all it covers.
-    pub(crate) fn limit_margins(
-        &self,
-        cfg: &MixedConfig,
-        level_db: f64,
-    ) -> Vec<(u32, Vec<(f64, f64)>)> {
+    pub(crate) fn limit_margins(&self, cfg: &MixedConfig) -> Vec<(u32, Vec<(f64, f64)>)> {
         let h = &self.ident.h_mag2;
         if h.len() < self.lines {
             return Vec::new();
         }
-        let level = 10f64.powf(level_db / 10.0);
+        // The level takes the drive and the limits down together, so it is the margin at any.
         // A line with no identified gain has an unknown drive, not none.
         let mut drive: Vec<f64> = (self.target.iter().zip(h))
             .map(|(t, h)| match *h > 0.0 {
@@ -1554,7 +1589,7 @@ impl Runtime {
             .map(|l| {
                 let of_line = |k: usize| {
                     (l.ceiling[k].is_finite() && drive[k] != 0.0).then(|| {
-                        let response = l.h_mag2[k] * drive[k] * level;
+                        let response = l.h_mag2[k] * drive[k];
                         let under_db = if l.h_mag2[k] > 1e-12 && response > 0.0 {
                             10.0 * (l.ceiling[k].max(1e-300) / response).log10()
                         } else {

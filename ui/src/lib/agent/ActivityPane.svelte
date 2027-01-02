@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The agent activity pane beside a run screen: the agent's requests for a person to answer,
-	 * then what the seat has done, newest last (hand-offs and take-backs, refusals, stop
+	 * then what the seat has done, newest first (hand-offs and take-backs, refusals, stop
 	 * conditions, requests and their answers, Gate 2, approvals used or void, the seat's setting,
 	 * and the agent's notes). Each entry is named in words.
 	 */
@@ -16,6 +16,8 @@
 
 	const answerRefusal = $derived(feed.refusal && ['Approve', 'Decline', 'Ask Why', 'Setup Is Ready'].includes(feed.refusal.verb) ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
 
+	const newestFirst = $derived([...feed.activity].reverse());
+
 	let here = $state<HTMLElement | null>(null);
 	/** What the run beside it has over its least. */
 	panes.spare.agent = () => ((here?.closest('aside')?.previousElementSibling as HTMLElement | null)?.offsetWidth ?? WORK_LEAST) - WORK_LEAST;
@@ -26,14 +28,14 @@
 	}
 </script>
 
-<AgentGate seat={feed.seat}>
+<AgentGate seat={feed.shownSeat}>
 	<Pane id="agent" label="Agent activity" mark={feed.requests.length ? { text: String(feed.requests.length), words: `${counted(feed.requests.length, 'request')} waiting` } : null}>
 		<div class="agent-pane" data-agent="activity" bind:this={here}>
 			{#if feed.requests.length}
 				<div class="requests">
 					{#each feed.requests as r (r.id)}
 						<ApprovalPrompt
-							seat={feed.seat}
+							seat={feed.shownSeat}
 							request={r}
 							setupReady={feed.setupReady}
 							{connected}
@@ -49,7 +51,7 @@
 			{/if}
 			{#if feed.activity.length}
 				<ol class="feed">
-					{#each feed.activity as e (e.seq)}
+					{#each newestFirst as e (e.seq)}
 						<li data-kind={e.kind}>
 							<time>{hms(e.at)}</time>
 							<div><span class="kind">{ACTIVITY_WORDS[e.kind]}</span>{#if e.by}<span class="by">{e.by}</span>{/if}<span class="text">{e.text}</span></div>

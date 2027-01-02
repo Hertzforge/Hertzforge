@@ -387,3 +387,54 @@ async fn an_unattended_mimo_run_takes_the_safe_stop() {
     let done = wait_mimo(&mut obs, "the safe stop", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "safe_stop");
 }
+
+/// An agent's run held at a failed gate: the agent proposes the override with its reason, and the
+/// person's approval is the override, in their name, with the seat left with the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_proposes_the_answer_at_a_hold_and_the_person_gives_it() {
+    use sds_control::agent_client::{AgentClient, FixedCeiling};
+    use sds_control::seat::Level;
+    const AGENT: &str = "Bench agent";
+    let svc = Service::with_options(options(
+        no_driver(),
+        40.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    svc.set_site_ceiling(std::sync::Arc::new(FixedCeiling(Level::Run)));
+    let addr = serve(svc.clone()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(sds_control::server::serve_as_agent(
+        listener,
+        svc,
+        AgentClient::for_tests(AGENT, Level::Run),
+    ));
+    let mut c = Client::connect(addr).await;
+    let mut a = Client::connect(agents).await;
+    a.ok("session.state", json!({})).await;
+    controller(&mut c, two_by_two()).await;
+    let mut setup = golden_setup();
+    setup["identification"]["coherence_floor"] = json!(0.99);
+    c.ok("mimo_random.setup", json!({"setup": setup})).await;
+    c.ok("mimo_random.start", json!({})).await;
+    // The hand-off stops on a hold: what the agent may still do there is ask.
+    let to = json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": ["hold"]});
+    c.ok("seat.hand_off", to).await;
+    wait_mimo(&mut a, "the gate hold", |d| d["phase"] == "gate_failed").await;
+    let ack = json!({"ack": "Low coherence below 30 Hz is the fixture."});
+    let e = a.refused("mimo_random.override", ack.clone()).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    let q = json!({"kind": "act", "method": "mimo_random.override", "params": ack});
+    let q = a.ok("seat.request", q).await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["phase"], "gate_failed", "asking changes nothing: {s}");
+    c.ok("seat.approve", json!({"id": q["id"]})).await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["override"]["text"], ack["ack"], "{s}");
+    let by = s["override"]["by"].as_str().unwrap();
+    assert!(!by.contains(AGENT), "the override is the person's: {by}");
+    let held = a.ok("session.state", json!({})).await;
+    assert_eq!(held["role"], "controller", "{held}");
+    c.ok("mimo_random.abort", json!({})).await;
+}

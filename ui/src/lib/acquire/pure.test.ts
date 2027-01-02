@@ -90,7 +90,8 @@ describe('setup', () => {
 		const e = localErrors(d);
 		expect(e['acquisition.n_avg']).toEqual(['Enter a whole number.']);
 		expect(e['feasibility.shaker']?.[0]).toMatch(/does not read/);
-		expect(localErrors(defaultSetup())).toEqual({});
+		// A new setup asks for one thing: the drive ceiling, which no station knows.
+		expect(Object.keys(localErrors(defaultSetup()))).toEqual(['control.drive_ceiling_vrms']);
 	});
 });
 

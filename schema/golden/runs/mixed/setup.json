@@ -244,6 +244,7 @@
         "channel": 2,
         "kind": "response",
         "unit": "g^2/Hz",
+        "stated_at": "full level; it moves with the test level",
         "rows": [
           {
             "freq_hz": 100,

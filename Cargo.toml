@@ -49,7 +49,8 @@ hertzforge-twr = { path = "crates/hertzforge-twr" }
 hertzforge-twr-laws = { path = "crates/hertzforge-twr-laws" }
 # `preserve_order`: protocol headers keep the key order they were written in, which
 # the golden frames pin byte for byte.
-serde_json = { version = "1", features = ["preserve_order"] }
+# float_roundtrip: a number comes back as it was sent, so a setup's digest is the client's.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

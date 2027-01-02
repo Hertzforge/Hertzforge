@@ -5,6 +5,7 @@
 //! with every field supplied.
 
 use super::reference::{self, Prepared, Stored};
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::shock::config::{param_problem, LawFacts, LawSetup, Obj};
 use crate::shock::view::sig;
@@ -227,6 +228,8 @@ pub struct WireTwr {
     pub alignment_frames: f64,
     pub mode: TwrRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub gate_pct: f64,
     pub max_iterations: u64,
     pub on_gate_fail: GateFailPolicy,
@@ -692,7 +695,9 @@ pub fn parse(config: &Value) -> Result<WireTwr, MethodError> {
     );
     let (mut max_iterations, mut on_gate_fail) =
         (u64::from(ls.max_iterations_per_level), ls.on_gate_fail);
+    let mut levels_off = LevelsOff::default();
     if let Some(s) = c.opt_obj("schedule")? {
+        levels_off = LevelsOff::parse(s.m, "config.schedule")?;
         mode = s.choice("mode", &MODES, Some(mode))?;
         if let Some(list) = s.array("levels_db")? {
             levels_db = list
@@ -836,6 +841,7 @@ pub fn parse(config: &Value) -> Result<WireTwr, MethodError> {
         alignment_frames,
         mode,
         levels_db,
+        levels_off,
         gate_pct,
         max_iterations,
         on_gate_fail,
@@ -1322,6 +1328,7 @@ impl WireTwr {
                 max_iterations_per_level: self.max_iterations.min(u64::from(u32::MAX)) as u32,
                 on_gate_fail: self.on_gate_fail,
             },
+            level_switches: self.levels_off.switches(&self.levels_db),
             run: self.run.core(),
             adapt_during_playback: self.during_playback,
             limits: self.limits(),
@@ -1743,6 +1750,7 @@ impl WireTwr {
                 "The level table is empty; its last level is full level.",
             ));
         }
+        self.levels_off.report(&self.levels_db, "schedule", r);
         for (i, l) in self.levels_db.iter().enumerate() {
             out_of_range(
                 r,

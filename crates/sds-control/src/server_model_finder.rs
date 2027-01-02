@@ -148,11 +148,11 @@ impl Service {
             let inner = self.inner.lock().await;
             (
                 inner.stations.given_plant().cloned(),
-                inner.table.table.clone(),
+                inner.table.looked_at(),
                 inner.stations.selected().kind(),
                 inner.stations.class(),
                 inner.finder_class(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                table::validate(&inner.table.looked_at(), &inner.ctx()),
             )
         };
         let (raw, over) = (config.clone(), overrides.clone());

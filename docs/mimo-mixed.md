@@ -127,6 +127,10 @@ drive, how near the level it must come and in how many steps, its frames and its
 gate takes the coherence gate and the condition limit. The run always holds for review after
 identification.
 
+Each level has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers every part's bands at the controls. The
+drive ceilings and aborts, each channel's own abort, the limits and overload act at every level.
+
 ### Control
 
 Five choices, each with what it means beside it.
@@ -146,7 +150,7 @@ Five choices, each with what it means beside it.
 
 ### Limits
 
-Limit channels with their ceilings and abort margins, the floor's envelope and divergence aborts
+Limit channels with their ceilings and abort margins (at full level; both move with the test level), the floor's envelope and divergence aborts
 (the loops and the dB a divergence is counted from), the loops to settle before the checks, the
 overload share, the loop's ramps, soft start and caps, and the run record's words.
 

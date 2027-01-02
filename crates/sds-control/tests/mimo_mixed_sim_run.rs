@@ -538,3 +538,29 @@ async fn mimo_mixed_a_prediction_over_a_ceiling_holds_until_the_operator_overrid
     c.ok("mimo_mixed.abort", json!({})).await;
     mmix::state(&mut c, "finished").await;
 }
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_mixed_aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, past_first) in [(json!([]), false), (json!([-6]), true)] {
+        let mut c = client().await;
+        controller(&mut c).await;
+        let mut cfg = mmix::full_level_s(mmix::floor_tones_band(), 10.0);
+        cfg["schedule"] = json!({"mode": "auto", "start_db": -6, "table_db": [-6, 0],
+                                 "dwell_s": [10], "aborts_off_db": off});
+        for p in cfg["parts"].as_array_mut().unwrap() {
+            if p["body"]["kind"] == "floor" {
+                p["body"]["alarm_db"] = json!([0.01, 0.01]);
+                p["body"]["abort_db"] = json!([0.02, 0.02]);
+            }
+        }
+        c.ok("mimo_mixed.configure", json!({ "config": cfg })).await;
+        c.ok("mimo_mixed.start", json!({})).await;
+        mmix::phase(&mut c, "awaiting_review").await;
+        c.ok("mimo_mixed.proceed", json!({})).await;
+        let end = mmix::state(&mut c, "finished").await;
+        let at = support::ended_by_a_band(&end);
+        assert_eq!(at > -5.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
+}

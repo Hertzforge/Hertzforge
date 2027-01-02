@@ -13,6 +13,7 @@
  * before anything is sent. A band edge left empty is not sent, and the service takes its default.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { ChannelRow, ReportItem } from '$lib/protocol/types';
 import type { ModalAcceptMode, ModalEstimator, ModalMode, ModalPoint, ModalPolarity, ModalSource, ModalTestConfig } from '$lib/protocol/modal_test';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
@@ -99,7 +100,7 @@ export function defaultModalSetup(): ModalDraft {
 	return {
 		title: 'Modal test',
 		mode: 'impact',
-		fs_hz: 2048,
+		fs_hz: startRate(2048),
 		block: 2048,
 		band: { lo_hz: NaN, hi_hz: NaN },
 		estimator: 'H1',

@@ -405,3 +405,26 @@ async fn a_writer_stalled_on_every_write_leaves_the_mimo_random_loop_and_the_out
         "the stalled writer kept up, so nothing was shown"
     );
 }
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, past_first) in [(json!([]), false), (json!([-6]), true)] {
+        let addr = serve(Service::with_options(real(0.0))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut cfg = setup(20.0);
+        for k in cfg["channels"]["controls"].as_array_mut().unwrap() {
+            k["alarm_db"] = json!([0.01, 0.01]);
+            k["abort_db"] = json!([0.02, 0.02]);
+        }
+        cfg["schedule"]["levels"] = json!([{"db": -6, "dwell_s": 20}, {"db": 0}]);
+        cfg["schedule"]["aborts_off_db"] = off;
+        c.ok("mimo_random.setup", json!({ "setup": cfg })).await;
+        c.ok("mimo_random.start", json!({})).await;
+        let end = wait_mimo(&mut c, "the run's end", |d| d["state"] == "finished").await;
+        let at = support::ended_by_a_band(&end);
+        assert_eq!(at > -5.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
+}

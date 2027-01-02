@@ -124,6 +124,15 @@ pub enum TripKind {
         /// Unusable law calls in a row when the run stopped.
         consecutive: u32,
     },
+    /// A control channel stopped reading the response with the drive on: an amplifier that
+    /// cut out, a cable or a gauge that let go.
+    SignalLost {
+        channel_index: u32,
+        /// How far under what it read on the loops before, dB (negative).
+        level_db: f64,
+        /// Over how long, s.
+        seconds: f64,
+    },
 }
 
 /// Why the core did not use a control law's output on one call.

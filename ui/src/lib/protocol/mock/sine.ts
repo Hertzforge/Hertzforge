@@ -18,6 +18,7 @@
  * the shell has something to draw. Nothing here is the service's profile math or control.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, IdentificationReview, LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry, LawParam } from '../mimo';
 import type {
@@ -677,6 +678,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 			test: r.config.test.kind,
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			...(r.derived.scale ? { spec_scale_db: r.derived.scale.db } : {}),
 			...(r.derived.tracking.set_to ? { tracking_set: r.derived.tracking.set_to } : {}),
 			level_db: on ? r.commanded : null,

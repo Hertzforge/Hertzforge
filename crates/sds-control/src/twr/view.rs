@@ -493,6 +493,8 @@ pub struct TwrView {
     pub clock: Option<&'static str>,
     pub mode: TwrRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub plays: Counts,
@@ -551,7 +553,7 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
             "feasibility": null, "end": null,
         });
     };
-    let mut out = json!({
+    let mut out = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -587,7 +589,7 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
             v.checks.as_deref().map(Vec::as_slice),
         ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
-    });
+    }));
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert("record".into(), r.to_json());
     }
@@ -1270,6 +1272,7 @@ pub fn configured_view(
         clock: None,
         mode: cfg.mode,
         levels_db: cfg.levels_db.clone(),
+        levels_off: cfg.levels_off.clone(),
         level_db: None,
         rung: None,
         plays: Counts {

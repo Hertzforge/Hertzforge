@@ -433,6 +433,7 @@ pub fn mimo_mixed_check_config(case: MimoMixedCheckCase) -> MimoMixedConfig {
     }
     let ladder = case == MimoMixedCheckCase::LevelLadder;
     MimoMixedConfig {
+        level_switches: Default::default(),
         estimation: hertzforge_mimo_random::config::Estimation {
             frames_per_loop: 8,
             ..Default::default()

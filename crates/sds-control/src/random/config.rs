@@ -7,6 +7,7 @@
 //! `MIN_CONTROL_LINES`, the loop's band bins) and add what the controller reports
 //! only as a sentence. Nothing here is control math: the run is the controller's.
 
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{Item, Report};
 use hertzforge_breakpoints::{
@@ -88,7 +89,7 @@ impl Scale {
     }
 }
 
-/// One limit profile as sent.
+/// One limit profile, scaled with the test spec.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireLimit {
     pub channel: u32,
@@ -184,6 +185,8 @@ pub struct WireConfig {
     pub n_avg: u64,
     pub mode: RunMode,
     pub levels: Vec<(f64, Option<f64>)>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub full_level_s: f64,
     pub control: Control,
     pub limits: Vec<WireLimit>,
@@ -603,6 +606,7 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
         levels.push((o.f64("db")?, o.opt_f64("dwell_s")?));
     }
     let full_level_s = sch.f64("full_level_s")?;
+    let levels_off = LevelsOff::parse(sch.m, "config.schedule")?;
 
     let mut control = Control::default();
     if let Some(v) = c.get("control").filter(|v| !v.is_null()) {
@@ -677,6 +681,8 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
         }
     }
 
+    // A limit is part of the test spec: what scales the profile scales it.
+    let limit_factor = scale.and_then(Scale::psd_factor).unwrap_or(1.0);
     let mut limits = Vec::new();
     if let Some(ls) = c.array("limits")? {
         for (i, l) in ls.iter().enumerate() {
@@ -703,7 +709,7 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
             let mut rows = Vec::new();
             for (k, r) in rows_v.iter().enumerate() {
                 let ro = Obj::of(r, &format!("{}.rows[{k}]", o.path))?;
-                rows.push((ro.f64("freq_hz")?, ro.f64("ceiling")?));
+                rows.push((ro.f64("freq_hz")?, ro.f64("ceiling")? * limit_factor));
             }
             limits.push(WireLimit {
                 channel,
@@ -793,6 +799,7 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
         mode,
         levels,
         full_level_s,
+        levels_off,
         control,
         limits,
         feasibility,
@@ -1104,6 +1111,8 @@ impl WireConfig {
                 ));
             }
         }
+        let table: Vec<f64> = self.levels.iter().map(|l| l.0).collect();
+        self.levels_off.report(&table, "schedule", r);
         let last = self.levels.len().saturating_sub(1);
         for (i, (db, dwell)) in self.levels.iter().enumerate() {
             range(
@@ -1532,6 +1541,7 @@ impl WireConfig {
         t.lines = Grid::of(&loop_cfg, false).lines;
         let table_db: Vec<f64> = self.levels.iter().map(|l| l.0).collect();
         let last = self.levels.len().saturating_sub(1);
+        t.level_switches = self.levels_off.switches(&table_db);
         t.schedule = LevelSchedule {
             mode: self.mode,
             start_db: table_db.first().copied().unwrap_or(0.0),
@@ -2190,6 +2200,10 @@ mod tests {
             assert!((d.grms_g / spec.grms_g - g_times).abs() < 1e-9, "{by}");
             assert!((d.velocity_rms_ips / spec.velocity_rms_ips - g_times).abs() < 1e-9);
             assert_eq!(c.rows, plain.rows, "{by}: the rows as sent are kept");
+            // The limits are part of the spec: they are scaled with it.
+            let (_, full) = plain.limits[0].rows[0];
+            let (_, limit) = c.limits[0].rows[0];
+            assert!((limit / full - g_times * g_times).abs() < 1e-3, "{by}");
             let s = d.scale.unwrap();
             assert!((s.db - db).abs() < 1e-3, "{by}: {}", s.db);
             assert!((s.spec_grms_g - spec.grms_g).abs() < 1e-12);

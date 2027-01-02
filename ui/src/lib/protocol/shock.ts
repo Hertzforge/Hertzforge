@@ -3,6 +3,7 @@
  * closed loop between pulses, the drive in volts. The run's law is chosen from the control-law
  * catalog's `shock_classical` world (PROTOCOL.md, "Control Laws").
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	ChannelSelector,
 	ClockDomain,
@@ -113,7 +114,7 @@ export interface ShockAcquisition {
 
 export type ShockAdvance = 'count' | 'on_pass';
 
-export interface ShockSchedule {
+export interface ShockSchedule extends LevelsOff {
 	mode: LadderMode;
 	levels_db: number[];
 	/** One value for every level, or one per level. */
@@ -446,7 +447,7 @@ export interface ShockPulseRow {
 }
 
 /** The `shock.state` result and event. */
-export interface ShockState {
+export interface ShockState extends LevelsOff {
 	run_id: string | null;
 	state: ShockRunState;
 	phase: ShockPhase;

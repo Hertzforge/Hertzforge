@@ -92,7 +92,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - seat: `seat.request`
 - sequence: `sequence.start`
 - instrument: `instrument.action`
-- calibrate: `calibrate.start`, `calibrate.confirm`, `calibrate.limits`, `calibrate.sensor.confirm`, `calibrate.sensor.run`
+- calibrate: `calibrate.start`, `calibrate.limits`, `calibrate.sensor.run`
 
 ## Stop and Abort
 
@@ -136,4 +136,4 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`
 - series: `series.build`, `series.load`, `series.sign`, `series.decline`, `series.unload`, `series.start`, `series.release`, `series.put_aside`
-- calibrate: `calibrate.acknowledge`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.review`
+- calibrate: `calibrate.acknowledge`, `calibrate.confirm`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.confirm`, `calibrate.sensor.review`

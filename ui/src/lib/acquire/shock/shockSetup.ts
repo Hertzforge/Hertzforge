@@ -13,6 +13,7 @@
  * the duration, and a ladder that advances on a passing pulse with at most five pulses a level.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { LawEntry } from '$lib/protocol/mimo';
 import type {
@@ -28,12 +29,14 @@ import type {
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleCase, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
 import { defaultLevels, defaultPulseRows } from '../defaultLevels.svelte';
+import { offAt, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 import { scaleFromWire, scaleReads, scaleToWire, unscaled, type PulseScaleDraft } from '../pulse/pulseScale';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
 
-export interface ShockLevelDraft {
+export interface ShockLevelDraft extends LevelOff {
 	db: number;
 	pulses: number;
 }
@@ -155,7 +158,7 @@ export function defaultShockSetup(): ShockDraft {
 		},
 		scale: unscaled(),
 		standard: { name: 'mil_std_810_516', tolerance_abort: 'full_level', overshoot_abort: null },
-		acquisition: { fs_hz: 51200, srs: { f_lo_hz: 20, f_hi_hz: 2000, bands_per_octave: 3, band_tol_db: 3 }, pvss: false },
+		acquisition: { fs_hz: startRate(51200), srs: { f_lo_hz: 20, f_hi_hz: 2000, bands_per_octave: 3, band_tol_db: 3 }, pvss: false },
 		schedule: {
 			mode: 'auto',
 			levels: defaultPulseRows(1, 3),
@@ -164,7 +167,7 @@ export function defaultShockSetup(): ShockDraft {
 			max_pulses_per_level: 5
 		},
 		spacing: { cooling_s: 1, settling_s: 0.5, compute_s: 0.25 },
-		identification: { level_db: -12, duration_s: 4, nfft: 8192, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
+		identification: { level_db: -20, duration_s: 4, nfft: 8192, band_hz: [5, 5000], min_mean_coherence: 0.8, review: true },
 		law: { id: DEFAULT_CLASSICAL_LAW, params: {} },
 		control: {
 			band_hz: [5, 5000],
@@ -276,7 +279,8 @@ export function toShockConfig(d: ShockDraft, law: LawEntry | null): ShockConfig 
 			pulses: d.schedule.levels.map((l) => l.pulses),
 			start_db: d.schedule.start_db,
 			advance: d.schedule.advance,
-			max_pulses_per_level: d.schedule.max_pulses_per_level
+			max_pulses_per_level: d.schedule.max_pulses_per_level,
+			...offToWire(d.schedule.levels.map((l) => l.db), d.schedule.levels)
 		},
 		spacing: { ...d.spacing },
 		identification: { ...d.identification, band_hz: [d.identification.band_hz[0], d.identification.band_hz[1]] },
@@ -317,7 +321,7 @@ export function fromShockConfig(c: ShockConfig): ShockDraft {
 
 function shockDraftOf(c: ShockConfig): ShockDraft {
 	const base = defaultShockSetup();
-	const levels = c.schedule.levels_db.map((db, i) => ({ db, pulses: c.schedule.pulses.length === 1 ? c.schedule.pulses[0] : (c.schedule.pulses[i] ?? NaN) }));
+	const levels = c.schedule.levels_db.map((db, i) => ({ db, pulses: c.schedule.pulses.length === 1 ? c.schedule.pulses[0] : (c.schedule.pulses[i] ?? NaN), ...offAt(c.schedule, db) }));
 	const comp = c.pulse.compensation;
 	return {
 		title: c.title,
