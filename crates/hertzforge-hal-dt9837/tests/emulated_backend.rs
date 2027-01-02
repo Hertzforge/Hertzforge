@@ -1390,6 +1390,25 @@ fn a_stalled_writer_is_muted_not_played_out() {
     b.stop().unwrap();
 }
 
+/// Between runs the output is muted at the converter, and the next arm undoes it: each run is
+/// heard in full, and a run whose mute fails at its end is only told of it.
+#[test]
+fn the_output_is_muted_between_runs_and_heard_in_the_next() {
+    let (mut b, p) = backend(params(1.0, 256), in_out(), RATE, BLOCK);
+    b.open().unwrap();
+    for run in 0..3 {
+        b.arm().unwrap();
+        assert!(!p.is_muted(), "run {run}: armed");
+        b.start().unwrap();
+        pump(&mut b, 0.5, 0.5);
+        assert!(!p.is_muted(), "run {run}: playing");
+        assert!(p.pin_v() > 0.49, "run {run}");
+        b.stop().unwrap();
+        assert!(p.is_muted(), "run {run}: at rest");
+        assert!(b.take_warnings().is_empty(), "run {run}");
+    }
+}
+
 /// A program that died with the output muted does not leave the next one silent.
 #[test]
 fn a_mute_left_behind_is_undone_at_the_next_open() {

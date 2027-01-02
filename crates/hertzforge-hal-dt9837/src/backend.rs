@@ -970,6 +970,22 @@ impl Dt9837Backend {
         if let Some(s) = self.shared.as_ref() {
             *s.ring() = None;
         }
+        self.mute_between_runs();
+    }
+
+    /// Nothing is played until the next arm, which undoes it: muted at the converter, the output
+    /// gives an amplifier left on no converter noise. It plays zeros either way, so a mute that
+    /// fails is said and nothing more.
+    fn mute_between_runs(&mut self) {
+        let Some(shared) = self.shared.clone().filter(|_| self.resting.is_some()) else {
+            return;
+        };
+        let muted = shared.driver().mute_output(true);
+        if let Err(e) = muted {
+            self.warnings.push(format!(
+                "the output could not be muted between runs ({e}); it plays silence"
+            ));
+        }
     }
 
     /// Zero the output ring, stop the output scan, put 0 V on the output and

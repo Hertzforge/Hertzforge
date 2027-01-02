@@ -1442,3 +1442,4 @@ sds-control             src/approvals.rs                       an_approval_confi
 sds-control             tests/agent_seat_proposals.rs          a_proposed_act_is_carried_out_as_the_persons_own          authority      an act an agent proposes is carried out only by a person's approval
 sds-control             tests/agent_seat_proposals.rs          a_refused_act_waits_and_a_changed_file_is_not_used        checked-input  a file changed after an agent proposed it is not used
 sds-control             tests/agent_seat_proposals.rs          a_person_confirms_the_connections_of_an_agents_calibration authority      only a person says a calibration's connection is made
+hertzforge-hal-dt9837   tests/emulated_backend.rs              the_output_is_muted_between_runs_and_heard_in_the_next    abort-to-zero  a DT9837A output at rest is muted, and the next run is not played into a muted output
