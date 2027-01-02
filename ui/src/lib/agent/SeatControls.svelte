@@ -16,21 +16,30 @@
 
 	const feed = agentSeatFeed();
 	let handing = $state(false);
+
+	/** How often the open dialog reads which agents are connected, ms. */
+	const CLIENTS_MS = 2000;
+	$effect(() => {
+		if (!handing || !connected || !feed) return;
+		void feed.readClients();
+		const timer = setInterval(() => void feed.readClients(), CLIENTS_MS);
+		return () => clearInterval(timer);
+	});
 	const refusal = $derived(feed?.refusal && feed.refusal.verb === 'Hand Off' ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
 	const takeRefusal = $derived(feed?.refusal && feed.refusal.verb === 'Take Back' && !feed.takingBack ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
 </script>
 
 {#if feed}
-	<AgentGate seat={feed.seat}>
+	<AgentGate seat={feed.shownSeat}>
 		<span class="seatctl" data-agent="seat-controls">
-			<SeatChip seat={feed.seat} holder={feed.holder} />
-			<TakeBack seat={feed.seat} holder={feed.holder} {connected} busy={feed.takingBack} ontakeback={() => void feed.takeBack()} />
+			<SeatChip seat={feed.shownSeat} holder={feed.holder} />
+			<TakeBack seat={feed.shownSeat} holder={feed.holder} {connected} busy={feed.takingBack} ontakeback={() => void feed.takeBack()} />
 			{#if feed.role === 'controller' && feed.holder?.kind !== 'agent'}
 				<button class="btn ghost sm" data-agent="hand-off-open" disabled={!connected} title="Hand the seat to an agent client at a level and scope you choose." onclick={() => (handing = true)}>Hand Off</button>
 			{/if}
 			{#if takeRefusal}<span class="err" role="alert" title={takeRefusal}>{takeRefusal}</span>{/if}
 		</span>
-		<HandOffDialog seat={feed.seat} bind:open={handing} modal={!live} clients={feed.clients} busy={feed.busy !== null} {refusal} onsend={(p) => feed.handOff(p)} />
+		<HandOffDialog seat={feed.shownSeat} bind:open={handing} modal={!live} clients={feed.clients} busy={feed.busy !== null} {refusal} onsend={(p) => feed.handOff(p)} />
 	</AgentGate>
 {/if}
 

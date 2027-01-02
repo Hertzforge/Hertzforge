@@ -471,6 +471,8 @@ def test_the_seat_verbs_send_the_params_the_protocol_names():
                          client.seat_take_back(), client.seat_take_back('Bench person'),
                          client.seat_request('random', setup, 'a first run'),
                          client.seat_request(runs=[{'module': 'random', 'config': setup}]),
+                         client.seat_request(act='laws.import', params={'path': '/data/a.wasm'},
+                                             note='the law for the next test'),
                          client.seat_approve('r1'), client.seat_decline('r1', 'not today'),
                          client.seat_decline('r1'),
                          client.seat_why('r1', 'why this level?'),
@@ -487,6 +489,10 @@ def test_the_seat_verbs_send_the_params_the_protocol_names():
                 await client.seat_request()
             with pytest.raises(ValueError):
                 await client.seat_request('random', runs=[{'module': 'random'}])
+            with pytest.raises(ValueError):
+                await client.seat_request('random', act='laws.import')
+            with pytest.raises(ValueError):
+                await client.seat_request('random', params={'path': 'a'})
 
     go(check())
     sent = [(r['method'], r['params']) for r in fake.requests]
@@ -496,6 +502,9 @@ def test_the_seat_verbs_send_the_params_the_protocol_names():
         ('seat.request', {'kind': 'run', 'module': 'random', 'config': setup,
                           'note': 'a first run'}),
         ('seat.request', {'kind': 'series', 'runs': [{'module': 'random', 'config': setup}]}),
+        ('seat.request', {'kind': 'act', 'method': 'laws.import',
+                          'params': {'path': '/data/a.wasm'},
+                          'note': 'the law for the next test'}),
         ('seat.approve', {'id': 'r1'}),
         ('seat.decline', {'id': 'r1', 'reason': 'not today'}), ('seat.decline', {'id': 'r1'}),
         ('seat.why', {'id': 'r1', 'question': 'why this level?'}),

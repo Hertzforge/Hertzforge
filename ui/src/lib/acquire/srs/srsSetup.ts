@@ -16,6 +16,7 @@
  * said what the bands are.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { LawEntry } from '$lib/protocol/mimo';
 import type { ShockAdvance, ShockMonitor } from '$lib/protocol/shock';
@@ -24,6 +25,8 @@ import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft } from '../setup';
 import { newMonitor, runChannels, type ShockDraft } from '../shock/shockSetup';
 import { defaultLevels, defaultPulseRows } from '../defaultLevels.svelte';
+import { offAt, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 import { scaleFromWire, scaleReads, scaleToWire, unscaled, type PulseScaleDraft } from '../pulse/pulseScale';
 
 export { newMonitor, runChannels };
@@ -87,7 +90,7 @@ export interface SrsDraft {
 	acquisition: { fs_hz: number; ring_out_s: number; pvss: boolean };
 	schedule: {
 		mode: LadderMode;
-		levels: { db: number; pulses: number }[];
+		levels: ({ db: number; pulses: number } & LevelOff)[];
 		start_db: number;
 		advance: ShockAdvance;
 		max_pulses_per_level: number;
@@ -169,7 +172,7 @@ export function defaultSrsSetup(): SrsDraft {
 		bands: { f_lo_hz: 100, f_hi_hz: 2000, bands_per_octave: 3, q: 10 },
 		synthesis: { engine: 'wavsyn', table: false, wavelets: [], sines: [], max_iters: 50, tol_db: 1.5, max_gain_db_per_iter: 3 },
 		envelope: { per_band: false, alarm_db: [3, 3], abort_db: [9, 6], bands: [] },
-		acquisition: { fs_hz: 51200, ring_out_s: 0.05, pvss: true },
+		acquisition: { fs_hz: startRate(51200), ring_out_s: 0.05, pvss: true },
 		schedule: {
 			mode: 'auto',
 			levels: defaultPulseRows(2, 3),
@@ -299,7 +302,8 @@ export function toSrsConfig(d: SrsDraft, law: LawEntry | null): SrsConfig {
 			pulses: d.schedule.levels.map((l) => l.pulses),
 			start_db: d.schedule.start_db,
 			advance: d.schedule.advance,
-			max_pulses_per_level: d.schedule.max_pulses_per_level
+			max_pulses_per_level: d.schedule.max_pulses_per_level,
+			...offToWire(d.schedule.levels.map((l) => l.db), d.schedule.levels)
 		},
 		spacing: { ...d.spacing },
 		identification: { ...d.identification },
@@ -346,7 +350,7 @@ export function fromSrsConfig(c: SrsConfig): SrsDraft {
 
 function srsDraftOf(c: SrsConfig): SrsDraft {
 	const base = defaultSrsSetup();
-	const levels = c.schedule.levels_db.map((db, i) => ({ db, pulses: c.schedule.pulses.length === 1 ? c.schedule.pulses[0] : (c.schedule.pulses[i] ?? NaN) }));
+	const levels = c.schedule.levels_db.map((db, i) => ({ db, pulses: c.schedule.pulses.length === 1 ? c.schedule.pulses[0] : (c.schedule.pulses[i] ?? NaN), ...offAt(c.schedule, db) }));
 	const t = c.target;
 	const s = c.synthesis ?? {};
 	const comp = s.components ?? null;

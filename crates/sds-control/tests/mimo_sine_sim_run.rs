@@ -643,3 +643,26 @@ async fn mimo_sine_an_input_overload_ends_the_run_as_a_trip() {
     assert_eq!(end["trip"]["kind"], "input_overload", "{end}");
     assert_eq!(state["identification"], Value::Null);
 }
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there. The engine's
+/// own test has them end it at the next level. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_sine_aborts_off_at_the_first_level_leave_the_run_to_go_on() {
+    for (off, past_first) in [(json!([]), false), (json!([-6]), true)] {
+        let mut c = client().await;
+        controller(&mut c, 4, 0, 4).await;
+        let mut cfg = config("sine-linear-4x4", 4, 0, 4, dwell(80.0, 8.0), "matrix");
+        for k in cfg["channels"]["controls"].as_array_mut().unwrap() {
+            k["profile"]["alarm_db"] = json!([0.0005, 0.0005]);
+            k["profile"]["abort_db"] = json!([0.001, 0.001]);
+        }
+        cfg["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0], "start_db": -6,
+                                 "per_level": {"seconds": 3}, "aborts_off_db": off});
+        let end = msine::run_to_end(&mut c, cfg).await;
+        if !past_first {
+            support::ended_by_a_band(&end);
+        }
+        let at = end["end"]["level_db"].as_f64().unwrap();
+        assert_eq!(at > -5.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
+}

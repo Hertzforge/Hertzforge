@@ -191,6 +191,7 @@ pub fn configured_view(
         scaled_aborts: w.scaled_aborts,
         mode: w.mode,
         levels_db: w.levels_db.clone(),
+        levels_off: w.levels_off.clone(),
         level_db: None,
         rung: None,
         pulses: Default::default(),

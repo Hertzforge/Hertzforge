@@ -59,6 +59,21 @@ missing. Arm then asks once for a confirmation, which the run's log keeps, and t
 the run was set to go above its test spec and when it did. The drive ceiling, the envelope and every
 abort work as at any other level.
 
+### Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, both on in a new
+setup. Turn them off where the control is still settling, at -12 and -9 dB for example, and leave
+them on for the levels above.
+
+Off covers the bands around the control's target only. The drive ceiling, the drive abort, each
+channel's own abort, the limit channels, overload, and the aborts that find a lost control signal act
+at every level. The control error is still measured, drawn and recorded.
+
+On the way up, the switches of the level ahead apply: climbing from -9 dB with aborts off to -6 dB
+with aborts on, they are on as the climb begins. During the run, the run card says when the level it
+is at has its alarms or aborts off, and the report lists those levels. Aborts off at full level are
+allowed, with a warning.
+
 ## Scaling the Test Spec
 
 **Scale the Test Spec**, under the profile, runs the whole profile higher or lower: by a multiplier
@@ -67,8 +82,9 @@ breakpoint before and after. The breakpoints stay as they were entered, so the o
 the setup; the run controls to the scaled profile, its alarm and abort bands move with it, and the
 run screen and the report say what was applied. The levels are from the scaled profile.
 
-Response limits, the drive limits and the channels' aborts do not scale: a test run at 2x may reach
-one that the original did not. The identification's review shows it before the run.
+Response and force limits are part of the test spec, so they scale with the profile. The drive limits
+and the channels' aborts do not: a test run at 2x may reach one that the original did not. The
+identification's review shows it before the run.
 
 A scale over the original is marked and confirmed as a level above 0 dB is. One under it is only
 stated.
@@ -90,6 +106,18 @@ The loop holds the mean drive, not the mean response, while it corrects the shap
 an article whose resonances have moved 2 % since the identification that shifts the overall level by
 less than 0.25 dB for a few loops.
 
+**A limit follows the test level.** Its ceiling is entered at full level, as the profile is, and moves
+with the level: at -6 dB the channel is held 6 dB under it, above 0 dB over it by the same. So the drive
+is held down on the same lines and by the same amount at every level, and a limit that will act at full
+level already acts on the way up. The drive ceiling, the drive abort and every channel's abort stay where
+they are at every level.
+
+**A limit is held on what the channel reads.** The cut starts from the response the identification
+measured and, once the run has averaged enough, is worked from the limited channel's own reading. So
+it follows a resonance that moves as the level rises. If the channel stops answering the drive (it
+reads under a quarter of the power the identification gives it), the limit goes back to the identified
+response, the drive is not let out, and the log says so.
+
 **A limit only lowers the level.** Where a response limit holds the drive down on some lines, the
 control's g RMS falls by what those lines lose. The loop steers the other lines to their own target and
 does not raise them to make up the overall level, and the low side of the envelope is lowered on the
@@ -100,7 +128,15 @@ written.
 
 ## What the Drive Ceiling Bounds
 
-The drive ceiling and the drive abort are levels in V rms. Before a loop's drive is played, its rms is
+If a control signal is lost with the drive on (the amplifier cuts out, a cable or a gauge lets go),
+Random cuts the drive about half a second later and the run ends as an abort that names the channel.
+It judges each control channel as its samples arrive, against what the channel read on the loop
+before: 20 dB under that is lost. A spectrum only a few Hz wide is judged over longer. This is always
+on.
+
+The drive ceiling and the drive abort are levels in V rms. A new setup has no ceiling: enter the one your
+amplifier and shaker call for. The station knows only what its own output can play, and the check warns
+when the ceiling's peaks, about three times its rms, would go past that. Before a loop's drive is played, its rms is
 taken at the highest level the ramp reaches in that loop, scaled down to the ceiling if it is over, and
 refused, ending the run, if it reaches the abort. A level change takes effect between two loops, and
 nothing is played between them, so a change without a ramp is covered too.

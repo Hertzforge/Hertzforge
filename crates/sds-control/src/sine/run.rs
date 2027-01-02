@@ -308,6 +308,8 @@ pub struct ArmContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// The sender of the arm or the start, for its log entries.
     pub by: String,
+    /// Who confirmed that the run may go above its test spec, where somebody has.
+    pub above_spec_by: Option<String>,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -316,8 +318,6 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
-        /// A person's word that the run is to go above its test spec.
-        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -643,13 +643,8 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm {
-                ack,
-                above_spec_confirmed,
-                ctx,
-                reply,
-            } => {
-                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
+            Cmd::Arm { ack, ctx, reply } => {
+                let r = self.arm_cmd(ack, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -746,12 +741,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(
-        &mut self,
-        ack: Option<Signed>,
-        above_spec_confirmed: bool,
-        ctx: ArmContext,
-    ) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -762,9 +752,6 @@ impl Actor {
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
-        }
-        if above_spec_confirmed {
-            self.confirm_above_spec(&ctx.by);
         }
         self.arm(ack, ctx)
     }
@@ -838,6 +825,9 @@ impl Actor {
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        if let Some(by) = &ctx.above_spec_by {
+            self.confirm_above_spec(by);
+        }
         if let Some(above) = self
             .plan
             .config
@@ -1800,7 +1790,9 @@ impl Actor {
                 .map(|y| f64::from(*y))
                 .collect::<Vec<f64>>()
         };
-        let limit_of = |index: u32, x: &[f64]| -> Option<Vec<f64>> {
+        // At the level each point's reference is drawn at.
+        let profile = &self.plan.config.profile;
+        let limit_of = |index: u32, x: &[f64], reference: &[f64]| -> Option<Vec<f64>> {
             let l = self
                 .plan
                 .config
@@ -1809,11 +1801,12 @@ impl Actor {
                 .find(|l| l.channel == index)?;
             Some(
                 x.iter()
-                    .map(|f| {
+                    .zip(reference)
+                    .map(|(f, r)| {
+                        let full = profile.target_accel_g_pk(*f).unwrap_or(f64::NAN);
                         l.profile
                             .abort_bounds(*f)
-                            .map(|(_, hi)| hi)
-                            .unwrap_or(f64::NAN)
+                            .map_or(f64::NAN, |(_, hi)| hi * r / full)
                     })
                     .collect(),
             )
@@ -3026,7 +3019,7 @@ pub(crate) fn law_clock_for(
 /// inside (bench, 2026-12-04). Display only: the alarms and aborts are unchanged.
 fn frequency_figures(
     d: &SineDisplay,
-    limit_of: impl Fn(u32, &[f64]) -> Option<Vec<f64>>,
+    limit_of: impl Fn(u32, &[f64], &[f64]) -> Option<Vec<f64>>,
 ) -> Figures {
     let v = |x: &[f32]| x.iter().map(|y| f64::from(*y)).collect::<Vec<f64>>();
     let c = &d.sweep;
@@ -3057,10 +3050,11 @@ fn frequency_figures(
             })
             .collect()
     };
+    let reference = spec(&d.reference, &c.target);
     Figures {
         against_time: false,
         visited: d.visited.clone(),
-        reference: spec(&d.reference, &c.target),
+        reference: reference.clone(),
         alarm_lo: spec(&d.alarm_lo, &c.alarm_lo),
         alarm_hi: spec(&d.alarm_hi, &c.alarm_hi),
         abort_lo: spec(&d.abort_lo, &c.abort_lo),
@@ -3076,7 +3070,7 @@ fn frequency_figures(
                 index: i.channel_index,
                 tracked: v(&i.tracked),
                 phase_deg: v(&i.phase_deg),
-                limit: limit_of(i.channel_index, &at_hz),
+                limit: limit_of(i.channel_index, &at_hz, &reference),
             })
             .collect(),
         held: held_of(c, x.len()),
@@ -3231,6 +3225,7 @@ mod tests {
 
     fn ctx() -> ArmContext {
         ArmContext {
+            above_spec_by: None,
             table: crate::table::Table::new().table,
             station: StationPlan::sim(16384.0),
             scanner: Arc::new(DriverScanner),
@@ -3676,7 +3671,7 @@ mod tests {
             identification: None,
         };
         let asked = std::cell::RefCell::new(Vec::new());
-        let f = frequency_figures(&d, |_, x| {
+        let f = frequency_figures(&d, |_, x, _| {
             asked.borrow_mut().push(x.to_vec());
             Some(x.iter().map(|f| f / 100.0).collect())
         });

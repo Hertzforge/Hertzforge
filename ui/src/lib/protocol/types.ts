@@ -6,6 +6,7 @@
  * schema changes, change these in the same commit (a generator can replace this file later).
  */
 
+import type { LevelsOff } from './levelsOff';
 export const PROTOCOL = 'sds/1';
 
 export type ServiceName = 'analysis' | 'control';
@@ -1639,6 +1640,9 @@ export type ItemReason =
 	| 'physical_channel_shared'
 	| 'mixed_timing_families'
 	| 'range_over_input'
+	| 'range_over_output'
+	| 'iepe_not_available'
+	| 'ceiling_over_output'
 	| 'bias_on_single_ended'
 	| 'drive_channel_present'
 	| 'unit_unknown'
@@ -1666,6 +1670,8 @@ export type ItemReason =
 	| 'level_above_spec'
 	| 'scale_above_spec'
 	| 'no_time_at_full_level'
+	| 'not_a_schedule_level'
+	| 'aborts_off_at_full_level'
 	// control and limits
 	| 'no_control_channel'
 	| 'weight_unknown_channel'
@@ -1762,10 +1768,49 @@ export interface SeatRequestRun {
 	used: boolean;
 }
 
-/** An agent's request to start a run or a series. */
+/** One member of a channel table row an agent's table changes, old against new. */
+export interface TableFieldChange {
+	field: string;
+	before: unknown;
+	after: unknown;
+	/** Scales, bounds or routes a reading: what an agent may not set without a person. */
+	protected: boolean;
+}
+
+/** One row an agent's channel table changes, adds or removes. */
+export interface TableRowChange {
+	channel: number | null;
+	description: string | null;
+	change: 'changed' | 'added' | 'removed';
+	fields: TableFieldChange[];
+}
+
+/** The channel table a request carries, applied exactly as sent when a person approves it. */
+export interface SeatRequestTable {
+	revision: number;
+	digest: string;
+	rows: number;
+	changes: TableRowChange[];
+	warnings: unknown[];
+	applied: number | null;
+}
+
+/** A person's own call that an agent proposes: carried out as the person's when they approve it. */
+export interface SeatRequestAct {
+	method: string;
+	params: Record<string, unknown>;
+	/** Each file the call names, with its SHA-256 when it was proposed. */
+	files: { param: string; path: string; sha256: string }[];
+	/** The call's answer once carried out, null before. */
+	result: unknown;
+}
+
+/** An agent's request to start a run or a series, to have a channel table verified, or to have a person do what only they may. */
 export interface SeatRequest {
 	id: string;
-	kind: 'run' | 'series';
+	kind: 'run' | 'series' | 'table' | 'act';
+	table?: SeatRequestTable;
+	act?: SeatRequestAct;
 	agent: string;
 	note: string | null;
 	state: 'pending' | 'approved';
@@ -1845,6 +1890,24 @@ export interface DiscoveredChannel {
 	label: string;
 }
 
+/** What one device's hardware can do; null where neither its driver nor the service knows. */
+export interface DeviceCapabilities {
+	/** Each `v` of a +/-v range, ascending, volts. */
+	input_ranges_v: number[] | null;
+	output_ranges_v: number[] | null;
+	/** Whether its inputs supply sensor current. */
+	iepe: boolean | null;
+	sample_rate_hz: { min: number | null; max: number | null };
+}
+
+/** What the selected devices can do together; null where one of them does not say, and on the simulator. */
+export interface StationCapabilities {
+	max_input_v: number | null;
+	max_output_v: number | null;
+	iepe: boolean | null;
+	sample_rate_hz: { min: number | null; max: number | null };
+}
+
 export interface NiDevice {
 	id: string;
 	product: string;
@@ -1857,6 +1920,8 @@ export interface NiDevice {
 	timing_family: string | null;
 	inputs: DiscoveredChannel[];
 	outputs: DiscoveredChannel[];
+	/** Absent from an older service. */
+	capabilities?: DeviceCapabilities;
 }
 
 /** A DT9837A the scan found: `simulated` is the emulator. */
@@ -1997,6 +2062,8 @@ export interface StationSelected {
 	timing_family: string | null;
 	/** The rates to offer for this station, ascending, Hz; absent from an older service. */
 	sample_rates_hz?: number[];
+	/** Absent from an older service. */
+	capabilities?: StationCapabilities;
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
 	/** On the DT9837A and LAN-XI only: true on a physical LAN-XI module, an experimental station. */
@@ -2103,6 +2170,8 @@ export interface ChannelTable {
 	report: ValidationReport;
 	/** Present while the table came from the kept file, a project or a file and is not applied: no run arms on it. */
 	restored?: RestoredTable;
+	/** Who verified the table an agent sent, while the table is still that one. */
+	verified?: { by: string; agent: string; request: string; digest: string; at: string };
 	/** Why the kept table was not used at start, or why the last keeping write failed. */
 	kept_problem?: string;
 }
@@ -2204,7 +2273,7 @@ export interface ScheduleLevel {
 	dwell_s?: number;
 }
 
-export interface Schedule {
+export interface Schedule extends LevelsOff {
 	mode: LadderMode;
 	levels: ScheduleLevel[];
 	full_level_s: number;
@@ -2377,6 +2446,7 @@ export type Trip = { at_level_db: number; at_loop: number } & (
 	| { kind: 'drive_vrms'; realized_vrms: number; limit_vrms: number }
 	| { kind: 'divergence'; consecutive_loops: number; divergent_bins: number }
 	| { kind: 'law_fault'; reason: LawFaultReason; consecutive: number }
+	| { kind: 'signal_lost'; channel: number; level_db: number; seconds: number }
 );
 
 /** What was wrong with the control law's last unusable output. */
@@ -2420,7 +2490,7 @@ export interface PreRunCheck {
 }
 
 /** The `random.state` result and event. */
-export interface RandomState {
+export interface RandomState extends LevelsOff {
 	run_id: string | null;
 	state: RandomRunState;
 	/** While `model` is present it can also be a `RandomModelPhase`. */

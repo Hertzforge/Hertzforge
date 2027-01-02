@@ -178,6 +178,7 @@ pub fn added(a: f64, coherence: f64) -> BandStatement {
 /// lines, band 20 to 2000 Hz, floor 0.01 g^2/Hz with coherence `gamma`.
 pub fn config(n: usize, m: usize, gamma: f64, parts: Vec<MimoPart>) -> MimoMixedConfig {
     MimoMixedConfig {
+        level_switches: Default::default(),
         estimation: Default::default(),
         controls: (0..n as u32).collect(),
         drives: (0..m as u32)

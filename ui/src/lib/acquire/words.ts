@@ -130,7 +130,8 @@ export const TRIP_WORDS: Record<Trip['kind'], string> = {
 	kinematic: 'Kinematic Abort',
 	drive_vrms: 'Drive Abort',
 	divergence: 'Divergence Abort',
-	law_fault: 'Control Law Stop'
+	law_fault: 'Control Law Stop',
+	signal_lost: 'Control Signal Lost'
 };
 
 /** What was wrong with the control law's last unusable output, in words. */
@@ -177,6 +178,14 @@ export function tripFacts(trip: Trip): { label: string; value: string }[] {
 			return [{ label: 'Loops in a row', value: String(trip.consecutive_loops) }, { label: 'Diverging lines', value: String(trip.divergent_bins) }, ...common];
 		case 'law_fault':
 			return [{ label: 'Loops in a row', value: String(trip.consecutive) }, { label: 'Last problem', value: LAW_FAULT_WORDS[trip.reason] ?? trip.reason }, ...common];
+		case 'signal_lost':
+			return [
+				{ label: 'Channel', value: String(trip.channel) },
+				{ label: 'Against what it read before', value: db(trip.level_db) },
+				{ label: 'For', value: `${formatNumber(trip.seconds, 3)} s` },
+				{ label: 'Check', value: 'The amplifier, and this channel\'s cable and gauge' },
+				...common
+			];
 	}
 	return common;
 }

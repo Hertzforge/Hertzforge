@@ -111,6 +111,23 @@ impl Report {
     }
 }
 
+/// A person's verification of a table an agent client sent (`seat.request`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verified {
+    pub by: String,
+    pub agent: String,
+    pub request: String,
+    pub digest: String,
+    pub at_unix: f64,
+}
+
+impl Verified {
+    pub fn to_json(&self) -> Value {
+        json!({"by": self.by, "agent": self.agent, "request": self.request,
+               "digest": self.digest, "at": utc_words(self.at_unix)})
+    }
+}
+
 /// The table, its revision, and whether it waits for the operator to apply it.
 pub struct Table {
     pub revision: u64,
@@ -119,6 +136,8 @@ pub struct Table {
     /// (the table the service kept, a project, a file) and the operator has not
     /// applied it: no run arms on it until then ([`Table::arm_gate`]).
     pub restored: Option<Restored>,
+    /// Who verified the table an agent client sent, and the revision it became.
+    verified: Option<(u64, Verified)>,
     /// Keeps the table across restarts (`None`: this service does not keep it).
     pub keeper: Option<std::sync::Arc<crate::table_keep::Keeper>>,
 }
@@ -205,7 +224,24 @@ impl Default for Table {
     }
 }
 
+tokio::task_local! {
+    static LOOKED_AT: std::sync::Arc<ChannelTable>;
+}
+
+/// Carry `f` out with every setup in it checked against `table`, one that is not applied yet.
+pub async fn looking_at<F: std::future::Future>(table: ChannelTable, f: F) -> F::Output {
+    LOOKED_AT.scope(std::sync::Arc::new(table), f).await
+}
+
 impl Table {
+    /// The table a setup is checked against: the one in place, or the one a request carries
+    /// while its setups are checked ([`looking_at`]). It is never written from here.
+    pub fn looked_at(&self) -> ChannelTable {
+        LOOKED_AT
+            .try_with(|t| (**t).clone())
+            .unwrap_or_else(|_| self.table.clone())
+    }
+
     /// The starting table: one control input and one drive output, both unbound and
     /// single-ended.
     pub fn new() -> Table {
@@ -224,6 +260,7 @@ impl Table {
             revision: 1,
             table,
             restored: None,
+            verified: None,
             keeper: None,
         }
     }
@@ -239,10 +276,30 @@ impl Table {
         if let Some(r) = &self.restored {
             v["restored"] = r.to_json();
         }
+        if let Some(c) = self.verification() {
+            v["verified"] = c.to_json();
+        }
         if let Some(p) = self.keeper.as_ref().and_then(|k| k.problem()) {
             v["kept_problem"] = Value::from(p);
         }
         v
+    }
+
+    /// Put a table a person verified in place; its revision.
+    pub fn verified(&mut self, table: ChannelTable, by: Verified) -> u64 {
+        self.table = table;
+        self.revision += 1;
+        self.restored = None;
+        self.verified = Some((self.revision, by));
+        self.revision
+    }
+
+    /// Who verified the table as it is now: any change since is another table.
+    pub fn verification(&self) -> Option<&Verified> {
+        self.verified
+            .as_ref()
+            .filter(|(revision, _)| *revision == self.revision)
+            .map(|(_, v)| v)
     }
 
     /// Hand the table as it is now to the keeper, if this service keeps it.
@@ -860,8 +917,10 @@ pub fn binding_errors(
                     if is_output { "an output" } else { "an input" }
                 ),
             ));
-        } else if let Some(item) = device.and_then(|d| range_over_input(c, d)) {
-            errors.push(item);
+        } else if let Some(d) = device {
+            errors.extend(range_over_input(c, d));
+            errors.extend(range_over_output(c, d));
+            errors.extend(iepe_not_available(c, d));
         }
         if let Some((_, other)) = used.iter().find(|(k, _)| k == &key) {
             errors.push(Item::channel(
@@ -880,6 +939,126 @@ pub fn binding_errors(
     errors
 }
 
+/// The device's product in brackets, for a message; nothing when it has none.
+fn product_of(d: &DiscoveredDevice) -> String {
+    if d.product.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", d.product)
+    }
+}
+
+/// The largest Range of a row that stays within `volts`.
+fn range_that_fits(volts: f64, c: &Channel) -> f64 {
+    (volts * 1000.0 / c.sensitivity_mv_per_eu * 1000.0).floor() / 1000.0
+}
+
+/// A drive row that asks for more volts than its device plays, when the scan read
+/// the device's output ranges. The arm refuses the same row.
+fn range_over_output(c: &Channel, d: &DiscoveredDevice) -> Option<Item> {
+    if c.role != ChannelRole::Drive {
+        return None;
+    }
+    let max_volts = d.capabilities.max_output_v()?;
+    let asked = c.range_max * c.sensitivity_mv_per_eu / 1000.0;
+    if asked <= max_volts * (1.0 + 1e-9) {
+        return None;
+    }
+    Some(Item::channel(
+        "range_over_output",
+        Some(c.index),
+        format!(
+            "Drive channel {} asks for +/-{} V (Range {} x Sensitivity {} mV per unit), but {}{} \
+             plays at most +/-{} V. Set the Range to {} or less.",
+            c.index,
+            short(asked),
+            short(c.range_max),
+            short(c.sensitivity_mv_per_eu),
+            d.id,
+            product_of(d),
+            short(max_volts),
+            short(range_that_fits(max_volts, c)),
+        ),
+    ))
+}
+
+/// A row set to IEPE on a device whose driver says it supplies no sensor current.
+/// A device nobody has said so of is left to the arm.
+fn iepe_not_available(c: &Channel, d: &DiscoveredDevice) -> Option<Item> {
+    let wants = c.role != ChannelRole::Drive && c.interface == Interface::Iepe;
+    (wants && d.capabilities.iepe == Some(false)).then(|| {
+        Item::channel(
+            "iepe_not_available",
+            Some(c.index),
+            format!(
+                "Input channel {} is set to IEPE, but {}{} supplies no sensor current. Turn IEPE \
+                 off and power the sensor from its own conditioner, or use another input.",
+                c.index,
+                d.id,
+                product_of(d),
+            ),
+        )
+    })
+}
+
+/// A test's drive ceiling, as its setup states it.
+#[derive(Debug, Clone, Copy)]
+pub enum Ceiling {
+    Peak(f64),
+    /// Random drive, whose peaks run to about three times its RMS.
+    RandomRms(f64),
+}
+
+/// How far a random drive's peaks run over its RMS.
+const RANDOM_PEAK: f64 = 3.0;
+
+/// A drive ceiling above what the table's drive outputs can play: a warning, because
+/// the output holds the drive at its own range whatever the ceiling says.
+pub fn ceiling_over_output(
+    table: &ChannelTable,
+    ctx: &StationContext<'_>,
+    field: &str,
+    ceiling: Ceiling,
+) -> Option<Item> {
+    if matches!(ctx.selection, Selection::Sim) {
+        return None;
+    }
+    let drives = table
+        .channels
+        .iter()
+        .filter(|c| c.enabled && c.role == ChannelRole::Drive)
+        .filter_map(|c| c.physical.as_ref());
+    let (d, volts) = drives
+        .filter_map(|p| ctx.scan.iter().find(|d| d.id == p.device_id))
+        .filter_map(|d| Some((d, d.capabilities.max_output_v()?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let plays = format!(
+        "{}{} plays at most +/-{} V",
+        d.id,
+        product_of(d),
+        short(volts)
+    );
+    let message = match ceiling {
+        Ceiling::Peak(v) if v > volts * (1.0 + 1e-9) => format!(
+            "The drive ceiling is {} V peak, but {plays}. The drive is held there; set the \
+             ceiling to {} V peak or less.",
+            short(v),
+            short(volts),
+        ),
+        Ceiling::RandomRms(v) if v * RANDOM_PEAK > volts * (1.0 + 1e-9) => {
+            let fits = (volts / RANDOM_PEAK * 100.0).floor() / 100.0;
+            format!(
+                "The drive ceiling is {} V RMS, but {plays}, and a random drive's peaks run to \
+                 about {RANDOM_PEAK} times its RMS. Above about {} V RMS the output clips.",
+                short(v),
+                short(fits),
+            )
+        }
+        _ => return None,
+    };
+    Some(Item::field("ceiling_over_output", field, message))
+}
+
 /// An input row whose Range x Sensitivity asks for more volts than its device
 /// measures, when the scan read the device's limit. The same check refuses the
 /// arm; making it here lets the table be fixed before anything is armed.
@@ -889,12 +1068,8 @@ fn range_over_input(c: &Channel, d: &DiscoveredDevice) -> Option<Item> {
     if asked <= max_volts * (1.0 + 1e-9) {
         return None;
     }
-    let fits = (max_volts * 1000.0 / c.sensitivity_mv_per_eu * 1000.0).floor() / 1000.0;
-    let product = if d.product.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", d.product)
-    };
+    let fits = range_that_fits(max_volts, c);
+    let product = product_of(d);
     Some(Item::channel(
         "range_over_input",
         Some(c.index),
@@ -1144,6 +1319,7 @@ mod tests {
                 name: crate::table_keep::FILE.into(),
                 at_unix: kept.saved_unix,
             }),
+            verified: None,
             keeper: None,
         };
         t.apply(5).unwrap();
@@ -1178,6 +1354,7 @@ mod tests {
                 name: "Bracket table".into(),
                 at_unix: 1_794_240_000.25,
             }),
+            verified: None,
             keeper: None,
         };
         let e = t.arm_gate().expect_err("a restored table armed");
@@ -1434,6 +1611,94 @@ mod tests {
             "{:?}",
             r.errors
         );
+    }
+
+    #[test]
+    fn an_iepe_row_on_a_module_without_sensor_current_is_refused() {
+        let mut scan = rig(false);
+        let sel = Selection::Ni {
+            devices: vec!["cDAQ2Mod1".into(), "cDAQ2Mod2".into()],
+        };
+        let mut t = Table::new().table;
+        bound(&mut t, 1, "cDAQ2Mod1", "ai0");
+        bound(&mut t, 2, "cDAQ2Mod2", "ao0");
+        let row = t.channels.iter_mut().find(|c| c.index == 1).unwrap();
+        row.interface = Interface::Iepe;
+
+        // Nobody has said, or the module has it: nothing to refuse.
+        for says in [None, Some(true)] {
+            scan[1].capabilities.iepe = says;
+            let r = validate(&t, &ni_ctx(&sel, &scan));
+            assert!(r.errors.is_empty(), "{says:?}: {:?}", r.errors);
+        }
+
+        scan[1].capabilities.iepe = Some(false);
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert_eq!(reasons(&r.errors), ["iepe_not_available"]);
+        assert_eq!(r.errors[0].at, At::Channel(Some(1)));
+
+        let row = t.channels.iter_mut().find(|c| c.index == 1).unwrap();
+        row.interface = Interface::SingleEnded;
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn a_drive_row_the_module_cannot_play_is_refused() {
+        let mut scan = rig(false);
+        let sel = Selection::Ni {
+            devices: vec!["cDAQ2Mod1".into(), "cDAQ2Mod2".into()],
+        };
+        let mut t = Table::new().table;
+        bound(&mut t, 1, "cDAQ2Mod1", "ai0");
+        bound(&mut t, 2, "cDAQ2Mod2", "ao0");
+        let row = t.channels.iter_mut().find(|c| c.index == 2).unwrap();
+        row.range_max = 10.0;
+        row.sensitivity_mv_per_eu = 1000.0;
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(r.errors.is_empty(), "not read, not checked: {:?}", r.errors);
+
+        scan[2].capabilities.output_ranges_v = vec![1.0, 4.0];
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert_eq!(reasons(&r.errors), ["range_over_output"]);
+        assert!(
+            r.errors[0]
+                .message
+                .contains("plays at most +/-4 V. Set the Range to 4 or less."),
+            "{}",
+            r.errors[0].message
+        );
+
+        scan[2].capabilities.output_ranges_v = vec![10.0];
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn a_ceiling_the_output_cannot_reach_is_a_warning_with_one_that_fits() {
+        let mut scan = rig(false);
+        let sel = Selection::Ni {
+            devices: vec!["cDAQ2Mod1".into(), "cDAQ2Mod2".into()],
+        };
+        let mut t = Table::new().table;
+        bound(&mut t, 1, "cDAQ2Mod1", "ai0");
+        bound(&mut t, 2, "cDAQ2Mod2", "ao0");
+        let over = |scan: &[DiscoveredDevice], sel: &Selection, c: Ceiling| {
+            ceiling_over_output(&t, &ni_ctx(sel, scan), "f", c).map(|i| i.message)
+        };
+        assert_eq!(over(&scan, &sel, Ceiling::Peak(50.0)), None, "not read");
+
+        scan[2].capabilities.output_ranges_v = vec![10.0];
+        assert_eq!(over(&scan, &sel, Ceiling::Peak(10.0)), None);
+        let m = over(&scan, &sel, Ceiling::Peak(12.0)).unwrap();
+        assert!(m.contains("set the ceiling to 10 V peak or less"), "{m}");
+        // Random's 10 V RMS is what its setups used to begin at.
+        assert_eq!(over(&scan, &sel, Ceiling::RandomRms(3.0)), None);
+        let m = over(&scan, &sel, Ceiling::RandomRms(10.0)).unwrap();
+        assert!(m.contains("Above about 3.33 V RMS the output clips"), "{m}");
+
+        // The simulator has no output to run out of.
+        assert_eq!(over(&scan, &Selection::Sim, Ceiling::Peak(50.0)), None);
     }
 
     #[test]

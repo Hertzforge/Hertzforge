@@ -344,6 +344,8 @@
     "target.scale.value"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "control.law_budget",
     "control.law_misses",
     "control.max_gain_rise_db",

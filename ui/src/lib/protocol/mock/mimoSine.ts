@@ -18,6 +18,7 @@
  *   for the sweep to slow there (granted only with the request switch on).
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, LogKind, RefusalReason, RunRecordRef, Series, SimulatorChoice, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
@@ -393,6 +394,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 			phase_specified: r.config.phase_specified ?? true,
 			mode: r.config.schedule?.mode ?? 'auto',
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			level_db: r.levelDb,
 			rung: driving ? r.rung : null,
 			frequency_hz: driving ? round(freqOf(r), 2) : null,

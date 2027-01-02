@@ -72,7 +72,8 @@ REASONS: dict[str, tuple[str, str]] = {
         'Report the problems to the person. Change the file only if the person asks.'),
     'hold_change': (
         'You tried to go on from a hold with changed terms.',
-        'Go on only with the terms as they stand, or stop the run and ask the person.'),
+        ('Go on only with the terms as they stand, or stop the run, or propose the change with '
+        '`seat.request` (kind `act`) for the person to approve.')),
     'level_too_low': (
         'The method needs a higher seat level than you hold; `detail.needs` names it.',
         ('Do not reach the same end by another method. Tell the person the level the task '
@@ -118,6 +119,9 @@ REASONS: dict[str, tuple[str, str]] = {
     'not_participant': (
         'You took no part in that run, so you may not note it.',
         'Do not note it. Tell the person what you wanted to record.'),
+    'not_proposable': (
+        'That call is not one an agent may propose; `detail.proposable` lists those that are.',
+        'Do not send it another way. Tell the person in words what is needed and wait.'),
     'not_running': (
         'No series is under way, so there is nothing to stop.',
         'Read `sequence.status` or `series.status`. Nothing more is needed.'),
@@ -144,7 +148,8 @@ REASONS: dict[str, tuple[str, str]] = {
         'Do not start. Write a note and wait for a person.'),
     'person_only': (
         'The method, or this form of it, is a person\'s alone.',
-        'Never call it. If it is needed, ask the person to do it.'),
+        ('Never call it. When the message says it may be proposed, send it in `seat.request` (kind '
+        '`act`) and wait. Otherwise tell the person in words what is needed.')),
     'proposal_limit': (
         'Agents have made as many proposals at this stop as it takes.',
         'Propose nothing more at this stop. A person decides.'),
@@ -152,8 +157,10 @@ REASONS: dict[str, tuple[str, str]] = {
         ('The call would change a limit or a protection (an abort limit, a drive ceiling, '
         'clipping, a monitor, a review hold, a protected channel-table column); '
         '`detail.fields` names each one.'),
-        ('Never change a limit. Send the setup with those fields as they were, or stop and ask '
-        'the person. Never split the change or send it another way.')),
+        ('Never change one yourself, and never split the change to get past this. When the test '
+        'needs it, put the whole setup (`config`) or channel table (`table`) in `seat.request` and '
+        'say in `note` what changes and why: a person verifies it, and you may then configure '
+        'exactly that setup; a table is applied for you. Else send those fields as they were.')),
     'reason_too_long': (
         'The reason is longer than the record keeps.',
         'Say it shorter, with what you saw and why it bears on the release.'),

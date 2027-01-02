@@ -1483,6 +1483,83 @@ describe('a run that ends', () => {
 		await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
 	});
 
+	describe('that an agent starts', () => {
+		/** `w` handed the station to an agent, or only sees that another window did. */
+		const agentHas = (w: ReturnType<typeof window_>, fromHere: boolean) => {
+			w.set.controls = false;
+			w.app.acquire.agent.holder = { kind: 'agent', name: 'Bench Agent', present: true, level: 3, handedLevel: 3, scope: 'until_taken_back', handedBy: 'R. Person', stopOn: [], suspended: null };
+			Object.defineProperty(w.app.acquire, 'handedToAgent', { configurable: true, get: () => fromHere });
+		};
+
+		it('goes into the project of the window that handed the station over, and says who ran it', async () => {
+			const w = window_();
+			await w.open();
+			agentHas(w, true);
+			w.live();
+			expect(w.tests.waiting).toMatchObject([{ folder: FOLDER, page: 'one', agent: 'Bench Agent', state: 'live' }]);
+			await w.end();
+			await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
+			expect(w.tests.runLine(w.runs.random)!.text).toMatch(/^An agent \(Bench Agent\) ran it\. Added to .*Bracket Qual/);
+		});
+
+		it('is still that window\'s where the seat comes back to the person before it ends', async () => {
+			const w = window_();
+			await w.open();
+			agentHas(w, true);
+			w.live();
+			w.app.acquire.agent.holder = null;
+			Object.defineProperty(w.app.acquire, 'handedToAgent', { configurable: true, get: () => false });
+			w.set.controls = true;
+			w.live();
+			await w.end();
+			await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
+		});
+
+		it('waits in the list where no window here handed it over, and goes in by a person\'s word', async () => {
+			const w = window_();
+			await w.open();
+			agentHas(w, false);
+			w.live();
+			await w.end();
+			await w.tick();
+			expect([w.count('project.add_run'), w.tests.held.length]).toEqual([0, 1]);
+			const line = w.tests.runLine(w.runs.random)!;
+			expect(line.text).toMatch(/^An agent \(Bench Agent\) started it, and no window here/);
+			expect(line.again!.label).toBe('Add to This Project');
+			line.again!.act();
+			await vi.waitFor(() => expect([w.count('project.add_run'), w.tests.waiting]).toEqual([1, []]));
+		});
+
+		it('waits for a person where it ran while no project was open, and not for the next one opened', async () => {
+			const w = window_();
+			const landing = vi.spyOn(w.app.landing, 'page', 'get').mockReturnValue('landing');
+			agentHas(w, true);
+			w.live();
+			await w.end();
+			landing.mockReturnValue(null);
+			await w.open();
+			await w.tick();
+			expect([w.count('project.add_run'), w.tests.held.length]).toEqual([0, 1]);
+		});
+
+		it('is added once, by the window that handed it over, whichever of two noted it first', async () => {
+			for (const watcherFirst of [true, false]) {
+				const storage = shelf();
+				const [giver, watcher] = [window_({ storage, page: 'one' }), window_({ storage, page: 'two' })];
+				await giver.open();
+				await watcher.open(DECK);
+				agentHas(giver, true);
+				agentHas(watcher, false);
+				for (const w of watcherFirst ? [watcher, giver] : [giver, watcher]) w.live();
+				expect(giver.tests.waiting).toMatchObject([{ folder: FOLDER, page: 'one', agent: 'Bench Agent' }]);
+				for (const w of watcherFirst ? [watcher, giver] : [giver, watcher]) await w.end();
+				await watcher.tick();
+				await giver.tick();
+				await vi.waitFor(() => expect([giver.count('project.add_run'), watcher.count('project.add_run'), giver.tests.waiting]).toEqual([1, 0, []]));
+			}
+		});
+	});
+
 	it('is not over because another window has not heard of it yet', async () => {
 		const storage = shelf();
 		const first = window_({ storage, page: 'one' });

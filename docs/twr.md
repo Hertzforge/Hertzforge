@@ -266,6 +266,14 @@ are the correction share, the growth limit, and a backoff for the first drive.
   over a cap, or predicted to answer over the envelope's abort band is unusable, as is a late answer:
   the drive in force plays again.
 
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers the response's envelope during and after a play. A
+level still has to meet its gate.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
+
 ## Limits
 
 - **Drive ceiling**, in volts peak at the amplifier's input, at most 10 V. There is no default; give

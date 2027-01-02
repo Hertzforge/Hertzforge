@@ -161,7 +161,16 @@
     16384.0,
     25600.0,
     51200.0
-   ]
+   ],
+   "capabilities": {
+    "max_input_v": null,
+    "max_output_v": null,
+    "iepe": null,
+    "sample_rate_hz": {
+     "min": null,
+     "max": null
+    }
+   }
   }
  }
 }

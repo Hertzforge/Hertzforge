@@ -7,7 +7,7 @@
 	import type { AgentSeatState, SeatRequest } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';
 	import SeatChip from './SeatChip.svelte';
-	import { runsWords, type SeatHolder } from './feed.svelte';
+	import { asksWords, type SeatHolder } from './feed.svelte';
 	import type { ChecklistItem } from './technician';
 
 	interface Props {
@@ -65,7 +65,7 @@
 		{#if requests.length}
 			<ul class="asks" aria-label="Requests waiting at the operator's screen" data-agent="tech-requests">
 				{#each requests as r (r.id)}
-					<li>{r.agent} asks to start {runsWords(r)}. The operator answers it.</li>
+					<li>{r.agent} {asksWords(r)}. The operator answers it.</li>
 				{/each}
 			</ul>
 		{/if}

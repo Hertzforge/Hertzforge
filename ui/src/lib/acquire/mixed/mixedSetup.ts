@@ -13,6 +13,7 @@
  * it as their editors do, so their editors serve it.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { BandDb, ChannelRow, CompositeMode, LadderMode, LimitProfile, ReportItem } from '$lib/protocol/types';
 import type { LawEntry } from '$lib/protocol/mimo';
 import type {
@@ -30,6 +31,7 @@ import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultControl, defaultRecord, followTitle, newBreakpoint, shakerRecord, type BreakpointDraft, type ControlDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { newRow, profileDraftOf, profileOf, type SineProfileDraft } from '../sine/sineSetup';
 import { defaultLevelRows } from '../defaultLevels.svelte';
+import { offAt, offToWire } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -225,13 +227,13 @@ export function defaultMixedSetup(): MixedDraft {
 		tones: [newTone('t1', 1, 120)],
 		bands: [],
 		exclusion_hz: 2,
-		acquisition: { fs_hz: 8192, n_pts: 16384, n_avg: 4, tick_ms: 10 },
+		acquisition: { fs_hz: startRate(8192), n_pts: 16384, n_avg: 4, tick_ms: 10 },
 		schedule: {
 			mode: 'auto',
 			levels: defaultLevelRows(30),
 			full_level_s: 300
 		},
-		control: { ...defaultControl(), part_ramp_s: 3, floor_settle_s: 30, trust_coherence: 0.5, trust_h_floor_frac: 0.05, tracking_hz: 0.5 },
+		control: { ...defaultControl(), drive_ceiling_vrms: 10, part_ramp_s: 3, floor_settle_s: 30, trust_coherence: 0.5, trust_h_floor_frac: 0.05, tracking_hz: 0.5 },
 		lawFloor: { id: DEFAULT_FLOOR_LAW, params: {} },
 		lawTones: { id: DEFAULT_TONE_LAW, params: {} },
 		guards: {
@@ -444,7 +446,8 @@ export function toMixedConfig(d: MixedDraft, laws: { floor: LawEntry | null; ton
 		schedule: {
 			mode: d.schedule.mode,
 			levels: d.schedule.levels.map((l, i) => (i === last ? { db: l.db } : { db: l.db, dwell_s: l.dwell_s })),
-			full_level_s: d.schedule.full_level_s
+			full_level_s: d.schedule.full_level_s,
+			...offToWire(d.schedule.levels.map((l) => l.db), d.schedule.levels)
 		},
 		control: {
 			composite: c.composite,
@@ -560,7 +563,7 @@ function mixedDraftOf(c: MixedConfig): MixedDraft {
 		}),
 		exclusion_hz: c.exclusion_hz ?? 2,
 		acquisition: { fs_hz: c.acquisition.fs_hz, n_pts: c.acquisition.n_pts, n_avg: c.acquisition.n_avg, tick_ms: c.acquisition.tick_ms ?? 10 },
-		schedule: { mode: c.schedule.mode, levels: c.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0 })), full_level_s: c.schedule.full_level_s },
+		schedule: { mode: c.schedule.mode, levels: c.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0, ...offAt(c.schedule, l.db) })), full_level_s: c.schedule.full_level_s },
 		control: {
 			...base.control,
 			composite: (ctl.composite ?? 'weighted_avg') as CompositeMode,

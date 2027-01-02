@@ -83,6 +83,8 @@ pub struct MsView {
     pub scaled_aborts: bool,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub pulses: Counts,
@@ -137,7 +139,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
             "last_pulse": null, "law": null, "end": null,
         });
     };
-    let mut out = json!({
+    let mut out = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -177,7 +179,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
             "misses": v.misses,
         },
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
-    });
+    }));
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert(
             "record".into(),

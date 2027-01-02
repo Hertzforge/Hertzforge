@@ -168,7 +168,9 @@ fn limits_json(cfg: &WireSine, table: &ChannelTable) -> (Value, Value) {
         .iter()
         .map(|l| {
             json!({"channel": l.channel, "unit": unit_of(table, l.channel),
-                   "shared_name": l.shared_name, "profile": profile_json(&l.profile)})
+                   "shared_name": l.shared_name,
+                   "stated_at": "full level; it moves with the test level",
+                   "profile": profile_json(&l.profile)})
         })
         .collect();
     let channels: Vec<Value> = table
@@ -225,14 +227,14 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
         "resolved": {
             "profile": profile_json(&cfg.profile),
             "test": test_json(&cfg.test),
-            "schedule": {"mode": mode_name(cfg.mode),
+            "schedule": cfg.levels_off.described(json!({"mode": mode_name(cfg.mode),
                          "levels_db": cfg.levels_db.iter().map(|l| num(*l)).collect::<Vec<_>>(),
                          "start_db": num(cfg.start_level()),
                          "per_level": rung_json(cfg.per_level),
                          "full_level": rung_json(cfg.full_level),
                          "holds": (0..cfg.levels_db.len()).map(|i| rung_json(cfg.hold_at(i)))
                              .collect::<Vec<_>>(),
-                         "total_sweeps": cfg.total_sweeps()},
+                         "total_sweeps": cfg.total_sweeps()})),
             "tolerances": {"alarm_db": pair(cfg.profile.global_alarm_db),
                            "abort_db": pair(cfg.profile.global_abort_db)},
             "limits": limits,

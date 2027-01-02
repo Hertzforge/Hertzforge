@@ -475,6 +475,8 @@
     "specification.clause"
    ],
    "never": [
+    "ladder.aborts_off_db",
+    "ladder.alarms_off_db",
     "channels.*.ceiling_vpk",
     "channels.*.gate_pct",
     "channels.*.limit.peak",

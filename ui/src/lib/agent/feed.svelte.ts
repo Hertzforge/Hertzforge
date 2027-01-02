@@ -21,6 +21,7 @@ import type {
 } from '$lib/protocol/types';
 import { toRefusal, type Refusal } from '$lib/acquire/words';
 import { SEAT_OFF, agentSeatOf } from './seat';
+import { agentsShown } from './shown.svelte';
 
 /** The seat levels by number, as the screens name them. */
 export const LEVEL_NAMES = ['Observe', 'Plan', 'Prepare', 'Run with confirmation'] as const;
@@ -131,6 +132,75 @@ export function runsWords(r: Pick<SeatRequest, 'kind' | 'runs'>): string {
 	return `a series of ${r.runs.length} run${r.runs.length === 1 ? '' : 's'} (${r.runs.map((x) => moduleTitle(x.module)).join(', ')})`;
 }
 
+/** What each act an agent may propose does, in words. */
+const ACT_WORDS: Record<string, string> = {
+	'laws.import': 'import a control law',
+	'station.select': 'select the station',
+	'mimo_random.override': 'go on past a failed check at the review',
+	'mimo_mixed.override': 'go on past a failed check at the review',
+	'mimo_random.exclude': 'leave controls out at the review',
+	'mimo_random.iterate_prediction': 'predict again with another control law',
+	'mimo_twr.resolve_hold': 'answer the hold',
+	'mimo_shock.proceed': 'go on past the warnings at the review',
+	'mimo_sine.proceed': 'go on past the warnings at the review',
+	'random.model.acknowledge': 'go on with a stored model whose check changed',
+	'mimo_random.model.acknowledge': 'go on with a stored model whose check changed',
+	'mixed.model.acknowledge': 'go on with a stored model whose check changed',
+	'twr.model.acknowledge': 'go on with a stored model whose check changed',
+	'model_finder.set_ceiling': 'set the ceiling Model Finder climbs to',
+	'model_finder.set_protection': 'switch one of Model Finder\'s protections',
+	'series.build': 'build a test series',
+	'series.load': 'load a test series'
+};
+export function actWords(method: string): string {
+	return ACT_WORDS[method] ?? method;
+}
+
+/** Every setting of a proposed act by its path, so nothing it would do is left unsaid. */
+export function actRows(params: Record<string, unknown>): { field: string; value: string }[] {
+	const rows: { field: string; value: string }[] = [];
+	const walk = (v: unknown, at: string): void => {
+		const list = Array.isArray(v) ? v.map((x, i) => [String(i + 1), x] as const) : isObj(v) ? Object.entries(v) : null;
+		if (!list || !list.length || (Array.isArray(v) && v.every((x) => !isObj(x) && !Array.isArray(x)))) {
+			rows.push({ field: at, value: valueWords(v) });
+			return;
+		}
+		for (const [k, x] of list) walk(x, at ? `${at}, ${k.replaceAll('_', ' ')}` : fieldWords(k));
+	};
+	for (const [k, v] of Object.entries(params)) walk(v, fieldWords(k));
+	return rows;
+}
+
+/** What a request asks a person for, after the agent's name. */
+export function asksWords(r: Pick<SeatRequest, 'kind' | 'runs' | 'table' | 'act'>): string {
+	if (r.kind === 'act') return `asks you to ${actWords(r.act?.method ?? '')}`;
+	if (r.kind === 'table') return 'asks you to verify a channel table';
+	return `asks to start ${runsWords(r)}${r.table ? ' on a new channel table' : ''}`;
+}
+
+/** A table row's member by its column's name, and a value as the screen shows it. */
+const FIELD_WORDS: Record<string, string> = {
+	enabled: 'In use', interface: 'Input type', units: 'Units', sensitivity_mv_per_eu: 'Sensitivity (mV per unit)',
+	range_max: 'Range', polarity: 'Polarity', role: 'Use', control_group: 'Control group', abort: 'Abort limits',
+	physical: 'Input', description: 'Description', node: 'Node', direction: 'Direction'
+};
+export function fieldWords(field: string): string {
+	return FIELD_WORDS[field] ?? field.charAt(0).toUpperCase() + field.slice(1).replaceAll('_', ' ');
+}
+const ABORT_UNITS: Record<string, [string, string]> = {
+	accel_g: ['acceleration', 'g'], velocity_ips: ['velocity', 'in/s'], displacement_mil: ['displacement', 'mil']
+};
+export function valueWords(v: unknown): string {
+	if (v === null || v === undefined || v === '') return 'none';
+	if (typeof v === 'boolean') return v ? 'yes' : 'no';
+	if (Array.isArray(v)) return v.length ? v.map(valueWords).join(', ') : 'none';
+	if (typeof v === 'object') {
+		const parts = Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== null && x !== undefined);
+		return parts.length ? parts.map(([k, x]) => (ABORT_UNITS[k] ? `${ABORT_UNITS[k][0]} ${valueWords(x)} ${ABORT_UNITS[k][1]}` : `${k.replaceAll('_', ' ')} ${valueWords(x)}`)).join(', ') : 'none';
+	}
+	return String(v);
+}
+
 /** A module by the name its screen goes by ("MIMO Random" for `mimo_random`). */
 export function moduleTitle(module: string): string {
 	return TEST_TYPES.find((t) => t.id === module)?.title ?? module;
@@ -153,7 +223,7 @@ export function activityOf(topic: string, d: Record<string, unknown>): Omit<Acti
 		case 'seat.request': {
 			const r = d.request as SeatRequest | undefined;
 			if (!r || !Array.isArray(r.runs)) return null;
-			return { kind: 'request', by, text: `Asks to start ${runsWords(r)}${r.note ? `: ${r.note}` : '.'}` };
+			return { kind: 'request', by, text: `${asksWords(r).replace(/^a/, 'A')}${r.note ? `: ${r.note}` : '.'}` };
 		}
 		case 'seat.approved':
 			return { kind: 'approved', by, text: `Request ${str(d.id) ?? ''} approved.` };
@@ -204,6 +274,18 @@ export function settingOf(d: Record<string, unknown>): SeatSettingNote | null {
 export interface AgentClient {
 	name: string;
 	ceiling: number | null;
+	/** Whether it is connected to the station now. Only a connected client can be handed the seat. */
+	connected: boolean;
+}
+
+/** The clients of a `seat.clients` answer, the connected ones first; null when it lists none this screen can read. */
+export function clientsOf(answer: unknown): AgentClient[] | null {
+	const list = (answer as { clients?: unknown } | null)?.clients;
+	if (!Array.isArray(list)) return null;
+	return list
+		.filter((c): c is Record<string, unknown> => typeof c?.name === 'string' && c.name !== '')
+		.map((c) => ({ name: c.name as string, ceiling: typeof c.ceiling === 'number' ? c.ceiling : null, connected: c.connected === true }))
+		.sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name));
 }
 
 /** The levels a hand-off may offer: 0 up to the site's ceiling and the client's own, whichever is lower. */
@@ -300,16 +382,28 @@ function validationLines(v: unknown): CheckLine[] {
  * picks them) or, for a setup the request carries, `protected_changes`. Anything the screen
  * cannot read is shown as a warning with its raw value; nothing is dropped.
  */
+const unset = (v: unknown): string => (v === null || v === undefined ? 'not set' : valueWords(v));
 export function checkLines(checks: unknown): CheckLine[] {
 	if (checks === null || checks === undefined) return [];
 	if (!isObj(checks)) return [{ tone: 'warn', text: `Checks the screen cannot read: ${raw(checks)}` }];
 	const out: CheckLine[] = [];
 	for (const [k, v] of Object.entries(checks)) {
-		if (k === 'protected_changes') {
+		if (k === 'protected_values') {
+			const list = listOf(v);
+			if (list && list.every((x) => isObj(x) && typeof x.field === 'string')) {
+				for (const x of list as { field: string; before?: unknown; after?: unknown }[])
+					out.push({ tone: 'warn', text: `Changes ${x.field}: ${unset(x.before)} to ${unset(x.after)}.` });
+			} else out.push({ tone: 'warn', text: `Protected changes the screen cannot read: ${raw(v)}` });
+		} else if (k === 'protected_changes') {
+			if ('protected_values' in checks) continue;
 			const list = listOf(v);
 			if (list && list.every((x) => typeof x === 'string')) {
 				if (list.length) out.push({ tone: 'warn', text: `Changes protected settings: ${list.join(', ')}.` });
 			} else out.push({ tone: 'warn', text: `Protected changes the screen cannot read: ${raw(v)}` });
+		} else if (k === 'errors') {
+			const list = listOf(v);
+			if (!list) out.push({ tone: 'warn', text: `Errors the screen cannot read: ${raw(v)}` });
+			else for (const e of list) out.push({ tone: 'warn', text: `This setup would be refused: ${itemLine(e).text}` });
 		} else if (k === 'warnings') {
 			const list = listOf(v);
 			if (!list) out.push({ tone: 'warn', text: `Warnings the screen cannot read: ${raw(v)}` });
@@ -367,10 +461,10 @@ export class AgentSeatFeed {
 	activity = $state.raw<ActivityEntry[]>([]);
 	setting = $state.raw<SeatSettingNote | null>(null);
 	/**
-	 * The agent clients a hand-off may name. The service lists none to a screen yet, so this
-	 * stays empty and the hand-off dialog asks for the name the client was installed under.
+	 * The installed agent clients and which are connected, as last read (`readClients`). Null until
+	 * the service has answered, and with one that cannot: the hand-off dialog then asks for the name.
 	 */
-	clients = $state.raw<AgentClient[]>([]);
+	clients = $state.raw<AgentClient[] | null>(null);
 	busy = $state<string | null>(null);
 	/** Take Back in flight: its own, so no other verb in flight ever holds it up. */
 	takingBack = $state(false);
@@ -381,6 +475,14 @@ export class AgentSeatFeed {
 		this.host = host;
 		this.now = now;
 		for (const topic of SEAT_TOPICS) control.on(topic, (d) => this.onEvent(topic, d));
+	}
+
+	/**
+	 * The seat as the screens show it: off while nothing is asked of a person and agent controls
+	 * are not turned on here (`shown.svelte.ts`), the station's own otherwise.
+	 */
+	get shownSeat(): AgentSeatState {
+		return agentsShown.on || this.holder?.kind === 'agent' || this.pending.length > 0 ? this.seat : SEAT_OFF;
 	}
 
 	/** The requests waiting for a person. */
@@ -456,6 +558,15 @@ export class AgentSeatFeed {
 			return null;
 		} finally {
 			if (exclusive && this.busy === verb) this.busy = null;
+		}
+	}
+
+	/** Read the installed agent clients. A failed read is no refusal of anything the person did. */
+	async readClients(): Promise<void> {
+		try {
+			this.clients = clientsOf(await this.control.request('seat.clients', {}));
+		} catch {
+			this.clients = null;
 		}
 	}
 

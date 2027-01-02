@@ -311,12 +311,12 @@
 					<p class="aq-small">Nothing is driven until each statement is ticked. A person at the station gives this; the service refuses it to an agent.</p>
 					<ul class="ack">
 						{#each waiting.statements as s, i (i)}
-							<li><label><input type="checkbox" data-testid="sensor-ack-{i}" bind:checked={ticked[i]} disabled={!acq.isController} /> {s}</label></li>
+							<li><label><input type="checkbox" data-testid="sensor-ack-{i}" bind:checked={ticked[i]} disabled={!acq.answersBench} /> {s}</label></li>
 						{/each}
 					</ul>
 					<div class="aq-actions">
-						{#if !acq.isController}<span class="aq-small aq-muted" data-testid="sensor-waiting-person">Waiting for a person at the station.</span>{/if}
-						<button class="btn primary sm" data-testid="sensor-acknowledge" disabled={!acq.isController || !acknowledged(waiting.statements, ticked) || sc.busy !== null} onclick={() => sc.acknowledge(waiting.statements)}>Acknowledge</button>
+						{#if !acq.answersBench}<span class="aq-small aq-muted" data-testid="sensor-waiting-person">Waiting for a person at the station.</span>{/if}
+						<button class="btn primary sm" data-testid="sensor-acknowledge" disabled={!acq.answersBench || !acknowledged(waiting.statements, ticked) || sc.busy !== null} onclick={() => sc.acknowledge(waiting.statements)}>Acknowledge</button>
 					</div>
 				{:else if waiting?.kind === 'connection' || waiting?.kind === 'swap' || waiting?.kind === 'remount'}
 					<div class="split">
@@ -324,7 +324,7 @@
 							<p data-testid="sensor-instruction">{waiting.text}</p>
 							<p class="aq-small aq-muted">The drive is at zero and the station closed while you work.</p>
 							<div class="aq-actions">
-								<button class="btn primary sm" data-testid="sensor-confirm" disabled={!acq.isController || sc.busy !== null} onclick={() => sc.confirm(waiting.kind === 'swap' ? 'Swapped' : waiting.kind === 'remount' ? 'Remounted' : 'Connected')}>
+								<button class="btn primary sm" data-testid="sensor-confirm" disabled={!acq.answersBench || sc.busy !== null} onclick={() => sc.confirm(waiting.kind === 'swap' ? 'Swapped' : waiting.kind === 'remount' ? 'Remounted' : 'Connected')}>
 									{waiting.kind === 'swap' ? 'Swapped' : waiting.kind === 'remount' ? 'Remounted' : 'Connected'}
 								</button>
 							</div>
@@ -343,9 +343,9 @@
 					</dl>
 					<p class="aq-small aq-muted">A person accepts or keeps the sensitivity in use; the service refuses this to an agent. Accepting writes the value found into the record as the sensitivity left in use, under your name. The channel table is not changed here.</p>
 					<div class="aq-actions">
-						{#if !acq.isController}<span class="aq-small aq-muted" data-testid="sensor-waiting-person">Waiting for a person at the station.</span>{/if}
-						<button class="btn sm" data-testid="sensor-decline" disabled={!acq.isController || sc.busy !== null} onclick={() => sc.review(false)}>Keep the Sensitivity in Use</button>
-						<button class="btn primary sm" data-testid="sensor-accept" disabled={!acq.isController || sc.busy !== null} onclick={() => sc.review(true)}>Accept</button>
+						{#if !acq.answersBench}<span class="aq-small aq-muted" data-testid="sensor-waiting-person">Waiting for a person at the station.</span>{/if}
+						<button class="btn sm" data-testid="sensor-decline" disabled={!acq.answersBench || sc.busy !== null} onclick={() => sc.review(false)}>Keep the Sensitivity in Use</button>
+						<button class="btn primary sm" data-testid="sensor-accept" disabled={!acq.answersBench || sc.busy !== null} onclick={() => sc.review(true)}>Accept</button>
 					</div>
 				{/if}
 			</section>

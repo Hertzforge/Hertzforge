@@ -81,6 +81,7 @@ pub(crate) fn follow(of: &str, ratio: f64) -> PartSchedule {
 
 pub(crate) fn config(parts: Vec<Part>) -> MixedConfig {
     MixedConfig {
+        level_switches: Default::default(),
         df_hz: 1.0,
         lines: 2048,
         nfft: None,

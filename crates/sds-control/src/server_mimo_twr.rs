@@ -161,8 +161,8 @@ impl Service {
             let inner = self.inner.lock().await;
             w.structure = inner.stations.sim_models().twr_structure.clone();
             (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                inner.table.looked_at(),
+                table::validate(&inner.table.looked_at(), &inner.ctx()),
                 matches!(inner.stations.selected(), Selection::Sim),
             )
         };
@@ -272,6 +272,7 @@ impl Service {
             monitors: w.role_count(ChannelRole::Monitor),
             mode: mode_name(c.ladder.mode),
             levels_db: c.ladder.rungs_db.clone(),
+            levels_off: crate::mimo_twr::config::levels_off(c),
             level_db: None,
             rung: None,
             plays: Plays::default(),

@@ -15,6 +15,7 @@
  * after the run has finished, and a frame from the run before after a new one is configured.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import { actionable } from '$lib/acquire/table';
@@ -183,6 +184,7 @@ export class MixedStore {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadMixedSetup(read(this.localStore, SETUP_KEY));
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultMixedSetup, locked: () => this.locked });
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {
@@ -487,6 +489,8 @@ export class MixedStore {
 			title: s.title,
 			mode: s.mode,
 			levels_db: s.levels_db,
+			alarms_off_db: s.alarms_off_db,
+			aborts_off_db: s.aborts_off_db,
 			// Once the run has ended, the last level in force, never the stop ramp's tail.
 			level_db: levelReadout(s.level_db, null, s.end).level,
 			at_level_s: s.at_level_s,

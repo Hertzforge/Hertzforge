@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_whose_number_never_settles_is_still_offered() {
+    fn a_model_with_a_long_number_is_offered() {
         let data = std::env::temp_dir().join(format!("series-models-{}", std::process::id()));
         let at = data.join("run/model");
         std::fs::create_dir_all(&at).unwrap();

@@ -2815,10 +2815,13 @@ plain words: it never names a protocol method.
 | `hardware_busy` | `refused` | Another program holds the station's hardware | `holder` |
 | `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
-| `stale_revision` | `refused` | `channels.set` or `channels.apply` quoted a revision that is no longer current | `current`, `provided` |
+| `stale_revision` | `refused` | `channels.set`, `channels.apply` or the table of a `seat.request` quoted a revision that is no longer current | `current`, `provided` |
 | `table_invalid` | `bad_request` | The channel table has errors | `errors`, `warnings` |
 | `table_not_applied` | `refused` | An arm, or a start that arms, met a restored table the operator has not applied ("Restored Tables") | `revision`, `restored` |
 | `nothing_to_apply` | `refused` | `channels.apply` on a table that is not restored | |
+| `not_proposable` | `refused` | `seat.request` with `kind` `act` names a call that an agent may not propose | `method`, `proposable` |
+| `file_changed` | `refused` | `seat.approve` of an act whose file is not what it was when the act was proposed | `id`, `path` |
+| `table_unchanged` | `refused` | `seat.request` carries the table the station already has: there is nothing to verify | `revision` |
 | `config_invalid` | `bad_request` | The Random, classical shock, SRS shock, Sine, Mixed Mode, TWR, Explorer or Recorder configuration has errors (for Explorer and the Recorder, also at `explorer.start` or `recorder.start` when the table no longer carries the run) | `errors`, `warnings` |
 | `shaker_record_invalid` | `bad_request` | The feasibility shaker record does not parse | |
 | `setup_invalid` | `bad_request` | The MIMO setup has errors | the whole validation report |
@@ -2919,10 +2922,10 @@ path such as `control.damping`) locates the problem. Item reasons:
 
 | Where | Errors | Warnings |
 |---|---|---|
-| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families`, `range_over_input` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
+| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families`, `range_over_input`, `range_over_output`, `iepe_not_available` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
 | Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative`, `psd_zero` (an anchor of 0 g²/Hz), `band_zero` (an alarm or abort band of `[0, 0]`) | `alarm_wider_than_abort`, `scale_above_spec` (Random and Sine: `profile.scale` raises the profile, at `profile.scale.value`) |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
-| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto` | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`), `level_above_spec` (Random: a level over 0 dB, at `schedule.levels.<i>.db`; the message says what it comes to in g RMS. Sine the same, at `schedule.levels_db[<i>]`, in g peak) |
+| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto`; `not_a_schedule_level` (every test type with a level schedule: a level in `alarms_off_db` or `aborts_off_db` that the schedule does not have) | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`), `level_above_spec` (Random: a level over 0 dB, at `schedule.levels.<i>.db`; the message says what it comes to in g RMS. Sine the same, at `schedule.levels_db[<i>]`, in g peak), `aborts_off_at_full_level` (every test type with a level schedule) |
 | Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more), `max_lines_out_zero` (0 trips at 1 line, as 1 does), `abort_above_ceiling` (a `drive_abort_vrms` above `drive_ceiling_vrms`, which holds the drive under it, never fires) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
@@ -3021,7 +3024,7 @@ the station's administrator, and the client's own.
 | Reason | What |
 |---|---|
 | `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. While the MIMO Random setup has a virtual limit (`channels.virtual_limits` or `channels.reference_limits`), whose weights go to the controls by position, so are the setup's list of control channels (`channels.controls[0].channel`) and, in the table, those channels' `description`, `node` and `direction`. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
-| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), confirming that a run goes above its test spec (`random.arm`, `sine.arm`, `shock.arm` and `srs.arm` with `above_spec_confirmed`), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
+| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, going on with a stored model whose check read changed (`*.model.acknowledge`), Model Finder's ceiling and protections, building or loading a test series, saying that a calibration's connection is made (`calibrate.confirm`, `calibrate.sensor.confirm`), accepting a run past the shaker's ratings (any `*.arm` with an `override_ack`), applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), confirming that a run goes above its test spec (`random.arm`, `sine.arm`, `shock.arm` and `srs.arm` with `above_spec_confirmed`; a person who approves such a run confirms it, "Approvals"), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
 | `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once every symlink along it is followed, a dangling one included (a link to a file not yet written outside the folder is outside). A person's calls are not checked. `detail.param` names the member. |
 | `station_folder` | Naming, to read or to write, what a person did or set at the station, by the same members and resolved the same way: in the data folder, `station`, `recovery`, `recipes`, `report_templates`, `calibration`, `calibration_policy.json`, `sensors`, `channel_table.json`, `laws` and `model_holds`, there or in `simulate`, in any case of letters and with any dots or spaces after the name, or anything inside one; and any file whose name ends `.recovery.hforge`. The analysis service refuses the same names, of the path a request names and again of the file it writes, with the ending it gives one that has none. `detail.param` names the member. |
 | `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
@@ -3117,7 +3120,7 @@ on the setup the person saw.
 
 | Method | Params | Result |
 |---|---|---|
-| `seat.request` | `{"kind":"run","module","config","note"}` or `{"kind":"series","runs":[{"module","config"}],"note"}` (`config` and `note` optional) | the request |
+| `seat.request` | `{"kind":"run","module","config","note"}`, `{"kind":"series","runs":[{"module","config"}],"note"}` (`config` and `note` optional) `{"kind":"table","table":{"revision","channels"},"note"}` or `{"kind":"act","method","params","note"}`; a run or a series may carry a `table` too | the request |
 | `seat.approve` | `{"id"}` | the `seat.approved` event's data |
 | `seat.decline` | `{"id","reason"}` (`reason` optional) | the `seat.declined` event's data |
 | `seat.why` | `{"id","question"}` | the `seat.why` event's data |
@@ -3126,7 +3129,7 @@ on the setup the person saw.
 | `run.outcome` | `{"module"}` | `{"module","state","folder","complete","end"}` |
 
 `seat.request` and `seat.answer` are the agent client's (a person's is refused `agent_only`);
-`seat.request` needs the seat at level 3. The others are a person's, from any person's
+`seat.request` needs the seat at level 3, and at level 2 for a table alone or an act. The others are a person's, from any person's
 connection, holding the seat or observing (an agent's is refused `person_only`). The events and
 the log name the person as the session does (the person who handed the seat off by the name they
 held it under, an observer by their address), never by a name the call carries. A request is
@@ -3135,14 +3138,64 @@ held it under, an observer by their address), never by a name the call carries. 
 `{"by","question","answer"}`. A run request binds the setup the module is configured with now, or
 the `config` it carries; a series binds each run's `config`, in order. `digest` is the SHA-256, in
 hex, of `{"module","setup"}` as canonical JSON (object members sorted by name at every depth);
-`checks` are the run's pre-run checks as its last setup answered them, with `protected_changes`
+`checks` are what the setup's own check says of it when the request is made (its configure's
+`dry_run`, on the `table` the request carries or the one in place): its `warnings` or `validation`,
+and `errors` when it would be refused, so the person is shown them whoever made the setup. A level
+or a scale above the test spec is one of those warnings; a run past the shaker's ratings is found
+only when it is armed. With them come `protected_changes`,
 naming the protected settings the run's setup changes from the run before it in the series (of the
-same module), or from the setup configured now for the first.
+same module), or from the setup configured now for the first. `protected_values` gives each of
+those with its old and new value, `{"field","before","after"}` (null where it is not set). An approved
+run's own setup may be configured by the agent, protected settings and all, the first setup of a
+module at a station included.
+
+**A channel table for a person to verify.** An agent changes no protected member of the channel
+table by `channels.set`. It sends the whole table in a request instead, as `channels.set` takes it
+(`table`: `{"revision","channels"}`), by itself (`kind` `table`, which starts nothing) or with the
+runs that use it. The request then carries `table`: `{"revision","digest","rows","changes",
+"warnings","applied"}`, where `changes` lists each row that differs from the table now,
+`{"channel","description","change","fields"}` (`change` is `changed`, `added` or `removed`; each
+field `{"field","before","after","protected"}`), and `digest` is that of the rows, as a setup's is
+(`{"module":"channels","setup":rows}`). `seat.approve` is the person's verification: the service
+applies that table, exactly as sent, as the next revision, and there is nothing to load or apply by
+hand. The runs asked for with it stay approved on it; every other request was made on the table
+before and is void. With runs, one approval covers the table and the setup the person called ready,
+so Gate 2 is set before it and stands after it; a table alone needs no Gate 2 to be verified, and
+clears it, as any table change does. Refused: `stale_revision` when the table has changed since
+(at the request, and again at the approval), `table_invalid` with its errors, `table_unchanged`
+when it is the table the station has, `run_active` at the approval while a run is live, and
+`bad_params` for a run asked for with a table but without its `config`. `channels.get` and
+`channels.changed` then carry `verified`, `{"by","agent","request","digest","at"}`, until the table
+changes again, and the log of each run an agent starts on it names who sent it and who verified it.
+
+**Above the test spec.** A person who approves a run whose `checks` warn of a level or a scale above
+its test spec (`level_above_spec`, `scale_above_spec`) confirms it: the agent's start is taken as
+armed with `above_spec_confirmed`, and the run's log says that person confirmed it. The agent never
+sends the confirmation itself.
+
+**Proposed acts.** What only a person may do, an agent may propose: `seat.request` with `kind` `act`
+names the `method` and the `params` it would be sent with. It may propose `laws.import`,
+`station.select`, the answers at a review hold (`mimo_random.override`, `mimo_random.exclude`,
+`mimo_random.iterate_prediction` with a `law`, `mimo_mixed.override`, `mimo_twr.resolve_hold`,
+`mimo_shock.proceed` and `mimo_sine.proceed` with an `acknowledge`), `random.model.acknowledge`,
+`mimo_random.model.acknowledge`, `mixed.model.acknowledge`, `twr.model.acknowledge`,
+`model_finder.set_ceiling`, `model_finder.set_protection`, `series.build` and `series.load`; any other
+is refused `not_proposable`. Nothing is sent when it is proposed. The request carries `act`:
+`{"method","params","files","result"}`, `files` being each file the params name with its SHA-256,
+`{"param","path","sha256"}`. `seat.approve` carries it out at once, as that person's own call, while
+the agent keeps the seat: it needs no Gate 2, the checks of the method itself hold, and it has the
+effects it always has (selecting a station voids the other requests). Where the call takes an
+`operator`, it is the person who approved, and the agent may not send one. `seat.approved` then
+carries the answer in `request.act.result`, and the request is gone. An act the method refuses is
+answered with that refusal and stays for another answer; a file that changed since it was proposed is
+`file_changed`. An agent whose stop condition was met may still propose. Signing, starting and
+releasing a series, every word about cables and calibration, and going past the shaker's ratings are
+not proposed: a person does them.
 
 **Gate 2.** `seat.setup_ready` is a person's word that the station is set up for the run: the
 fixture, the cables, the amplifier. `seat.approve` is refused `setup_not_ready` until it is set,
 and `not_pending` for a request already approved; a request that is gone is `no_such_request`.
-Any change of the channel table or the station clears Gate 2.
+Any change of the channel table or the station clears Gate 2, except a table approved with its runs.
 
 **Starts.** An agent's start (`*.arm`, `*.start`) is refused `not_approved` unless an approved
 request has an unused run for that module whose `digest` is the setup configured now. The start
@@ -3714,13 +3767,17 @@ by name instead.
 {"kind":"ni","title":"NI-DAQmx","available":true,"unavailable":null,"scanned_unix":1793577600,
  "devices":[{"id":"cDAQ1Mod1","product":"NI 9234","serial":"01A2B3C4","simulated":false,
              "parent":"cDAQ1","slot":1,"timing_family":"cDAQ1",
-             "inputs":[{"id":"ai0","label":"ai0"}],"outputs":[]}]}
+             "inputs":[{"id":"ai0","label":"ai0"}],"outputs":[],
+             "capabilities":{"input_ranges_v":[5],"output_ranges_v":null,"iepe":true,
+                             "sample_rate_hz":{"min":1652,"max":51200}}}]}
 {"kind":"dt9837","title":"DT9837A","experimental":false,"available":true,"unavailable":null,
  "scanned_unix":1793577600,
  "devices":[{"id":"DT9837A-1","product":"DT9837A","serial":"1D2E3F4A","simulated":false,
              "parent":null,"slot":null,"timing_family":null,
              "inputs":[{"id":"DT9837A-1/ai0","label":"ai0"}, ...],
-             "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":false}]}
+             "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":false,
+             "capabilities":{"input_ranges_v":[1,10],"output_ranges_v":[10],"iepe":true,
+                             "sample_rate_hz":{"min":195.3125,"max":52734}}}]}
 {"kind":"lanxi","title":"LAN-XI","experimental":true,"available":true,"unavailable":null,
  "scanned_unix":1793577600,"addresses":["192.168.1.20","192.168.1.21"],
  "devices":[{"id":"192.168.1.20","product":"3050-B-040","serial":"100123","simulated":false,
@@ -3738,7 +3795,8 @@ by name instead.
   `dt9837_driver_unavailable`, `no_dt9837_devices` or `scan_failed`.
 - On a DT9837A a run that drives, open or closed loop, arms on macOS and Windows at 10 to
   51.2 kHz, where its emergency stop has been timed and its output and inputs have been shown to
-  share one clock; elsewhere the drive is refused `arm_refused` when it arms. `experimental` is
+  share one clock; elsewhere the drive is refused `arm_refused` when it arms. A run that drives at a
+  lower rate runs the module at a whole multiple of it, inside that span. `experimental` is
   false on it. The emulator (`simulated: true`) is listed only when the service runs with
   `HERTZFORGE_DT9837_EMULATOR=1`. A device's channels are its four inputs and its output, bound
   in the channel table as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
@@ -3778,10 +3836,15 @@ by name instead.
 - `timing_family` groups the devices that can share one sample clock: every module in one
   chassis is one family (named by the chassis), and a standalone device is its own family. All
   of a run's channels must be in one family.
-- The scan does not read a module's sample-rate ladder, IEPE capability or output range, so none
-  is reported. The rate the hardware actually runs at is reported when the run arms. A known
-  limit: a client cannot tell from the scan whether a module supports IEPE; a row set to `iepe`
-  on a module without it is refused by the driver when the run arms (`arm_refused`).
+- `capabilities`, on every device, is what its hardware can do: `input_ranges_v` and
+  `output_ranges_v`, each `v` of a +/-`v` range, ascending; `iepe`, whether its inputs supply sensor
+  current; and `sample_rate_hz`, the span all of its channels run at. An NI module's are read from its
+  driver in the scan, a DT9837A's are the product's, and a LAN-XI module states its input ranges and
+  rates. A fact nobody has said is null, never a no: the arm finds out, and refuses the run if need be.
+- The channel table and a test's drive ceiling are checked against them as they are set, before
+  anything arms: `range_over_input`, `range_over_output`, `iepe_not_available` and
+  `ceiling_over_output`.
+- The rate the hardware actually runs at is reported when the run arms.
 
 `selected`:
 
@@ -3791,6 +3854,12 @@ by name instead.
  "sample_rates_hz":[2048,2560,3200,4266.666666666667,5120,6400,8533.333333333334,10240,12800,
                     17066.666666666668,25600,51200]}
 ```
+
+`selected.capabilities` is what the selected devices can do together:
+`{"max_input_v","max_output_v","iepe","sample_rate_hz":{"min","max"}}`. Every selected input measures
+up to `max_input_v` and every output plays up to `max_output_v`, peak volts; `iepe` is true when every
+input supplies sensor current; the rates are those all of them run at. Each is null where one of the
+devices does not say, and all are null on the simulator, which has no limits of its own.
 
 `sample_rates_hz` (optional) lists the rates to offer when a setup's sample rate is chosen, ascending,
 in Hz: the usual ones on the simulator, a DT9837A and most NI modules; what the module divides its clock
@@ -3907,7 +3976,7 @@ One table, held by the control service, used by every run.
 
 | Method | Params | Result |
 |---|---|---|
-| `channels.get` | `{}` | `{"revision","channels":[row...],"report","restored","kept_problem"}` (the last two only when they hold something) |
+| `channels.get` | `{}` | `{"revision","channels":[row...],"report","restored","verified","kept_problem"}` (the last three only when they hold something) |
 | `channels.set` | `{"revision","channels":[row...],"dry_run","source"}` (`dry_run` and `source` optional) | `{"revision","report"}` |
 | `channels.apply` | `{"revision"}` | `{"revision","applied","report"}` |
 
@@ -4004,8 +4073,10 @@ station, every enabled row must be bound to a channel of the selected devices in
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
 all in one timing family. A DT9837A or LAN-XI station is held to the same rules but the last: the
 one is a single device, and the modules of the other keep time by PTP, which the arm checks. An enabled input row whose Range x Sensitivity asks for more volts than
-its device measures is refused `range_over_input`, naming the largest Range that fits; the check
-runs only for a device whose input ranges the scan read, and the arm checks the same limit again
+its device measures is refused `range_over_input`, and a drive row that asks for more than its output
+plays `range_over_output`, each naming the largest Range that fits; a row set to `iepe` on a device
+that supplies no sensor current is refused `iepe_not_available`. Each check runs only where the
+device's `capabilities` hold the fact, and the arm checks the same limits again
 when it opens the devices. Selecting another station checks the table again: `channels.get`
 reports the errors until the table is fixed, and `random.configure` is refused `table_invalid`.
 
@@ -4115,8 +4186,9 @@ line would be outside it on every loop).
 `by` says what `value` is: `g_rms` a multiplier on the g RMS (2 is +6 dB), `psd` a multiplier on
 the PSD (2 is +3 dB), `db` the change itself. It runs from 0.001 to 4 on `g_rms` and the same in
 the others. `breakpoints` stay as sent, so the original is kept with the setup and with the run;
-the run's reference, its bands, `derived` and the `views` are of the scaled profile. Response
-limits, the drive limits and every channel's abort are not scaled.
+the run's reference, its bands, `derived` and the `views` are of the scaled profile. The
+ceilings of `limits` are scaled with it, their `rows` kept as sent; the drive limits and every
+channel's abort are not scaled.
 
 **Acquisition.** `fs_hz` is the rate requested of the station; hardware may run at a nearby
 rate, and the run reports the rate it actually ran at. `n_pts` is the FFT length (a power of
@@ -4137,6 +4209,28 @@ ends `completed`; `full_level_s` is then above 0 (0 is refused `out_of_range`: t
 as it arrived at full level). In `manual`, the run starts at the first level and moves only on
 `random.level`, between the first and last levels, until stopped; `full_level_s` applies if the
 ladder is handed back to `auto`, and 0 is a warning, `no_time_at_full_level`.
+
+**Alarms and Aborts by Level.** Two optional lists in a schedule switch off the alarms or the aborts
+on the control at the levels they name: `alarms_off_db` and `aborts_off_db`, each of levels of the
+same schedule (`"aborts_off_db": [-12, -9]`). Absent, null or empty, every level has both. They mean
+the same in every test type with a level schedule: in `schedule`, and in MIMO TWR in `ladder`. MIMO
+Shock has `aborts_off_db` alone, which switches off the abort lines scaled to the level; its absolute
+lines stay on.
+
+What they switch off is the judgement of the control against the bands around its target: Random's
+and Mixed Mode's envelopes, tones and narrowbands, Sine's amplitude, a shock pulse's tolerance and
+overshoot, an SRS's bands, and a time waveform's envelope. Everything else acts at every level: the
+drive ceiling and the drive abort, each channel's own abort, the limit channels, overload, and the
+aborts that find a lost control signal or a law that does not answer. The control error is measured
+and recorded as before, and a shock pulse or a waveform play outside its tolerance still does not
+pass.
+
+Between two levels, as on a ramp or after an operator's step, a run judges what the upper of the two
+does, so the bands are on before a level that has them is reached. Under the lowest level it judges
+what the lowest does, and over the highest it judges both. A level named in a list that the schedule
+does not have is an error, `not_a_schedule_level`. Aborts off at the highest level is a warning,
+`aborts_off_at_full_level`. A run's state and its record carry each list that is not empty. An agent
+may not set or change either list (Agents).
 
 **Control.** Every field is optional:
 
@@ -4201,7 +4295,8 @@ from the first identification drive, exactly as in the control loop; a `drive_ab
 under `start_vrms` is a configure warning.
 
 **Limits.** `[{"channel","kind","rows":[{"freq_hz","ceiling"}...]}]`, `kind` `response` or
-`force`, `ceiling` a PSD in the channel's unit squared per Hz. `channel` is an enabled input that
+`force`, `ceiling` a PSD in the channel's unit squared per Hz at full level, which moves with the
+test level as the profile does. `channel` is an enabled input that
 is not a control row (`limit_on_control_channel` otherwise). The controller lowers the drive
 where the channel would pass its ceiling, through that channel's own transfer function from the
 drive as the system identification measured it, so the limited channel is held at its ceiling;
@@ -4577,6 +4672,13 @@ and its `kind`'s facts. A trip during system identification has `at_loop` 0 and 
 | `drive_vrms` | `realized_vrms`, `limit_vrms` |
 | `divergence` | `consecutive_loops`, `divergent_bins` |
 | `law_fault` | `reason`, `consecutive` (unusable law calls in a row) |
+| `signal_lost` | Random only: `channel`, `level_db` (how far under what it read on the loop before, negative), `seconds` (over how long) |
+
+A `signal_lost` trip is a control signal that went quiet with the drive on: an amplifier that cut
+out, a cable or a gauge that let go. Each control channel is judged as its samples arrive, over half
+a second (longer for a spectrum only a few Hz wide), against the last whole loop at the level it
+answers. 20 dB under it, the drive is cut at once, without a ramp. No setting turns it off. It is on
+from the first loop measured after the start.
 
 A `law_fault` trip's `reason` is what was wrong with the last unusable law output: `error` (the
 law reported one), `panicked` (for a law loaded from a file: it trapped), `over_budget` (the call
@@ -4921,8 +5023,8 @@ It changes nothing in the run.
 
 Sine predicts the tone rather than a spectrum, frequency by frequency over what the test plays (a
 dwell's frequency, a step test's steps, a sweep's band): the drive that brings the control channels
-together to the profile at `level_db`, held at each limit channel's own profile, which the level
-does not move, and then at `drive_vpk_ceiling`. A channel's `peak` is its largest amplitude over the
+together to the profile at `level_db`, held at each limit channel's own profile at `level_db`,
+and then at `drive_vpk_ceiling`, which the level does not move. A channel's `peak` is its largest amplitude over the
 test and `rms` that over the square root of 2. Only the frequencies the identification trusts are
 predicted; the others are counted on the control. The tone is judged as it sweeps, so one line
 outside the abort band predicts an abort; a control that a limit holds low is never one.
@@ -5663,7 +5765,7 @@ running, holding for review or stopping. `shock.configure` replaces a run that i
 | `schedule.advance` | `count` | `count` moves to the next level after its pulses; `on_pass` moves only on a passing pulse |
 | `schedule.max_pulses_per_level` | 5 | With `on_pass`, pulses at one level without a pass (in `manual`, failing pulses in a row at one level) before the run ends `not_converged`; 1 to 100 |
 | `spacing` | 1, 0.5, 0.25 | The floors between pulse starts, seconds: `cooling_s`, `settling_s` and `compute_s`, each 0 to 3600. The time between pulses (`derived.spacing_s`) is the largest of them, above 0. A pulse starts when the station's clock starts its record, and the time between pulses holds between two such starts, from the pulse before a train to the train's first pulse too |
-| `identification.level_db` | -12 | The largest peak of the control channel's response to the identification, dB against the pulse's peak at full level, -60 to 0. The run walks the band-limited random up to it in 1 s steps from far below and then identifies at the drive it found. The peak of every step and of the identification is held under the drive ceiling; a ceiling that holds it short of its level ends the run with the figures |
+| `identification.level_db` | -20 | The largest peak of the control channel's response to the identification, dB against the pulse's peak at full level, -60 to 0. The run walks the band-limited random up to it in 1 s steps from far below and then identifies at the drive it found. The peak of every step and of the identification is held under the drive ceiling; a ceiling that holds it short of its level ends the run with the figures |
 | `identification.drive_vrms` | null | A drive to identify at whatever the pulse, V rms, below the drive ceiling, for a configuration that names one and no `level_db`; `level_db` wins over it |
 | `identification.duration_s`, `nfft` | 4, 8192 | Its length, 0.5 to 120 s, and the block it is estimated in (a power of two, 256 to 65536, at most half the samples) |
 | `identification.band_hz` | 5 to the lesser of 5000 Hz and 0.4 times the rate | The band it excites, below half the rate |
@@ -6766,7 +6868,7 @@ binary frame.
 |---|---|---|
 | `title` | empty | The run's name |
 | `profile` | (required) | The control profile: `rows`, at least two, each `{"freq_hz","quantity","value"}` with optional `alarm_db` and `abort_db`, frequencies above 0 and strictly ascending, values above 0. `quantity` is `accel_g` (g peak), `velocity_ips` (in/s peak) or `disp_pp_in` (in peak to peak). A row governs up to the next row; neighbours of one quantity are joined on log-log axes, and a change of quantity holds the left row's value (a jump of more than 0.5 dB at the join is a warning). `alarm_db` and `abort_db` are `[below, above]` in positive dB (defaults `[1.5,1.5]` and `[3,3]`); a row's own bands hold from that row to the next. `label` is optional. The profile must cover the test's band |
-| `profile.scale` | null | Runs the whole profile higher or lower: `{"by","value"}`, `by` `peak_g` for a multiplier on the peak g (2 is +6 dB, 0.001 to 4) or `db` for the change itself (-60 to 12). `rows` stay as sent, so the original is kept with the setup and with the run; the run's reference, its bands, `derived` and the `views` are of the scaled profile. Limit channels, the drive limits and every channel's abort are not scaled. `sine.profile.validate` takes it too. MIMO Sine has none |
+| `profile.scale` | null | Runs the whole profile higher or lower: `{"by","value"}`, `by` `peak_g` for a multiplier on the peak g (2 is +6 dB, 0.001 to 4) or `db` for the change itself (-60 to 12). `rows` stay as sent, so the original is kept with the setup and with the run; the run's reference, its bands, `derived` and the `views` are of the scaled profile. The limit channels' bounds are scaled with it; the drive limits and every channel's abort are not. `sine.profile.validate` takes it too. MIMO Sine has none |
 | `test.kind` | (required) | `sweep`, `dwell`, `step` or `rstd` (below) |
 | `test` (`sweep`) | | `band_hz` `[lo, hi]` (above 0, under 0.45 times the rate); `rate` `{"law":"log","oct_per_min"}` or `{"law":"linear","hz_per_s"}`; `start_hz` (default the edge the first sweep runs from); `path` `up_down` (the default: each sweep turns back at the band's edge), `every_up` or `every_down` (each sweep runs the same way: at its end the drive ramps to zero, the tone goes back to the other edge with nothing driven, and the drive ramps up again; the way back is not a sweep and not test time); `direction` `up` (the default) or `down`, the first leg of an `up_down` path, and set by a one-direction path. The level schedule ends the run. `end` `{"sweeps","duration_s"}`, optional, is the older form and runs as it did: the run ends after this many one-way sweeps, or seconds of test time, or whichever comes first with both, counted over the whole run from engage at every level |
 | `test` (`dwell`) | | `freq_hz`; the level schedule ends the run. `end` `{"seconds"}` or `{"cycles"}` (a whole number), optional, is the older form |
@@ -6795,7 +6897,7 @@ binary frame.
 | `limits.drive_vpk_ceiling` | (required) | The drive ceiling, volts peak (above 0, at most 10). The drive is held at or under it |
 | `limits.drive_vpk_abort` | (required) | The drive abort, volts peak, at least the ceiling and at most 10. A drive at or over it aborts the run (`drive_vpk`) |
 | `limits.kinematic_monitor` | true | With `feasibility`, abort when the response's velocity or displacement passes the shaker's rating (`kinematic`) |
-| `limits.channels` | none | Limit channels: each a table row's `channel` (any enabled input but a control row) and a `profile` in the profile's form, the bound at each frequency, covering the test's band; `shared_name` names a profile several channels share. Where a channel would pass its bound the service holds the drive down (the notch), and a channel outside its own abort band aborts (`limit_channel`) |
+| `limits.channels` | none | Limit channels: each a table row's `channel` (any enabled input but a control row) and a `profile` in the profile's form, the bound at each frequency at full level (it moves with the test level), covering the test's band; `shared_name` names a profile several channels share. Where a channel would pass its bound the service holds the drive down (the notch), and a channel outside its own abort band aborts (`limit_channel`) |
 | `limits.notch` | `{"drive_floor":0.01,"smoothing_ticks":3,"release_ramp_db_per_s":20}` | The notch: the drive under which a channel's gain is not estimated (a fraction of full drive, above 0 and under 1), the ticks its estimate is smoothed over (at least 1), and how fast the drive may come back once the notch releases, dB/s |
 | `cola` | off | A second, constant-amplitude reference output locked to the tone: `enabled`, `volts_pk` (default 0.1, above 0 and at most 10), `waveform` `sine` (the default), `square` or `dc`. It needs a second drive row and a station with two outputs (the simulator has one): `cola_needs_two_outputs` |
 | `feasibility` | null | Random's shaker record and moving mass (no crest factor: a sine's is 1). Checked at configure and at arm against the profile's peaks; a record that does not parse is refused `shaker_record_invalid`. Without it, feasibility is not evaluated, the kinematic monitor is off, and the run says so |
@@ -7357,7 +7459,7 @@ law.
 | `requests.max_hold_s` | 2 | The longest a granted hold may last without a break, seconds (above 0, at most 2). A granted hold freezes the schedule's clock; the test's length grows by it |
 | `requests.min_slow_factor` | 0.1 | The lowest share of the scheduled sweep rate a granted slow may ask for (0.1 to 1); a request under it is granted at it |
 | `limits.kinematic_monitor` | true | With `feasibility`, abort when a shaker's velocity or displacement passes its rating (`kinematic`) |
-| `limits.channels` | none | Limit channels, 0 to 8: each a table row's `channel` (an enabled input that is not a control) and a `profile` in the profile's form, its bound at each frequency, covering the test's band. Where the predicted or measured response of a limit channel would pass its bound the notch goes in: the controls are held to a share of their reference (its depth), which every built-in law aims for, and on any update where the drive asked for would still pass a bound the whole drive vector is scaled down, its direction kept; a channel outside its own abort band ends the run (`limit_channel`) |
+| `limits.channels` | none | Limit channels, 0 to 8: each a table row's `channel` (an enabled input that is not a control) and a `profile` in the profile's form, its bound at each frequency at full level (it moves with the test level), covering the test's band. Where the predicted or measured response of a limit channel would pass its bound the notch goes in: the controls are held to a share of their reference (its depth), which every built-in law aims for, and on any update where the drive asked for would still pass a bound the whole drive vector is scaled down, its direction kept; a channel outside its own abort band ends the run (`limit_channel`) |
 | `limits.notch` | `{"smoothing_ticks":3,"release_ramp_db_per_s":10,"release_hysteresis_db":1,"near_bound_db":3}` | The ticks each limit channel's measured-over-identified ratio is smoothed over (at least 1); how fast the notch's depth may rise back towards the whole reference once the limit readings allow, dB/s (above 0); how far the readings must allow it to rise before it begins to, dB (0 to 6), so a reading near its bound neither toggles the notch nor releases it with a kick; and how near its bound a limit channel must be, dB (above 0, at most 20), for a notched reference a law returns to be taken |
 | `feasibility` | null | Each shaker's record and moving mass, one per drive: `{"shakers":[{"drive","shaker","moving_mass_lb"}]}` with `drive` the drive's table index and the rest Sine's. Checked at configure and at arm against the references' peaks. Without it, feasibility is not evaluated, the kinematic monitor is off, and the run says so |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Sine's | Sine's, for the run's record. None of them changes how the run drives |
@@ -8358,7 +8460,7 @@ and meaning are theirs, and the field applies as stated here:
 | `limits.drive_vpk_ceiling` | (required) | Sine's: volts peak, above 0, at most 10. The summed drive (random part plus tones) is held at or under it, judged on every frame; how the cut is shared between the parts is the service's, and `limiting` says when it binds |
 | `limits.drive_vpk_abort` | (required) | Sine's: volts peak, at least the ceiling (`abort_below_ceiling`) and at most 10. A summed drive sample at or over it aborts the run (`drive_vpk`) |
 | `limits.kinematic_monitor` | true | Sine's: with `feasibility`, abort when the response's velocity or displacement, read on raw samples (tones in), passes the shaker's rating (`kinematic`). Off, the station's own raw-sample watchdog still trips on each channel's own velocity limit: the switch does not turn raw-sample protection off |
-| `limits.channels` | none | Random's limit rows, `{"channel","kind","rows":[{"freq_hz","ceiling"}]}`, on any enabled input, a control channel too (Random's own limits name only other inputs), ceilings in the channel's unit squared per Hz. The service lowers the random part where a channel would pass its ceiling; a limit never aborts, and it does not lower a tone |
+| `limits.channels` | none | Random's limit rows, `{"channel","kind","rows":[{"freq_hz","ceiling"}]}`, on any enabled input, a control channel too (Random's own limits name only other inputs), ceilings in the channel's unit squared per Hz at full level, which move with the test level. The service lowers the random part where a channel would pass its ceiling; a limit never aborts, and it does not lower a tone |
 | `feasibility` | null | Random's shaker record, moving mass and `crest_factor` (default 3). Checked at configure and arm against the predicted peaks (below) |
 | `operator`, `article`, `notes`, `specification`, `record` | empty, null, `{"streams":true}` | Random's, for the run's record (see Mixed Mode Run Folders): the operator's words, the document and clause the test is run to, and whether the record keeps the inputs and the drive as streams. None of them changes how the run drives |
 | `metadata` | the default fields | Random's |
@@ -11761,7 +11863,7 @@ holds the seat, stopped by any connection.
 | `calibrate.configure` | prepare | A run, configured. Nothing is opened. |
 | `calibrate.start` | run | The run's thread starts and waits on its first step. |
 | `calibrate.acknowledge` | person only | A person confirms the two statements. |
-| `calibrate.confirm` | run | The connection the step asks for is made. |
+| `calibrate.confirm` | a person's | The connection the step asks for is made. |
 | `calibrate.limits` | run | A device's limits, where it has no specification file. |
 | `calibrate.review` | person only | A person accepts or declines the corrections proposed. |
 | `calibrate.stop` | stop | The station ramps to zero and the run ends. |
@@ -11790,8 +11892,10 @@ closed; the station is opened at the first level the procedure drives, never bef
   fault brings the run back to the start of its group with the drive at zero, and the
   acknowledgment is asked again. A quick check drives at most 1 V and asks none.
 - **Connections.** Each group of channels starts with a connection step (`waiting.text`, the
-  outputs and inputs). `calibrate.confirm` says it is made. An agent may confirm, so a run can be
-  walked by an agent with a person at the bench.
+  outputs and inputs). `calibrate.confirm` says it is made, which only a person can see: it is refused
+  to an agent connection at every level (`person_only`). While an agent holds the seat, a person
+  answers it from any person's connection, as they do the acknowledgment and the corrections, so a
+  run can be walked by an agent with a person at the bench.
 - **Corrections.** At the end of a group's as-found the run proposes corrections
   (`waiting.proposals`); `calibrate.review` with `accept` true or false is a person's alone.
   Accepted corrections are measured again, as left.
@@ -11844,8 +11948,8 @@ entered is noted, never laid over it. Nothing is written to a TEDS.
   and by the method itself (`person_only`). An interrupt, or a step that fails, puts the drive
   at zero and asks it again.
 - **Connections, the swap and remounts.** `calibrate.sensor.confirm` says the change is made.
-  It is run level, as `calibrate.confirm` is: it states a change a person made at the bench and
-  drives nothing, and the drive is at zero and the station closed while it waits. On the
+  It is a person's alone, as `calibrate.confirm` is, from any person's connection while an agent
+  holds the seat. It drives nothing, and the drive is at zero and the station closed while it waits. On the
   simulator a confirmed swap exchanges the simulated stack's two channels.
 - **Measuring.** Nothing is driven but on `calibrate.sensor.run`. Each point holds its level on
   the reference input with a closed loop on the sine's amplitude, at most 8 corrections, and

@@ -123,6 +123,7 @@ claims the seat itself. The methods are the protocol description's "Agent Seat" 
 | `seat_hand_off(to, level, scope, stop_on=None)` | the person holding the seat | `seat.hand_off` |
 | `seat_take_back(name=None)` | any person, while an agent holds the seat; keeps the lease, as `claim` does | `seat.take_back` |
 | `seat_request(module, config=None, note=None)`, `seat_request(runs=[...], note=None)` | the agent, at level 3: a run, or a series | `seat.request` |
+| `seat_request(table={"revision", "channels"}, note=None)` | the agent, at level 2: a channel table for a person to verify, which applies it; `table` goes with a run or a series too | `seat.request` |
 | `seat_approve(request_id)`, `seat_decline(request_id, reason=None)`, `seat_why(request_id, question)` | a person | `seat.approve`, `seat.decline`, `seat.why` |
 | `seat_answer(request_id, text)` | the agent | `seat.answer` |
 | `seat_setup_ready(ready=True)` | a person: Gate 2, "Setup is ready" | `seat.setup_ready` |

@@ -182,9 +182,29 @@ on the analysis service too: over MCP, the adapter started with `--service contr
 hand-off is refused `agent_not_connected`. To raise an agent's level, the person takes the seat back
 first and then hands it off again at the new level. The agent's open project is kept.
 
-The first setup of a test module at a station is a person's. An agent may change a setup a person has
-made, within the protected settings, and cannot make the first one, because every protected field it
-would send counts as a change.
+An agent can write a channel table, and a person only verifies it. The agent sends the whole table in
+its request (`seat.request`), by itself or with the runs that use it; the approval screen shows each
+row that differs, old against new, with sensitivity, polarity, input, limits and aborts marked. Approve
+applies that exact table, and nothing has to be loaded by hand. A table changed by anyone in the
+meantime is refused, and the agent asks again. The run's log names who sent the table and who verified it.
+
+An agent may change a setup within the protected settings. For anything else, the first setup of a test
+module at a station included, it sends the setup in its request to run (`seat.request` with `config`):
+once a person approves it, the agent configures exactly that setup, and nobody types it in again.
+
+Every request to run shows what the setup's own check warns of, whoever made the setup. A run that goes
+above its test spec says so there, and approving it is the confirmation: the agent may then start it. A
+run past the shaker's ratings is different. An agent can never accept that; a person takes the seat back
+and arms the run themselves.
+
+An agent may also propose what only a person may do: importing a control law, choosing the station,
+answering a review hold, going on with a stored model whose check changed, Model Finder's ceiling and
+protections, and building or loading a test series. The approval screen shows the act with each of its
+settings, and Approve carries it out as the person's own act, with nothing to enter again. Signing,
+starting and releasing a series stay with the person.
+
+In a calibration, the acknowledgment, each connection and the corrections are a person's word alone. While
+an agent runs the calibration, a person gives them from the Calibrate screen without taking the seat back.
 
 The listener speaks TLS 1.3 alone, with a client certificate required. A certificate is accepted
 by its fingerprint alone; its names and dates are not read, so the control service goes on taking a

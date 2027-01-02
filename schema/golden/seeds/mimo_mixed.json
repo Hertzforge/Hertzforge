@@ -1576,6 +1576,8 @@
     "tracking_hz"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "caps.down_db",
     "caps.up_db",
     "drive_clip_sigma",

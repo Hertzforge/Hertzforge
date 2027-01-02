@@ -210,7 +210,7 @@
 
 		<div class="aq-group" data-testid="limits">
 			<h3>Response and Force Limits</h3>
-			<p class="aq-lead">Where a channel would pass its ceiling, the controller lowers the drive at those lines. A limit never aborts.</p>
+			<p class="aq-lead">Where a channel would pass its ceiling, the controller lowers the drive at those lines. The ceiling is at full level and moves with the test level. A limit never aborts.</p>
 			<Findings items={under(E, 'limits').filter((m) => !/rows/.test(m)).map((message) => ({ level: 'error' as const, message }))} />
 			{#each acq.setup.limits as lim, i (lim)}
 				{@const unit = `${unitOf(lim.channel)}²/Hz`}

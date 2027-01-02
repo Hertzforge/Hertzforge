@@ -95,6 +95,7 @@ pub fn setup(s: SineStructure, test: TestPlan, law: &str) -> MimoSineSetup {
                 per_rung: RungFor::Seconds(1e6),
                 full_for: RungFor::Seconds(1e6),
             },
+            switches: Default::default(),
         },
         fs_hz: FS,
         tick_s: 0.01,

@@ -351,3 +351,21 @@ def test_a_sentence_about_an_empty_figure_goes_with_it(projects):
     page = ' '.join(block.get('html', '') for block in page_blocks(
         report, project, object_groups=project.object_groups))
     assert not re.findall(r'\[no (?:value|table)|\[no figure (?!starts "Test geometry)', page)
+
+
+def test_a_run_with_levels_switched_off_says_which_and_what_stayed_on(projects):
+    """A reader of the verdict learns that a band was not judged at some levels."""
+    project = copy.deepcopy(projects['random'])
+    record = project['Run Record']
+
+    def printed():
+        report = project[reports.generate(project, {'template': 'run'})]
+        return report.blocks[0]['text'], render_html(report, project, object_groups=project.object_groups)
+
+    first, page = printed()
+    assert 'Switched Off' not in first + page and 'run_levels_off' not in page
+    resolved = record.setup['resolved']
+    resolved['schedule'] = {**resolved['schedule'], 'alarms_off_db': [-12], 'aborts_off_db': [-12, -9]}
+    first, page = printed()
+    assert '**Switched Off on the Control:**' in first
+    assert 'Alarms at -12 dB; aborts at -12 dB and -9 dB. The drive limits' in page

@@ -37,6 +37,7 @@
 //! live. Force protection is PREDICTIVE/NOTCH only, so there is no force
 //! abort axis here.
 
+use super::signal::{Expected, SignalLoss, SignalWatch};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::cola::ColaSynth;
 use hertzforge_engine::limits::{AbortAxis, AbortTrip, ChannelLimiter};
@@ -546,6 +547,8 @@ struct PlaybackStep {
     peak_limits: Vec<f64>,
     /// Samples held at their output's peak limit.
     peak_held: usize,
+    /// The watch over the control signals.
+    watch: SignalWatch,
 }
 
 /// Hold each sample of a block of interleaved outputs at its output's peak limit.
@@ -585,7 +588,13 @@ impl PlaybackStep {
             zero_filled: 0,
             peak_limits: Vec::new(),
             peak_held: 0,
+            watch: SignalWatch::default(),
         }
+    }
+
+    fn with_watch(mut self, watch: SignalWatch) -> Self {
+        self.watch = watch;
+        self
     }
 
     fn with_peak_limits(mut self, peak_limits: Vec<f64>) -> Self {
@@ -658,6 +667,10 @@ impl ProcessStep for PlaybackStep {
         };
         self.gain2_sum += g2;
         self.gains.push((n_frames, g2 / n_frames.max(1) as f64));
+        if let Some((ramp, _, _)) = &self.ramp {
+            let level = 10f64.powf(ramp.level_db() / 10.0);
+            self.watch.block(input, in_ch, level);
+        }
         self.gain2_n += n_frames;
         // After the ramp: a block synthesized under the limit can rise over it.
         self.peak_held += hold_at_peaks(drive_out, &self.peak_limits);
@@ -674,6 +687,10 @@ impl ProcessStep for PlaybackStep {
         if let Some(obs) = &self.observer {
             obs(input, n_frames);
         }
+    }
+
+    fn stop_asked(&self) -> Option<&'static str> {
+        self.watch.lost().map(|_| "a control signal was lost")
     }
 }
 
@@ -740,6 +757,8 @@ pub struct SegmentResult {
     /// the raw ring before any decimation and is faster than a post-segment check); the
     /// service surfaces this as a Kinematic trip. `None` if the segment ran clean.
     pub watchdog_trip: Option<AbortTrip>,
+    /// The control signal the segment lost, which stopped it ([`SignalWatch`]).
+    pub signal_lost: Option<SignalLoss>,
     /// A FAULTED engine stop the plant loop cannot itself recover from, as an
     /// operator-readable string: a stalled input, a
     /// raw-ring overrun with limits armed, a lost link, an underrun, or a
@@ -819,6 +838,8 @@ pub struct PlantLoop {
     /// with the drive: the acquisition is one gapless stream, and a fresh
     /// integrator seeded mid-noise reads its first sample as a step.
     carry_watchdog: Option<Vec<hertzforge_engine::ChannelLimiter>>,
+    /// The watch over the control signals, on once a caller says what to expect.
+    signal_watch: SignalWatch,
     backend: Box<dyn Backend>,
     table: ChannelTable,
     ecfg: EngineConfig,
@@ -943,6 +964,7 @@ struct GapFeeder {
 /// What the feed thread hands back.
 struct FeederExit {
     backend: Box<dyn Backend>,
+    watch: SignalWatch,
     carry_queue: Vec<Vec<f32>>,
     carry_watchdog: Vec<ChannelLimiter>,
     /// Frames emitted, zero-filled ones included.
@@ -1026,6 +1048,7 @@ fn run_gap_feed(
     fs_hz: f64,
     peak_limits: Vec<f64>,
     observer: Option<BlockObserver>,
+    watch: SignalWatch,
     halt: Arc<AtomicBool>,
 ) -> FeederExit {
     let mut engine = Engine::new(cfg, &table, &backend);
@@ -1037,6 +1060,7 @@ fn run_gap_feed(
     let mut step = PlaybackStep::new(filler, n_ch, n_out)
         .with_observer(observer)
         .with_ramp(ramp, fs_hz)
+        .with_watch(watch)
         .with_peak_limits(peak_limits);
     let mut sink = VecCaptureSink::new();
     let mut stop = None;
@@ -1060,6 +1084,7 @@ fn run_gap_feed(
         zero_filled: step.zero_filled,
         peak_held: step.peak_held,
         interleaved: std::mem::take(&mut step.interleaved),
+        watch: step.watch,
         stop,
         warnings: backend.take_warnings(),
         overloads: backend.input_overloads(),
@@ -1335,6 +1360,7 @@ impl PlantLoop {
             output_primed: false,
             carry_queue: Vec::new(),
             carry_watchdog: None,
+            signal_watch: SignalWatch::default(),
             backend,
             window_len: cfg.window_len() as u64,
             table,
@@ -1457,6 +1483,13 @@ impl PlantLoop {
             self.delay_lost = hertzforge_hal::delay_lost(self.backend.as_ref(), &paused);
         }
         self.mark_drive_discontinuity();
+    }
+
+    /// Stop at once when a control signal is lost: what each is `expected` to read at 0 dB, over
+    /// `span_s` seconds, `lag` frames behind the drive ([`SignalWatch`]). Needs a drive ramp,
+    /// which says what level the drive is at. Forgotten at a cold start.
+    pub fn watch_signals(&mut self, expected: Vec<Expected>, span_s: f64, lag: usize) {
+        self.signal_watch.expect(expected, self.fs_hz, span_s, lag);
     }
 
     pub fn set_block_observer(&mut self, o: Option<BlockObserver>) {
@@ -1584,14 +1617,15 @@ impl PlantLoop {
             self.fs_hz,
             self.peak_limits.clone(),
             self.block_observer.clone(),
+            std::mem::take(&mut self.signal_watch),
             Arc::clone(&halt),
         );
         let handle = std::thread::Builder::new()
             .name("hertzforge-gap-feed".into())
             .spawn(move || {
-                let (cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, halt) = args;
+                let (cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, watch, halt) = args;
                 run_gap_feed(
-                    backend, cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, halt,
+                    backend, cfg, table, q, w, f, n_ch, n_out, ramp, fs, peaks, obs, watch, halt,
                 )
             });
         if let Ok(handle) = handle {
@@ -1638,6 +1672,7 @@ impl PlantLoop {
         self.accepted += exit.accepted;
         self.carry_queue = exit.carry_queue;
         self.carry_watchdog = Some(exit.carry_watchdog);
+        self.signal_watch = exit.watch;
         for (i, &o) in exit.overloads.iter().enumerate() {
             if let Some(f) = self.overloads_at_end.get_mut(i) {
                 *f |= o;
@@ -1724,7 +1759,8 @@ impl PlantLoop {
             return self.gap_stopped(reason);
         }
         let seg = self.run_segment_inner(leadin, drive);
-        self.last_segment_stopped = seg.faulted.is_some() || seg.watchdog_trip.is_some();
+        self.last_segment_stopped =
+            seg.faulted.is_some() || seg.watchdog_trip.is_some() || seg.signal_lost.is_some();
         if self.gap_feed {
             self.overloads_at_end = self.backend.input_overloads();
         }
@@ -1740,7 +1776,7 @@ impl PlantLoop {
             _ => None,
         };
         let faulted = match &reason {
-            StopReason::AbortTripped(_) => None,
+            StopReason::AbortTripped(_) | StopReason::StepStopped(_) => None,
             StopReason::SchedulingFault(status) => Some(format!(
                 "scheduling fault ({status:?}) on station {} while the output was fed \
                  between segments; the engine already called emergency_stop",
@@ -1767,6 +1803,7 @@ impl PlantLoop {
             drive_peak: 0.0,
             drive_peaks: vec![0.0; self.n_out],
             watchdog_trip,
+            signal_lost: self.signal_watch.lost(),
             faulted,
             zero_filled: 0,
             driver_warnings: self.backend.take_warnings(),
@@ -1904,6 +1941,7 @@ impl PlantLoop {
                 }
             } else {
                 self.carry_watchdog = None;
+                self.signal_watch.restart();
             }
             if self.output_primed {
                 engine.mark_output_prefilled();
@@ -1934,9 +1972,11 @@ impl PlantLoop {
             let mut step = PlaybackStep::new(drive.clone(), self.n_ch, self.n_out)
                 .with_observer(self.block_observer.clone())
                 .with_ramp(self.drive_ramp.clone(), self.fs_hz)
+                .with_watch(std::mem::take(&mut self.signal_watch))
                 .with_peak_limits(self.peak_limits.clone());
             let mut sink = VecCaptureSink::new();
             let report = engine.run_ticks(&mut self.backend, &mut step, &mut sink, ticks);
+            self.signal_watch = std::mem::take(&mut step.watch);
             self.accepted += engine.accepted_frames();
             // AO free space right after the last write of the segment.
             // `output_space` is FREE room, so a LARGE value means the queue is
@@ -1964,6 +2004,7 @@ impl PlantLoop {
                     drive_peaks: step.drive_peaks,
                     // A scheduling fault is not a limit breach.
                     watchdog_trip: None,
+                    signal_lost: None,
                     faulted: Some(format!(
                         "scheduling fault ({status:?}) on station {} after {attempt} attempt(s), \
                          {} frame(s) acquired; the longest time from one block to the next was \
@@ -2014,6 +2055,7 @@ impl PlantLoop {
                 drive_peak,
                 drive_peaks: step.drive_peaks,
                 watchdog_trip,
+                signal_lost: self.signal_watch.lost(),
                 faulted,
                 zero_filled: step.zero_filled,
                 driver_warnings,

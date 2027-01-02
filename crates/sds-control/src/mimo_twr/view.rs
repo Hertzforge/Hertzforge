@@ -136,6 +136,8 @@ pub struct MtView {
     pub monitors: usize,
     pub mode: &'static str,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     pub level_db: Option<f64>,
     pub rung: Option<usize>,
     pub plays: Plays,
@@ -173,7 +175,7 @@ pub fn state_json(v: Option<&MtView>) -> Value {
             "unseen_hold": null,
         });
     };
-    json!({
+    v.levels_off.described(json!({
         "run_id": v.run_id, "state": v.state.name(), "phase": v.phase, "title": v.title,
         "source": v.source, "station": {"kind": v.station.kind, "class": v.station.class,
             "devices": v.station.devices.iter().map(|(id, sn)| json!({"id": id, "serial": sn}))
@@ -198,7 +200,7 @@ pub fn state_json(v: Option<&MtView>) -> Value {
         "record": v.record,
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
         "unseen_hold": v.unseen_hold,
-    })
+    }))
 }
 
 /// The unseen drive's readings of one drive: its share of the drive's

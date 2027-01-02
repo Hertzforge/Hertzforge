@@ -15,7 +15,7 @@
 //! | product, serial | degrade to `""` | cosmetic identity |
 //! | chassis, slot | degrade to `None` | a non-cDAQ card legitimately has neither |
 //! | AI/AO channel lists | degrade to empty | a chassis has no channels of its own |
-//! | input voltage ranges | degrade to `None` | the limit is checked again at arm |
+//! | voltage ranges, IEPE current, sample rates | degrade to absent | each is checked again at arm |
 //!
 //! `simulated` is a hard error because [`hertzforge_hal::DiscoveredDevice::simulated`]
 //! is a `bool` with no "unknown" state, and BOTH lies are worse than a failed
@@ -29,7 +29,7 @@
 use crate::config::AiDeviceLimit;
 use crate::error::NiError;
 use crate::ffi::{self, Driver};
-use hertzforge_hal::discovery::{DiscoveredChannel, DiscoveredDevice};
+use hertzforge_hal::discovery::{DeviceCapabilities, DiscoveredChannel, DiscoveredDevice};
 
 /// The DAQmx system/device attribute reads enumeration needs.
 ///
@@ -50,6 +50,23 @@ pub trait SysQuery {
     /// unknown.
     fn dev_ai_voltage_rngs(&self, _dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
         Ok(Vec::new())
+    }
+    /// The output ranges, as [`Self::dev_ai_voltage_rngs`].
+    fn dev_ao_voltage_rngs(&self, _dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+        Ok(Vec::new())
+    }
+    /// The excitation currents the inputs offer, amperes; none above zero on a module
+    /// that supplies no IEPE. `None` from a source that cannot say.
+    fn dev_ai_excitation_a(&self, _dev: &str) -> Option<Vec<f64>> {
+        None
+    }
+    /// The lowest and highest rate the inputs run at together, Hz.
+    fn dev_ai_rates(&self, _dev: &str) -> Option<(f64, f64)> {
+        None
+    }
+    /// The lowest and highest rate the outputs run at, Hz.
+    fn dev_ao_rates(&self, _dev: &str) -> Option<(f64, f64)> {
+        None
     }
 }
 
@@ -81,6 +98,49 @@ impl SysQuery for Driver {
     fn dev_ai_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
         Driver::dev_ai_voltage_rngs(self, dev)
     }
+    fn dev_ao_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+        Driver::dev_ao_voltage_rngs(self, dev)
+    }
+    fn dev_ai_excitation_a(&self, dev: &str) -> Option<Vec<f64>> {
+        Driver::dev_ai_excitation_a(self, dev).ok()
+    }
+    fn dev_ai_rates(&self, dev: &str) -> Option<(f64, f64)> {
+        let max = self.dev_ai_max_multi_chan_rate(dev).ok()?;
+        Some((self.dev_ai_min_rate(dev).ok()?, max))
+    }
+    fn dev_ao_rates(&self, dev: &str) -> Option<(f64, f64)> {
+        let max = self.dev_ao_max_rate(dev).ok()?;
+        Some((self.dev_ao_min_rate(dev).ok()?, max))
+    }
+}
+
+/// What a device can do, each fact absent where the driver would not say. A chassis
+/// has no channels and so no capabilities, whatever rates it answers for its modules.
+fn capabilities<Q: SysQuery + ?Sized>(
+    q: &Q,
+    dev: &str,
+    inputs: bool,
+    outputs: bool,
+) -> DeviceCapabilities {
+    let ranges =
+        |r: Result<Vec<(f64, f64)>, NiError>| DeviceCapabilities::symmetric(&r.unwrap_or_default());
+    let mut c = DeviceCapabilities::default();
+    let mut rates = Vec::new();
+    if inputs {
+        c.input_ranges_v = ranges(q.dev_ai_voltage_rngs(dev));
+        c.iepe = q
+            .dev_ai_excitation_a(dev)
+            .map(|amps| amps.iter().any(|a| *a > 0.0));
+        rates.extend(q.dev_ai_rates(dev));
+    }
+    if outputs {
+        c.output_ranges_v = ranges(q.dev_ao_voltage_rngs(dev));
+        rates.extend(q.dev_ao_rates(dev));
+    }
+    // A device with both runs them at one rate, so both have to have it.
+    c.min_rate_hz = rates.iter().map(|r| r.0).reduce(f64::max);
+    c.max_rate_hz = rates.iter().map(|r| r.1).reduce(f64::min);
+    c
 }
 
 /// Format a DAQmx `uInt32` serial the way NI MAX presents it: 8 upper-case hex
@@ -143,6 +203,8 @@ pub fn enumerate_with<Q: SysQuery + ?Sized>(q: &Q) -> Result<Vec<DiscoveredDevic
                 .map(|l| (l.max_volts * 1000.0).round() as u32)
         };
 
+        let capabilities = capabilities(q, &name, !inputs.is_empty(), !outputs.is_empty());
+
         out.push(DiscoveredDevice {
             id: name,
             product,
@@ -151,6 +213,7 @@ pub fn enumerate_with<Q: SysQuery + ?Sized>(q: &Q) -> Result<Vec<DiscoveredDevic
             parent,
             slot,
             ai_max_mv,
+            capabilities,
             inputs,
             outputs,
         });
@@ -195,6 +258,10 @@ mod tests {
         ai: HashMap<&'static str, &'static str>,
         ao: HashMap<&'static str, &'static str>,
         ai_ranges: HashMap<&'static str, Vec<(f64, f64)>>,
+        ao_ranges: HashMap<&'static str, Vec<(f64, f64)>>,
+        excitation: HashMap<&'static str, Vec<f64>>,
+        ai_rates: HashMap<&'static str, (f64, f64)>,
+        ao_rates: HashMap<&'static str, (f64, f64)>,
     }
 
     fn absent(what: &str, dev: &str) -> NiError {
@@ -259,6 +326,21 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| absent("AIVoltageRngs", dev))
         }
+        fn dev_ao_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+            self.ao_ranges
+                .get(dev)
+                .cloned()
+                .ok_or_else(|| absent("AOVoltageRngs", dev))
+        }
+        fn dev_ai_excitation_a(&self, dev: &str) -> Option<Vec<f64>> {
+            self.excitation.get(dev).cloned()
+        }
+        fn dev_ai_rates(&self, dev: &str) -> Option<(f64, f64)> {
+            self.ai_rates.get(dev).copied()
+        }
+        fn dev_ao_rates(&self, dev: &str) -> Option<(f64, f64)> {
+            self.ao_rates.get(dev).copied()
+        }
     }
 
     /// A chassis + two modules, the shape the simulated rig reports.
@@ -296,7 +378,65 @@ mod tests {
                 ("ChassisAMod2", "ChassisAMod2/ao0, ChassisAMod2/ao1"),
             ]),
             ai_ranges: HashMap::from([("ChassisAMod1", vec![(-5.0, 5.0)])]),
+            ao_ranges: HashMap::from([("ChassisAMod2", vec![(-10.0, 10.0)])]),
+            excitation: HashMap::from([
+                ("ChassisA", vec![]),
+                // The attribute's buffer is zero past the values the driver wrote.
+                ("ChassisAMod1", vec![0.0, 0.002, 0.0, 0.0]),
+                ("ChassisAMod2", vec![]),
+            ]),
+            ai_rates: HashMap::from([
+                ("ChassisA", (0.02, 26.7e6)),
+                ("ChassisAMod1", (1651.6, 51_200.0)),
+            ]),
+            ao_rates: HashMap::from([
+                ("ChassisA", (0.02, 40.0e6)),
+                ("ChassisAMod2", (0.02, 100_000.0)),
+            ]),
         }
+    }
+
+    #[test]
+    fn a_device_says_what_it_can_do() {
+        // What an NI 9234 and an NI 9263 in a cDAQ-9178 answer (bench, 2027-01-01).
+        let devs = enumerate_with(&cdaq_rig()).unwrap();
+        assert_eq!(devs[0].capabilities, DeviceCapabilities::default());
+        let ai = &devs[1].capabilities;
+        assert_eq!(ai.input_ranges_v, [5.0]);
+        assert!(ai.output_ranges_v.is_empty());
+        assert_eq!(ai.iepe, Some(true));
+        assert_eq!(
+            (ai.min_rate_hz, ai.max_rate_hz),
+            (Some(1651.6), Some(51_200.0))
+        );
+        let ao = &devs[2].capabilities;
+        assert_eq!(ao.output_ranges_v, [10.0]);
+        assert_eq!(
+            ao.iepe, None,
+            "a device with no inputs has no IEPE to speak of"
+        );
+
+        // An input module that offers no current has no IEPE; one the driver will not
+        // answer for is unknown, never "no".
+        let mut rig = cdaq_rig();
+        rig.excitation.insert("ChassisAMod1", vec![0.0, 0.0]);
+        let devs = enumerate_with(&rig).unwrap();
+        assert_eq!(devs[1].capabilities.iepe, Some(false));
+        rig.excitation.clear();
+        rig.ai_ranges.clear();
+        rig.ai_rates.clear();
+        let devs = enumerate_with(&rig).unwrap();
+        assert_eq!(devs[1].capabilities, DeviceCapabilities::default());
+
+        // Inputs and outputs on one device share its rate.
+        let mut rig = cdaq_rig();
+        rig.ao.insert("ChassisAMod1", "ChassisAMod1/ao0");
+        rig.ao_rates.insert("ChassisAMod1", (2000.0, 40_000.0));
+        let c = enumerate_with(&rig).unwrap()[1].capabilities.clone();
+        assert_eq!(
+            (c.min_rate_hz, c.max_rate_hz),
+            (Some(2000.0), Some(40_000.0))
+        );
     }
 
     #[test]
@@ -392,6 +532,7 @@ mod tests {
             ai: HashMap::from([("Dev1", "Dev1/ai0, Dev1/ai1")]),
             ao: HashMap::from([("Dev1", "Dev1/ao0")]),
             ai_ranges: HashMap::new(),
+            ..Fake::default()
         };
         let devs = enumerate_with(&fake).unwrap();
         assert_eq!(devs.len(), 1, "the scan must NOT fail");

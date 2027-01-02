@@ -9,6 +9,7 @@
  * window's codec.
  */
 
+import type { LevelsOff } from '../levelsOff';
 import type { SocketFactory, SocketLike } from '../client.svelte';
 import { mockSocketFactory, type MockServer } from './socket';
 
@@ -71,4 +72,9 @@ class LinkedSocket implements SocketLike {
 	close(): void {
 		this.inner.close();
 	}
+}
+
+/** A schedule's switched-off levels as a run's state carries them: a list with none is absent. */
+export function offLists(s: LevelsOff | null | undefined): LevelsOff {
+	return { ...(s?.alarms_off_db?.length ? { alarms_off_db: [...s.alarms_off_db] } : {}), ...(s?.aborts_off_db?.length ? { aborts_off_db: [...s.aborts_off_db] } : {}) };
 }

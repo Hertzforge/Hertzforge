@@ -9,6 +9,7 @@
  * `record`). A value stated per control is one value for every control or a list
  * with one entry per control, in the controls' order.
  */
+import type { LevelsOff } from './levelsOff';
 import type { BandDb, DataSource, LadderMode, LogEntry, RandomRunState, ReportItem, RunRecordRef, StationClass, StationRef, View } from './types';
 import type { MimoBuildBreakpointsParams, MimoImportParams, MimoReference, MimoReferenceResult } from './mimo';
 
@@ -270,7 +271,7 @@ export interface MimoMixedIdentification {
 	noise_frames: number;
 }
 
-export interface MimoMixedLevelSchedule {
+export interface MimoMixedLevelSchedule extends LevelsOff {
 	mode: LadderMode;
 	start_db: number;
 	table_db: number[];
@@ -674,7 +675,7 @@ export interface MimoMixedGrid {
 }
 
 /** The `mimo_mixed.state` result and event. */
-export interface MimoMixedState {
+export interface MimoMixedState extends LevelsOff {
 	run_id: string | null;
 	state: MimoMixedRunState;
 	phase: MimoMixedPhase;

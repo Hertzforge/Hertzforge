@@ -5,7 +5,7 @@
 
 use crate::backend::{device_id, ALONE};
 use crate::shown::{shown_output, EMULATED_TYPE};
-use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
+use hertzforge_hal::{DeviceCapabilities, DiscoveredChannel, DiscoveredDevice};
 use hertzforge_lanxi_proto::{http, Client, ModuleInfo, ModuleState, Recorder, Timeouts};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
@@ -86,6 +86,15 @@ fn describe(addr: SocketAddrV4, info: &ModuleInfo) -> LanXiModule {
             .map(|n| DiscoveredChannel::new(format!("{id}/ao{n}"), format!("ao{n}")))
             .collect();
     }
+    let rates = || info.supported_sample_rates.iter().map(|r| f64::from(*r));
+    device.capabilities = DeviceCapabilities {
+        input_ranges_v: info.ranges_v(),
+        output_ranges_v: shown.map(|s| s.full_scale_v).into_iter().collect(),
+        // The module does not say whether an input supplies CCLD.
+        iepe: None,
+        min_rate_hz: rates().reduce(f64::min),
+        max_rate_hz: rates().reduce(f64::max),
+    };
     LanXiModule {
         device,
         firmware: info.module.version.firmware.clone(),

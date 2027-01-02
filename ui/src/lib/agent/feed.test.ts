@@ -79,6 +79,11 @@ describe('a request run\'s pre-run checks', () => {
 		for (const l of mixed) expect(l).toEqual({ tone: 'warn', text: expect.stringMatching(/^sweep rate .* oct\/min against tracking bandwidth/) });
 		expect(checkLines(checksOf(goldenResult('response_recorder_configure.json')))).toEqual([{ tone: 'warn', text: 'Row 5 is a drive row; a Recorder run does not open or record it.' }]);
 		expect(checkLines(checksOf(goldenResult('response_random_configure.json')))).toEqual([]);
+		// the values, old and new, take the place of the names alone
+		expect(checkLines({ protected_values: [{ field: 'profile.abort_db', before: [6, 6], after: [7, 7] }, { field: 'control.drive_ceiling_vrms', before: null, after: 20 }], protected_changes: ['profile.abort_db', 'control.drive_ceiling_vrms'] })).toEqual([
+			{ tone: 'warn', text: 'Changes profile.abort_db: 6, 6 to 7, 7.' },
+			{ tone: 'warn', text: 'Changes control.drive_ceiling_vrms: not set to 20.' }
+		]);
 		expect(checkLines({ protected_changes: ['channels[0].role', 'control.abort_db'] })).toEqual([{ tone: 'warn', text: 'Changes protected settings: channels[0].role, control.abort_db.' }]);
 		expect(checkLines({ checks: [{ code: 'drive_headroom', severity: 'warning', message: 'Little drive headroom.', values: {} }, { code: 'none_apply', severity: 'info', message: 'No other check applies.', values: {} }] })).toEqual([
 			{ tone: 'warn', text: 'Little drive headroom.' },
@@ -225,6 +230,20 @@ describe('the feed', () => {
 		expect(feed.approvalInForce).toEqual({ id: 'r2', module: 'mimo_random' });
 		control.emit('seat.approval_used', { id: 'r2', run: 1, left: 0, module: 'mimo_random', digest: series.runs[1].digest, method: 'mimo_random.start', by: 'Bench agent' });
 		expect(feed.requests.map((r) => r.id)).toEqual(['r1']);
+	});
+
+	it('reads the agent clients, connected first, and lists none when the service cannot say', async () => {
+		const { control, feed } = feedOf();
+		expect(feed.clients).toBeNull();
+		control.answers['seat.clients'] = { enabled: true, site_ceiling: 2, listen: null, clients: [{ name: 'Away', ceiling: 2, connected: false }, { name: 'Bench agent', ceiling: 1, connected: true }], walk_away: false, notify: [] };
+		await feed.readClients();
+		expect(feed.clients).toEqual([{ name: 'Bench agent', ceiling: 1, connected: true }, { name: 'Away', ceiling: 2, connected: false }]);
+		control.refuse['seat.clients'] = new RequestError('bad_request' as never, 'Unknown method.', 'seat.clients', null as never);
+		await feed.readClients();
+		expect(feed.clients).toBeNull();
+		// The read is the screen's own: it is no refusal of the person's, and holds up no button.
+		expect(feed.refusal).toBeNull();
+		expect(feed.busy).toBeNull();
 	});
 
 	it('keeps a refusal in words, and adopts nothing', async () => {

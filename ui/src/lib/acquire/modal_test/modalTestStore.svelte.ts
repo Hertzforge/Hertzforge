@@ -12,6 +12,7 @@
  * comes back.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { untrack } from 'svelte';
 import { regresses } from '../runOrder';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
@@ -189,6 +190,7 @@ export class ModalTestStore {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadModalSetup(read(this.localStore, SETUP_KEY));
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultModalSetup, locked: () => this.locked });
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {

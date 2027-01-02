@@ -182,7 +182,7 @@
 			{#if !compact}<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the run.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>
 				Take Control
 			</button>{/if}
-		{/if}{#if !compact}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={acq.isLive} /></AgentGate>{/if}
+		{/if}{#if !compact}<AgentGate seat={seatFeed?.shownSeat}><SeatControls connected={acq.connected} live={acq.isLive} /></AgentGate>{/if}
 		{#if ends}
 			<span class="ends" data-ends role="group" aria-label="Stop the run">
 				{#if a.stop.visible}

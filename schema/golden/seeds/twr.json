@@ -301,6 +301,8 @@
     "specification.clause"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "control.first_drive_ratio",
     "control.law_budget",
     "control.law_misses",

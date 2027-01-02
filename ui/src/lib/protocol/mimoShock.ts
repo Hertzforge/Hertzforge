@@ -5,6 +5,7 @@
  * from the control-law catalog's `shock_mimo` world. Where a part of the wire is classical shock's
  * or SRS shock's, the type is theirs.
  */
+import type { LevelsOff } from './levelsOff';
 import type { ClockDomain, DataSource, ItemReason, LadderMode, LogEntry, ReportItem, RunRecordRef, StationRef, View } from './types';
 import type { LawEntry } from './mimo';
 import type { ShockGrid, ShockPulse, ShockRefusalReason, ShockStandardName, ShockSubscribeResult } from './shock';
@@ -78,7 +79,7 @@ export interface MimoShockAcquisition {
 	lead_s?: number;
 }
 
-export interface MimoShockSchedule {
+export interface MimoShockSchedule extends Pick<LevelsOff, 'aborts_off_db'> {
 	mode: LadderMode;
 	levels_db: number[];
 	max_pulses_per_level?: number;
@@ -347,7 +348,7 @@ export interface MimoShockPulseCounts {
 }
 
 /** The `mimo_shock.state` result and event. */
-export interface MimoShockState {
+export interface MimoShockState extends LevelsOff {
 	run_id: string | null;
 	state: MimoShockRunState;
 	phase: MimoShockPhase;

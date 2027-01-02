@@ -273,12 +273,11 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
     }
 }
 
-/// An agent that is first to set Model Finder up is told that a person has to be, and the
-/// words are gone once one has been. That it may then configure the person's own settings
-/// is in the test above.
+/// An agent whose setup changes what is protected, the first setup included, is told how a
+/// person approves it. That it may configure the person's own settings is in the test above.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agents_first_configure_is_refused_with_what_to_do() {
-    const REMEDY: &str = "A person makes the first setup of this module at this station";
+    const REMEDY: &str = "seat.request with its config";
     let mut b = Bench::new("agent-first", 0.03, 4.0).await;
     hand_off(&mut b).await;
     let e = b
@@ -299,7 +298,7 @@ async fn an_agents_first_configure_is_refused_with_what_to_do() {
         .refused("model_finder.configure", json!({"config": over}))
         .await;
     assert_eq!(e["reason"], "protected_setting", "{e}");
-    assert!(!e["message"].as_str().unwrap().contains(REMEDY), "{e}");
+    assert!(e["message"].as_str().unwrap().contains(REMEDY), "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -41,7 +41,7 @@
         "worst": [
           {
             "hz": 120,
-            "error_db": 0.72,
+            "error_db": 0.69,
             "within": true
           },
           {
@@ -61,7 +61,7 @@
           },
           {
             "hz": 40,
-            "error_db": -0.65,
+            "error_db": -0.64,
             "within": true
           }
         ]
@@ -80,12 +80,12 @@
         "worst": [
           {
             "hz": 120,
-            "error_db": -12.72,
+            "error_db": -12.71,
             "within": true
           },
           {
             "hz": 140,
-            "error_db": -14.05,
+            "error_db": -14.04,
             "within": true
           },
           {

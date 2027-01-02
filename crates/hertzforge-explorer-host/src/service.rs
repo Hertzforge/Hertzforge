@@ -1923,6 +1923,11 @@ impl ExplorerHostService {
                 self.finish(RunState::Aborted, format!("capture fatal: {m}"), None);
                 Err(ServiceError::Plant(format!("capture fatal: {m}")))
             }
+            StopReason::StepStopped(m) => {
+                let _ = self.emergency_stop_now();
+                self.finish(RunState::Aborted, m.to_owned(), None);
+                Err(ServiceError::Plant(m.to_owned()))
+            }
         }
     }
 

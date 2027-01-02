@@ -94,6 +94,31 @@ fn a_tone_abort_names_the_tone() {
     assert_eq!(s.state(), MixedState::Aborted);
 }
 
+/// A tone 4 dB low at every level: with the aborts off at the first the run goes on to the next,
+/// whose aborts end it. Mutation: judge the aborts at every level, or at none.
+#[test]
+fn a_tones_abort_off_at_a_level_is_left_to_the_next() {
+    for (off, past_first) in [(vec![], false), (vec![-6.0], true)] {
+        let mut laws = MixedLawFactories::builtin();
+        laws.tones = Arc::new(LowFactory);
+        let mut c = quick(config(vec![floor(0.01), tone("t1", fixed(250.0), 0.5)]));
+        c.schedule.start_db = -6.0;
+        c.schedule.table_db = vec![-6.0, 0.0];
+        c.schedule.dwell_s = vec![20.0];
+        c.level_switches = hertzforge_channel_table::level_bands::LevelSwitches::from_lists(
+            &[-6.0, 0.0],
+            &[],
+            &off,
+        );
+        let mut s = engaged_with(c, DELAY, laws);
+        run_for(&mut s, 80.0);
+        let t = s.trip().expect("tripped");
+        assert!(matches!(t.kind, MixedTripKind::ToneAbort { .. }), "{t:?}");
+        let at = s.status().level_db;
+        assert_eq!(at > -5.9, past_first, "aborts off at {off:?}: {at} dB");
+    }
+}
+
 /// A tone law that plays the identification's prediction 4 dB low.
 struct Low;
 impl SineControlLaw for Low {

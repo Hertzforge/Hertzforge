@@ -3,13 +3,14 @@
  * codec: control of the service, the station, the channel table, the setup and the run.
  */
 import { flowNoteOf } from './setupFlow';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
 import { mockSocketFactory, type MockConnection, type MockServer } from '$lib/protocol/mock/socket';
 import { defaultSetup, type SetupDraft } from './setup';
 import { AcquireState } from './store.svelte';
 import { SEAT_OFF, agentControlsShown } from '$lib/agent/seat';
+import { agentsShown } from '$lib/agent/shown.svelte';
 
 const until = async (cond: () => boolean, ms = 8000) => {
 	const t0 = Date.now();
@@ -36,6 +37,7 @@ function memoryStorage(): Storage {
 
 /** A short schedule so a run gets through its phases in a second or two at the mock's speed. */
 function quick(d: SetupDraft = defaultSetup()): SetupDraft {
+	d.control.drive_ceiling_vrms = 10;
 	d.acquisition = { fs_hz: 8192, n_pts: 1024, n_avg: 2 };
 	d.schedule = {
 		mode: 'auto',
@@ -54,6 +56,7 @@ async function screen(server: MockServer, name = 'Shell on bench-pc', session: S
 	client.connect();
 	await client.whenOpen();
 	await acq.sync();
+	if (Number.isNaN(acq.setup.control.drive_ceiling_vrms)) acq.setup.control.drive_ceiling_vrms = 10;
 	return { client, acq };
 }
 
@@ -741,6 +744,10 @@ describe('reconnecting', () => {
 });
 
 describe('the agent seat', () => {
+	// Agent controls turned on at this screen.
+	beforeAll(() => agentsShown.set(true, null));
+	afterAll(() => agentsShown.set(false, null));
+
 	/** What a screen of today reads of the session, with the seat's member left out. */
 	const seen = (acq: AcquireState) => ({
 		role: acq.role,

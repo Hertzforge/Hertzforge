@@ -102,6 +102,14 @@ pub struct ModuleVersion {
 }
 
 impl ModuleInfo {
+    /// Every input range the module names in volts, ascending.
+    pub fn ranges_v(&self) -> Vec<f64> {
+        let names = self.supported_ranges.iter();
+        let mut v: Vec<f64> = names.filter_map(|n| range_volts(n)).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    }
+
     /// The smallest input range that covers `volts`, by the module's name for it, with
     /// its size in volts. `None` when no range does.
     pub fn range_for(&self, volts: f64) -> Option<(&str, f64)> {

@@ -245,6 +245,7 @@ fn running() -> SrsView {
         },
         clock: Some("shared"),
         mode: ShockRunMode::Auto,
+        levels_off: Default::default(),
         levels_db: vec![-12.0, -6.0, 0.0],
         spec_scale_db: None,
         level_db: Some(-6.0),

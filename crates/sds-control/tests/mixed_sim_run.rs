@@ -1029,9 +1029,12 @@ async fn mixed_takes_a_limit_on_the_control_channel_and_an_early_subscription() 
     let edges = d.array(&limit["edges"]).unwrap().to_f64();
     assert_eq!(edges.len(), x.len() + 1);
     assert!((x[0] - 20.0).abs() < 1e-9 && (x[x.len() - 1] - 1000.0).abs() < 1e-9);
+    // Flat, and drawn at the level the run is at: 1.0 at full level.
+    assert!(y.iter().all(|c| (c / y[0] - 1.0).abs() < 1e-9));
     assert!(
-        y.iter().all(|c| (c - 1.0).abs() < 1e-9),
-        "a flat 1.0 ceiling"
+        y[0] > 0.0 && y[0] <= 1.0 + 1e-9,
+        "the limit drawn: {}",
+        y[0]
     );
     c.ok("mixed.abort", json!({})).await;
 }
@@ -1351,4 +1354,32 @@ async fn the_control_error_follows_an_active_limit_on_the_floor() {
         .filter_map(|r| r["label"].as_str())
         .collect();
     assert!(labels.contains(&"Ch 3 Limit Active"), "{labels:?}");
+}
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, past_first) in [(json!([]), false), (json!([-6]), true)] {
+        let addr = serve(service(Duration::from_secs(30))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut parts = vec![floor(), tone("t1", 200.0, 0.3)];
+        parts[0]["alarm_db"] = json!([0.01, 0.01]);
+        parts[0]["abort_db"] = json!([0.02, 0.02]);
+        let mut schedule = auto(20.0);
+        schedule["levels"][0]["dwell_s"] = json!(20);
+        schedule["aborts_off_db"] = off;
+        c.ok(
+            "mixed.configure",
+            json!({"config": config(parts, schedule)}),
+        )
+        .await;
+        c.ok("mixed.start", json!({})).await;
+        wait_state(&mut c, "review").await;
+        c.ok("mixed.proceed", json!({})).await;
+        let end = wait_state(&mut c, "finished").await;
+        let at = support::ended_by_a_band(&end);
+        assert_eq!(at > -5.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
 }

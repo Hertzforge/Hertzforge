@@ -6,6 +6,7 @@
 
 use super::profile::{self, check_profile, covers, not_covering, parse_profile, Locate};
 use super::scale::{AboveSpec, AppliedScale, SpecScale};
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::shock::config::{param_problem, LawSetup, Obj};
 use crate::table::{Item, Report};
@@ -167,6 +168,8 @@ pub struct WireSine {
     pub tick_ms: f64,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub start_db: Option<f64>,
     pub per_level: RungFor,
     pub full_level: RungFor,
@@ -716,7 +719,9 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let (mut per_level, mut full_level) = (ladder.per_rung, ladder.full_for);
     let (mut per_given, mut full_given) = (false, false);
     let mut holds = None;
+    let mut levels_off = LevelsOff::default();
     if let Some(s) = c.opt_obj("schedule")? {
+        levels_off = LevelsOff::parse(s.m, "config.schedule")?;
         mode = s.choice("mode", &MODES, Some(RunMode::Auto))?;
         if let Some(list) = s.array("levels_db")? {
             levels_db = list
@@ -835,7 +840,10 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
             let o = Obj::of(v, &path)?;
             limit_channels.push(WireLimitChannel {
                 channel: channel_index(&o, "channel")?,
-                profile: parse_profile(o.require("profile")?, &o.at("profile"))?,
+                profile: {
+                    let sent = parse_profile(o.require("profile")?, &o.at("profile"))?;
+                    scale.map_or(sent.clone(), |s| s.of(&sent))
+                },
                 shared_name: o.opt_str("shared_name")?.map(str::to_owned),
             });
         }
@@ -926,6 +934,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         tick_ms,
         mode,
         levels_db,
+        levels_off,
         start_db,
         per_level,
         full_level,
@@ -1486,6 +1495,7 @@ impl WireSine {
             law_guards: Some(self.guards()),
             control_tick_s: Some(self.tick_s()),
             schedule: LevelSchedule {
+                switches: self.levels_off.switches(&self.levels_db),
                 holds: self.holds.clone().unwrap_or_default(),
                 path: match &self.test {
                     WireTest::Sweep { path, .. } => *path,
@@ -1818,6 +1828,7 @@ impl WireSine {
             ));
             return;
         }
+        self.levels_off.report(&self.levels_db, "schedule", r);
         for (i, l) in self.levels_db.iter().enumerate() {
             out_of_range(
                 r,

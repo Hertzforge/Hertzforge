@@ -9,6 +9,7 @@
  * numbers and its log, and the verbs. The service holds the truth and computes every number.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LadderMode, LogEntry, RunRecordRef, StationClass } from '$lib/protocol/types';
@@ -185,6 +186,7 @@ export class MimoMixedStore {
 		this.shelf = options.shelf === undefined ? (this.localStore ? browserShelf() : null) : options.shelf;
 		const kept = read(this.localStore, SETUP_KEY);
 		this.setup = loadMmixSetup(kept);
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultMmixSetup, locked: () => this.locked });
 		const mark = markIn(kept, MARK);
 		if (mark) void this.readBack(mark);
 		const held = read(this.localStore, HELD_KEY);
@@ -506,6 +508,8 @@ export class MimoMixedStore {
 			title: s.title,
 			mode: s.mode,
 			levels_db: s.levels_db,
+			alarms_off_db: s.alarms_off_db,
+			aborts_off_db: s.aborts_off_db,
 			level_db: s.level_db,
 			at_level_s: s.at_level_s,
 			remaining_at_level_s: s.end ? null : s.remaining_at_level_s,

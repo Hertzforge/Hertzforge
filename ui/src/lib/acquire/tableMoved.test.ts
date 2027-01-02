@@ -40,6 +40,7 @@ function memoryStorage(): Storage {
 async function station(local: Storage | null = null, server = createControlServer({ speed: 10 })) {
 	const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
 	const acq = new AcquireState(client, { session: null, local, checkDelayMs: 0 });
+	if (Number.isNaN(acq.setup.control.drive_ceiling_vrms)) acq.setup.control.drive_ceiling_vrms = 10;
 	client.connect();
 	await client.whenOpen();
 	await acq.sync();

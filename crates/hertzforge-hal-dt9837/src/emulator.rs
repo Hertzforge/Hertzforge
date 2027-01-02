@@ -324,6 +324,11 @@ impl EmulatorProbe {
         s.analog_at(t)
     }
 
+    /// Whether the output is muted at the converter.
+    pub fn is_muted(&self) -> bool {
+        self.lock().muted.is_some_and(|(_, on)| on)
+    }
+
     /// Mute the output as a program that has since gone left it.
     pub fn leave_muted(&self) {
         let mut s = self.lock();

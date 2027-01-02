@@ -1156,3 +1156,34 @@ fn a_time_between_pulses_too_short_for_a_law_call_is_refused() {
         r.errors
     );
 }
+
+/// A limit channel's bound is scaled with the test spec, flat or band by band; the drive's limits
+/// stay.
+#[test]
+fn a_scaled_target_scales_the_limit_channels_bounds() {
+    let bounds = |scale: Value, bound: Value| {
+        let mut v = golden_config();
+        v["target"]["scale"] = scale;
+        v["limit_channels"]["channels"][0]["bound"] = bound;
+        let w = config::parse(&v).unwrap_or_else(|e| panic!("{e:?}"));
+        let k = built(&w);
+        let limit = k.limits.as_ref().unwrap().channels[0].limit.clone();
+        (limit, w.drive_vpk_ceiling)
+    };
+    let twice = json!({"by": "peak_g", "value": 2});
+    let flat = json!({"kind": "flat", "accel_g": 50});
+    let (limit, ceiling) = bounds(twice.clone(), flat.clone());
+    assert!(matches!(limit, LimitTarget::Flat { accel_g } if (accel_g - 100.0).abs() < 1e-9));
+    assert_eq!(ceiling, bounds(Value::Null, flat).1);
+    let each = json!({"kind": "per_band", "bounds_g": vec![40.0; 14]});
+    let (limit, _) = bounds(twice, each.clone());
+    let LimitTarget::PerBand { bounds_g } = limit else {
+        panic!("{limit:?}");
+    };
+    let LimitTarget::PerBand { bounds_g: full } = bounds(Value::Null, each).0 else {
+        panic!("a bound per band");
+    };
+    for (a, b) in bounds_g.iter().zip(&full) {
+        assert!(*a == 2.0 * b, "{a} of {b}");
+    }
+}

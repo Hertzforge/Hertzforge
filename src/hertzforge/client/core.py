@@ -631,24 +631,44 @@ class Client:
 
     async def seat_request(self, module: str | None = None,
                            config: Mapping[str, Any] | None = None, note: str | None = None,
-                           runs: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
-        """`seat.request` (an agent client at level 3): ask a person to approve a run of
-        `module`, on `config` when given (else the setup it is configured with now), or, with
-        `runs` (each `{"module","config"}`), a series. Answers the request, with its `id`."""
-        params: dict[str, Any]
+                           runs: list[Mapping[str, Any]] | None = None,
+                           table: Mapping[str, Any] | None = None,
+                           act: str | None = None,
+                           params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """`seat.request` (an agent client): ask a person to approve a run of `module`, on
+        `config` when given (else the setup it is configured with now), or, with `runs` (each
+        `{"module","config"}`), a series. `table` (`{"revision","channels"}`, as `channels.set`
+        takes it) is a channel table for the person to verify, with the runs that use it or by
+        itself: approved, it is applied exactly as sent. `act` is a person's own method, with the
+        `params` to send it with (`'laws.import'`, `'station.select'`, an answer at a review hold):
+        approved, it is carried out as that person's call. Answers the request, with its `id`."""
+        if act is not None:
+            if not (module is None and config is None and runs is None and table is None):
+                raise ValueError('an act is proposed by itself')
+            sent: dict[str, Any] = {'kind': 'act', 'method': act, 'params': dict(params or {})}
+            if note is not None:
+                sent['note'] = note
+            return await self.call('seat.request', sent)
+        if params is not None:
+            raise ValueError('params are those of an act')
+        request: dict[str, Any]
         if runs is not None:
             if module is not None or config is not None:
                 raise ValueError('a series request names its modules in runs')
-            params = {'kind': 'series', 'runs': [dict(r) for r in runs]}
+            request = {'kind': 'series', 'runs': [dict(r) for r in runs]}
         elif module is not None:
-            params = {'kind': 'run', 'module': module}
+            request = {'kind': 'run', 'module': module}
             if config is not None:
-                params['config'] = dict(config)
+                request['config'] = dict(config)
+        elif table is not None:
+            request = {'kind': 'table'}
         else:
-            raise ValueError('a request names a module, or runs for a series')
+            raise ValueError('a request names a module, runs for a series, or a channel table')
+        if table is not None:
+            request['table'] = dict(table)
         if note is not None:
-            params['note'] = note
-        return await self.call('seat.request', params)
+            request['note'] = note
+        return await self.call('seat.request', request)
 
     async def seat_approve(self, request_id: str) -> dict[str, Any]:
         """`seat.approve` (a person): approve the request `request_id`. Answers the

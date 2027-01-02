@@ -70,10 +70,17 @@ impl Service {
         let w = config::parse(config)?;
         let (tbl, table_report) = {
             let inner = self.inner.lock().await;
-            (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
-            )
+            (inner.table.looked_at(), {
+                let ctx = inner.ctx();
+                let mut report = table::validate(&inner.table.looked_at(), &ctx);
+                report.warnings.extend(table::ceiling_over_output(
+                    &inner.table.looked_at(),
+                    &ctx,
+                    "limits.drive_vpk_ceiling",
+                    table::Ceiling::Peak(w.drive_vpk_ceiling),
+                ));
+                report
+            })
         };
         let (w, report, derived) = self
             .with_catalog(move |cat| {
@@ -93,7 +100,7 @@ impl Service {
         let derived = if all.errors.is_empty() { derived } else { None };
         let core = match &derived {
             Some(_) => {
-                let tbl = self.inner.lock().await.table.table.clone();
+                let tbl = self.inner.lock().await.table.looked_at();
                 w.to_core(&tbl).ok()
             }
             None => None,

@@ -42,6 +42,12 @@ pub trait ProcessStep: Send {
     /// Called when the timebase crosses an epoch boundary or a marked gap: reset any
     /// overlap-add / framed state so no transform spans the discontinuity.
     fn on_discontinuity(&mut self, _event: TimebaseEvent) {}
+
+    /// Asked after each block: `Some` stops the run at once ([`StopReason::StepStopped`]), with
+    /// what the step found. The block's drive is not delivered.
+    fn stop_asked(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// How many blocks' worth of drive the engine will stage for a backend that keeps
@@ -132,6 +138,9 @@ pub enum StopReason {
         /// Raw frames the producer had to drop.
         frames: usize,
     },
+    /// The processing step asked for the stop ([`ProcessStep::stop_asked`]), with what it
+    /// found. `emergency_stop` is called before this is returned.
+    StepStopped(&'static str),
 }
 
 /// Outcome of running the loop.
@@ -788,6 +797,10 @@ impl Engine {
                 &mut self.drive_scratch,
             );
             let health = self.health.tick_end();
+            if let Some(found) = process.stop_asked() {
+                let _ = backend.emergency_stop();
+                break StopReason::StepStopped(found);
+            }
             if health.is_fault() {
                 // HostClosesLoop: a scheduling fault means the drive cannot be trusted
                 // on time; ramp down and abort. Delegate: alarm only (the device owns

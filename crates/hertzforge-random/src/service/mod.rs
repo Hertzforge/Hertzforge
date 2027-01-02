@@ -72,6 +72,7 @@ pub mod law;
 pub mod ramp;
 pub mod report;
 pub mod review;
+pub mod signal;
 mod trust;
 
 use crate::control::{
@@ -277,6 +278,164 @@ pub const MIN_ENVELOPE_DOF: f64 = 16.0;
 
 /// The host-side Random run service (Path B). Owns the control law + the plant
 /// loop + the protection engines + capture + the event log.
+/// How far, as a power ratio, a limited channel's gain in the run may stand from the identified
+/// one on a line: 20 dB. Past it the line is noise, not the article.
+const LIVE_GAIN_SPAN: f64 = 100.0;
+
+/// Under this share of the power the identification gives it over the band, 6 dB, a limited
+/// channel is taken as lost (a cable off, a sensor let go) and its limit is not let out on it.
+const LIVE_GAIN_LOST: f64 = 0.25;
+
+/// Blocks the run's own coherence rests on before it is used, and the fewest it holds: under this
+/// what unrelated records read by chance (1 in the number of blocks) is too large a share.
+const LIVE_COHERENCE_MIN: f64 = 8.0;
+const LIVE_COHERENCE_SPAN: f64 = 24.0;
+
+/// The coherence between the drive sent and the control response, as the loops measure it: over a
+/// span of loops, so it is that of the level and the article the run has now.
+#[derive(Debug, Clone, Default)]
+struct LiveCoherence {
+    /// One per control channel, in control order.
+    sums: Vec<hertzforge_dsp::frf::CrossSpectra>,
+    /// The blocks' weights, and the weights squared, summed.
+    weight: f64,
+    weight2: f64,
+    /// Blocks one loop adds.
+    per_loop: f64,
+    /// The composite's, per line, less what chance reads; `None` until it rests on enough blocks.
+    measured: Option<Vec<f64>>,
+}
+
+impl LiveCoherence {
+    /// How much of the past this loop leaves: the span of the control estimate (`windows`
+    /// loops), and no shorter than [`LIVE_COHERENCE_SPAN`] blocks.
+    fn keep(&self, windows: f64) -> f64 {
+        let loops = windows.max(LIVE_COHERENCE_SPAN / self.per_loop.max(1.0));
+        1.0 - 2.0 / (loops + 1.0)
+    }
+
+    fn weigh(&mut self, keep: f64, added: usize) {
+        let n = added as f64;
+        self.per_loop = n;
+        self.weight = self.weight * keep + n;
+        self.weight2 = self.weight2 * keep * keep + n;
+    }
+
+    /// The equally weighted blocks it is worth.
+    fn averages(&self) -> f64 {
+        if self.weight2 > 0.0 {
+            self.weight * self.weight / self.weight2
+        } else {
+            0.0
+        }
+    }
+
+    fn in_force(&self) -> Option<Vec<f64>> {
+        self.measured.clone()
+    }
+}
+
+/// One limited channel's power gain from the drive, measured while the run plays.
+#[derive(Debug, Clone, Default)]
+struct LiveGain {
+    drive: Vec<f64>,
+    resp: Vec<f64>,
+    loops: u32,
+    gain: Vec<f64>,
+    /// The channel stopped answering the drive.
+    lost: bool,
+}
+
+impl LiveGain {
+    /// The gain to cut by; `None` before the average holds [`MIN_ENVELOPE_DOF`] and while the
+    /// channel is lost.
+    fn in_force(&self) -> Option<&[f64]> {
+        (!self.lost && !self.gain.is_empty()).then_some(self.gain.as_slice())
+    }
+
+    /// Fold one loop's drive and response spectra in and work the gain over `band`.
+    fn fold(
+        &mut self,
+        drive: &[f64],
+        resp: &[f64],
+        identified: &[f64],
+        band: (usize, usize),
+        windows: f64,
+        per_loop_dof: f64,
+    ) {
+        if self.drive.len() != drive.len() {
+            (self.drive, self.resp) = (vec![0.0; drive.len()], vec![0.0; drive.len()]);
+            self.loops = 0;
+        }
+        let a = (2.0 / (windows + 1.0)).max(1.0 / f64::from(self.loops + 1));
+        for (avg, new) in [(&mut self.drive, drive), (&mut self.resp, resp)] {
+            for (x, &n) in avg.iter_mut().zip(new) {
+                *x += a * (n - *x);
+            }
+        }
+        self.loops = self.loops.saturating_add(1);
+        if per_loop_dof * f64::from(self.loops).min(windows) < MIN_ENVELOPE_DOF
+            && f64::from(self.loops) < windows
+        {
+            return;
+        }
+        let (lo, hi) = (band.0, band.1.min(drive.len()).min(identified.len()));
+        let (mut read, mut given) = (0.0, 0.0);
+        self.gain = identified.to_vec();
+        for k in lo..hi {
+            read += self.resp[k];
+            given += identified[k] * self.drive[k];
+            if self.drive[k] > 0.0 && identified[k] > 0.0 {
+                self.gain[k] = (self.resp[k] / self.drive[k]).clamp(
+                    identified[k] / LIVE_GAIN_SPAN,
+                    identified[k] * LIVE_GAIN_SPAN,
+                );
+            }
+        }
+        self.lost = read < LIVE_GAIN_LOST * given;
+    }
+}
+
+/// The blocks of one identification record already in its running estimate.
+#[derive(Default)]
+struct SeenRecord {
+    sums: Option<hertzforge_dsp::frf::CrossSpectra>,
+    lag: usize,
+    /// Where the next block begins in the drive, samples.
+    next: usize,
+}
+
+impl SeenRecord {
+    /// H1 and coherence of `resp` on `drive`, `lag` samples behind it, over the record so
+    /// far; the blocks since the last call are the ones worked. A lag measured anew puts the
+    /// blocks seen out of step with the ones to come, so the estimate begins again there.
+    fn estimate(
+        &mut self,
+        nfft: usize,
+        lag: usize,
+        drive: &[f64],
+        resp: &[f64],
+    ) -> (Vec<(f64, f64)>, Vec<f64>) {
+        let hop = nfft / 2;
+        let end = drive.len().min(resp.len()).saturating_sub(lag);
+        if self.sums.is_some() && lag != self.lag {
+            self.sums = None;
+            self.next = self.next.saturating_sub(2 * nfft);
+        }
+        self.lag = lag;
+        let sums = self
+            .sums
+            .get_or_insert_with(|| hertzforge_dsp::frf::CrossSpectra::new(nfft));
+        if self.next + nfft <= end {
+            let (from, blocks) = (self.next, (end - self.next - nfft) / hop + 1);
+            let to = from + nfft + (blocks - 1) * hop;
+            sums.add(&drive[from..to], &resp[from + lag..to + lag]);
+            self.next += blocks * hop;
+        }
+        sums.h1_with_coherence()
+    }
+}
+
 /// Receives the identification as it plays, on the thread measuring it
 /// ([`RandomService::set_sysid_preview`]).
 pub type SysidPreviewSink = Box<dyn FnMut(SysidPreview<'_>) + Send>;
@@ -462,6 +621,8 @@ pub struct RandomService {
     /// manufacture a phase error out of nothing. Stored rather than
     /// re-measured per loop because it is a queue depth, not a variable.
     sysid_lag_frames: usize,
+    /// Each limited channel's gain as the run measures it, in `limit_profiles` order.
+    limit_live: Vec<LiveGain>,
     /// The level of the drive sent, block by block, back as far as a response reaches.
     sent_levels: ramp::SentLevels,
     /// Where the identification's running coherence goes while it measures
@@ -476,6 +637,8 @@ pub struct RandomService {
     /// The trust gate's release of lines held at the identification for low
     /// coherence (see [`trust`]).
     trust_release: trust::TrustRelease,
+    /// The drive-to-control coherence as the loops measure it ([`LiveCoherence`]).
+    live_coherence: LiveCoherence,
     /// The previous loop's notch mask (fed back into LoopInputs, notch seam).
     notch_mask: Vec<bool>,
     /// The limited channel holding each line of the drive down; `None` where none does.
@@ -736,11 +899,13 @@ impl RandomService {
             frf_pairs: Vec::new(),
             frf_results: Vec::new(),
             sysid_lag_frames: 0,
+            limit_live: Vec::new(),
             sent_levels: ramp::SentLevels::default(),
             sysid_preview: None,
             sysid_level_steps: Vec::new(),
             last_drive_record: Vec::new(),
             trust_release: trust::TrustRelease::default(),
+            live_coherence: LiveCoherence::default(),
             notch_mask: Vec::new(),
             notch_channel: Vec::new(),
             last_fold: (1.0, 1.0),
@@ -1197,7 +1362,11 @@ impl RandomService {
     /// The running response and coherence over the band from the record so far, given
     /// to the preview sink: aligned by the lag measured on the record, H1 at the loop's
     /// block length. Nothing when no sink watches or the record is under two blocks.
-    fn publish_sysid_preview(&mut self, drive: &[f64], resp: &[f64]) {
+    ///
+    /// Nothing feeds the output while this works, so it works the blocks that came since
+    /// the last call and no others: the last gap of a long identification takes as long as
+    /// the first. `seen` is one record's, new for each.
+    fn publish_sysid_preview(&mut self, seen: &mut SeenRecord, drive: &[f64], resp: &[f64]) {
         if self.sysid_preview.is_none() {
             return;
         }
@@ -1218,12 +1387,7 @@ impl RandomService {
             false,
         );
         let lag = if lag < n.saturating_sub(nfft) { lag } else { 0 };
-        let (h, coh) = hertzforge_dsp::frf::h_estimate_h1_with_coherence(
-            &drive[..n - lag],
-            &resp[lag..n],
-            fs,
-            nfft,
-        );
+        let (h, coh) = seen.estimate(nfft, lag, &drive[..n], &resp[..n]);
         if coh.len() < hi || h.len() < hi || lo >= hi {
             return;
         }
@@ -1273,6 +1437,7 @@ impl RandomService {
         // look at the same signals.
         let mut all_drive: Vec<f64> = Vec::new();
         let mut all_resp: Vec<f64> = Vec::new();
+        let mut seen = SeenRecord::default();
         // Each control's and each limit channel's own response record, so the
         // identification has every one's own transfer function from the drive.
         let ident_channels = self.model_channels();
@@ -1354,7 +1519,7 @@ impl RandomService {
             all_resp.extend(r);
             all_drive.extend(drive);
             ran += 1;
-            self.publish_sysid_preview(&all_drive, &all_resp);
+            self.publish_sysid_preview(&mut seen, &all_drive, &all_resp);
         }
         // What follows takes longer than a station that holds the drive itself has left to
         // play at a high rate. One that runs dry stops itself on a fault, and the run would
@@ -1581,6 +1746,7 @@ impl RandomService {
             &self.cfg.control.weights(),
             self.cfg.control.mode,
         )?;
+        self.limit_live.clear();
         self.channel_h_mag2 = ident_channels
             .iter()
             .zip(per_channel.iter())
@@ -1879,7 +2045,7 @@ impl RandomService {
                 comp_rec.extend(r);
                 drive_rec.extend(drive);
             }
-            self.publish_sysid_preview(&drive_rec, &comp_rec);
+            self.publish_sysid_preview(&mut SeenRecord::default(), &drive_rec, &comp_rec);
             if lag.is_none() {
                 let (l, peak_r, _) = measured_pipeline_lag(
                     &drive_rec,
@@ -2896,7 +3062,10 @@ impl RandomService {
         };
 
         // 2. Build the notch from the limit profiles (notch seam) and apply AFTER synthesis.
-        let per_limit = self.limit_drive_ceilings();
+        //    A limit is stated at full level and stands at the level the segment is made at,
+        //    as the drive does; the ramp carries both from there.
+        let base_db = self.schedule_level_db;
+        let per_limit = self.limit_drive_ceilings(base_db);
         if !per_limit.is_empty() {
             self.log_limit_binding(&per_limit, &drive_psd);
         }
@@ -2914,7 +3083,6 @@ impl RandomService {
         //    level ramp scales it block by block from there, so both judge the
         //    HIGHEST level the ramp can reach in this segment (only this thread
         //    raises a target; a stop from another thread only lowers it).
-        let base_db = self.schedule_level_db;
         let peak_db = self
             .ramp
             .projected(self.loop_cfg.segment_seconds())
@@ -2955,9 +3123,7 @@ impl RandomService {
             Self::clip_sigma(&mut drive, sig);
         }
         let drive = drive;
-        if !self.frf_pairs.is_empty() || self.trust_release.pending() || self.start_waits() {
-            self.last_drive_record = drive.clone();
-        }
+        self.last_drive_record.clone_from(&drive);
         let synth_ms = t_synth.elapsed().as_secs_f64() * 1e3;
         let t_pre = self.pre_segment_start.take();
         if let Some(p) = self.plant_loop.as_mut() {
@@ -3031,6 +3197,21 @@ impl RandomService {
                 at_loop: self.loop_count,
             };
             self.abort(TripKind::from_kinematic(ktrip));
+            return Ok(false);
+        }
+
+        // 5a'. A control signal lost while the drive was on stopped the segment at once.
+        if let Some(lost) = seg.signal_lost {
+            let indices = self.cfg.control.indices();
+            let channel_index = indices
+                .into_iter()
+                .find(|&i| self.slot_of(i) == Some(lost.slot))
+                .unwrap_or_default();
+            self.abort(TripKind::SignalLost {
+                channel_index,
+                level_db: lost.level_db,
+                seconds: lost.seconds,
+            });
             return Ok(false);
         }
 
@@ -3111,6 +3292,7 @@ impl RandomService {
         // The law moved the drive since the estimate's last loop: carry the
         // estimate to the drive this segment ran on first, so it averages the
         // measurement's scatter without lagging the law's own steps.
+        self.track_coherence(&seg, windows);
         self.carry_estimates_to_drive(&seg_drive_ref);
         let composite: Vec<f64> = match self.control_est.take() {
             Some(mut est) if est.len() == raw_composite.len() => {
@@ -3151,12 +3333,15 @@ impl RandomService {
             self.control_est = None;
             self.est_loops = 0;
             self.fresh_est = None;
-            // Nor does the trust gate judge a held line on it.
+            // Nor does the trust gate judge a held line on it, or the coherence rest on it.
             self.trust_release.clear_window();
+            self.live_coherence = LiveCoherence::default();
             self.start_window_cleared();
             self.advance_capture_clocks();
             return Ok(true);
         }
+
+        self.watch_signals(end_db);
 
         // A segment measured while the level moved: folded into the estimate
         // above, but not judged and not steering the law (as before 2026-11-01;
@@ -3199,6 +3384,9 @@ impl RandomService {
         // control loop just consumed - so what the pane shows and what the
         // loop acted on are the same data, not two nearby acquisitions.
         self.measure_frf_pairs(&seg);
+        let to_end = 10f64.powf((end_db - base_db) / 10.0);
+        let asked: Vec<f64> = drive_psd.iter().map(|p| p * to_end).collect();
+        self.track_limit_gains(&seg, &asked, windows, per_loop_dof);
 
         // The trust gate judges its held lines again at this level, and
         // releases those coherent here (see `trust`). A release reaches the law
@@ -3394,24 +3582,29 @@ impl RandomService {
 
     /// Each limit profile's drive-PSD ceiling, in `limit_profiles` order (`None`
     /// for a profile off the run's grid). A profile's response ceiling is mapped
-    /// through ITS OWN channel's `|H|^2` from the drive, as identified, so the
-    /// notch holds the limited channel at its ceiling whatever the controls read.
+    /// through ITS OWN channel's `|H|^2` from the drive, as the run measures it
+    /// ([`Self::track_limit_gains`]) and as identified until it has, so the
+    /// notch holds the limited channel at its ceiling whatever the controls read
+    /// and wherever the article's resonances have moved since.
     /// Lines where that channel has no measured gain, or (when the operator sets
     /// a trust gain floor) a gain under that floor of its own in-band peak, are not
-    /// limited (the drive cannot move them there).
-    fn limit_drive_ceilings(&self) -> Vec<Option<NotchSet>> {
+    /// limited (the drive cannot move them there). The limits are stated at
+    /// full level and stand at `level_db` here.
+    fn limit_drive_ceilings(&self, level_db: f64) -> Vec<Option<NotchSet>> {
         let nbins = self.loop_cfg.nbins();
+        let at = 10f64.powf(level_db / 10.0);
         self.cfg
             .limit_profiles
             .iter()
-            .map(|profile| {
+            .enumerate()
+            .map(|(i, profile)| {
                 if profile.resp_ceiling.len() != nbins {
                     return None; // grid mismatch: skip (logged at config time in a real UI)
                 }
-                let gain = self
-                    .channel_gain(profile.channel_index)
-                    .filter(|g| g.len() == nbins)
-                    .unwrap_or(&self.h_mag2);
+                let gain = match self.limit_live.get(i).and_then(LiveGain::in_force) {
+                    Some(g) if g.len() == nbins => g,
+                    _ => self.identified_limit_gain(profile.channel_index),
+                };
                 let h_floor = self.cfg.hinv.trust_h_floor_frac.powi(2)
                     * gain[self.band.0..self.band.1.min(gain.len())]
                         .iter()
@@ -3419,11 +3612,74 @@ impl RandomService {
                         .fold(0.0f64, f64::max);
                 let mut one = NotchSet::unlimited(nbins);
                 // Response and Force notch identically.
-                one.add_channel_ceiling(&profile.resp_ceiling, gain, h_floor)
-                    .ok()?;
+                let ceiling: Vec<f64> = profile.resp_ceiling.iter().map(|c| c * at).collect();
+                one.add_channel_ceiling(&ceiling, gain, h_floor).ok()?;
                 Some(one)
             })
             .collect()
+    }
+
+    /// A limited channel's gain from the identification; the control's where it has none.
+    fn identified_limit_gain(&self, channel_index: u32) -> &[f64] {
+        self.channel_gain(channel_index)
+            .filter(|g| g.len() == self.loop_cfg.nbins())
+            .unwrap_or(&self.h_mag2)
+    }
+
+    /// Measure each limited channel's gain from the drive this segment asked for, `asked` at the
+    /// level it ended at, and what the channel read, over the control's own averaging. An
+    /// article whose resonance falls as the level rises is not the one identified: cut by the
+    /// identified gain, the limit holds the lines the resonance has left and not the ones it
+    /// stands on. Against the drive asked for, not the drive sent: a narrow cut fills from the
+    /// lines beside it, and that is the channel's to carry too.
+    fn track_limit_gains(
+        &mut self,
+        seg: &engine::SegmentResult,
+        asked: &[f64],
+        windows: f64,
+        per_loop_dof: f64,
+    ) {
+        if self.cfg.limit_profiles.is_empty() {
+            return;
+        }
+        let nbins = self.loop_cfg.nbins();
+        let mut live = std::mem::take(&mut self.limit_live);
+        live.resize_with(self.cfg.limit_profiles.len(), LiveGain::default);
+        for (i, l) in live.iter_mut().enumerate() {
+            let channel = self.cfg.limit_profiles[i].channel_index;
+            let Some(slot) = self.slot_of(channel) else {
+                continue;
+            };
+            let (_, mut read) = hertzforge_dsp::spectrum::psd_welch(
+                &seg.channel(slot),
+                self.loop_cfg.fs_hz,
+                self.loop_cfg.nfft,
+                self.loop_cfg.overlap,
+            );
+            read.resize(nbins, 0.0);
+            read.iter_mut().for_each(|p| *p *= self.last_fold.0);
+            let lost = l.lost;
+            l.fold(
+                asked,
+                &read,
+                self.identified_limit_gain(channel),
+                self.band,
+                windows,
+                per_loop_dof,
+            );
+            if l.lost != lost {
+                let text = if l.lost {
+                    format!(
+                        "limit on channel {channel}: the channel reads far less than the drive \
+                         gives it, so the limit works from the identification"
+                    )
+                } else {
+                    format!("limit on channel {channel}: the channel reads the drive again")
+                };
+                self.log.push(EventKind::Note { text });
+            }
+        }
+        self.limit_live = live;
     }
 
     /// The channel whose limit holds each line down in the drive now in force: of the
@@ -3527,6 +3783,11 @@ impl RandomService {
         false
     }
 
+    /// What the schedule judges at the level in force.
+    fn judged_now(&self) -> hertzforge_channel_table::level_bands::Judged {
+        self.cfg.level_switches.at(self.schedule_level_db)
+    }
+
     /// The ceiling to name on an envelope trip: the drive ceiling when it held
     /// the drive down on the loop that tripped.
     fn ceiling_held_vrms(&self) -> Option<f64> {
@@ -3550,11 +3811,15 @@ impl RandomService {
     /// own estimate (already at the floor); it is judged for the ABORT only, so a
     /// real excursion at a new level aborts as soon as it did when every level
     /// change restarted the estimate (2026-11-01, finding 5).
+    ///
+    /// A level whose alarms or aborts are switched off (`level_switches`) raises none of them.
+    /// Its lines are still counted, and the abort still falls back on the alarm.
     fn check_envelope(&mut self, composite: &[f64], est_dof: f64, fresh: Option<&[f64]>) -> bool {
         if self.envelope.is_none() {
             self.alarm_active = false;
             return true;
         }
+        let judged = self.judged_now();
         if est_dof >= MIN_ENVELOPE_DOF {
             let Some(report) = self.envelope_report(composite) else {
                 return true;
@@ -3572,7 +3837,7 @@ impl RandomService {
             // statistically breaches a -6 dB floor on a perfect plant (see the
             // config field's doc for the 2026-08-03 measurement). Below the
             // budget, breaches ride the ALARM indicator instead.
-            if report.abort_bins.len() >= self.cfg.max_lines_out.max(1) {
+            if judged.aborts && report.abort_bins.len() >= self.cfg.max_lines_out.max(1) {
                 let worst = report.worst_abort_db.unwrap_or(0.0);
                 self.trip_judged_psd = Some(composite.to_vec());
                 self.abort(TripKind::Envelope {
@@ -3582,7 +3847,7 @@ impl RandomService {
                 });
                 return false;
             }
-            let out_of_alarm = report.alarmed() || report.aborted();
+            let out_of_alarm = judged.alarms && (report.alarmed() || report.aborted());
             self.alarm_active = out_of_alarm;
             if out_of_alarm {
                 // The worst of every line outside the alarm band, abort-band lines
@@ -3602,7 +3867,7 @@ impl RandomService {
             self.last_alarm_lines = 0;
             self.last_abort_lines = 0;
         }
-        if let Some(f) = fresh {
+        if let Some(f) = fresh.filter(|_| judged.aborts) {
             if let Some(report) = self.envelope_report(f) {
                 if report.abort_bins.len() >= self.cfg.max_lines_out.max(1) {
                     let worst = report.worst_abort_db.unwrap_or(0.0);
@@ -4543,6 +4808,79 @@ impl RandomService {
         }
     }
 
+    /// Say what each control signal reads at 0 dB, from the loop just measured at `end_db`, so the
+    /// next is stopped the moment one is lost ([`signal`]). No more than 6 dB over the
+    /// reference: a loop mostly noise at a low level says nothing of a higher one.
+    fn watch_signals(&mut self, end_db: f64) {
+        let (lo, hi) = self.band;
+        let (df, lag) = (self.df_hz, self.sysid_lag_frames);
+        let power = |psd: &[f64]| {
+            psd.get(lo..hi.min(psd.len()))
+                .unwrap_or(&[])
+                .iter()
+                .sum::<f64>()
+        };
+        let most = 4.0 * power(&self.full_target) * df;
+        let at_0_db = self.last_fold.0 / 10f64.powf(end_db / 10.0) * df;
+        let expected = self
+            .cfg
+            .control
+            .indices()
+            .iter()
+            .zip(&self.last_per_channel_psds)
+            .filter_map(|(&i, psd)| Some((self.slot_of(i)?, (power(psd) * at_0_db).min(most))))
+            .collect();
+        let span = signal::span_s(&self.full_target, df);
+        if let Some(p) = self.plant_loop.as_mut() {
+            p.watch_signals(expected, span, lag);
+        }
+    }
+
+    /// Add this loop's drive and control responses to the run's own coherence, which forgets as
+    /// the control estimate does (`windows` loops). The response is paired with the drive by the
+    /// pipeline lag and composited as the identification's is.
+    fn track_coherence(&mut self, seg: &engine::SegmentResult, windows: f64) {
+        let (nfft, lag) = (self.loop_cfg.nfft, self.sysid_lag_frames);
+        let indices = self.cfg.control.indices();
+        let slots: Vec<Option<usize>> = indices.iter().map(|&i| self.slot_of(i)).collect();
+        let live = &mut self.live_coherence;
+        if live.sums.len() != slots.len() {
+            *live = LiveCoherence {
+                sums: vec![hertzforge_dsp::frf::CrossSpectra::new(nfft); slots.len()],
+                ..LiveCoherence::default()
+            };
+        }
+        let mut added = usize::MAX;
+        let drive = &self.last_drive_record;
+        let keep = live.keep(windows);
+        for (sums, slot) in live.sums.iter_mut().zip(&slots) {
+            let heard = slot.map(|s| seg.channel(s)).unwrap_or_default();
+            sums.fade(keep);
+            added = added.min(match heard.get(lag..) {
+                Some(heard) => sums.add(drive, heard),
+                None => 0,
+            });
+        }
+        let added = if slots.is_empty() { 0 } else { added };
+        live.weigh(keep, added);
+        if live.averages() < LIVE_COHERENCE_MIN {
+            live.measured = None;
+            return;
+        }
+        let each: Vec<ChannelEstimate> = live
+            .sums
+            .iter()
+            .map(hertzforge_dsp::frf::CrossSpectra::h1_with_coherence)
+            .collect();
+        let made =
+            composite_identification(&each, &self.cfg.control.weights(), self.cfg.control.mode);
+        let chance = 1.0 / live.averages();
+        live.measured = made.ok().map(|(_, _, coherence)| {
+            let less = |c: f64| ((c - chance) / (1.0 - chance)).clamp(0.0, 1.0);
+            coherence.into_iter().map(less).collect()
+        });
+    }
+
     /// Carry the accumulated estimates (`control_est` and the level's own
     /// `fresh_est`) to the drive the next measured segment ran on, `drive_ref`
     /// (per line, carried to 0 dB), and record it as the estimates' drive.
@@ -4555,15 +4893,21 @@ impl RandomService {
     /// (measured on a shaker at 4 s loops: +2.5 dB in 16 s while the estimate
     /// read about -0.5 dB, then -4 dB). The response a line gets is its drive
     /// times its gain plus the part not driven, so the coherent fraction of
-    /// the estimate (the identification's coherence) moves with the drive
-    /// ratio and the rest is left. A level change is carried the same way in
+    /// the estimate moves with the drive ratio and the rest is left. That
+    /// fraction is the run's own ([`Self::track_coherence`]), and the
+    /// identification's until it is known: an article driven harder answers
+    /// with distortion the identification never saw. Carried by the
+    /// identification's 0.88 where the run had 0.06, the estimate read a line
+    /// the law could not bring down as if it had come down, 1.4 dB low over
+    /// 640 to 800 Hz, and counted 37 lines over 3 dB where there were 86. A level change is carried the same way in
     /// [`Self::apply_level_now`]; the drive here is at 0 dB so it is not
     /// carried twice. The average still holds every loop's measurement at the
     /// same weight, so its scatter is what it was.
     fn carry_estimates_to_drive(&mut self, drive_ref: &[f64]) {
         if let Some(prev) = self.est_drive.as_ref() {
             if prev.len() == drive_ref.len() {
-                let coherence = &self.coherence;
+                let measured = self.live_coherence.in_force();
+                let coherence = measured.as_deref().unwrap_or(&self.coherence);
                 let carry = |k: usize| -> f64 {
                     let (old, new) = (prev[k], drive_ref[k]);
                     if !(old > 0.0 && new > 0.0 && old.is_finite() && new.is_finite()) {
@@ -4984,6 +5328,97 @@ fn measured_pipeline_lag(
         (best.0, best.1, searched)
     } else {
         (0, best.1, searched)
+    }
+}
+
+#[cfg(test)]
+mod live_gain_tests {
+    use super::*;
+
+    /// A resonance that has moved off its identified line: the gain follows it on both lines,
+    /// once the average holds enough, and a channel gone quiet leaves the identified gain in
+    /// force. Mutation: give the identified gain back.
+    #[test]
+    fn the_gain_follows_the_article_and_a_lost_channel_does_not_let_the_limit_out() {
+        let identified = [1.0, 1.0, 9.0, 1.0];
+        let now = [1.0, 9.0, 1.0, 1.0];
+        let drive = [0.5, 0.25, 0.1, 0.5];
+        let read: Vec<f64> = drive.iter().zip(now).map(|(d, g)| d * g).collect();
+        let mut l = LiveGain::default();
+        l.fold(&drive, &read, &identified, (0, 4), 10.0, 4.0);
+        assert!(l.in_force().is_none(), "4 degrees of freedom are too few");
+        for _ in 0..5 {
+            l.fold(&drive, &read, &identified, (0, 4), 10.0, 4.0);
+        }
+        for (g, want) in l.in_force().unwrap().iter().zip(now) {
+            assert!((g / want - 1.0).abs() < 1e-9, "{g} against {want}");
+        }
+        for _ in 0..40 {
+            l.fold(&drive, &[1e-9; 4], &identified, (0, 4), 10.0, 4.0);
+        }
+        assert!(l.lost && l.in_force().is_none());
+    }
+}
+
+#[cfg(test)]
+mod seen_record_tests {
+    use super::*;
+
+    const NFFT: usize = 256;
+
+    /// A drive, and a response that is it `lag` samples late, halved, with noise.
+    fn record(n: usize, lag: usize) -> (Vec<f64>, Vec<f64>) {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut noise = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as f64 / u64::MAX as f64 - 0.5
+        };
+        let d: Vec<f64> = (0..n).map(|_| noise()).collect();
+        let r = (0..n)
+            .map(|i| if i < lag { 0.0 } else { 0.5 * d[i - lag] } + 0.1 * noise())
+            .collect();
+        (d, r)
+    }
+
+    /// Segment by segment the estimate is the whole record's, and every segment adds the same
+    /// work however long the record has become. Mutation: add from the record's beginning.
+    #[test]
+    fn a_growing_record_is_worked_once_and_gives_the_whole_records_estimate() {
+        let (seg, lag) = (4 * NFFT, 37);
+        let (d, r) = record(24 * seg, lag);
+        let mut seen = SeenRecord::default();
+        let mut blocks = Vec::new();
+        for k in 1..=24 {
+            let before = seen.sums.as_ref().map_or(0, |s| s.blocks());
+            let (h, coh) = seen.estimate(NFFT, lag, &d[..k * seg], &r[..k * seg]);
+            blocks.push(seen.sums.as_ref().unwrap().blocks() - before);
+            let n = k * seg;
+            let (want, want_coh) = hertzforge_dsp::frf::h_estimate_h1_with_coherence(
+                &d[..n - lag],
+                &r[lag..n],
+                1.0,
+                NFFT,
+            );
+            for i in 0..h.len() {
+                assert!((h[i].0 - want[i].0).abs() < 1e-9 && (h[i].1 - want[i].1).abs() < 1e-9);
+                assert!((coh[i] - want_coh[i]).abs() < 1e-9);
+            }
+        }
+        assert!(blocks.iter().all(|&b| b <= seg / (NFFT / 2)), "{blocks:?}");
+    }
+
+    /// A lag measured anew begins the estimate again on blocks that line up.
+    #[test]
+    fn a_lag_measured_anew_begins_the_estimate_again() {
+        let (d, r) = record(40 * NFFT, 37);
+        let mut seen = SeenRecord::default();
+        let (_, wrong) = seen.estimate(NFFT, 0, &d[..20 * NFFT], &r[..20 * NFFT]);
+        let (_, right) = seen.estimate(NFFT, 37, &d, &r);
+        let mean = |c: &[f64]| c.iter().sum::<f64>() / c.len() as f64;
+        assert!(mean(&right) > 0.95, "{}", mean(&right));
+        assert!(mean(&right) > mean(&wrong));
     }
 }
 

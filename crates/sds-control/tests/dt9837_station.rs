@@ -13,7 +13,7 @@
 
 mod support;
 
-use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
+use hertzforge_hal::{DeviceCapabilities, DiscoveredChannel, DiscoveredDevice};
 use hertzforge_playback::file::write_folder;
 use hertzforge_station::StationBuildError;
 use sds_control::server::Service;
@@ -876,4 +876,85 @@ async fn a_calibration_does_not_drive_a_physical_card() {
     let log = c.ok("calibrate.log", json!({})).await.to_string();
     assert!(!log.contains("the station opened"), "{log}");
     c.ok("calibrate.stop", json!({})).await;
+}
+
+/// A client reads what the selected station can do, and a table and a drive ceiling past
+/// it are said as they are set, before anything arms.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_station_says_what_it_can_do_and_setups_are_checked_against_it() {
+    let schema = Schema::load();
+    let mut d = card();
+    d.capabilities = DeviceCapabilities {
+        input_ranges_v: vec![1.0, 10.0],
+        output_ranges_v: vec![10.0],
+        iepe: Some(false),
+        min_rate_hz: Some(195.3125),
+        max_rate_hz: Some(52_734.0),
+    };
+    let mut c = client(vec![d]).await;
+    let list = c.ok("station.list", json!({"rescan": true})).await;
+    schema.assert_valid(&list, Some("stationList"));
+    // The simulator has no limits to state.
+    assert_eq!(list["selected"]["kind"], "sim");
+    assert_eq!(
+        list["selected"]["capabilities"]["max_output_v"],
+        Value::Null
+    );
+    assert_eq!(
+        list["stations"][2]["devices"][0]["capabilities"],
+        json!({"input_ranges_v": [1.0, 10.0], "output_ranges_v": [10.0], "iepe": false,
+               "sample_rate_hz": {"min": 195.3125, "max": 52_734.0}})
+    );
+
+    on_the_card(&mut c).await;
+    let list = c.ok("station.list", json!({})).await;
+    schema.assert_valid(&list, Some("stationList"));
+    assert_eq!(
+        list["selected"]["capabilities"],
+        json!({"max_input_v": 10.0, "max_output_v": 10.0, "iepe": false,
+               "sample_rate_hz": {"min": 195.3125, "max": 52_734.0}})
+    );
+
+    // A sensor on a card that supplies no current, and a drive past its output.
+    let mut sensor = row(1, "control", CARD, "ai0");
+    sensor["interface"] = json!("iepe");
+    let mut drive = row(2, "drive", CARD, "ao0");
+    drive["range_max"] = json!(20);
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let dry = c
+        .ok(
+            "channels.set",
+            json!({"revision": rev, "channels": [sensor, drive], "dry_run": true}),
+        )
+        .await;
+    schema.assert_valid(&dry["report"], Some("report"));
+    let reasons: Vec<&str> = dry["report"]["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["iepe_not_available", "range_over_output"]);
+
+    // Random's ceiling is RMS, and its peaks are about three times that.
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    for (vrms, warned) in [(3.0, false), (10.0, true)] {
+        config["control"]["drive_ceiling_vrms"] = json!(vrms);
+        let dry = c
+            .ok(
+                "random.configure",
+                json!({"config": config, "dry_run": true}),
+            )
+            .await;
+        let over: Vec<&Value> = dry["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["reason"] == "ceiling_over_output")
+            .collect();
+        assert_eq!(over.len(), usize::from(warned), "{vrms} V RMS: {dry}");
+        if warned {
+            assert_eq!(over[0]["field"], "control.drive_ceiling_vrms");
+        }
+    }
 }

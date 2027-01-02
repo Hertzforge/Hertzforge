@@ -30,6 +30,7 @@ type Answers = Record<string, (params: Record<string, unknown>) => unknown>;
 async function screen(answers: Answers = {}) {
 	const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(createControlServer(), 1) });
 	const acq = new AcquireState(client, { session: null, local: null, checkDelayMs: 0 });
+	if (Number.isNaN(acq.setup.control.drive_ceiling_vrms)) acq.setup.control.drive_ceiling_vrms = 10;
 	client.connect();
 	await client.whenOpen();
 	await acq.sync();

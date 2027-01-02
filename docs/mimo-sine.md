@@ -112,7 +112,7 @@ for the law's requests.
 
 ### Limits
 
-Limit channels with their bounds; the notch's settings: the ticks each limit reading is smoothed
+Limit channels with their bounds, which are at full level and move with the test level; the notch's settings: the ticks each limit reading is smoothed
 over, the release rate (10 dB a second by default), the release hysteresis (0 to 6 dB, 1 by
 default) and how near its bound a limit channel must be for a law's own lowered reference to be
 taken (see "Limit Channels and the Backstop Notch"); and optionally each shaker's rating record and
@@ -207,6 +207,13 @@ in the paired medians. In the law check it over-tests a steep reference by 2.59 
 - A test article whose resonances move with level: `matrix` with the limit above in mind. No built-in
   law has been shown to hold such an article through a resonance that moves more than its own
   bandwidth.
+
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers every control's amplitude against its bands.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
 
 ## Whether a Limit Will Be Active
 

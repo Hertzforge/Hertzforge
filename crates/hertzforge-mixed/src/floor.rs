@@ -139,6 +139,11 @@ impl FloorEstimator {
         self.sum.len()
     }
 
+    /// The frames the average remembers.
+    pub fn depth(&self) -> f64 {
+        self.depth
+    }
+
     /// Forget everything (a level change settles afresh).
     pub fn reset(&mut self) {
         self.sum.fill(0.0);

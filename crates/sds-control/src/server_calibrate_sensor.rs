@@ -727,7 +727,11 @@ impl Service {
     /// The run and the name of who answers, for an answer only the controller gives.
     async fn sensor_answering(&self, conn: &Conn) -> Result<(Arc<SensorRun>, String), MethodError> {
         let inner = self.inner.lock().await;
-        inner.session.require_controller(conn.id)?;
+        // Every answer here is a person's: while an agent holds the seat, from any person's
+        // screen.
+        if inner.session.agent_seat().is_none() {
+            inner.session.require_controller(conn.id)?;
+        }
         let run = Self::current_sensor(&inner)?;
         Ok((run, inner.session.client_name(conn.id, &conn.peer)))
     }
@@ -800,6 +804,7 @@ impl Service {
     /// `calibrate.sensor.confirm`: the connection, the swap or the remount the
     /// procedure waits on is made.
     pub(super) async fn calibrate_sensor_confirm(&self, conn: &Conn) -> Result<Value, MethodError> {
+        Self::calibration_person_only(conn, "The word that a connection is made")?;
         let (run, by) = self.sensor_answering(conn).await?;
         let r = run.clone();
         tokio::task::spawn_blocking(move || r.confirm(&by))

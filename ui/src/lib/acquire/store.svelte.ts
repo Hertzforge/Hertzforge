@@ -14,7 +14,6 @@
 import { regresses } from './runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import { SEAT_OFF, agentSeatOf } from '$lib/agent/seat';
 import { AgentSeatFeed } from '$lib/agent/feed.svelte';
 import type {
 	AboveSpec,
@@ -51,7 +50,7 @@ import type {
 } from '$lib/protocol/types';
 import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 import type { Dt9837Device, LanxiDevice, PtpChoice, StationArming, StationKind } from '$lib/protocol/types';
-import { setArming, setRates } from './stationNow.svelte';
+import { setArming, setRates, startsOnStation } from './stationNow.svelte';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { askAgainUnanswered } from './recheck.svelte';
 import { keepDefaultLevels } from './defaultLevels.svelte';
@@ -251,8 +250,10 @@ export class AcquireState {
 
 	// ---- session ----------------------------------------------------------------------------
 	session = $state.raw<SessionState | null>(null);
-	/** The station's agent seat; every agent control is shown through `$lib/agent/seat`'s gate. */
-	agentSeat = $state.raw<AgentSeatState>(SEAT_OFF);
+	/** The station's agent seat as the screens show it; every agent control is shown through `$lib/agent/seat`'s gate. */
+	get agentSeat(): AgentSeatState {
+		return this.agent.shownSeat;
+	}
 	/** Who holds the agent seat, the agent's requests and Gate 2, and the seat's events. */
 	readonly agent: AgentSeatFeed;
 	/** When the unattended run will be stopped (ms since the epoch), or null. */
@@ -390,6 +391,16 @@ export class AcquireState {
 		latestAcquire = this;
 		this.lease = read(this.sessionStore, LEASE_KEY);
 		this.setup = loadSetup(this.localStore);
+		startsOnStation({
+			get: () => this.setup,
+			set: (d) => {
+				const was = this.setupKey;
+				this.setup = d;
+				if (this.baseKey === was) this.setBase(this.setupKey);
+			},
+			fresh: defaultSetup,
+			locked: () => this.locked
+		});
 		this.origins = keptOrigins(this.localStore);
 		try {
 			const kept: unknown = JSON.parse(read(this.localStore, SEED_CONTROLS_KEY) ?? '[]');
@@ -501,6 +512,11 @@ export class AcquireState {
 
 	get isController(): boolean {
 		return this.role === 'controller';
+	}
+
+	/** Whether this screen may answer for the bench: in control, or a person beside a run an agent walks. */
+	get answersBench(): boolean {
+		return this.isController || (this.connected && this.agent.holder?.kind === 'agent');
 	}
 
 	get selected(): StationSelected | null {
@@ -795,7 +811,6 @@ export class AcquireState {
 	private setSession(s: SessionState) {
 		this.handedAway = this.handedAwayAfter(this.role, s.role, s.holder_kind);
 		this.session = s;
-		this.agentSeat = agentSeatOf(s.agent_seat);
 		this.agent.onSession(s);
 		this.orphanDeadline = s.orphan_s === null ? null : Date.now() + s.orphan_s * 1000;
 	}
@@ -804,8 +819,6 @@ export class AcquireState {
 	private onSession(d: SessionChanged) {
 		const was = this.role;
 		if (this.session) this.session = { ...this.session, role: d.role, controller: d.controller, orphan_s: d.orphan_s };
-		// Absent: no setting file (or a service from before the seat), so the seat is off.
-		this.agentSeat = agentSeatOf(d.agent_seat);
 		this.agent.onSession(d);
 		this.orphanDeadline = d.orphan_s === null ? null : Date.now() + d.orphan_s * 1000;
 		// A screen that let go on purpose dropped its lease first; any other loss is news. A
@@ -824,6 +837,11 @@ export class AcquireState {
 
 	/** Whether this screen handed the seat to an agent and keeps its lease for the seat's return. */
 	private handedAway = false;
+
+	/** An agent works at this station by this screen's hand-off. */
+	get handedToAgent(): boolean {
+		return this.handedAway;
+	}
 
 	private handedAwayAfter(was: string, role: string, holder: SessionState['holder_kind']): boolean {
 		if (role === 'controller' || this.lease === null || holder !== 'agent') return false;

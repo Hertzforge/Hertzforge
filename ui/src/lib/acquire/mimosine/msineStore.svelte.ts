@@ -410,6 +410,8 @@ export class MimoSineStore {
 			title: s.title,
 			mode: s.mode,
 			levels_db: s.levels_db,
+			alarms_off_db: s.alarms_off_db,
+			aborts_off_db: s.aborts_off_db,
 			level_db: s.level_db,
 			at_level_s: s.at_level_s,
 			remaining_at_level_s: null,

@@ -53,6 +53,7 @@ async function screen(options: ControlServerOptions = {}) {
 		return request(method, params, ...rest);
 	}) as typeof client.request;
 	const acq = new AcquireState(client, { session: null, local: null, checkDelayMs: 0 });
+	if (Number.isNaN(acq.setup.control.drive_ceiling_vrms)) acq.setup.control.drive_ceiling_vrms = 10;
 	client.connect();
 	await client.whenOpen();
 	await acq.sync();

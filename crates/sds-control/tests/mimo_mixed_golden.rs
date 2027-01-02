@@ -161,6 +161,7 @@ fn configured(run_id: &str) -> MimoMixedView {
         run_id,
         &w.title,
         &c.core,
+        w.levels_off.clone(),
         &c.derived,
         sim(),
         c.core.reference.unit.clone(),

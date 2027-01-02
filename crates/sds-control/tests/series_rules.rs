@@ -3619,7 +3619,7 @@ fn a_record_changed_while_the_series_is_loaded_takes_no_more_lines() {
 #[test]
 fn a_number_is_given_as_a_file_gives_it_back() {
     let awkward: Vec<f64> = (1..2000).map(|k| (k as f64).sqrt() * 1e-7 / 3.0).collect();
-    let v = sds_control::series_record::settled(json!(awkward)).unwrap();
+    let v = json!(awkward);
     let back: Value = serde_json::from_str(&v.to_string()).unwrap();
     assert_eq!(back, v);
 }

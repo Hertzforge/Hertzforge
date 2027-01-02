@@ -11,6 +11,7 @@
  * it and sends them when the operator says so.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
@@ -178,6 +179,7 @@ export class ShockStore {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadShockSetup(read(this.localStore, SETUP_KEY));
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultShockSetup, locked: () => this.locked });
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {
@@ -363,6 +365,8 @@ export class ShockStore {
 			title: s.title,
 			mode: s.mode,
 			levels_db: s.levels_db,
+			alarms_off_db: s.alarms_off_db,
+			aborts_off_db: s.aborts_off_db,
 			level_db: s.level_db,
 			at_level_s: null,
 			remaining_at_level_s: null,

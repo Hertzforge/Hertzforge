@@ -20,6 +20,7 @@
  * measurement: the numbers are made up so that every screen can be reached.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, LogKind, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { MimoShape } from '../mimo';
 import type {
@@ -342,6 +343,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			monitors: r.monitors.length,
 			mode: r.config.ladder.mode,
 			levels_db: r.levels,
+			...offLists(r.config.ladder),
 			level_db: r.rung === null ? null : r.levels[r.rung],
 			rung: r.rung,
 			plays: playsOf(r),

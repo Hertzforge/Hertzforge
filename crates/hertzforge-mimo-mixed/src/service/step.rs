@@ -320,6 +320,8 @@ pub struct MimoMixedStep {
     pub(crate) law_budget_s: f64,
     /// The level as an amplitude fraction.
     pub(crate) level: Ramp,
+    /// The levels whose alarms or aborts are switched off.
+    pub(crate) level_switches: hertzforge_channel_table::level_bands::LevelSwitches,
     /// The random part's own ramp (the floor part's on/off and the
     /// identification's ramp).
     pub(crate) rand_ramp: Ramp,
@@ -405,6 +407,8 @@ pub(crate) struct StepShape {
     pub(crate) df: f64,
     pub(crate) lines: usize,
     pub(crate) part_ramp_s: f64,
+    /// The levels whose alarms or aborts on the tones' bands are switched off.
+    pub(crate) level_switches: hertzforge_channel_table::level_bands::LevelSwitches,
 }
 
 impl MimoMixedStep {
@@ -447,6 +451,7 @@ impl MimoMixedStep {
             guards,
             law_clock,
             level: Ramp::at(0.0),
+            level_switches: s.level_switches,
             rand_ramp: Ramp::at(0.0),
             stop: Ramp::at(1.0),
             abort_v: s.abort_v,
@@ -953,6 +958,7 @@ impl MimoMixedStep {
         let n = self.n;
         let lines = self.lines;
         let bn = self.bank.bn_hz();
+        let on = self.level_switches.at(20.0 * lam.log10());
         // The judging follows the tone: the reference and the floor under
         // it differ line to line, and with them the reading's scatter.
         if self.tones[k].judged_line != line {
@@ -999,8 +1005,8 @@ impl MimoMixedStep {
             };
             let e = 20.0 * (value / target).log10();
             tc.err_db[i] = e;
-            tc.alarm[i] = e < -jd.alarm_db.0 || e > jd.alarm_db.1;
-            if e < -jd.abort_db.0 || e > jd.abort_db.1 {
+            tc.alarm[i] = on.alarms && (e < -jd.alarm_db.0 || e > jd.alarm_db.1);
+            if on.aborts && (e < -jd.abort_db.0 || e > jd.abort_db.1) {
                 tc.abort_for_s[i] += dt;
                 if tc.abort_for_s[i] >= TONE_ABORT_DEBOUNCE_S {
                     let limiting = tc.limiting;

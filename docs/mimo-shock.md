@@ -317,6 +317,9 @@ structure that changes with level, and stopping at the first over-test would end
 law could correct it. The absolute lines still protect the article at full level. The switch is
 locked once a run is armed.
 
+Each level of the ladder has a switch that turns its scaled lines off. The absolute lines stay on at
+every level.
+
 ## What Stops a Run and Why
 
 The run's end is shown in plain words on the level card and in the Run card. The guards are there

@@ -436,6 +436,25 @@ def spec_scale_text(record: Any) -> str:
     return str(((record.setup.get('derived') or {}).get('scale') or {}).get('message') or '')
 
 
+def levels_off_text(record: Any) -> str:
+    """The levels whose alarms or aborts on the control were switched off, as the run's setup has
+    them, and what stayed on; '' for a run with both on at every level."""
+    lists = [(kept.get(part) or {}) for kept in (record.resolved, record.setup.get('config') or {})
+             for part in ('schedule', 'ladder') if isinstance(kept.get(part) or {}, Mapping)]
+    said = []
+    for key, word in (('alarms_off_db', 'alarms'), ('aborts_off_db', 'aborts')):
+        levels = next((each[key] for each in lists if each.get(key)), [])
+        named = [_db(float(level)) for level in levels if _number(level) is not None]
+        if named:
+            said.append(f'{word} at ' + ', '.join(named[:-1]) + (' and ' if named[1:] else '')
+                        + named[-1])
+    if not said:
+        return ''
+    text = '; '.join(said)
+    return (f'{text[0].upper()}{text[1:]}. The drive limits, each channel\'s own abort and the limit '
+            'channels were on at every level')
+
+
 #: the mark of each state a specification may have been in, as the setup's screen has it, by how the
 #: sentence of `io.seeds.standing_of` says it after the name. A name may hold a comma or a quote.
 _STANDING_MARKS = (
@@ -471,6 +490,7 @@ FIELDS = {
     'run_standing': standing_text,
     'run_highpass': highpass_text,
     'run_above_spec': above_spec_text,
+    'run_levels_off': levels_off_text,
     'run_spec_scale': spec_scale_text,
     'run_alarm_list': alarms_text,
     'run_parts': parts_text,

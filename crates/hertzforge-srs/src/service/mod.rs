@@ -1858,8 +1858,9 @@ impl SrsShockService {
         let check = self
             .envelope
             .check(&self.target_full, &measured_srs, level_scale);
-        self.alarm_active = check.alarmed();
-        if check.aborted() {
+        let judged = self.cfg.level_switches.at(level_db);
+        self.alarm_active = judged.alarms && check.alarmed();
+        if judged.aborts && check.aborted() {
             let (worst_band, worst_err_db) = self
                 .envelope
                 .furthest_out(&check, &self.target_full, &measured_srs, level_scale)
@@ -1877,7 +1878,7 @@ impl SrsShockService {
             );
             return Ok(false);
         }
-        if check.alarmed() {
+        if judged.alarms && check.alarmed() {
             self.log.push(EventKind::EnvelopeAlarm {
                 bands: check.alarm_bands.len(),
                 worst_err_db: check.worst_err_db.unwrap_or(0.0),

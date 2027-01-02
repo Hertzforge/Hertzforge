@@ -191,7 +191,7 @@ pub struct Inputs {
     pub fs_hz: f64,
 }
 
-/// One limited channel's ceiling on the band's lines where its limit applies
+/// One limited channel's ceiling at full level on the band's lines where its limit applies
 /// (the lines its rows cover).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitLines {
@@ -230,6 +230,8 @@ pub struct RunView {
     pub phase: &'static str,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     /// The scale on the test spec, which every level is from.
     pub spec_scale_db: Option<f64>,
     pub full_level_s: f64,
@@ -374,7 +376,7 @@ pub fn state_json(v: Option<&RunView>) -> Value {
     if !v.open_holds.is_empty() {
         m.insert("open_holds".into(), json!(v.open_holds));
     }
-    Value::Object(m)
+    v.levels_off.described(Value::Object(m))
 }
 
 /// What decides whether a `random.state` event is due: a change of state, phase,

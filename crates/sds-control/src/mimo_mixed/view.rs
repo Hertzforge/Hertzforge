@@ -170,6 +170,8 @@ pub struct MimoMixedView {
     pub grid: Grid,
     pub mode: RunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     pub level_db: Option<f64>,
     pub t_s: Option<f64>,
     pub held: bool,
@@ -527,7 +529,7 @@ pub fn state_json(v: Option<&MimoMixedView>) -> Value {
         });
     };
     let s = v.status.as_ref();
-    let mut m = json!({
+    let mut m = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -565,7 +567,7 @@ pub fn state_json(v: Option<&MimoMixedView>) -> Value {
         "overrides": v.overrides.iter().map(Override::to_json).collect::<Vec<_>>(),
         "law": {"floor": v.law.floor.to_json(), "tones": v.law.tones.to_json()},
         "end": v.end.as_ref().map_or(Value::Null, end_json),
-    });
+    }));
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
@@ -974,6 +976,7 @@ pub fn configured_view(
     run_id: &str,
     title: &str,
     core: &hertzforge_mimo_mixed::MimoMixedConfig,
+    levels_off: crate::level_switches::LevelsOff,
     derived: &super::config::Derived,
     station: StationRef,
     unit: String,
@@ -995,6 +998,7 @@ pub fn configured_view(
         },
         mode: core.schedule.mode,
         levels_db: core.schedule.table_db.clone(),
+        levels_off,
         level_db: None,
         t_s: None,
         held: false,

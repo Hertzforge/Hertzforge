@@ -9,6 +9,8 @@
 	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { aboveSpec, levelAboveSpec, levelAboveWords } from '../aboveSpec';
 	import Findings from '../Findings.svelte';
+	import LevelsOffNote from '../LevelsOffNote.svelte';
+	import LevelSwitchCells from '../LevelSwitchCells.svelte';
 	import NumberField from '../NumberField.svelte';
 	import type { FieldErrors } from '../setup';
 	import { db } from '../words';
@@ -73,7 +75,7 @@
 					: 'The run waits for Fire. You step the level or go to a level of the table. The mode is fixed for the run.'}
 		</p>
 		<table class="aq-table levels" data-testid="shock-level-table">
-			<thead><tr><th>Level</th><th class="r">dB</th><th class="r">Pulses</th><th aria-label="Remove"></th></tr></thead>
+			<thead><tr><th>Level</th><th class="r">dB</th><th class="r">Pulses</th><th>Alarms</th><th>Aborts</th><th aria-label="Remove"></th></tr></thead>
 			<tbody>
 				{#each s.levels as l, i (i)}
 					{@const above = levelAboveSpec(l.db, shock.specScaleDb)}
@@ -82,16 +84,18 @@
 						<td><span class="step">{i === s.levels.length - 1 ? 'Full level' : `Level ${i + 1}`}{#if above}<AboveSpecTag testid="shock-level-{i}-above" />{/if}</span></td>
 						<td class="num"><NumberField id="sc-db-{i}" label="Level {i + 1}, dB" compact step={1} bind:value={l.db} errors={errs(`schedule.levels.${i}.db`)} disabled={locked} testid="shock-level-{i}-db" /></td>
 						<td class="num"><NumberField id="sc-n-{i}" label="Level {i + 1}, pulses" compact integer step={1} min={1} bind:value={l.pulses} errors={errs(`schedule.levels.${i}.pulses`)} disabled={locked} testid="shock-level-{i}-pulses" /></td>
+						<LevelSwitchCells row={l} name={i === s.levels.length - 1 ? 'Full level' : `Level ${i + 1}`} disabled={locked} testid="shock-level-{i}" />
 						<td>
 							<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels.length <= 1} onclick={() => s.levels.splice(i, 1)}>
 								<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
 							</button>
 						</td>
 					</tr>
-					{#if over.length}<tr class="aq-findrow"><td colspan="4"><Findings items={over} /></td></tr>{/if}
+					{#if over.length}<tr class="aq-findrow"><td colspan="6"><Findings items={over} /></td></tr>{/if}
 				{/each}
 			</tbody>
 		</table>
+		<LevelsOffNote levels={s.levels.map((l) => l.db)} rows={s.levels} />
 		<div class="row">
 			<button class="btn sm ghost" disabled={locked} onclick={addLevel} data-testid="shock-level-add">Add Level</button>
 			<span class="aq-small aq-muted" data-testid="shock-planned">{total} {total === 1 ? 'pulse' : 'pulses'} planned</span>

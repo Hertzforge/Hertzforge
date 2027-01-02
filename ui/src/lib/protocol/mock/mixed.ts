@@ -23,6 +23,7 @@
  * here is the service's control.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, ReadingRow, PreRunCheck, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
@@ -782,6 +783,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			clock: r.state === 'configured' ? null : 'shared',
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			level_db: driving && r.state !== 'finished' ? round(r.commanded, 2) : r.state === 'finished' ? round(r.commanded, 2) : null,
 			full_level_s: r.config.schedule.full_level_s,
 			t_s: driving ? round(r.t, 2) : null,

@@ -61,6 +61,7 @@ use crate::service::display::{DisplayCell, DisplayLog, DisplayRow, DisplaySlots}
 use crate::service::law_records::{miss_code, LawRecord, LawRecordRing, LAW_RECORD_CAPACITY};
 use crate::service::report::{TripKind, TripRecord};
 use crate::service::ring::SampleRing;
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::sine::AmplitudeServo;
 use hertzforge_dsp::sweep::SweepOscillator;
 use hertzforge_dsp::tracking::{AdaptiveTrackingFilter, BandwidthMode, ThdBank};
@@ -739,6 +740,8 @@ pub struct SineProcessStep {
     control_tick_frames: usize,
     out_channels: usize,
     profile: SineProfile,
+    /// The levels whose alarms or aborts are switched off.
+    level_switches: LevelSwitches,
     /// Input-frame offsets of the control channels, in control-set order.
     control_slots: Vec<usize>,
     control_weights: Vec<f64>,
@@ -1208,6 +1211,7 @@ impl SineProcessStep {
             control_tick_frames: b.control_tick_frames.max(1),
             out_channels: b.out_channels.max(1),
             profile: b.profile,
+            level_switches: LevelSwitches::default(),
             control_slots: b.control_slots,
             control_weights: b.control_weights,
             composite_mode: b.composite_mode,
@@ -1355,6 +1359,11 @@ impl SineProcessStep {
     /// on until it is stopped.
     pub fn end_with_levels(&mut self) {
         self.ends_with_levels = true;
+    }
+
+    /// Give the step the levels whose alarms or aborts are switched off.
+    pub fn set_level_switches(&mut self, switches: LevelSwitches) {
+        self.level_switches = switches;
     }
 
     /// Whether a one-direction sweep is on its way back to where the next starts:
@@ -2436,6 +2445,7 @@ impl SineProcessStep {
         //     DEBOUNCED (N consecutive out-of-band ticks) and SUPPRESSED during
         //     the level-settle window so the startup ramp is not aborted before
         //     the response reaches the band.
+        let judged = self.level_switches.at(self.ladder.level_db());
         let mut alarm_active = false;
         if let Some((lo, hi)) = self.profile.abort_bounds(f) {
             // The abort bounds are at the FULL profile; scale to the current
@@ -2456,7 +2466,7 @@ impl SineProcessStep {
                 && measured > 0.0
                 && self.current_drive_scale > 1e-9
                 && !notch_binding;
-            let tripworthy = !settling && (out_high || out_low);
+            let tripworthy = judged.aborts && !settling && (out_high || out_low);
             if tripworthy {
                 self.scalar_abort_streak += 1;
                 if self.scalar_abort_streak >= self.scalar_abort_debounce {
@@ -2481,7 +2491,7 @@ impl SineProcessStep {
                 self.scalar_abort_streak = 0;
             }
         }
-        if !settling {
+        if judged.alarms && !settling {
             if let Some((lo, hi)) = self.profile.alarm_bounds(f) {
                 let (lo, hi) = (lo * rung_scale, hi * rung_scale);
                 if measured > hi || (measured < lo && measured > 0.0) {
@@ -2599,7 +2609,7 @@ impl SineProcessStep {
                 .limit_channels
                 .iter()
                 .filter_map(|lc| {
-                    let lim = lc.profile.target_accel_g_pk(f)?;
+                    let lim = lc.profile.target_accel_g_pk(f)? * rung_scale;
                     let t = self.tracked.get(lc.input_slot).copied()?;
                     (lim > 0.0 && t > 0.0).then(|| 20.0 * (t / lim).log10())
                 })
@@ -2724,12 +2734,14 @@ impl SineProcessStep {
             }
             _ => f,
         };
+        let rung_scale = 10f64.powf(self.ladder.level_db() / 20.0);
         let mut ticks = std::mem::take(&mut self.notch_ticks_buf);
         ticks.clear();
         ticks.extend(self.limit_channels.iter().map(|lc| {
             let tracked = self.tracked.get(lc.input_slot).copied().unwrap_or(0.0);
             // The notch holds the channel at its LIMIT, the level its profile
-            // states; the limit-channel abort stays at that profile's abort
+            // states for full level, brought to the level in force as the
+            // control's own target is; the limit-channel abort stays at that profile's abort
             // edge above it. (Holding it at the abort edge itself put the
             // notch and the abort on the same number, and a binding notch then
             // tripped on the first read a hair over.)
@@ -2737,7 +2749,7 @@ impl SineProcessStep {
                 .profile
                 .min_accel_g_pk_between(f, ahead_hz)
                 .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(f64::INFINITY);
+                .map_or(f64::INFINITY, |v| v * rung_scale);
             let sysid_h = lc.sysid_h.as_ref().map(|(freqs, h)| interp_at(freqs, h, f));
             LimitChannelTick {
                 tracked_amp: tracked,
@@ -2761,11 +2773,13 @@ impl SineProcessStep {
     }
 
     /// The limit-channel abort: any limit channel whose tracked amplitude left
-    /// its OWN abort band's high edge at the current frequency.
+    /// its OWN abort band's high edge at the current frequency and level.
     fn limit_channel_abort(&self, f: f64) -> Option<TripKind> {
+        let rung_scale = 10f64.powf(self.ladder.level_db() / 20.0);
         for lc in &self.limit_channels {
             let tracked = self.tracked.get(lc.input_slot).copied().unwrap_or(0.0);
             if let Some((_, hi)) = lc.profile.abort_bounds(f) {
+                let hi = hi * rung_scale;
                 if tracked > hi {
                     return Some(TripKind::LimitChannel {
                         channel_index: lc.channel_index,
@@ -3176,7 +3190,7 @@ impl SineProcessStep {
         limit_bound.extend(
             self.limit_channels
                 .iter()
-                .map(|lc| lc.profile.target_accel_g_pk(f_meas).unwrap_or(f64::NAN)),
+                .map(|lc| lc.profile.target_accel_g_pk(f_meas).unwrap_or(f64::NAN) * rung_scale),
         );
         let t_s = self.frames_processed as f64 / self.fs_hz;
         let drive_vpk = self.played_drive();

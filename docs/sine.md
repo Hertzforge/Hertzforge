@@ -94,8 +94,8 @@ bound as limit channels.
 - **Scale the Test Spec:** runs the whole profile higher or lower, by a multiplier on the peak g (2x
   is +6 dB) or by dB. The rows stay as they were entered, so the original is kept in the setup; the
   panel shows the peak and each row before and after. The run controls to the scaled profile, its
-  alarm and abort bands move with it, and the run screen and the report say what was applied. Limit
-  channels, the drive limits and the channels' aborts do not scale. A scale over the original is
+  alarm and abort bands move with it, the limit channels' bounds are scaled with it, and the run screen
+  and the report say what was applied. The drive limits and the channels' aborts do not scale. A scale over the original is
   marked and confirmed as a level above 0 dB is (below).
 
 Beside the table the control service draws the profile at full level as acceleration, velocity and
@@ -201,6 +201,13 @@ identification predicts at the present frequency. Its prediction weight is live.
   tick, a number at or above zero; anything else, or a late answer, is unusable, and the drive in
   force holds.
 
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers the control's amplitude against its alarm and abort bands.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
+
 ## Limits
 
 - **Drive ceiling** and **drive abort**, in volts peak at the amplifier's input. There is no default
@@ -212,7 +219,8 @@ identification predicts at the present frequency. Its prediction weight is live.
   velocity or displacement rating.
 - **Limit channels:** an input whose response must stay under a bound whatever the control point
   asks for, such as a fixture's resonance. Each has a bound in the profile's form, a value at each
-  frequency; a bound can be named for several channels to share. Where a limit channel would pass
+  frequency; a bound can be named for several channels to share. The bound is at full level and moves
+  with the test level, as the profile does. Where a limit channel would pass
   its bound the drive is held down there (the notch) and the control point may read under its
   profile; a limit channel outside its own abort band stops the run. The notch's settings (the
   drive under which a channel's gain is not estimated, its smoothing, and how fast the drive comes

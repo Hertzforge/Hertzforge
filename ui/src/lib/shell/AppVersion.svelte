@@ -12,6 +12,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { version } from '../../../package.json';
+	import { agentsShown, isAgentsClick } from '$lib/agent/shown.svelte';
 	import Icon from './Icon.svelte';
 	import { checkForUpdates, checksOnLaunch, hasUpdater, onPublished, publishedAtLaunch, setChecksOnLaunch, type Published } from './updates';
 
@@ -26,12 +27,30 @@
 	let onLaunch = $state(checksOnLaunch());
 	let open = $state(false);
 	let foot: HTMLDivElement;
+	/** What the click that turns agent controls on or off did, for a moment. */
+	let said = $state<string | null>(null);
+	let saidTimer: ReturnType<typeof setTimeout> | undefined;
 
 	onMount(() => {
 		const stop = onPublished((answer) => (found = answer));
 		void publishedAtLaunch();
-		return stop;
+		return () => {
+			stop();
+			clearTimeout(saidTimer);
+		};
 	});
+
+	function clicked(e: MouseEvent) {
+		if (!isAgentsClick(e)) {
+			open = !open;
+			return;
+		}
+		open = false;
+		agentsShown.set(!agentsShown.on);
+		said = agentsShown.on ? 'Agent controls on' : 'Agent controls off';
+		clearTimeout(saidTimer);
+		saidTimer = setTimeout(() => (said = null), 2500);
+	}
 
 	const mark = $derived(
 		found === 'newer'
@@ -58,13 +77,14 @@
 		data-testid="app-version"
 		aria-expanded={open}
 		title={mark ? `v${version}. ${mark.words}.` : `v${version}. Click for ${desktop ? 'updates and options' : 'options'}.`}
-		onclick={() => (open = !open)}
+		onclick={clicked}
 	>
 		v{version}
 		{#if mark}
 			<span class="mark {found}" data-testid="app-update" data-found={found} aria-label={mark.words}><Icon name={mark.icon} size={9} /></span>
 		{/if}
 	</button>
+	{#if said}<div class="menu" role="status" data-testid="agents-said">{said}</div>{/if}
 	{#if open}
 		<div class="menu" data-testid="app-update-menu">
 			<label title="Service lives, and the specifications derived from them step by step. Untick to take it out of the list.">

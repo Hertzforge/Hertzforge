@@ -647,6 +647,7 @@
     "timing.window_s"
    ],
    "never": [
+    "schedule.aborts_off_db",
     "channels.drives.*.abort_vpk",
     "channels.drives.*.ceiling_vpk",
     "channels.limits.*.abort_peak",

@@ -8,6 +8,7 @@
 //! the run is the controller's.
 
 use super::preview::{self, Synthesis};
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::spec_scale::{self, AboveSpec, AppliedScale, Scale, Spec};
 use crate::shock::config::{field_words, param_problem, Obj};
@@ -281,7 +282,7 @@ pub struct WireEnvelopeBand {
     pub abort_db: (f64, f64),
 }
 
-/// A limit channel's bound as sent: a per-band `None` is no bound there.
+/// A limit channel's bound, scaled with the test spec: a per-band `None` is no bound there.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WireBound {
     Flat { accel_g: f64 },
@@ -366,6 +367,8 @@ pub struct WireSrs {
     pub pvss: bool,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub pulses: Vec<u32>,
     pub start_db: f64,
     pub advance: Advance,
@@ -672,6 +675,7 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
     }
 
     let sch = c.obj("schedule")?;
+    let levels_off = LevelsOff::parse(sch.m, "config.schedule")?;
     let mode = sch.choice(
         "mode",
         &[
@@ -858,7 +862,7 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
                 let b = o.obj("bound")?;
                 let bound = match b.opt_str("kind")? {
                     Some("flat") => WireBound::Flat {
-                        accel_g: b.f64("accel_g")?,
+                        accel_g: b.f64("accel_g")? * Scale::factor(scale),
                     },
                     Some("per_band") => {
                         let a = b.array("bounds_g")?.ok_or_else(|| {
@@ -871,14 +875,17 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
                         for (k, v) in a.iter().enumerate() {
                             out.push(match v {
                                 Value::Null => None,
-                                v => {
-                                    Some(v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| {
-                                        bad(
-                                            &format!("{}[{k}]", b.at("bounds_g")),
-                                            "a bound is a number of g, or null for none",
-                                        )
-                                    })?)
-                                }
+                                v => Some(
+                                    v.as_f64()
+                                        .filter(|x| x.is_finite())
+                                        .map(|x| x * Scale::factor(scale))
+                                        .ok_or_else(|| {
+                                            bad(
+                                                &format!("{}[{k}]", b.at("bounds_g")),
+                                                "a bound is a number of g, or null for none",
+                                            )
+                                        })?,
+                                ),
                             });
                         }
                         WireBound::PerBand { bounds_g: out }
@@ -1008,6 +1015,7 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
         pvss,
         mode,
         levels_db,
+        levels_off,
         pulses,
         start_db,
         advance,
@@ -1266,6 +1274,7 @@ impl WireSrs {
         cfg.components = s.components.as_ref().map(WireComponents::engine_table);
         cfg.synthesis = s.opts();
         cfg.schedule = self.schedule();
+        cfg.level_switches = self.levels_off.switches(&self.levels_db);
         cfg.limits = self.limit_set(table);
         if let Some(f) = &self.feasibility {
             cfg.shaker = Some(f.shaker.clone());
@@ -2153,6 +2162,7 @@ fn check_schedule(r: &mut Report, w: &WireSrs) {
             "The schedule has no levels; give at least the full level.",
         ));
     }
+    w.levels_off.report(&w.levels_db, "schedule", r);
     for (i, l) in w.levels_db.iter().enumerate() {
         out_of_range(
             r,

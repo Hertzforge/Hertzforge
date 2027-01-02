@@ -1093,7 +1093,12 @@ pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
     // that is not there or is another agent's.
     (
         "seat.request",
-        &["not_configured", "no_sequence", "sequence_invalid"],
+        &[
+            "not_configured",
+            "no_sequence",
+            "not_proposable",
+            "sequence_invalid",
+        ],
     ),
     ("seat.answer", &["no_such_request", "not_your_request"]),
     // An agent's claim, other than resuming its own seat with its lease.

@@ -1024,6 +1024,13 @@ impl MimoTwrEngine {
     pub(crate) fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
         let t = &self.config.tolerances;
         let n = self.rec.record_len;
+        // A rung with its alarms or aborts off has no band for them.
+        let on = self
+            .config
+            .ladder
+            .switches()
+            .at(20.0 * scale.unwrap_or(1.0).log10());
+        let band = |on: bool, width: f64| if on { width } else { f64::INFINITY };
         let controls = match scale {
             Some(s) => self
                 .controls
@@ -1036,8 +1043,8 @@ impl MimoTwrEngine {
                         channel: ch.id.clone(),
                         slot: ch.slot,
                         reference: e.target.iter().map(|v| v * s).collect(),
-                        alarm_band: t.envelope_alarm_frac * pk,
-                        abort_band: t.envelope_abort_frac * pk,
+                        alarm_band: band(on.alarms, t.envelope_alarm_frac * pk),
+                        abort_band: band(on.aborts, t.envelope_abort_frac * pk),
                         widening: e.widening.iter().map(|v| v * s).collect(),
                     }
                 })

@@ -22,6 +22,7 @@
 //! parameters; on a hardware station each role's law must clear
 //! `hertzforge_mimo_mixed_laws::may_arm_in_role`.
 
+use crate::level_switches::{LevelsOff, ABORTS_OFF, ALARMS_OFF};
 use crate::mimo::saved_settings;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{Item, Report};
@@ -71,6 +72,8 @@ pub struct WireMimoMixed {
     pub fs_hz: f64,
     pub n_pts: usize,
     pub reference: Option<WireReference>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     /// The controller's members, the reference left out.
     pub core: Map<String, Value>,
 }
@@ -160,7 +163,11 @@ pub fn parse(config: &Value) -> Result<WireMimoMixed, MethodError> {
         e.remove("n_pts");
     }
     // The schedule's mode as Random's wire names it (`auto`, `manual`).
+    let mut levels_off = LevelsOff::default();
     if let Some(Value::Object(s)) = core.get_mut("schedule") {
+        levels_off = LevelsOff::parse(s, "config.schedule")?;
+        s.remove(ALARMS_OFF);
+        s.remove(ABORTS_OFF);
         let mode = match s.get("mode").and_then(Value::as_str) {
             Some("auto") => Some("Auto"),
             Some("manual") => Some("Manual"),
@@ -220,6 +227,7 @@ pub fn parse(config: &Value) -> Result<WireMimoMixed, MethodError> {
         fs_hz,
         n_pts,
         reference,
+        levels_off,
         core,
     })
 }
@@ -735,6 +743,9 @@ pub fn check(
             return (r, None);
         }
     };
+    cfg.level_switches = w.levels_off.switches(&cfg.schedule.table_db);
+    w.levels_off
+        .report(&cfg.schedule.table_db, "schedule", &mut r);
     // A member the controller does not read would be taken for its default without
     // a word (a misspelt `peak_V` in a drive): what was written is compared with
     // what was read, and the first member that is not there is refused.

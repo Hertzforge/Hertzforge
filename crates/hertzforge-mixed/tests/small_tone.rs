@@ -65,6 +65,7 @@ fn cfg(floor: f64, schedule: PartSchedule, g: f64) -> MixedConfig {
     t.push(BreakpointRow::psd(20.0, floor));
     t.push(BreakpointRow::psd(1000.0, floor));
     MixedConfig {
+        level_switches: Default::default(),
         df_hz: 0.5,
         lines: 1961,
         nfft: Some(8192),
