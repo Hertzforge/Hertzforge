@@ -8,6 +8,7 @@
 
 use super::limits::{self, ReferenceLimits, VirtualLimitRow};
 use super::saved_settings;
+use crate::level_switches::{LevelsOff, ABORTS_OFF, ALARMS_OFF};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{unit_name, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -213,6 +214,8 @@ pub struct Schedule {
     pub mode: RunMode,
     /// `(level_db, dwell_s)`; the last level is full level.
     pub levels: Vec<(f64, Option<f64>)>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub full_level_s: f64,
 }
 
@@ -570,7 +573,11 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
         p,
     )?;
     if let Some(sc) = s.get("schedule").and_then(Value::as_object) {
-        closed(sc, &["mode", "levels", "full_level_s"], "setup.schedule")?;
+        closed(
+            sc,
+            &["mode", "levels", "full_level_s", ALARMS_OFF, ABORTS_OFF],
+            "setup.schedule",
+        )?;
         closed_each(sc, "levels", &["db", "dwell_s"], "setup.schedule")?;
     }
     closed_at(s, "backend", &["kind"], p)?;
@@ -1580,9 +1587,13 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             ));
         }
     }
+    let levels_off = LevelsOff::parse(sc, "setup.schedule")?;
+    let table: Vec<f64> = levels.iter().map(|l| l.0).collect();
+    levels_off.report(&table, "setup.schedule", &mut report);
     let schedule = Schedule {
         mode,
         levels,
+        levels_off,
         full_level_s: number(sc, "full_level_s", "setup.schedule")?.unwrap_or(300.0),
     };
 
@@ -1935,7 +1946,7 @@ pub fn setup_json(s: &MimoSetup) -> Value {
             "law_misses": s.control.law_misses,
             "soft_start_db": num(s.control.soft_start_db),
         },
-        "schedule": {
+        "schedule": s.schedule.levels_off.described(json!({
             "mode": crate::random::view::mode_name(s.schedule.mode),
             "levels": s.schedule.levels.iter().map(|(db, dwell)| {
                 let mut m = Map::new();
@@ -1946,7 +1957,7 @@ pub fn setup_json(s: &MimoSetup) -> Value {
                 Value::Object(m)
             }).collect::<Vec<_>>(),
             "full_level_s": num(s.schedule.full_level_s),
-        },
+        })),
         "backend": s.backend.as_ref().map(|k| json!({"kind": k})),
     });
     if let Some(n) = s.control.abort_bands_per_octave {

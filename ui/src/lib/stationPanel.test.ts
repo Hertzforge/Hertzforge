@@ -40,6 +40,33 @@ const MODULE = {
 };
 
 describe('the station panel', () => {
+	it('says what each device can do, and what nobody reported', () => {
+		const device = (id: string, inputs: number, outputs: number, capabilities?: unknown) => ({
+			id, product: 'NI', serial: '', simulated: false, parent: null, slot: null, timing_family: id,
+			inputs: Array.from({ length: inputs }, (_, k) => ({ id: `ai${k}`, label: `ai${k}` })),
+			outputs: Array.from({ length: outputs }, (_, k) => ({ id: `ao${k}`, label: `ao${k}` })), capabilities
+		});
+		const body = panel(
+			acqWith(
+				{
+					...NI,
+					devices: [
+						device('In', 4, 0, { input_ranges_v: [5], output_ranges_v: null, iepe: true, sample_rate_hz: { min: 1651.6, max: 51200 } }),
+						device('Out', 0, 4, { input_ranges_v: null, output_ranges_v: [10], iepe: null, sample_rate_hz: { min: 0.02, max: 100000 } }),
+						device('Old', 2, 0)
+					]
+				},
+				undefined,
+				{ stationDraft: { kind: 'ni', devices: [] } }
+			)
+		);
+		const cell = (name: string, id: string) => body.match(new RegExp(`data-testid="can-${name}-${id}"[^>]*>(.*?)</td>`, 's'))?.[1].replace(/<[^>]*>/g, '').trim();
+		const row = (id: string) => ['input', 'output', 'rate'].map((n) => cell(n, id));
+		expect(row('In')).toEqual(['4, ±5 V, IEPE', '-', '1,652 to 51,200 Hz']);
+		expect(row('Out')).toEqual(['-', '4, ±10 V', 'Up to 100,000 Hz']);
+		expect(row('Old')).toEqual(['2, range not reported', '-', 'Not reported']);
+	});
+
 	it('offers a rescan when the NI scan found no devices', () => {
 		const body = render(StationPanel, {
 			props: {

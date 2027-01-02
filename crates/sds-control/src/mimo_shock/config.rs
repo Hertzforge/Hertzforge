@@ -3,6 +3,7 @@
 //! refused `config_invalid`), the derived values, and the engine's configuration
 //! and target spec built from it.
 
+use crate::level_switches::{LevelsOff, ABORTS_OFF};
 use crate::protocol::{num, MethodError};
 use crate::shock::config::{self as sc, Obj, WirePulse};
 use crate::srs::config::{self as srsc, WireBands, WireSynthesis};
@@ -124,6 +125,8 @@ pub struct WireMs {
     pub lead_s: f64,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub max_pulses_per_level: u64,
     pub full_level_pulses: u64,
     pub cooling_s: f64,
@@ -313,6 +316,7 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
             "levels_db",
             "max_pulses_per_level",
             "full_level_pulses",
+            ABORTS_OFF,
         ],
     )?;
     closed(
@@ -495,7 +499,9 @@ pub fn parse(config: &Value) -> Result<WireMs, MethodError> {
     let mut levels_db = DEFAULT_LEVELS_DB.to_vec();
     let mut max_pulses_per_level = 3;
     let mut full_level_pulses = 3;
+    let mut levels_off = LevelsOff::default();
     if let Some(s) = c.opt_obj("schedule")? {
+        levels_off = LevelsOff::parse(s.m, "config.schedule")?;
         mode = s.choice(
             "mode",
             &[
@@ -551,6 +557,7 @@ pub fn parse(config: &Value) -> Result<WireMs, MethodError> {
         lead_s,
         mode,
         levels_db,
+        levels_off,
         max_pulses_per_level,
         full_level_pulses,
         cooling_s,
@@ -1013,6 +1020,7 @@ impl WireMs {
                 levels_db: self.levels_db.clone(),
                 max_pulses_per_level: self.max_pulses_per_level as u32,
                 full_level_pulses: self.full_level_pulses as u32,
+                switches: self.levels_off.switches(&self.levels_db),
             },
             identification: IdentificationPlan {
                 drive_vrms: self.drive_vrms,
@@ -1311,6 +1319,7 @@ impl WireMs {
             (0.0..=1.0).contains(&self.lead_s),
             "a lead is 0 to 1 s",
         );
+        self.levels_off.report(&self.levels_db, "schedule", &mut r);
         let l = &self.levels_db;
         if l.is_empty() {
             err(

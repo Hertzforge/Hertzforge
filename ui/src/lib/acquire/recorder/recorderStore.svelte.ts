@@ -12,6 +12,7 @@
  * at, the pre-window it holds), never what was asked.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
@@ -192,6 +193,7 @@ export class RecorderStore {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadRecorderSetup(read(this.localStore, SETUP_KEY));
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultRecorderSetup, locked: () => this.locked });
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {

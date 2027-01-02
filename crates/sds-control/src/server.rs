@@ -4057,12 +4057,12 @@ impl Service {
         let dry_run = protocol::param_bool(params, "dry_run")?.unwrap_or(false);
         let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
-        let mut table_report = table::validate(&inner.table.table, &inner.ctx());
+        let mut table_report = table::validate(&inner.table.looked_at(), &inner.ctx());
         // A plant the simulator holds from a file is played on this table's rows: a
         // table it cannot play is said now, as the arm would refuse it.
         if let Some(plant) = inner.stations.given_plant() {
             let fs_hz = cfg.loop_config().fs_hz;
-            if let Err(e) = station::given_plant_on(plant, fs_hz, &inner.table.table) {
+            if let Err(e) = station::given_plant_on(plant, fs_hz, &inner.table.looked_at()) {
                 table_report.errors.push(table::Item::field(
                     "plant_unknown",
                     "channels",
@@ -4070,7 +4070,13 @@ impl Service {
                 ));
             }
         }
-        let (report, derived) = cfg.check(&inner.table.table);
+        table_report.warnings.extend(table::ceiling_over_output(
+            &inner.table.looked_at(),
+            &inner.ctx(),
+            "control.drive_ceiling_vrms",
+            table::Ceiling::RandomRms(cfg.control.drive_ceiling_vrms),
+        ));
+        let (report, derived) = cfg.check(&inner.table.looked_at());
         if dry_run {
             let mut all = table_report.clone();
             all.extend(report.clone());
@@ -4154,6 +4160,7 @@ impl Service {
             phase: "idle",
             mode: cfg.mode,
             levels_db: cfg.levels.iter().map(|l| l.0).collect(),
+            levels_off: cfg.levels_off.clone(),
             spec_scale_db: derived.scale.as_ref().map(|s| s.db),
             full_level_s: cfg.full_level_s,
             station: station_ref.clone(),
@@ -4256,6 +4263,7 @@ impl Service {
             }
         };
         Ok(ArmContext {
+            above_spec_by: None,
             table: inner.table.table.clone(),
             station: plan,
             scanner: self.opts.scanner.clone(),
@@ -4334,7 +4342,9 @@ impl Service {
                 )
                 .with_detail(json!({ "run_id": id })));
             }
-            let ctx = self.arm_context(&inner, &run, conn)?;
+            let mut ctx = self.arm_context(&inner, &run, conn)?;
+            ctx.above_spec_by =
+                approval_methods::above_spec_word(!start && above_spec_confirmed, &ctx.by);
             (run, ctx)
         };
         if start {
@@ -4348,16 +4358,8 @@ impl Service {
                 }),
                 None => None,
             };
-            run.ask(
-                |reply| Cmd::Arm {
-                    ack,
-                    above_spec_confirmed,
-                    ctx,
-                    reply,
-                },
-                ARM_WAIT,
-            )
-            .await?;
+            run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
+                .await?;
         }
         Ok(view::state_json(Some(&run.view())))
     }

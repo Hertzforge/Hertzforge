@@ -631,7 +631,7 @@ def test_a_run_with_no_full_level_spectrum_judges_nothing(projects):
 
 #: what each golden run's outcome summary must say in its report
 OUTCOME = {
-    'random': 'control estimate: 9 of 9 lines within the alarm limits -3/+3 dB, worst +0.72 dB at 120 Hz',
+    'random': 'control estimate: 9 of 9 lines within the alarm limits -3/+3 dB, worst +0.69 dB at 120 Hz',
     'sine': (('control composite: 12 of 12 points within -1.5/+1.5 dB, worst -0.28 dB at '
               '308.221 Hz'),
              "24 points in the controller's settle window, not judged"),

@@ -770,3 +770,14 @@ pub fn first_series(e: &Event, id: &str) -> (Vec<f64>, Vec<f64>) {
     let of = |k: &str| d.array(&s[k]).unwrap().to_f64();
     (of("x"), of("y"))
 }
+
+/// A finished run a band ended: how it ended, and the level it was at, dB. With a band no
+/// control can hold, that is the first level of the schedule that has its aborts on.
+pub fn ended_by_a_band(end: &Value) -> f64 {
+    let e = &end["end"];
+    assert!(
+        matches!(e["outcome"].as_str(), Some("aborted" | "safe_stop")),
+        "no abort ended it: {e}"
+    );
+    e["level_db"].as_f64().unwrap_or_else(|| panic!("{e}"))
+}

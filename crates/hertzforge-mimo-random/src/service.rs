@@ -3350,8 +3350,9 @@ impl MimoRandomService {
         if let Some(t) = tolerance_loop(time_s, &counts, trip) {
             self.ls.tolerance.push(t);
         }
+        let on = self.cfg.level_switches.at(self.schedule_level_db);
         for (i, &(abort, alarm, worst, judged)) in counts.iter().enumerate() {
-            if abort >= trip(judged) {
+            if on.aborts && abort >= trip(judged) {
                 self.abort(MimoTripKind::Envelope {
                     control: i,
                     abort_lines: abort,
@@ -3361,7 +3362,7 @@ impl MimoRandomService {
                 });
                 return false;
             }
-            if alarm > 0 {
+            if on.alarms && alarm > 0 {
                 self.log.push(MimoEventKind::EnvelopeAlarm {
                     control: i,
                     lines: alarm,

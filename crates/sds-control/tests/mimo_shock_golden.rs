@@ -142,6 +142,7 @@ fn view_of(s: &Value) -> MsView {
         verdict: leak(&s["verdict"]),
         scaled_aborts: s["scaled_aborts"].as_bool().unwrap(),
         mode: hertzforge_shock_common::ShockRunMode::Auto,
+        levels_off: Default::default(),
         levels_db: s["levels_db"]
             .as_array()
             .unwrap()

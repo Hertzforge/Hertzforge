@@ -16,6 +16,7 @@
  * channels by name, never by their place in the set.
  */
 
+import { startRate } from '../stationNow.svelte';
 import { sameRate, shownNumber } from '../shownNumber';
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { LawEntry, MimoShape } from '$lib/protocol/mimo';
@@ -25,6 +26,8 @@ import { lawWireParams, type LawDraft } from '../law/lawForm';
 import type { Brought } from '../setupFiles/brought';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
+import { fitOff, offFromWire, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -79,6 +82,8 @@ export interface MtwrDraft {
 	prediction: MimoTwrPredictionSettings;
 	ladder: {
 		rungs_db: number[];
+		/** One for each level: whether its alarms or aborts are switched off. */
+		off: LevelOff[];
 		mode: LadderMode;
 		max_plays_per_rung: number;
 		repeats: { kind: MtwrRepeatKind; count: number; duration_s: number };
@@ -106,7 +111,7 @@ export const RATES = [1024, 2048, 2560, 4096, 5120, 8192, 10240, 12800, 16384, 2
 export function defaultMtwrSetup(): MtwrDraft {
 	return {
 		title: 'MIMO TWR',
-		fs_hz: 8192,
+		fs_hz: startRate(8192),
 		controls: [],
 		notControls: [],
 		drives: [],
@@ -115,7 +120,7 @@ export function defaultMtwrSetup(): MtwrDraft {
 		conditioning: { remove_mean: true, highpass_hz: null, fix_ends: true, lead_in_s: 0.5, lead_out_s: 0.5 },
 		identification: { grid_points: null, coherence_floor: 0.8, level_db: -20, max_drive_vrms: 1 },
 		prediction: { judge_reachable: false, peak_velocity: null, displacement_pkpk: null },
-		ladder: { rungs_db: defaultLevels(), mode: 'auto', max_plays_per_rung: 8, repeats: { kind: 'once', count: 2, duration_s: 60 }, correct_between_repeats: false, end_on_repeat_miss: false },
+		ladder: { rungs_db: defaultLevels(), off: fitOff(null, defaultLevels().length), mode: 'auto', max_plays_per_rung: 8, repeats: { kind: 'once', count: 2, duration_s: 60 }, correct_between_repeats: false, end_on_repeat_miss: false },
 		law: { id: '', params: {} },
 		tolerances: { ...MIMO_TWR_DEFAULT_TOLERANCES },
 		limits: { ...MIMO_TWR_DEFAULT_LIMITS },
@@ -143,6 +148,7 @@ export function mergeMtwrSetup(saved: Partial<MtwrDraft> | null): MtwrDraft {
 	out.prediction = { ...base.prediction, ...(saved.prediction ?? {}) };
 	out.ladder = { ...base.ladder, ...(saved.ladder ?? {}) };
 	out.ladder.rungs_db = arr(out.ladder.rungs_db, base.ladder.rungs_db);
+	out.ladder.off = fitOff(out.ladder.off, out.ladder.rungs_db.length);
 	out.ladder.repeats = { ...base.ladder.repeats, ...(saved.ladder?.repeats ?? {}) };
 	out.law = { ...base.law, ...(saved.law ?? {}) };
 	out.tolerances = { ...base.tolerances, ...(saved.tolerances ?? {}) };
@@ -327,7 +333,8 @@ export function toMtwrConfig(d: MtwrDraft, law: LawEntry | null): MimoTwrConfig 
 			max_plays_per_rung: d.ladder.max_plays_per_rung,
 			repeats: rp.kind === 'once' ? { kind: 'once' } : rp.kind === 'count' ? { kind: 'count', count: rp.count } : { kind: 'duration', duration_s: rp.duration_s },
 			correct_between_repeats: d.ladder.correct_between_repeats,
-			end_on_repeat_miss: d.ladder.end_on_repeat_miss
+			end_on_repeat_miss: d.ladder.end_on_repeat_miss,
+			...offToWire(d.ladder.rungs_db, d.ladder.off)
 		},
 		law: { id: d.law.id, params: lawWireParams(law, d.law.params) },
 		tolerances: { ...d.tolerances },
@@ -364,6 +371,7 @@ export function fromMtwrConfig(c: MimoTwrConfig): MtwrDraft {
 		prediction: { ...base.prediction, ...(c.prediction ?? {}) },
 		ladder: {
 			rungs_db: [...(c.ladder?.rungs_db ?? STANDARD_LEVELS)],
+			off: offFromWire(c.ladder?.rungs_db ?? STANDARD_LEVELS, c.ladder),
 			mode: c.ladder?.mode ?? base.ladder.mode,
 			max_plays_per_rung: c.ladder?.max_plays_per_rung ?? base.ladder.max_plays_per_rung,
 			repeats: { kind: rp.kind, count: rp.kind === 'count' ? rp.count : base.ladder.repeats.count, duration_s: rp.kind === 'duration' ? rp.duration_s : base.ladder.repeats.duration_s },

@@ -1875,6 +1875,7 @@ fn main() {
                 per_rung: case.rung,
                 full_for: RungFor::Seconds(1e9),
             },
+            switches: Default::default(),
         },
         fs_hz: case.fs_hz,
         tick_s: case.tick_s,

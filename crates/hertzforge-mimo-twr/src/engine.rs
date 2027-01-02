@@ -12,6 +12,7 @@ use crate::limits::{
 };
 use crate::play::{ControlVerdict, PlayKind, PlayVerdict};
 use crate::setup::{LimitBound, SetupError};
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -234,6 +235,19 @@ pub struct LadderSettings {
     /// How a rung is left.
     #[serde(default = "default_rung_rule")]
     pub rung_rule: RungRule,
+    /// The rungs, dB, whose envelope alarms are switched off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms_off_db: Vec<f64>,
+    /// The rungs, dB, whose envelope aborts are switched off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aborts_off_db: Vec<f64>,
+}
+
+impl LadderSettings {
+    /// Each rung and what is judged there.
+    pub fn switches(&self) -> LevelSwitches {
+        LevelSwitches::from_lists(&self.rungs_db, &self.alarms_off_db, &self.aborts_off_db)
+    }
 }
 
 /// The law a run uses: a built-in's id or a law file's catalog id, with its

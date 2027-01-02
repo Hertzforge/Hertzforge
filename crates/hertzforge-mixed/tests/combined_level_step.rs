@@ -81,6 +81,7 @@ fn cfg() -> MixedConfig {
         ratio: r,
     };
     MixedConfig {
+        level_switches: Default::default(),
         df_hz: 0.5,
         lines: 4000,
         nfft: Some(16384),

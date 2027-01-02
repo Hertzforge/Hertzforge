@@ -109,10 +109,17 @@ impl Service {
         let w = config::parse(config)?;
         let (tbl, table_report) = {
             let inner = self.inner.lock().await;
-            (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
-            )
+            (inner.table.looked_at(), {
+                let ctx = inner.ctx();
+                let mut report = table::validate(&inner.table.looked_at(), &ctx);
+                report.warnings.extend(table::ceiling_over_output(
+                    &inner.table.looked_at(),
+                    &ctx,
+                    "limits.drive_vpk_ceiling",
+                    table::Ceiling::Peak(w.drive_vpk_ceiling),
+                ));
+                report
+            })
         };
         let root = self.opts.data_root.clone();
         let id = w.law.id.clone();

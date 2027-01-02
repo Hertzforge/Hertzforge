@@ -138,7 +138,7 @@ impl Service {
         let w = config::parse(config)?;
         let free = hertzforge_capture::free_space_bytes_for(&self.recorder_root()).ok();
         let inner = self.inner.lock().await;
-        let tbl = inner.table.table.clone();
+        let tbl = inner.table.looked_at();
         let mut report = table::validate(&tbl, &inner.ctx());
         // A drive row is not an error for a Recorder run: it is not opened.
         report

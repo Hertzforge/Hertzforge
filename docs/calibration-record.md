@@ -230,8 +230,9 @@ noise floor and overload mark, and the IEPE excitation fixture.
 The control service runs the procedure on the selected station (schema/PROTOCOL.md, "Station
 Calibration"): `calibrate.plan` shows the steps without opening anything, `calibrate.configure`
 and `calibrate.start` set a run going, and the run waits on each step a person (or, for a
-connection or a device's limits, an agent) answers. The acknowledgment and the acceptance of
-corrections are a person's alone: the seat refuses them to an agent, and so does the method.
+device's limits, an agent) answers. The acknowledgment, the word that a connection is made and the
+acceptance of corrections are a person's alone: the seat refuses them to an agent, and so does the
+method. While an agent holds the seat, a person gives them from any person's screen.
 
 - **The station** is opened at the first level the procedure drives and closed whenever the run
   waits on a person, with every output ramped to 0 V first. It is built raw (the record in force

@@ -6,7 +6,10 @@
 	 * again for the repeats asked: once, a count, or for a time.
 	 */
 	import Findings from '../Findings.svelte';
+	import LevelSwitchTable from '../LevelSwitchTable.svelte';
 	import NumberField from '../NumberField.svelte';
+	import { offAsTyped } from '../levelsOff';
+	import type { LevelOff } from '../levelsOff';
 	import { parseRungs } from './mtwrSetup';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 
@@ -21,6 +24,7 @@
 	const E = $derived(mt.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
 	let text = $state<string | null>(null);
+	let began: { levels: number[]; rows: LevelOff[] } = { levels: [], rows: [] };
 	const shown = $derived(text ?? l.rungs_db.join(', '));
 	const recordS = $derived(mt.check && mt.checkedKey === mt.key ? (mt.check.derived?.grid.record_s ?? null) : null);
 </script>
@@ -30,7 +34,7 @@
 	<div class="aq-fields">
 		<div class="tf wide">
 			<label class="lbl" for="mtwr-rungs">Levels</label>
-			<input id="mtwr-rungs" class="field" class:invalid={errs('ladder.rungs_db').length > 0} type="text" value={shown} disabled={locked} oninput={(e) => { text = e.currentTarget.value; l.rungs_db = parseRungs(text); }} onblur={() => (text = null)} aria-describedby="mtwr-rungs-help" data-testid="mtwr-rungs" />
+			<input id="mtwr-rungs" class="field" class:invalid={errs('ladder.rungs_db').length > 0} type="text" value={shown} disabled={locked} oninput={(e) => { text = e.currentTarget.value; l.rungs_db = parseRungs(text); l.off = offAsTyped(l.rungs_db, began); }} onfocus={() => (began = { levels: [...l.rungs_db], rows: l.off.map((o) => ({ ...o })) })} onblur={() => (text = null)} aria-describedby="mtwr-rungs-help" data-testid="mtwr-rungs" />
 			<span id="mtwr-rungs-help" class="aq-small aq-muted">In dB under the reference, rising, the last at 0. For example -12, -9, -6, -3, 0.</span>
 		</div>
 		<div class="tf">
@@ -43,6 +47,7 @@
 		</div>
 		<NumberField id="mtwr-max-plays" label="Plays a level, at most" integer step={1} min={1} max={8} bind:value={l.max_plays_per_rung} errors={errs('ladder.max_plays_per_rung')} help="A level that has not passed after these ends the run." disabled={locked} testid="mtwr-max-plays" />
 	</div>
+	<LevelSwitchTable levels={l.rungs_db} rows={l.off} disabled={locked} testid="mtwr-level" />
 	<Findings items={errs('ladder.rungs_db').map((message) => ({ level: 'error' as const, message }))} />
 
 	<div class="aq-group">

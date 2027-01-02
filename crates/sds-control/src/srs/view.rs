@@ -317,6 +317,8 @@ pub struct SrsView {
     pub clock: Option<&'static str>,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: crate::level_switches::LevelsOff,
     /// The scale on the test spec, dB, where it has one.
     pub spec_scale_db: Option<f64>,
     pub level_db: Option<f64>,
@@ -371,7 +373,7 @@ pub fn state_json(v: Option<&SrsView>) -> Value {
         "class": v.station.class,
         "devices": v.station.devices.iter().map(|(id, sn)| json!({"id": id, "serial": sn})).collect::<Vec<_>>(),
     });
-    let mut out = json!({
+    let mut out = v.levels_off.described(json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -423,7 +425,7 @@ pub fn state_json(v: Option<&SrsView>) -> Value {
             v.checks.as_deref().map(Vec::as_slice),
         ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
-    });
+    }));
     if let (Some(db), Value::Object(m)) = (v.spec_scale_db, &mut out) {
         m.insert("spec_scale_db".into(), rn(db, 3));
     }
@@ -480,6 +482,7 @@ pub fn configured_view(
         clock: None,
         mode: cfg.mode,
         levels_db: cfg.levels_db.clone(),
+        levels_off: cfg.levels_off.clone(),
         spec_scale_db: derived.scale.as_ref().map(|s| s.db),
         level_db: None,
         rung: None,

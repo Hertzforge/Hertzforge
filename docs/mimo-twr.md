@@ -501,6 +501,14 @@ ended it is added to the open project, and **Open in Analysis** shows it there, 
 identification as an FRF and a coherence; the time response comparison and the fatigue tools then
 work on the finished run.
 
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers every control's envelope during a play. A level
+still has to pass.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
+
 ## Honest Limits
 
 - **The laws are young.** No MIMO TWR law has run on a shaker. Their stated limits come from

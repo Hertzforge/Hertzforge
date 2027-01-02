@@ -330,7 +330,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             },
             "ring_out_s": num(cfg.ring_out_s),
             "pvss": cfg.pvss,
-            "schedule": {
+            "schedule": cfg.levels_off.described(json!({
                 "mode": mode_name(cfg.mode),
                 "levels_db": nums(&cfg.levels_db),
                 "pulses": per_level,
@@ -338,7 +338,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                 "advance": cfg.advance.name(),
                 "max_pulses_per_level": cfg.max_pulses_per_level,
                 "max_pulses": cfg.max_pulses,
-            },
+            })),
             "spacing": {
                 "cooling_s": num(cfg.cooling_s),
                 "settling_s": num(cfg.settling_s),

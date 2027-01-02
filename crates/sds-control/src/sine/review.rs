@@ -153,7 +153,7 @@ pub fn review(
                 .profile
                 .target_accel_g_pk(hz)
                 .zip(gain(*channel, k))
-                .map(|(bound, g)| bound / g)
+                .map(|(bound, g)| bound * scale / g)
             else {
                 continue;
             };
@@ -471,16 +471,24 @@ mod tests {
     }
 
     #[test]
-    fn the_prediction_is_at_the_last_level_and_a_limit_stays_where_it_was_set() {
-        // 6.02 dB under full level the resonance reads half as much: 2 g, 1.9 dB under 2.5 g.
+    fn the_prediction_and_the_limit_are_both_at_the_last_level() {
+        // 6.02 dB under full level the resonance reads half as much, 2 g, and the limit stands at
+        // half of 2.5 g: as far over it as at full level, 4.1 dB.
         let r = found(
             &config(2.5, 5.0, 20.0 * 0.5f64.log10(), sweep()),
             &table(),
             &heard(),
         );
+        let said = flags(&r, 2);
+        assert!(
+            said[0].starts_with("Limit will be active from 300 to ")
+                && said[0].ends_with("by up to 4.1 dB"),
+            "{said:?}"
+        );
         assert_eq!(
-            flags(&r, 2),
-            ["Limit will not be active: 1.9 dB under it at the nearest, 300 Hz"]
+            r.rows[1].peak,
+            Some(1.25),
+            "held at its limit at that level"
         );
         assert!((r.drive.unwrap().peak_v.unwrap() - 0.25).abs() < 1e-9);
     }

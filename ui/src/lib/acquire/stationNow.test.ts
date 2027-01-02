@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory, type MockConnection } from '$lib/protocol/mock/socket';
-import { armingWords, ratesNow, setArming, setRates, withArming } from './stationNow.svelte';
+import { armingWords, ratesNow, setArming, setRates, startRate, startsOnStation, withArming } from './stationNow.svelte';
 import { AcquireState } from './store.svelte';
 
 const HERE = 'src/lib/acquire';
@@ -96,5 +96,40 @@ describe('the sample rate of a setup', () => {
 		// a modal test runs from 256 Hz, under the rates offered, so it is typed there
 		const typed = COMPONENTS.filter(({ text }) => /<NumberField[^>]*bind:value=\{[^}]*\.fs_hz\}/.test(text)).map((c) => c.file);
 		expect(typed).toEqual(['modal_test/ModalAcquisition.svelte']);
+	});
+});
+
+describe('a new setup on the station it will run on', () => {
+	const NI_9234 = [25, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1].map((n) => 51200 / n);
+	const USUAL = [1024, 2048, 4096, 8192, 12800, 16384, 25600, 51200];
+
+	it('starts at the usual rate where the station has it, or the next one it has', () => {
+		setRates(null);
+		expect(startRate(8192)).toBe(8192);
+		setRates(NI_9234);
+		expect(startRate(8192)).toBeCloseTo(8533.333, 2);
+		expect(startRate(51200)).toBe(51200);
+		setRates([1000, 2000]);
+		expect(startRate(8192)).toBe(2000);
+	});
+
+	it('moves with the station until someone changes it, and never after', () => {
+		const fresh = () => ({ title: '', fs: startRate(8192) });
+		setRates(USUAL);
+		let setup = fresh();
+		let locked = false;
+		startsOnStation({ get: () => setup, set: (d) => (setup = d), fresh, locked: () => locked });
+		setRates(NI_9234);
+		expect(setup.fs).toBeCloseTo(8533.333, 2);
+		setRates(USUAL);
+		expect(setup.fs).toBe(8192);
+		locked = true;
+		setRates(NI_9234);
+		expect(setup.fs).toBe(8192);
+		locked = false;
+		setRates(USUAL);
+		setup = { title: 'Opened from a file', fs: 8192 };
+		setRates(NI_9234);
+		expect(setup.fs).toBe(8192);
 	});
 });

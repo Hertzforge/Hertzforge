@@ -1215,6 +1215,7 @@ fn translate_srs(p: &SrsProfile) -> Result<SrsTestConfig, ProtocolError> {
 
     let (shaker, moving_mass) = feasibility_inputs(p.feasibility.as_ref())?;
     let cfg = SrsTestConfig {
+        level_switches: Default::default(),
         f_lo_hz: p.f_lo_hz,
         f_hi_hz: p.f_hi_hz,
         fraction: match p.fraction {

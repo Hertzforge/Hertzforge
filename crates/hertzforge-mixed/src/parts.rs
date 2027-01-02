@@ -16,6 +16,7 @@
 //! follower through its ratio over the motion of the part it follows.
 
 use hertzforge_breakpoints::BreakpointTable;
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::sweep::{sweep_seconds, SweepRate};
 use hertzforge_random::service::config::{
     CaptureRules, ControlSet, LevelSchedule, LimitProfile, MetaField, DEFAULT_COHERENCE_FLOOR,
@@ -807,6 +808,10 @@ pub struct MixedConfig {
     pub tracking_hz: f64,
     /// The level schedule; one level moves every part by the same dB.
     pub schedule: LevelSchedule,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     /// Test time at full level before the scheduled stop, seconds (Random's
     /// `full_level_duration_s`). `None` runs until every part's schedule ends
     /// or the operator stops.

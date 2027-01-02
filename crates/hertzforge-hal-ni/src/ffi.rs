@@ -782,6 +782,20 @@ impl Driver {
         self.dev_f64("DAQmxGetDevAOMaxRate", dev)
     }
 
+    pub fn dev_ai_min_rate(&self, dev: &str) -> Result<f64, NiError> {
+        self.dev_f64("DAQmxGetDevAIMinRate", dev)
+    }
+    pub fn dev_ao_min_rate(&self, dev: &str) -> Result<f64, NiError> {
+        self.dev_f64("DAQmxGetDevAOMinRate", dev)
+    }
+
+    /// The internal excitation currents the device's inputs offer, amperes. An NI
+    /// 9234 answers 0 and 0.002; a module that supplies none answers an empty list
+    /// (an NI 9263 on the bench, 2027-01-01).
+    pub fn dev_ai_excitation_a(&self, dev: &str) -> Result<Vec<f64>, NiError> {
+        self.dev_f64s("DAQmxGetDevAICurrentIntExcitDiscreteVals", dev)
+    }
+
     /// The device's analog-input voltage ranges as `(min, max)` pairs, in volts.
     /// DAQmx reports them as a flat `min0, max0, min1, max1, ...` array; 64 pairs
     /// is far more than any NI front end offers.
@@ -796,23 +810,29 @@ impl Driver {
     }
 
     fn dev_ranges(&self, name: &'static str, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
-        let cdev = cstr(dev)?;
-        let mut buf = vec![0.0f64; 128];
-        // SAFETY: signature matches
-        // `int32 DAQmxGetDevAIVoltageRngs(const char[], float64*, uInt32)`, and the
-        // same for the outputs.
-        let st = unsafe {
-            let f: FnGetDevF64ArrAttr = self.sym(name)?;
-            f(cdev.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
-        };
-        self.check(st, &format!("{name}({dev})"))?;
-        Ok(buf
+        Ok(self
+            .dev_f64s(name, dev)?
             .as_chunks::<2>()
             .0
             .iter()
             .map(|&[lo, hi]| (lo, hi))
             .filter(|&(lo, hi)| hi > lo)
             .collect())
+    }
+
+    /// An array attribute of a device, with the zeros past its end.
+    fn dev_f64s(&self, name: &'static str, dev: &str) -> Result<Vec<f64>, NiError> {
+        let cdev = cstr(dev)?;
+        let mut buf = vec![0.0f64; 128];
+        // SAFETY: signature matches
+        // `int32 DAQmxGetDevAIVoltageRngs(const char[], float64*, uInt32)`, which every
+        // float64 array attribute of a device has.
+        let st = unsafe {
+            let f: FnGetDevF64ArrAttr = self.sym(name)?;
+            f(cdev.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+        };
+        self.check(st, &format!("{name}({dev})"))?;
+        Ok(buf)
     }
 
     // --- TEDS (IEEE 1451.4), read only ---------------------------------------

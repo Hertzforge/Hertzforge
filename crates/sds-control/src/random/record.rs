@@ -340,6 +340,7 @@ pub fn limits_json(cfg: &WireConfig, table: &ChannelTable) -> (Value, Value) {
         .map(|l| {
             json!({"channel": l.channel, "kind": if l.force { "force" } else { "response" },
                    "unit": psd_unit(&unit_of(l.channel)),
+                   "stated_at": "full level; it moves with the test level",
                    "rows": l.rows.iter().map(|(f, c)| json!({"freq_hz": num(*f), "ceiling": num(*c)})).collect::<Vec<_>>()})
         })
         .collect();
@@ -397,12 +398,14 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             json!({"first_hz": num(lo as f64 * f.grid.df_hz), "lines": hi.saturating_sub(lo)}),
         );
     }
+    let schedule = cfg.levels_off.described(json!({
+        "mode": super::view::mode_name(cfg.mode), "levels": schedule,
+        "full_level_s": num(cfg.full_level_s)}));
     let mut setup = json!({
         "config": cfg.raw,
         "resolved": {
             "profile": profile_json(cfg),
-            "schedule": {"mode": super::view::mode_name(cfg.mode), "levels": schedule,
-                         "full_level_s": num(cfg.full_level_s)},
+            "schedule": schedule,
             "tolerances": {"alarm_db": [num(cfg.alarm_db.0), num(cfg.alarm_db.1)],
                            "abort_db": [num(cfg.abort_db.0), num(cfg.abort_db.1)]},
             "limits": limits,

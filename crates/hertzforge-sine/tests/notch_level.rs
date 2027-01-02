@@ -35,6 +35,18 @@ fn flat(g: f64, alarm: f64, abort: f64) -> SineProfile {
 
 #[test]
 fn the_notch_holds_a_limit_channel_at_its_limit_not_at_its_abort_edge() {
+    held_at(0.0);
+}
+
+/// The limit is stated at full level and moves with the level, as the control's profile does: at
+/// -6 dB the control asks for 0.5 g, under the 0.6 g stated, and is still held, at 0.3 g.
+#[test]
+fn the_limit_moves_with_the_level() {
+    held_at(-6.0);
+}
+
+fn held_at(level_db: f64) {
+    let limit_g = LIMIT_G * 10f64.powf(level_db / 20.0);
     let mut table = ChannelTable::new();
     let mut c = Channel::new(1);
     c.role = ChannelRole::Control;
@@ -78,8 +90,8 @@ fn the_notch_holds_a_limit_channel_at_its_limit_not_at_its_abort_edge() {
         notch: NotchGovernorConfig::default(),
         ladder: LadderConfig {
             sysid_level_db: -60.0,
-            start_db: 0.0,
-            table_db: vec![0.0],
+            start_db: level_db,
+            table_db: vec![level_db],
             per_rung: RungFor::Seconds(600.0),
             full_for: RungFor::Seconds(600.0),
         },
@@ -150,7 +162,7 @@ fn the_notch_holds_a_limit_channel_at_its_limit_not_at_its_abort_edge() {
     let worst = ticks
         .iter()
         .filter(|t| t.tick > 100)
-        .map(|t| 20.0 * (t.measured / LIMIT_G).log10())
+        .map(|t| 20.0 * (t.measured / limit_g).log10())
         .fold(0.0f64, |m, db| m.max(db.abs()));
     assert!(
         worst < 0.5,

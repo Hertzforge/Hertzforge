@@ -261,6 +261,7 @@ fn data_run() -> RunView {
         state: State::Running,
         phase: "full_level",
         mode: hertzforge_random::RunMode::Auto,
+        levels_off: Default::default(),
         levels_db: vec![-6.0, 0.0],
         spec_scale_db: None,
         full_level_s: 300.0,

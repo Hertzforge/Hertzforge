@@ -21,6 +21,7 @@
  * at the prediction.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, RefusalReason, RunRecordRef, Series, SimulatorChoice, SpectrumView, StationRef, View } from '../types';
 import { packedIndex, type LawEntry, type MimoBuildBreakpointsParams, type MimoReferenceResult } from '../mimo';
 import {
@@ -657,6 +658,7 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 			clock: actual ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			level_db: r.levelDb === null ? null : round(r.levelDb, 2),
 			t_s: r.t === null ? null : round(r.t, 3),
 			...levelProgress(r),

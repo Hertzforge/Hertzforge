@@ -20,7 +20,7 @@
 	const levelHelp = $derived.by(() => {
 		const g = shock.setup.pulse.amplitude_g * 10 ** (id.level_db / 20);
 		const at = Number.isFinite(g) ? `Here ${Number(g.toPrecision(3))} g at the largest peak. ` : '';
-		return `Against the pulse's peak. ${at}The drive for it is found in steps, never past the drive ceiling. Usual: -12 dB.`;
+		return `Against the pulse's peak. ${at}The drive for it is found in steps, never past the drive ceiling. Usual: -20 dB.`;
 	});
 </script>
 

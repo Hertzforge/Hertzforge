@@ -321,6 +321,8 @@
     "train.spacing_s"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "control.coherence_floor",
     "control.divergence_pulses",
     "control.first_drive_ratio",

@@ -41,6 +41,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "random.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",      // the levels whose alarms are switched off
+            "aborts_off_db",      // the levels whose aborts are switched off
             "abort_db",           // the profile's and each breakpoint's abort band
             "drive_ceiling_vrms", // the drive ceiling
             "drive_abort_vrms",   // the drive abort
@@ -65,6 +67,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_random.setup",
         param: "setup",
         keys: &[
+            "alarms_off_db",          // the levels whose alarms are switched off
+            "aborts_off_db",          // the levels whose aborts are switched off
             "abort_db",               // each control's abort band
             "abort_margin_db",        // each response limit's abort margin
             "ceiling_vrms",           // each drive's ceiling
@@ -99,6 +103,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "shock.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",     // the levels whose alarms are switched off
+            "aborts_off_db",     // the levels whose aborts are switched off
             "limits",            // drive ceiling and abort, peak acceleration, monitors
             "drive_vpk_ceiling", // the drive ceiling
             "drive_vpk_abort",   // the drive abort
@@ -124,6 +130,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "srs.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",        // the levels whose alarms are switched off
+            "aborts_off_db",        // the levels whose aborts are switched off
             "limits",               // drive ceiling and abort, monitors
             "limit_channels",       // the limit channels and their bounds
             "drive_vpk_ceiling",    // the drive ceiling
@@ -149,6 +157,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_shock.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",          // the levels whose alarms are switched off
+            "aborts_off_db",          // the levels whose aborts are switched off
             "ceiling_vpk",            // each drive's ceiling
             "abort_vpk",              // each drive's abort
             "abort_peak",             // each control's peak abort
@@ -175,6 +185,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_sine.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",     // the levels whose alarms are switched off
+            "aborts_off_db",     // the levels whose aborts are switched off
             "ceiling_vpk",       // each drive's ceiling
             "abort_vpk",         // each drive's abort
             "limits",            // channel limits and the kinematic monitor
@@ -199,6 +211,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_twr.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",        // the levels whose alarms are switched off
+            "aborts_off_db",        // the levels whose aborts are switched off
             "limits",               // the response limits
             "envelope_abort_frac",  // the envelope abort band
             "envelope_points_out",  // the points the envelope abort allows out
@@ -220,6 +234,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_mixed.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",    // the levels whose alarms are switched off
+            "aborts_off_db",    // the levels whose aborts are switched off
             "abort_db",         // each control's abort band
             "ceiling_vrms",     // each drive's rms ceiling
             "peak_v",           // each drive's peak, the clip
@@ -242,20 +258,22 @@ pub const PROTECTED: &[Protected] = &[
         method: "sine.configure",
         param: "config",
         keys: &[
-            "limits",            // drive ceiling and abort, channel limits, kinematic monitor, notching
+            "alarms_off_db",     // the levels whose alarms are switched off
+            "aborts_off_db",     // the levels whose aborts are switched off
+            "limits", // drive ceiling and abort, channel limits, kinematic monitor, notching
             "drive_vpk_ceiling", // the drive ceiling
-            "drive_vpk_abort",   // the drive abort
+            "drive_vpk_abort", // the drive abort
             "kinematic_monitor", // the kinematic monitor
-            "divergence_s",      // the divergence abort's time
-            "max_step_db",       // the cap on each tick's drive step
+            "divergence_s", // the divergence abort's time
+            "max_step_db", // the cap on each tick's drive step
             "max_rise_db_per_s", // the cap on the drive's rise rate
             "max_rate_db_per_s", // the cap on the level's rate
-            "law_budget",        // the law's deadline
-            "call_budget_s",     // the law call's time budget
-            "law_misses",        // the law misses allowed
-            "safe_stop_s",       // the safe stop's ramp
-            "safe_stop_budget",  // the safe stop's time budget
-            "review",            // the review holds
+            "law_budget", // the law's deadline
+            "call_budget_s", // the law call's time budget
+            "law_misses", // the law misses allowed
+            "safe_stop_s", // the safe stop's ramp
+            "safe_stop_budget", // the safe stop's time budget
+            "review", // the review holds
         ],
         defaults: &[],
     },
@@ -264,6 +282,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "mixed.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",      // the levels whose alarms are switched off
+            "aborts_off_db",      // the levels whose aborts are switched off
             "limits",             // the response limits
             "limit_profiles",     // the limit profiles
             "abort_db",           // every abort band
@@ -295,6 +315,8 @@ pub const PROTECTED: &[Protected] = &[
         method: "twr.configure",
         param: "config",
         keys: &[
+            "alarms_off_db",        // the levels whose alarms are switched off
+            "aborts_off_db",        // the levels whose aborts are switched off
             "limits",               // drive ceiling, clip, rms limits, envelope abort
             "drive_vpk_ceiling",    // the drive ceiling
             "drive_clip_vpk",       // the drive clip
@@ -423,6 +445,20 @@ pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
         }
     }
     fields
+}
+
+/// The member of `setup` at a path as [`changes`] names it (`limits`, `profile.abort_db`,
+/// `channels.drives[1].ceiling_vrms`), if it has one.
+pub fn at<'a>(setup: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(setup, |v, part| {
+        let mut keys = part.split('[');
+        let named = keys.next().filter(|k| !k.is_empty());
+        let v = match named {
+            Some(k) => v.get(k)?,
+            None => v,
+        };
+        keys.try_fold(v, |v, i| v.get(i.strip_suffix(']')?.parse::<usize>().ok()?))
+    })
 }
 
 /// A list whose rows other protected members read by position: moving its rows changes
@@ -996,6 +1032,37 @@ mod tests {
 
     /// A virtual limit's weights go to the controls by position, so the same text over
     /// other controls is another limit.
+    /// In every test with a schedule: neither switched on nor off, whatever was there before.
+    #[test]
+    fn the_levels_switched_off_are_a_persons_to_change() {
+        let mut modules = 0;
+        for p in PROTECTED {
+            let part = match p.method {
+                "mimo_twr.configure" => "ladder",
+                m if p.keys.contains(&"aborts_off_db") => {
+                    assert!(crate::seat::classify(m).is_some());
+                    "schedule"
+                }
+                _ => continue,
+            };
+            modules += 1;
+            for key in ["alarms_off_db", "aborts_off_db"] {
+                if p.method == "mimo_shock.configure" && key == "alarms_off_db" {
+                    continue; // it judges no alarms against its control
+                }
+                let with = |v: Value| json!({ part: { key: v } });
+                let named = vec![format!("{part}.{key}")];
+                let on = json!({ part: {} });
+                let off = with(json!([-12]));
+                assert_eq!(changes(p, Some(&on), &off), named, "{}", p.method);
+                assert_eq!(changes(p, Some(&off), &on), named, "{}", p.method);
+                assert_eq!(changes(p, None, &off), named, "{}", p.method);
+                assert!(changes(p, Some(&off), &off).is_empty(), "{}", p.method);
+            }
+        }
+        assert_eq!(modules, 11);
+    }
+
     #[test]
     fn the_controls_a_virtual_limit_reads_are_protected_with_it() {
         let p = of("mimo_random.setup").unwrap();

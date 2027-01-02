@@ -193,7 +193,7 @@ pub fn status_json(f: Option<(&RunFacts<'_>, &MimoStatus)>) -> Value {
     if let Some(hold) = &s.setup_hold {
         m.insert("setup_hold".into(), hold.clone());
     }
-    Value::Object(m)
+    f.setup.schedule.levels_off.described(Value::Object(m))
 }
 
 /// What the status shows that a screen redraws on: a change in it is a

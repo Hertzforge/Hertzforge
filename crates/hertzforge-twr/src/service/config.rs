@@ -1,6 +1,7 @@
 //! The TWR run configuration - everything the operator edits, serializable for
 //! setups save/recall.
 
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use serde::{Deserialize, Serialize};
 
 use crate::control::TwrControl;
@@ -86,6 +87,10 @@ pub struct TwrConfig {
     pub inverse: InverseConfig,
     pub law: LawConfig,
     pub schedule: TwrLevelSchedule,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     pub run: RunSchedule,
     /// Keep correcting during scheduled playback (default false - a frozen,
     /// converged drive is deterministic report evidence).
@@ -153,6 +158,7 @@ impl TwrConfig {
             inverse: InverseConfig::default(),
             law: LawConfig::default(),
             schedule: TwrLevelSchedule::default(),
+            level_switches: LevelSwitches::default(),
             run: RunSchedule::Once,
             adapt_during_playback: false,
             limits: TwrLimits::default(),

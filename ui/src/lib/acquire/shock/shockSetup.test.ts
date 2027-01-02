@@ -166,7 +166,7 @@ describe('a configuration through the draft and back', () => {
 	it('opens a setup identified at a drive in volts at the usual level', () => {
 		const old = { ...defaultShockSetup(), identification: { drive_vrms: 0.3, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.8, review: false } };
 		const d = mergeShockSetup(old as unknown as Partial<ShockDraft>);
-		expect(d.identification).toEqual({ level_db: -12, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.8, review: false });
+		expect(d.identification).toEqual({ level_db: -20, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.8, review: false });
 	});
 
 	it('sends only the parameters the law declares', () => {

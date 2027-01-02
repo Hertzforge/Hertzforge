@@ -60,7 +60,7 @@
     "compute_s": 0.25
    },
    "identification": {
-    "level_db": -12,
+    "level_db": -20,
     "duration_s": 4,
     "nfft": 8192,
     "band_hz": [

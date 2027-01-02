@@ -27,19 +27,33 @@ On any refusal, find its reason in [references/refusals.md](references/refusals.
 3. Call `random.state`. If a run is live (`state` is `armed`, `running`, `review` or
    `stopping`), do not configure. Tell the person.
 
+4. Call `station.list` and read `selected`: the station this run will use and its `capabilities`
+   ("Know the Station" in `hertzforge-station-agent`). If the setup asks for more than it has, do not
+   configure. Tell the person what does not fit, and which station in the list would fit it.
+
 ## 2. Configure
 
 1. Check the setup first: `random.configure` with `{"config":{...},"dry_run":true}`.
 2. Read the answer's `errors` and `warnings`. Any error: stop and report it. Any warning: stop
    and tell the person; go on only if the person says so.
 3. Configure it: `random.configure` with `{"config":{...}}`, the same setup.
-4. A refusal `protected_setting` means the setup changes a limit. Stop and ask the person.
-   Never edit the setup to get past it.
+4. A refusal `protected_setting` means the setup changes a limit, or is the first one for this
+   test at the station. Never edit the setup to get past it. Go to step 3 and send the setup in
+   the request; configure it after the approval.
 
 ## 3. Ask for the Run
 
 1. Call `seat.request` with `{"kind":"run","module":"random","note":"<one line: what and
    why>"}`. It binds the setup configured now. Keep the request's `id`.
+   - A setup the service refused as `protected_setting`: add `"config":{...}`, the whole setup, and
+     say in `note` which limits change and why. The person sees each one, old and new.
+   - Read `runs[0].checks` in the answer: its `warnings` and `errors` are what the person is shown.
+     `errors` means the setup cannot be used: tell the person, and ask again with one that can.
+   - A level or a scale above the test spec: say so in `note`. The person who approves it confirms it,
+     and your start then goes ahead. Never send `above_spec_confirmed`.
+   - A channel table to change: add `"table":{"revision":<from channels.get>,"channels":[...]}`, every
+     row, and `"config"` too. Approval applies that table; the person loads nothing. For a table with
+     no run, send `{"kind":"table","table":{...}}` (level 2).
 2. Wait with `events_read`, topics `seat.approved`, `seat.declined`, `seat.approval_void`,
    `seat.why` and `session.changed`, `wait_s` 60, repeating from `next`.
 3. A person sets "Setup is ready" (`seat.setup_ready`) before approving. That is their word
@@ -50,16 +64,20 @@ On any refusal, find its reason in [references/refusals.md](references/refusals.
 5. `seat.declined`: do not start. Do not ask again unless the person asks you to.
 6. `seat.approval_void`: the setup, the table, the station or the seat changed. Do not start.
    Tell the person. Begin again at step 1 only if the person asks.
-7. `seat.approved` with your `id`: go on to step 4.
+7. `seat.approved` with your `id`: when the request carried a `config`, configure exactly that setup
+   now (`random.configure`). Then go on to step 4.
 
 ## 4. Start
 
 1. Call `random.start` with `{}`. It arms and starts, and it uses the approval.
 2. Send it once. A refusal is an answer: read its row in
    [references/refusals.md](references/refusals.md).
-3. `start_pending`: the station is being made ready. Do not send it again. Read
+3. `feasibility_exceeded`: the run asks for more than the shaker is rated for. Never send
+   `override_ack`. Tell the person what exceeds what: only they can accept it, by taking the seat back
+   and arming the run.
+4. `start_pending`: the station is being made ready. Do not send it again. Read
    `random.state` after a few seconds.
-4. `instrument_limit` or `instrument_limits_not_live`: an instrument limit stands. Do not
+5. `instrument_limit` or `instrument_limits_not_live`: an instrument limit stands. Do not
    start. Tell the person.
 
 ## 5. Follow the Run
@@ -80,7 +98,8 @@ The run holds after system identification when the setup asks for it (`state` `r
    `random.stop`, unless the person told you to leave it at the hold for them.
 4. A refusal `stop_condition` here means the hand-off stops you at holds. Leave the run as it
    is and tell the person.
-5. Never send changed terms at a hold (`hold_change`).
+5. Never send changed terms at a hold (`hold_change`). Propose them with `seat.request`, kind `act`,
+   when they are what the test needs.
 
 ## 7. Read the Outcome
 

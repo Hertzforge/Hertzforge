@@ -11,6 +11,7 @@
  * mode, where the wire requires them; in the other modes they stay on this screen.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { ChannelRow, ReportItem } from '$lib/protocol/types';
 import type { RecorderAveraging, RecorderConfig, RecorderSlope, RecorderTriggerMode, RecorderWindow } from '$lib/protocol/recorder';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
@@ -84,7 +85,7 @@ export const AVERAGING_CHOICES: { id: RecorderAveraging; label: string }[] = [
 export function defaultRecorderSetup(): RecorderDraft {
 	return {
 		title: 'Recorder run',
-		acquisition: { fs_hz: 12800 },
+		acquisition: { fs_hz: startRate(12800) },
 		trigger: { mode: 'manual', row: null, level: NaN, slope: 'rising', hysteresis: null, pre_s: 1, record_s: null, count: 1, holdoff_s: 0 },
 		analysis: { block: 2048, window: 'hann', overlap_pct: null, averaging: 'linear', averages: 8, decimation: 1, frf: null },
 		capture: { run_name: 'recorder', keep_free_gb: 1 },

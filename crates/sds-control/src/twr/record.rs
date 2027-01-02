@@ -142,7 +142,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                 "alignment_frames": num(cfg.alignment_frames),
                 "controller": serde_json::to_value(cfg.control()).unwrap_or(Value::Null),
             },
-            "schedule": {
+            "schedule": cfg.levels_off.described(json!({
                 "mode": mode_name(cfg.mode),
                 "levels_db": cfg.levels_db.iter().map(|l| num(*l)).collect::<Vec<_>>(),
                 "gate_pct": num(cfg.gate_pct),
@@ -150,7 +150,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                 "on_gate_fail": gate_fail_name(cfg.on_gate_fail),
                 "run": cfg.run.to_json(),
                 "plays_target": plays_target,
-            },
+            })),
             "limits": {
                 "drive_vpk_ceiling": num(cfg.drive_vpk_ceiling),
                 "drive_clip_vpk": cfg.drive_clip_vpk.map(num),

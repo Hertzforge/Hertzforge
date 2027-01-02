@@ -24,6 +24,8 @@ import type {
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
+import { fitOff, offFromWire, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -71,6 +73,8 @@ export interface TwrDraft {
 	schedule: {
 		mode: LadderMode;
 		levels_db: number[];
+		/** One for each level: whether its alarms or aborts are switched off. */
+		off: LevelOff[];
 		gate_pct: number;
 		max_iterations: number;
 		on_gate_fail: TwrGateFailPolicy;
@@ -140,7 +144,7 @@ export function defaultTwrSetup(): TwrDraft {
 		correction: { band_hz: [20, 2000], ref_floor_db: 50, min_band_energy: 0.9 },
 		law: { id: DEFAULT_TWR_LAW, params: {} },
 		control: { law_budget: 0.25, law_misses: 3, max_peak_rise_db: 10, max_bin_rise_db: 10, first_drive_ratio: 2, alignment_frames: 1 },
-		schedule: { mode: 'auto', levels_db: defaultLevels(), gate_pct: 10, max_iterations: 8, on_gate_fail: 'abort' },
+		schedule: { mode: 'auto', levels_db: defaultLevels(), off: fitOff(null, defaultLevels().length), gate_pct: 10, max_iterations: 8, on_gate_fail: 'abort' },
 		run: { schedule: 'once', count: 10, duration_s: 60 },
 		adaptation: { during_playback: false },
 		limits: {
@@ -185,6 +189,7 @@ export function mergeTwrSetup(saved: Partial<TwrDraft> | null): TwrDraft {
 	out.control = { ...base.control, ...(saved.control ?? {}) };
 	out.schedule = { ...base.schedule, ...(saved.schedule ?? {}) };
 	if (!Array.isArray(out.schedule.levels_db) || !out.schedule.levels_db.length) out.schedule.levels_db = base.schedule.levels_db;
+	out.schedule.off = fitOff(out.schedule.off, out.schedule.levels_db.length);
 	out.run = { ...base.run, ...(saved.run ?? {}) };
 	out.adaptation = { ...base.adaptation, ...(saved.adaptation ?? {}) };
 	out.limits = { ...base.limits, ...(saved.limits ?? {}) };
@@ -212,6 +217,7 @@ function runOf(d: TwrDraft): TwrRun {
 
 /** The configuration the draft describes, every field explicit. Call `localErrors` first. */
 export function toTwrConfig(d: TwrDraft, law: LawEntry | null): TwrConfig {
+	const { off, ...wireSchedule } = d.schedule;
 	return {
 		title: d.title.trim(),
 		reference: { sha256: d.reference.sha256, path: d.reference.path },
@@ -223,7 +229,7 @@ export function toTwrConfig(d: TwrDraft, law: LawEntry | null): TwrConfig {
 		inverse: { ...d.inverse },
 		correction: { ...d.correction, band_hz: [d.correction.band_hz[0], d.correction.band_hz[1]] },
 		control: { law: { id: d.law.id, params: lawWireParams(law, d.law.params) }, ...d.control },
-		schedule: { ...d.schedule, levels_db: [...d.schedule.levels_db] },
+		schedule: { ...wireSchedule, levels_db: [...wireSchedule.levels_db], ...offToWire(wireSchedule.levels_db, off) },
 		run: runOf(d),
 		adaptation: { ...d.adaptation },
 		limits: { ...d.limits },
@@ -266,7 +272,14 @@ export function fromTwrConfig(c: TwrConfig, facts: TwrReferenceFacts | null = nu
 		},
 		law: { id: c.control?.law?.id ?? DEFAULT_TWR_LAW, params: { ...((c.control?.law?.params ?? {}) as LawDraft['params']) } },
 		control: { ...base.control, ...control },
-		schedule: { ...base.schedule, ...(c.schedule ?? {}), levels_db: [...(c.schedule?.levels_db ?? STANDARD_LEVELS)] },
+		schedule: {
+			mode: c.schedule?.mode ?? base.schedule.mode,
+			levels_db: [...(c.schedule?.levels_db ?? STANDARD_LEVELS)],
+			off: offFromWire(c.schedule?.levels_db ?? STANDARD_LEVELS, c.schedule),
+			gate_pct: c.schedule?.gate_pct ?? base.schedule.gate_pct,
+			max_iterations: c.schedule?.max_iterations ?? base.schedule.max_iterations,
+			on_gate_fail: c.schedule?.on_gate_fail ?? base.schedule.on_gate_fail
+		},
 		run: {
 			schedule: run.schedule,
 			count: run.schedule === 'loop' ? run.count : base.run.count,

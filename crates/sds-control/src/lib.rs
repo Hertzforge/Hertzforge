@@ -65,6 +65,7 @@ pub mod judgment;
 #[cfg(target_os = "macos")]
 mod keep_awake;
 pub mod laws;
+pub mod level_switches;
 pub mod limit_review;
 pub mod mimo;
 pub mod mimo_mixed;
@@ -79,6 +80,7 @@ pub mod octave;
 pub mod playback;
 pub mod prerun;
 pub mod profiles;
+pub mod proposals;
 pub mod protocol;
 pub mod pulse;
 pub mod random;

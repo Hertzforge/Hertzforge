@@ -261,6 +261,7 @@ mod tests {
             parent: parent.map(str::to_string),
             slot: parent.map(|_| 1),
             ai_max_mv: None,
+            capabilities: Default::default(),
             inputs: (0..ai)
                 .map(|i| DiscoveredChannel {
                     id: format!("{id}/ai{i}"),

@@ -205,8 +205,6 @@ pub fn reference_at(setup: &MimoSineSetup, f_hz: f64, out: &mut [C64]) {
 pub fn limit_margins(setup: &MimoSineSetup, ident: &LawIdentification) -> Vec<Vec<(f64, f64)>> {
     let (n, m, p) = (setup.controls.len(), setup.drives.len(), setup.limits.len());
     let (lo, hi) = setup.test.band_hz();
-    let level = setup.schedule.ladder.table_db.last().copied();
-    let level = 10f64.powf(level.unwrap_or(0.0) / 20.0);
     // A dwell between two lines is read at its own frequency, as the core reads it.
     let grid = &ident.frequency_hz;
     let mut at: Vec<f64> = (grid.iter().copied())
@@ -239,7 +237,8 @@ pub fn limit_margins(setup: &MimoSineSetup, ident: &LawIdentification) -> Vec<Ve
             let Some(bound) = l.profile.target_accel_g_pk(f) else {
                 continue;
             };
-            let over = level * y.norm();
+            // The level moves the bound as it moves the drive: this is the margin at any.
+            let over = y.norm();
             let under_db = if known.is_some() && over > 0.0 {
                 20.0 * (bound / over).log10()
             } else {
@@ -333,6 +332,8 @@ pub struct MimoSineCore {
     controls: Vec<C64>,
     limits: Vec<C64>,
     bounds: Vec<Option<f64>>,
+    /// The level the limit channels' aborts are judged at, as a factor.
+    limit_level: f64,
     in_force: Vec<C64>,
     proposed: Vec<C64>,
     predicted: Vec<C64>,
@@ -426,6 +427,7 @@ impl MimoSineCore {
             controls: vec![ZERO; n],
             limits: vec![ZERO; p],
             bounds: vec![None; p],
+            limit_level: 0.0,
             in_force: vec![ZERO; m],
             proposed: vec![ZERO; m],
             predicted: vec![ZERO; p],
@@ -631,9 +633,11 @@ impl MimoSineCore {
         }
     }
 
+    /// The limit channels' bounds at `f`: their profiles at full level, at the level in force.
     fn limit_bounds_at(&mut self, f: f64) {
+        let lv = self.level();
         for (b, l) in self.bounds.iter_mut().zip(&self.setup.limits) {
-            *b = l.profile.target_accel_g_pk(f);
+            *b = l.profile.target_accel_g_pk(f).map(|g| g * lv);
         }
     }
 
@@ -974,6 +978,7 @@ impl MimoSineCore {
     /// Judge the controls and limit channels at `f`; returns a trip.
     fn judge(&mut self, f: f64, settling: bool) -> Option<Outcome> {
         let lv = self.level();
+        let on = self.setup.schedule.switches.at(self.level_db);
         for c in 0..self.n {
             let r = self.judged[c].norm();
             let a = self.controls[c].norm();
@@ -987,7 +992,7 @@ impl MimoSineCore {
             let scale = r / self.reference[c].norm().max(1e-300);
             if let Some((lo, hi)) = p.abort_bounds(f) {
                 let (lo, hi) = (lo * lv * scale, hi * lv * scale);
-                if a < lo || a > hi {
+                if on.aborts && (a < lo || a > hi) {
                     self.outside_abort[c] += 1;
                     if self.outside_abort[c] >= self.setup.guards.abort_ticks {
                         return Some(Outcome::ControlAbort { control: c as u8 });
@@ -997,7 +1002,7 @@ impl MimoSineCore {
                 }
             }
             if let Some((lo, hi)) = p.alarm_bounds(f) {
-                let out = a < lo * lv * scale || a > hi * lv * scale;
+                let out = on.alarms && (a < lo * lv * scale || a > hi * lv * scale);
                 if out && !self.in_alarm[c] {
                     self.event(EventKind::Alarm {
                         control: c as u8,
@@ -1009,10 +1014,16 @@ impl MimoSineCore {
                 self.in_alarm[c] = out;
             }
         }
-        // Limit channels: past the top of the abort band ends the run.
+        // Limit channels: past the top of the abort band, at the level in force, ends the run.
+        // After a level step down the reading is of the level before until it has settled.
+        self.limit_level = if settling {
+            self.limit_level.max(lv)
+        } else {
+            lv
+        };
         for (j, l) in self.setup.limits.iter().enumerate() {
             if let Some((_, hi)) = l.profile.abort_bounds(f) {
-                if self.limits[j].norm() > hi {
+                if self.limits[j].norm() > hi * self.limit_level {
                     return Some(Outcome::LimitAbort { limit: j as u8 });
                 }
             }
@@ -1337,6 +1348,7 @@ mod tests {
                     per_rung: RungFor::Seconds(100.0),
                     full_for: RungFor::Seconds(100.0),
                 },
+                switches: Default::default(),
             },
             fs_hz: 4096.0,
             tick_s: 0.01,

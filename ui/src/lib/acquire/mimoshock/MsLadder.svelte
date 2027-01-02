@@ -8,10 +8,13 @@
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
+	import LevelSwitchTable from '../LevelSwitchTable.svelte';
 	import NumberField from '../NumberField.svelte';
 	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { db } from '../words';
 	import { defaultLevels, levelsText as shown, parseLevels } from '../defaultLevels.svelte';
+	import { offAsTyped } from '../levelsOff';
+	import type { LevelOff } from '../levelsOff';
 	import { RECORD_LENGTHS } from './msSetup';
 	import type { MimoShockStore } from './msStore.svelte';
 
@@ -26,6 +29,7 @@
 	const errs = (k: string) => E[k] ?? [];
 	let levelsText = $state('');
 	let editing = $state(false);
+	let began: { levels: number[]; rows: LevelOff[] } = { levels: [], rows: [] };
 	$effect(() => {
 		if (!editing) levelsText = d.schedule.levels_db.map((v) => (Number.isFinite(v) ? String(v) : '')).join(', ');
 	});
@@ -44,11 +48,15 @@
 					value={levelsText}
 					disabled={locked}
 					data-testid="ms-levels"
-					onfocus={() => (editing = true)}
+					onfocus={() => {
+						editing = true;
+						began = { levels: [...d.schedule.levels_db], rows: d.schedule.off.map((o) => ({ ...o })) };
+					}}
 					onblur={() => (editing = false)}
 					oninput={(e) => {
 						levelsText = e.currentTarget.value;
 						d.schedule.levels_db = parseLevels(levelsText);
+						d.schedule.off = offAsTyped(d.schedule.levels_db, began);
 					}}
 				/>
 				<span class="aq-small aq-muted">Rising, the last 0 dB. Usual: {shown(defaultLevels())}.</span>
@@ -65,6 +73,7 @@
 			<NumberField id="ms-perlevel" label="Pulses a level at most" integer step={1} min={1} max={100} bind:value={d.schedule.max_pulses_per_level} errors={errs('schedule.max_pulses_per_level')} disabled={locked} testid="ms-per-level" help="Without a passing pulse, the run ends here. Usual: 3." />
 			<NumberField id="ms-full" label="Passing pulses at full level" integer step={1} min={1} max={100} bind:value={d.schedule.full_level_pulses} errors={errs('schedule.full_level_pulses')} disabled={locked} testid="ms-full-pulses" help="The run completes on these. Usual: 3." />
 		</div>
+		<LevelSwitchTable levels={d.schedule.levels_db} rows={d.schedule.off} disabled={locked} testid="ms-level" alarms={false} aborts="Aborts Scaled to the Level" />
 		<p class="aq-small aq-muted">When the first pulses predict an over-test at the next level, the control service may take a smaller step than the table's; the run shows the step it took and why.</p>
 	</section>
 

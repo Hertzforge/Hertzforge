@@ -100,10 +100,10 @@ impl Service {
             let inner = self.inner.lock().await;
             let kind = inner.stations.selected().kind();
             (
-                inner.table.table.clone(),
+                inner.table.looked_at(),
                 kind,
                 station::class_name(inner.stations.class()),
-                table::validate(&inner.table.table, &inner.ctx()),
+                table::validate(&inner.table.looked_at(), &inner.ctx()),
                 inner.stations.selected().clone(),
                 inner.stations.given_plant().cloned(),
             )

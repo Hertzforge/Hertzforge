@@ -93,12 +93,22 @@ fn service(
     gains: &[f64],
     tag: &str,
 ) -> RandomService {
+    let station = backend(gains, &LoopConfig::demo_default());
+    service_on(cfg, roles, station, tag)
+}
+
+fn service_on(
+    cfg: RandomTestConfig,
+    roles: &[ChannelRole],
+    station: Box<dyn hertzforge_hal::Backend>,
+    tag: &str,
+) -> RandomService {
     let loop_cfg = LoopConfig::demo_default();
     let mut svc = RandomService::new(
         cfg,
         table(roles),
         loop_cfg.clone(),
-        backend(gains, &loop_cfg),
+        station,
         hertzforge_module_abi::StationClass::HertzforgeSim,
         Some(std::env::temp_dir().join(format!("hertzforge-multi-channel-{tag}"))),
     )
@@ -291,5 +301,131 @@ fn a_limit_deeper_than_the_abort_band_does_not_abort_its_own_run() {
     assert!(
         (-2.0..=1.0).contains(&at),
         "the limited monitor sits {at:+.2} dB from its ceiling"
+    );
+}
+
+/// A limit is stated at full level and moves with the level: 9 dB under full level, and after a
+/// step back up, the channel sits at its ceiling less the level, the drive held on the same lines.
+#[test]
+fn a_limit_moves_with_the_level() {
+    let gains = [1.0, 2.0];
+    let lc = LoopConfig::demo_default();
+    let (lo, hi) = (lc.bin_of(300.0), lc.bin_of(450.0));
+    let ceiling_value = 1.0e-2;
+    let mut ceiling = vec![f64::INFINITY; lc.nbins()];
+    ceiling[lo..hi].fill(ceiling_value);
+    let mut cfg = config(&[(1, 1.0)], CompositeMode::WeightedAvg);
+    cfg.abort_db = (24.0, 24.0); // the notch is under test here, not the envelope
+    cfg.schedule.start_db = -9.0;
+    cfg.schedule.table_db = vec![-9.0, 0.0];
+    cfg.limit_profiles = vec![LimitProfile {
+        channel_index: 2,
+        kind: LimitKind::Response,
+        resp_ceiling: ceiling,
+    }];
+    let mut svc = service(cfg, &CONTROL_MONITOR, &gains, "limit-level");
+    for level_db in [-9.0, -3.0] {
+        if level_db > -9.0 {
+            svc.step_level(6.0).expect("a step up");
+        }
+        let (mut acc, mut n) = (vec![0.0; lc.nbins()], 0);
+        for i in 0..40 {
+            assert!(svc.loop_tick().expect("tick"), "the run keeps going");
+            if i >= 20 {
+                for (a, p) in acc.iter_mut().zip(input_psd(&svc, 1)) {
+                    *a += p;
+                }
+                n += 1;
+            }
+        }
+        assert_eq!(svc.commanded_level_db(), level_db);
+        let monitor: Vec<f64> = acc.iter().map(|a| a / f64::from(n)).collect();
+        let at_level = vec![ceiling_value * 10f64.powf(level_db / 10.0); lc.nbins()];
+        let at = mean_db(&monitor, &at_level, lo + 1, hi - 1);
+        println!("{level_db} dB: monitor {at:+.2} dB against its ceiling at the level");
+        assert!(
+            (-2.0..=1.0).contains(&at),
+            "at {level_db} dB the limited monitor sits {at:+.2} dB from its ceiling"
+        );
+    }
+}
+
+/// A sharp resonance the control does not see and the limited monitor does, identified 20 dB
+/// down. Every line of the monitor is held at its ceiling, whether the resonance falls as the
+/// level rises or stays. Mutations: cut by the identified gain (11.5 dB over where it moved to,
+/// 2.3 dB over where it stays); take the gain from the drive sent, which a narrow cut fills from
+/// the lines beside it, and not the drive asked for (2.0 to 2.4 dB over).
+#[test]
+fn a_limit_holds_a_sharp_resonance_that_stays_or_moves_after_the_identification() {
+    for (drop, moves) in [(0.0, false), (0.2, true)] {
+        sharp_resonance(drop, moves);
+    }
+}
+
+fn sharp_resonance(drop: f64, moves: bool) {
+    use hertzforge_hal_sim::jointed::{JointLaw, JointedMode, JointedPlant};
+    let lc = LoopConfig::demo_default();
+    let mut plant = JointedPlant::new(
+        2,
+        1,
+        vec![JointedMode {
+            f_hz: 200.0,
+            zeta: 0.03,
+            input_shape: vec![1.0],
+            output_shape: vec![0.0, 1.0],
+            reference_amplitude: 2e-5,
+            level: None,
+        }],
+    );
+    plant.joint = Some(JointLaw::new(drop, 0.0));
+    plant.residual = vec![0.35, 0.35];
+    let station = Box::new(
+        SimConfig::new()
+            .sample_rate_hz(lc.fs_hz)
+            .plant(PlantModel::Jointed(plant))
+            .noise_level(2e-4)
+            .shared_clock(true)
+            .seed(0x5A5A_1234)
+            .max_input_channels(2)
+            .max_output_channels(1)
+            .build(),
+    );
+    let (lo, hi) = (lc.bin_of(100.0), lc.bin_of(300.0));
+    let limit = 1.0;
+    let mut ceiling = vec![f64::INFINITY; lc.nbins()];
+    ceiling[lo..hi].fill(limit);
+    let mut cfg = config(&[(1, 1.0)], CompositeMode::WeightedAvg);
+    cfg.abort_db = (40.0, 40.0); // the limit is under test here, not the envelope
+    cfg.limit_profiles = vec![LimitProfile {
+        channel_index: 2,
+        kind: LimitKind::Response,
+        resp_ceiling: ceiling,
+    }];
+    let mut svc = service_on(cfg, &CONTROL_MONITOR, station, "limit-sharp");
+    let identified = svc.channel_gain(2).expect("identified").to_vec();
+    let (mut read, mut sent) = (vec![0.0; lc.nbins()], vec![0.0; lc.nbins()]);
+    for i in 0..120 {
+        assert!(svc.loop_tick().expect("tick"), "the run keeps going");
+        if i >= 60 {
+            let drive = svc.report_data().final_drive_psd.expect("a drive").psd;
+            for (a, p) in read.iter_mut().zip(input_psd(&svc, 1)) {
+                *a += p / 60.0;
+            }
+            for (a, p) in sent.iter_mut().zip(drive) {
+                *a += p / 60.0;
+            }
+        }
+    }
+    let peak = |g: &dyn Fn(usize) -> f64| (lo..hi).max_by(|a, b| g(*a).total_cmp(&g(*b))).unwrap();
+    let was = peak(&|k| identified[k]) as f64 * lc.fs_hz / lc.nfft as f64;
+    let is = peak(&|k| read[k] / sent[k]) as f64 * lc.fs_hz / lc.nfft as f64;
+    let worst = (lo + 1..hi - 1)
+        .map(|k| 10.0 * (read[k] / limit).log10())
+        .fold(f64::MIN, f64::max);
+    println!("resonance {was:.0} Hz identified, {is:.0} Hz in the run; worst line {worst:+.2} dB");
+    assert_eq!(was - is >= 4.0, moves, "the resonance: {was} to {is} Hz");
+    assert!(
+        worst < 0.6,
+        "the worst line stands {worst:+.2} dB over its limit"
     );
 }

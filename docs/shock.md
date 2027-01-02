@@ -104,11 +104,11 @@ The level, the length, the block length of the estimate, the band, the mean cohe
 and the review hold.
 
 The level is the largest peak the control channel should reach while the system is identified, in dB
-against the pulse's peak: at -12 dB a 20 g pulse is identified at 5 g peak. The run finds the drive
+against the pulse's peak: at -20 dB a 20 g pulse is identified at 2 g peak. The run finds the drive
 for it, from far below and up in one-second steps, so nothing about the system has to be known
 first. The drive ceiling stands over every step: an article the ceiling cannot bring to the level
 stops the run there, with the level it reached. A setup saved when the identification had a drive
-in volts opens at the usual level, -12 dB.
+in volts opens at the usual level, -20 dB.
 
 The **System ID** page, a tab of its own under the plots, shows the identification as it plays: the
 response from drive to control and its coherence over the time history and the spectrogram, two by
@@ -233,6 +233,14 @@ reference's energy the trusted lines must cover.
 stop the run (a miss fires the drive in force again), the run's pulse cap, the caps on the drive's
 peak and on any line's rise from one pulse to the next at full level, the first drive's bound, and
 the pulses in a row with a growing error that end the run.
+
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers the pulse's tolerance and overshoot
+aborts. A pulse outside its tolerance still does not pass.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
 
 ## Limits
 

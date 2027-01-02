@@ -9,6 +9,7 @@
 //! controller's.
 
 use super::preview::{self, ReferenceFacts};
+use crate::level_switches::LevelsOff;
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::spec_scale::{self, AboveSpec, AppliedScale, Scale, Spec};
 use crate::table::{Item, Report};
@@ -38,9 +39,9 @@ pub const FS_RANGE: (f64, f64) = (1000.0, 204_800.0);
 /// Accepted level range, dB relative to full level.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
 /// Accepted identification levels, dB against the pulse's peak, and the one a setup
-/// that names none plays at: the first level of the usual schedule.
+/// that names none plays at.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = hertzforge_shock_host::law::SYSID_LEVEL_DB_RANGE;
-pub const DEFAULT_IDENT_LEVEL_DB: f64 = -12.0;
+pub const DEFAULT_IDENT_LEVEL_DB: f64 = -20.0;
 /// The most pulses one level may ask for.
 pub const MAX_PULSES_PER_RUNG: u32 = 1000;
 /// The most pulses at one level without a pass, when nothing is given.
@@ -147,6 +148,8 @@ pub struct WireShock {
     pub pvss: bool,
     pub mode: ShockRunMode,
     pub levels_db: Vec<f64>,
+    /// The levels whose alarms or aborts are switched off.
+    pub levels_off: LevelsOff,
     pub pulses: Vec<u32>,
     pub start_db: f64,
     pub advance: Advance,
@@ -670,6 +673,7 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
     }
 
     let sch = c.obj("schedule")?;
+    let levels_off = LevelsOff::parse(sch.m, "config.schedule")?;
     let mode = sch.choice(
         "mode",
         &[
@@ -979,6 +983,7 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
         pvss,
         mode,
         levels_db,
+        levels_off,
         pulses,
         start_db,
         advance,
@@ -1194,6 +1199,7 @@ impl WireShock {
         cfg.fs_hz = self.fs_hz;
         cfg.standard = self.standard;
         cfg.schedule = self.schedule();
+        cfg.level_switches = self.levels_off.switches(&self.levels_db);
         cfg.train = TrainSpec::delayed(self.train_count, self.train_spacing_s);
         cfg.gunfire = self.gunfire;
         cfg.rate_model = self.rate_model();
@@ -1406,6 +1412,7 @@ impl WireShock {
                 "The schedule has no levels; give at least the full level.",
             ));
         }
+        self.levels_off.report(&self.levels_db, "schedule", &mut r);
         for (i, l) in self.levels_db.iter().enumerate() {
             out_of_range(
                 &mut r,

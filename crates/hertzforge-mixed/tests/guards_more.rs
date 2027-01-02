@@ -233,6 +233,88 @@ fn a_limit_channel_lowers_the_random_part_and_a_starved_band_aborts_by_name() {
     assert_eq!(t.part.as_deref(), Some("b1"));
 }
 
+/// A limit that holds half the floor 10 dB down, from the first level up: the held lines read low
+/// on purpose, so neither the lines out nor the rms ends the run. A floor that is low with no limit
+/// holding it still does. Mutation: judge the held lines against the floor's own target.
+#[test]
+fn a_limit_that_holds_the_floor_down_does_not_end_the_run_on_the_floors_own_bands() {
+    for limited in [true, false] {
+        let mut c = quick(config(vec![floor(0.01)]));
+        c.schedule.start_db = -6.0;
+        c.schedule.table_db = vec![-6.0, 0.0];
+        c.schedule.dwell_s = vec![10.0];
+        c.limits.max_lines_out = 3;
+        let mut laws = MixedLawFactories::builtin();
+        if limited {
+            let ceiling = (0..513)
+                .map(|k| {
+                    if (200..328).contains(&k) {
+                        0.001
+                    } else {
+                        f64::INFINITY
+                    }
+                })
+                .collect();
+            c.limits.limit_profiles = vec![LimitProfile {
+                channel_index: 0,
+                kind: LimitKind::Response,
+                resp_ceiling: ceiling,
+            }];
+        } else {
+            laws.floor = Arc::new(
+                |_: &LawSetup<'_>| -> Result<Box<dyn ControlLaw + Send>, ControlError> {
+                    Ok(Box::new(TenLow(Vec::new())))
+                },
+            );
+        }
+        let mut s = engaged_with(c, DELAY, laws);
+        run_for(&mut s, 40.0);
+        if limited {
+            assert!(s.trip().is_none(), "{:?}", s.trip());
+            assert!(s.status().at_last_level);
+            assert!(s.live_status().parts[0].limiting);
+        } else {
+            assert!(
+                matches!(
+                    kind(&s),
+                    Some(MixedTripKind::FloorAbort { .. } | MixedTripKind::FloorRmsAbort { .. })
+                ),
+                "{:?}",
+                s.trip()
+            );
+        }
+    }
+}
+
+/// A floor law that plays the identification's answer 10 dB low and never corrects it.
+struct TenLow(Vec<f64>);
+impl TenLow {
+    fn out(&self) -> LoopOutputs {
+        LoopOutputs {
+            drive_psd: self.0.clone(),
+            level_cmd_db: 0.0,
+            diagnostics: LoopDiagnostics::default(),
+        }
+    }
+}
+impl ControlLaw for TenLow {
+    fn init(&mut self, i: &LoopInputs) -> Result<LoopOutputs, LawFault> {
+        self.0 = (i.target_psd.iter().zip(i.h_mag2))
+            .map(|(t, h)| if *h > 0.0 { 0.1 * t / h } else { 0.0 })
+            .collect();
+        Ok(self.out())
+    }
+    fn iterate(&mut self, _: &LoopInputs) -> Result<LoopOutputs, LawFault> {
+        Ok(self.out())
+    }
+    fn retarget_level(&mut self, _: LevelCommand) -> Result<LoopOutputs, LawFault> {
+        Ok(self.out())
+    }
+    fn name(&self) -> &str {
+        "ten-low"
+    }
+}
+
 /// A tone is not notched (design Q197): a limit channel whose ceiling sits
 /// under a tone's line catches it with its own abort.
 #[test]
@@ -408,4 +490,84 @@ fn every_enabled_input_reports_its_rms_with_the_tones_in() {
         "the control input's rms {} against the tone's {tone_rms}",
         rms[0].1
     );
+}
+
+/// A limit is stated at full level and moves with the level: the channel sits at its ceiling less
+/// the level, and the display reads it against the same.
+#[test]
+fn a_limit_on_the_floor_moves_with_the_level() {
+    const CEILING: f64 = 0.005;
+    let mut c = quick(config(vec![floor(0.01)]));
+    c.schedule.start_db = -9.0;
+    c.schedule.table_db = vec![-9.0, 0.0];
+    c.schedule.mode = hertzforge_random::service::config::RunMode::Manual;
+    let mut ceiling = vec![f64::INFINITY; 513];
+    for (k, c) in ceiling.iter_mut().enumerate() {
+        if (500.0..=700.0).contains(&(k as f64 * 4.0)) {
+            *c = CEILING;
+        }
+    }
+    c.limits.limit_profiles = vec![LimitProfile {
+        channel_index: 0,
+        kind: LimitKind::Response,
+        resp_ceiling: ceiling,
+    }];
+    let mut s = build(c, table());
+    // Up 6 dB, and back down: a step down is not read as the limit passed.
+    for level_db in [-9.0, -3.0, -9.0] {
+        s.set_level_db(level_db).unwrap();
+        run_for(&mut s, 30.0);
+        assert!(s.trip().is_none(), "{level_db} dB: {:?}", s.trip());
+        let d = s.display();
+        let inside = 130..170;
+        let read = d.residual[inside.clone()].iter().map(|p| f64::from(*p));
+        let mean = read.sum::<f64>() / inside.len() as f64;
+        let over = 10.0 * (mean / (CEILING * 10f64.powf(level_db / 10.0))).log10();
+        println!("{level_db} dB: {over:+.2} dB against the ceiling at the level");
+        assert!(over.abs() < 1.0, "{level_db} dB: {over:+.2} dB");
+        let on: Vec<f64> = (d.held_error_db[inside].iter())
+            .map(|e| f64::from(*e))
+            .filter(|e| !e.is_nan())
+            .collect();
+        assert!(on.len() > 30, "{} lines held", on.len());
+        let shown = on.iter().sum::<f64>() / on.len() as f64;
+        assert!(shown.abs() < 1.0, "{level_db} dB: shown {shown:+.2} dB");
+    }
+}
+
+/// A limit's own abort moves with the level too: a tone that would pass it at full level ends the
+/// run at the first level, and one that would not runs up, and back down, without a trip.
+#[test]
+fn a_limit_channels_abort_moves_with_the_level() {
+    // The two lines beside the tone read about 0.2 g^2/Hz each at full level, and the margin
+    // is 6 dB.
+    for (ceiling_value, trips) in [(0.03, true), (0.3, false)] {
+        let mut c = quick(config(vec![floor(0.01), tone("t1", fixed(250.0), 2.0)]));
+        c.schedule.start_db = -12.0;
+        c.schedule.table_db = vec![-12.0, 0.0];
+        c.schedule.mode = hertzforge_random::service::config::RunMode::Manual;
+        let mut ceiling = vec![f64::INFINITY; 513];
+        for (k, c) in ceiling.iter_mut().enumerate() {
+            if (240.0..=260.0).contains(&(k as f64 * 4.0)) {
+                *c = ceiling_value;
+            }
+        }
+        c.limits.limit_profiles = vec![LimitProfile {
+            channel_index: 0,
+            kind: LimitKind::Response,
+            resp_ceiling: ceiling,
+        }];
+        c.limits.max_lines_out = 1;
+        let mut s = build(c, table());
+        run_for(&mut s, 25.0);
+        let limit = matches!(kind(&s), Some(MixedTripKind::LimitChannel { .. }));
+        assert_eq!(limit, trips, "{ceiling_value}: {:?}", s.trip());
+        if !trips {
+            for level_db in [0.0, -12.0] {
+                s.set_level_db(level_db).unwrap();
+                run_for(&mut s, 15.0);
+                assert!(s.trip().is_none(), "{level_db} dB: {:?}", s.trip());
+            }
+        }
+    }
 }

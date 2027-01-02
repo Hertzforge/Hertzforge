@@ -192,7 +192,7 @@ impl RandomService {
         }
 
         // Then the limits and the drive ceiling, in the loop's order.
-        let per_limit = self.limit_drive_ceilings();
+        let per_limit = self.limit_drive_ceilings(level_db);
         let notch = self.build_notch(&per_limit);
         let limits: Vec<(u32, LimitPrediction)> = self
             .cfg

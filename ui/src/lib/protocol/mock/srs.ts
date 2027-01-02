@@ -17,6 +17,7 @@
  * something to draw. Nothing here is the service's synthesis or SRS math.
  */
 
+import { offLists } from './shared';
 import type { LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, DataSource, TableView, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type { ShockLevelParams } from '../shock';
@@ -429,6 +430,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			clock: started ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			spec_scale_db: r.derived.scale?.db ?? null,
 			level_db: started ? r.levelDb : null,
 			rung: started ? rungOf(r) : null,

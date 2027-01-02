@@ -4,6 +4,7 @@
  * is chosen from the control-law catalog's `shock_srs` world (PROTOCOL.md, "Control Laws").
  * Where a part of the wire is the same as classical shock's, the type is classical shock's.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	ChannelSelector,
 	ClockDomain,
@@ -427,7 +428,7 @@ export interface SrsPulseRow {
 }
 
 /** The `srs.state` result and event. */
-export interface SrsState {
+export interface SrsState extends LevelsOff {
 	run_id: string | null;
 	state: SrsRunState;
 	phase: SrsPhase;

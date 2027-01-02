@@ -13,6 +13,7 @@
  * laws that do not are listed apart, each with why. No law is named here.
  */
 
+import { startsOnStation } from '../stationNow.svelte';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LogEntry, RunRecordRef, SimStation, StationClass } from '$lib/protocol/types';
@@ -193,6 +194,7 @@ export class MimoTwrStore {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadMtwrSetup(read(this.localStore, SETUP_KEY));
+		startsOnStation({ get: () => this.setup, set: (d) => (this.setup = d), fresh: defaultMtwrSetup, locked: () => this.locked });
 		for (const [key, set] of [[HELD_KEY, 'held'], [SETS_KEY, 'sets']] as const) {
 			const raw = read(this.localStore, key);
 			if (!raw) continue;
@@ -429,6 +431,8 @@ export class MimoTwrStore {
 			title: s.title,
 			mode: s.mode,
 			levels_db: s.levels_db,
+			alarms_off_db: s.alarms_off_db,
+			aborts_off_db: s.aborts_off_db,
 			level_db: s.level_db,
 			at_level_s: null,
 			remaining_at_level_s: null,

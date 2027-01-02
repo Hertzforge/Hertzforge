@@ -60,6 +60,7 @@ fn setup(nc: usize, nd: usize) -> MimoSineSetup {
                 per_rung: RungFor::Sweeps(1),
                 full_for: RungFor::Sweeps(1),
             },
+            switches: Default::default(),
         },
         fs_hz: 8192.0,
         tick_s: 0.01,

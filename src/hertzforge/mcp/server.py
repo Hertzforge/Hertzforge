@@ -426,7 +426,14 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
 
     instructions = ('Each tool sends one sds/1 method to the Hertzforge control service and '
                     'answers its result. An agent client never claims the seat: a person hands '
-                    'it over, and a run starts only after a person approves it (seat_request).')
+                    'it over, and a run starts only after a person approves it (seat_request). '
+                    'To change the channel table, send the whole table in seat_request: a person '
+                    'verifies it and it is applied, with nothing for them to load. '
+                    'To have a person do what only a person may (import a law, choose the '
+                    'station, answer a review hold), propose it in seat_request with kind '
+                    '"act": they approve it and it is done. '
+                    'Before you plan a test, call station_list: it says which stations the scan '
+                    'found, which one is selected, and what its hardware can do.')
     if analysis:
         instructions = ('Each tool sends one sds/1 method to the Hertzforge analysis service and '
                         'answers its result; op_run runs an operation on the project this '

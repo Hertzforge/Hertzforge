@@ -15,6 +15,7 @@ use crate::approvals::{self, Kind, Step};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::seat;
 use crate::seat_protected;
+use crate::table;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -88,6 +89,31 @@ fn who(inner: &Inner, conn: &Conn) -> String {
     match inner.session.agent_seat() {
         Some(s) if s.handed_by.conn == conn.id => s.handed_by.name.clone(),
         _ => inner.session.client_name(conn.id, &conn.peer),
+    }
+}
+
+tokio::task_local! {
+    static ABOVE_SPEC_BY: String;
+}
+
+/// Carry out `f`, an agent's start, with the word of the person who approved it above its
+/// test spec, where they gave one.
+pub(super) async fn with_above_spec_word<F: std::future::Future>(
+    word: Option<String>,
+    f: F,
+) -> F::Output {
+    match word {
+        Some(by) => ABOVE_SPEC_BY.scope(by, f).await,
+        None => f.await,
+    }
+}
+
+/// Who confirmed that the run being armed may go above its test spec: its sender, or the
+/// person whose approval the agent's start uses.
+pub(super) fn above_spec_word(confirmed: bool, by: &str) -> Option<String> {
+    match confirmed {
+        true => Some(by.to_owned()),
+        false => ABOVE_SPEC_BY.try_with(Clone::clone).ok(),
     }
 }
 
@@ -188,6 +214,53 @@ impl Service {
             ),
             json!({"method": method, "module": module, "digest": digest}),
         ))
+    }
+
+    /// [`approvals::Approvals::above_spec_word`] of the start that uses `digest`.
+    pub(super) async fn approved_above_spec(
+        &self,
+        method: &str,
+        digest: Option<&str>,
+    ) -> Option<String> {
+        let inner = self.inner.lock().await;
+        let a = &inner.session.approvals;
+        a.above_spec_word(module_of(method), digest?, from_runner())
+    }
+
+    /// What a setup's own check says of `setup`, for the person who is asked to approve it:
+    /// its warnings, what it would be refused for, and for a module that has one its
+    /// validation, on the table the request carries or the one in place. Nothing is set up.
+    async fn checks_for(
+        self: &Arc<Self>,
+        conn: &Conn,
+        p: &seat_protected::Protected,
+        setup: &Value,
+        table: Option<&hertzforge_channel_table::ChannelTable>,
+    ) -> Map<String, Value> {
+        let mut params = Map::new();
+        params.insert(p.param.into(), setup.clone());
+        params.insert("dry_run".into(), Value::Bool(true));
+        let check = Box::pin(self.dispatch(conn, p.method, &params));
+        let answer = match table {
+            Some(t) => table::looking_at(t.clone(), check).await,
+            None => check.await,
+        };
+        let answer = match answer {
+            Ok((v, _)) => v,
+            Err(e) => json!({"errors": [{"reason": e.reason, "message": e.message}]}),
+        };
+        let answer = match answer.get("check") {
+            Some(c) if c.is_object() => c,
+            _ => &answer,
+        };
+        let mut m = match seat_protected::checks_of(answer) {
+            Value::Object(m) => m,
+            _ => Map::new(),
+        };
+        if let Some(e) = answer["errors"].as_array().filter(|e| !e.is_empty()) {
+            m.insert("errors".into(), json!(e));
+        }
+        m
     }
 
     /// Refused `start_pending` while an agent's start waits for the station.
@@ -311,6 +384,16 @@ impl Service {
             ),
             json!({"action": "approval_used", "by": client_name, "id": used.id, "run": used.run}),
         );
+        if let Some(v) = inner.table.verification() {
+            note_live(
+                inner,
+                format!(
+                    "The channel table (revision {}) was sent by {} and verified by {} ({})",
+                    inner.table.revision, v.agent, v.by, v.request
+                ),
+                json!({"action": "table_verified", "verified": v.to_json()}),
+            );
+        }
         self.session_changed(inner);
     }
 
@@ -335,7 +418,10 @@ impl Service {
     ) {
         let mut inner = self.inner.lock().await;
         let by = who(&inner, conn);
-        let table = inner.table.revision != before.revision;
+        // The table a person verified was put in place by the approval itself, which voided what
+        // it replaced ([`Self::approve_with_table`]): neither that call nor one that overlapped
+        // it voids that approval. Any change since is another table.
+        let table = inner.table.revision != before.revision && inner.table.verification().is_none();
         let station = inner.stations.selected_json() != before.station;
         let mut reason = None;
         if let Some(setup) = setup_changed {
@@ -442,7 +528,7 @@ impl Service {
     /// `seat.request`: an agent client at level 3 asks to run (the setup configured
     /// now, or the one it carries) or to run a series (each run's setup carried).
     pub(super) async fn seat_request(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
@@ -453,8 +539,63 @@ impl Service {
                 json!({}),
             ));
         };
-        let kind = Kind::from_name(str_param(params, "kind")?)
-            .ok_or_else(|| MethodError::bad_params("kind", "\"run\" or \"series\""))?;
+        let kind = Kind::from_name(str_param(params, "kind")?).ok_or_else(|| {
+            MethodError::bad_params("kind", "\"run\", \"series\", \"table\" or \"act\"")
+        })?;
+        let sent = match params.get("table") {
+            None if kind == Kind::Table => {
+                return Err(MethodError::bad_params(
+                    "table",
+                    "a table request carries its table, {revision, channels}",
+                ))
+            }
+            None => None,
+            Some(t) => Some(Self::table_sent(t)?),
+        };
+        let act = match kind {
+            Kind::Act => Some(Self::act_sent(params)?),
+            _ => match ["method", "params"]
+                .into_iter()
+                .find(|k| params.contains_key(*k))
+            {
+                Some(key) => {
+                    return Err(MethodError::bad_params(
+                        key,
+                        "only in a request of kind \"act\"",
+                    ))
+                }
+                None => None,
+            },
+        };
+        if kind == Kind::Act {
+            if let Some(key) = ["module", "config", "runs", "sequence", "table"]
+                .into_iter()
+                .find(|k| params.contains_key(*k))
+            {
+                return Err(MethodError::bad_params(
+                    key,
+                    "not in a request of kind \"act\"",
+                ));
+            }
+        }
+        if kind == Kind::Table {
+            if let Some(key) = ["module", "config", "runs", "sequence"]
+                .into_iter()
+                .find(|k| params.contains_key(*k))
+            {
+                return Err(MethodError::bad_params(
+                    key,
+                    "not in a table request; send the table with kind \"run\" or \"series\"",
+                ));
+            }
+        }
+        if sent.is_some() && kind == Kind::Run && !params.contains_key("config") {
+            return Err(MethodError::bad_params(
+                "config",
+                "a run asked for with a channel table carries its setup too: the one \
+                 configured now was made on the table before",
+            ));
+        }
         let note = params
             .get("note")
             .and_then(Value::as_str)
@@ -482,14 +623,19 @@ impl Service {
                             json!({"module": module}),
                         )
                     })?;
-                    let checks = self.checks().get(p.method).cloned().unwrap_or(Value::Null);
-                    (approvals::digest(module, &s), checks, None)
+                    (approvals::digest(module, &s), Value::Null, None)
                 }
             };
             if let Some(s) = &carried {
                 let fields = seat_protected::changes(p, before.or(now.as_ref()), s);
                 if !fields.is_empty() {
                     let mut m = Map::new();
+                    let was = before.or(now.as_ref());
+                    let values = fields.iter().map(|f| {
+                        json!({"field": f, "before": was.and_then(|w| seat_protected::at(w, f)),
+                               "after": seat_protected::at(s, f)})
+                    });
+                    m.insert("protected_values".into(), values.collect());
                     m.insert("protected_changes".into(), json!(fields));
                     checks = Value::Object(m);
                 }
@@ -516,7 +662,8 @@ impl Service {
                 ))
             }
         };
-        let steps = match (kind, &bound) {
+        let mut steps = match (kind, &bound) {
+            (Kind::Table | Kind::Act, _) => Vec::new(),
             (Kind::Series, Some(seq)) => {
                 let mut steps = Vec::new();
                 let mut last: std::collections::HashMap<&str, &Value> = Default::default();
@@ -555,7 +702,27 @@ impl Service {
                 steps
             }
         };
+        // Each setup's own check is run again for the person, whoever made it and however long
+        // ago: what it warns of is shown before they answer.
+        for s in &mut steps {
+            let Some(p) = seat_protected::of_module(&s.module) else {
+                continue;
+            };
+            let Some(setup) = s.setup.clone().or_else(|| self.baseline_of(p.method)) else {
+                continue;
+            };
+            let on = sent.as_ref().map(|(_, t)| t);
+            let mut found = self.checks_for(conn, p, &setup, on).await;
+            if let Value::Object(m) = &mut s.checks {
+                found.append(m);
+            }
+            s.checks = Value::Object(found);
+        }
         let mut inner = self.inner.lock().await;
+        let change = match sent {
+            Some((revision, table)) => Some(Self::table_change(&inner, revision, table)?),
+            None => None,
+        };
         let by = agent_name(client);
         let key = inner.session.hand_off_key();
         if inner.session.approvals.under != key {
@@ -574,6 +741,12 @@ impl Service {
                 .approvals
                 .bind_sequence(&r, &seq.name, &seq.digest);
         }
+        if let Some(t) = change {
+            inner.session.approvals.bind_table(&r, t);
+        }
+        if let Some(a) = act {
+            inner.session.approvals.bind_act(&r, a);
+        }
         let r = inner
             .session
             .approvals
@@ -585,9 +758,13 @@ impl Service {
             crate::notify::Event::Person,
             format!("Hertzforge: {by} asks a person to approve"),
             format!(
-                "{by} requested approval ({}); a person at the station reviews it, says the \
-                 setup is ready and approves or declines.",
-                r.get("id").and_then(Value::as_str).unwrap_or("a request")
+                "{by} requested approval ({}); a person at the station reviews it{} and \
+                 approves or declines.",
+                r.get("id").and_then(Value::as_str).unwrap_or("a request"),
+                match kind {
+                    Kind::Run | Kind::Series => ", says the setup is ready",
+                    Kind::Table | Kind::Act => "",
+                }
             ),
             json!({"why": "approval_request", "by": by, "id": r.get("id"),
                    "kind": r.get("kind")}),
@@ -605,6 +782,222 @@ impl Service {
         Ok(r)
     }
 
+    /// The act a request proposes: one an agent may propose, with no name of a person's in it.
+    fn act_sent(params: &Map<String, Value>) -> Result<crate::proposals::Act, MethodError> {
+        let method = str_param(params, "method")?.to_owned();
+        let sent = match params.get("params") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(m)) => m.clone(),
+            Some(_) => return Err(MethodError::bad_params("params", "the call's own params")),
+        };
+        let Some(known) = crate::proposals::of(&method, &sent) else {
+            return Err(bad(
+                "not_proposable",
+                format!("{method} with these params is not among the acts an agent may propose."),
+                json!({"method": method,
+                       "proposable": crate::proposals::PROPOSABLE.iter()
+                           .map(|p| p.method).collect::<Vec<_>>()}),
+            ));
+        };
+        if known.operator && sent.contains_key("operator") {
+            return Err(MethodError::bad_params(
+                "params.operator",
+                "the person who approves it is named there, not the agent's choice of a name",
+            ));
+        }
+        Ok(crate::proposals::Act {
+            files: crate::proposals::files(&sent),
+            method,
+            params: sent,
+            result: Value::Null,
+        })
+    }
+
+    /// A person approves an act an agent proposed: it is carried out now, as their own call,
+    /// while the agent keeps the seat. One that is refused stays for another answer.
+    async fn approve_act(self: &Arc<Self>, conn: &Conn, id: &str) -> Result<Value, MethodError> {
+        let (mut request, by) = {
+            let mut inner = self.inner.lock().await;
+            inner.session.approvals.approvable(id)?;
+            let by = who(&inner, conn);
+            (inner.session.approvals.take(id)?, by)
+        };
+        let act = request.act.clone().expect("a request with an act");
+        let answer = match act.changed() {
+            Some(f) => Err(bad(
+                "file_changed",
+                format!(
+                    "{} is not what it was when the agent proposed this; decline it and have it \
+                     proposed again.",
+                    f.path
+                ),
+                json!({"id": id, "path": f.path}),
+            )),
+            None => {
+                let mut params = act.params.clone();
+                if crate::proposals::of(&act.method, &params).is_some_and(|p| p.operator) {
+                    params.insert("operator".into(), json!(by));
+                }
+                let call = Box::pin(self.call(conn, &act.method, &params));
+                crate::session::carrying_out(conn.id, call).await
+            }
+        };
+        let mut inner = self.inner.lock().await;
+        let (result, _) = match answer {
+            Ok(r) => r,
+            Err(e) => {
+                // The hand-off it was made under may have ended meanwhile.
+                let key = inner.session.hand_off_key();
+                let a = &inner.session.approvals;
+                if a.under.is_some() && a.under == key {
+                    inner.session.approvals.put_back(request);
+                }
+                self.session_changed(&inner);
+                return Err(e);
+            }
+        };
+        if let Some(a) = &mut request.act {
+            a.result = result;
+        }
+        request.state = approvals::State::Approved;
+        request.approved_by = Some(by.clone());
+        let data = json!({"id": id, "by": by, "request": request.to_json()});
+        self.emit("seat.approved", data.clone());
+        note_live(
+            &inner,
+            format!(
+                "{by} approved {id}, proposed by {}: {}",
+                request.agent, act.method
+            ),
+            json!({"action": "approved", "by": by, "id": id, "agent": request.agent,
+                   "method": act.method, "params": act.params}),
+        );
+        self.session_changed(&inner);
+        Ok(data)
+    }
+
+    /// The table a request carries: `{revision, channels}`, as `channels.set` takes it.
+    fn table_sent(t: &Value) -> Result<(u64, hertzforge_channel_table::ChannelTable), MethodError> {
+        let revision = t.get("revision").and_then(Value::as_u64).ok_or_else(|| {
+            MethodError::bad_params("table.revision", "the revision the table was made from")
+        })?;
+        let rows = t
+            .get("channels")
+            .ok_or_else(|| MethodError::bad_params("table.channels", "the whole table's rows"))?;
+        Ok((revision, table::parse_rows(rows)?))
+    }
+
+    /// The table can be applied as it stands: made from the table now, and with no errors.
+    fn table_fits(
+        inner: &Inner,
+        revision: u64,
+        table: &hertzforge_channel_table::ChannelTable,
+    ) -> Result<table::Report, MethodError> {
+        if revision != inner.table.revision {
+            let current = inner.table.revision;
+            return Err(bad(
+                "stale_revision",
+                format!(
+                    "The table changed since revision {revision} (it is now {current}); read it \
+                     again and make the change on it."
+                ),
+                json!({"current": current, "provided": revision}),
+            ));
+        }
+        let report = table::validate(table, &inner.ctx());
+        if !report.errors.is_empty() {
+            return Err(super::table_invalid(&report, "so it cannot be applied"));
+        }
+        Ok(report)
+    }
+
+    fn table_change(
+        inner: &Inner,
+        revision: u64,
+        table: hertzforge_channel_table::ChannelTable,
+    ) -> Result<approvals::TableChange, MethodError> {
+        let report = Self::table_fits(inner, revision, &table)?;
+        let rows = |t: &hertzforge_channel_table::ChannelTable| -> Vec<Value> {
+            t.channels.iter().map(table::row_json).collect()
+        };
+        let after = rows(&table);
+        let changes = approvals::row_changes(&rows(&inner.table.table), &after);
+        if changes.as_array().is_some_and(Vec::is_empty) && inner.table.restored.is_none() {
+            return Err(bad(
+                "table_unchanged",
+                "The table sent is the one the station has; there is nothing to verify.".into(),
+                json!({"revision": revision}),
+            ));
+        }
+        Ok(approvals::TableChange {
+            revision,
+            digest: approvals::digest("channels", &Value::Array(after)),
+            changes,
+            warnings: report.to_json()["warnings"].clone(),
+            table,
+            applied: None,
+        })
+    }
+
+    /// A person approves a request that carries a channel table: that table, exactly as they
+    /// were shown it, is applied, and the runs asked for with it stay approved on it. Every
+    /// other request was made on the table before and is void. One approval covers the table
+    /// and the setup the person called ready, so Gate 2 stands; verified alone, the table
+    /// clears it as any table change does.
+    async fn approve_with_table(&self, conn: &Conn, id: &str) -> Result<Value, MethodError> {
+        // In turn with the calls that read the table or change a setup.
+        let _serial = self.seat_serial.lock().await;
+        self.no_start_pending("seat.approve").await?;
+        let mut inner = self.inner.lock().await;
+        let by = who(&inner, conn);
+        inner.session.approvals.approvable(id)?;
+        inner.run_active()?;
+        let r = inner.session.approvals.get(id)?;
+        let (alone, agent) = (r.kind == Kind::Table, r.agent.clone());
+        let t = r.table.clone().expect("a request with a table");
+        Self::table_fits(&inner, t.revision, &t.table)?;
+        inner.session.approvals.approve(id, &by)?;
+        let now = crate::server::unix_ms() as f64 / 1000.0;
+        let revision = inner.table.verified(
+            t.table,
+            table::Verified {
+                by: by.clone(),
+                agent: agent.clone(),
+                request: id.to_owned(),
+                digest: t.digest,
+                at_unix: now,
+            },
+        );
+        inner.table.keep(now);
+        eprintln!(
+            "sds-control: {by} verified the channel table {agent} sent ({id}); it is applied as \
+             revision {revision}"
+        );
+        self.emit("channels.changed", inner.table.get(&inner.ctx()));
+        let reason = "the channel table changed";
+        let ids = inner.session.approvals.table_applied(id, revision);
+        if !ids.is_empty() {
+            self.emit(
+                "seat.approval_void",
+                json!({"ids": ids, "reason": reason, "by": by}),
+            );
+        }
+        if alone && inner.session.approvals.clear_ready() {
+            self.emit(
+                "seat.setup_ready",
+                json!({"ready": false, "by": by, "reason": reason}),
+            );
+        }
+        let request = inner.session.approvals.get(id)?.to_json();
+        if alone {
+            inner.session.approvals.done(id);
+        }
+        let data = json!({"id": id, "by": by, "request": request});
+        self.emit("seat.approved", data.clone());
+        self.session_changed(&inner);
+        Ok(data)
+    }
+
     fn person_only(conn: &Conn, method: &str) -> Result<(), MethodError> {
         match conn.agent {
             Some(_) => Err(seat::refuse(
@@ -619,12 +1012,26 @@ impl Service {
     /// `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`: a person's,
     /// from any person connection, holding the seat or not.
     pub(super) async fn seat_decide(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
         Self::person_only(conn, method)?;
+        if method == "seat.approve" {
+            let id = str_param(params, "id")?;
+            let (table, act) = {
+                let inner = self.inner.lock().await;
+                let r = inner.session.approvals.get(id)?;
+                (r.table.is_some(), r.act.is_some())
+            };
+            if table {
+                return self.approve_with_table(conn, id).await;
+            }
+            if act {
+                return self.approve_act(conn, id).await;
+            }
+        }
         let mut inner = self.inner.lock().await;
         let by = who(&inner, conn);
         let a = &mut inner.session.approvals;

@@ -18,6 +18,7 @@ use crate::scheduler::{
     BidirSweepConfig, DwellPlan, LadderConfig, LadderPlan, RstdConfig, RungFor, StepSineConfig,
     SweepPath,
 };
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use serde::{Deserialize, Serialize};
@@ -125,7 +126,8 @@ impl ControlSet {
 pub struct LimitProfile {
     /// The channel this limit applies to (into the channel table).
     pub channel_index: u32,
-    /// The limit profile (evaluated at the current frequency as a bound).
+    /// The limit profile at full level (evaluated at the current frequency as a bound, and
+    /// moved with the test's level as the control profile is).
     pub profile: SineProfile,
     /// An optional shared-table name for display / dedup (N channels may share
     /// one table). Informational; the resolved profile is
@@ -225,6 +227,10 @@ pub struct LevelSchedule {
     /// then goes on until it is stopped.
     #[serde(default)]
     pub ends_run: bool,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub switches: LevelSwitches,
 }
 
 impl LevelSchedule {

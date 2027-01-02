@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow, NiDevice, StationList } from '$lib/protocol/types';
-import { applyEdit, bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, tabRows, untouched, type Hardware } from './table';
+import { applyEdit, bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, tabRows, untouched, withoutIepe, type Hardware } from './table';
 
 const ch = (prefix: string, n: number) => Array.from({ length: n }, (_, k) => ({ id: `${prefix}${k}`, label: `${prefix}${k}` }));
 
@@ -318,5 +318,32 @@ describe("the table's Inputs and Outputs tabs", () => {
 		expect(tabRows(free, 'outputs')).toEqual([0]);
 		const sized = sizeTable([bound(newRow(1, 'drive'), 'cDAQ1Mod1', 'ai0')], ni());
 		expect(tabRows(sized, 'inputs')[0]).toBe(0);
+	});
+});
+
+describe('a row on an input whose limits are known', () => {
+	const can = (volts: number, iepe: boolean) => ({ input_ranges_v: [1, volts], output_ranges_v: null, iepe, sample_rate_hz: { min: null, max: null } });
+	const five = ni([{ ...RIG[0], capabilities: can(5, false) }, RIG[1]]);
+
+	it('starts at a range the input measures, and at a new row\'s where the service does not say', () => {
+		// 100 mV/g into +/-5 V is 50 g; a new row's 100 g would be refused.
+		expect(sizeTable([], five).map((s) => s.row.range_max)).toEqual([50, 50, 50, 50, 10, 10]);
+		expect(sizeTable([], ni())[0].row.range_max).toBe(100);
+		expect(untouched(sizeTable([], five)[0].row)).toBe(true);
+	});
+
+	it('moves only a range nobody set when a row is fitted to it', () => {
+		const fresh = newRow(1, 'control');
+		const set = { ...newRow(2, 'monitor'), range_max: 80 };
+		const scaled = { ...newRow(3, 'monitor'), sensitivity_mv_per_eu: 1000 };
+		expect(fitToHardware([fresh, set, scaled], five).map((r) => r.range_max)).toEqual([50, 80, 100]);
+	});
+
+	it('knows an input with no sensor current, and says nothing of one nobody spoke for', () => {
+		const row = bound(newRow(1, 'control'), 'cDAQ1Mod1', 'ai0');
+		expect(withoutIepe(row, five)).toBe(true);
+		expect(withoutIepe(row, ni())).toBe(false);
+		expect(withoutIepe(row, ni([{ ...RIG[0], capabilities: can(5, true) }, RIG[1]]))).toBe(false);
+		expect(withoutIepe(newRow(1, 'control'), five)).toBe(false);
 	});
 });

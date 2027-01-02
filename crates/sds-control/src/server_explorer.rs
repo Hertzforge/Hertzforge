@@ -187,8 +187,14 @@ impl Service {
     > {
         let w = config::parse(config)?;
         let inner = self.inner.lock().await;
-        let tbl = inner.table.table.clone();
+        let tbl = inner.table.looked_at();
         let mut report = table::validate(&tbl, &inner.ctx());
+        report.warnings.extend(table::ceiling_over_output(
+            &tbl,
+            &inner.ctx(),
+            "max_drive_vpk",
+            table::Ceiling::Peak(w.max_drive_vpk),
+        ));
         let (station, figures) = Self::explorer_station(&inner);
         let (r, derived) = w.check(&CheckContext {
             table: &tbl,

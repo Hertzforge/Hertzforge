@@ -4,7 +4,7 @@
  * renders nothing while the seat is off or the service does not say.
  */
 import { render } from 'svelte/server';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
 import ActivityPane from './ActivityPane.svelte';
 import AgentAccess from './AgentAccess.svelte';
@@ -17,6 +17,7 @@ import TechnicianView from './TechnicianView.svelte';
 import { AGENT_SEAT_FEED_KEY } from './context';
 import { AgentSeatFeed, holderOf } from './feed.svelte';
 import { SEAT_OFF } from './seat';
+import { agentsShown } from './shown.svelte';
 import { checklistOf } from './technician';
 import { AGENT_HOLDS, ON, PERSON_HOLDS, REQUEST, fakeControl, fakeHost } from './fixtures/seatData';
 
@@ -24,6 +25,10 @@ const OFF_STATES = [SEAT_OFF, { enabled: false, ceiling: 3 }, null, undefined];
 const agent = holderOf(AGENT_HOLDS.controller, AGENT_HOLDS);
 const person = holderOf(PERSON_HOLDS.controller, PERSON_HOLDS);
 const noop = () => {};
+
+// Agent controls turned on at this screen; `shown.test.ts` has them off.
+beforeAll(() => agentsShown.set(true, null));
+afterAll(() => agentsShown.set(false, null));
 
 /** The page's text without tags and Svelte's markers, spaces collapsed. */
 function text(html: string): string {
@@ -130,6 +135,9 @@ describe('the activity pane', () => {
 		expect(t).toContain('15:08:29 Seat Dana Handed to Bench agent at Level 3, Run with confirmation, a series.');
 		expect(t).toContain('15:08:29 Refused Bench agent (agent) random.configure: Changes an abort limit.');
 		expect(t).toContain('15:12:10 Note 56 Hz line +2.1 dB, rising.');
+		// the newest at the top
+		const at = ['15:12:10 Note', '15:08:29 Refused', '15:08:29 Seat'].map((w) => t.indexOf(w));
+		expect(at).toEqual([...at].sort((a, b) => a - b));
 	});
 
 	it('renders nothing with the seat off', () => {
@@ -140,7 +148,7 @@ describe('the activity pane', () => {
 });
 
 describe('the hand-off dialog', () => {
-	const props = { open: true, clients: [], busy: false, refusal: null, onsend: async () => true };
+	const props = { open: true, clients: null, busy: false, refusal: null, onsend: async () => true };
 
 	it('offers the levels up to the site\'s ceiling, the three scopes and the stop conditions', () => {
 		const t = text(body(HandOffDialog as never, { ...props, seat: { enabled: true, ceiling: 2 } }));
@@ -152,9 +160,25 @@ describe('the hand-off dialog', () => {
 	});
 
 	it('names a listed client with its own ceiling, and holds the levels to it', () => {
-		const html = body(HandOffDialog as never, { ...props, seat: ON, clients: [{ name: 'Bench agent', ceiling: 1 }] });
+		const html = body(HandOffDialog as never, { ...props, seat: ON, clients: [{ name: 'Bench agent', ceiling: 1, connected: true }] });
 		expect(html).toContain('<option value="Bench agent"');
 		expect(text(html)).toContain('Bench agent (up to level 1)');
+	});
+
+	it('lists an installed agent that is not connected, and cannot choose it', () => {
+		const html = body(HandOffDialog as never, { ...props, seat: ON, clients: [{ name: 'Bench agent', ceiling: 1, connected: true }, { name: 'Night agent', ceiling: 2, connected: false }] });
+		expect(html).toMatch(/<option value="Night agent"[^>]*disabled/);
+		expect(html).not.toMatch(/<option value="Bench agent"[^>]*disabled/);
+		expect(text(html)).toContain('Night agent (not connected)');
+	});
+
+	it('says when none is connected or installed, and takes a typed name only from a service that lists none', () => {
+		const none = body(HandOffDialog as never, { ...props, seat: ON, clients: [{ name: 'Night agent', ceiling: 2, connected: false }] });
+		expect(text(none)).toContain('No agent is connected');
+		expect(text(none)).toContain('Night agent: installed, not connected.');
+		expect(none).not.toContain('type="text"');
+		expect(text(body(HandOffDialog as never, { ...props, seat: ON, clients: [] }))).toContain('No agent client is installed on this station.');
+		expect(body(HandOffDialog as never, { ...props, seat: ON, clients: null })).toContain('type="text"');
 	});
 
 	it('lays a scrim over the screen only with no run live, so Abort takes the first click during a run', () => {
@@ -197,6 +221,64 @@ describe('the approval prompt', () => {
 		expect(t).toContain('Setup Is Ready');
 	});
 
+	const TABLE = {
+		revision: 4, digest: 'cd'.repeat(32), rows: 5, warnings: [], applied: null,
+		changes: [
+			{ channel: 1, description: 'Top plate', change: 'changed' as const, fields: [
+				{ field: 'description', before: 'Top', after: 'Top plate', protected: false },
+				{ field: 'sensitivity_mv_per_eu', before: 100, after: 101.3, protected: true },
+				{ field: 'abort', before: { accel_g: null }, after: { accel_g: 45 }, protected: true }
+			] }
+		]
+	};
+
+	it('shows a channel table to verify, old against new, and needs no Gate 2 for it alone', () => {
+		const html = body(ApprovalPrompt as never, { ...props, setupReady: false, request: { ...REQUEST, kind: 'table', runs: [], table: TABLE } });
+		const t = text(html);
+		expect(t).toContain('Bench agent asks you to verify a channel table');
+		expect(t).toContain('Channel table: 1 of 5 rows changed');
+		expect(t).toContain('Channel 1, Top plate');
+		expect(t).toContain('Sensitivity (mV per unit) 100 101.3');
+		expect(t).toContain('Abort limits none acceleration 45 g');
+		// what scales and bounds a reading comes before its words
+		expect(t.indexOf('Sensitivity')).toBeLessThan(t.indexOf('Description'));
+		expect(t).toContain('Verify Table');
+		expect(t).not.toContain('Setup is not ready');
+		expect(html).toMatch(/<button[^>]*data-agent="approve"(?![^>]*disabled)/);
+	});
+
+	it('verifies a table and its run together, once the setup is ready', () => {
+		const request = { ...REQUEST, table: TABLE };
+		const waits = body(ApprovalPrompt as never, { ...props, setupReady: false, request });
+		expect(waits).toMatch(/<button[^>]*data-agent="approve"[^>]*disabled/);
+		const t = text(body(ApprovalPrompt as never, { ...props, setupReady: true, request }));
+		expect(t).toContain('Bench agent asks to start a MIMO Random run on a new channel table');
+		expect(t).toContain('Verify Table and Approve');
+	});
+
+	it('shows a proposed act with every setting, and needs no Gate 2 for it', () => {
+		const act = {
+			method: 'series.build', files: [{ param: 'plan.model.path', path: '/data/plan.json', sha256: 'ef'.repeat(32) }], result: null,
+			params: { plan: { name: 'Bracket', policy: { by: 'Dana', drive_percent: 50 }, tests: [{ name: 'X random', setup: { levels: [-6, 0] } }] } }
+		};
+		const html = body(ApprovalPrompt as never, { ...props, setupReady: false, request: { ...REQUEST, kind: 'act', runs: [], act } });
+		const t = text(html);
+		expect(t).toContain('Bench agent asks you to build a test series');
+		expect(t).toContain('Plan, policy, drive percent 50');
+		expect(t).toContain('Plan, tests, 1, setup, levels -6, 0');
+		expect(t).toContain('/data/plan.json, efefefefefef');
+		expect(t).not.toContain('Setup is not ready');
+		expect(t).not.toContain('Verify Table');
+		expect(html).toMatch(/<button[^>]*data-agent="approve"(?![^>]*disabled)/);
+	});
+
+	it('warns that a run goes above its test spec, and of a setup that would be refused', () => {
+		const run = { ...REQUEST.runs[0], module: 'random', checks: { warnings: [{ reason: 'level_above_spec', message: '+3 dB is above the test spec.' }], errors: [{ reason: 'bad_band', message: 'The band is empty.' }] } };
+		const t = text(body(ApprovalPrompt as never, { ...props, setupReady: true, request: { ...REQUEST, kind: 'run', runs: [run] } }));
+		expect(t).toContain('Warning +3 dB is above the test spec.');
+		expect(t).toContain('Warning This setup would be refused: The band is empty.');
+	});
+
 	it('shows an approved request without the answers, and its questions', () => {
 		const t = text(body(ApprovalPrompt as never, { ...props, setupReady: true, request: { ...REQUEST, state: 'approved', approved_by: 'Dana', questions: [{ by: 'Dana', question: 'Why X?', answer: 'Next in the plan.' }] } }));
 		expect(t).toContain('approved by Dana');
@@ -217,7 +299,7 @@ describe('the agent access page', () => {
 		expect(t).toContain('Installed clients 1 client');
 		expect(t).toContain('Agent listener Not reported here');
 		expect(t).toContain('Read only. Changed only on this station, by its administrator, with the sds-control seat command.');
-		const listed = text(body(AgentAccess as never, { seat: ON, setting: null, clients: [{ name: 'Bench agent', ceiling: 2 }], listen: '192.168.1.20:8794' }));
+		const listed = text(body(AgentAccess as never, { seat: ON, setting: null, clients: [{ name: 'Bench agent', ceiling: 2, connected: true }], listen: '192.168.1.20:8794' }));
 		expect(listed).toContain('Bench agent , up to level 2');
 		expect(listed).toContain('192.168.1.20:8794');
 	});

@@ -32,6 +32,7 @@ _LISTS = {
             schedule.levels.*.db schedule.levels.*.dwell_s schedule.mode specification.clause
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.coherence_floor control.damping control.drive_abort_vrms
             control.drive_ceiling_vrms control.max_lines_out control.max_loops_out
             control.max_sigma control.pretest.averages control.pretest.level_db
@@ -67,6 +68,7 @@ _LISTS = {
             test.end.sweeps
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.divergence_s control.fault_debounce_ticks control.law_budget
             control.law_misses control.max_rise_db_per_s control.max_step_db
             control.tracking.max_hz identification.gate_coherence identification.level_db
@@ -106,6 +108,7 @@ _LISTS = {
             target.scale.by target.scale.value
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.law_budget control.law_misses control.max_gain_rise_db control.max_pulses
             identification.h_floor_frac identification.level_db identification.max_vpk
             identification.min_mean_coherence identification.review
@@ -141,6 +144,7 @@ _LISTS = {
             specification.clause train.count train.spacing_s
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.coherence_floor control.divergence_pulses control.first_drive_ratio
             control.law_budget control.law_misses control.max_bin_rise_db
             control.max_peak_rise_db control.max_pulses identification.drive_vrms
@@ -167,6 +171,7 @@ _LISTS = {
             schedule.levels_db schedule.mode section.len section.start specification.clause
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.first_drive_ratio control.law_budget control.law_misses
             control.max_bin_rise_db control.max_peak_rise_db identification.drive_vrms
             identification.min_mean_coherence identification.review inverse.coherence_floor
@@ -209,6 +214,7 @@ _LISTS = {
             schedule.levels.*.dwell_s schedule.mode specification.clause
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             control.coherence_floor control.damping control.drive_abort_vrms
             control.drive_ceiling_vrms control.law_guards.floor.law_budget
             control.law_guards.floor.law_misses control.law_guards.floor.max_change_db
@@ -244,6 +250,7 @@ _LISTS = {
             space.response_transform.values specification.clause
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             channels.drives.*.abort_vrms channels.drives.*.ceiling_vrms channels.drives.*.peak_v
             channels.limits.*.abort_margin_db channels.limits.*.ceiling
             channels.limits.*.channel channels.reference_limits.abort_margin_db
@@ -288,6 +295,7 @@ _LISTS = {
             requests.min_slow_factor schedule.mode schedule.start_db specification.clause
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             channels.drives.*.abort_vpk channels.drives.*.ceiling_vpk control.abort_ticks
             control.divergence_s control.law_budget control.law_misses control.max_rise_db_per_s
             control.max_step_db control.tracking.max_hz identification.gate_coherence
@@ -334,6 +342,7 @@ _LISTS = {
             timing.window_s
         """,
         'never': """
+            schedule.aborts_off_db
             channels.drives.*.abort_vpk channels.drives.*.ceiling_vpk
             channels.limits.*.abort_peak channels.limits.*.channel control.abort_db
             control.divergence_drive_ratio control.divergence_pulses control.first_drive_ratio
@@ -385,6 +394,7 @@ _LISTS = {
             tracking_hz
         """,
         'never': """
+            schedule.aborts_off_db schedule.alarms_off_db
             caps.down_db caps.up_db drive_clip_sigma drives.*.abort_vpk drives.*.abort_vrms
             drives.*.ceiling_vrms drives.*.peak_v drives.*.pretest_max_vrms
             gates.coherence_threshold gates.condition_threshold
@@ -413,6 +423,7 @@ _LISTS = {
             prediction.peak_velocity record.streams specification specification.clause
         """,
         'never': """
+            ladder.aborts_off_db ladder.alarms_off_db
             channels.*.ceiling_vpk channels.*.gate_pct channels.*.limit.peak
             channels.*.limit.rms_window_s channels.*.limit.running_rms
             identification.coherence_floor identification.level_db identification.level_rule

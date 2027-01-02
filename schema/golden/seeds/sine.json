@@ -375,6 +375,8 @@
     "test.end.sweeps"
    ],
    "never": [
+    "schedule.aborts_off_db",
+    "schedule.alarms_off_db",
     "control.divergence_s",
     "control.fault_debounce_ticks",
     "control.law_budget",

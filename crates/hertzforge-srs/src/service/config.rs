@@ -26,6 +26,7 @@
 use crate::control::SrsControl;
 use crate::iterate::{SynthesisEngine, SynthesisOpts};
 use crate::table::{DampedSineTable, WaveletTable};
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_dsp::srs::{octave_freqs, OctaveFraction};
 use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use hertzforge_shock_common::{DriveLimit, FeasibilityTolerances, ShockLevelSchedule};
@@ -580,6 +581,10 @@ pub struct SrsTestConfig {
     pub synthesis: SynthesisOpts,
     /// The level ladder.
     pub schedule: ShockLevelSchedule,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     /// Predictive-notch limit channels. `None` = no limiting.
     pub limits: Option<LimitSet>,
     /// The shaker record for the deterministic feasibility gate.
@@ -658,6 +663,7 @@ impl SrsTestConfig {
             engine: EngineKind::Wavsyn,
             synthesis: SynthesisOpts::default(),
             schedule: ShockLevelSchedule::auto_default(),
+            level_switches: LevelSwitches::default(),
             limits: None,
             shaker: None,
             moving_mass: MovingMass::default(),

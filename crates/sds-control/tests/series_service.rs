@@ -2790,12 +2790,10 @@ async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_si
     assert_eq!(s["to_sign"]["sheet"], Value::Null, "{s}");
 }
 
-/// The station faults with a test at full level: the drive is let go, the series says what
-/// happened and waits, and nothing plays until a person has let it check the article again.
-/// A number that turns into its neighbor and back for ever as it is written and read is taken as
-/// one of the two, whichever a file holds: it is what is signed, and what a restart reads back.
+/// Two neighbors in the last digit are two references, each signed as its own; what a restart reads
+/// back is the one that was signed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_reference_with_a_number_that_never_settles_is_signed_and_read_back_the_same() {
+async fn a_reference_is_signed_and_read_back_to_its_last_digit() {
     let b = Bench::new("neighbors", &["step"]).await;
     let mut series = b.given();
     let text = std::fs::read_to_string(b.prepared().join("revisions/1.json")).unwrap();
@@ -2813,8 +2811,13 @@ async fn a_reference_with_a_number_that_never_settles_is_signed_and_read_back_th
     };
     let (mut c, a) = b.service(9).await;
     hold("-2.391738419532595e-9");
-    let one = b.load(&mut c).await;
+    let other = b.load(&mut c).await;
     hold("-2.3917384195325952e-9");
+    let one = b.load(&mut c).await;
+    assert_ne!(
+        other["digest"], one["digest"],
+        "two numbers, two references"
+    );
     let s = b.load(&mut c).await;
     assert!(one["digest"].is_string(), "{one}");
     assert_eq!(s["digest"], one["digest"]);
@@ -2841,6 +2844,8 @@ async fn a_reference_with_a_number_that_never_settles_is_signed_and_read_back_th
     sign(&mut c, &s, untouched).await;
 }
 
+/// The station faults with a test at full level: the drive is let go, the series says what
+/// happened and waits, and nothing plays until a person has let it check the article again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_station_fault_during_a_test_stops_the_series_for_a_person() {
     let mut b = Bench::new("fault", &["step"]).await;
@@ -2999,6 +3004,33 @@ fn plan(b: &Bench, hash: &Value) -> Value {
            "tests": tests})
 }
 
+/// An agent proposes the series and its loading, and the person's approvals do both. Signing it
+/// stays the person's, with the seat in their hand; what was made is then put away again.
+async fn proposed_and_loaded(b: &Bench, c: &mut Client, a: &mut Client, plan: &Value) {
+    let to = json!({"to": AGENT, "level": 2, "scope": "until_taken_back", "stop_on": []});
+    c.ok("seat.hand_off", to).await;
+    let build = json!({"kind": "act", "method": "series.build", "params": {"plan": plan}});
+    let q = a.ok("seat.request", build).await;
+    let done = c.ok("seat.approve", json!({"id": q["id"]})).await;
+    let path = done["request"]["act"]["result"]["path"].clone();
+    assert_eq!(path, "prepared/bracket-by-hand", "{done}");
+    let load =
+        |path: &Value| json!({"kind": "act", "method": "series.load", "params": {"path": path}});
+    // A series' folder is named as the listing names it, and never outside the data folder.
+    for out in ["../elsewhere", "/etc"] {
+        let e = a.refused("seat.request", load(&json!(out))).await;
+        assert_eq!(e["reason"], "path_outside_data_root", "{out}: {e}");
+    }
+    let load = load(&path);
+    let q = a.ok("seat.request", load).await;
+    let done = c.ok("seat.approve", json!({"id": q["id"]})).await;
+    let state = &done["request"]["act"]["result"]["state"];
+    assert_eq!(*state, "unsigned", "{done}");
+    c.ok("seat.take_back", json!({})).await;
+    c.ok("series.unload", json!({"operator": PERSON})).await;
+    std::fs::remove_dir_all(b.prepared().join("bracket-by-hand")).unwrap();
+}
+
 /// A person makes, signs and runs three tests with no file written by hand.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_series_built_from_a_plan_is_signed_and_run() {
@@ -3018,6 +3050,7 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
 
     let e = a.refused("series.build", json!({"plan": good})).await;
     assert_eq!(e["reason"], "person_only", "{e}");
+    proposed_and_loaded(&b, &mut c, &mut a, &good).await;
     let with = |f: &dyn Fn(&mut Value)| {
         let mut p = good.clone();
         f(&mut p);

@@ -27,6 +27,60 @@ fn testbed_model(case: &serde_json::Value, setup: &hertzforge_mimo_sine_law_math
 
 const CASES: [&str; 3] = ["lin4x4", "lin6x3", "lin3x6"];
 
+/// How far apart two models may be over the band, as [`farthest`] reads it.
+const MODEL_APART: f64 = 0.06;
+/// How far a fitted mode may be from the reference's, in half-power bandwidths.
+const MODE_APART: f64 = 0.5;
+
+/// The largest distance between two models at 201 points over `band`, each as a
+/// share of the second's largest element there.
+fn farthest(a: &Model, b: &Model, band: (f64, f64), size: usize) -> f64 {
+    let (mut x, mut y) = (
+        vec![C64::new(0.0, 0.0); size],
+        vec![C64::new(0.0, 0.0); size],
+    );
+    (0..=200)
+        .map(|k| {
+            let f = band.0 + (band.1 - band.0) * k as f64 / 200.0;
+            a.at(f, &mut x);
+            b.at(f, &mut y);
+            rel_err(&x, &y)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// How far the farthest of the reference's modes is from the nearest mode of
+/// `found`, in the reference mode's own half-power bandwidths.
+fn farthest_mode(found: &[f64], f_hz: &[f64], zeta: &[f64]) -> f64 {
+    f_hz.iter()
+        .zip(zeta)
+        .map(|(f, z)| {
+            let near = found
+                .iter()
+                .map(|g| (g - f).abs())
+                .fold(f64::INFINITY, f64::min);
+            near / (2.0 * z * f)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A mode left out is farther than [`MODE_APART`] from every other one, so the
+/// parity below catches it however many modes of scatter are kept.
+#[test]
+fn mimo_sine_parity_a_missing_mode_is_past_the_distance_allowed() {
+    let data = load("matrix_parity.json");
+    for name in CASES {
+        let (f, z) = (f64s(&data[name]["fit_f"]), f64s(&data[name]["fit_z"]));
+        assert_eq!(farthest_mode(&f, &f, &z), 0.0);
+        for r in 0..f.len() {
+            let less = [&f[..r], &f[r + 1..]].concat();
+            let apart = farthest_mode(&less, &f, &z);
+            eprintln!("{name} without mode {r}: {apart:.2} bandwidths");
+            assert!(apart > MODE_APART, "{name} without mode {r}: {apart}");
+        }
+    }
+}
+
 #[test]
 fn mimo_sine_parity_interpolation_inverse_gain_and_fit() {
     let data = load("matrix_parity.json");
@@ -36,31 +90,31 @@ fn mimo_sine_parity_interpolation_inverse_gain_and_fit() {
         let setup = st.setup(band(case), true);
         let (n, m) = (st.controls, st.drives);
         let fitted = Model::build(&setup.identification, band(case), Default::default()).unwrap();
-        // The modal fit. Same candidates, same starting point and the same
-        // starting cost (to 2e-15), but a group of many candidates fitted
-        // jointly (eight on the 4 by 4, most of them scatter that the fit then
-        // drops for damping over 0.2) follows a different Levenberg-Marquardt
-        // path from rounding alone, and the path differs again from one
-        // platform's math library to another's (the same mode has landed 0.014
-        // of a bandwidth from the reference on one system and 0.032 on
-        // another). So: the same modes, each frequency within a tenth of its
-        // half-power bandwidth, each damping within 25 percent. The fit's own
-        // accuracy against the true modes is of that order, and the closed-loop
-        // parity below does not depend on it: it runs on the reference's modes.
-        let ff = f64s(&case["fit_f"]);
-        let fz = f64s(&case["fit_z"]);
-        assert_eq!(fitted.modes.f_hz.len(), ff.len(), "{name}: modes found");
-        for r in 0..ff.len() {
-            let bw = 2.0 * fz[r] * ff[r];
-            let df = (fitted.modes.f_hz[r] - ff[r]).abs() / bw;
-            let dz = (fitted.modes.zeta[r] / fz[r] - 1.0).abs();
-            eprintln!(
-                "{name} mode {r}: {:.3} Hz, shift {df:.4} bandwidths, damping {dz:.3}",
-                ff[r]
-            );
-            assert!(df < 0.1 && dz < 0.25, "{name} mode {r}: {df} {dz}");
-        }
         let model = testbed_model(case, &setup);
+        let (ff, fz) = (f64s(&case["fit_f"]), f64s(&case["fit_z"]));
+        // Every mode of the reference is found, and the fitted model is the
+        // reference's over the band, as the model is what the law steers by.
+        // On the 4 by 4 that is all that can be asked. Eight candidates, most
+        // of them scatter, are fitted jointly there, and rounding alone decides
+        // the path: with the inputs moved by one unit in the last place, 198 of
+        // 960 runs kept one or more modes of scatter beside the true ones, and
+        // the models stayed within 0.044 of each other (in 6 of the 960 a true
+        // mode was not found, which this does not allow). How many modes there
+        // are is the platform's rounding and not the fit's quality.
+        let far = farthest_mode(&fitted.modes.f_hz, &ff, &fz);
+        assert!(far < MODE_APART, "{name}: a mode {far} bandwidths away");
+        let apart = farthest(&fitted, &model, band(case), n * m);
+        assert!(apart < MODEL_APART, "{name}: models {apart} apart");
+        // The other two are well posed: the same runs moved nothing there.
+        if name != "lin4x4" {
+            assert_eq!(fitted.modes.f_hz.len(), ff.len(), "{name}: modes found");
+            for r in 0..ff.len() {
+                let bw = 2.0 * fz[r] * ff[r];
+                let df = (fitted.modes.f_hz[r] - ff[r]).abs() / bw;
+                let dz = (fitted.modes.zeta[r] / fz[r] - 1.0).abs();
+                assert!(df < 0.01 && dz < 0.01, "{name} mode {r}: {df} {dz}");
+            }
+        }
         let gd = GroupDelay::of(&setup.identification);
         for p in case["probes"].as_array().unwrap() {
             let f = p["f"].as_f64().unwrap();

@@ -4,6 +4,7 @@
  * chosen from the control-law catalog's `twr` world (PROTOCOL.md, "Control Laws"). Where a part
  * of the wire is Random's or classical shock's, the type is theirs.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	ClockDomain,
 	DataSource,
@@ -167,7 +168,7 @@ export interface TwrControl {
 
 export type TwrGateFailPolicy = 'abort' | 'hold';
 
-export interface TwrSchedule {
+export interface TwrSchedule extends LevelsOff {
 	mode?: LadderMode;
 	levels_db?: number[];
 	gate_pct?: number;
@@ -533,7 +534,7 @@ export interface TwrPlayRow {
 }
 
 /** The `twr.state` result and event. */
-export interface TwrState {
+export interface TwrState extends LevelsOff {
 	run_id: string | null;
 	state: TwrRunState;
 	/** While `model` is present it can also be a `RandomModelPhase`. */

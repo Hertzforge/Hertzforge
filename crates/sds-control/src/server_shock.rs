@@ -102,8 +102,18 @@ impl Service {
         let (tbl, table_report, hardware) = {
             let inner = self.inner.lock().await;
             (
-                inner.table.table.clone(),
-                table::validate(&inner.table.table, &inner.ctx()),
+                inner.table.looked_at(),
+                {
+                    let ctx = inner.ctx();
+                    let mut report = table::validate(&inner.table.looked_at(), &ctx);
+                    report.warnings.extend(table::ceiling_over_output(
+                        &inner.table.looked_at(),
+                        &ctx,
+                        "limits.drive_vpk_ceiling",
+                        table::Ceiling::Peak(w.drive_vpk_ceiling),
+                    ));
+                    report
+                },
                 inner.stations.class().is_hardware(),
             )
         };
@@ -422,6 +432,7 @@ impl Service {
             .await?;
         Ok(ArmContext {
             table: tbl,
+            above_spec_by: None,
             station: station_plan,
             scanner: self.opts.scanner.clone(),
             data_root: self.opts.data_root.clone(),
@@ -498,9 +509,10 @@ impl Service {
             }
             run
         };
-        let ctx = self
+        let mut ctx = self
             .shock_arm_context(&run, self.operator(conn).await)
             .await?;
+        ctx.above_spec_by = super::approval_methods::above_spec_word(above_spec_confirmed, &ctx.by);
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -514,15 +526,7 @@ impl Service {
                 None => None,
             };
             run.jobs
-                .ask(
-                    |reply| Cmd::Arm {
-                        ack,
-                        above_spec_confirmed,
-                        ctx,
-                        reply,
-                    },
-                    ARM_WAIT,
-                )
+                .ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
         self.spawn_shock_live(run.clone());

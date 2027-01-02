@@ -1542,6 +1542,18 @@ pub mod frf {
             self.blocks
         }
 
+        /// Weigh every block added so far by `keep` (0 to 1) against those still to come, for
+        /// an estimate that forgets. [`Self::blocks`] goes on counting every block added.
+        pub fn fade(&mut self, keep: f64) {
+            for v in self.gxx.iter_mut().chain(self.gyy.iter_mut()) {
+                *v *= keep;
+            }
+            for (re, im) in self.gxy.iter_mut() {
+                *re *= keep;
+                *im *= keep;
+            }
+        }
+
         /// The H1 estimate `Gxy / Gxx` and the ordinary coherence over every
         /// block added, both of length `nfft/2 + 1`; zeros with no block. A bin
         /// with `Gxx == 0` or `Gyy == 0` returns `H1 = (0, 0)` and coherence `0`.

@@ -161,7 +161,7 @@
 							<span>Observing{#if seat}, {seat.name} {seat.present ? 'has control' : 'held control and is disconnected'}{/if}</span>
 						</span>
 						<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the series.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>Take Control</button>
-					{/if}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={series.isLive} /></AgentGate>
+					{/if}<AgentGate seat={seatFeed?.shownSeat}><SeatControls connected={acq.connected} live={series.isLive} /></AgentGate>
 					{#if orphanLeft !== null}<span class="orphan" role="alert"><ModelMark mark="warn" word="Nobody holds control. The test stops with its ramp in {orphanLeft} s" /></span>{/if}
 				</div>
 			</div>

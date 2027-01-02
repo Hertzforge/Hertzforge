@@ -406,7 +406,8 @@ fn response_view(v: &RunView, pos: usize, arrays: &mut Arrays) -> Value {
         .iter()
         .find(|l| l.channel == c.index && !l.freqs.is_empty())
     {
-        series.push(limit_series(l, &freqs));
+        let level_db = v.control_psd_level_db.or(v.live_level_db).unwrap_or(0.0);
+        series.push(limit_series(l, &freqs, 10f64.powf(level_db / 10.0)));
     }
     views::spectrum(
         arrays,
@@ -420,8 +421,8 @@ fn response_view(v: &RunView, pos: usize, arrays: &mut Arrays) -> Value {
 
 /// The limit on the lines its rows cover, each drawn across the same bin as the
 /// measured line it bounds (the edges are the run's own, so a one-line limit still
-/// has its two edges).
-fn limit_series(l: &view::LimitLines, freqs: &[f64]) -> Series {
+/// has its two edges), at `level` as a share of full level.
+fn limit_series(l: &view::LimitLines, freqs: &[f64], level: f64) -> Series {
     let all = views::bin_edges(freqs);
     let first = freqs
         .iter()
@@ -433,7 +434,12 @@ fn limit_series(l: &view::LimitLines, freqs: &[f64]) -> Series {
     } else {
         views::bin_edges(&l.freqs)
     };
-    let mut s = Series::new("Limit", Role::Limit, l.freqs.clone(), l.ceiling.clone());
+    let mut s = Series::new(
+        "Limit",
+        Role::Limit,
+        l.freqs.clone(),
+        l.ceiling.iter().map(|c| c * level).collect(),
+    );
     s.edges = Some(edges);
     s
 }

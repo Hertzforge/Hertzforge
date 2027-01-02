@@ -985,6 +985,7 @@ pub fn plan_setup(p: &RunPlan, id: &str, manifest: &LawManifest) -> MimoSineSetu
                 per_rung: RungFor::Seconds(rung),
                 full_for: RungFor::Seconds(1e6),
             },
+            switches: Default::default(),
         },
         fs_hz: CHECK_FS_HZ,
         tick_s: CHECK_TICK_S,

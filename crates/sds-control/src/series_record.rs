@@ -142,45 +142,6 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// `v` as a file gives it back. A number read from text may differ in its last place from
-/// the one written, and a digest would then not be the same after a restart, so each is
-/// written and read until it no longer changes. Some go back and forth between two, and
-/// of those the lower is taken: whichever of them a file holds, the same one is read.
-pub fn settled(mut v: Value) -> Result<Value, String> {
-    match &mut v {
-        Value::Array(a) => {
-            for e in a {
-                *e = settled(e.take())?;
-            }
-        }
-        Value::Object(o) => {
-            for (_, e) in o.iter_mut() {
-                *e = settled(e.take())?;
-            }
-        }
-        Value::Number(n) if n.is_f64() => return settled_number(n),
-        _ => {}
-    }
-    Ok(v)
-}
-
-fn settled_number(n: &serde_json::Number) -> Result<Value, String> {
-    let mut seen = vec![Value::Number(n.clone())];
-    for _ in 0..16 {
-        let last = &seen[seen.len() - 1];
-        let back: Value = serde_json::from_str(&last.to_string()).map_err(|e| e.to_string())?;
-        if let Some(from) = seen.iter().position(|s| *s == back) {
-            let low = |a: &Value, b: &Value| {
-                let f = |v: &Value| v.as_f64().unwrap_or(0.0);
-                f(a).total_cmp(&f(b))
-            };
-            return Ok(seen.drain(from..).min_by(low).unwrap_or(back));
-        }
-        seen.push(back);
-    }
-    Err("it has a number that does not read back as it is written".to_owned())
-}
-
 /// Do `act` on the file at `path`. A file another program holds is an error like any other and is
 /// not waited for: nothing here may hold up a stop. A debug build can say one is held.
 fn free<T>(path: &Path, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
@@ -191,12 +152,12 @@ fn free<T>(path: &Path, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Re
     act()
 }
 
-/// A JSON file, [`settled`].
+/// A JSON file. Its numbers are read exactly (`float_roundtrip` in the workspace's
+/// `Cargo.toml`), so a digest is the same after a restart.
 pub fn read_json(path: &Path) -> Result<Value, String> {
     let words = |e: String| format!("{}: {e}", path.display());
     let text = std::fs::read_to_string(path).map_err(|e| words(e.to_string()))?;
-    let v = serde_json::from_str(&text).map_err(|e| words(e.to_string()))?;
-    settled(v).map_err(words)
+    serde_json::from_str(&text).map_err(|e| words(e.to_string()))
 }
 
 /// The bytes of the open record `file`, from its start.
@@ -503,9 +464,7 @@ impl SeriesRecord {
         if named["sha256"] != hex(&bytes).as_str() {
             return Err(altered(format!("{} was changed.", file.display())));
         }
-        let state = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
-        // As the series was read: the neighbor of a number that never settles is that number.
-        let state = settled(state).map_err(|e| unreadable(&file, e))?;
+        let state: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
         let given = folder.join(GIVEN);
         if let Err(e) = free(&given, || File::open(&given)) {
             if e.kind() != ErrorKind::NotFound {
@@ -614,17 +573,16 @@ mod tests {
         text.lines().count()
     }
 
-    /// Read as text, this number and its neighbor turn into each other for ever. It is one a stored
-    /// model held: the model was then on no list of the series board.
+    /// Each of these neighbors was once read as the other: read exactly, a number is the one the
+    /// file holds, and stays it when it is written and read again.
     #[test]
-    fn a_number_that_never_settles_reads_the_same_whichever_way_a_file_holds_it() {
-        let (a, b) = ("-2.391738419532595e-9", "-2.3917384195325952e-9");
-        let read = |t: &str| settled(serde_json::from_str(&format!("{{\"s\":[{t}, 1]}}")).unwrap());
-        let one = read(a).unwrap();
-        assert_eq!(one, read(b).unwrap());
-        let again = serde_json::from_str(&one.to_string()).unwrap();
-        assert_eq!(settled(again).unwrap(), one, "written and read again");
-        assert_eq!(one["s"][1], json!(1));
+    fn a_number_is_read_as_the_file_holds_it() {
+        let read = |t: &str| -> Value { serde_json::from_str(t).unwrap() };
+        for text in ["-2.391738419532595e-9", "-2.3917384195325952e-9"] {
+            let one = read(text);
+            assert_eq!(one.to_string(), text);
+            assert_eq!(read(&one.to_string()), one, "written and read again");
+        }
     }
 
     /// A program that would hold the record from being opened again stops no series that is loaded:

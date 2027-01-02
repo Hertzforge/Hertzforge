@@ -3,6 +3,7 @@
  * "Control Laws"). Matrices travel packed: one Hermitian matrix per line as its upper triangle,
  * row by row, lines in order, real and imaginary parts as separate arrays.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	BandDb,
 	StationKind,
@@ -359,7 +360,7 @@ export interface MimoShapeInfo {
 }
 
 /** The `mimo_random.status` result and event. */
-export interface MimoStatus {
+export interface MimoStatus extends LevelsOff {
 	run_id: string | null;
 	state: RandomRunState;
 	phase: MimoPhase;

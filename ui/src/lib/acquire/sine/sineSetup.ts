@@ -36,6 +36,8 @@ import type {
 	SineTest
 } from '$lib/protocol/sine';
 import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
+import { fitOff, offFromWire, offToWire } from '../levelsOff';
+import type { LevelOff } from '../levelsOff';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, followTitle, shakerRecord, titleNumber, type FieldErrors, type RecordDraft, type SpecScaleDraft } from '../setup';
 import { runChannels } from '../shock/shockSetup';
@@ -124,6 +126,8 @@ export interface SineDraft {
 		start_db: number;
 		/** One for each level; they alone set how long a sweep or a dwell runs. */
 		holds: SineHold[];
+		/** One for each level: whether its alarms or aborts are switched off. */
+		off: LevelOff[];
 		/** A step test and a resonance search end by themselves: what each level takes of that. */
 		per_level_s: number;
 		full_level_s: number;
@@ -275,7 +279,7 @@ export function defaultSineSetup(): SineDraft {
 			saved_end: null
 		},
 		acquisition: { fs_hz: null, tick_ms: 10 },
-		schedule: { mode: 'auto', levels: defaultLevels(), start_db: defaultLevels()[0], holds: usualHolds(defaultLevels().length), per_level_s: 10, full_level_s: 10 },
+		schedule: { mode: 'auto', levels: defaultLevels(), start_db: defaultLevels()[0], holds: usualHolds(defaultLevels().length), off: fitOff(null, defaultLevels().length), per_level_s: 10, full_level_s: 10 },
 		identification: { level_db: -20, gate_coherence: 0.5, trust_coherence: 0.5, trust_h_floor_frac: 0.05, review: true },
 		law: { id: DEFAULT_SINE_LAW, params: {} },
 		control: {
@@ -363,6 +367,7 @@ export function mergeSineSetup(saved: Partial<SineDraft> | null): SineDraft {
 	if (!Array.isArray(out.schedule.levels) || !out.schedule.levels.length) out.schedule.levels = base.schedule.levels;
 	const holds = Array.isArray(s.holds) && s.holds.length ? s.holds.map((h) => ({ ...base.schedule.holds[0], ...h })) : base.schedule.holds;
 	out.schedule.holds = fitHolds(holds, out.schedule.levels.length);
+	out.schedule.off = fitOff(out.schedule.off, out.schedule.levels.length);
 	const was = { sweep: t.sweep, dwell: t.dwell, schedule: s } as OlderEnd;
 	if (was.sweep?.end_by || was.dwell?.by || was.schedule?.per_level || was.schedule?.full_level) fromOlder(out, was);
 	out.identification = { ...base.identification, ...(saved.identification ?? {}) };
@@ -510,7 +515,8 @@ export function toSineConfig(d: SineDraft, law: LawEntry | null, rows?: ChannelR
 			mode: d.schedule.mode,
 			levels_db: [...d.schedule.levels],
 			start_db: d.schedule.start_db,
-			...rungsOf(d)
+			...rungsOf(d),
+			...offToWire(d.schedule.levels, d.schedule.off)
 		},
 		identification: { ...d.identification },
 		control: {
@@ -601,6 +607,7 @@ function sineDraftOf(c: SineConfig): SineDraft {
 			levels: [...levels],
 			start_db: sch.start_db ?? levels[0],
 			holds: got.holds,
+			off: offFromWire(levels, sch),
 			per_level_s: seconds(sch.per_level, base.schedule.per_level_s),
 			full_level_s: seconds(sch.full_level, base.schedule.full_level_s)
 		},

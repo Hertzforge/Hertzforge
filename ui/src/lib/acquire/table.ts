@@ -40,12 +40,30 @@ export interface ChannelChoice {
 	/** "cDAQ1Mod1/ai0" */
 	key: string;
 	label: string;
+	/** The most the input measures, volts, and whether it supplies sensor current; absent where the service does not say. */
+	maxInputV?: number;
+	iepe?: boolean;
 }
 
 export interface ChannelGroup {
 	device: NiDevice;
 	label: string;
 	channels: ChannelChoice[];
+}
+
+function inputFacts(d: NiDevice): Pick<ChannelChoice, 'maxInputV' | 'iepe'> {
+	const c = d.capabilities;
+	return { ...(c?.input_ranges_v?.length ? { maxInputV: Math.max(...c.input_ranges_v) } : {}), ...(typeof c?.iepe === 'boolean' ? { iepe: c.iepe } : {}) };
+}
+
+/**
+ * The range of a row nobody has set, on `channel`: a new row's, or the most the input measures
+ * where that is less. A range or a sensitivity someone set is kept, and the service says when it does not fit.
+ */
+function rangeOn(row: ChannelRow, channel: ChannelChoice | null | undefined): number {
+	const fresh = newRow(row.index, row.role);
+	if (!channel?.maxInputV || row.role === 'drive' || row.range_max !== fresh.range_max || row.sensitivity_mv_per_eu !== fresh.sensitivity_mv_per_eu) return row.range_max;
+	return Math.min(row.range_max, (channel.maxInputV * 1000) / row.sensitivity_mv_per_eu);
 }
 
 /** The selected devices' channels in one direction, grouped by device, in scan order. */
@@ -55,7 +73,7 @@ export function channelGroups(devices: NiDevice[], selected: string[], direction
 		.map((d) => ({
 			device: d,
 			label: `${d.id} (${d.product}${d.slot !== null ? `, slot ${d.slot}` : ''})`,
-			channels: (direction === 'input' ? d.inputs : d.outputs).map((c) => ({ device: d.id, channel: c.id, key: `${d.id}/${c.id}`, label: c.label }))
+			channels: (direction === 'input' ? d.inputs : d.outputs).map((c) => ({ device: d.id, channel: c.id, key: `${d.id}/${c.id}`, label: c.label, ...(direction === 'input' ? inputFacts(d) : {}) }))
 		}))
 		.filter((g) => g.channels.length > 0);
 }
@@ -81,7 +99,7 @@ export function bindUnbound(rows: ChannelRow[], devices: NiDevice[], selected: s
 		if (!next) return r;
 		used.add(next.key);
 		bound++;
-		return { ...r, physical: { device: next.device, channel: next.channel } };
+		return { ...r, range_max: rangeOn(r, next), physical: { device: next.device, channel: next.channel } };
 	});
 	return { rows: out, bound };
 }
@@ -109,6 +127,8 @@ const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 	physical_channel_shared: 'physical',
 	mixed_timing_families: 'physical',
 	range_over_input: 'range_max',
+	range_over_output: 'range_max',
+	iepe_not_available: 'interface',
 	bias_on_single_ended: 'interface',
 	drive_channel_present: 'role',
 	control_group_gap: 'control_group'
@@ -250,9 +270,10 @@ export interface SizedRow {
 
 /** A hardware channel's row before anyone has set it: off, at a new row's defaults. */
 export function hardwareRow(index: number, direction: 'input' | 'output', channel: ChannelChoice | null): ChannelRow {
-	const drive = direction === 'output';
+	const fresh = newRow(index, direction === 'output' ? 'drive' : 'monitor');
 	return {
-		...newRow(index, drive ? 'drive' : 'monitor'),
+		...fresh,
+		range_max: rangeOn(fresh, channel),
 		enabled: false,
 		description: '',
 		physical: channel ? { device: channel.device, channel: channel.channel } : null
@@ -299,10 +320,21 @@ export function sizeTable(rows: ChannelRow[], hw: Hardware | null): SizedRow[] {
 	return out;
 }
 
-/** Whether a row is off and as a hardware row starts, its binding apart: nothing anyone set would be lost with it. */
+/**
+ * Whether a row is off and as a hardware row starts, its binding apart: nothing anyone set would be
+ * lost with it. Its range may be a smaller one than a new row's, as the input it started on set it.
+ */
 export function untouched(row: ChannelRow): boolean {
 	const fresh = hardwareRow(row.index, isDrive(row) ? 'output' : 'input', null);
-	return !row.enabled && sameRows([{ ...row, physical: null }], [fresh]);
+	const range_max = isDrive(row) ? row.range_max : Math.max(row.range_max, fresh.range_max);
+	return !row.enabled && sameRows([{ ...row, range_max, physical: null }], [fresh]);
+}
+
+/** Whether the input a row is on is known to supply no sensor current, so that its IEPE cannot be turned on. */
+export function withoutIepe(row: ChannelRow, hw: Hardware | null): boolean {
+	if (!hw || hw.kind === 'sim') return false;
+	const key = physicalKey(row);
+	return hw.inputs.find((c) => c.key === key)?.iepe === false;
 }
 
 /**
@@ -337,7 +369,7 @@ export function fitToHardware(rows: ChannelRow[], hw: Hardware | null): ChannelR
 		else if (untouched(row)) continue;
 		else {
 			const next = free[isDrive(row) ? 'output' : 'input'].shift();
-			out.push(next ? { ...structuredClone(row), physical: { device: next.device, channel: next.channel } } : row);
+			out.push(next ? { ...structuredClone(row), range_max: rangeOn(row, next), physical: { device: next.device, channel: next.channel } } : row);
 		}
 	}
 	return out;

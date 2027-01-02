@@ -2061,6 +2061,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -2469,6 +2470,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "sequence_bound",
           "start_pending",
           "stop_condition",
@@ -3662,6 +3664,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -4157,6 +4160,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -6305,6 +6309,7 @@
           "no_sequence",
           "not_configured",
           "not_controller",
+          "not_proposable",
           "seat_folder",
           "sequence_invalid",
           "start_pending",
@@ -6937,9 +6942,9 @@
       },
       {
         "name": "calibrate.confirm",
-        "class": "run",
-        "min_level": 3,
-        "person_only": false,
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/ignoredParams"
@@ -6948,12 +6953,9 @@
           "$ref": "protocol.schema.json#/$defs/calibrateState"
         },
         "agent_refusals": [
-          "level_too_low",
           "not_approved",
-          "not_controller",
-          "sequence_bound",
-          "start_pending",
-          "stop_condition"
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -7171,9 +7173,9 @@
       },
       {
         "name": "calibrate.sensor.confirm",
-        "class": "run",
-        "min_level": 3,
-        "person_only": false,
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/ignoredParams"
@@ -7182,12 +7184,9 @@
           "$ref": "protocol.schema.json#/$defs/calibrateSensorState"
         },
         "agent_refusals": [
-          "level_too_low",
           "not_approved",
-          "not_controller",
-          "sequence_bound",
-          "start_pending",
-          "stop_condition"
+          "person_only",
+          "sequence_bound"
         ]
       },
       {

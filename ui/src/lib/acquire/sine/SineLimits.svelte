@@ -81,7 +81,7 @@
 				<span class="aq-spacer"></span>
 				<button class="btn sm" disabled={locked || !inputs.length} title={inputs.length ? 'Add a limit channel' : 'The channel table has no enabled input other than the control rows.'} onclick={() => sine.addLimitChannel()} data-testid="sine-limit-add">Add Channel</button>
 			</div>
-			<p class="aq-lead aq-small lead">Where a limit channel would pass its bound, the drive is held down there (a notch), and the control point may read under its profile. A limit channel outside its own abort band stops the run.</p>
+			<p class="aq-lead aq-small lead">Where a limit channel would pass its bound, the drive is held down there (a notch), and the control point may read under its profile. The bound is at full level and moves with the test level. A limit channel outside its own abort band stops the run.</p>
 			{#each lim.channels as ch, i (i)}
 				<div class="aq-group lc" data-testid="sine-limit-{i}">
 					<div class="lchead">

@@ -3534,6 +3534,7 @@ impl SineService {
                 .max(1),
         };
         let (mut step, handles) = SineProcessStep::new(build);
+        step.set_level_switches(self.cfg.schedule.switches.clone());
         if self.cfg.schedule.ends_run {
             step.end_with_levels();
         }
@@ -4113,6 +4114,11 @@ impl SineService {
                 self.emergency_stop_guarded();
                 self.finish(RunState::Aborted, format!("capture fatal: {m}"));
                 Err(ServiceError::Plant(format!("capture fatal: {m}")))
+            }
+            StopReason::StepStopped(m) => {
+                self.emergency_stop_guarded();
+                self.finish(RunState::Aborted, m.to_owned());
+                Err(ServiceError::Plant(m.to_owned()))
             }
         }
     }

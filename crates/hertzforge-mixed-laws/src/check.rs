@@ -333,6 +333,7 @@ pub fn mixed_check_config(case: MixedCheckCase) -> MixedConfig {
     }
     let ladder = case == MixedCheckCase::LevelLadder;
     MixedConfig {
+        level_switches: Default::default(),
         df_hz: 4.0,
         lines: 256,
         nfft: Some(1024),

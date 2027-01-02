@@ -338,7 +338,8 @@ describe('control text goldens', () => {
 			inputs: 4,
 			outputs: 4,
 			timing_family: 'cDAQ1',
-			sample_rates_hz: [2048, 2560, 3200, 51200 / 12, 5120, 6400, 51200 / 6, 10240, 12800, 51200 / 3, 25600, 51200]
+			sample_rates_hz: [2048, 2560, 3200, 51200 / 12, 5120, 6400, 51200 / 6, 10240, 12800, 51200 / 3, 25600, 51200],
+			capabilities: { max_input_v: 5, max_output_v: 10, iepe: true, sample_rate_hz: { min: 1652, max: 51200 } }
 		} satisfies StationList['selected']);
 
 		const table = (readJson('response_channels_get.json') as ResponseOk<ChannelTable>).result;

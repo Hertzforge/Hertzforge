@@ -1009,6 +1009,17 @@ async fn a_run_above_the_test_spec_is_confirmed_once_and_runs_the_scaled_profile
 /// profile, and the control error plot shows the limit channel at its limit in its place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_control_error_follows_an_active_limit() {
+    an_active_limit_at(0.0).await;
+}
+
+/// The same 6 dB down: the bound is at full level and moves with the level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_active_limit_moves_with_the_level() {
+    an_active_limit_at(-6.0).await;
+}
+
+async fn an_active_limit_at(level_db: f64) {
+    let at_level = 10f64.powf(level_db / 20.0);
     let schema = support::schema::Schema::load();
     let addr = serve(service(10.0, Duration::from_secs(30))).await;
     let mut c = Client::connect(addr).await;
@@ -1030,7 +1041,7 @@ async fn the_control_error_follows_an_active_limit() {
     let mut cfg = config(
         json!({"kind": "sweep", "band_hz": [100, 800], "rate": {"law": "log", "oct_per_min": 8},
                "start_hz": 100, "direction": "up", "end": {"sweeps": 1}}),
-        json!({"levels_db": [0], "full_level": {"sweeps": 1}}),
+        json!({"levels_db": [level_db], "full_level": {"sweeps": 1}}),
     );
     cfg["limits"]["channels"] = json!([{"channel": 3, "profile": {
         "rows": [{"freq_hz": 20, "quantity": "accel_g", "value": 2},
@@ -1094,7 +1105,7 @@ async fn the_control_error_follows_an_active_limit() {
     }
     for (f, a) in f_psd.iter().zip(&amplitude).filter(|(f, _)| inside(**f)) {
         assert!(
-            *a < 0.15,
+            *a < 0.15 * at_level,
             "the control plot shows it under: {a} g at {f} Hz"
         );
     }
@@ -1105,4 +1116,24 @@ async fn the_control_error_follows_an_active_limit() {
         .filter_map(|r| r["label"].as_str())
         .collect();
     assert_eq!(labels, ["Ch 3 Limit Active"]);
+}
+
+/// The aborts off at a level leave the run to go on past a band it cannot hold there, and on at
+/// the next level they end it. Mutation: judge the aborts at every level.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn aborts_off_at_the_first_level_leave_the_abort_to_the_next() {
+    for (off, past_first) in [(json!([]), false), (json!([-12]), true)] {
+        let addr = serve(service(0.0, Duration::from_secs(30))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut cfg = sim1();
+        cfg["profile"]["alarm_db"] = json!([0.005, 0.005]);
+        cfg["profile"]["abort_db"] = json!([0.01, 0.01]);
+        cfg["schedule"]["aborts_off_db"] = off;
+        c.ok("sine.configure", json!({ "config": cfg })).await;
+        c.ok("sine.start", json!({})).await;
+        let end = finished(&mut c).await;
+        let at = support::ended_by_a_band(&end);
+        assert_eq!(at > -11.9, past_first, "ended at {at} dB: {}", end["end"]);
+    }
 }

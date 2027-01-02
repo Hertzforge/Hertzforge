@@ -14,6 +14,7 @@
  * before anything is sent. Each drive's ceilings have no default anywhere: the setup asks for them.
  */
 
+import { startRate } from '../stationNow.svelte';
 import type { BandDb, ChannelRow, ReportItem } from '$lib/protocol/types';
 import type { LawEntry, MimoBuildBreakpointsParams, MimoReference } from '$lib/protocol/mimo';
 import {
@@ -42,6 +43,7 @@ import { breakpointsWire, defaultTable } from '../mimo/mimoSetup';
 import { newSchedule, type ScheduleDraft, type WindowDraft } from '../mixed/mixedSetup';
 import { defaultRecord, followTitle, titleNumber, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
 import { defaultLevelRows } from '../defaultLevels.svelte';
+import { offAt, offToWire } from '../levelsOff';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -242,7 +244,7 @@ export function defaultMmixSetup(): MmixDraft {
 		// 6400 Hz is on the NI 9234's grid (51200 over 8); 4096 Hz was refused at Start on the first NI run
 		// (HMI pass, 2026-12-14). Lines 0.78 Hz apart: the default 2 Hz exclusion around a tone covers the lines
 		// the controller needs.
-		estimation: { fs_hz: 6400, n_pts: 8192, frames_per_loop: 8, memory_loops: 4 },
+		estimation: { fs_hz: startRate(6400), n_pts: 8192, frames_per_loop: 8, memory_loops: 4 },
 		identification: { below_reference_db: 20, frames: 64, start_vrms: 0.01, tolerance_db: 1, max_steps: 8, noise_frames: 32 },
 		gates: { coherence_threshold: 0.5, condition_threshold: 1000 },
 		schedule: {
@@ -503,7 +505,7 @@ export function partsOf(d: MmixDraft): MimoMixedPart[] {
 export function levelScheduleOf(d: Pick<MmixDraft, 'schedule'>): MimoMixedConfig['schedule'] {
 	const levels = d.schedule.levels;
 	const dwells = levels.slice(0, -1).map((l) => l.dwell_s);
-	return { mode: d.schedule.mode, start_db: levels[0]?.db ?? 0, table_db: levels.map((l) => l.db), dwell_s: dwells.length ? dwells : [0] };
+	return { mode: d.schedule.mode, start_db: levels[0]?.db ?? 0, table_db: levels.map((l) => l.db), dwell_s: dwells.length ? dwells : [0], ...offToWire(levels.map((l) => l.db), levels) };
 }
 
 /** The configuration the draft describes, given the reference the service built or read. */
@@ -667,7 +669,7 @@ export function fromMmixConfig(c: MimoMixedConfig): { draft: MmixDraft; referenc
 	const { table_db, dwell_s, mode } = c.schedule;
 	d.schedule = {
 		mode: mode === 'manual' ? 'manual' : 'auto',
-		levels: table_db.map((db, i) => ({ db, dwell_s: i === table_db.length - 1 ? 0 : (dwell_s[i] ?? dwell_s[0] ?? 0) })),
+		levels: table_db.map((db, i) => ({ db, dwell_s: i === table_db.length - 1 ? 0 : (dwell_s[i] ?? dwell_s[0] ?? 0), ...offAt(c.schedule, db) })),
 		full_level_s: c.full_level_duration_s ?? d.schedule.full_level_s
 	};
 	const params = (p: Record<string, unknown> | undefined) => ({ ...(p ?? {}) }) as LawDraft['params'];

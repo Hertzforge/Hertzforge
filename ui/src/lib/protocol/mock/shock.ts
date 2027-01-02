@@ -14,6 +14,7 @@
  * service's pulse math.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, TableView, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
@@ -504,6 +505,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			clock: started ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			spec_scale_db: r.derived.scale?.db ?? null,
 			level_db: r.levelDb,
 			rung: r.levels.findIndex((l) => Math.abs(l - r.levelDb) < 1e-9) >= 0 ? r.levels.findIndex((l) => Math.abs(l - r.levelDb) < 1e-9) : null,
@@ -724,7 +726,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 	function start(r: Run) {
 		setPhase(r, 'running', 'sysid');
 		const id = r.config.identification ?? {};
-		addLog('state', `identification at ${id.drive_vrms ? `${id.drive_vrms} V rms` : `${id.level_db ?? -12} dB against the pulse`} for ${id.duration_s ?? 4} s`);
+		addLog('state', `identification at ${id.drive_vrms ? `${id.drive_vrms} V rms` : `${id.level_db ?? -20} dB against the pulse`} for ${id.duration_s ?? 4} s`);
 		if (r.timer) clearInterval(r.timer);
 		r.timer = setInterval(() => tick(r), TICK_MS);
 	}
@@ -745,7 +747,7 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 
 	function finishIdentification(r: Run) {
 		const id = r.config.identification ?? {};
-		const vrms = id.drive_vrms ?? round((0.02 * r.config.pulse.amplitude_g * 10 ** ((id.level_db ?? -12) / 20)) / 4.2, 4);
+		const vrms = id.drive_vrms ?? round((0.02 * r.config.pulse.amplitude_g * 10 ** ((id.level_db ?? -20) / 20)) / 4.2, 4);
 		const min = id.min_mean_coherence ?? 0.8;
 		r.identification = { drive_vrms: vrms, drive_vpk: round(vrms * 4.2, 3), coherence_mean: 0.994, min_mean_coherence: min, passed: true };
 		const fullVpk = round(0.02 * r.config.pulse.amplitude_g, 3);

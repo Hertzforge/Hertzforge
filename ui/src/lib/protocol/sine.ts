@@ -4,6 +4,7 @@
  * control-law catalog's `sine` world (PROTOCOL.md, "Control Laws"). Where a part of the wire is
  * Random's or classical shock's, the type is theirs.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	BandDb,
 	ChannelRole,
@@ -178,7 +179,7 @@ export interface SineAcquisition {
 /** How long a level is held: one-way sweeps (a sweep test only) or seconds. */
 export type SineRungFor = { sweeps: number } | { seconds: number };
 
-export interface SineSchedule {
+export interface SineSchedule extends LevelsOff {
 	/** Default `auto`. */
 	mode?: LadderMode;
 	/** Ascending dB; the last is full level. Default `[-12, -9, -6, -3, 0]`. */
@@ -587,7 +588,7 @@ export interface SineLawRef {
 }
 
 /** The `sine.state` result and event. */
-export interface SineState {
+export interface SineState extends LevelsOff {
 	run_id: string | null;
 	state: SineRunState;
 	phase: SinePhase;

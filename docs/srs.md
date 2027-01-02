@@ -82,8 +82,8 @@ Channels).
 **Scale the Test Spec** runs the whole target higher or lower: by a multiplier on its peak g (2x is
 +6 dB), or by dB. The target stays as it was entered, so the original is kept in the setup; the run is
 of the scaled target, its alarm and abort bands move with it, a component table you supply is scaled
-with it, and the setup, the run screen and the report say what was applied. The levels are from the
-scaled target. The drive limits, the monitors and the limit channels' bounds do not scale. A scale over
+with it, and so are the limit channels' bounds; the setup, the run screen and the report say what was
+applied. The levels are from the scaled target. The drive limits and the monitors do not scale. A scale over
 the original is marked and confirmed as a level above 0 dB is; one under it is only stated.
 
 Beside the target, the control service draws it on its grid with the alarm and abort bands, and the
@@ -215,6 +215,14 @@ parameters are fixed for the run.
 stop the run (after a miss the gains in force are kept for the next pulse), the run's pulse cap, and
 the most any component's gain may rise from one pulse to the next. A law gives one gain for each
 component, a number above zero; anything else is a miss.
+
+## Alarms and Aborts by Level
+
+Each level in the schedule has a switch for its alarms and one for its aborts, as in
+[Random](random.md#alarms-and-aborts-by-level). Off covers the SRS against its alarm and abort bands. A pulse
+outside its tolerance still does not pass.
+The drive limits, each channel's own abort, overload and the aborts that find a lost control signal act
+at every level.
 
 ## Limits
 

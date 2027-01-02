@@ -18,6 +18,7 @@
  * Nothing here is a measurement: the numbers are made up so that every screen can be reached.
  */
 
+import { offLists } from './shared';
 import type { ChannelRow, DataSource, LogEntry, LogKind, RefusalReason, RunRecordRef, Series, SimulatorChoice, SpectrumView, StationRef, View } from '../types';
 import { controlErrorView, errorOf } from './controlError';
 import type {
@@ -434,6 +435,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			verdict: r.config.verdict ?? 'all',
 			mode: r.config.schedule.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			level_db: r.levelDb,
 			rung: r.rung,
 			pulses: counts(r),

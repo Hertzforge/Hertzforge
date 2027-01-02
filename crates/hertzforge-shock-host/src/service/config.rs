@@ -13,6 +13,7 @@
 use crate::law::ClassicalControl;
 use crate::spec::ClassicalPulseSpec;
 use crate::tolerance::ToleranceStandard;
+use hertzforge_channel_table::level_bands::LevelSwitches;
 use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use hertzforge_shock_common::{
     DriveLimit, FeasibilityTolerances, RateModel, ShockLevelSchedule, TrainSpec,
@@ -162,6 +163,10 @@ pub struct ClassicalTestConfig {
     /// `false` a breach raises the alarm indicator + an event and firing
     /// continues (alarm-only posture).
     pub abort_on_tolerance_failure: bool,
+    /// The levels whose alarms or aborts on the control's bands are switched off. Empty:
+    /// every level judges both.
+    #[serde(default, skip_serializing_if = "LevelSwitches::is_all_on")]
+    pub level_switches: LevelSwitches,
     /// Durable capture rules.
     pub capture: CaptureRules,
     /// User-defined metadata.
@@ -204,6 +209,7 @@ impl ClassicalTestConfig {
             srs_band_tol_db: DEFAULT_SRS_BAND_TOL_DB,
             compute_pvss: false,
             abort_on_tolerance_failure: true,
+            level_switches: LevelSwitches::default(),
             capture: CaptureRules::default(),
             metadata: MetaField::defaults(),
             control: None,

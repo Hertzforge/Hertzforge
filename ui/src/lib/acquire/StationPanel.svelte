@@ -9,8 +9,8 @@
 	 * it against a fresh scan and says by name why a selection cannot be used. Nothing is opened
 	 * until a run arms.
 	 */
-	import { counted } from '$lib/viz/format';
-	import type { NiDevice } from '$lib/protocol/types';
+	import { counted, formatNumber } from '$lib/viz/format';
+	import type { DeviceCapabilities, NiDevice } from '$lib/protocol/types';
 	import { dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 	import type { AcquireState } from './store.svelte';
 
@@ -69,6 +69,18 @@
 		if (!(await acq.addModule(address.trim()))) return;
 		address = '';
 		adding = false;
+	}
+
+	const volts = (v: number[] | null | undefined) => (v?.length ? `${v.map((x) => `±${formatNumber(x, 4)}`).join(' or ')} V` : 'range not reported');
+	/** "4, ±5 V, IEPE": how many, the ranges, and whether they power an IEPE sensor where anyone has said. */
+	const inputsOf = ({ inputs, capabilities: c }: NiDevice) => [inputs.length, volts(c?.input_ranges_v), ...(typeof c?.iepe === 'boolean' ? [c.iepe ? 'IEPE' : 'no IEPE'] : [])].join(', ');
+	const outputsOf = ({ outputs, capabilities: c }: NiDevice) => `${outputs.length}, ${volts(c?.output_ranges_v)}`;
+	function rateSpan(c: DeviceCapabilities | undefined): string | null {
+		const { min = null, max = null } = c?.sample_rate_hz ?? {};
+		const n = (r: number) => Math.round(r).toLocaleString('en-US');
+		// A rate below 1 Hz is a converter's own floor, not one a test runs at.
+		if (max === null) return null;
+		return min === null || min < 1 ? `Up to ${n(max)} Hz` : `${n(min)} to ${n(max)} Hz`;
 	}
 
 	function rates(hz: number[]): string {
@@ -166,8 +178,9 @@
 							<th>Product</th>
 							<th>Serial</th>
 							<th class="num">Slot</th>
-							<th class="num">Inputs</th>
-							<th class="num">Outputs</th>
+							<th>Inputs</th>
+							<th>Outputs</th>
+							<th>Sample Rates</th>
 							<th>Clock</th>
 							<th>Kind</th>
 						</tr>
@@ -193,7 +206,7 @@
 									<td>{g.chassis.product}</td>
 									<td class="mono">{g.chassis.serial || '-'}</td>
 									<td></td>
-									<td colspan="2" class="aq-muted aq-small">Chassis, {g.modules.length} {g.modules.length === 1 ? 'module' : 'modules'}</td>
+									<td colspan="3" class="aq-muted aq-small">Chassis, {g.modules.length} {g.modules.length === 1 ? 'module' : 'modules'}</td>
 									<td class="mono">{g.chassis.timing_family ?? '-'}</td>
 									<td>{@render kind(g.chassis)}</td>
 								</tr>
@@ -207,8 +220,7 @@
 									<td>{m.product}</td>
 									<td class="mono">{m.serial || '-'}</td>
 									<td class="num">{m.slot ?? '-'}</td>
-									<td class="num">{m.inputs.length}</td>
-									<td class="num">{m.outputs.length}</td>
+									{@render can(m)}
 									<td class="mono">{m.timing_family ?? '-'}</td>
 									<td>{@render kind(m)}</td>
 								</tr>
@@ -238,8 +250,9 @@
 							<th>Device</th>
 							<th>Product</th>
 							<th>Serial</th>
-							<th class="num">Inputs</th>
-							<th class="num">Outputs</th>
+							<th>Inputs</th>
+							<th>Outputs</th>
+							<th>Sample Rates</th>
 							<th>Kind</th>
 						</tr>
 					</thead>
@@ -252,8 +265,7 @@
 								<td class="mono">{d.id}{#if sel?.devices.includes(d.id)}<span class="inuse">In use</span>{/if}</td>
 								<td>{d.product}</td>
 								<td class="mono">{d.serial || '-'}</td>
-								<td class="num">{d.inputs.length}</td>
-								<td class="num">{d.outputs.length}</td>
+								{@render can(d)}
 								<td>
 									{#if d.simulated}
 										<span class="tag simulated" title="The emulator: no physical device is behind this name.">Emulator</span>
@@ -366,6 +378,12 @@
 {#snippet remove(at: string)}
 	{@const used = sel?.kind === 'lanxi' && sel.devices.includes(at)}
 	<button class="btn ghost sm" data-testid="lanxi-remove-{at}" aria-label="Remove {at}" title={used ? 'The module in use stays on the list.' : undefined} disabled={!mayAdd || used} onclick={() => acq.removeModule(at)}>Remove</button>
+{/snippet}
+
+{#snippet can(d: NiDevice)}
+	<td data-testid="can-input-{d.id}">{d.inputs.length ? inputsOf(d) : '-'}</td>
+	<td data-testid="can-output-{d.id}">{d.outputs.length ? outputsOf(d) : '-'}</td>
+	<td data-testid="can-rate-{d.id}">{usable(d) ? (rateSpan(d.capabilities) ?? 'Not reported') : '-'}</td>
 {/snippet}
 
 {#snippet kind(d: NiDevice)}

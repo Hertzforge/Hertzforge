@@ -22,6 +22,7 @@
  * something to draw. Nothing here is the service's preparation, identification or control.
  */
 
+import { offLists } from './shared';
 import type { DataSource, LogEntry, LogKind, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, TableView, View } from '../types';
 import type { LawEntry, LawParam } from '../mimo';
 import type {
@@ -658,6 +659,7 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 			clock: r.armed ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			...offLists(r.config.schedule),
 			level_db: r.level,
 			rung: r.rung,
 			plays: playsOf(r),

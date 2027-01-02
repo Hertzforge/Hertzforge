@@ -9,6 +9,7 @@
  * with the one opened and names every difference before the draft is touched.
  */
 
+import { offAt } from '../levelsOff';
 import type { MimoReference, MimoSetup, MimoTransform } from '$lib/protocol/mimo';
 import type { BandDb } from '$lib/protocol/types';
 import type { LawValue } from '../law/lawForm';
@@ -86,7 +87,7 @@ export function fromMimoSetup(s: MimoSetup): { draft: MimoDraft; reference: Mimo
 	d.control.abort_bands_per_octave = d.control.abort_on === 'bands' && typeof c.abort_bands_per_octave === 'number' ? c.abort_bands_per_octave : null;
 	d.schedule = {
 		mode: s.schedule.mode ?? 'auto',
-		levels: s.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0 })),
+		levels: s.schedule.levels.map((l) => ({ db: l.db, dwell_s: l.dwell_s ?? 0, ...offAt(s.schedule, l.db) })),
 		full_level_s: s.schedule.full_level_s
 	};
 	return { draft: d, reference: s.reference };

@@ -7,6 +7,7 @@
 	 * once, at a level under the references, and holds for review unless told not to.
 	 */
 	import Findings from '../Findings.svelte';
+	import LevelSwitchTable from '../LevelSwitchTable.svelte';
 	import NumberField from '../NumberField.svelte';
 	import { db } from '../words';
 	import type { MimoSineStore } from './msineStore.svelte';
@@ -28,6 +29,7 @@
 		if (locked) return;
 		const last = s.levels.at(-1) ?? 0;
 		s.levels.push(Math.min(12, last + 3));
+		s.off.push({});
 	}
 </script>
 
@@ -42,13 +44,14 @@
 			{#each s.levels as _, i (i)}
 				<div class="lv">
 					<NumberField compact id="msine-lv-{i}" label="Level {i + 1}" unit="dB" step={1} min={-60} max={12} bind:value={s.levels[i]} errors={errs(`schedule.levels.${i}`)} disabled={locked} />
-					<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels.length <= 1} onclick={() => s.levels.splice(i, 1)}>
+					<button class="aq-icon-btn" aria-label="Remove level {i + 1}" disabled={locked || s.levels.length <= 1} onclick={() => (s.levels.splice(i, 1), s.off.splice(i, 1))}>
 						<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
 					</button>
 				</div>
 			{/each}
 			<button class="btn sm ghost" disabled={locked} onclick={addLevel}>Add Level</button>
 		</div>
+		<LevelSwitchTable levels={s.levels} rows={s.off} disabled={locked} testid="msine-level" />
 		<Findings items={errs('schedule.levels').map((message) => ({ level: 'error' as const, message }))} />
 		<div class="aq-fields">
 			<div class="tf">

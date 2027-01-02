@@ -5,6 +5,7 @@
  * is chosen from the control-law catalog's `sine_mimo` world. Where a part of the wire is Sine's
  * or MIMO Shock's, the type is theirs.
  */
+import type { LevelsOff } from './levelsOff';
 import type {
 	ClockDomain,
 	DataSource,
@@ -411,7 +412,7 @@ export interface MimoSineLawRef {
 }
 
 /** The `mimo_sine.state` result and event. */
-export interface MimoSineState {
+export interface MimoSineState extends LevelsOff {
 	run_id: string | null;
 	state: MimoSineRunState;
 	phase: MimoSinePhase;

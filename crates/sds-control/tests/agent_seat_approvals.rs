@@ -242,6 +242,11 @@ async fn a_series_runs_its_two_setups_in_order() {
         .await;
     schema.assert_valid(&r, Some("seatRequest"));
     assert_eq!(r["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        r["runs"][0]["checks"]["protected_values"],
+        json!([{"field": "profile.abort_db", "before": [6, 6], "after": [7, 7]}]),
+        "old and new: {r}"
+    );
     // Each run's protected changes are against the run before it.
     assert_eq!(
         r["runs"][0]["checks"]["protected_changes"],
@@ -629,4 +634,264 @@ async fn a_start_racing_a_configure_never_runs_an_unapproved_setup() {
         assert_eq!(st["holder_kind"], "agent", "iteration {n}: {st}");
     }
     eprintln!("{started} of 40 starts won the race and ran the approved setup");
+}
+
+/// The table as `channels.get` answers it, with row 0's sensitivity and abort limit changed:
+/// two members an agent may not set itself.
+async fn rescaled(c: &mut Client) -> (Value, Value) {
+    let now = c.ok("channels.get", json!({})).await;
+    let mut rows = now["channels"].clone();
+    rows[0]["sensitivity_mv_per_eu"] = json!(101.3);
+    rows[0]["abort"]["accel_g"] = json!(45);
+    let sent = json!({"revision": now["revision"], "channels": rows});
+    (now, sent)
+}
+
+/// An agent sends a channel table with the run that uses it: a person verifies both at once,
+/// the table is in place exactly as sent with nothing to load, and the run starts on it. Its
+/// log says who sent the table and who verified it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_table_sent_with_its_run_is_applied_by_the_persons_one_approval() {
+    let schema = Schema::load();
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let (now, table) = rescaled(&mut a).await;
+
+    // Not by itself, before or after: the refusal says how.
+    let e = a.refused("channels.set", table.clone()).await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    assert!(
+        e["message"].as_str().unwrap().contains("seat.request"),
+        "{e}"
+    );
+    // A run on a new table carries its setup.
+    let e = a
+        .refused(
+            "seat.request",
+            json!({"kind": "run", "module": "random", "table": table}),
+        )
+        .await;
+    assert_eq!(e["detail"]["param"], "config", "{e}");
+
+    let other = a
+        .ok("seat.request", json!({"kind": "run", "module": "random"}))
+        .await;
+    let r = a
+        .ok(
+            "seat.request",
+            json!({"kind": "run", "module": "random", "config": short(1.0), "table": table}),
+        )
+        .await;
+    schema.assert_valid(&r, Some("seatRequest"));
+    let changes = &r["table"]["changes"];
+    assert_eq!(changes.as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(changes[0]["change"], "changed");
+    let fields = changes[0]["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 2, "{r}");
+    let sens = fields
+        .iter()
+        .find(|f| f["field"] == "sensitivity_mv_per_eu")
+        .unwrap();
+    assert_eq!(sens["before"], now["channels"][0]["sensitivity_mv_per_eu"]);
+    assert_eq!(sens["after"], 101.3);
+    assert_eq!(sens["protected"], true);
+    // Asking changes nothing.
+    let still = p.ok("channels.get", json!({})).await;
+    assert_eq!(still["revision"], now["revision"]);
+
+    // An agent cannot verify its own table, and with a run it waits for Gate 2.
+    let e = a.refused("seat.approve", json!({"id": r["id"]})).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    let e = p.refused("seat.approve", json!({"id": r["id"]})).await;
+    assert_eq!(e["reason"], "setup_not_ready", "{e}");
+    let still = p.ok("channels.get", json!({})).await;
+    assert_eq!(
+        still["revision"], now["revision"],
+        "refused, so not applied"
+    );
+    p.ok("seat.setup_ready", json!({})).await;
+    p.events.clear();
+    // Reads that overlap the approval see the table change under them, and do not void it.
+    let reads = async {
+        for _ in 0..40 {
+            a.ok("session.state", json!({})).await;
+        }
+    };
+    let (ok, ()) = tokio::join!(p.ok("seat.approve", json!({"id": r["id"]})), reads);
+    schema.assert_valid(&ok, Some("seatApproved"));
+    let applied = ok["request"]["table"]["applied"].as_u64().unwrap();
+    assert_eq!(applied, now["revision"].as_u64().unwrap() + 1);
+    let void = event(&mut p, "seat.approval_void").await;
+    assert_eq!(
+        void["ids"],
+        json!([other["id"]]),
+        "asked on the table before"
+    );
+
+    let got = p.ok("channels.get", json!({})).await;
+    schema.assert_valid(&got, Some("channelTable"));
+    assert_eq!(got["revision"], applied);
+    assert_eq!(got["channels"], table["channels"], "exactly as sent");
+    assert_eq!(got["verified"]["by"], "Operator");
+    assert_eq!(got["verified"]["request"], r["id"]);
+    assert_eq!(got["verified"]["digest"], r["table"]["digest"]);
+    let s = p.ok("session.state", json!({})).await;
+    assert_eq!(s["setup_ready"], true, "one approval, one readiness: {s}");
+
+    a.ok("random.configure", json!({"config": short(1.0)}))
+        .await;
+    a.ok("random.start", json!({})).await;
+    let texts = log_texts(&mut p).await;
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("verified by Operator") && t.contains(AGENT)),
+        "{texts:?}"
+    );
+    p.wait_state("finished", LONG).await;
+
+    // The next change is the person's to verify again.
+    let mut rows = got["channels"].clone();
+    rows[0]["sensitivity_mv_per_eu"] = json!(50.0);
+    let e = a
+        .refused(
+            "channels.set",
+            json!({"revision": applied, "channels": rows}),
+        )
+        .await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    // Any other table carries no verification.
+    rows[0]["sensitivity_mv_per_eu"] = json!(101.3);
+    rows[0]["description"] = json!("the top of the fixture");
+    a.ok(
+        "channels.set",
+        json!({"revision": applied, "channels": rows}),
+    )
+    .await;
+    let got = p.ok("channels.get", json!({})).await;
+    assert!(got.get("verified").is_none(), "{got}");
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// A table by itself: asked for at level 2, verified without Gate 2, and it starts nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_table_alone_is_verified_and_starts_nothing() {
+    let schema = Schema::load();
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 1, "until_taken_back").await;
+    let (now, table) = rescaled(&mut a).await;
+    let ask = json!({"kind": "table", "table": table, "note": "from the calibration sheet"});
+    let e = a.refused("seat.request", ask.clone()).await;
+    assert_eq!(e["reason"], "level_too_low", "{e}");
+    p.ok("seat.take_back", json!({})).await;
+    hand_off(&mut p, 2, "until_taken_back").await;
+
+    // What is not a table to verify.
+    let e = a.refused("seat.request", json!({"kind": "table"})).await;
+    assert_eq!(e["detail"]["param"], "table", "{e}");
+    let mut mixed = ask.clone();
+    mixed["module"] = json!("random");
+    let e = a.refused("seat.request", mixed).await;
+    assert_eq!(e["detail"]["param"], "module", "{e}");
+    let same = json!({"revision": now["revision"], "channels": now["channels"]});
+    let e = a
+        .refused("seat.request", json!({"kind": "table", "table": same}))
+        .await;
+    assert_eq!(e["reason"], "table_unchanged", "{e}");
+    let mut stale = table.clone();
+    stale["revision"] = json!(now["revision"].as_u64().unwrap() + 7);
+    let e = a
+        .refused("seat.request", json!({"kind": "table", "table": stale}))
+        .await;
+    assert_eq!(e["reason"], "stale_revision", "{e}");
+    let mut twice = table.clone();
+    twice["channels"][1]["index"] = twice["channels"][0]["index"].clone();
+    let e = a
+        .refused("seat.request", json!({"kind": "table", "table": twice}))
+        .await;
+    assert_eq!(e["reason"], "table_invalid", "{e}");
+
+    // A person changes the table meanwhile: the request is void and applies nothing.
+    let r = a.ok("seat.request", ask.clone()).await;
+    let mut rows = now["channels"].clone();
+    rows[0]["description"] = json!("moved");
+    p.ok("seat.take_back", json!({})).await;
+    p.ok(
+        "channels.set",
+        json!({"revision": now["revision"], "channels": rows}),
+    )
+    .await;
+    let e = p.refused("seat.approve", json!({"id": r["id"]})).await;
+    assert_eq!(e["reason"], "no_such_request", "{e}");
+
+    hand_off(&mut p, 2, "until_taken_back").await;
+    let (_, table) = rescaled(&mut a).await;
+    let r = a
+        .ok("seat.request", json!({"kind": "table", "table": table}))
+        .await;
+    schema.assert_valid(&r, Some("seatRequest"));
+    assert_eq!(r["runs"], json!([]));
+    let ok = p.ok("seat.approve", json!({"id": r["id"]})).await;
+    schema.assert_valid(&ok, Some("seatApproved"));
+    let got = p.ok("channels.get", json!({})).await;
+    assert_eq!(got["channels"], table["channels"]);
+    let s = p.ok("session.state", json!({})).await;
+    assert!(
+        s.get("requests").is_none_or(|q| q == &json!([])),
+        "done with: {s}"
+    );
+    p.ok("seat.take_back", json!({})).await;
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let e = a.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "not_approved", "a table starts nothing: {e}");
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// Nobody has set this module up at this station: the agent's setup is refused by itself, asked
+/// for with the run, and configured and started once a person approves it. No person types it in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_setup_is_the_agents_once_a_person_approves_it() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("station.select", json!({"kind": "sim"})).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let set = json!({"config": short(1.0)});
+    let e = a.refused("random.configure", set.clone()).await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    assert!(
+        e["message"].as_str().unwrap().contains("seat.request"),
+        "{e}"
+    );
+    let r = a
+        .ok(
+            "seat.request",
+            json!({"kind": "run", "module": "random", "config": short(1.0)}),
+        )
+        .await;
+    let values = r["runs"][0]["checks"]["protected_values"]
+        .as_array()
+        .unwrap();
+    assert!(
+        values
+            .iter()
+            .any(|v| v["field"] == "control.drive_ceiling_vrms" && v["after"] == 20),
+        "{r}"
+    );
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    a.ok("random.configure", set).await;
+    a.ok("random.start", json!({})).await;
+    p.wait_state("finished", LONG).await;
+    p.ok("seat.take_back", json!({})).await;
 }
